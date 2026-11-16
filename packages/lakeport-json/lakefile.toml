@@ -1,0 +1,14 @@
+name = "lakeport-json"
+version = "0.1.0"
+description = "Verified, parallel SWAR/monoid RFC 8259 JSON parser, serializer, zero-copy tape, and streaming SDK for Lakeport"
+keywords = ["lakeport", "json", "rfc8259", "simd", "parallel"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportJson"]
+
+[[lean_lib]]
+name = "LakeportJson"
+srcDir = "src"
+roots = ["LakeportJson"]
+
+[lakeport]
+kind = "sdk"

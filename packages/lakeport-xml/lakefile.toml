@@ -1,0 +1,14 @@
+name = "lakeport-xml"
+version = "0.1.0"
+description = "Verified, parallel SWAR/monoid XML 1.0 + Namespaces parser, serializer, zero-copy tape, and streaming SDK for Lakeport"
+keywords = ["lakeport", "xml", "namespaces", "simd", "parallel"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportXml"]
+
+[[lean_lib]]
+name = "LakeportXml"
+srcDir = "src"
+roots = ["LakeportXml"]
+
+[lakeport]
+kind = "sdk"
