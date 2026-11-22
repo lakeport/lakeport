@@ -2,23 +2,29 @@
 
 The integrated framework combines the shared ABI 5 / Schema 3 native hosts,
 the Lean compiler and semantic packages, and the native CSS milestones. Start
-with the [project README](../../README.md), [native CSS milestones](258-css-native-pathway.md),
-[hybrid controls](259-hybrid-native-controls-and-input-hardening.md) and
+with the [project README](../../README.md),
+**[263 — Completion register and next-tranche plan (baseline `850eee95`, 2026-11-22)](263-completion-register-and-plan.md)**,
+[native CSS milestones](258-css-native-pathway.md),
+[hybrid controls](259-hybrid-native-controls-and-input-hardening.md),
+[device/media/transport parity](261-device-media-transport-ecosystem-parity.md),
+[Vite pipeline & Tailwind v4](262-vite-pipeline-tailwind-v4.md), and
 [native dependency packaging](native-dependency-packaging.md). The dated records
 below apply to the snapshots they name. Physical-device and release gates
-require their own evidence.
+require their own evidence. No platform family has a production release gate pass.
 
-The integration checks rebuilt the CLI and the 219-module runtime closure.
-Linux passed the native CSS suite and 546 checked layout allocation faults
-in plain and sanitized runs. The GTK smoke test exercised native text controls
-under Xvfb. Android passed 2,024 host checks and the API 24 DEX check.
-MSVC checked the Win32 and Direct2D sources. Xcode compiled the macOS and
-arm64 iOS Simulator targets. Web boundary and heap stability tests exercised
-1,600 mounts with no retained heap growth in the measured window.
+## Current baseline summary (`850eee95`, 2026-11-22)
 
-[Page-load and progressive hydration](page-load-progressive-hydration.md) records
-the eager startup regression and loader preload, with compiler-directed Wasm
-partitioning and scheduling retained as explicit future gates.
+- **Pinned baseline:** `850eee9506a25189d43d5612b544fc4492fbc21b` (`main` == `origin/main`).
+- **Hosted CI run `45060041817`** (`.github/workflows/ci.yml`, `2026-11-22T19:18:55Z`–`19:28:34Z`, `completed / success`): all 5 jobs passed (`Scripts & npm Manifests`, `C FFI & Native Motion ASan/UBSan`, `CLI, LSP, Lean Verifier & Router`, `Cross-Platform CLI Build (darwin-arm64)`, `Cross-Platform CLI Build (win32-x64)`). **CI scope caveat:** the sanitizer job currently only compiles `cli_ffi.c` without executing `lakeport-native-motion` or any sanitizer binary; the Linux CLI job runs only 3 filters (`tsx.`, `lpcss`, `native_inputs`) + `lakeport-router` + `lean-verify --self-test`; macOS and Windows jobs check `lakeport --version` only; Android/iOS/browser/C11-CSS/GTK4/full-proof suites are not yet in `ci.yml`. See [doc 263](263-completion-register-and-plan.md) (Area 9).
+- **Recent post-unfreeze implementation records (2026-11-18 – 2026-11-22):**
+  - [250 — Windows native dev generations](250-windows-native-dev-generations.md) · [251 — Web candidate admission](251-web-candidate-admission.md) · [252 — Apple native byte bridge](252-apple-native-byte-bridge.md)
+  - [253 — Transitive native cache identity (`lakeport-lean-stamp/3`)](253-transitive-native-cache-identity.md) · [254 — HMR input handoff & Apple package](254-hmr-input-handoff-and-apple-package.md) · [255 — Apple paint resources & surface gates](255-apple-paint-resources-and-surface-gates.md)
+  - [256 — Android device HMR & text pointer fix](256-android-device-hmr-and-text-pointer-fix.md) · [257 — Container size queries](257-container-size-queries.md) · [258 — Native CSS pathway (M1–M9f)](258-css-native-pathway.md)
+  - [259 — Elements/forms/links/titles/a11y contract](259-elements-forms-links-titles-a11y-contract.md) · [259 — Hybrid native controls & input hardening](259-hybrid-native-controls-and-input-hardening.md) · [259 — Zero-friction install & distribution](259-zero-friction-install-and-distribution.md)
+  - [260 — Virtual lists, motion & native nav](260-virtual-lists-motion-native-nav.md) · [261 — Device/media/transport ecosystem parity](261-device-media-transport-ecosystem-parity.md)
+  - [262 — Primitives & shadcn](262-primitives-and-shadcn.md) · [262 — Vite pipeline & Tailwind v4](262-vite-pipeline-tailwind-v4.md) · **[263 — Completion register & plan](263-completion-register-and-plan.md)**
+- **Prior ABI 5 / Schema 3 integration checks (empirical / compile — not Lean proofs):** rebuilt the CLI and 219-module runtime closure; Linux passed the native CSS suite and 546 checked layout allocation faults in plain and sanitized runs, and GTK smoke tests exercised native text controls under Xvfb; Android passed 2,024 host checks and the API 24 DEX check; MSVC compiled Win32/Direct2D sources cleanly through M9f (interactive Win32 runtime remains **unrun**); Xcode/SwiftPM compiled macOS and arm64/x86_64 iOS Simulator targets, with live AppKit verification on `macos-vm` and post-fix iOS interactive touch/VoiceOver verification on `iPhone 17e` **blocked/unrun** pending device hub recovery; Web boundary and heap stability tests exercised 1,600 mounts with no retained heap growth in the measured window.
+- **[Page-load and progressive hydration](page-load-progressive-hydration.md):** compiler-side Binaryen splitting (`WasmSplit.lean`, `--split`/`--no-split`, `hydration-manifest.json`, synthetic `.wat` `WebAssembly.compile` test) and browser scheduler scaffolding (`hydration-scheduler.mjs`, streaming Wasm hook) exist at `850eee95`, **but** runtime chunk loading in `boot.mjs`, `registerRoot()` wiring, real compiled-Lean Wasm split execution, Lean proofs over split closure/validator/scheduler, and browser latency/byte measurements remain **unimplemented / unmeasured**.
 
 **Pre-release authority (2026-11-16):** [214 — unfreeze and core redesign](214-pre-release-unfreeze-plan.md) supersedes interface freezes and no-host-edit restrictions in earlier records. All interfaces remain changeable before 1.0. Historical receipts describe their original subjects; their guarantees must be re-established for redesigned implementations.
 
@@ -67,11 +73,17 @@ wire/computed-value checks, Tailwind retention and remaining reader/target gates
 animation step-count narrowing with checked refusal and exact source diagnostics;
 broader animation and target-rendering gates remain open.
 
-Current ecosystem work: [package catalogue and extension groundwork](153-package-ecosystem-catalog.md), with [dated package rankings](../../evidence/package-catalog-20261115/rankings.md). This is prioritization and active implementation scope, not completed parity.
+Current ecosystem work: [package catalogue and extension groundwork](153-package-ecosystem-catalog.md), with [dated package rankings](../../evidence/package-catalog-20261115/rankings.md) *(archived external path; see [261 — Device/media/transport parity](261-device-media-transport-ecosystem-parity.md) for current coverage)*. This is prioritization and active implementation scope, not completed parity.
+
+---
+
+## Historical snapshot (2026-11-10 – 2026-11-16, pre-ABI5 / pre-unfreeze)
+
+> **Historical provenance & archived-path notice (2026-11-22):** Everything below through the end of the pre-unfreeze ledger is preserved verbatim as dated historical evidence from **2026-11-10 – 2026-11-16** (prior to ABI 5 / Schema 3, native CSS M1–M9f, hybrid native controls, and [214 — Pre-release unfreeze](214-pre-release-unfreeze-plan.md)). For current host status, CI breadth, and open gates at baseline `850eee95`, see **[263 — Completion register and next-tranche plan](263-completion-register-and-plan.md)**. Relative links below pointing to `../../experiments/...`, `../../evidence/...`, `../../packages/lakeport-core/evidence/...`, `../../packages/lakeport-web/evidence/...`, `../../packages/lakeport-codec/tests/receipt.json`, or `../../packages/lakeport-web/session2-pure/final-receipt.json` (42 links total) reference external historical archive bundles not stored in this git repository and are retained unmodified for provenance.
 
 2026-11-10. Start here to reuse completed work. Interfaces remain provisional. The [architecture](../architecture.md), [roadmap](../implementation-roadmap.md) and [decisions](../research/08-decisions-and-counsel.md) retain authority; this index is an evidence map, not a frozen design. Web, iOS, Android, macOS, Windows and Linux all remain in scope. No platform family has full framework support or a production gate pass.
 
-## Reusable artifacts
+### Reusable artifacts (2026-11-10 historical snapshot)
 
 | Artifact | Completed evidence and entrypoint | Boundary |
 |---|---|---|
@@ -83,11 +95,11 @@ Current ecosystem work: [package catalogue and extension groundwork](153-package
 
 To reproduce the promoted core, run `python3 packages/lakeport-core/check.py` from the repository root. Its package README describes the installed pinned Lean 4.35 toolchain and scratch paths. Preserve independent oracles; do not rebuild historical experiments merely to rediscover their recorded results.
 
-## Gate matrix
+### Historical gate matrix (2026-11-10 snapshot — superseded by [doc 263](263-completion-register-and-plan.md))
 
 A checked Lean theorem concerns its exact source definitions and assumptions. Runtime execution concerns named compiled bytes and observed behavior. Platform support additionally requires target capability/conformance and delivery evidence. None transfers automatically to the next column.
 
-| Area | Source/proof evidence | Runtime/target evidence | Current gate |
+| Area | Source/proof evidence | Runtime/target evidence | Gate (2026-11-10 historical) |
 |---|---|---|---|
 | Core and app semantics | Core audits, productive witnesses, negatives, mutants and unchanged traces above | Native Lean evaluation of pure examples; no deployed core consumer yet | Provisional integration input; general adequacy and artifact refinement open |
 | [Compiled web counter](../../experiments/web-runtime/README.md) | [10: ABI 2 contract/evidence](10-web-abi.md); [15: wire proofs and codec extension](15-wire-proofs.md) prove source size/status/rejection and general Nat/u32 properties | ABI 2 Node/differential suites; [14: initial reentry repair](14-web-reentry.md) has 208 targeted checks and a fresh-output build receipt. The subsequent defensive oversize fixture passes 137 checks (old ordering fails 16); v4 Chrome 156/Linux evidence is online step1/fault only | Experimental counter only. Fresh-output build completed; hermetic reproduction and W2–W6 remain incomplete. Defensive `-5` follow-up is complete with separately identified relink receipts. |
@@ -101,9 +113,9 @@ A checked Lean theorem concerns its exact source definitions and assumptions. Ru
 
 [02: original web pilot](02-web-runtime-pilot.md) and review 08 are historical context. ABI v1 bytes and browser observations do not certify current bytes. Reports 10/14 bind observations to their own bytes: the fuller offline-click browser record belongs to older bytes, while v4 covers only online step1/fault on the final guard repair. The final app relink reuses hash-checked fresh-build archives and is not itself a fresh runtime build. Offline clicks are not offline reload; snapshot migration is not HMR. Source wire/codec proofs do not prove C ownership/lifecycle, Wasm conformance, complete frame-parser roundtrip or resource bounds.
 
-## Pending integration work
+### Historical pending integration work (2026-11-10 – 2026-11-16 snapshot)
 
-Ownership below describes current work boundaries and integration dependencies, not permanent module interfaces.
+Ownership below describes historical pre-unfreeze work boundaries and integration dependencies, not permanent module interfaces.
 
 | Work / path boundary | Owner | Acceptance gate before promotion |
 |---|---|---|

@@ -3,6 +3,8 @@
 Authority: Russell, 2026-11-17. Page-load startup is required. Progressive
 executable loading is a proposed optimization; it is not implemented or proved.
 
+> **Reconciliation note (2026-11-22, baseline `850eee95`):** The 2026-11-17 statement above remains authoritative for gating and proof obligations. Compiler-side Binaryen split scaffolding (`WasmSplit.lean`) and browser scheduler scaffolding (`hydration-scheduler.mjs`) have since landed, while runtime chunk loading, `registerRoot()` wiring, real compiled-Lean Wasm split execution, Lean proofs, and browser measurements remain unimplemented/unmeasured. See **Status reconciliation (2026-11-22)** below and [263 — Completion Register](263-completion-register-and-plan.md).
+
 ## Baseline and immediate change
 
 Interactive pages must start loading and hydrating as their page module executes,
@@ -105,6 +107,21 @@ shared-state updates across pending/ready roots, disposal and duplicate effects.
 Require exact-source proof closure and actual-Wasm differential/conformance
 receipts. Do not enable splitting if it adds complexity without measured gain.
 
-Current status: loader preload and bounded page-module regression implemented;
-partition extraction, viewport scheduler, new proofs and browser performance
-measurements UNKNOWN. No deployment or application rebuild is claimed.
+## Status reconciliation (2026-11-22, baseline `850eee95`)
+
+*Historical status (2026-11-17):* Loader preload and bounded page-module regression implemented; partition extraction, viewport scheduler, new proofs and browser performance measurements UNKNOWN.
+
+*Current source-verified status at pinned baseline `850eee9506a25189d43d5612b544fc4492fbc21b` (2026-11-22):*
+
+- **Implemented (scaffolding & build tooling):**
+  - Compiler-side Wasm splitting & manifest emitter: `packages/lakeport-cli/src/LakeportCli/WasmSplit.lean` (663 lines: Wasm binary parser `inspectWasmFuncs`, deferred target selector `computeDeferredTargets`, real Binaryen `wasm-split` invocation via `runBinaryenWasmSplit` with `--placeholder-namespace=lakeport_placeholders --import-namespace=lakeport_primary --export-prefix=lp_split_ --placeholdermap -o1 core.wasm -o2 chunk-deferred.wasm`, `.gz`/`.br` compression, optional Node `WebAssembly.compile` check via `verifySplitModulesInNode`, and deterministic `dist/web/hydration-manifest.json` under `lakeport-hydration-manifest/1`).
+  - CLI & build wiring: `packages/lakeport-cli/src/LakeportCli/Build/WebBuild.lean:969-990` and `packages/lakeport-cli/src/LakeportCli/Cli.lean:35, 256-327` (`--split` / `--no-split`).
+  - Synthetic split test: `packages/lakeport-cli/src/LakeportCli/TestCompiler.lean:1967-2046` (`wasm.split_multi_chunk_binaryen`, testing `emitHydrationManifest` + `wasm-split` + `WebAssembly.compile` on a synthetic 3-function `.wat` module).
+  - Browser scheduler module & partial boot integration: `packages/lakeport-cli/web-runtime/hydration-scheduler.mjs` (357 lines: `createStreamingWasmHook`, `validateHydrationPlan`, `capturePendingInputs`/`restorePendingInputs`, `HydrationScheduler` with `IntersectionObserver`, 5-tier priority queue, `advanceEpoch`, bounded-yield `drainSync`); `packages/lakeport-cli/web-runtime/boot.mjs:59-63, 293, 2044-2048, 2061` uses `createStreamingWasmHook(wasmBinaryUrl)` and instantiates `session.hydrationScheduler = new HydrationScheduler()`; `packages/lakeport-cli/templates/index.html:12` preloads `/runtime/hydration-scheduler.mjs`.
+- **Still NOT implemented, NOT proved, and NOT verified:**
+  - **No runtime split-chunk loader:** `boot.mjs:2044` always fetches monolithic `cfg.wasm` (`app_lp2.wasm`). Nothing in `boot.mjs` or `hydration-scheduler.mjs` reads `hydration-manifest.json`, instantiates `core.wasm` with `lakeport_placeholders`, patches table placeholder slots, or loads `chunk-deferred.wasm`.
+  - **No scheduler root registration:** Zero callers of `session.hydrationScheduler.registerRoot(...)`, `advanceEpoch()`, `promote()`, or `dispose()` exist anywhere in `packages/`; `boot.mjs:2083` still calls synchronous `session.attachRenderer(root)`.
+  - **Unproved heuristic splitting:** `WasmSplit.lean` has zero Lean proofs over dependency closure, manifest validation, or scheduler invariants (`lakeport-cli` has `0` theorems), and `computeDeferredTargets` includes an upper-half function-index fallback on stripped binaries (`WasmSplit.lean:345-361`) that must be replaced by a fail-closed symbol/closure check before production use.
+  - **No real compiled-Lean split execution or browser measurements:** Only the synthetic 3-function `.wat` `WebAssembly.compile` check exists; real compiled-Lean Wasm split execution, ABI5 differential equivalence vs `--no-split`, failure-mode tests, and browser latency/byte/memory measurements remain **unrun / unknown**.
+
+No deployment or all-platform claim follows from this reconciliation; see [263 — Completion Register](263-completion-register-and-plan.md) (Area 6) for the smallest next spike and gates.
