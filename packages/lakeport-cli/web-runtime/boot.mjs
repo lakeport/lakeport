@@ -1819,12 +1819,17 @@ export class LakeportSession {
     catch(e) { return this.#invariant('router',e); }
     let domMutationStarted=false;
     try {
-      this.renderer?.preflight(applied);
+      this.renderer?.preflight(applied, { remounting: h.outcome === 'remounting' });
       domMutationStarted=true;
       if(h.outcome==='remounting') this.renderer?.reset();
       this.renderer?.commit(applied);
     } catch(e) {
-      this.canonicalDomFailure={canonicalGeneration:h.generation,acceptedSession:{...this.session},domMayBePartial:domMutationStarted};
+      this.canonicalDomFailure={
+        canonicalGeneration:h.generation,
+        acceptedSession:{...this.session},
+        domMayBePartial:domMutationStarted,
+        ...(e?.code ? { code: e.code, reason: e.reason ?? null } : {}),
+      };
       return this.#invariant('dom',e);
     }
     this.#syncTitle();

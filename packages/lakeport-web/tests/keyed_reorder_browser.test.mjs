@@ -290,6 +290,7 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
       const beforeMoved = session.renderer.stats.moved;
       const beforeAtomic = session.renderer.stats.movedAtomic;
       const beforeFallback = session.renderer.stats.movedFallback;
+      const beforeFallbackAnchored = session.renderer.stats.movedFallbackAnchored ?? 0;
       const res = origCommit(applied);
       commitLog.push({
         ops,
@@ -298,6 +299,7 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
         movedDelta: session.renderer.stats.moved - beforeMoved,
         atomicDelta: session.renderer.stats.movedAtomic - beforeAtomic,
         fallbackDelta: session.renderer.stats.movedFallback - beforeFallback,
+        fallbackAnchoredDelta: (session.renderer.stats.movedFallbackAnchored ?? 0) - beforeFallbackAnchored,
       });
       return res;
     };
@@ -317,6 +319,22 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
       rowOrder() {
         return Array.from(document.querySelectorAll('[data-role="keyed-list"] > [data-row-key]'))
           .map((el) => el.getAttribute('data-row-key'));
+      },
+      domTreeIntegrity() {
+        const listEl = document.querySelector('[data-role="keyed-list"]');
+        const listNode = [...session.renderer.nodes.values()].find((n) => n.el === listEl);
+        if (!listNode) return { ok: false, reason: 'missing-list-node' };
+        const domIds = Array.from(listEl.childNodes).map((ch) => Number(ch.getAttribute?.('data-node')));
+        const mirrorIds = listNode.lpChildren.slice();
+        if (domIds.length !== mirrorIds.length) return { ok: false, reason: 'length-mismatch', domIds, mirrorIds };
+        for (let i = 0; i < domIds.length; i++) {
+          if (domIds[i] !== mirrorIds[i]) return { ok: false, reason: 'order-mismatch', domIds, mirrorIds };
+          const chNode = session.renderer.nodes.get(mirrorIds[i]);
+          if (!chNode || chNode.parentId !== listNode.id || chNode.el !== listEl.childNodes[i]) {
+            return { ok: false, reason: 'parent-or-el-mismatch', id: mirrorIds[i], parentId: chNode?.parentId, listId: listNode.id };
+          }
+        }
+        return { ok: true, domIds, mirrorIds };
       },
       setValueBypassSpy(el, val) {
         const prev = spyEnabled;
@@ -725,18 +743,26 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
     });
   });
 
-  test('compatibility fallback (moveBefore unavailable): restores focus, selection, scroll, and draft on moved Row 1; preserves live IME on stationary Row 3; documents honest IME detachment limit on moved Row 1', async (t) => {
+  test('compatibility fallback (moveBefore unavailable): state-preserving same-parent sibling relocation preserves focus, selection, scroll, zero blur/focus churn, and live Blink CDP preedit on moved Row 1 and Row 3', async (t) => {
     if (skipOrFailIfMissing(t)) return;
     await withPage('/fallback', async ({ evalJs, cdp, sessionId, pageErrors, consoleErrors }) => {
-      // Part A: Moved Row 1 with focus, selection, scroll, and uncommitted draft value
+      // Part A: Moved Row 1 with focus, selection, scroll, and uncommitted draft value.
+      // Same-parent fallback keeps Row 1 connected and relocates intervening siblings [2,3,4,5] before Row 1.
       const movedFallback = await evalJs(`(async () => {
         const lp = window.__lp;
         const row1Input = document.querySelector('[data-row-input="1"]');
         const row1Scroll = document.querySelector('[data-row-scroll="1"]');
+        const row3Scroll = document.querySelector('[data-row-scroll="3"]');
         lp.setValueBypassSpy(row1Input, 'alpha-draft');
         row1Scroll.scrollTop = 45;
+        row3Scroll.scrollTop = 37;
         row1Input.focus();
         row1Input.setSelectionRange(2, 7, 'forward');
+
+        let blurCount = 0;
+        let focusCount = 0;
+        row1Input.addEventListener('blur', () => { blurCount++; });
+        row1Input.addEventListener('focus', () => { focusCount++; });
 
         lp.resetSpies();
         document.querySelector('[data-action="head-to-tail"]').click();
@@ -747,33 +773,44 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
         return {
           hasMoveBefore: lp.hasMoveBefore,
           order: lp.rowOrder(),
+          integrity: lp.domTreeIntegrity(),
           activeIsRow1: document.activeElement === row1Input,
           selectionStart: row1Input.selectionStart,
           selectionEnd: row1Input.selectionEnd,
           selectionDirection: row1Input.selectionDirection,
           value: row1Input.value,
-          scrollTop: row1Scroll.scrollTop,
+          row1ScrollTop: row1Scroll.scrollTop,
+          row3ScrollTop: row3Scroll.scrollTop,
+          blurCount,
+          focusCount,
           placeOpCount: commit?.placeOps?.length ?? -1,
           atomicDelta: commit?.atomicDelta ?? -1,
           fallbackDelta: commit?.fallbackDelta ?? -1,
+          fallbackAnchoredDelta: commit?.fallbackAnchoredDelta ?? -1,
           physicalValueWrites: lp.physicalValueWrites,
         };
       })()`);
 
       assert.equal(movedFallback.hasMoveBefore, false, 'fallback page must disable Element.prototype.moveBefore');
       assert.deepEqual(movedFallback.order, ['2', '3', '4', '5', '1']);
+      assert.equal(movedFallback.integrity.ok, true, JSON.stringify(movedFallback.integrity));
       assert.equal(movedFallback.placeOpCount, 1);
       assert.equal(movedFallback.atomicDelta, 0);
       assert.equal(movedFallback.fallbackDelta, 1);
-      assert.equal(movedFallback.activeIsRow1, true, 'fallback must restore focus on moved Row 1');
+      assert.equal(movedFallback.fallbackAnchoredDelta, 1, 'same-parent active move must use anchored sibling relocation');
+      assert.equal(movedFallback.activeIsRow1, true, 'anchored fallback must keep moved Row 1 continuously focused');
+      assert.equal(movedFallback.blurCount, 0, 'anchored fallback must fire zero blur events');
+      assert.equal(movedFallback.focusCount, 0, 'anchored fallback must fire zero redundant focus events');
       assert.equal(movedFallback.selectionStart, 2);
       assert.equal(movedFallback.selectionEnd, 7);
       assert.equal(movedFallback.selectionDirection, 'forward');
       assert.equal(movedFallback.value, 'alpha-draft', 'fallback must not overwrite uncommitted input draft');
-      assert.equal(movedFallback.scrollTop, 45, 'fallback must restore scrollTop inside moved Row 1');
+      assert.equal(movedFallback.row1ScrollTop, 45, 'anchored Row 1 scrollTop must survive');
+      assert.equal(movedFallback.row3ScrollTop, 37, 'relocated intervening sibling Row 3 scrollTop must survive');
       assert.deepEqual(movedFallback.physicalValueWrites, []);
 
-      // Part B: Stationary LIS-kept sibling (Row 3) keeps LIVE IME composition even WITHOUT moveBefore!
+      // Part B: Stationary LIS-kept sibling (Row 3) keeps LIVE Blink CDP preedit without moveBefore.
+      // Note: CDP Input.imeSetComposition exercises real Blink preedit state, distinct from physical OS IME.
       await evalJs(`(() => {
         const row3Input = document.querySelector('[data-row-input="3"]');
         const row3Scroll = document.querySelector('[data-row-scroll="3"]');
@@ -781,7 +818,7 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
         row3Input.focus();
         row3Input.setSelectionRange(row3Input.value.length, row3Input.value.length);
         window.__fbRow3Ime = [];
-        for (const ev of ['compositionstart', 'compositionend']) {
+        for (const ev of ['compositionstart', 'compositionend', 'blur', 'focus']) {
           row3Input.addEventListener(ev, () => window.__fbRow3Ime.push(ev));
         }
       })()`);
@@ -798,6 +835,7 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
         lp.stopSpy();
         return {
           order: lp.rowOrder(),
+          integrity: lp.domTreeIntegrity(),
           activeIsRow3: document.activeElement === row3Input,
           value: row3Input.value,
           scrollTop: row3Scroll.scrollTop,
@@ -807,46 +845,60 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
         };
       })()`);
       assert.deepEqual(stationaryFallbackIme.order, ['3', '4', '5', '1', '2']);
+      assert.equal(stationaryFallbackIme.integrity.ok, true);
       assert.equal(stationaryFallbackIme.activeIsRow3, true);
       assert.equal(stationaryFallbackIme.value, 'gammaかな');
       assert.equal(stationaryFallbackIme.scrollTop, 50);
-      assert.equal(stationaryFallbackIme.isComposing, true, 'LIS-kept stationary sibling preserves live IME even in non-moveBefore fallback');
+      assert.equal(stationaryFallbackIme.isComposing, true, 'LIS-kept stationary sibling preserves live Blink preedit in fallback');
       assert.deepEqual(stationaryFallbackIme.eventsDuringReorder, []);
       assert.deepEqual(stationaryFallbackIme.physicalValueWrites, []);
 
-      // Part C: Honest fallback IME limit when the MOVED head item (now Row 3!) is actively composing without moveBefore.
+      // Part C: MOVED head item (now Row 3!) is actively composing without moveBefore.
+      // Anchored same-parent relocation keeps Row 3 connected and moves intervening siblings [4,5,1,2]
+      // before Row 3, preserving live Blink CDP preedit so Input.insertText REPLACES 'かな' with '漢字'.
       const movedFallbackIme = await evalJs(`(async () => {
         const lp = window.__lp;
         const row3Input = document.querySelector('[data-row-input="3"]');
+        const row3Scroll = document.querySelector('[data-row-scroll="3"]');
+        const row4Scroll = document.querySelector('[data-row-scroll="4"]');
+        row4Scroll.scrollTop = 41;
         const before = window.__fbRow3Ime.length;
         lp.resetSpies();
-        document.querySelector('[data-action="head-to-tail"]').click(); // now moves Row 3 via remove()+insertBefore fallback!
+        document.querySelector('[data-action="head-to-tail"]').click(); // moves Row 3 head->tail via anchored sibling relocation!
         await new Promise((r) => setTimeout(r, 30));
         lp.stopSpy();
         return {
           order: lp.rowOrder(),
+          integrity: lp.domTreeIntegrity(),
           activeIsRow3: document.activeElement === row3Input,
           value: row3Input.value,
+          row3ScrollTop: row3Scroll.scrollTop,
+          row4ScrollTop: row4Scroll.scrollTop,
           isComposing: lp.renderer.isComposing(),
           hasUnmigrated: lp.renderer.hasUnmigratedInputState(),
           eventsDuringReorder: window.__fbRow3Ime.slice(before),
           fallbackDelta: lp.commitLog[0]?.fallbackDelta ?? -1,
+          fallbackAnchoredDelta: lp.commitLog[0]?.fallbackAnchoredDelta ?? -1,
           physicalValueWrites: lp.physicalValueWrites,
         };
       })()`);
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);
       assert.deepEqual(movedFallbackIme.order, ['4', '5', '1', '2', '3']);
+      assert.equal(movedFallbackIme.integrity.ok, true, JSON.stringify(movedFallbackIme.integrity));
       assert.equal(movedFallbackIme.fallbackDelta, 1);
-      assert.equal(movedFallbackIme.activeIsRow3, true, 'fallback still restores focus on moved composing input');
-      assert.equal(movedFallbackIme.value, 'gammaかな', 'fallback preserves uncommitted text without DOM overwrite');
-      assert.equal(movedFallbackIme.isComposing, false, 'fallback detachment must clear stuck composing state');
-      assert.equal(movedFallbackIme.hasUnmigrated, true, 'unreported draft text must still register as unmigrated input state');
+      assert.equal(movedFallbackIme.fallbackAnchoredDelta, 1);
+      assert.equal(movedFallbackIme.activeIsRow3, true, 'anchored fallback keeps moved composing Row 3 focused');
+      assert.equal(movedFallbackIme.value, 'gammaかな', 'anchored fallback preserves uncommitted preedit text without DOM overwrite');
+      assert.equal(movedFallbackIme.row3ScrollTop, 50);
+      assert.equal(movedFallbackIme.row4ScrollTop, 41, 'relocated intervening sibling scrollTop preserved');
+      assert.equal(movedFallbackIme.isComposing, true, 'same-parent anchored fallback must keep live Blink preedit active');
+      assert.equal(movedFallbackIme.hasUnmigrated, true, 'unreported preedit draft registers as unmigrated input state');
+      assert.deepEqual(movedFallbackIme.eventsDuringReorder, [], 'zero compositionend/blur/focus events during anchored same-parent reorder');
       assert.deepEqual(movedFallbackIme.physicalValueWrites, []);
 
-      // Send Input.insertText to verify both the honest fallback IME limit (Blink drops native
-      // composition range on detach, so insertText appends instead of replacing 'かな') AND that
-      // clearing node.composing prevented future edits from wedging before reaching Lean.
+      // Commit the still-live Blink CDP preedit: must REPLACE 'かな' with '漢字' ('gamma漢字', not 'gammaかな漢字')
+      // and replay the committed text into the compiled Lean model.
       await cdp.send('Input.insertText', { text: '漢字' }, sessionId);
       const afterFallbackInsert = await evalJs(`(async () => {
         await new Promise((r) => setTimeout(r, 30));
@@ -859,8 +911,8 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
           allEvents: window.__fbRow3Ime.slice(),
         };
       })()`);
-      assert.equal(afterFallbackInsert.value, 'gammaかな漢字', 'without moveBefore, detach cancels native composition range so insertText appends');
-      assert.equal(afterFallbackInsert.modelValue, 'gammaかな漢字', 'clearing stuck composing state on fallback detach allows subsequent edits to reach Lean');
+      assert.equal(afterFallbackInsert.value, 'gamma漢字', 'anchored same-parent fallback preserves Blink preedit range so insertText replaces かな with 漢字');
+      assert.equal(afterFallbackInsert.modelValue, 'gamma漢字', 'committed IME text replays cleanly into compiled Lean model');
       assert.equal(afterFallbackInsert.isComposing, false);
     });
   });
@@ -920,5 +972,248 @@ describe('[real Chromium browser + freshly linked compiled Lean wasm + HTTP] key
       assert.equal(res.force1.writes[0].rowInput, '1');
       assert.equal(res.force1.writes[0].value, 'synced-2');
     });
+  });
+
+  test('tail-to-head (backward anchor) and reverse (4 ops) preserve live Blink CDP preedit, zero blur/focus churn, and scroll under BOTH /native moveBefore and /fallback anchored sibling relocation', async (t) => {
+    if (skipOrFailIfMissing(t)) return;
+    for (const mode of ['/native', '/fallback']) {
+      await withPage(mode, async ({ evalJs, cdp, sessionId, pageErrors, consoleErrors }) => {
+        await evalJs(`(() => {
+          const row5Input = document.querySelector('[data-row-input="5"]');
+          const row5Scroll = document.querySelector('[data-row-scroll="5"]');
+          const row1Scroll = document.querySelector('[data-row-scroll="1"]');
+          row5Scroll.scrollTop = 44;
+          row1Scroll.scrollTop = 31;
+          row5Input.focus();
+          row5Input.setSelectionRange(row5Input.value.length, row5Input.value.length);
+          window.__row5Events = [];
+          for (const ev of ['compositionstart', 'compositionend', 'blur', 'focus']) {
+            row5Input.addEventListener(ev, () => window.__row5Events.push(ev));
+          }
+        })()`);
+
+        // Real Blink CDP preedit (distinct from physical OS IME).
+        await cdp.send('Input.imeSetComposition', { text: 'かな', selectionStart: 2, selectionEnd: 2 }, sessionId);
+
+        const afterT2H = await evalJs(`(async () => {
+          const lp = window.__lp;
+          const row5Input = document.querySelector('[data-row-input="5"]');
+          const row5Scroll = document.querySelector('[data-row-scroll="5"]');
+          const row1Scroll = document.querySelector('[data-row-scroll="1"]');
+          const evBefore = window.__row5Events.length;
+          lp.resetSpies();
+          document.querySelector('[data-action="tail-to-head"]').click();
+          await new Promise((r) => setTimeout(r, 30));
+          lp.stopSpy();
+          const c = lp.commitLog[0];
+          return {
+            order: lp.rowOrder(),
+            integrity: lp.domTreeIntegrity(),
+            activeIsRow5: document.activeElement === row5Input,
+            value: row5Input.value,
+            row5ScrollTop: row5Scroll.scrollTop,
+            row1ScrollTop: row1Scroll.scrollTop,
+            isComposing: lp.renderer.isComposing(),
+            events: window.__row5Events.slice(evBefore),
+            placeOps: c?.placeOps?.length ?? -1,
+            atomicDelta: c?.atomicDelta ?? -1,
+            fallbackAnchoredDelta: c?.fallbackAnchoredDelta ?? -1,
+            writes: lp.physicalValueWrites.slice(),
+          };
+        })()`);
+
+        assert.deepEqual(afterT2H.order, ['5', '1', '2', '3', '4'], `${mode} tail-to-head order`);
+        assert.equal(afterT2H.integrity.ok, true, `${mode} integrity: ${JSON.stringify(afterT2H.integrity)}`);
+        assert.equal(afterT2H.placeOps, 1);
+        assert.equal(afterT2H.activeIsRow5, true);
+        assert.equal(afterT2H.value, 'epsilonかな');
+        assert.equal(afterT2H.row5ScrollTop, 44);
+        assert.equal(afterT2H.row1ScrollTop, 31);
+        assert.equal(afterT2H.isComposing, true);
+        assert.deepEqual(afterT2H.events, []);
+        assert.deepEqual(afterT2H.writes, []);
+        if (mode === '/native') {
+          assert.equal(afterT2H.atomicDelta, 1);
+        } else {
+          assert.equal(afterT2H.atomicDelta, 0);
+          assert.equal(afterT2H.fallbackAnchoredDelta, 1, 'tail-to-head backward move must use anchored sibling relocation');
+        }
+
+        // Reverse (4 place ops in one commit) while Row 5 is STILL composing!
+        const afterRev = await evalJs(`(async () => {
+          const lp = window.__lp;
+          const row5Input = document.querySelector('[data-row-input="5"]');
+          const row5Scroll = document.querySelector('[data-row-scroll="5"]');
+          const row1Scroll = document.querySelector('[data-row-scroll="1"]');
+          const evBefore = window.__row5Events.length;
+          lp.resetSpies();
+          document.querySelector('[data-action="reverse"]').click();
+          await new Promise((r) => setTimeout(r, 30));
+          lp.stopSpy();
+          const c = lp.commitLog[0];
+          return {
+            order: lp.rowOrder(),
+            integrity: lp.domTreeIntegrity(),
+            activeIsRow5: document.activeElement === row5Input,
+            value: row5Input.value,
+            row5ScrollTop: row5Scroll.scrollTop,
+            row1ScrollTop: row1Scroll.scrollTop,
+            isComposing: lp.renderer.isComposing(),
+            events: window.__row5Events.slice(evBefore),
+            placeOps: c?.placeOps?.length ?? -1,
+            atomicDelta: c?.atomicDelta ?? -1,
+            fallbackDelta: c?.fallbackDelta ?? -1,
+            writes: lp.physicalValueWrites.slice(),
+          };
+        })()`);
+
+        assert.deepEqual(pageErrors, []);
+        assert.deepEqual(consoleErrors, []);
+        assert.deepEqual(afterRev.order, ['4', '3', '2', '1', '5'], `${mode} reverse order`);
+        assert.equal(afterRev.integrity.ok, true, `${mode} reverse integrity: ${JSON.stringify(afterRev.integrity)}`);
+        assert.equal(afterRev.placeOps, 4);
+        assert.equal(afterRev.activeIsRow5, true);
+        assert.equal(afterRev.value, 'epsilonかな');
+        assert.equal(afterRev.row5ScrollTop, 44);
+        assert.equal(afterRev.row1ScrollTop, 31);
+        assert.equal(afterRev.isComposing, true);
+        assert.deepEqual(afterRev.events, []);
+        assert.deepEqual(afterRev.writes, []);
+        if (mode === '/native') {
+          assert.equal(afterRev.atomicDelta, 4);
+        } else {
+          assert.equal(afterRev.atomicDelta, 0);
+          assert.equal(afterRev.fallbackDelta, 4);
+        }
+
+        // Commit the still-live Blink CDP preedit and verify replacement + Lean model sync.
+        await cdp.send('Input.insertText', { text: '漢字' }, sessionId);
+        const afterCommit = await evalJs(`(async () => {
+          await new Promise((r) => setTimeout(r, 30));
+          const row5Input = document.querySelector('[data-row-input="5"]');
+          const node = [...window.__lp.renderer.nodes.values()].find((n) => n.el === row5Input);
+          return {
+            value: row5Input.value,
+            modelValue: node?.props?.content?.value ?? null,
+            isComposing: window.__lp.renderer.isComposing(),
+          };
+        })()`);
+        assert.equal(afterCommit.value, 'epsilon漢字', `${mode}: insertText must replace かな with 漢字`);
+        assert.equal(afterCommit.modelValue, 'epsilon漢字', `${mode}: Lean model must accept replaced text`);
+        assert.equal(afterCommit.isComposing, false);
+      });
+    }
+  });
+
+  test('cross-parent reparenting of live Blink CDP preedit: succeeds atomically via /native moveBefore; refused in preflight under /fallback without DOM mutation or dropped preedit', async (t) => {
+    if (skipOrFailIfMissing(t)) return;
+    for (const mode of ['/native', '/fallback']) {
+      await withPage(mode, async ({ evalJs, cdp, sessionId, pageErrors, consoleErrors }) => {
+        await evalJs(`(async () => {
+          const { DomRenderer } = await import('/runtime/dom-renderer.mjs');
+          const host = document.createElement('div');
+          host.id = 'cross-parent-host';
+          document.body.appendChild(host);
+          const divProps = {
+            content: { kind: 'container', role: 'box' },
+            label: '', enabled: true, events: [], router: null, flip: null,
+            presentation: { className: '', vars: [], attrs: [] },
+            draggable: null, dropZone: null, a11y: null,
+          };
+          const inputProps = {
+            content: { kind: 'input', value: 'seed', placeholder: null, field: 1, inputType: 'text', checked: false, indeterminate: false, min: null, max: null, step: null, maxLength: null, pattern: null, autocomplete: null, readonly: false, required: false },
+            label: 'CrossParent', enabled: true, events: [], router: null, flip: null,
+            presentation: { className: '', vars: [], attrs: [] },
+            draggable: null, dropZone: null, a11y: null,
+          };
+          const events = [];
+          const compEndCallbacks = [];
+          const r = new DomRenderer(host, {
+            document,
+            onInput: () => {},
+            onCompositionEnd: (id) => compEndCallbacks.push(id),
+          });
+          r.commit([
+            { op: { type: 'createElement', id: 1, props: divProps } },
+            { op: { type: 'createElement', id: 2, props: divProps } },
+            { op: { type: 'createElement', id: 3, props: inputProps } },
+            { op: { type: 'place', id: 1, parent: null, index: 0 } },
+            { op: { type: 'place', id: 2, parent: null, index: 1 } },
+            { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+          ]);
+          const inp = r.element(3);
+          inp.focus();
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+          for (const ev of ['compositionstart', 'compositionend', 'blur', 'focus']) {
+            inp.addEventListener(ev, () => events.push(ev));
+          }
+          window.__cp = { r, events, compEndCallbacks };
+        })()`);
+
+        await cdp.send('Input.imeSetComposition', { text: 'かな', selectionStart: 2, selectionEnd: 2 }, sessionId);
+
+        const moveRes = await evalJs(`(() => {
+          const { r, events, compEndCallbacks } = window.__cp;
+          const evBefore = events.length;
+          let err = null;
+          try {
+            r.commit([{ op: { type: 'place', id: 3, parent: 2, index: 0 } }]);
+          } catch (e) {
+            err = { code: e?.code ?? null, reason: e?.reason ?? null, message: String(e?.message ?? e) };
+          }
+          const c1 = r.element(1);
+          const c2 = r.element(2);
+          const inp = r.element(3);
+          return {
+            err,
+            parentIsC1: inp.parentNode === c1,
+            parentIsC2: inp.parentNode === c2,
+            c1Len: c1.childNodes.length,
+            c2Len: c2.childNodes.length,
+            activeIsInput: document.activeElement === inp,
+            value: inp.value,
+            isComposing: r.isComposing(),
+            eventsDuringMove: events.slice(evBefore),
+            compEndCallbacks: compEndCallbacks.slice(),
+            movedAtomic: r.stats.movedAtomic,
+          };
+        })()`);
+
+        assert.deepEqual(pageErrors, []);
+        assert.deepEqual(consoleErrors, []);
+        if (mode === '/native') {
+          assert.equal(moveRes.err, null, 'native moveBefore must atomically reparent live Blink preedit');
+          assert.equal(moveRes.parentIsC2, true);
+          assert.equal(moveRes.c1Len, 0);
+          assert.equal(moveRes.c2Len, 1);
+          assert.ok(moveRes.movedAtomic >= 1);
+          assert.equal(moveRes.activeIsInput, true);
+          assert.equal(moveRes.isComposing, true);
+          assert.deepEqual(moveRes.eventsDuringMove, []);
+          assert.deepEqual(moveRes.compEndCallbacks, []);
+        } else {
+          assert.equal(moveRes.err?.code, 'ERR_COMPOSITION_MOVE_UNSUPPORTED');
+          assert.equal(moveRes.err?.reason, 'cross-parent-no-moveBefore');
+          assert.equal(moveRes.parentIsC1, true, 'preflight refusal must leave input untouched in container 1');
+          assert.equal(moveRes.parentIsC2, false);
+          assert.equal(moveRes.c1Len, 1);
+          assert.equal(moveRes.c2Len, 0);
+          assert.equal(moveRes.activeIsInput, true);
+          assert.equal(moveRes.isComposing, true, 'refusal must NOT clear node.composing');
+          assert.deepEqual(moveRes.eventsDuringMove, [], 'refusal must NOT fire blur or compositionend');
+          assert.deepEqual(moveRes.compEndCallbacks, [], 'refusal must NOT fabricate onCompositionEnd');
+        }
+
+        // In BOTH modes (atomic move on /native, untouched preflight refusal on /fallback),
+        // the live Blink CDP preedit survived intact so insertText replaces 'かな' with '漢字'.
+        await cdp.send('Input.insertText', { text: '漢字' }, sessionId);
+        const afterCommit = await evalJs(`(() => {
+          const { r } = window.__cp;
+          return { value: r.element(3).value, isComposing: r.isComposing() };
+        })()`);
+        assert.equal(afterCommit.value, 'seed漢字', `${mode}: Blink preedit must still replace かな with 漢字`);
+        assert.equal(afterCommit.isComposing, false);
+      });
+    }
   });
 });

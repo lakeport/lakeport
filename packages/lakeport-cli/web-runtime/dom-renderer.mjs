@@ -105,7 +105,6 @@ export class DomRenderer {
   #pendingFocus = [];
   #pendingDialogs = [];
   #pendingSelects = [];
-  #pendingCompositionEnds = [];
   #suppressMoveFocusEvents = false;
   constructor(container, { document = container?.ownerDocument ?? globalThis.document, onPress = () => {},
     onInput = () => {}, onDrop = () => {}, onElementEvent = null, onCompositionEnd = null, onWarning = () => {}, nativeViews = null, ssgMode = false } = {}) {
@@ -130,7 +129,7 @@ export class DomRenderer {
     this.over = null;
     this.suppressClickUntil = 0;
     this.lastHydration = null;
-    this.stats = { commits: 0, created: 0, removed: 0, styled: 0, retagged: 0, moved: 0, movedAtomic: 0, movedFallback: 0, hydrated: 0, hydratedEmptyTextAnchors: 0, staleRemoved: 0,
+    this.stats = { commits: 0, created: 0, removed: 0, styled: 0, retagged: 0, moved: 0, movedAtomic: 0, movedFallback: 0, movedFallbackAnchored: 0, hydrated: 0, hydratedEmptyTextAnchors: 0, staleRemoved: 0,
       drops: 0, pointerDrags: 0 };
     this.#listen();
   }
@@ -148,7 +147,6 @@ export class DomRenderer {
     this.#pendingFocus.length = 0;
     this.#pendingDialogs.length = 0;
     this.#pendingSelects.length = 0;
-    this.#pendingCompositionEnds.length = 0;
   }
 
   #unlisten() {
@@ -201,10 +199,6 @@ export class DomRenderer {
         if (cmd.kind === 'focus') this.focus(cmd.targetId);
         else if (cmd.kind === 'blur') this.blur(cmd.targetId);
       }
-    }
-    const compEnds = this.#pendingCompositionEnds.splice(0);
-    for (const id of compEnds) {
-      this.onCompositionEnd?.(id);
     }
   }
 
@@ -347,7 +341,235 @@ export class DomRenderer {
     return c.getAttribute(SSG_ROUTE_ATTR) ?? '';
   }
 
-  preflight(applied) {
+  #compositionRefusal(reason, op, message) {
+    const err = new Error(message);
+    err.code = 'ERR_COMPOSITION_MOVE_UNSUPPORTED';
+    err.reason = reason;
+    err.op = op ? { type: op.type, id: op.id ?? null, parent: op.parent ?? null, index: op.index ?? null } : null;
+    return err;
+  }
+
+  #preflightCompositionSafety(applied) {
+    const composingNodes = [];
+    for (const n of this.nodes.values()) {
+      if (n.composing && n.el && n.el.parentNode !== null) composingNodes.push(n);
+    }
+    if (composingNodes.length === 0) return;
+
+    const FOREIGN_PARENT = Symbol('foreign-parent');
+    const simParentOf = new Map();
+    const simChildrenOf = new Map();
+    const simNativeMounted = new Map();
+    const simTag = new Map();
+    const created = new Set();
+    const liveComposing = new Set(composingNodes.map(n => n.id));
+
+    simChildrenOf.set(null, Array.from(this.container.childNodes ?? []).map(c => this.identities.get(c)?.id ?? c));
+    for (const n of this.nodes.values()) {
+      let actualParent = n.parentId;
+      const pEl = n.el?.parentNode ?? null;
+      if (pEl === this.container) actualParent = null;
+      else if (pEl !== null) {
+        const pNode = this.identities.get(pEl);
+        actualParent = (pNode && this.nodes.get(pNode.id) === pNode) ? pNode.id : FOREIGN_PARENT;
+      }
+      simParentOf.set(n.id, actualParent);
+      simNativeMounted.set(n.id, Boolean(n.nativeMounted));
+      simTag.set(n.id, n.tag);
+      if (n.kind === 'element' && !n.nativeMounted && n.tag !== 'img' && n.tag !== 'hr') {
+        simChildrenOf.set(n.id, Array.from(n.el.childNodes ?? []).map(c => this.identities.get(c)?.id ?? c));
+      } else {
+        simChildrenOf.set(n.id, n.lpChildren.slice());
+      }
+    }
+
+    const subtreeContainsComposing = (rootId) => {
+      for (const cid of liveComposing) {
+        let cur = cid;
+        const seen = new Set();
+        while (cur !== undefined && cur !== null && cur !== FOREIGN_PARENT && !seen.has(cur)) {
+          if (cur === rootId) return true;
+          seen.add(cur);
+          cur = simParentOf.get(cur);
+        }
+      }
+      return false;
+    };
+
+    const isDescendant = (candidateId, ancestorId) => {
+      let cur = candidateId;
+      const seen = new Set();
+      while (cur !== undefined && cur !== null && cur !== FOREIGN_PARENT && !seen.has(cur)) {
+        if (cur === ancestorId) return true;
+        seen.add(cur);
+        cur = simParentOf.get(cur);
+      }
+      return false;
+    };
+
+    const removeSimSubtree = (rootId) => {
+      const prevParent = simParentOf.get(rootId);
+      if (prevParent !== undefined && prevParent !== FOREIGN_PARENT) {
+        const kids = simChildrenOf.get(prevParent);
+        if (kids) {
+          const idx = kids.indexOf(rootId);
+          if (idx >= 0) kids.splice(idx, 1);
+        }
+      }
+      const stack = [rootId];
+      const visited = new Set();
+      while (stack.length) {
+        const id = stack.pop();
+        if (visited.has(id)) continue;
+        visited.add(id);
+        const kids = simChildrenOf.get(id);
+        if (kids) {
+          for (const k of kids) if (typeof k === 'number') stack.push(k);
+        }
+        const live = this.nodes.get(id);
+        if (live) {
+          for (const k of live.lpChildren) stack.push(k);
+        }
+        liveComposing.delete(id);
+        simParentOf.delete(id);
+        simChildrenOf.delete(id);
+        simNativeMounted.delete(id);
+        simTag.delete(id);
+        created.delete(id);
+      }
+    };
+
+    for (const { op } of applied) {
+      if (liveComposing.size === 0) return;
+      if (op.type === 'remove') {
+        removeSimSubtree(op.id);
+        continue;
+      }
+      if (op.type === 'createElement' || op.type === 'createText') {
+        created.add(op.id);
+        liveComposing.delete(op.id);
+        simParentOf.set(op.id, null);
+        simChildrenOf.get(null).push(op.id);
+        simChildrenOf.set(op.id, []);
+        simTag.set(op.id, this.#tagFor(CREATE_KIND[op.type], null, op.props));
+        simNativeMounted.set(
+          op.id,
+          Boolean(op.props?.content?.kind === 'nativeView' && op.props.content.viewType && this.#resolveNativeView(op.props.content.viewType)),
+        );
+        continue;
+      }
+      if (op.type === 'setElement') {
+        const willMountNative = Boolean(
+          op.props?.content?.kind === 'nativeView' &&
+          op.props.content.viewType &&
+          this.#resolveNativeView(op.props.content.viewType),
+        );
+        if (willMountNative && subtreeContainsComposing(op.id)) {
+          throw this.#compositionRefusal(
+            'native-view-mount-detaches-composing',
+            op,
+            'Cannot mount a native view over an actively composing input without detaching it',
+          );
+        }
+        simNativeMounted.set(op.id, willMountNative);
+        continue;
+      }
+      if (op.type === 'place') {
+        if (!this.nodes.has(op.id) && !created.has(op.id)) continue;
+        const targetParentId = op.parent;
+        if (targetParentId !== null && !this.nodes.has(targetParentId) && !created.has(targetParentId)) continue;
+        const curParentId = simParentOf.get(op.id);
+        const hasComposing = subtreeContainsComposing(op.id);
+        if (hasComposing) {
+          if (targetParentId !== null && isDescendant(targetParentId, op.id)) {
+            throw this.#compositionRefusal(
+              'ancestor-cycle-unsupported',
+              op,
+              'Cannot move an actively composing subtree into its own descendant',
+            );
+          }
+          if (targetParentId !== null && (simNativeMounted.get(targetParentId) || simTag.get(targetParentId) === 'img' || simTag.get(targetParentId) === 'hr')) {
+            throw this.#compositionRefusal(
+              'native-or-void-container',
+              op,
+              'Cannot place an actively composing subtree into a native-mounted or void container',
+            );
+          }
+          const targetKids = simChildrenOf.get(targetParentId) ?? [];
+          const clamped = Math.max(0, op.index);
+          const curPos = curParentId === targetParentId ? targetKids.indexOf(op.id) : -1;
+          if (curPos >= 0) {
+            const targetIdx = Math.min(clamped, targetKids.length - 1);
+            if (targetIdx !== curPos) {
+              const el = this.nodes.get(op.id)?.el ?? null;
+              const parentEl = targetParentId === null ? this.container : (this.nodes.get(targetParentId)?.el ?? null);
+              const canAtomic = Boolean(el && parentEl && this.#canUseMoveBefore(parentEl, el, null))
+                || Boolean(created.has(targetParentId) && el && this.#canUseMoveBefore(this.container, el, null));
+              if (!canAtomic) {
+                const start = curPos < targetIdx ? curPos + 1 : targetIdx;
+                const end = curPos < targetIdx ? targetIdx : curPos - 1;
+                for (let i = start; i <= end; i++) {
+                  const sibId = targetKids[i];
+                  if (typeof sibId === 'number' && subtreeContainsComposing(sibId)) {
+                    throw this.#compositionRefusal(
+                      'conflicting-composing-siblings',
+                      op,
+                      'Cannot reorder two simultaneously composing siblings without Element.prototype.moveBefore',
+                    );
+                  }
+                }
+              }
+            }
+          } else {
+            const el = this.nodes.get(op.id)?.el ?? this.container;
+            const parentEl = targetParentId === null
+              ? this.container
+              : (this.nodes.get(targetParentId)?.el ?? (created.has(targetParentId) ? this.container : null));
+            const sameRoot = (typeof el?.getRootNode === 'function' && typeof parentEl?.getRootNode === 'function')
+              ? el.getRootNode() === parentEl.getRootNode()
+              : (el?.ownerDocument ?? null) === (parentEl?.ownerDocument ?? null);
+            if (!sameRoot) {
+              throw this.#compositionRefusal(
+                'cross-root-no-moveBefore',
+                op,
+                'Cannot reparent an actively composing subtree across different root trees',
+              );
+            }
+            if (typeof parentEl?.moveBefore !== 'function') {
+              throw this.#compositionRefusal(
+                'cross-parent-no-moveBefore',
+                op,
+                'Cannot reparent an actively composing subtree across parents without Element.prototype.moveBefore',
+              );
+            }
+            if (!el?.isConnected || !parentEl?.isConnected) {
+              throw this.#compositionRefusal(
+                'disconnected-moveBefore-unavailable',
+                op,
+                'Cannot reparent an actively composing subtree while disconnected without atomic moveBefore',
+              );
+            }
+          }
+        }
+        if (curParentId !== undefined && curParentId !== FOREIGN_PARENT) {
+          const prevKids = simChildrenOf.get(curParentId);
+          if (prevKids) {
+            const prevIdx = prevKids.indexOf(op.id);
+            if (prevIdx >= 0) prevKids.splice(prevIdx, 1);
+          }
+        }
+        simParentOf.set(op.id, targetParentId);
+        if (targetParentId === null || !(simNativeMounted.get(targetParentId) || simTag.get(targetParentId) === 'img' || simTag.get(targetParentId) === 'hr')) {
+          let targetKids = simChildrenOf.get(targetParentId);
+          if (!targetKids) { targetKids = []; simChildrenOf.set(targetParentId, targetKids); }
+          const insertIdx = Math.min(Math.max(0, op.index), targetKids.length);
+          targetKids.splice(insertIdx, 0, op.id);
+        }
+      }
+    }
+  }
+
+  preflight(applied, options = null) {
     const staged=new Map();
     for(const {op} of applied) {
       if(op.type==='remove') { staged.delete(op.id); continue; }
@@ -365,6 +587,7 @@ export class DomRenderer {
       }
       staged.set(op.id,{props:p});
     }
+    if (!options?.remounting) this.#preflightCompositionSafety(applied);
   }
   commit(applied) {
     this.preflight(applied);
@@ -1014,13 +1237,72 @@ export class DomRenderer {
     }
   }
 
+  #canUseMoveBefore(parent, el, ref = null) {
+    if (!parent || !el || typeof parent.moveBefore !== 'function') return false;
+    if (!el.isConnected || !parent.isConnected) return false;
+    if (el.parentNode === null || el === parent) return false;
+    if (el.nodeType !== 1 && el.nodeType !== 3 && el.nodeType !== 8) return false;
+    if (typeof el.contains === 'function' && el.contains(parent)) return false;
+    if (ref !== null && ref !== undefined && ref.parentNode !== parent) return false;
+    if (typeof el.getRootNode !== 'function' || typeof parent.getRootNode !== 'function') return false;
+    return el.getRootNode() === parent.getRootNode();
+  }
+
+  #subtreeHasComposing(el) {
+    if (!el) return false;
+    for (const node of this.nodes.values()) {
+      if (node.composing && node.el && (node.el === el || (typeof el.contains === 'function' && el.contains(node.el)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  #subtreeHasActive(el, active) {
+    return Boolean(active && el && (active === el || (typeof el.contains === 'function' && el.contains(active))));
+  }
+
+  #captureScrolls(el, out = []) {
+    const recordScroll = (nodeEl) => {
+      const sx = Number(nodeEl?.scrollLeft ?? 0);
+      const sy = Number(nodeEl?.scrollTop ?? 0);
+      if ((Number.isFinite(sx) && sx !== 0) || (Number.isFinite(sy) && sy !== 0)) {
+        out.push([nodeEl, Number.isFinite(sx) ? sx : 0, Number.isFinite(sy) ? sy : 0]);
+      }
+    };
+    if (el?.nodeType === 1) {
+      recordScroll(el);
+      if (typeof el.querySelectorAll === 'function') {
+        try {
+          for (const desc of el.querySelectorAll('*')) recordScroll(desc);
+        } catch { /* synthetic DOM without universal selector */ }
+      }
+    }
+    return out;
+  }
+
+  #restoreScrolls(scrolls) {
+    for (const [nodeEl, sx, sy] of scrolls) {
+      try { nodeEl.scrollLeft = sx; } catch {}
+      try { nodeEl.scrollTop = sy; } catch {}
+    }
+  }
+
   /**
    * Place `el` at post-detach child index `index` under `parent`.
-   * Prefers WHATWG atomic `parent.moveBefore` when supported and valid (preserving focus,
-   * selection, scroll offsets, and live IME composition across DOM reorder/reparenting).
-   * Falls back to detach + `insertBefore` with focus/selection/scroll restoration when
-   * `moveBefore` is unavailable or rejected; note that this compatibility fallback cannot
-   * keep a native browser IME composition session open across DOM detachment.
+   * 1. Prefers WHATWG atomic `parent.moveBefore` when spec preconditions hold
+   *    (preserves focus, selection, scroll offsets, and live IME composition across
+   *    same-parent reorder and same-root reparenting).
+   * 2. Same-parent compatibility path (when `moveBefore` is unavailable or rejected):
+   *    if `el` holds focus or live IME composition (and intervening siblings do not
+   *    also hold live composition), keeps `el` connected and relocates the intervening
+   *    siblings around `el` in exact order while preserving their scroll offsets.
+   *    This avoids detaching `el`, eliminating blur/focus churn and preserving live
+   *    IME preedit across arbitrary same-parent reorders.
+   * 3. Cross-parent / cross-root / rejected-`moveBefore` compatibility path:
+   *    refuses explicitly without detaching, clearing `node.composing`, or fabricating
+   *    `compositionend` if `el` holds an active composition; for non-composing subtrees,
+   *    uses `insertBefore` with scroll and focus/selection restoration.
    */
   #moveDomChild(parent, el, index) {
     const children = parent.childNodes;
@@ -1032,23 +1314,17 @@ export class DomRenderer {
       if (children[i] === el) { curPos = i; break; }
     }
     let ref;
+    let target = clamped;
     if (curPos >= 0) {
-      const target = Math.min(clamped, len - 1);
+      target = Math.min(clamped, len - 1);
       if (target === curPos) return;
       ref = target < curPos ? (children[target] ?? null) : (children[target + 1] ?? null);
     } else {
       ref = children[clamped] ?? null;
     }
 
-    if (
-      typeof parent.moveBefore === 'function' &&
-      el.isConnected &&
-      parent.isConnected &&
-      el.parentNode !== null &&
-      typeof el.getRootNode === 'function' &&
-      typeof parent.getRootNode === 'function' &&
-      el.getRootNode() === parent.getRootNode()
-    ) {
+    let moveBeforeRejected = false;
+    if (this.#canUseMoveBefore(parent, el, ref)) {
       try {
         parent.moveBefore(el, ref);
         this.stats.moved++;
@@ -1056,61 +1332,103 @@ export class DomRenderer {
         return;
       } catch {
         // Fall through to compatibility move when the engine rejects moveBefore.
+        moveBeforeRejected = true;
       }
     }
 
     const doc = this.document;
     const active = doc?.activeElement ?? null;
-    const containsActive = Boolean(
-      active && (active === el || (typeof el.contains === 'function' && el.contains(active)))
-    );
+    const elHasComposing = this.#subtreeHasComposing(el);
+    const elHasActive = this.#subtreeHasActive(el, active);
+
+    if (curPos >= 0 && (elHasComposing || elHasActive)) {
+      const start = curPos < target ? curPos + 1 : target;
+      const end = curPos < target ? target : curPos - 1;
+      const intervening = [];
+      let interveningHasComposing = false;
+      let interveningHasActive = false;
+      for (let i = start; i <= end; i++) {
+        const sib = children[i];
+        intervening.push(sib);
+        if (this.#subtreeHasComposing(sib)) interveningHasComposing = true;
+        if (this.#subtreeHasActive(sib, active)) interveningHasActive = true;
+      }
+
+      if (elHasComposing && interveningHasComposing) {
+        throw this.#compositionRefusal(
+          'conflicting-composing-siblings',
+          { type: 'place', index },
+          'Cannot reorder two simultaneously composing siblings without Element.prototype.moveBefore',
+        );
+      }
+
+      if (!interveningHasComposing && (elHasComposing || !interveningHasActive)) {
+        const anchorRef = curPos < target ? el : (children[curPos + 1] ?? null);
+        const scrolls = [];
+        for (const sib of intervening) this.#captureScrolls(sib, scrolls);
+        let sel = null;
+        if (interveningHasActive) {
+          try {
+            if (typeof active.selectionStart === 'number' && typeof active.selectionEnd === 'number') {
+              sel = [active.selectionStart, active.selectionEnd, active.selectionDirection ?? 'none'];
+            }
+          } catch { sel = null; }
+        }
+        this.#suppressMoveFocusEvents = true;
+        try {
+          for (const sib of intervening) {
+            parent.insertBefore(sib, anchorRef);
+          }
+          this.#restoreScrolls(scrolls);
+          if (interveningHasActive && doc?.activeElement !== active && active.isConnected && typeof active.focus === 'function') {
+            try { active.focus({ preventScroll: true }); } catch {}
+            if (sel && typeof active.setSelectionRange === 'function') {
+              try { active.setSelectionRange(sel[0], sel[1], sel[2]); } catch {}
+            }
+          }
+        } finally {
+          this.#suppressMoveFocusEvents = false;
+        }
+        this.stats.moved++;
+        this.stats.movedFallback++;
+        this.stats.movedFallbackAnchored++;
+        return;
+      }
+    }
+
+    if (elHasComposing && el.parentNode !== null) {
+      const sameRoot = (typeof el.getRootNode === 'function' && typeof parent.getRootNode === 'function')
+        ? el.getRootNode() === parent.getRootNode()
+        : (el.ownerDocument ?? null) === (parent.ownerDocument ?? null);
+      const reason = moveBeforeRejected
+        ? 'moveBefore-rejected'
+        : (!sameRoot
+          ? 'cross-root-no-moveBefore'
+          : (typeof parent.moveBefore !== 'function'
+            ? 'cross-parent-no-moveBefore'
+            : 'disconnected-moveBefore-unavailable'));
+      throw this.#compositionRefusal(
+        reason,
+        { type: 'place', index },
+        `Cannot preserve active IME composition across ${reason}`,
+      );
+    }
+
     let sel = null;
-    if (containsActive) {
+    if (elHasActive) {
       try {
         if (typeof active.selectionStart === 'number' && typeof active.selectionEnd === 'number') {
           sel = [active.selectionStart, active.selectionEnd, active.selectionDirection ?? 'none'];
         }
       } catch { sel = null; }
     }
-    const scrolls = [];
-    const recordScroll = (nodeEl) => {
-      const sx = Number(nodeEl?.scrollLeft ?? 0);
-      const sy = Number(nodeEl?.scrollTop ?? 0);
-      if ((Number.isFinite(sx) && sx !== 0) || (Number.isFinite(sy) && sy !== 0)) {
-        scrolls.push([nodeEl, Number.isFinite(sx) ? sx : 0, Number.isFinite(sy) ? sy : 0]);
-      }
-    };
-    if (el.nodeType === 1) {
-      recordScroll(el);
-      if (typeof el.querySelectorAll === 'function') {
-        try {
-          for (const desc of el.querySelectorAll('*')) recordScroll(desc);
-        } catch { /* synthetic DOM without universal selector */ }
-      }
-    }
+    const scrolls = this.#captureScrolls(el);
 
-    const wasConnected = Boolean(el.parentNode !== null);
     this.#suppressMoveFocusEvents = true;
     try {
-      if (typeof el.remove === 'function') el.remove();
-      parent.insertBefore(el, parent.childNodes[clamped] ?? null);
-      if (wasConnected) {
-        // Detaching a live DOM node aborts native IME composition ranges in engines such
-        // as Blink without necessarily firing `compositionend`. Clear any still-true
-        // `node.composing` inside the detached subtree so future `input` events are not
-        // permanently wedged while preserving `el.value` (unreported draft text).
-        for (const node of this.nodes.values()) {
-          if (node.composing && node.el && (node.el === el || (typeof el.contains === 'function' && el.contains(node.el)))) {
-            node.composing = false;
-            this.#pendingCompositionEnds.push(node.id);
-          }
-        }
-      }
-      for (const [nodeEl, sx, sy] of scrolls) {
-        try { nodeEl.scrollLeft = sx; } catch {}
-        try { nodeEl.scrollTop = sy; } catch {}
-      }
-      if (containsActive && doc?.activeElement !== active && active.isConnected && typeof active.focus === 'function') {
+      parent.insertBefore(el, ref);
+      this.#restoreScrolls(scrolls);
+      if (elHasActive && doc?.activeElement !== active && active.isConnected && typeof active.focus === 'function') {
         try { active.focus({ preventScroll: true }); } catch {}
         if (sel && typeof active.setSelectionRange === 'function') {
           try { active.setSelectionRange(sel[0], sel[1], sel[2]); } catch {}
