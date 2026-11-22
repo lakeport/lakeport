@@ -15,8 +15,9 @@ env:
 
 jobs:
   scripts-and-manifests:
-    name: Scripts & npm Manifests
+    name: Scripts, Manifests, Docs Hygiene & Workflow Verification
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -58,29 +59,94 @@ jobs:
             console.log(`Validated ${files.length} package.json manifests`);
           '
 
+      - name: Check documentation hygiene and fixture tests
+        id: docs_hygiene
+        run: |
+          python3 scripts/check-docs-hygiene.py --strict-baseline --check-fragments
+          python3 scripts/test-check-docs-hygiene.py
+
+      - name: Verify CI and release workflow gates
+        id: verify_workflows
+        run: |
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml
+          fi
+          python3 tests/workflows/verify_workflows.py
+
   c-sanitizers:
-    name: C FFI & Native Motion ASan/UBSan
+    name: Native Motion ASan/UBSan Tests & C FFI Compile Check
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install pinned Lean 4.35.0 via elan
+      - name: Compile and run native motion core tests (ASan/UBSan)
+        id: motion_core_san
+        run: |
+          out="${RUNNER_TEMP:-/tmp}/test_lp_gesture_spring_san"
+          cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ipackages/lakeport-native-motion/include \
+            packages/lakeport-native-motion/src/lp_gesture_spring.c \
+            packages/lakeport-native-motion/tests/test_lp_gesture_spring.c \
+            -lm -o "$out"
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+          UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+            "$out"
+          rm -f "$out"
+
+      - name: Compile and run native motion headless plugin tests (ASan/UBSan)
+        id: motion_plugin_san
+        run: |
+          out="${RUNNER_TEMP:-/tmp}/test_lp_gesture_spring_plugin_san"
+          cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -DLAKEPORT_PLUGIN_NO_GTK \
+            -Ipackages/lakeport-native-motion/include \
+            -Ipackages/lakeport-desktop/linux \
+            packages/lakeport-virtual/native/linux/lp_gesture_spring_plugin.c \
+            packages/lakeport-native-motion/tests/test_lp_gesture_spring_plugin.c \
+            -lm -o "$out"
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+          UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+            "$out"
+          rm -f "$out"
+
+      - name: Install pinned Lean 4.35.0 via elan (for cli_ffi.c headers)
         run: |
           curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
             | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Compile cli_ffi.c with -Wall -Wextra -fsanitize=address,undefined
+      - name: Compile-check cli_ffi.c with -Wall -Wextra -fsanitize=address,undefined (compile-only)
+        id: cli_ffi_compile
         run: |
           TC="$(lean --print-prefix)"
+          out="${RUNNER_TEMP:-/tmp}/cli_ffi_asan.o"
           cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-            -I"$TC/include" -c packages/lakeport-cli/c/cli_ffi.c -o /tmp/cli_ffi_asan.o
-          rm -f /tmp/cli_ffi_asan.o
+            -I"$TC/include" -c packages/lakeport-cli/c/cli_ffi.c -o "$out"
+          rm -f "$out"
+
+  web-motion-standalone:
+    name: Web Motion & Virtual Standalone Tests (Node)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run standalone web motion and virtual viewport tests
+        id: web_motion_test
+        run: node packages/lakeport-web/tests/motion_virtual_test.mjs
 
   cli-and-lean-verify:
     name: CLI, LSP, Lean Verifier & Router
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -147,6 +213,7 @@ jobs:
   cross-platform-cli-build:
     name: Cross-Platform CLI Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

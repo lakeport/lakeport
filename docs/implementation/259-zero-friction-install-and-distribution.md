@@ -95,18 +95,20 @@ Verified against an isolated clean `HEAD` SDK mirror + remapped closure receipt 
 
 ---
 
-## Honest Verification Matrix (Proved / Trusted / Unknown / Failed)
+## Honest Verification Matrix (Lean-Checked / Verified / Trusted / Unknown / Failed)
+
+> **Evidence taxonomy & reconciliation note (2026-11-22, pinned baseline `850eee95`):** Only the starter-template Lean theorem files checked by `lakeport check` (`AppLaws.lean`, `ThemeLaws.lean`, `RouteLaws.lean`, `CounterLaws.lean`, `Hmr.lean`) are Lean 4 kernel checks. The Wasm build, `diff -ru` parity, CLI compilation, `npm pack`, `package-cli.sh` / `install.sh`, `doctor` / `setup`, and `bash -n` / `node --check` rows below are compile, packaging, syntax, or runtime **empirical verifications**, not Lean proofs. Earlier blanket `Proved` labels in this table have been relabeled accurately while preserving every original observation and receipt verbatim. See [263 — Completion Register](263-completion-register-and-plan.md).
 
 | Gate | Status | Notes |
 | --- | --- | --- |
-| All 4 starter templates (`default`, `shadcn`, `mobile`, `blank`) `lakeport check` + Lean proofs | **Proved** | Zero errors, zero warnings; verified against clean `HEAD` SDK closure |
-| `default` starter `lakeport build web` (Lean 4.35 -> Wasm) | **Proved** | `app_lp2.wasm` (2.64 MB / 430 KB gz) + `bundle.css` + `index.html` emitted |
-| 4-template byte-for-byte parity (`Init.lean` vs `packages/create-lakeport`) | **Proved** | `diff -ru` clean across all 4 templates |
-| Owned Lean CLI modules (`Init`, `Toolchain`, `Doctor`, `Setup`) compile & run | **Proved** | Compiled under Lean `4.35.0` and verified via `lakeport-harness` + `lakeport-init` |
-| `npm pack --dry-run` (all 5 `@lakeport/cli-*` + `lakeport` + `create-lakeport`) | **Proved** | Verified clean package layouts & SHA-256 verification tests (`resolve.cjs`) |
-| `scripts/release/package-cli.sh` + `scripts/install.sh` (Linux x64) | **Proved** | Real tarball packaging, `file://` install, and tampered-hash rejection tested |
-| `lakeport doctor` & `lakeport setup --offline` isolated flows | **Proved** | Clean-machine no-crash, dry-run, hash-mismatch rejection, and offline bootstrap tested |
-| `bash -n`, `node --check`, JSON & YAML workflow validation | **Proved** | All shell, Node, JSON, and `.github/workflows/release-cli.yml` files parse cleanly |
+| All 4 starter templates (`default`, `shadcn`, `mobile`, `blank`) `lakeport check` + Lean proofs | **Lean-Checked (Template Laws)** | Zero errors, zero warnings; verified against clean `HEAD` SDK closure (template law theorems checked by Lean; CLI harness execution is empirical) |
+| `default` starter `lakeport build web` (Lean 4.35 -> Wasm) | **Build / Artifact-Verified (Empirical)** | `app_lp2.wasm` (2.64 MB / 430 KB gz) + `bundle.css` + `index.html` emitted |
+| 4-template byte-for-byte parity (`Init.lean` vs `packages/create-lakeport`) | **Runtime / Diff-Verified (Empirical)** | `diff -ru` clean across all 4 templates |
+| Owned Lean CLI modules (`Init`, `Toolchain`, `Doctor`, `Setup`) compile & run | **Compile / Runtime-Verified (Empirical)** | Compiled under Lean `4.35.0` and verified via `lakeport-harness` + `lakeport-init` |
+| `npm pack --dry-run` (all 5 `@lakeport/cli-*` + `lakeport` + `create-lakeport`) | **Runtime / Packaging-Verified (Empirical)** | Verified clean package layouts & SHA-256 verification tests (`resolve.cjs`) |
+| `scripts/release/package-cli.sh` + `scripts/install.sh` (Linux x64) | **Runtime / Packaging-Verified (Empirical)** | Real tarball packaging, `file://` install, and tampered-hash rejection tested |
+| `lakeport doctor` & `lakeport setup --offline` isolated flows | **Runtime-Verified (Empirical)** | Clean-machine no-crash, dry-run, hash-mismatch rejection, and offline bootstrap tested |
+| `bash -n`, `node --check`, JSON & YAML workflow validation | **Syntax / Static-Verified (Empirical)** | All shell, Node, JSON, and `.github/workflows/release-cli.yml` files parse cleanly |
 | `packages/lakeport-cli/build.sh` full unified `bin/lakeport` rebuild | **Unknown / Externally Blocked** | Shared checkout contains in-flight sibling edits in `NativeDeps/XmlMerge.lean` (thread #5, outside owned paths); not touched. Re-run `packages/lakeport-cli/build.sh` and `tests/portable-toolchain.py` once sibling branch settles. |
 | Native builds & execution on `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64` (`install.ps1`, `.github/workflows/release-cli.yml`) | **Unknown (Host OS Constraint)** | Host is Linux x64; non-linux-x64 packages carry `"status": "unbuilt"` until built on their respective GitHub Actions runners. |
 | Online network downloads in `lakeport setup` (`elan`, EMSDK, Tailwind GitHub release) | **Trusted / Unexecuted Online** | Command invocations, pinned URLs/versions, and SHA-256 verification paths implemented and tested offline/dry-run; live external network installs were not executed in this environment. |

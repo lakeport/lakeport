@@ -29,6 +29,7 @@ jobs:
   build-cli:
     name: Build & Package (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -184,9 +185,39 @@ jobs:
     name: Aggregate Checksums & Create GitHub Release
     needs: build-cli
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      release_mode: ${{ steps.mode.outputs.release_mode }}
+      github_release_status: ${{ steps.status.outputs.github_release_status }}
+      npm_publish_requested: ${{ steps.mode.outputs.npm_publish_requested }}
+      npm_publish_expected_status: ${{ steps.status.outputs.npm_publish_expected_status }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Determine release & publication mode
+        id: mode
+        shell: bash
+        env:
+          GITHUB_EVENT_NAME_VALUE: ${{ github.event_name }}
+          GITHUB_REF_VALUE: ${{ github.ref }}
+          INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME_VALUE:-}" == "push" && "${GITHUB_REF_VALUE:-}" == refs/tags/v* ]]; then
+            release_mode="tag-release"
+            npm_publish_requested="true"
+          elif [[ "${INPUT_PUBLISH_NPM:-}" == "true" ]]; then
+            release_mode="dispatch-publish-npm"
+            npm_publish_requested="true"
+          else
+            release_mode="dispatch-build-only"
+            npm_publish_requested="false"
+          fi
+          {
+            echo "release_mode=$release_mode"
+            echo "npm_publish_requested=$npm_publish_requested"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
@@ -223,18 +254,59 @@ jobs:
           cat "$DIST/SHA256SUMS.txt"
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        id: gh_release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ runner.temp }}/release-dist/*
           generate_release_notes: true
 
+      - name: Record release & npm publication status
+        id: status
+        shell: bash
+        env:
+          GH_RELEASE_OUTCOME: ${{ steps.gh_release.outcome }}
+          RELEASE_MODE: ${{ steps.mode.outputs.release_mode }}
+          NPM_PUBLISH_REQUESTED: ${{ steps.mode.outputs.npm_publish_requested }}
+        run: |
+          set -euo pipefail
+          if [ "${GH_RELEASE_OUTCOME:-}" = "success" ]; then
+            gh_status="published"
+          elif [ "${GH_RELEASE_OUTCOME:-}" = "skipped" ]; then
+            gh_status="skipped"
+          else
+            echo "Unexpected GitHub Release step outcome: ${GH_RELEASE_OUTCOME:-<empty>}" >&2
+            exit 1
+          fi
+          if [ "${NPM_PUBLISH_REQUESTED:-}" = "true" ]; then
+            npm_expected="requested"
+          else
+            npm_expected="skipped"
+          fi
+          {
+            echo "github_release_status=$gh_status"
+            echo "npm_publish_expected_status=$npm_expected"
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Lakeport Release Pipeline Status"
+              echo "- Release mode: \`${RELEASE_MODE:-unknown}\`"
+              echo "- GitHub Release: \`$gh_status\`"
+              echo "- npm publication: \`$npm_expected\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   publish-npm:
     name: Publish npm Packages
     needs: publish-release
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish_npm == true)
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish_npm == true
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      publish_status: ${{ steps.publish.outputs.publish_status }}
+      publish_reason: ${{ steps.publish.outputs.publish_reason }}
+      published_count: ${{ steps.publish.outputs.published_count }}
     steps:
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -248,15 +320,114 @@ jobs:
           path: ${{ runner.temp }}/all-artifacts
 
       - name: Publish platform @lakeport/cli-* packages first, then lakeport & create-lakeport
+        id: publish
+        shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          ARTIFACTS_DIR: ${{ runner.temp }}/all-artifacts
+          GITHUB_EVENT_NAME_VALUE: ${{ github.event_name }}
+          GITHUB_REF_VALUE: ${{ github.ref }}
+          INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN secret not configured; skipping npm publish."
-            exit 0
+          set -euo pipefail
+          shopt -s nullglob
+
+          trigger_desc="unknown"
+
+          fail_publish() {
+            local reason="$1"
+            local message="$2"
+            local count="${3:-0}"
+            echo "ERROR: $message" >&2
+            if [ -n "${GITHUB_OUTPUT:-}" ]; then
+              {
+                echo "publish_status=failed"
+                echo "publish_reason=$reason"
+                echo "published_count=$count"
+              } >> "$GITHUB_OUTPUT"
+            fi
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### npm Publication Failed"
+                echo "- Trigger: \`$trigger_desc\`"
+                echo "- Status: \`failed\` (\`$reason\`)"
+                echo "- Published count before failure: \`$count\`"
+                echo "- Detail: $message"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 1
+          }
+
+          if [[ "${GITHUB_EVENT_NAME_VALUE:-}" == "push" && "${GITHUB_REF_VALUE:-}" == refs/tags/v* ]]; then
+            trigger_desc="tag ${GITHUB_REF_VALUE}"
+          elif [[ "${INPUT_PUBLISH_NPM:-}" == "true" ]]; then
+            trigger_desc="workflow_dispatch (publish_npm=true)"
+          else
+            fail_publish "unexpected_trigger" "publish-npm invoked without an explicit publication trigger (event='${GITHUB_EVENT_NAME_VALUE:-}', ref='${GITHUB_REF_VALUE:-}', publish_npm='${INPUT_PUBLISH_NPM:-}')."
           fi
-          for tgz in "${{ runner.temp }}"/all-artifacts/release-*/npm/lakeport-cli-*.tgz; do
-            npm publish "$tgz" --access public --provenance
+
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            fail_publish "missing_npm_token" "npm publication was explicitly requested ($trigger_desc), but secrets.NPM_TOKEN is not configured."
+          fi
+
+          if [ -z "${ARTIFACTS_DIR:-}" ] || [ ! -d "$ARTIFACTS_DIR" ]; then
+            fail_publish "missing_artifacts_dir" "Downloaded release artifacts directory is missing: '${ARTIFACTS_DIR:-<unset>}'."
+          fi
+
+          expected_targets=(linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64)
+          cli_tarballs=()
+          missing=()
+
+          for target in "${expected_targets[@]}"; do
+            matches=("$ARTIFACTS_DIR/release-${target}/npm/lakeport-cli-${target}-"*.tgz)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              missing+=("@lakeport/cli-${target} (expected 1 tarball, found ${#matches[@]})")
+            else
+              cli_tarballs+=("${matches[0]}")
+            fi
           done
-          npm publish "$(ls "${{ runner.temp }}"/all-artifacts/release-linux-x64/npm/lakeport-*.tgz | grep -v cli- | head -n1)" --access public --provenance
-          npm publish "$(ls "${{ runner.temp }}"/all-artifacts/release-linux-x64/npm/create-lakeport-*.tgz | head -n1)" --access public --provenance
+
+          meta_tarballs=()
+          for tgz in "$ARTIFACTS_DIR/release-linux-x64/npm/lakeport-"*.tgz; do
+            base="$(basename "$tgz")"
+            if [[ "$base" != lakeport-cli-* ]]; then
+              meta_tarballs+=("$tgz")
+            fi
+          done
+          if [ "${#meta_tarballs[@]}" -ne 1 ]; then
+            missing+=("lakeport (expected 1 tarball in release-linux-x64/npm, found ${#meta_tarballs[@]})")
+          fi
+
+          create_tarballs=("$ARTIFACTS_DIR/release-linux-x64/npm/create-lakeport-"*.tgz)
+          if [ "${#create_tarballs[@]}" -ne 1 ]; then
+            missing+=("create-lakeport (expected 1 tarball in release-linux-x64/npm, found ${#create_tarballs[@]})")
+          fi
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            fail_publish "missing_tarballs" "Required npm tarballs missing or ambiguous for $trigger_desc: ${missing[*]}"
+          fi
+
+          published=()
+          for tgz in "${cli_tarballs[@]}" "${meta_tarballs[0]}" "${create_tarballs[0]}"; do
+            if ! npm publish "$tgz" --access public --provenance; then
+              published_list="${published[*]:-none}"
+              fail_publish "npm_publish_failed" "npm publish failed on $(basename "$tgz") after publishing ${#published[@]} package(s) [$published_list]; multi-package npm publication is non-atomic and partial registry state requires manual reconciliation." "${#published[@]}"
+            fi
+            published+=("$(basename "$tgz")")
+          done
+
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            {
+              echo "publish_status=published"
+              echo "publish_reason=ok"
+              echo "published_count=${#published[@]}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### npm Publication Succeeded"
+              echo "- Trigger: \`$trigger_desc\`"
+              echo "- Status: \`published\`"
+              echo "- Published packages (${#published[@]}): ${published[*]}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -14,57 +14,399 @@ export const HYDRATION_PRIORITY = Object.freeze({
   idle: 4,
 });
 
+function normalizeAbortError(reason) {
+  if (reason instanceof Error) return reason;
+  const msg = reason === undefined
+    ? 'Wasm instantiation aborted'
+    : `Wasm instantiation aborted: ${String(reason)}`;
+  const err = new Error(msg);
+  err.name = 'AbortError';
+  return err;
+}
+
+function cancelResponseBody(resp) {
+  try {
+    const body = resp?.body;
+    if (body && typeof body.cancel === 'function' && !body.locked) {
+      Promise.resolve(body.cancel()).catch(() => {});
+    }
+  } catch { /* best-effort stream cleanup */ }
+}
+
 /**
  * Create an Emscripten `instantiateWasm` hook that uses `WebAssembly.instantiateStreaming`
- * over HTTP(S) so browser compilation overlaps network transfer, falling back cleanly when
- * running in Node.js, `file://`, or behind a static server with a non-`application/wasm` MIME.
+ * over HTTP(S) so browser compilation overlaps network transfer, falling back cleanly to
+ * buffered compiled-Wasm `WebAssembly.instantiate` on non-`application/wasm` MIME or streaming
+ * failure, and returning `undefined` when running in Node.js or `file://`.
+ *
+ * Emscripten's `Module.instantiateWasm(imports, receiveInstance)` callback does not provide
+ * an async reject/abort callback; returning `{}` leaves `Module.ready` pending unless either
+ * `receiveInstance` runs or the caller settles via an external rejection/abort channel. The
+ * returned function therefore exposes:
+ *   - `hook.onFailure(listener)` — subscribes to terminal failure or abort (returns unsubscribe fn)
+ *   - `hook.settled` — lazy Promise resolving `{ instance, module, mode }` or rejecting on failure/abort
+ *   - `hook.abort(reason)` / `hook.dispose(reason)` — idempotent cancellation preventing late delivery
+ *   - `hook.state`, `hook.mode`, `hook.error`, `hook.deliverCount` — read-only lifecycle inspection
+ *
+ * Use `instantiateWasmModule(factory, factoryOpts, { streamingHook: hook, signal })` so
+ * Emscripten's `factory(factoryOpts)` settles immediately on async hook failure or abort.
  */
-export function createStreamingWasmHook(wasmUrl) {
-  const canStream =
-    typeof window !== 'undefined' &&
-    typeof fetch === 'function' &&
-    typeof WebAssembly !== 'undefined' &&
-    typeof WebAssembly.instantiateStreaming === 'function' &&
-    window.location &&
-    (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+export function createStreamingWasmHook(wasmUrl, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const win = 'window' in opts ? opts.window : (typeof window !== 'undefined' ? window : undefined);
+  const loc = 'location' in opts ? opts.location : win?.location;
+  const fetchImpl = 'fetch' in opts ? opts.fetch : (typeof fetch === 'function' ? fetch : undefined);
+  const wasmApi = 'WebAssembly' in opts ? opts.WebAssembly : (typeof WebAssembly !== 'undefined' ? WebAssembly : undefined);
 
-  if (!canStream || !wasmUrl) {
+  const canStream =
+    Boolean(loc) &&
+    typeof fetchImpl === 'function' &&
+    Boolean(wasmApi) &&
+    typeof wasmApi.instantiateStreaming === 'function' &&
+    (loc.protocol === 'http:' || loc.protocol === 'https:');
+
+  if (!canStream || !wasmUrl || typeof wasmUrl !== 'string') {
     return undefined;
   }
 
-  return function instantiateWasm(imports, receiveInstance) {
-    const resolvedUrl = new URL(wasmUrl, window.location.href).href;
-    const responsePromise = fetch(resolvedUrl, { credentials: 'same-origin' });
+  const baseUrl = typeof opts.baseUrl === 'string' && opts.baseUrl.length > 0 ? opts.baseUrl : loc.href;
+  try {
+    const parsed = new URL(wasmUrl, baseUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+  } catch {
+    // Malformed URL: retain hook so instantiation fails explicitly through the rejection channel.
+  }
+
+  let state = 'idle'; // 'idle' | 'pending' | 'ready' | 'failed' | 'aborted'
+  let mode = null; // null | 'streaming' | 'buffered'
+  let terminalError = null;
+  let readyValue = null;
+  let deliverCount = 0;
+  let fetchController = null;
+  let abortListenerCleanup = null;
+  const failureListeners = new Set();
+  const settleListeners = new Set();
+
+  const cleanupAbortListener = () => {
+    if (!abortListenerCleanup) return;
+    const fn = abortListenerCleanup;
+    abortListenerCleanup = null;
+    try { fn(); } catch {}
+  };
+
+  const notifyFailure = (err) => {
+    for (const fn of [...failureListeners]) {
+      failureListeners.delete(fn);
+      try { fn(err); } catch {}
+    }
+    for (const entry of [...settleListeners]) {
+      settleListeners.delete(entry);
+      try { entry.reject(err); } catch {}
+    }
+  };
+
+  const notifyReady = (value) => {
+    failureListeners.clear();
+    for (const entry of [...settleListeners]) {
+      settleListeners.delete(entry);
+      try { entry.resolve(value); } catch {}
+    }
+  };
+
+  const failHook = (err) => {
+    if (state !== 'idle' && state !== 'pending') return false;
+    const normalized = err instanceof Error ? err : new Error(String(err));
+    state = 'failed';
+    terminalError = normalized;
+    cleanupAbortListener();
+    try { fetchController?.abort?.(normalized); } catch {}
+    if (opts.logError !== false && typeof console !== 'undefined' && console.error) {
+      console.error('[lakeport] Wasm instantiation failed:', normalized);
+    }
+    if (typeof opts.onError === 'function') {
+      try { opts.onError(normalized); } catch {}
+    }
+    notifyFailure(normalized);
+    return true;
+  };
+
+  const abortHook = (reason) => {
+    if (state !== 'idle' && state !== 'pending') return false;
+    const err = normalizeAbortError(reason);
+    state = 'aborted';
+    terminalError = err;
+    cleanupAbortListener();
+    try { fetchController?.abort?.(err); } catch {}
+    if (typeof opts.onAbort === 'function') {
+      try { opts.onAbort(err); } catch {}
+    }
+    notifyFailure(err);
+    return true;
+  };
+
+  if (opts.signal) {
+    if (opts.signal.aborted) {
+      abortHook(opts.signal.reason);
+    } else if (typeof opts.signal.addEventListener === 'function') {
+      const onExternalAbort = () => abortHook(opts.signal.reason);
+      opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+      abortListenerCleanup = () => {
+        try { opts.signal.removeEventListener('abort', onExternalAbort); } catch {}
+      };
+    }
+  }
+
+  function instantiateWasm(imports, receiveInstance) {
+    if (state !== 'idle') {
+      // Never allow a second instantiation or double readiness delivery on the same hook.
+      // Returning `{}` synchronously prevents Emscripten from falling through to instantiateAsync.
+      return {};
+    }
+    if (opts.signal?.aborted) {
+      abortHook(opts.signal.reason);
+      return {};
+    }
+    if (typeof receiveInstance !== 'function') {
+      failHook(new TypeError('Emscripten instantiateWasm requires a receiveInstance callback'));
+      return {};
+    }
+
+    state = 'pending';
+    fetchController = typeof AbortController === 'function' ? new AbortController() : null;
 
     const instantiate = async () => {
-      const resp = await responsePromise;
-      if (!resp.ok) {
-        throw new Error(`Failed to fetch Wasm module (${resp.status} ${resp.statusText}): ${resolvedUrl}`);
+      const resolvedUrl = new URL(wasmUrl, baseUrl).href;
+      const fetchInit = fetchController
+        ? { credentials: 'same-origin', signal: fetchController.signal }
+        : { credentials: 'same-origin' };
+      const resp = await fetchImpl(resolvedUrl, fetchInit);
+      if (state !== 'pending') {
+        cancelResponseBody(resp);
+        return;
       }
-      const ct = (resp.headers && resp.headers.get('content-type')) || '';
-      if (ct.toLowerCase().includes('application/wasm')) {
+      if (!resp || !resp.ok) {
+        cancelResponseBody(resp);
+        const statusInfo = resp
+          ? `${resp.status}${resp.statusText ? ` ${resp.statusText}` : ''}`
+          : 'no response';
+        throw new Error(`Failed to fetch Wasm module (${statusInfo}): ${resolvedUrl}`);
+      }
+
+      const ct = (resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('content-type') : '') || '';
+      let result = null;
+      let usedMode = null;
+      let streamErr = null;
+
+      if (ct.toLowerCase().includes('application/wasm') && typeof resp.clone === 'function') {
         try {
-          const result = await WebAssembly.instantiateStreaming(Promise.resolve(resp.clone()), imports);
-          receiveInstance(result.instance, result.module);
-          return;
-        } catch (_streamErr) {
-          // Fall through to arrayBuffer instantiation on streaming failure
+          const streamResp = resp.clone();
+          result = await wasmApi.instantiateStreaming(Promise.resolve(streamResp), imports);
+          usedMode = 'streaming';
+          cancelResponseBody(resp);
+        } catch (err) {
+          streamErr = err;
+          if (state !== 'pending' || fetchController?.signal?.aborted) {
+            cancelResponseBody(resp);
+            throw err;
+          }
+          // Fall through to buffered compiled-Wasm instantiation on streaming failure
         }
       }
-      const buf = await resp.arrayBuffer();
-      const result = await WebAssembly.instantiate(buf, imports);
+
+      if (!result) {
+        if (state !== 'pending') {
+          cancelResponseBody(resp);
+          return;
+        }
+        const buf = await resp.arrayBuffer();
+        if (state !== 'pending') return;
+        try {
+          result = await wasmApi.instantiate(buf, imports);
+          usedMode = 'buffered';
+        } catch (bufErr) {
+          if (streamErr && bufErr && typeof bufErr === 'object' && !('cause' in bufErr)) {
+            try { bufErr.cause = streamErr; } catch {}
+          }
+          throw bufErr;
+        }
+      }
+
+      if (state !== 'pending') return;
+      if (!result || !result.instance) {
+        throw new Error(`Wasm instantiation returned no instance: ${resolvedUrl}`);
+      }
+      if (deliverCount > 0) return;
+
+      // Keep receiveInstance outside the streaming fallback try/catch so a delivery
+      // or initRuntime failure never triggers a second instantiation or double readiness.
+      deliverCount = 1;
+      mode = usedMode;
       receiveInstance(result.instance, result.module);
+
+      if (state !== 'pending') return;
+      state = 'ready';
+      readyValue = { instance: result.instance, module: result.module, mode: usedMode };
+      cleanupAbortListener();
+      notifyReady(readyValue);
     };
 
     instantiate().catch((err) => {
-      if (typeof console !== 'undefined' && console.error) {
-        console.error('[lakeport] Wasm instantiation failed:', err);
+      if (state !== 'pending') return;
+      if (fetchController?.signal?.aborted || opts.signal?.aborted) {
+        abortHook(opts.signal?.reason ?? fetchController?.signal?.reason ?? err);
+      } else {
+        failHook(err);
       }
     });
 
     return {};
+  }
+
+  instantiateWasm.abort = abortHook;
+  instantiateWasm.dispose = (reason = 'disposed') => abortHook(reason);
+  instantiateWasm.onFailure = (fn) => {
+    if (typeof fn !== 'function') return () => {};
+    if (state === 'failed' || state === 'aborted') {
+      fn(terminalError);
+      return () => {};
+    }
+    if (state === 'ready') return () => {};
+    failureListeners.add(fn);
+    return () => { failureListeners.delete(fn); };
   };
+  Object.defineProperties(instantiateWasm, {
+    state: { enumerable: true, get: () => state },
+    mode: { enumerable: true, get: () => mode },
+    error: { enumerable: true, get: () => terminalError },
+    deliverCount: { enumerable: true, get: () => deliverCount },
+    settled: {
+      enumerable: true,
+      get: () => {
+        if (state === 'ready') return Promise.resolve(readyValue);
+        if (state === 'failed' || state === 'aborted') return Promise.reject(terminalError);
+        return new Promise((resolve, reject) => {
+          settleListeners.add({ resolve, reject });
+        });
+      },
+    },
+  });
+
+  return instantiateWasm;
 }
+
+/**
+ * Invoke an Emscripten module factory with an optional `createStreamingWasmHook` and
+ * `AbortSignal`, guaranteeing single terminal settlement:
+ *   - Resolves only when `factory(opts)` resolves to the initialized module;
+ *   - Rejects immediately if the streaming hook fails/aborts, Emscripten calls `onAbort`,
+ *     `factory(opts)` rejects/throws, or `signal` aborts;
+ *   - Aborts the hook on external failure/cancellation and passes any late module to `onLateModule`.
+ */
+export async function instantiateWasmModule(factory, factoryOpts = {}, options = {}) {
+  const { streamingHook = null, signal = null, onLateModule = null } = options;
+
+  if (signal?.aborted) {
+    const err = normalizeAbortError(signal.reason);
+    try { streamingHook?.abort?.(err); } catch {}
+    throw err;
+  }
+  if (streamingHook) {
+    if (streamingHook.state === 'failed' || streamingHook.state === 'aborted') {
+      throw streamingHook.error ?? normalizeAbortError();
+    }
+    if (streamingHook.state && streamingHook.state !== 'idle') {
+      throw new Error(`streamingHook already in state '${streamingHook.state}' and cannot be reused`);
+    }
+  }
+
+  const opts = { ...factoryOpts };
+  const prevOnAbort = typeof opts.onAbort === 'function' ? opts.onAbort : null;
+
+  let settled = false;
+  let resolveOuter;
+  let rejectOuter;
+  const outerPromise = new Promise((resolve, reject) => {
+    resolveOuter = resolve;
+    rejectOuter = reject;
+  });
+
+  let unsubHookFailure = null;
+  let onSignalAbort = null;
+
+  const cleanup = () => {
+    if (unsubHookFailure) {
+      const fn = unsubHookFailure;
+      unsubHookFailure = null;
+      try { fn(); } catch {}
+    }
+    if (signal && onSignalAbort && typeof signal.removeEventListener === 'function') {
+      try { signal.removeEventListener('abort', onSignalAbort); } catch {}
+      onSignalAbort = null;
+    }
+  };
+
+  const finishResolve = (mod) => {
+    if (settled) {
+      if (typeof onLateModule === 'function') {
+        try { onLateModule(mod); } catch {}
+      }
+      return;
+    }
+    settled = true;
+    cleanup();
+    resolveOuter(mod);
+  };
+
+  const finishReject = (err, abortHookFlag = true) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    if (abortHookFlag) {
+      try { streamingHook?.abort?.(err); } catch {}
+    }
+    rejectOuter(err);
+  };
+
+  if (signal && typeof signal.addEventListener === 'function') {
+    onSignalAbort = () => finishReject(normalizeAbortError(signal.reason), true);
+    signal.addEventListener('abort', onSignalAbort, { once: true });
+  }
+
+  if (streamingHook) {
+    opts.instantiateWasm = streamingHook;
+    if (typeof streamingHook.onFailure === 'function') {
+      unsubHookFailure = streamingHook.onFailure((err) => {
+        finishReject(err, false);
+      });
+    }
+  }
+
+  opts.onAbort = (what) => {
+    if (prevOnAbort) {
+      try { prevOnAbort(what); } catch {}
+    }
+    const err = what instanceof Error ? what : new Error(`Wasm runtime aborted: ${String(what)}`);
+    finishReject(err, true);
+  };
+
+  let factoryPromise;
+  try {
+    factoryPromise = Promise.resolve(factory(opts));
+  } catch (syncErr) {
+    finishReject(syncErr, true);
+    return outerPromise;
+  }
+
+  factoryPromise.then(
+    (mod) => finishResolve(mod),
+    (err) => finishReject(err, true),
+  );
+
+  return outerPromise;
+}
+
 
 /**
  * Validate a parsed `hydration-manifest.json` object before trusting its chunk/route plan.
