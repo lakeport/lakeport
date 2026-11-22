@@ -1,0 +1,8 @@
+/* 04-css-math-units-083: Percentage height in a definite-height container with calc(50% - 1rem) (case 83) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: calc(100% / 4); height: calc(50% - 1rem); }
+.box2 { height: 25%; }

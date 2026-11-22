@@ -1,0 +1,6 @@
+/* 10-pseudo-visuals-041: repeating-linear + conic gradients, elliptical radius and outline-offset (case 41) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 102px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }

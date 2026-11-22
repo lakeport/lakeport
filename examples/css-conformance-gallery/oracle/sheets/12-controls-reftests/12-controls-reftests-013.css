@@ -1,0 +1,7 @@
+/* 12-controls-reftests-013: Ahem intrinsic <button> 6-glyph box (136x36) vs flat-px reference (case 13) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; display: flex; align-items: flex-start; }
+.subj { appearance: none; -webkit-appearance: none; display: inline-block; box-sizing: border-box; margin-left: 40px; margin-top: 18px; padding: 8px; border: 0; font-family: Ahem; font-size: 20px; line-height: 1; }
+.ref { position: absolute; left: 40px; top: 18px; width: 136px; height: 36px; }

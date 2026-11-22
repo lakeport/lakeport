@@ -1,0 +1,7 @@
+/* 01-cascade-layers-026: Unlayered normal rule overrides all @layer normal declarations (case 26) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 276px; height: 60px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 316px; height: 44px; padding-left: 20px; background-color: #2563eb; }

@@ -1,0 +1,369 @@
+/* Category sheet: 11-media-responsive (40 cases) */
+
+/* ---- 11-media-responsive-001: Responsive @media (375x812, dark=false, pattern #1) (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-002: Responsive @media (375x812, dark=true, pattern #2) (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-003: Responsive @media (768x1024, dark=false, pattern #3) (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-004: Responsive @media (768x1024, dark=true, pattern #4) (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-005: Responsive @media (1280x800, dark=false, pattern #1) (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-006: Responsive @media (1280x800, dark=true, pattern #2) (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-007: Responsive @media (375x812, dark=false, pattern #3) (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-008: Responsive @media (375x812, dark=true, pattern #4) (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-009: Responsive @media (768x1024, dark=false, pattern #1) (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-010: Responsive @media (768x1024, dark=true, pattern #2) (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-011: Responsive @media (1280x800, dark=false, pattern #3) (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-012: Responsive @media (1280x800, dark=true, pattern #4) (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-013: Responsive @media (375x812, dark=false, pattern #1) (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-014: Responsive @media (375x812, dark=true, pattern #2) (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-015: Responsive @media (768x1024, dark=false, pattern #3) (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-016: Responsive @media (768x1024, dark=true, pattern #4) (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-017: Responsive @media (1280x800, dark=false, pattern #1) (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-018: Responsive @media (1280x800, dark=true, pattern #2) (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-019: Responsive @media (375x812, dark=false, pattern #3) (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-020: Responsive @media (375x812, dark=true, pattern #4) (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-021: Responsive @media (768x1024, dark=false, pattern #1) (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-022: Responsive @media (768x1024, dark=true, pattern #2) (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-023: Responsive @media (1280x800, dark=false, pattern #3) (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-024: Responsive @media (1280x800, dark=true, pattern #4) (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-025: Responsive @media (375x812, dark=false, pattern #1) (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-026: Responsive @media (375x812, dark=true, pattern #2) (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-027: Responsive @media (768x1024, dark=false, pattern #3) (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-028: Responsive @media (768x1024, dark=true, pattern #4) (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-029: Responsive @media (1280x800, dark=false, pattern #1) (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }
+
+/* ---- 11-media-responsive-030: Responsive @media (1280x800, dark=true, pattern #2) (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 10px; }
+.panel { flex: 1 1 auto; height: 48px; }
+@media (width >= 768px) { .layout { flex-direction: row; gap: 16px; padding: 18px; } .panel { height: 72px; } }
+@media (max-width: 500px) { .panel { height: 44px; } }
+
+/* ---- 11-media-responsive-031: Responsive @media (375x812, dark=false, pattern #3) (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --card-h: 52px; --pad: 12px; }
+@media (prefers-color-scheme: dark) { :root { --card-h: 60px; } }
+@media (width >= 1024px) { :root { --pad: 28px; } }
+.layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; padding: var(--pad); }
+@media (width <= 600px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.panel { height: var(--card-h); }
+
+/* ---- 11-media-responsive-032: Responsive @media (375x812, dark=true, pattern #4) (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }
+
+/* ---- 11-media-responsive-033: Orientation / aspect-ratio / range media queries at 375x812 dark=false (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-034: Orientation / aspect-ratio / range media queries at 812x375 dark=false (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-035: Orientation / aspect-ratio / range media queries at 768x1024 dark=false (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-036: Orientation / aspect-ratio / range media queries at 1024x768 dark=false (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-037: Orientation / aspect-ratio / range media queries at 1280x800 dark=false (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-038: Orientation / aspect-ratio / range media queries at 1440x900 dark=false (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-039: Orientation / aspect-ratio / range media queries at 600x600 dark=true (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }
+
+/* ---- 11-media-responsive-040: Orientation / aspect-ratio / range media queries at 900x1200 dark=true (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }

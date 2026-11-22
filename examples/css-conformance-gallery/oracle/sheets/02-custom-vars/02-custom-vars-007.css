@@ -1,0 +1,6 @@
+/* 02-custom-vars-007: Root :root custom property inheritance into child box dimensions (case 7) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 175px; --box-h: 46px; --box-pad: 16px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }

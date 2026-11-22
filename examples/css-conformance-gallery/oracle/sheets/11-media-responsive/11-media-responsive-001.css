@@ -1,0 +1,8 @@
+/* 11-media-responsive-001: Responsive @media (375x812, dark=false, pattern #1) (case 1) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding: 12px; }
+.panel { height: 56px; background-color: #ffffff; color: #0f172a; }
+@media (min-width: 768px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; } }
+@media (min-width: 1024px) { .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 24px; } }
+@media (prefers-color-scheme: dark) { .panel { height: 64px; background-color: #111827; color: #f8fafc; } }

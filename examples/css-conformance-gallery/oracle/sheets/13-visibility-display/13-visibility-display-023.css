@@ -1,0 +1,9 @@
+/* 13-visibility-display-023: visibility: hidden block keeps its margin-box in normal block flow (case 23) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: block; width: 600px; padding: 10px; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; margin: 18px 0; }

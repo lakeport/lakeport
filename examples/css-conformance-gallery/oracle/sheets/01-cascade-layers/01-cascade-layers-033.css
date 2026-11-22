@@ -1,0 +1,8 @@
+/* 01-cascade-layers-033: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 33) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 358px !important; height: 60px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 318px !important; height: 84px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 298px !important; }

@@ -1,0 +1,8 @@
+/* 01-cascade-layers-012: Nested !important inversion between sublayer and outer layer (case 12) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 232px !important; height: 52px; } }
+@layer suite.skin { .target { width: 192px !important; height: 62px; } }
+@layer app { .target { width: 202px !important; height: 52px; } }
+.stage { width: 640px; height: 160px; display: flex; }

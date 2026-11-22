@@ -1,0 +1,6 @@
+/* 07-box-aspect-011: min-width / max-width precedence (min-width beats max-width beats width) (case 11) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 240px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }

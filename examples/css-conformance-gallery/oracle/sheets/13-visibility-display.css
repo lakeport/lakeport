@@ -1,0 +1,411 @@
+/* Category sheet: 13-visibility-display (40 cases) */
+
+/* ---- 13-visibility-display-001: visibility: hidden flex item keeps its box and its siblings' positions (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+
+/* ---- 13-visibility-display-002: display: none flex item generates no box; following sibling shifts left (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 14px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-003: visibility: visible child inside a visibility: hidden parent keeps geometry (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 18px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+.k { visibility: visible; }
+
+/* ---- 13-visibility-display-004: display: contents box vanishes; its child becomes the flex item (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 6px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: contents; }
+
+/* ---- 13-visibility-display-005: opacity: 0 is purely visual; geometry identical to opaque layout (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { opacity: 0; }
+
+/* ---- 13-visibility-display-006: Grid auto-placement skips a display: none item (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: grid; grid-template-columns: repeat(3, 100px); gap: 14px; width: 600px; align-items: start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-007: visibility: hidden block keeps its margin-box in normal block flow (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: block; width: 600px; padding: 10px; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; margin: 18px 0; }
+
+/* ---- 13-visibility-display-008: Column flex mixing display: none (i1) and visibility: hidden (i3) (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; flex-direction: column; gap: 6px; width: 600px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i1 { display: none; }
+.i3 { visibility: hidden; }
+
+/* ---- 13-visibility-display-009: visibility: hidden flex item keeps its box and its siblings' positions (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+
+/* ---- 13-visibility-display-010: display: none flex item generates no box; following sibling shifts left (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 14px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-011: visibility: visible child inside a visibility: hidden parent keeps geometry (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 18px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+.k { visibility: visible; }
+
+/* ---- 13-visibility-display-012: display: contents box vanishes; its child becomes the flex item (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 6px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: contents; }
+
+/* ---- 13-visibility-display-013: opacity: 0 is purely visual; geometry identical to opaque layout (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { opacity: 0; }
+
+/* ---- 13-visibility-display-014: Grid auto-placement skips a display: none item (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: grid; grid-template-columns: repeat(3, 100px); gap: 14px; width: 600px; align-items: start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-015: visibility: hidden block keeps its margin-box in normal block flow (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: block; width: 600px; padding: 10px; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; margin: 18px 0; }
+
+/* ---- 13-visibility-display-016: Column flex mixing display: none (i1) and visibility: hidden (i3) (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; flex-direction: column; gap: 6px; width: 600px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i1 { display: none; }
+.i3 { visibility: hidden; }
+
+/* ---- 13-visibility-display-017: visibility: hidden flex item keeps its box and its siblings' positions (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+
+/* ---- 13-visibility-display-018: display: none flex item generates no box; following sibling shifts left (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 14px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-019: visibility: visible child inside a visibility: hidden parent keeps geometry (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 18px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+.k { visibility: visible; }
+
+/* ---- 13-visibility-display-020: display: contents box vanishes; its child becomes the flex item (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 6px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: contents; }
+
+/* ---- 13-visibility-display-021: opacity: 0 is purely visual; geometry identical to opaque layout (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { opacity: 0; }
+
+/* ---- 13-visibility-display-022: Grid auto-placement skips a display: none item (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: grid; grid-template-columns: repeat(3, 100px); gap: 14px; width: 600px; align-items: start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-023: visibility: hidden block keeps its margin-box in normal block flow (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: block; width: 600px; padding: 10px; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; margin: 18px 0; }
+
+/* ---- 13-visibility-display-024: Column flex mixing display: none (i1) and visibility: hidden (i3) (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; flex-direction: column; gap: 6px; width: 600px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i1 { display: none; }
+.i3 { visibility: hidden; }
+
+/* ---- 13-visibility-display-025: visibility: hidden flex item keeps its box and its siblings' positions (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+
+/* ---- 13-visibility-display-026: display: none flex item generates no box; following sibling shifts left (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 14px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-027: visibility: visible child inside a visibility: hidden parent keeps geometry (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 18px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+.k { visibility: visible; }
+
+/* ---- 13-visibility-display-028: display: contents box vanishes; its child becomes the flex item (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 6px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: contents; }
+
+/* ---- 13-visibility-display-029: opacity: 0 is purely visual; geometry identical to opaque layout (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { opacity: 0; }
+
+/* ---- 13-visibility-display-030: Grid auto-placement skips a display: none item (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: grid; grid-template-columns: repeat(3, 100px); gap: 14px; width: 600px; align-items: start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-031: visibility: hidden block keeps its margin-box in normal block flow (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: block; width: 600px; padding: 10px; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; margin: 18px 0; }
+
+/* ---- 13-visibility-display-032: Column flex mixing display: none (i1) and visibility: hidden (i3) (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; flex-direction: column; gap: 6px; width: 600px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i1 { display: none; }
+.i3 { visibility: hidden; }
+
+/* ---- 13-visibility-display-033: visibility: hidden flex item keeps its box and its siblings' positions (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+
+/* ---- 13-visibility-display-034: display: none flex item generates no box; following sibling shifts left (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 14px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-035: visibility: visible child inside a visibility: hidden parent keeps geometry (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 18px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; }
+.k { visibility: visible; }
+
+/* ---- 13-visibility-display-036: display: contents box vanishes; its child becomes the flex item (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 6px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 110px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: contents; }
+
+/* ---- 13-visibility-display-037: opacity: 0 is purely visual; geometry identical to opaque layout (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; width: 600px; height: 100px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 130px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { opacity: 0; }
+
+/* ---- 13-visibility-display-038: Grid auto-placement skips a display: none item (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: grid; grid-template-columns: repeat(3, 100px); gap: 14px; width: 600px; align-items: start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { display: none; }
+
+/* ---- 13-visibility-display-039: visibility: hidden block keeps its margin-box in normal block flow (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: block; width: 600px; padding: 10px; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 170px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i2 { visibility: hidden; margin: 18px 0; }
+
+/* ---- 13-visibility-display-040: Column flex mixing display: none (i1) and visibility: hidden (i3) (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; flex-direction: column; gap: 6px; width: 600px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 90px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i1 { display: none; }
+.i3 { visibility: hidden; }

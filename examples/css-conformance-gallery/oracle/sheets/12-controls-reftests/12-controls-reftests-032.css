@@ -1,0 +1,8 @@
+/* 12-controls-reftests-032: Forced :hover and :disabled states resize appearance:none controls (case 32) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; gap: 10px; align-items: flex-start; width: 600px; }
+.btn { appearance: none; -webkit-appearance: none; display: block; width: 120px; height: 36px; border: 0; padding: 0; }
+.btn:hover { width: 160px; }
+.btn:disabled { height: 28px; }
+.in { appearance: none; -webkit-appearance: none; display: block; width: 140px; height: 28px; border: 2px solid #000000; padding: 0 4px; }

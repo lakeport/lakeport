@@ -1,0 +1,8 @@
+/* 05-flexbox-071: Column flex-wrap: wrap creates a second column at fixed height (case 71) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 8px; width: 540px; height: 200px; }
+.a { width: 100px; height: 90px; }
+.b { width: 120px; height: 80px; }
+.c { width: 90px; height: 70px; }
+.d { width: 110px; height: 60px; }

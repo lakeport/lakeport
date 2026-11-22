@@ -1,0 +1,7 @@
+/* 15-svg-viewbox-029: SVG width: 100% of a 72px grid track; height from viewBox 0 0 24 24 (case 29) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: start; width: 640px; }
+.icon { display: block; width: 100%; }
+.icon2 { display: block; width: 24px; height: 24px; }
+.label { width: 80px; height: 20px; }

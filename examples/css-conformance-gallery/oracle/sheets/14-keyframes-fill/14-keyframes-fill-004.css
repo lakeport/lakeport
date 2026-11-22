@@ -1,0 +1,10 @@
+/* 14-keyframes-fill-004: scale(2) resting transform (origin 0 0) doubles box and child rects (case 4) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { transform-origin: 0 0; }
+@keyframes lp-kf-4 { to { transform: scale(2); } }
+.box { animation: lp-kf-4 200ms linear -1s 1 forwards; }

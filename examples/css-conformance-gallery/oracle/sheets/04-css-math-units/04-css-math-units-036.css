@@ -1,0 +1,5 @@
+/* 04-css-math-units-036: clamp(min, preferred, max) across fluid % and rem bounds (case 36) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: clamp(120px, 30%, 265px); height: clamp(36px, 6vh, 64px); }

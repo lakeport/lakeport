@@ -1,0 +1,6 @@
+/* 10-pseudo-visuals-030: ::after full-inset decorative overlay inside relative card (case 30) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 80px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }

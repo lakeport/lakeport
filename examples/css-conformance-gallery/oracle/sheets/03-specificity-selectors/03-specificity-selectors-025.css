@@ -1,0 +1,7 @@
+/* 03-specificity-selectors-025: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 25) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 230px; height: 38px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }

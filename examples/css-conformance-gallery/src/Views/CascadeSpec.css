@@ -1,0 +1,108 @@
+/* Views/CascadeSpec.css — CSS Cascade Level 5 @layer, !important Inversion, var(), & Specificity */
+@layer reset {
+  .layerProbeBox {
+    background-color: #94a3b8;
+    border: 3px solid #64748b;
+  }
+  .layerProbeBox[data-important="true"] {
+    border-color: #16a34a !important;
+    background-color: var(--color-pass-soft) !important;
+    color: var(--color-pass-ink) !important;
+  }
+}
+
+@layer components {
+  .layerProbeBox {
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius-md);
+    background-color: #fef3c7;
+    border: 3px solid #d97706;
+    color: #78350f;
+    font-weight: 700;
+  }
+  .layerProbeBox[data-important="true"] {
+    border-color: #dc2626 !important;
+    background-color: #fee2e2 !important;
+  }
+}
+
+/* Unlayered normal rule beats all normal @layer rules, but loses to @layer reset !important! */
+.layerProbeBox {
+  background-color: var(--color-primary-soft);
+  border: 3px solid var(--color-primary);
+  color: var(--color-text);
+}
+
+.gridTwo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 820px) {
+  .gridTwo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+}
+
+.panelTitle {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.varInheritParent {
+  --color-accent: #0ea5e9;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.875rem;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--color-accent);
+  background-color: var(--color-surface);
+}
+
+.varInheritChild {
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-primary-soft);
+  border-left: 6px solid var(--color-accent, #ef4444);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.specStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+div.specRow {
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--color-border);
+  background-color: var(--color-surface);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+div.specRow[data-rank="class-attr"] {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+div.specRow[data-rank="class-attr"][data-featured="true"] {
+  border-color: var(--color-pass);
+  background-color: var(--color-pass-soft);
+  color: var(--color-pass-ink);
+}

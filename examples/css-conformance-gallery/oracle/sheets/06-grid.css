@@ -1,0 +1,768 @@
+/* Category sheet: 06-grid (108 cases) */
+
+/* ---- 06-grid-001: Fixed px + rem + % grid-template-columns with explicit gap (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 12px; width: 540px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-002: Flexible fr tracks (1fr 3fr 1fr) free-space partitioning (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 3fr 1fr; column-gap: 16px; row-gap: 10px; width: 600px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-003: minmax(min, max) track sizing with fixed + fr tracks (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 20px; width: 660px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-004: repeat(3, minmax(0, 1fr)) equal responsive grid columns (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 720px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-005: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 480px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-006: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 16px; width: 540px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-007: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 20px; justify-items: center; align-items: center; width: 600px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-008: Fixed px + rem + % grid-template-columns with explicit gap (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 8px; width: 660px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-009: Flexible fr tracks (1fr 1fr 1fr) free-space partitioning (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 12px; row-gap: 10px; width: 720px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-010: minmax(min, max) track sizing with fixed + fr tracks (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 16px; width: 480px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-011: repeat(4, minmax(0, 1fr)) equal responsive grid columns (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; width: 540px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-012: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 600px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-013: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 12px; width: 660px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-014: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 16px; justify-items: center; align-items: center; width: 720px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-015: Fixed px + rem + % grid-template-columns with explicit gap (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 20px; width: 480px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-016: Flexible fr tracks (1fr 2fr 1fr) free-space partitioning (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 2fr 1fr; column-gap: 8px; row-gap: 10px; width: 540px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-017: minmax(min, max) track sizing with fixed + fr tracks (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 12px; width: 600px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-018: repeat(2, minmax(0, 1fr)) equal responsive grid columns (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; width: 660px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-019: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; width: 720px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-020: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 8px; width: 480px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-021: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 12px; justify-items: center; align-items: center; width: 540px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-022: Fixed px + rem + % grid-template-columns with explicit gap (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 16px; width: 600px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-023: Flexible fr tracks (1fr 3fr 1fr) free-space partitioning (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 3fr 1fr; column-gap: 20px; row-gap: 10px; width: 660px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-024: minmax(min, max) track sizing with fixed + fr tracks (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 8px; width: 720px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-025: repeat(3, minmax(0, 1fr)) equal responsive grid columns (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 480px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-026: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; width: 540px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-027: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 20px; width: 600px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-028: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 8px; justify-items: center; align-items: center; width: 660px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-029: Fixed px + rem + % grid-template-columns with explicit gap (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 12px; width: 720px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-030: Flexible fr tracks (1fr 1fr 1fr) free-space partitioning (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 16px; row-gap: 10px; width: 480px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-031: minmax(min, max) track sizing with fixed + fr tracks (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 20px; width: 540px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-032: repeat(4, minmax(0, 1fr)) equal responsive grid columns (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: 600px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-033: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 660px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-034: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 16px; width: 720px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-035: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 20px; justify-items: center; align-items: center; width: 480px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-036: Fixed px + rem + % grid-template-columns with explicit gap (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 8px; width: 540px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-037: Flexible fr tracks (1fr 2fr 1fr) free-space partitioning (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 2fr 1fr; column-gap: 12px; row-gap: 10px; width: 600px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-038: minmax(min, max) track sizing with fixed + fr tracks (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 16px; width: 660px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-039: repeat(2, minmax(0, 1fr)) equal responsive grid columns (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; width: 720px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-040: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 480px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-041: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 12px; width: 540px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-042: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 16px; justify-items: center; align-items: center; width: 600px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-043: Fixed px + rem + % grid-template-columns with explicit gap (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 20px; width: 660px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-044: Flexible fr tracks (1fr 3fr 1fr) free-space partitioning (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 3fr 1fr; column-gap: 8px; row-gap: 10px; width: 720px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-045: minmax(min, max) track sizing with fixed + fr tracks (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 12px; width: 480px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-046: repeat(3, minmax(0, 1fr)) equal responsive grid columns (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; width: 540px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-047: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; width: 600px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-048: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 8px; width: 660px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-049: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 12px; justify-items: center; align-items: center; width: 720px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-050: Fixed px + rem + % grid-template-columns with explicit gap (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 16px; width: 480px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-051: Flexible fr tracks (1fr 1fr 1fr) free-space partitioning (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 20px; row-gap: 10px; width: 540px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-052: minmax(min, max) track sizing with fixed + fr tracks (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 8px; width: 600px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-053: repeat(4, minmax(0, 1fr)) equal responsive grid columns (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; width: 660px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-054: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; width: 720px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-055: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 20px; width: 480px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-056: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 8px; justify-items: center; align-items: center; width: 540px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-057: Fixed px + rem + % grid-template-columns with explicit gap (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 12px; width: 600px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-058: Flexible fr tracks (1fr 2fr 1fr) free-space partitioning (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 2fr 1fr; column-gap: 16px; row-gap: 10px; width: 660px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-059: minmax(min, max) track sizing with fixed + fr tracks (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 20px; width: 720px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-060: repeat(2, minmax(0, 1fr)) equal responsive grid columns (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 480px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-061: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 540px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-062: Two-dimensional grid-row: span 2 + grid-auto-flow: row dense packing (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 44px; grid-auto-flow: row dense; gap: 16px; width: 600px; }
+.c1 { grid-column: 2 / 4; }
+.c2 { grid-row: span 2; }
+.c3 { }
+.c4 { }
+
+/* ---- 06-grid-063: Grid cell alignment (justify-items, align-items, justify-self, align-self) (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 80px 80px; gap: 20px; justify-items: center; align-items: center; width: 660px; }
+.c1 { width: 100px; height: 40px; }
+.c2 { width: 120px; height: 44px; justify-self: end; align-self: start; }
+.c3 { width: 90px; height: 36px; justify-self: start; align-self: end; }
+.c4 { justify-self: stretch; align-self: stretch; }
+
+/* ---- 06-grid-064: Fixed px + rem + % grid-template-columns with explicit gap (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 120px 6rem 25%; gap: 8px; width: 720px; padding: 12px; }
+.cell { height: 48px; }
+
+/* ---- 06-grid-065: Flexible fr tracks (1fr 3fr 1fr) free-space partitioning (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 3fr 1fr; column-gap: 12px; row-gap: 10px; width: 480px; padding: 8px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-066: minmax(min, max) track sizing with fixed + fr tracks (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(100px, 160px) minmax(120px, 1fr) 90px; gap: 16px; width: 540px; }
+.cell { height: 52px; }
+
+/* ---- 06-grid-067: repeat(3, minmax(0, 1fr)) equal responsive grid columns (case 67) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; width: 600px; padding: 10px; }
+.cell { height: 46px; }
+
+/* ---- 06-grid-068: Explicit grid-column: 1 / -1 banner + span 2 feature cell (case 68) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 660px; }
+.c1 { grid-column: 1 / -1; height: 40px; }
+.c2 { grid-column: span 2; height: 60px; }
+.c3 { height: 60px; }
+.c4 { grid-column: 1 / 4; height: 36px; }
+
+/* ---- 06-grid-069: repeat(auto-fill, minmax(110px, 1fr)) track count and sizing (case 69) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; width: 510px; }
+.cell { height: 40px; }
+
+/* ---- 06-grid-070: repeat(auto-fit, minmax(70px, 1fr)) collapses empty tracks so 5 items expand (case 70) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 14px; width: 680px; }
+.cell { height: 36px; }
+
+/* ---- 06-grid-071: grid-column: 1 / -1 and 2 / -1 with explicit rows and grid-row: 2 / 4 (case 71) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 50px 70px 30px; gap: 18px; width: 610px; }
+.c1 { grid-column: 1 / -1; }
+.c2 { grid-column: 2 / -1; }
+.c5 { grid-row: 2 / 4; grid-column: 1; }
+
+/* ---- 06-grid-072: span N placement (span 3, 2 / span 2, span 4) in a 4-column grid (case 72) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 40px; gap: 6px; width: 660px; }
+.c1 { grid-column: span 3; }
+.c3 { grid-column: 2 / span 2; }
+.c4 { grid-column: span 4; }
+
+/* ---- 06-grid-073: grid-template-areas head/side/main/foot with an implicit extra row (case 73) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-areas: "head head head" "side main main" "foot foot foot"; grid-template-columns: 120px 1fr 1fr; grid-template-rows: 40px 100px 30px; gap: 10px; width: 460px; }
+.c1 { grid-area: head; }
+.c2 { grid-area: side; }
+.c3 { grid-area: main; }
+.c4 { grid-area: foot; }
+.c5 { height: 20px; }
+
+/* ---- 06-grid-074: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr) free-space sizing (case 74) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr); gap: 14px; width: 510px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-075: Percentage tracks (20% 30% 1fr) and percentage column-gap in padded grid (case 75) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 20% 30% 1fr; column-gap: 4%; row-gap: 18px; width: 560px; padding: 10px; }
+.cell { height: 32px; }
+
+/* ---- 06-grid-076: grid-auto-flow: column with grid-auto-columns: minmax(70px, 1fr) (case 76) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 50px); grid-auto-columns: minmax(70px, 1fr); gap: 6px; width: 610px; }
+
+/* ---- 06-grid-077: repeat(auto-fill, minmax(110px, 1fr)) track count and sizing (case 77) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; width: 660px; }
+.cell { height: 40px; }
+
+/* ---- 06-grid-078: repeat(auto-fit, minmax(70px, 1fr)) collapses empty tracks so 5 items expand (case 78) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 14px; width: 580px; }
+.cell { height: 36px; }
+
+/* ---- 06-grid-079: grid-column: 1 / -1 and 2 / -1 with explicit rows and grid-row: 2 / 4 (case 79) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 50px 70px 30px; gap: 18px; width: 510px; }
+.c1 { grid-column: 1 / -1; }
+.c2 { grid-column: 2 / -1; }
+.c5 { grid-row: 2 / 4; grid-column: 1; }
+
+/* ---- 06-grid-080: span N placement (span 3, 2 / span 2, span 4) in a 4-column grid (case 80) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 40px; gap: 6px; width: 560px; }
+.c1 { grid-column: span 3; }
+.c3 { grid-column: 2 / span 2; }
+.c4 { grid-column: span 4; }
+
+/* ---- 06-grid-081: grid-template-areas head/side/main/foot with an implicit extra row (case 81) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-areas: "head head head" "side main main" "foot foot foot"; grid-template-columns: 120px 1fr 1fr; grid-template-rows: 40px 100px 30px; gap: 10px; width: 610px; }
+.c1 { grid-area: head; }
+.c2 { grid-area: side; }
+.c3 { grid-area: main; }
+.c4 { grid-area: foot; }
+.c5 { height: 20px; }
+
+/* ---- 06-grid-082: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr) free-space sizing (case 82) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr); gap: 14px; width: 660px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-083: Percentage tracks (20% 30% 1fr) and percentage column-gap in padded grid (case 83) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 20% 30% 1fr; column-gap: 4%; row-gap: 18px; width: 460px; padding: 10px; }
+.cell { height: 32px; }
+
+/* ---- 06-grid-084: grid-auto-flow: column with grid-auto-columns: minmax(70px, 1fr) (case 84) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 50px); grid-auto-columns: minmax(70px, 1fr); gap: 6px; width: 510px; }
+
+/* ---- 06-grid-085: repeat(auto-fill, minmax(110px, 1fr)) track count and sizing (case 85) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; width: 560px; }
+.cell { height: 40px; }
+
+/* ---- 06-grid-086: repeat(auto-fit, minmax(70px, 1fr)) collapses empty tracks so 5 items expand (case 86) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 14px; width: 730px; }
+.cell { height: 36px; }
+
+/* ---- 06-grid-087: grid-column: 1 / -1 and 2 / -1 with explicit rows and grid-row: 2 / 4 (case 87) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 50px 70px 30px; gap: 18px; width: 660px; }
+.c1 { grid-column: 1 / -1; }
+.c2 { grid-column: 2 / -1; }
+.c5 { grid-row: 2 / 4; grid-column: 1; }
+
+/* ---- 06-grid-088: span N placement (span 3, 2 / span 2, span 4) in a 4-column grid (case 88) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 40px; gap: 6px; width: 460px; }
+.c1 { grid-column: span 3; }
+.c3 { grid-column: 2 / span 2; }
+.c4 { grid-column: span 4; }
+
+/* ---- 06-grid-089: grid-template-areas head/side/main/foot with an implicit extra row (case 89) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-areas: "head head head" "side main main" "foot foot foot"; grid-template-columns: 120px 1fr 1fr; grid-template-rows: 40px 100px 30px; gap: 10px; width: 510px; }
+.c1 { grid-area: head; }
+.c2 { grid-area: side; }
+.c3 { grid-area: main; }
+.c4 { grid-area: foot; }
+.c5 { height: 20px; }
+
+/* ---- 06-grid-090: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr) free-space sizing (case 90) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr); gap: 14px; width: 560px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-091: Percentage tracks (20% 30% 1fr) and percentage column-gap in padded grid (case 91) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 20% 30% 1fr; column-gap: 4%; row-gap: 18px; width: 610px; padding: 10px; }
+.cell { height: 32px; }
+
+/* ---- 06-grid-092: grid-auto-flow: column with grid-auto-columns: minmax(70px, 1fr) (case 92) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 50px); grid-auto-columns: minmax(70px, 1fr); gap: 6px; width: 660px; }
+
+/* ---- 06-grid-093: repeat(auto-fill, minmax(110px, 1fr)) track count and sizing (case 93) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; width: 460px; }
+.cell { height: 40px; }
+
+/* ---- 06-grid-094: repeat(auto-fit, minmax(70px, 1fr)) collapses empty tracks so 5 items expand (case 94) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 14px; width: 630px; }
+.cell { height: 36px; }
+
+/* ---- 06-grid-095: grid-column: 1 / -1 and 2 / -1 with explicit rows and grid-row: 2 / 4 (case 95) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 50px 70px 30px; gap: 18px; width: 560px; }
+.c1 { grid-column: 1 / -1; }
+.c2 { grid-column: 2 / -1; }
+.c5 { grid-row: 2 / 4; grid-column: 1; }
+
+/* ---- 06-grid-096: span N placement (span 3, 2 / span 2, span 4) in a 4-column grid (case 96) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 40px; gap: 6px; width: 610px; }
+.c1 { grid-column: span 3; }
+.c3 { grid-column: 2 / span 2; }
+.c4 { grid-column: span 4; }
+
+/* ---- 06-grid-097: grid-template-areas head/side/main/foot with an implicit extra row (case 97) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-areas: "head head head" "side main main" "foot foot foot"; grid-template-columns: 120px 1fr 1fr; grid-template-rows: 40px 100px 30px; gap: 10px; width: 660px; }
+.c1 { grid-area: head; }
+.c2 { grid-area: side; }
+.c3 { grid-area: main; }
+.c4 { grid-area: foot; }
+.c5 { height: 20px; }
+
+/* ---- 06-grid-098: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr) free-space sizing (case 98) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr); gap: 14px; width: 460px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-099: Percentage tracks (20% 30% 1fr) and percentage column-gap in padded grid (case 99) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 20% 30% 1fr; column-gap: 4%; row-gap: 18px; width: 510px; padding: 10px; }
+.cell { height: 32px; }
+
+/* ---- 06-grid-100: grid-auto-flow: column with grid-auto-columns: minmax(70px, 1fr) (case 100) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 50px); grid-auto-columns: minmax(70px, 1fr); gap: 6px; width: 560px; }
+
+/* ---- 06-grid-101: repeat(auto-fill, minmax(110px, 1fr)) track count and sizing (case 101) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; width: 610px; }
+.cell { height: 40px; }
+
+/* ---- 06-grid-102: repeat(auto-fit, minmax(70px, 1fr)) collapses empty tracks so 5 items expand (case 102) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 14px; width: 780px; }
+.cell { height: 36px; }
+
+/* ---- 06-grid-103: grid-column: 1 / -1 and 2 / -1 with explicit rows and grid-row: 2 / 4 (case 103) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 50px 70px 30px; gap: 18px; width: 460px; }
+.c1 { grid-column: 1 / -1; }
+.c2 { grid-column: 2 / -1; }
+.c5 { grid-row: 2 / 4; grid-column: 1; }
+
+/* ---- 06-grid-104: span N placement (span 3, 2 / span 2, span 4) in a 4-column grid (case 104) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 40px; gap: 6px; width: 510px; }
+.c1 { grid-column: span 3; }
+.c3 { grid-column: 2 / span 2; }
+.c4 { grid-column: span 4; }
+
+/* ---- 06-grid-105: grid-template-areas head/side/main/foot with an implicit extra row (case 105) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-areas: "head head head" "side main main" "foot foot foot"; grid-template-columns: 120px 1fr 1fr; grid-template-rows: 40px 100px 30px; gap: 10px; width: 560px; }
+.c1 { grid-area: head; }
+.c2 { grid-area: side; }
+.c3 { grid-area: main; }
+.c4 { grid-area: foot; }
+.c5 { height: 20px; }
+
+/* ---- 06-grid-106: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr) free-space sizing (case 106) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr); gap: 14px; width: 610px; }
+.cell { height: 44px; }
+
+/* ---- 06-grid-107: Percentage tracks (20% 30% 1fr) and percentage column-gap in padded grid (case 107) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 20% 30% 1fr; column-gap: 4%; row-gap: 18px; width: 660px; padding: 10px; }
+.cell { height: 32px; }
+
+/* ---- 06-grid-108: grid-auto-flow: column with grid-auto-columns: minmax(70px, 1fr) (case 108) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 50px); grid-auto-columns: minmax(70px, 1fr); gap: 6px; width: 460px; }

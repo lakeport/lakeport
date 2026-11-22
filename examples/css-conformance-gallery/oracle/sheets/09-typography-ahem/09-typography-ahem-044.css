@@ -1,0 +1,5 @@
+/* 09-typography-ahem-044: white-space: nowrap keeps one overflowing line in a 96px box (case 44) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 96px; font-family: Ahem; font-size: 24px; line-height: 1; white-space: nowrap; }

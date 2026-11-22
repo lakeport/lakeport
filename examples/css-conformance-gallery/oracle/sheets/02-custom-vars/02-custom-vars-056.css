@@ -1,0 +1,9 @@
+/* 02-custom-vars-056: @property inherits:false blocks inheritance; child sees initial-value (case 56) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@property --lpw-56 { syntax: '<length>'; inherits: false; initial-value: 50px; }
+.stage { --lpw-56: 300px; }
+.mid { height: var(--lpw-56); }
+.leaf { width: calc(var(--lpw-56) + 224px); height: 52px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }

@@ -1,0 +1,6 @@
+/* 07-box-aspect-010: aspect-ratio clamped by max-height / min-height constraints (case 10) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 120px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }

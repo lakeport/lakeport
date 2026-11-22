@@ -1,0 +1,621 @@
+/* Category sheet: 01-cascade-layers (72 cases) */
+
+/* ---- 01-cascade-layers-001: Declared @layer order: utilities beats components despite lower specificity (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 126px; height: 56px; background-color: #ef4444; } }
+@layer utilities { .target { width: 166px; height: 44px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-002: Unlayered normal rule overrides all @layer normal declarations (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 132px; height: 68px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 172px; height: 52px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-003: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 178px !important; height: 60px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 138px !important; height: 84px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 118px !important; }
+
+/* ---- 01-cascade-layers-004: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 134px; height: 68px; } }
+@layer design.components { .target { width: 144px; height: 76px; } }
+@layer design { .target { width: 184px; height: 68px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-005: Re-opened @layer block appends to first-declared layer position (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 190px; height: 36px; margin-left: 20px; } }
+@layer alpha { .target { width: 150px; height: 56px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-006: Nested !important inversion between sublayer and outer layer (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 196px !important; height: 44px; } }
+@layer suite.skin { .target { width: 156px !important; height: 54px; } }
+@layer app { .target { width: 166px !important; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-007: Declared @layer order: utilities beats components despite lower specificity (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 162px; height: 64px; background-color: #ef4444; } }
+@layer utilities { .target { width: 202px; height: 52px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-008: Unlayered normal rule overrides all @layer normal declarations (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 168px; height: 76px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 208px; height: 60px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-009: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 214px !important; height: 68px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 174px !important; height: 92px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 154px !important; }
+
+/* ---- 01-cascade-layers-010: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 170px; height: 36px; } }
+@layer design.components { .target { width: 180px; height: 44px; } }
+@layer design { .target { width: 220px; height: 36px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-011: Re-opened @layer block appends to first-declared layer position (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 226px; height: 44px; margin-left: 16px; } }
+@layer alpha { .target { width: 186px; height: 64px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-012: Nested !important inversion between sublayer and outer layer (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 232px !important; height: 52px; } }
+@layer suite.skin { .target { width: 192px !important; height: 62px; } }
+@layer app { .target { width: 202px !important; height: 52px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-013: Declared @layer order: utilities beats components despite lower specificity (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 198px; height: 72px; background-color: #ef4444; } }
+@layer utilities { .target { width: 238px; height: 60px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-014: Unlayered normal rule overrides all @layer normal declarations (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 204px; height: 84px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 244px; height: 68px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-015: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 250px !important; height: 36px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 210px !important; height: 60px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 190px !important; }
+
+/* ---- 01-cascade-layers-016: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 206px; height: 44px; } }
+@layer design.components { .target { width: 216px; height: 52px; } }
+@layer design { .target { width: 256px; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-017: Re-opened @layer block appends to first-declared layer position (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 262px; height: 52px; margin-left: 12px; } }
+@layer alpha { .target { width: 222px; height: 72px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-018: Nested !important inversion between sublayer and outer layer (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 268px !important; height: 60px; } }
+@layer suite.skin { .target { width: 228px !important; height: 70px; } }
+@layer app { .target { width: 238px !important; height: 60px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-019: Declared @layer order: utilities beats components despite lower specificity (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 234px; height: 80px; background-color: #ef4444; } }
+@layer utilities { .target { width: 274px; height: 68px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-020: Unlayered normal rule overrides all @layer normal declarations (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 240px; height: 52px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 280px; height: 36px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-021: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 286px !important; height: 44px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 246px !important; height: 68px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 226px !important; }
+
+/* ---- 01-cascade-layers-022: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 242px; height: 52px; } }
+@layer design.components { .target { width: 252px; height: 60px; } }
+@layer design { .target { width: 292px; height: 52px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-023: Re-opened @layer block appends to first-declared layer position (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 298px; height: 60px; margin-left: 8px; } }
+@layer alpha { .target { width: 258px; height: 80px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-024: Nested !important inversion between sublayer and outer layer (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 304px !important; height: 68px; } }
+@layer suite.skin { .target { width: 264px !important; height: 78px; } }
+@layer app { .target { width: 274px !important; height: 68px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-025: Declared @layer order: utilities beats components despite lower specificity (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 270px; height: 48px; background-color: #ef4444; } }
+@layer utilities { .target { width: 310px; height: 36px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-026: Unlayered normal rule overrides all @layer normal declarations (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 276px; height: 60px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 316px; height: 44px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-027: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 322px !important; height: 52px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 282px !important; height: 76px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 262px !important; }
+
+/* ---- 01-cascade-layers-028: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 278px; height: 60px; } }
+@layer design.components { .target { width: 288px; height: 68px; } }
+@layer design { .target { width: 328px; height: 60px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-029: Re-opened @layer block appends to first-declared layer position (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 334px; height: 68px; margin-left: 4px; } }
+@layer alpha { .target { width: 294px; height: 88px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-030: Nested !important inversion between sublayer and outer layer (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 340px !important; height: 36px; } }
+@layer suite.skin { .target { width: 300px !important; height: 46px; } }
+@layer app { .target { width: 310px !important; height: 36px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-031: Declared @layer order: utilities beats components despite lower specificity (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 306px; height: 56px; background-color: #ef4444; } }
+@layer utilities { .target { width: 346px; height: 44px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-032: Unlayered normal rule overrides all @layer normal declarations (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 312px; height: 68px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 352px; height: 52px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-033: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 358px !important; height: 60px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 318px !important; height: 84px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 298px !important; }
+
+/* ---- 01-cascade-layers-034: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 314px; height: 68px; } }
+@layer design.components { .target { width: 324px; height: 76px; } }
+@layer design { .target { width: 364px; height: 68px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-035: Re-opened @layer block appends to first-declared layer position (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 370px; height: 36px; margin-left: 0px; } }
+@layer alpha { .target { width: 330px; height: 56px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-036: Nested !important inversion between sublayer and outer layer (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 376px !important; height: 44px; } }
+@layer suite.skin { .target { width: 336px !important; height: 54px; } }
+@layer app { .target { width: 346px !important; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-037: Declared @layer order: utilities beats components despite lower specificity (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 342px; height: 64px; background-color: #ef4444; } }
+@layer utilities { .target { width: 382px; height: 52px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-038: Unlayered normal rule overrides all @layer normal declarations (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 348px; height: 76px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 388px; height: 60px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-039: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 394px !important; height: 68px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 354px !important; height: 92px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 334px !important; }
+
+/* ---- 01-cascade-layers-040: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 350px; height: 36px; } }
+@layer design.components { .target { width: 360px; height: 44px; } }
+@layer design { .target { width: 400px; height: 36px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-041: Re-opened @layer block appends to first-declared layer position (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 406px; height: 44px; margin-left: 24px; } }
+@layer alpha { .target { width: 366px; height: 64px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-042: Nested !important inversion between sublayer and outer layer (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 412px !important; height: 52px; } }
+@layer suite.skin { .target { width: 372px !important; height: 62px; } }
+@layer app { .target { width: 382px !important; height: 52px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-043: Declared @layer order: utilities beats components despite lower specificity (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 378px; height: 72px; background-color: #ef4444; } }
+@layer utilities { .target { width: 418px; height: 60px; background-color: #16a34a; } }
+
+/* ---- 01-cascade-layers-044: Unlayered normal rule overrides all @layer normal declarations (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, components, utilities;
+@layer utilities { div.target.card { width: 384px; height: 84px; padding-left: 8px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 424px; height: 68px; padding-left: 20px; background-color: #2563eb; }
+
+/* ---- 01-cascade-layers-045: Cascade Level 5 !important layer inversion: earlier layer !important wins (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer tokens, base, components, utilities;
+@layer tokens { .target { width: 430px !important; height: 36px !important; background-color: #10b981; } }
+@layer utilities { div.target.card { width: 390px !important; height: 60px !important; background-color: #f59e0b; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.target { width: 370px !important; }
+
+/* ---- 01-cascade-layers-046: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 386px; height: 44px; } }
+@layer design.components { .target { width: 396px; height: 52px; } }
+@layer design { .target { width: 436px; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-047: Re-opened @layer block appends to first-declared layer position (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 442px; height: 52px; margin-left: 20px; } }
+@layer alpha { .target { width: 402px; height: 72px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-048: Nested !important inversion between sublayer and outer layer (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer suite.core, suite.skin, app;
+@layer suite.core { .target { width: 448px !important; height: 60px; } }
+@layer suite.skin { .target { width: 408px !important; height: 70px; } }
+@layer app { .target { width: 418px !important; height: 60px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+
+/* ---- 01-cascade-layers-049: revert-layer rolls width/height back to the previous layer's declaration (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, theme;
+@layer base { .target { width: 157px; height: 37px; } }
+@layer theme { .target { width: 999px; height: 99px; } .target { width: revert-layer; height: revert-layer; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-050: Later layer with lower specificity beats higher-specificity earlier layer (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer low, high;
+@layer low { div.target.card.hero { width: 900px; height: 120px; } }
+@layer high { .target { width: 164px; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-051: Layered !important beats unlayered !important and unlayered normal (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer guard { .target { width: 171px !important; height: 51px !important; } }
+.target { width: 900px !important; height: 120px !important; }
+div.target.card.hero { width: 800px; height: 110px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-052: Anonymous @layer blocks order by appearance; unlayered beats both (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer { .target { width: 900px; height: 100px; } }
+@layer { .target { width: 218px; height: 58px; } }
+.target { width: 178px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-053: :where() zero-specificity rule in a later layer beats :is() rule in an earlier layer (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer a, b;
+@layer b { :where(.stage) .target { width: 185px; height: 65px; } }
+@layer a { .stage > div.target.card:is(.hero) { width: 900px; height: 100px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-054: Parent layer own rules beat nested-block sublayer and dotted re-open (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer outer { @layer inner { .target { width: 900px; height: 100px; } } .target { width: 192px; height: 30px; } }
+@layer outer.inner { .target { width: 800px; height: 90px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-055: revert-layer rolls width/height back to the previous layer's declaration (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, theme;
+@layer base { .target { width: 199px; height: 37px; } }
+@layer theme { .target { width: 999px; height: 99px; } .target { width: revert-layer; height: revert-layer; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-056: Later layer with lower specificity beats higher-specificity earlier layer (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer low, high;
+@layer low { div.target.card.hero { width: 900px; height: 120px; } }
+@layer high { .target { width: 206px; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-057: Layered !important beats unlayered !important and unlayered normal (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer guard { .target { width: 213px !important; height: 51px !important; } }
+.target { width: 900px !important; height: 120px !important; }
+div.target.card.hero { width: 800px; height: 110px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-058: Anonymous @layer blocks order by appearance; unlayered beats both (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer { .target { width: 900px; height: 100px; } }
+@layer { .target { width: 260px; height: 58px; } }
+.target { width: 220px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-059: :where() zero-specificity rule in a later layer beats :is() rule in an earlier layer (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer a, b;
+@layer b { :where(.stage) .target { width: 227px; height: 65px; } }
+@layer a { .stage > div.target.card:is(.hero) { width: 900px; height: 100px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-060: Parent layer own rules beat nested-block sublayer and dotted re-open (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer outer { @layer inner { .target { width: 900px; height: 100px; } } .target { width: 234px; height: 30px; } }
+@layer outer.inner { .target { width: 800px; height: 90px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-061: revert-layer rolls width/height back to the previous layer's declaration (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, theme;
+@layer base { .target { width: 241px; height: 37px; } }
+@layer theme { .target { width: 999px; height: 99px; } .target { width: revert-layer; height: revert-layer; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-062: Later layer with lower specificity beats higher-specificity earlier layer (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer low, high;
+@layer low { div.target.card.hero { width: 900px; height: 120px; } }
+@layer high { .target { width: 248px; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-063: Layered !important beats unlayered !important and unlayered normal (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer guard { .target { width: 255px !important; height: 51px !important; } }
+.target { width: 900px !important; height: 120px !important; }
+div.target.card.hero { width: 800px; height: 110px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-064: Anonymous @layer blocks order by appearance; unlayered beats both (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer { .target { width: 900px; height: 100px; } }
+@layer { .target { width: 302px; height: 58px; } }
+.target { width: 262px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-065: :where() zero-specificity rule in a later layer beats :is() rule in an earlier layer (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer a, b;
+@layer b { :where(.stage) .target { width: 269px; height: 65px; } }
+@layer a { .stage > div.target.card:is(.hero) { width: 900px; height: 100px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-066: Parent layer own rules beat nested-block sublayer and dotted re-open (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer outer { @layer inner { .target { width: 900px; height: 100px; } } .target { width: 276px; height: 30px; } }
+@layer outer.inner { .target { width: 800px; height: 90px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-067: revert-layer rolls width/height back to the previous layer's declaration (case 67) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer base, theme;
+@layer base { .target { width: 283px; height: 37px; } }
+@layer theme { .target { width: 999px; height: 99px; } .target { width: revert-layer; height: revert-layer; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-068: Later layer with lower specificity beats higher-specificity earlier layer (case 68) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer low, high;
+@layer low { div.target.card.hero { width: 900px; height: 120px; } }
+@layer high { .target { width: 290px; height: 44px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-069: Layered !important beats unlayered !important and unlayered normal (case 69) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer guard { .target { width: 297px !important; height: 51px !important; } }
+.target { width: 900px !important; height: 120px !important; }
+div.target.card.hero { width: 800px; height: 110px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-070: Anonymous @layer blocks order by appearance; unlayered beats both (case 70) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer { .target { width: 900px; height: 100px; } }
+@layer { .target { width: 344px; height: 58px; } }
+.target { width: 304px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-071: :where() zero-specificity rule in a later layer beats :is() rule in an earlier layer (case 71) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer a, b;
+@layer b { :where(.stage) .target { width: 311px; height: 65px; } }
+@layer a { .stage > div.target.card:is(.hero) { width: 900px; height: 100px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }
+
+/* ---- 01-cascade-layers-072: Parent layer own rules beat nested-block sublayer and dotted re-open (case 72) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer outer { @layer inner { .target { width: 900px; height: 100px; } } .target { width: 318px; height: 30px; } }
+@layer outer.inner { .target { width: 800px; height: 90px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }

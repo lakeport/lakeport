@@ -1,0 +1,7 @@
+/* 05-flexbox-067: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 67) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }

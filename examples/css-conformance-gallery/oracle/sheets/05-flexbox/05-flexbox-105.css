@@ -1,0 +1,8 @@
+/* 05-flexbox-105: Nested flex container as a flex: 1 1 0 item with its own grow ratios (case 105) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 500px; height: 100px; padding: 8px; }
+.a { display: flex; flex: 1 1 0; gap: 6px; align-items: center; }
+.b { flex: 2 1 0; height: 40px; }
+.c { flex: 1 1 0; height: 30px; }
+.d { flex: 0 0 120px; height: 60px; }

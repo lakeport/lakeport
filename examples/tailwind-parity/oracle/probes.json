@@ -1,0 +1,23 @@
+{
+  "schema": "lakeport.tailwind-parity-probes/1",
+  "scope": "Sampled paint parity, not whole-image, layout or glyph conformance",
+  "viewport": [640, 640],
+  "nativeDpr": 1,
+  "browserDpr": 2,
+  "maxChannelDelta": 1,
+  "states": ["light", "hover", "dark"],
+  "provenance": "Coordinates and tolerance retained from css-selectors/parent/app-render-report.json before shared Gaussian/precision-gradient implementation; expected pixels always come from independent browser PNGs",
+  "probes": [
+    {"name": "backdrop", "css": [10, 10]},
+    {"name": "panel", "css": [400, 100]},
+    {"name": "palette", "css": [300, 260]},
+    {"name": "button", "css": [100, 460]},
+    {"name": "transform-interior", "css": [250, 340]},
+    {"name": "ring", "css": [55, 250]},
+    {"name": "gradient-left", "css": [70, 160]},
+    {"name": "gradient-middle", "css": [180, 160]},
+    {"name": "gradient-right", "css": [300, 160]},
+    {"name": "gradient-shadow", "css": [180, 215]},
+    {"name": "button-shadow", "css": [320, 505]}
+  ]
+}

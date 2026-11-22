@@ -1,0 +1,86 @@
+/* Views/PseudoDecorations.css — ::before / ::after Generated Boxes, Gradients, & Multi-Shadow */
+.surfaceGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 900px) {
+  .surfaceGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pseudoCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.125rem 1.125rem 1.125rem 1.5rem;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.pseudoCard::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 6px;
+  background-image: linear-gradient(180deg, #4f46e5, #0ea5e9, #16a34a);
+}
+
+.pseudoCard::after {
+  content: "PSEUDO";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.gradientLinear {
+  min-height: 112px;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #db2777 100%);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.25);
+}
+
+.gradientRadial {
+  min-height: 112px;
+  padding: 1rem;
+  border-radius: 20px 6px 20px 6px;
+  background-image: radial-gradient(circle at 22% 24%, #38bdf8 0%, #1e293b 78%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  font-weight: 700;
+}
+
+.gradientRadial[data-glow="true"] {
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35), 0 14px 28px rgba(15, 23, 42, 0.32);
+}
+
+.cardTitle {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.cardSub {
+  font-size: 0.8125rem;
+  opacity: 0.9;
+}

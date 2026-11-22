@@ -1,0 +1,8 @@
+/* 01-cascade-layers-063: Layered !important beats unlayered !important and unlayered normal (case 63) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer guard { .target { width: 255px !important; height: 51px !important; } }
+.target { width: 900px !important; height: 120px !important; }
+div.target.card.hero { width: 800px; height: 110px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }

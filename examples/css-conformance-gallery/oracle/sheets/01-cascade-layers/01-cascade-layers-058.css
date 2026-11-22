@@ -1,0 +1,8 @@
+/* 01-cascade-layers-058: Anonymous @layer blocks order by appearance; unlayered beats both (case 58) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer { .target { width: 900px; height: 100px; } }
+@layer { .target { width: 260px; height: 58px; } }
+.target { width: 220px; }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }

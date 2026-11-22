@@ -1,0 +1,7 @@
+/* 12-controls-reftests-024: <textarea> appearance: none border-box multiline geometry vs flat-px reference (case 24) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 240px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 240px; }
+.subj { appearance: none; -webkit-appearance: none; display: block; box-sizing: border-box; margin-left: 48px; margin-top: 12px; width: 220px; height: 96px; padding: 10px 12px; border: 2px solid #475569; font-family: Ahem; font-size: 16px; line-height: 1.25; }
+.ref { position: absolute; left: 48px; top: 12px; width: 220px; height: 96px; }

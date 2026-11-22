@@ -1,0 +1,6 @@
+/* 07-box-aspect-032: aspect-ratio: 16 / 9 derived height from explicit width 288px (case 32) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }

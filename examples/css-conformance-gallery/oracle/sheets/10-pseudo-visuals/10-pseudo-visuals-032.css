@@ -1,0 +1,7 @@
+/* 10-pseudo-visuals-032: Flex container with ::before and ::after generated pill badges (case 32) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }

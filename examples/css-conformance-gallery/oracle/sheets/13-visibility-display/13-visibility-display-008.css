@@ -1,0 +1,10 @@
+/* 13-visibility-display-008: Column flex mixing display: none (i1) and visibility: hidden (i3) (case 8) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.row { display: flex; flex-direction: column; gap: 6px; width: 600px; align-items: flex-start; }
+.i1 { width: 100px; height: 40px; }
+.i2 { width: 150px; height: 50px; }
+.i3 { width: 80px; height: 30px; }
+.k { width: 20px; height: 10px; }
+.i1 { display: none; }
+.i3 { visibility: hidden; }

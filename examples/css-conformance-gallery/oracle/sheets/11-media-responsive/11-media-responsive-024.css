@@ -1,0 +1,7 @@
+/* 11-media-responsive-024: Responsive @media (1280x800, dark=true, pattern #4) (case 24) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; padding: 16px; }
+.panel { width: 100%; height: 50px; }
+@media (min-width: 768px) and (prefers-color-scheme: light) { .panel { width: calc(50% - 6px); height: 68px; } }
+@media (min-width: 768px) and (prefers-color-scheme: dark) { .panel { width: calc(50% - 6px); height: 76px; } }

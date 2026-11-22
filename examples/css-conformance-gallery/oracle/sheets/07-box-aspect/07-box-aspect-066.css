@@ -1,0 +1,7 @@
+/* 07-box-aspect-066: Percentage margins (incl. margin-top) resolve against containing-block width (case 66) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 50%; margin-left: 15%; height: 40px; }
+.b { width: 25%; margin: 5% 0 0 20%; height: 30px; }
+.c { width: 10%; height: 10px; }

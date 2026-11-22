@@ -1,0 +1,14 @@
+name = "tailwind-parity"
+version = "0.1.0"
+[[lean_lib]]
+name = "TailwindParity"
+srcDir = "src"
+roots = ["App"]
+[lakeport]
+entry = "App"
+app = "App.app"
+css = "src/app.css"
+outDir = "dist"
+bundleId = "dev.lakeport.tailwindparity"
+[lakeport.web]
+title = "Tailwind native parity"

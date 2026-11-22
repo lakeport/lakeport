@@ -1,0 +1,6 @@
+/* 02-custom-vars-028: Intermediate container custom property shadow & calc(var(...)) composition (case 28) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }

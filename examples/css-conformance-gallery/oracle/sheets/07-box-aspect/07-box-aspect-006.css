@@ -1,0 +1,6 @@
+/* 07-box-aspect-006: overflow: hidden container clipping oversized child without box growth (case 6) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 352px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }

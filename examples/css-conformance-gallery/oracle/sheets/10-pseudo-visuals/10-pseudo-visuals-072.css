@@ -1,0 +1,6 @@
+/* 10-pseudo-visuals-072: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 72) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 90px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }

@@ -1,0 +1,6 @@
+/* 09-typography-ahem-045: Mixed font-size line box: 20px strut + 56px inline span on a shared baseline (case 45) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+.sp { font-size: 56px; line-height: 1; }

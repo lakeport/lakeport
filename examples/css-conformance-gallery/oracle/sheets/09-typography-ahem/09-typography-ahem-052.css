@@ -1,0 +1,5 @@
+/* 09-typography-ahem-052: word-spacing: 10px widens each Ahem space in a shrink-to-fit block (case 52) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 24px; line-height: 1; word-spacing: 10px; }

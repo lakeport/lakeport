@@ -1,0 +1,7 @@
+/* 08-position-zindex-047: Horizontal position: sticky (left: 4px) in a flex scroller at scrollLeft=180 (case 47) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.scroller { display: flex; overflow-x: auto; scrollbar-width: none; width: 400px; height: 80px; }
+.lead { flex: 0 0 120px; }
+.sticky { position: sticky; left: 4px; flex: 0 0 80px; }
+.tail { flex: 0 0 900px; }

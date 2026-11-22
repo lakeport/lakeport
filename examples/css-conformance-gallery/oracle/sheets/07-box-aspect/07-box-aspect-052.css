@@ -1,0 +1,7 @@
+/* 07-box-aspect-052: aspect-ratio applies to the box named by box-sizing (content-box vs border-box) (case 52) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 12px; width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 160px; padding: 10px; aspect-ratio: 16 / 9; }
+.b { box-sizing: border-box; width: 200px; padding: 20px; aspect-ratio: 2 / 1; }
+.c { width: 96px; aspect-ratio: auto 3 / 1; }

@@ -1,0 +1,529 @@
+/* Category sheet: 07-box-aspect (72 cases) */
+
+/* ---- 07-box-aspect-001: box-sizing: border-box vs content-box side-by-side parity check (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 192px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 192px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-002: aspect-ratio: 16 / 9 derived height from explicit width 224px (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-003: aspect-ratio: 4 / 3 derived width from explicit height (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 180px; aspect-ratio: 4 / 3; }
+.b { height: 180px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-004: aspect-ratio clamped by max-height / min-height constraints (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 184px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-005: min-width / max-width precedence (min-width beats max-width beats width) (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 200px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-006: overflow: hidden container clipping oversized child without box growth (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 352px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-007: box-sizing: border-box vs content-box side-by-side parity check (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 160px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 160px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-008: aspect-ratio: 16 / 9 derived height from explicit width 192px (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-009: aspect-ratio: 4 / 3 derived width from explicit height (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 210px; aspect-ratio: 4 / 3; }
+.b { height: 210px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-010: aspect-ratio clamped by max-height / min-height constraints (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 120px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-011: min-width / max-width precedence (min-width beats max-width beats width) (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 240px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-012: overflow: hidden container clipping oversized child without box growth (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-013: box-sizing: border-box vs content-box side-by-side parity check (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 352px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 352px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-014: aspect-ratio: 16 / 9 derived height from explicit width 160px (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-015: aspect-ratio: 4 / 3 derived width from explicit height (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 90px; aspect-ratio: 4 / 3; }
+.b { height: 90px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-016: aspect-ratio clamped by max-height / min-height constraints (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 136px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-017: min-width / max-width precedence (min-width beats max-width beats width) (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 200px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-018: overflow: hidden container clipping oversized child without box growth (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 288px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-019: box-sizing: border-box vs content-box side-by-side parity check (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 320px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 320px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-020: aspect-ratio: 16 / 9 derived height from explicit width 352px (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-021: aspect-ratio: 4 / 3 derived width from explicit height (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 120px; aspect-ratio: 4 / 3; }
+.b { height: 120px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-022: aspect-ratio clamped by max-height / min-height constraints (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 152px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-023: min-width / max-width precedence (min-width beats max-width beats width) (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 240px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-024: overflow: hidden container clipping oversized child without box growth (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-025: box-sizing: border-box vs content-box side-by-side parity check (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 288px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 288px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-026: aspect-ratio: 16 / 9 derived height from explicit width 320px (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-027: aspect-ratio: 4 / 3 derived width from explicit height (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 150px; aspect-ratio: 4 / 3; }
+.b { height: 150px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-028: aspect-ratio clamped by max-height / min-height constraints (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 168px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-029: min-width / max-width precedence (min-width beats max-width beats width) (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 200px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-030: overflow: hidden container clipping oversized child without box growth (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 224px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-031: box-sizing: border-box vs content-box side-by-side parity check (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 256px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 256px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-032: aspect-ratio: 16 / 9 derived height from explicit width 288px (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-033: aspect-ratio: 4 / 3 derived width from explicit height (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 180px; aspect-ratio: 4 / 3; }
+.b { height: 180px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-034: aspect-ratio clamped by max-height / min-height constraints (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 184px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-035: min-width / max-width precedence (min-width beats max-width beats width) (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 240px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-036: overflow: hidden container clipping oversized child without box growth (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 192px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-037: box-sizing: border-box vs content-box side-by-side parity check (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 224px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 224px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-038: aspect-ratio: 16 / 9 derived height from explicit width 256px (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-039: aspect-ratio: 4 / 3 derived width from explicit height (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 210px; aspect-ratio: 4 / 3; }
+.b { height: 210px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-040: aspect-ratio clamped by max-height / min-height constraints (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 120px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-041: min-width / max-width precedence (min-width beats max-width beats width) (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 200px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-042: overflow: hidden container clipping oversized child without box growth (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 160px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-043: box-sizing: border-box vs content-box side-by-side parity check (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; padding: 12px; }
+.a { box-sizing: border-box; width: 192px; height: 88px; padding: 12px 18px; border: 4px solid #334155; }
+.b { box-sizing: content-box; width: 192px; height: 88px; padding: 12px 18px; border: 4px solid #4f46e5; }
+
+/* ---- 07-box-aspect-044: aspect-ratio: 16 / 9 derived height from explicit width 224px (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 256px; aspect-ratio: 16 / 9; }
+.b { width: 120px; aspect-ratio: 1 / 1; }
+
+/* ---- 07-box-aspect-045: aspect-ratio: 4 / 3 derived width from explicit height (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 90px; aspect-ratio: 4 / 3; }
+.b { height: 90px; aspect-ratio: 2 / 1; }
+
+/* ---- 07-box-aspect-046: aspect-ratio clamped by max-height / min-height constraints (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 240px; aspect-ratio: 1 / 1; max-height: 136px; }
+.b { width: 160px; aspect-ratio: 16 / 9; min-height: 120px; }
+
+/* ---- 07-box-aspect-047: min-width / max-width precedence (min-width beats max-width beats width) (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 320px; max-width: 240px; height: 56px; }
+.b { width: 100px; min-width: 190px; max-width: 150px; height: 56px; }
+
+/* ---- 07-box-aspect-048: overflow: hidden container clipping oversized child without box growth (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { width: 352px; height: 96px; overflow: hidden; padding: 8px; }
+.b { width: 140px; height: 96px; padding: 8px; }
+
+/* ---- 07-box-aspect-049: Negative margin-top/left pulls a block sibling into the previous box (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 200px; height: 60px; }
+.b { width: 180px; height: 50px; margin-top: -25px; margin-left: -8px; }
+.c { width: 160px; height: 40px; margin-left: 3px; }
+
+/* ---- 07-box-aspect-050: content-box min-width / max-width constrain the content box, not the border box (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 100px; min-width: 170px; padding: 0 10px; border: 2px solid #000; height: 40px; }
+.b { box-sizing: content-box; width: 400px; max-width: 200px; padding: 8px; height: 30px; }
+.c { box-sizing: border-box; width: 50px; min-width: 120px; padding: 0 40px; height: 30px; }
+
+/* ---- 07-box-aspect-051: border-box content floors at zero; min-height beats height; max-height clamps (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: border-box; height: 10px; padding: 23px 0; }
+.b { min-height: 80px; height: 20px; }
+.c { max-height: 30px; height: 100px; }
+
+/* ---- 07-box-aspect-052: aspect-ratio applies to the box named by box-sizing (content-box vs border-box) (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 12px; width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 160px; padding: 10px; aspect-ratio: 16 / 9; }
+.b { box-sizing: border-box; width: 200px; padding: 20px; aspect-ratio: 2 / 1; }
+.c { width: 96px; aspect-ratio: auto 3 / 1; }
+
+/* ---- 07-box-aspect-053: Adjacent sibling vertical margin collapsing incl. a negative margin (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { height: 40px; margin-bottom: 24px; }
+.b { height: 30px; margin-top: 30px; margin-bottom: 10px; }
+.c { height: 20px; margin-top: -5px; }
+
+/* ---- 07-box-aspect-054: Percentage margins (incl. margin-top) resolve against containing-block width (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 50%; margin-left: 15%; height: 40px; }
+.b { width: 25%; margin: 5% 0 0 20%; height: 30px; }
+.c { width: 10%; height: 10px; }
+
+/* ---- 07-box-aspect-055: Negative margin-top/left pulls a block sibling into the previous box (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 200px; height: 60px; }
+.b { width: 180px; height: 50px; margin-top: -35px; margin-left: -8px; }
+.c { width: 160px; height: 40px; margin-left: 21px; }
+
+/* ---- 07-box-aspect-056: content-box min-width / max-width constrain the content box, not the border box (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 100px; min-width: 150px; padding: 0 10px; border: 2px solid #000; height: 40px; }
+.b { box-sizing: content-box; width: 400px; max-width: 200px; padding: 8px; height: 30px; }
+.c { box-sizing: border-box; width: 50px; min-width: 120px; padding: 0 40px; height: 30px; }
+
+/* ---- 07-box-aspect-057: border-box content floors at zero; min-height beats height; max-height clamps (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: border-box; height: 10px; padding: 21px 0; }
+.b { min-height: 80px; height: 20px; }
+.c { max-height: 30px; height: 100px; }
+
+/* ---- 07-box-aspect-058: aspect-ratio applies to the box named by box-sizing (content-box vs border-box) (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 12px; width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 192px; padding: 10px; aspect-ratio: 16 / 9; }
+.b { box-sizing: border-box; width: 200px; padding: 20px; aspect-ratio: 2 / 1; }
+.c { width: 96px; aspect-ratio: auto 3 / 1; }
+
+/* ---- 07-box-aspect-059: Adjacent sibling vertical margin collapsing incl. a negative margin (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { height: 40px; margin-bottom: 32px; }
+.b { height: 30px; margin-top: 30px; margin-bottom: 10px; }
+.c { height: 20px; margin-top: -5px; }
+
+/* ---- 07-box-aspect-060: Percentage margins (incl. margin-top) resolve against containing-block width (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 50%; margin-left: 5%; height: 40px; }
+.b { width: 25%; margin: 5% 0 0 20%; height: 30px; }
+.c { width: 10%; height: 10px; }
+
+/* ---- 07-box-aspect-061: Negative margin-top/left pulls a block sibling into the previous box (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 200px; height: 60px; }
+.b { width: 180px; height: 50px; margin-top: -25px; margin-left: -8px; }
+.c { width: 160px; height: 40px; margin-left: 39px; }
+
+/* ---- 07-box-aspect-062: content-box min-width / max-width constrain the content box, not the border box (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 100px; min-width: 170px; padding: 0 10px; border: 2px solid #000; height: 40px; }
+.b { box-sizing: content-box; width: 400px; max-width: 200px; padding: 8px; height: 30px; }
+.c { box-sizing: border-box; width: 50px; min-width: 120px; padding: 0 40px; height: 30px; }
+
+/* ---- 07-box-aspect-063: border-box content floors at zero; min-height beats height; max-height clamps (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: border-box; height: 10px; padding: 23px 0; }
+.b { min-height: 80px; height: 20px; }
+.c { max-height: 30px; height: 100px; }
+
+/* ---- 07-box-aspect-064: aspect-ratio applies to the box named by box-sizing (content-box vs border-box) (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 12px; width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 160px; padding: 10px; aspect-ratio: 16 / 9; }
+.b { box-sizing: border-box; width: 200px; padding: 20px; aspect-ratio: 2 / 1; }
+.c { width: 96px; aspect-ratio: auto 3 / 1; }
+
+/* ---- 07-box-aspect-065: Adjacent sibling vertical margin collapsing incl. a negative margin (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { height: 40px; margin-bottom: 24px; }
+.b { height: 30px; margin-top: 30px; margin-bottom: 10px; }
+.c { height: 20px; margin-top: -5px; }
+
+/* ---- 07-box-aspect-066: Percentage margins (incl. margin-top) resolve against containing-block width (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 50%; margin-left: 15%; height: 40px; }
+.b { width: 25%; margin: 5% 0 0 20%; height: 30px; }
+.c { width: 10%; height: 10px; }
+
+/* ---- 07-box-aspect-067: Negative margin-top/left pulls a block sibling into the previous box (case 67) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 200px; height: 60px; }
+.b { width: 180px; height: 50px; margin-top: -35px; margin-left: -8px; }
+.c { width: 160px; height: 40px; margin-left: 57px; }
+
+/* ---- 07-box-aspect-068: content-box min-width / max-width constrain the content box, not the border box (case 68) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 100px; min-width: 150px; padding: 0 10px; border: 2px solid #000; height: 40px; }
+.b { box-sizing: content-box; width: 400px; max-width: 200px; padding: 8px; height: 30px; }
+.c { box-sizing: border-box; width: 50px; min-width: 120px; padding: 0 40px; height: 30px; }
+
+/* ---- 07-box-aspect-069: border-box content floors at zero; min-height beats height; max-height clamps (case 69) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { box-sizing: border-box; height: 10px; padding: 21px 0; }
+.b { min-height: 80px; height: 20px; }
+.c { max-height: 30px; height: 100px; }
+
+/* ---- 07-box-aspect-070: aspect-ratio applies to the box named by box-sizing (content-box vs border-box) (case 70) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 12px; width: 720px; padding: 12px; }
+.a { box-sizing: content-box; width: 192px; padding: 10px; aspect-ratio: 16 / 9; }
+.b { box-sizing: border-box; width: 200px; padding: 20px; aspect-ratio: 2 / 1; }
+.c { width: 96px; aspect-ratio: auto 3 / 1; }
+
+/* ---- 07-box-aspect-071: Adjacent sibling vertical margin collapsing incl. a negative margin (case 71) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { height: 40px; margin-bottom: 32px; }
+.b { height: 30px; margin-top: 30px; margin-bottom: 10px; }
+.c { height: 20px; margin-top: -5px; }
+
+/* ---- 07-box-aspect-072: Percentage margins (incl. margin-top) resolve against containing-block width (case 72) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; padding: 12px; }
+.a { width: 50%; margin-left: 5%; height: 40px; }
+.b { width: 25%; margin: 5% 0 0 20%; height: 30px; }
+.c { width: 10%; height: 10px; }

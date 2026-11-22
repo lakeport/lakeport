@@ -1,0 +1,6 @@
+/* 02-custom-vars-027: Inline element --* styleVars overriding stylesheet custom properties (case 27) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }

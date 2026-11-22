@@ -1,0 +1,9 @@
+/* 06-grid-097: grid-template-areas head/side/main/foot with an implicit extra row (case 97) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-areas: "head head head" "side main main" "foot foot foot"; grid-template-columns: 120px 1fr 1fr; grid-template-rows: 40px 100px 30px; gap: 10px; width: 660px; }
+.c1 { grid-area: head; }
+.c2 { grid-area: side; }
+.c3 { grid-area: main; }
+.c4 { grid-area: foot; }
+.c5 { height: 20px; }

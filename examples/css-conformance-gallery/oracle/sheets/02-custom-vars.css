@@ -1,0 +1,515 @@
+/* Category sheet: 02-custom-vars (66 cases) */
+
+/* ---- 02-custom-vars-001: Root :root custom property inheritance into child box dimensions (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 145px; --box-h: 46px; --box-pad: 12px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-002: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 150px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-003: Inline element --* styleVars overriding stylesheet custom properties (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-004: Intermediate container custom property shadow & calc(var(...)) composition (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-005: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 165px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-006: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 140px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 170px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-007: Root :root custom property inheritance into child box dimensions (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 175px; --box-h: 46px; --box-pad: 16px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-008: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 180px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-009: Inline element --* styleVars overriding stylesheet custom properties (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-010: Intermediate container custom property shadow & calc(var(...)) composition (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-011: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 195px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-012: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 170px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 200px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-013: Root :root custom property inheritance into child box dimensions (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 205px; --box-h: 46px; --box-pad: 20px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-014: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 210px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-015: Inline element --* styleVars overriding stylesheet custom properties (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-016: Intermediate container custom property shadow & calc(var(...)) composition (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-017: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 225px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-018: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 200px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 230px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-019: Root :root custom property inheritance into child box dimensions (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 235px; --box-h: 46px; --box-pad: 24px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-020: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 240px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-021: Inline element --* styleVars overriding stylesheet custom properties (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-022: Intermediate container custom property shadow & calc(var(...)) composition (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-023: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 255px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-024: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 230px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 260px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-025: Root :root custom property inheritance into child box dimensions (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 265px; --box-h: 46px; --box-pad: 8px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-026: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 270px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-027: Inline element --* styleVars overriding stylesheet custom properties (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-028: Intermediate container custom property shadow & calc(var(...)) composition (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-029: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 285px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-030: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 260px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 290px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-031: Root :root custom property inheritance into child box dimensions (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 295px; --box-h: 46px; --box-pad: 12px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-032: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 300px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-033: Inline element --* styleVars overriding stylesheet custom properties (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-034: Intermediate container custom property shadow & calc(var(...)) composition (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-035: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 315px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-036: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 290px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 320px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-037: Root :root custom property inheritance into child box dimensions (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 325px; --box-h: 46px; --box-pad: 16px; }
+.stage { width: 640px; padding: var(--box-pad); display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); background-color: #3b82f6; }
+
+/* ---- 02-custom-vars-038: Multi-level nested fallback var(--missing-1, var(--missing-2, fallback)) (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --defined-h: 52px; }
+.stage { width: 640px; display: flex; gap: var(--gap-unset, 12px); }
+.probe { width: var(--unset-a, var(--unset-b, 330px)); height: var(--unset-h, var(--defined-h, 20px)); }
+
+/* ---- 02-custom-vars-039: Inline element --* styleVars overriding stylesheet custom properties (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --box-w: 90px; --box-h: 30px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--box-w); height: var(--box-h); margin-left: var(--offset-x, 0px); }
+
+/* ---- 02-custom-vars-040: Intermediate container custom property shadow & calc(var(...)) composition (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --unit: 10px; --cols: 3; }
+.stage { --unit: 20px; width: 640px; display: flex; }
+.probe { width: calc(var(--unit) * 10 + 40px); height: 64px; padding: var(--unit); }
+
+/* ---- 02-custom-vars-041: Cyclic custom property rejection (--a <-> --b) falls back cleanly (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --cyc-a: var(--cyc-b); --cyc-b: var(--cyc-a); --safe-h: 70px; }
+.stage { width: 640px; display: flex; }
+.probe { width: var(--cyc-a, 345px); height: var(--safe-h); }
+
+/* ---- 02-custom-vars-042: Self-referential custom property (--x: var(--x, ...)) guaranteed-invalid fallback (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 320px; }
+.stage { --x: var(--x, 999px); width: 640px; display: flex; }
+.probe { width: var(--x, 350px); height: var(--inline-h, 40px); }
+
+/* ---- 02-custom-vars-043: Three-level custom property chain with calc() at each level (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --base: 146px; }
+.stage { --mid: calc(var(--base) + 20px); }
+.mid { --leaf: calc(var(--mid) - 10px); }
+.leaf { width: var(--leaf); height: 34px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-044: @property inherits:false blocks inheritance; child sees initial-value (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@property --lpw-44 { syntax: '<length>'; inherits: false; initial-value: 50px; }
+.stage { --lpw-44: 300px; }
+.mid { height: var(--lpw-44); }
+.leaf { width: calc(var(--lpw-44) + 152px); height: 40px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-045: Multi-value custom property substituted into padding shorthand (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.mid { --p: 16px 32px; padding: var(--p); width: 158px; }
+.leaf { height: 46px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-046: --x: initial is guaranteed-invalid so var() takes its fallback (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 900px; }
+.mid { --x: initial; }
+.leaf { width: var(--x, 164px); height: 52px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-047: --w: inherit takes the parent override, not the root value (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --w: 900px; }
+.mid { --w: 170px; }
+.leaf { --w: inherit; width: var(--w); height: 28px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-048: em tokens inside a custom property resolve against the using element (14px) (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --s: 6em; }
+.mid { font-size: 20px; }
+.leaf { font-size: 14px; width: var(--s); height: calc(var(--s) / 3); }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-049: Three-level custom property chain with calc() at each level (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --base: 182px; }
+.stage { --mid: calc(var(--base) + 20px); }
+.mid { --leaf: calc(var(--mid) - 10px); }
+.leaf { width: var(--leaf); height: 40px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-050: @property inherits:false blocks inheritance; child sees initial-value (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@property --lpw-50 { syntax: '<length>'; inherits: false; initial-value: 50px; }
+.stage { --lpw-50: 300px; }
+.mid { height: var(--lpw-50); }
+.leaf { width: calc(var(--lpw-50) + 188px); height: 46px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-051: Multi-value custom property substituted into padding shorthand (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.mid { --p: 8px 16px; padding: var(--p); width: 194px; }
+.leaf { height: 52px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-052: --x: initial is guaranteed-invalid so var() takes its fallback (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 900px; }
+.mid { --x: initial; }
+.leaf { width: var(--x, 200px); height: 28px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-053: --w: inherit takes the parent override, not the root value (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --w: 900px; }
+.mid { --w: 206px; }
+.leaf { --w: inherit; width: var(--w); height: 34px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-054: em tokens inside a custom property resolve against the using element (10px) (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --s: 6em; }
+.mid { font-size: 20px; }
+.leaf { font-size: 10px; width: var(--s); height: calc(var(--s) / 3); }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-055: Three-level custom property chain with calc() at each level (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --base: 218px; }
+.stage { --mid: calc(var(--base) + 20px); }
+.mid { --leaf: calc(var(--mid) - 10px); }
+.leaf { width: var(--leaf); height: 46px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-056: @property inherits:false blocks inheritance; child sees initial-value (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@property --lpw-56 { syntax: '<length>'; inherits: false; initial-value: 50px; }
+.stage { --lpw-56: 300px; }
+.mid { height: var(--lpw-56); }
+.leaf { width: calc(var(--lpw-56) + 224px); height: 52px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-057: Multi-value custom property substituted into padding shorthand (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.mid { --p: 16px 32px; padding: var(--p); width: 230px; }
+.leaf { height: 28px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-058: --x: initial is guaranteed-invalid so var() takes its fallback (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 900px; }
+.mid { --x: initial; }
+.leaf { width: var(--x, 236px); height: 34px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-059: --w: inherit takes the parent override, not the root value (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --w: 900px; }
+.mid { --w: 242px; }
+.leaf { --w: inherit; width: var(--w); height: 40px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-060: em tokens inside a custom property resolve against the using element (14px) (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --s: 6em; }
+.mid { font-size: 20px; }
+.leaf { font-size: 14px; width: var(--s); height: calc(var(--s) / 3); }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-061: Three-level custom property chain with calc() at each level (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --base: 254px; }
+.stage { --mid: calc(var(--base) + 20px); }
+.mid { --leaf: calc(var(--mid) - 10px); }
+.leaf { width: var(--leaf); height: 52px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-062: @property inherits:false blocks inheritance; child sees initial-value (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@property --lpw-62 { syntax: '<length>'; inherits: false; initial-value: 50px; }
+.stage { --lpw-62: 300px; }
+.mid { height: var(--lpw-62); }
+.leaf { width: calc(var(--lpw-62) + 260px); height: 28px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-063: Multi-value custom property substituted into padding shorthand (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.mid { --p: 8px 16px; padding: var(--p); width: 266px; }
+.leaf { height: 34px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-064: --x: initial is guaranteed-invalid so var() takes its fallback (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --x: 900px; }
+.mid { --x: initial; }
+.leaf { width: var(--x, 272px); height: 40px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-065: --w: inherit takes the parent override, not the root value (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --w: 900px; }
+.mid { --w: 278px; }
+.leaf { --w: inherit; width: var(--w); height: 46px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }
+
+/* ---- 02-custom-vars-066: em tokens inside a custom property resolve against the using element (10px) (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+:root { --s: 6em; }
+.mid { font-size: 20px; }
+.leaf { font-size: 10px; width: var(--s); height: calc(var(--s) / 3); }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }

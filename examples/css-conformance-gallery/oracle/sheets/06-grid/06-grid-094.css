@@ -1,0 +1,5 @@
+/* 06-grid-094: repeat(auto-fit, minmax(70px, 1fr)) collapses empty tracks so 5 items expand (case 94) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 14px; width: 630px; }
+.cell { height: 36px; }

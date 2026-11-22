@@ -1,0 +1,9 @@
+/* 12-controls-reftests-052: Negative margins pull a block into its predecessor vs flat-px reference (case 52) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 220px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 220px; }
+.nm { width: 400px; padding: 30px; margin-left: 12px; margin-top: 22px; }
+.prev { height: 50px; }
+.subj { width: 200px; height: 40px; margin-top: -20px; margin-left: -10px; }
+.ref { position: absolute; left: 32px; top: 82px; width: 200px; height: 40px; background-color: #16a34a; }

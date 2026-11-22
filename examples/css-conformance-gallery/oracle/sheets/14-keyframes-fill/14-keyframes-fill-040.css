@@ -1,0 +1,9 @@
+/* 14-keyframes-fill-040: steps(4, end) timing + fill-mode both rest on the final step (case 40) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-40 { to { width: 240px; height: 64px; } }
+.box { animation: lp-kf-40 400ms steps(4, end) -3s 1 both; }

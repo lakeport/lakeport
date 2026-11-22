@@ -1,0 +1,8 @@
+/* 15-svg-viewbox-004: SVG flex item with flex-basis 96px; cross size from viewBox 0 0 48 64 (case 4) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 8px; width: 640px; }
+.icon { display: block; }
+.icon2 { display: block; width: 24px; height: 24px; }
+.label { width: 80px; height: 20px; }
+.icon { flex: 0 0 96px; }

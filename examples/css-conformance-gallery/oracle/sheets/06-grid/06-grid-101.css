@@ -1,0 +1,5 @@
+/* 06-grid-101: repeat(auto-fill, minmax(110px, 1fr)) track count and sizing (case 101) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; width: 610px; }
+.cell { height: 40px; }

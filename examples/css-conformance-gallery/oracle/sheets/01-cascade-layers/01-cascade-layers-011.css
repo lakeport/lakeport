@@ -1,0 +1,7 @@
+/* 01-cascade-layers-011: Re-opened @layer block appends to first-declared layer position (case 11) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer alpha, beta;
+@layer beta { .target { width: 226px; height: 44px; margin-left: 16px; } }
+@layer alpha { .target { width: 186px; height: 64px; margin-left: 0px; } }
+.stage { width: 640px; height: 160px; display: flex; }

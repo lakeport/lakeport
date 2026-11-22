@@ -1,0 +1,8 @@
+/* 15-svg-viewbox-017: Explicit CSS width+height override viewBox 0 0 16 9 ratio (case 17) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; }
+.icon { display: block; }
+.icon2 { display: block; width: 24px; height: 24px; }
+.label { width: 80px; height: 20px; }
+.icon { width: 91px; height: 64px; }

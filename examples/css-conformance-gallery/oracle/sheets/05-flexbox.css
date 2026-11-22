@@ -1,0 +1,890 @@
+/* Category sheet: 05-flexbox (108 cases) */
+
+/* ---- 05-flexbox-001: Flex direction row with gap 6px and fixed item tracks (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row; gap: 6px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-002: Proportional flex-grow (1 : 4 : 1) free-space distribution (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 12px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 4 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-003: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-004: Main-axis justify-content: flex-start distribution (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: flex-start; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-005: Multi-line flex-wrap: wrap with row-gap and column-gap (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-006: Cross-axis align-items: stretch + per-item align-self override (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: stretch; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-007: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-008: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-009: Flex direction row-reverse with gap 24px and fixed item tracks (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; gap: 24px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-010: Proportional flex-grow (1 : 3 : 1) free-space distribution (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 3 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-011: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-012: Main-axis justify-content: center distribution (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: center; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-013: Multi-line flex-wrap: wrap with row-gap and column-gap (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-014: Cross-axis align-items: flex-start + per-item align-self override (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: flex-start; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-015: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-016: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-017: Flex direction column with gap 12px and fixed item tracks (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 12px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-018: Proportional flex-grow (1 : 2 : 1) free-space distribution (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 18px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 2 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-019: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-020: Main-axis justify-content: flex-end distribution (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: flex-end; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-021: Multi-line flex-wrap: wrap with row-gap and column-gap (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-022: Cross-axis align-items: center + per-item align-self override (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-023: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-024: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-025: Flex direction column-reverse with gap 0px and fixed item tracks (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column-reverse; gap: 0px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-026: Proportional flex-grow (1 : 4 : 1) free-space distribution (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 4 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-027: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-028: Main-axis justify-content: space-between distribution (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: space-between; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-029: Multi-line flex-wrap: wrap with row-gap and column-gap (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-030: Cross-axis align-items: flex-end + per-item align-self override (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: flex-end; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-031: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-032: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-033: Flex direction row with gap 18px and fixed item tracks (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row; gap: 18px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-034: Proportional flex-grow (1 : 3 : 1) free-space distribution (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 24px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 3 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-035: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-036: Main-axis justify-content: space-around distribution (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: space-around; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-037: Multi-line flex-wrap: wrap with row-gap and column-gap (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-038: Cross-axis align-items: stretch + per-item align-self override (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: stretch; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-039: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-040: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-041: Flex direction row-reverse with gap 6px and fixed item tracks (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; gap: 6px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-042: Proportional flex-grow (1 : 2 : 1) free-space distribution (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 12px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 2 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-043: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-044: Main-axis justify-content: space-evenly distribution (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: space-evenly; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-045: Multi-line flex-wrap: wrap with row-gap and column-gap (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-046: Cross-axis align-items: flex-start + per-item align-self override (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: flex-start; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-047: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-048: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-049: Flex direction column with gap 24px and fixed item tracks (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 24px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-050: Proportional flex-grow (1 : 4 : 1) free-space distribution (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 4 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-051: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-052: Main-axis justify-content: flex-start distribution (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: flex-start; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-053: Multi-line flex-wrap: wrap with row-gap and column-gap (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-054: Cross-axis align-items: center + per-item align-self override (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-055: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-056: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-057: Flex direction column-reverse with gap 12px and fixed item tracks (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column-reverse; gap: 12px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-058: Proportional flex-grow (1 : 3 : 1) free-space distribution (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 18px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 3 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-059: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-060: Main-axis justify-content: center distribution (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: center; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-061: Multi-line flex-wrap: wrap with row-gap and column-gap (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; row-gap: 12px; column-gap: 16px; align-content: flex-start; width: 320px; padding: 8px; }
+.a { width: 140px; height: 42px; }
+.b { width: 140px; height: 48px; }
+.c { width: 180px; height: 38px; }
+
+/* ---- 05-flexbox-062: Cross-axis align-items: flex-end + per-item align-self override (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: flex-end; gap: 12px; width: 600px; height: 120px; padding: 10px; }
+.a { width: 90px; min-height: 32px; }
+.b { width: 110px; height: 48px; align-self: flex-end; }
+.c { width: 84px; height: 36px; align-self: center; }
+
+/* ---- 05-flexbox-063: Flex auto-margin pushing (margin-left: auto / margin: auto) (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; align-items: center; width: 660px; height: 96px; padding: 8px 16px; }
+.a { width: 84px; height: 40px; }
+.b { width: 92px; height: 40px; margin-left: auto; }
+.c { width: 76px; height: 40px; margin-left: 12px; }
+
+/* ---- 05-flexbox-064: Flex min-width: 0 shrinkage vs explicit min-width clamping (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 10px; width: 340px; height: 88px; }
+.a { flex: 0 2 220px; min-width: 150px; height: 44px; }
+.b { flex: 0 1 200px; min-width: 0; height: 44px; }
+.c { flex: 0 0 60px; height: 44px; }
+
+/* ---- 05-flexbox-065: Flex direction row with gap 0px and fixed item tracks (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row; gap: 0px; width: 540px; height: 240px; padding: 12px; }
+.a { width: 80px; height: 40px; }
+.b { width: 110px; height: 50px; }
+.c { width: 90px; height: 44px; }
+
+/* ---- 05-flexbox-066: Proportional flex-grow (1 : 2 : 1) free-space distribution (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 2 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }
+
+/* ---- 05-flexbox-067: Weighted flex-shrink * basis overflow absorption (CSS Flexbox §9.7) (case 67) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 8px; width: 360px; height: 96px; }
+.a { flex: 0 1 200px; min-width: 0; height: 44px; }
+.b { flex: 0 2 240px; min-width: 0; height: 44px; }
+.c { flex: 0 1 120px; min-width: 0; height: 44px; }
+
+/* ---- 05-flexbox-068: Main-axis justify-content: flex-end distribution (case 68) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; justify-content: flex-end; align-items: center; width: 480px; height: 96px; padding: 0 16px; }
+.a { width: 72px; height: 36px; }
+.b { width: 96px; height: 44px; }
+.c { width: 64px; height: 32px; }
+
+/* ---- 05-flexbox-069: order property reorders items (-1, 3, 1, 2) with gap 6px (case 69) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 460px; height: 80px; }
+.a { order: 3; width: 60px; height: 40px; }
+.b { order: 1; width: 80px; height: 40px; }
+.c { order: 2; width: 70px; height: 40px; }
+.d { order: -1; width: 50px; height: 30px; }
+
+/* ---- 05-flexbox-070: Multi-line align-content: flex-end with row-gap 12px (case 70) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; align-content: flex-end; column-gap: 10px; row-gap: 12px; width: 300px; height: 260px; padding: 10px; }
+.a, .b, .c, .d { width: 130px; height: 50px; }
+
+/* ---- 05-flexbox-071: Column flex-wrap: wrap creates a second column at fixed height (case 71) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 8px; width: 540px; height: 200px; }
+.a { width: 100px; height: 90px; }
+.b { width: 120px; height: 80px; }
+.c { width: 90px; height: 70px; }
+.d { width: 110px; height: 60px; }
+
+/* ---- 05-flexbox-072: Percentage flex-basis resolves against content box of a padded container (case 72) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; width: 580px; height: 90px; padding: 0 20px; }
+.a { flex: 0 0 25%; padding: 0 8px; height: 40px; }
+.b { flex: 0 0 50%; height: 50px; }
+.c { flex: 0 0 10%; height: 30px; }
+.d { flex: 1 1 0; height: 20px; }
+
+/* ---- 05-flexbox-073: Nested flex container as a flex: 1 1 0 item with its own grow ratios (case 73) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 420px; height: 100px; padding: 8px; }
+.a { display: flex; flex: 1 1 0; gap: 6px; align-items: center; }
+.b { flex: 2 1 0; height: 40px; }
+.c { flex: 1 1 0; height: 30px; }
+.d { flex: 0 0 120px; height: 60px; }
+
+/* ---- 05-flexbox-074: Column direction grow (1 : 2 : 0 : 1) distributes 300px height (case 74) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 12px; width: 240px; height: 300px; padding: 10px; }
+.a { flex: 1 1 0; }
+.b { flex: 2 1 0; }
+.c { flex: 0 0 40px; }
+.d { flex: 1 1 20px; }
+
+/* ---- 05-flexbox-075: row-reverse + justify-content: flex-end packs items at the left edge (case 75) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 18px; width: 500px; height: 70px; }
+.a { width: 60px; height: 30px; }
+.b { width: 80px; height: 40px; }
+.c { width: 70px; height: 50px; }
+.d { width: 50px; height: 20px; }
+
+/* ---- 05-flexbox-076: flex keywords auto / none / 1 / 2 with min-width: 0 (case 76) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 540px; height: 60px; }
+.a { flex: auto; width: 50px; height: 40px; }
+.b { flex: none; width: 100px; height: 40px; }
+.c { flex: 1; height: 40px; }
+.d { flex: 2; min-width: 0; height: 40px; }
+
+/* ---- 05-flexbox-077: order property reorders items (-1, 3, 1, 2) with gap 6px (case 77) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 580px; height: 80px; }
+.a { order: 3; width: 60px; height: 40px; }
+.b { order: 1; width: 80px; height: 40px; }
+.c { order: 2; width: 70px; height: 40px; }
+.d { order: -1; width: 50px; height: 30px; }
+
+/* ---- 05-flexbox-078: Multi-line align-content: space-around with row-gap 12px (case 78) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; align-content: space-around; column-gap: 10px; row-gap: 12px; width: 300px; height: 260px; padding: 10px; }
+.a, .b, .c, .d { width: 130px; height: 50px; }
+
+/* ---- 05-flexbox-079: Column flex-wrap: wrap creates a second column at fixed height (case 79) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 8px; width: 460px; height: 200px; }
+.a { width: 100px; height: 90px; }
+.b { width: 120px; height: 80px; }
+.c { width: 90px; height: 70px; }
+.d { width: 110px; height: 60px; }
+
+/* ---- 05-flexbox-080: Percentage flex-basis resolves against content box of a padded container (case 80) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; width: 500px; height: 90px; padding: 0 20px; }
+.a { flex: 0 0 25%; padding: 0 8px; height: 40px; }
+.b { flex: 0 0 50%; height: 50px; }
+.c { flex: 0 0 10%; height: 30px; }
+.d { flex: 1 1 0; height: 20px; }
+
+/* ---- 05-flexbox-081: Nested flex container as a flex: 1 1 0 item with its own grow ratios (case 81) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 540px; height: 100px; padding: 8px; }
+.a { display: flex; flex: 1 1 0; gap: 6px; align-items: center; }
+.b { flex: 2 1 0; height: 40px; }
+.c { flex: 1 1 0; height: 30px; }
+.d { flex: 0 0 120px; height: 60px; }
+
+/* ---- 05-flexbox-082: Column direction grow (1 : 2 : 0 : 1) distributes 360px height (case 82) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 12px; width: 240px; height: 360px; padding: 10px; }
+.a { flex: 1 1 0; }
+.b { flex: 2 1 0; }
+.c { flex: 0 0 40px; }
+.d { flex: 1 1 20px; }
+
+/* ---- 05-flexbox-083: row-reverse + justify-content: flex-end packs items at the left edge (case 83) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 18px; width: 420px; height: 70px; }
+.a { width: 60px; height: 30px; }
+.b { width: 80px; height: 40px; }
+.c { width: 70px; height: 50px; }
+.d { width: 50px; height: 20px; }
+
+/* ---- 05-flexbox-084: flex keywords auto / none / 1 / 2 with min-width: 0 (case 84) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 460px; height: 60px; }
+.a { flex: auto; width: 50px; height: 40px; }
+.b { flex: none; width: 100px; height: 40px; }
+.c { flex: 1; height: 40px; }
+.d { flex: 2; min-width: 0; height: 40px; }
+
+/* ---- 05-flexbox-085: order property reorders items (-1, 3, 1, 2) with gap 6px (case 85) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 500px; height: 80px; }
+.a { order: 3; width: 60px; height: 40px; }
+.b { order: 1; width: 80px; height: 40px; }
+.c { order: 2; width: 70px; height: 40px; }
+.d { order: -1; width: 50px; height: 30px; }
+
+/* ---- 05-flexbox-086: Multi-line align-content: stretch with row-gap 12px (case 86) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; align-content: stretch; column-gap: 10px; row-gap: 12px; width: 300px; height: 260px; padding: 10px; }
+.a, .b, .c, .d { width: 130px; height: 50px; }
+
+/* ---- 05-flexbox-087: Column flex-wrap: wrap creates a second column at fixed height (case 87) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 8px; width: 580px; height: 200px; }
+.a { width: 100px; height: 90px; }
+.b { width: 120px; height: 80px; }
+.c { width: 90px; height: 70px; }
+.d { width: 110px; height: 60px; }
+
+/* ---- 05-flexbox-088: Percentage flex-basis resolves against content box of a padded container (case 88) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; width: 420px; height: 90px; padding: 0 20px; }
+.a { flex: 0 0 25%; padding: 0 8px; height: 40px; }
+.b { flex: 0 0 50%; height: 50px; }
+.c { flex: 0 0 10%; height: 30px; }
+.d { flex: 1 1 0; height: 20px; }
+
+/* ---- 05-flexbox-089: Nested flex container as a flex: 1 1 0 item with its own grow ratios (case 89) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 460px; height: 100px; padding: 8px; }
+.a { display: flex; flex: 1 1 0; gap: 6px; align-items: center; }
+.b { flex: 2 1 0; height: 40px; }
+.c { flex: 1 1 0; height: 30px; }
+.d { flex: 0 0 120px; height: 60px; }
+
+/* ---- 05-flexbox-090: Column direction grow (1 : 2 : 0 : 1) distributes 330px height (case 90) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 12px; width: 240px; height: 330px; padding: 10px; }
+.a { flex: 1 1 0; }
+.b { flex: 2 1 0; }
+.c { flex: 0 0 40px; }
+.d { flex: 1 1 20px; }
+
+/* ---- 05-flexbox-091: row-reverse + justify-content: flex-end packs items at the left edge (case 91) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 18px; width: 540px; height: 70px; }
+.a { width: 60px; height: 30px; }
+.b { width: 80px; height: 40px; }
+.c { width: 70px; height: 50px; }
+.d { width: 50px; height: 20px; }
+
+/* ---- 05-flexbox-092: flex keywords auto / none / 1 / 2 with min-width: 0 (case 92) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 580px; height: 60px; }
+.a { flex: auto; width: 50px; height: 40px; }
+.b { flex: none; width: 100px; height: 40px; }
+.c { flex: 1; height: 40px; }
+.d { flex: 2; min-width: 0; height: 40px; }
+
+/* ---- 05-flexbox-093: order property reorders items (-1, 3, 1, 2) with gap 6px (case 93) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 420px; height: 80px; }
+.a { order: 3; width: 60px; height: 40px; }
+.b { order: 1; width: 80px; height: 40px; }
+.c { order: 2; width: 70px; height: 40px; }
+.d { order: -1; width: 50px; height: 30px; }
+
+/* ---- 05-flexbox-094: Multi-line align-content: center with row-gap 12px (case 94) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; align-content: center; column-gap: 10px; row-gap: 12px; width: 300px; height: 260px; padding: 10px; }
+.a, .b, .c, .d { width: 130px; height: 50px; }
+
+/* ---- 05-flexbox-095: Column flex-wrap: wrap creates a second column at fixed height (case 95) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 8px; width: 500px; height: 200px; }
+.a { width: 100px; height: 90px; }
+.b { width: 120px; height: 80px; }
+.c { width: 90px; height: 70px; }
+.d { width: 110px; height: 60px; }
+
+/* ---- 05-flexbox-096: Percentage flex-basis resolves against content box of a padded container (case 96) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; width: 540px; height: 90px; padding: 0 20px; }
+.a { flex: 0 0 25%; padding: 0 8px; height: 40px; }
+.b { flex: 0 0 50%; height: 50px; }
+.c { flex: 0 0 10%; height: 30px; }
+.d { flex: 1 1 0; height: 20px; }
+
+/* ---- 05-flexbox-097: Nested flex container as a flex: 1 1 0 item with its own grow ratios (case 97) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 580px; height: 100px; padding: 8px; }
+.a { display: flex; flex: 1 1 0; gap: 6px; align-items: center; }
+.b { flex: 2 1 0; height: 40px; }
+.c { flex: 1 1 0; height: 30px; }
+.d { flex: 0 0 120px; height: 60px; }
+
+/* ---- 05-flexbox-098: Column direction grow (1 : 2 : 0 : 1) distributes 300px height (case 98) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 12px; width: 240px; height: 300px; padding: 10px; }
+.a { flex: 1 1 0; }
+.b { flex: 2 1 0; }
+.c { flex: 0 0 40px; }
+.d { flex: 1 1 20px; }
+
+/* ---- 05-flexbox-099: row-reverse + justify-content: flex-end packs items at the left edge (case 99) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 18px; width: 460px; height: 70px; }
+.a { width: 60px; height: 30px; }
+.b { width: 80px; height: 40px; }
+.c { width: 70px; height: 50px; }
+.d { width: 50px; height: 20px; }
+
+/* ---- 05-flexbox-100: flex keywords auto / none / 1 / 2 with min-width: 0 (case 100) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 500px; height: 60px; }
+.a { flex: auto; width: 50px; height: 40px; }
+.b { flex: none; width: 100px; height: 40px; }
+.c { flex: 1; height: 40px; }
+.d { flex: 2; min-width: 0; height: 40px; }
+
+/* ---- 05-flexbox-101: order property reorders items (-1, 3, 1, 2) with gap 6px (case 101) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 540px; height: 80px; }
+.a { order: 3; width: 60px; height: 40px; }
+.b { order: 1; width: 80px; height: 40px; }
+.c { order: 2; width: 70px; height: 40px; }
+.d { order: -1; width: 50px; height: 30px; }
+
+/* ---- 05-flexbox-102: Multi-line align-content: space-between with row-gap 12px (case 102) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-wrap: wrap; align-content: space-between; column-gap: 10px; row-gap: 12px; width: 300px; height: 260px; padding: 10px; }
+.a, .b, .c, .d { width: 130px; height: 50px; }
+
+/* ---- 05-flexbox-103: Column flex-wrap: wrap creates a second column at fixed height (case 103) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 8px; width: 420px; height: 200px; }
+.a { width: 100px; height: 90px; }
+.b { width: 120px; height: 80px; }
+.c { width: 90px; height: 70px; }
+.d { width: 110px; height: 60px; }
+
+/* ---- 05-flexbox-104: Percentage flex-basis resolves against content box of a padded container (case 104) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; width: 460px; height: 90px; padding: 0 20px; }
+.a { flex: 0 0 25%; padding: 0 8px; height: 40px; }
+.b { flex: 0 0 50%; height: 50px; }
+.c { flex: 0 0 10%; height: 30px; }
+.d { flex: 1 1 0; height: 20px; }
+
+/* ---- 05-flexbox-105: Nested flex container as a flex: 1 1 0 item with its own grow ratios (case 105) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 6px; width: 500px; height: 100px; padding: 8px; }
+.a { display: flex; flex: 1 1 0; gap: 6px; align-items: center; }
+.b { flex: 2 1 0; height: 40px; }
+.c { flex: 1 1 0; height: 30px; }
+.d { flex: 0 0 120px; height: 60px; }
+
+/* ---- 05-flexbox-106: Column direction grow (1 : 2 : 0 : 1) distributes 360px height (case 106) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: column; gap: 12px; width: 240px; height: 360px; padding: 10px; }
+.a { flex: 1 1 0; }
+.b { flex: 2 1 0; }
+.c { flex: 0 0 40px; }
+.d { flex: 1 1 20px; }
+
+/* ---- 05-flexbox-107: row-reverse + justify-content: flex-end packs items at the left edge (case 107) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 18px; width: 580px; height: 70px; }
+.a { width: 60px; height: 30px; }
+.b { width: 80px; height: 40px; }
+.c { width: 70px; height: 50px; }
+.d { width: 50px; height: 20px; }
+
+/* ---- 05-flexbox-108: flex keywords auto / none / 1 / 2 with min-width: 0 (case 108) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 0px; width: 420px; height: 60px; }
+.a { flex: auto; width: 50px; height: 40px; }
+.b { flex: none; width: 100px; height: 40px; }
+.c { flex: 1; height: 40px; }
+.d { flex: 2; min-width: 0; height: 40px; }

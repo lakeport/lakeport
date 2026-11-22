@@ -1,0 +1,7 @@
+/* 01-cascade-layers-037: Declared @layer order: utilities beats components despite lower specificity (case 37) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer reset, base, components, utilities;
+@layer base { .stage { width: 640px; height: 160px; display: flex; } }
+@layer components { div.target.card { width: 342px; height: 64px; background-color: #ef4444; } }
+@layer utilities { .target { width: 382px; height: 52px; background-color: #16a34a; } }

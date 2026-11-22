@@ -1,0 +1,401 @@
+/* Category sheet: 09-typography-ahem (66 cases) */
+
+/* ---- 09-typography-ahem-001: Ahem exact 1em glyph width (5 * 20px = 100px) at line-height: 1 (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+
+/* ---- 09-typography-ahem-002: Explicit length line-height (40px) half-leading block height with Ahem (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 40px; }
+
+/* ---- 09-typography-ahem-003: Unitless line-height: 1.5 with Ahem font-size 28px (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-004: Ahem letter-spacing: 2px width expansion across 5 glyphs (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 1; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-005: Multi-line Ahem word wrapping inside 100px container (3 lines) (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 100px; font-family: Ahem; font-size: 20px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-006: Ahem text-align: center + text-transform: uppercase inside 320px block (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 24px; line-height: 1.25; text-align: center; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-007: Ahem exact 1em glyph width (6 * 28px = 168px) at line-height: 1 (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1; }
+
+/* ---- 09-typography-ahem-008: Explicit length line-height (32px) half-leading block height with Ahem (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 32px; }
+
+/* ---- 09-typography-ahem-009: Unitless line-height: 1.5 with Ahem font-size 20px (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-010: Ahem letter-spacing: 6px width expansion across 5 glyphs (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 1; letter-spacing: 6px; }
+
+/* ---- 09-typography-ahem-011: Multi-line Ahem word wrapping inside 140px container (3 lines) (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 140px; font-family: Ahem; font-size: 28px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-012: Ahem text-align: right + text-transform: uppercase inside 320px block (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 16px; line-height: 1.25; text-align: right; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-013: Ahem exact 1em glyph width (7 * 20px = 140px) at line-height: 1 (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+
+/* ---- 09-typography-ahem-014: Explicit length line-height (40px) half-leading block height with Ahem (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 40px; }
+
+/* ---- 09-typography-ahem-015: Unitless line-height: 1.5 with Ahem font-size 28px (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-016: Ahem letter-spacing: 2px width expansion across 5 glyphs (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 1; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-017: Multi-line Ahem word wrapping inside 100px container (3 lines) (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 100px; font-family: Ahem; font-size: 20px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-018: Ahem text-align: left + text-transform: uppercase inside 320px block (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 24px; line-height: 1.25; text-align: left; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-019: Ahem exact 1em glyph width (8 * 28px = 224px) at line-height: 1 (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1; }
+
+/* ---- 09-typography-ahem-020: Explicit length line-height (32px) half-leading block height with Ahem (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 32px; }
+
+/* ---- 09-typography-ahem-021: Unitless line-height: 1.5 with Ahem font-size 20px (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-022: Ahem letter-spacing: 6px width expansion across 5 glyphs (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 1; letter-spacing: 6px; }
+
+/* ---- 09-typography-ahem-023: Multi-line Ahem word wrapping inside 140px container (3 lines) (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 140px; font-family: Ahem; font-size: 28px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-024: Ahem text-align: center + text-transform: uppercase inside 320px block (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 16px; line-height: 1.25; text-align: center; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-025: Ahem exact 1em glyph width (4 * 20px = 80px) at line-height: 1 (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+
+/* ---- 09-typography-ahem-026: Explicit length line-height (40px) half-leading block height with Ahem (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 40px; }
+
+/* ---- 09-typography-ahem-027: Unitless line-height: 1.5 with Ahem font-size 28px (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-028: Ahem letter-spacing: 2px width expansion across 5 glyphs (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 1; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-029: Multi-line Ahem word wrapping inside 100px container (3 lines) (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 100px; font-family: Ahem; font-size: 20px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-030: Ahem text-align: right + text-transform: uppercase inside 320px block (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 24px; line-height: 1.25; text-align: right; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-031: Ahem exact 1em glyph width (5 * 28px = 140px) at line-height: 1 (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1; }
+
+/* ---- 09-typography-ahem-032: Explicit length line-height (32px) half-leading block height with Ahem (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 32px; }
+
+/* ---- 09-typography-ahem-033: Unitless line-height: 1.5 with Ahem font-size 20px (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-034: Ahem letter-spacing: 6px width expansion across 5 glyphs (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 1; letter-spacing: 6px; }
+
+/* ---- 09-typography-ahem-035: Multi-line Ahem word wrapping inside 140px container (3 lines) (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 140px; font-family: Ahem; font-size: 28px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-036: Ahem text-align: left + text-transform: uppercase inside 320px block (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 16px; line-height: 1.25; text-align: left; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-037: Ahem exact 1em glyph width (6 * 20px = 120px) at line-height: 1 (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+
+/* ---- 09-typography-ahem-038: Explicit length line-height (40px) half-leading block height with Ahem (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 24px; line-height: 40px; }
+
+/* ---- 09-typography-ahem-039: Unitless line-height: 1.5 with Ahem font-size 28px (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 28px; line-height: 1.5; }
+
+/* ---- 09-typography-ahem-040: Ahem letter-spacing: 2px width expansion across 5 glyphs (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 1; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-041: Multi-line Ahem word wrapping inside 100px container (3 lines) (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 100px; font-family: Ahem; font-size: 20px; line-height: 1.25; }
+
+/* ---- 09-typography-ahem-042: Ahem text-align: center + text-transform: uppercase inside 320px block (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 320px; font-family: Ahem; font-size: 24px; line-height: 1.25; text-align: center; text-transform: uppercase; }
+
+/* ---- 09-typography-ahem-043: overflow-wrap: anywhere breaks a 14-glyph Ahem word across an inline span (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 100px; font-family: Ahem; font-size: 20px; line-height: 1; overflow-wrap: anywhere; }
+
+/* ---- 09-typography-ahem-044: white-space: nowrap keeps one overflowing line in a 96px box (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 96px; font-family: Ahem; font-size: 24px; line-height: 1; white-space: nowrap; }
+
+/* ---- 09-typography-ahem-045: Mixed font-size line box: 20px strut + 56px inline span on a shared baseline (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+.sp { font-size: 56px; line-height: 1; }
+
+/* ---- 09-typography-ahem-046: word-spacing: 10px widens each Ahem space in a shrink-to-fit block (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 16px; line-height: 1; word-spacing: 10px; }
+
+/* ---- 09-typography-ahem-047: text-transform: capitalize + letter-spacing: 2px in a shrink-to-fit block (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 20px; line-height: 1; text-transform: capitalize; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-048: text-align: justify across 3 Ahem lines; last line (span) is not justified (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 168px; font-family: Ahem; font-size: 24px; line-height: 1; text-align: justify; }
+
+/* ---- 09-typography-ahem-049: overflow-wrap: anywhere breaks a 14-glyph Ahem word across an inline span (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 140px; font-family: Ahem; font-size: 28px; line-height: 1; overflow-wrap: anywhere; }
+
+/* ---- 09-typography-ahem-050: white-space: nowrap keeps one overflowing line in a 64px box (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 64px; font-family: Ahem; font-size: 16px; line-height: 1; white-space: nowrap; }
+
+/* ---- 09-typography-ahem-051: Mixed font-size line box: 20px strut + 40px inline span on a shared baseline (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+.sp { font-size: 40px; line-height: 1; }
+
+/* ---- 09-typography-ahem-052: word-spacing: 10px widens each Ahem space in a shrink-to-fit block (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 24px; line-height: 1; word-spacing: 10px; }
+
+/* ---- 09-typography-ahem-053: text-transform: capitalize + letter-spacing: 2px in a shrink-to-fit block (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 28px; line-height: 1; text-transform: capitalize; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-054: text-align: justify across 3 Ahem lines; last line (span) is not justified (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 112px; font-family: Ahem; font-size: 16px; line-height: 1; text-align: justify; }
+
+/* ---- 09-typography-ahem-055: overflow-wrap: anywhere breaks a 14-glyph Ahem word across an inline span (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 100px; font-family: Ahem; font-size: 20px; line-height: 1; overflow-wrap: anywhere; }
+
+/* ---- 09-typography-ahem-056: white-space: nowrap keeps one overflowing line in a 96px box (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 96px; font-family: Ahem; font-size: 24px; line-height: 1; white-space: nowrap; }
+
+/* ---- 09-typography-ahem-057: Mixed font-size line box: 20px strut + 56px inline span on a shared baseline (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+.sp { font-size: 56px; line-height: 1; }
+
+/* ---- 09-typography-ahem-058: word-spacing: 10px widens each Ahem space in a shrink-to-fit block (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 16px; line-height: 1; word-spacing: 10px; }
+
+/* ---- 09-typography-ahem-059: text-transform: capitalize + letter-spacing: 2px in a shrink-to-fit block (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 20px; line-height: 1; text-transform: capitalize; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-060: text-align: justify across 3 Ahem lines; last line (span) is not justified (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 168px; font-family: Ahem; font-size: 24px; line-height: 1; text-align: justify; }
+
+/* ---- 09-typography-ahem-061: overflow-wrap: anywhere breaks a 14-glyph Ahem word across an inline span (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 140px; font-family: Ahem; font-size: 28px; line-height: 1; overflow-wrap: anywhere; }
+
+/* ---- 09-typography-ahem-062: white-space: nowrap keeps one overflowing line in a 64px box (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 64px; font-family: Ahem; font-size: 16px; line-height: 1; white-space: nowrap; }
+
+/* ---- 09-typography-ahem-063: Mixed font-size line box: 20px strut + 40px inline span on a shared baseline (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { font-family: Ahem; font-size: 20px; line-height: 1; }
+.sp { font-size: 40px; line-height: 1; }
+
+/* ---- 09-typography-ahem-064: word-spacing: 10px widens each Ahem space in a shrink-to-fit block (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 24px; line-height: 1; word-spacing: 10px; }
+
+/* ---- 09-typography-ahem-065: text-transform: capitalize + letter-spacing: 2px in a shrink-to-fit block (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { display: inline-block; font-family: Ahem; font-size: 28px; line-height: 1; text-transform: capitalize; letter-spacing: 2px; }
+
+/* ---- 09-typography-ahem-066: text-align: justify across 3 Ahem lines; last line (span) is not justified (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 112px; font-family: Ahem; font-size: 16px; line-height: 1; text-align: justify; }

@@ -1,0 +1,10 @@
+/* 12-controls-reftests-049: Cascade-layer winner (later layer, lower specificity) vs flat-px reference (case 49) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+@layer a, b;
+@layer b { .subj { width: 180px; height: 44px; } }
+@layer a { .subj.big { width: 400px; height: 100px; } }
+.subj { margin-left: 20px; margin-top: 22px; }
+.ref { position: absolute; left: 20px; top: 22px; width: 180px; height: 44px; background-color: #16a34a; }

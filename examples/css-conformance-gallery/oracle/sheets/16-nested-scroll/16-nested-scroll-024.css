@@ -1,0 +1,8 @@
+/* 16-nested-scroll-024: Vertical scroller containing a horizontal flex scroller (scrollTop=140, scrollLeft=40) (case 24) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 260px; }
+.head { height: 160px; }
+.strip { display: flex; overflow-x: auto; scrollbar-width: none; height: 100px; }
+.tile { flex: 0 0 200px; }
+.tail { height: 300px; }

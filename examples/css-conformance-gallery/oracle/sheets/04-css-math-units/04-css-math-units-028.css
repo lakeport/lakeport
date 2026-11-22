@@ -1,0 +1,5 @@
+/* 04-css-math-units-028: min() selecting tightest upper bound across px, %, and vw (case 28) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }

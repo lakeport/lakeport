@@ -1,0 +1,8 @@
+/* 15-svg-viewbox-040: aspect-ratio: 2 / 1 overrides the viewBox 0 0 48 64 intrinsic ratio (case 40) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; }
+.icon { display: block; }
+.icon2 { display: block; width: 24px; height: 24px; }
+.label { width: 80px; height: 20px; }
+.icon { width: 240px; aspect-ratio: 2 / 1; }

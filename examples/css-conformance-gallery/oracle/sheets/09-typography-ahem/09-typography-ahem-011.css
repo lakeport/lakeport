@@ -1,0 +1,5 @@
+/* 09-typography-ahem-011: Multi-line Ahem word wrapping inside 140px container (3 lines) (case 11) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 140px; font-family: Ahem; font-size: 28px; line-height: 1.25; }

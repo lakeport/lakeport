@@ -1,0 +1,41 @@
+name = "css-conformance-gallery"
+version = "0.1.0"
+description = "Lakeport CSS Conformance Gallery: 1,040-case cascade, layout, Ahem typography, 16 W3C reftest canaries, interactions lab, and LakeportEffects suite across 6 Native & Web targets (Web, Android, iOS, macOS, Linux, Windows)"
+keywords = ["lakeport", "css", "conformance", "flexbox", "grid", "ahem", "effects", "drag-and-drop", "virtualization"]
+license = "Apache-2.0"
+defaultTargets = ["CssConformanceGallery"]
+
+[[require]]
+name = "lakeport-router"
+path = "../../packages/lakeport-router"
+
+[[require]]
+name = "lakeport-effects"
+path = "../../packages/lakeport-effects"
+
+[[lean_lib]]
+name = "CssConformanceGallery"
+srcDir = "src"
+roots = ["Main"]
+
+[lakeport]
+bundleId = "dev.lakeport.cssgallery"
+entry = "Main"
+app = "Main.app"
+css = "app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Lakeport CSS Conformance Gallery"
+description = "Interactive 1,040-case CSS Layout & Cascade Conformance Gallery for 6 Native & Web targets with 16 W3C Red-Occlusion Reftest canaries, an Interactions Lab, and LakeportEffects."
+themeColor = "#4f46e5"
+loading = "Loading Lakeport CSS Conformance Gallery…"
+failure = "The gallery could not be started. Please refresh the page to try again."
+caps = { publicCap = 524288, heldCap = 262144 }
+ssgRoutes = ["/", "/overview", "/cascade", "/math", "/flexbox", "/grid", "/box", "/position", "/typography", "/pseudo", "/motion", "/controls", "/canaries", "/interactions", "/effects"]
+
+[lakeport.android]
+applicationId = "dev.lakeport.cssgallery"
+minSdk = 24

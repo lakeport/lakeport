@@ -1,0 +1,7 @@
+/* 06-grid-095: grid-column: 1 / -1 and 2 / -1 with explicit rows and grid-row: 2 / 4 (case 95) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 50px 70px 30px; gap: 18px; width: 560px; }
+.c1 { grid-column: 1 / -1; }
+.c2 { grid-column: 2 / -1; }
+.c5 { grid-row: 2 / 4; grid-column: 1; }

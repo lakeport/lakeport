@@ -1,0 +1,7 @@
+/* 12-controls-reftests-008: <button> appearance: none border-box + calc() width vs flat-px reference (case 8) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+.subj { appearance: none; -webkit-appearance: none; display: block; box-sizing: border-box; margin-left: 40px; margin-top: 12px; width: calc(208px + 2rem); height: 40px; padding: 6px 14px; border: 2px solid #334155; background-color: #16a34a; font-family: Ahem; font-size: 16px; line-height: 1; }
+.ref { position: absolute; left: 40px; top: 12px; width: 240px; height: 40px; background-color: #16a34a; }

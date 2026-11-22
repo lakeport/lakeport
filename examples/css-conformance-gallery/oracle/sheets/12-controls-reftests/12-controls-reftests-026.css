@@ -1,0 +1,7 @@
+/* 12-controls-reftests-026: aspect-ratio: 16 / 9 box (320x180) vs flat-px reference (case 26) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 260px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 260px; }
+.subj { margin-left: 24px; margin-top: 24px; width: 320px; aspect-ratio: 16 / 9; }
+.ref { position: absolute; left: 24px; top: 24px; width: 320px; height: 180px; }

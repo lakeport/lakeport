@@ -1,0 +1,6 @@
+/* 03-specificity-selectors-063: :not() selector list takes max argument specificity (0,3,0) (case 63) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item:not(.ghost, .x.y) { width: 275px; height: 30px; }
+.item.card { width: 90px; height: 24px; }

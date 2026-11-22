@@ -1,0 +1,8 @@
+/* 12-controls-reftests-047: calc((100% - 40px) / 4) and calc(2rem + 8px) vs flat-px reference (case 47) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+.w340 { width: 440px; }
+.subj { width: calc((100% - 40px) / 4); height: calc(2rem + 8px); margin-left: calc(36px + 1rem); margin-top: 10px; }
+.ref { position: absolute; left: 52px; top: 10px; width: 100px; height: 40px; background-color: #16a34a; }

@@ -1,0 +1,585 @@
+/* Category sheet: 04-css-math-units (84 cases) */
+
+/* ---- 04-css-math-units-001: calc(% + px - rem) mixed relative & root-em width computation (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: calc(50% + 8px - 1.5rem); height: calc(2rem + 6px); }
+
+/* ---- 04-css-math-units-002: calc(vw + vh) viewport-unit linear combination (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 20px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-003: em unit resolved against local font-size inside calc() (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { font-size: 20px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-004: min() selecting tightest upper bound across px, %, and vw (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-005: max() selecting largest lower bound across rem, %, and px (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-006: clamp(min, preferred, max) across fluid % and rem bounds (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: clamp(160px, 80%, 265px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-007: calc(% + px - rem) mixed relative & root-em width computation (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: calc(50% + 0px - 1.5rem); height: calc(2rem + 18px); }
+
+/* ---- 04-css-math-units-008: calc(vw + vh) viewport-unit linear combination (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 0px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-009: em unit resolved against local font-size inside calc() (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { font-size: 22px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-010: min() selecting tightest upper bound across px, %, and vw (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-011: max() selecting largest lower bound across rem, %, and px (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-012: clamp(min, preferred, max) across fluid % and rem bounds (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: clamp(120px, 70%, 290px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-013: calc(% + px - rem) mixed relative & root-em width computation (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: calc(50% + 48px - 1.5rem); height: calc(2rem + 6px); }
+
+/* ---- 04-css-math-units-014: calc(vw + vh) viewport-unit linear combination (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 60px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-015: em unit resolved against local font-size inside calc() (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { font-size: 14px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-016: min() selecting tightest upper bound across px, %, and vw (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-017: max() selecting largest lower bound across rem, %, and px (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-018: clamp(min, preferred, max) across fluid % and rem bounds (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: clamp(160px, 60%, 315px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-019: calc(% + px - rem) mixed relative & root-em width computation (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: calc(50% + 40px - 1.5rem); height: calc(2rem + 18px); }
+
+/* ---- 04-css-math-units-020: calc(vw + vh) viewport-unit linear combination (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 40px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-021: em unit resolved against local font-size inside calc() (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { font-size: 16px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-022: min() selecting tightest upper bound across px, %, and vw (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-023: max() selecting largest lower bound across rem, %, and px (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-024: clamp(min, preferred, max) across fluid % and rem bounds (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: clamp(120px, 50%, 340px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-025: calc(% + px - rem) mixed relative & root-em width computation (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { width: calc(50% + 32px - 1.5rem); height: calc(2rem + 6px); }
+
+/* ---- 04-css-math-units-026: calc(vw + vh) viewport-unit linear combination (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 20px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-027: em unit resolved against local font-size inside calc() (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { font-size: 18px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-028: min() selecting tightest upper bound across px, %, and vw (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-029: max() selecting largest lower bound across rem, %, and px (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-030: clamp(min, preferred, max) across fluid % and rem bounds (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { width: clamp(160px, 40%, 240px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-031: calc(% + px - rem) mixed relative & root-em width computation (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: calc(50% + 24px - 1.5rem); height: calc(2rem + 18px); }
+
+/* ---- 04-css-math-units-032: calc(vw + vh) viewport-unit linear combination (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 0px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-033: em unit resolved against local font-size inside calc() (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { font-size: 20px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-034: min() selecting tightest upper bound across px, %, and vw (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-035: max() selecting largest lower bound across rem, %, and px (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-036: clamp(min, preferred, max) across fluid % and rem bounds (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: clamp(120px, 30%, 265px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-037: calc(% + px - rem) mixed relative & root-em width computation (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: calc(50% + 16px - 1.5rem); height: calc(2rem + 6px); }
+
+/* ---- 04-css-math-units-038: calc(vw + vh) viewport-unit linear combination (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 60px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-039: em unit resolved against local font-size inside calc() (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { font-size: 22px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-040: min() selecting tightest upper bound across px, %, and vw (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-041: max() selecting largest lower bound across rem, %, and px (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-042: clamp(min, preferred, max) across fluid % and rem bounds (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: clamp(160px, 20%, 290px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-043: calc(% + px - rem) mixed relative & root-em width computation (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: calc(50% + 8px - 1.5rem); height: calc(2rem + 18px); }
+
+/* ---- 04-css-math-units-044: calc(vw + vh) viewport-unit linear combination (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 40px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-045: em unit resolved against local font-size inside calc() (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 400px; height: 200px; display: flex; }
+.box { font-size: 14px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-046: min() selecting tightest upper bound across px, %, and vw (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-047: max() selecting largest lower bound across rem, %, and px (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-048: clamp(min, preferred, max) across fluid % and rem bounds (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: clamp(120px, 80%, 315px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-049: calc(% + px - rem) mixed relative & root-em width computation (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: calc(50% + 0px - 1.5rem); height: calc(2rem + 6px); }
+
+/* ---- 04-css-math-units-050: calc(vw + vh) viewport-unit linear combination (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 20px); height: calc(10vh + 16px); }
+
+/* ---- 04-css-math-units-051: em unit resolved against local font-size inside calc() (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 480px; height: 200px; display: flex; }
+.box { font-size: 16px; width: calc(8em + 24px); height: calc(2em + 8px); padding: 0.5em; }
+
+/* ---- 04-css-math-units-052: min() selecting tightest upper bound across px, %, and vw (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: min(280px, 60%, 30vw); height: min(72px, 5rem); }
+
+/* ---- 04-css-math-units-053: max() selecting largest lower bound across rem, %, and px (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }
+
+/* ---- 04-css-math-units-054: clamp(min, preferred, max) across fluid % and rem bounds (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 720px; height: 200px; display: flex; }
+.box { width: clamp(160px, 70%, 340px); height: clamp(36px, 6vh, 64px); }
+
+/* ---- 04-css-math-units-055: Nested calc(calc(10rem - 2em) * 2) with local font-size 16px (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { font-size: 16px; width: calc(calc(10rem - 2em) * 2); height: calc(1rem + 1em); }
+
+/* ---- 04-css-math-units-056: clamp(200px, 50vw, 600px) and clamp(30px, 8vh, 72px) at 1280x800 (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 400px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: clamp(200px, 50vw, 600px); height: clamp(30px, 8vh, 72px); }
+
+/* ---- 04-css-math-units-057: Percentage padding-top and margin-left resolve against containing-block width (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 440px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: 50%; padding-top: 10%; }
+.box2 { width: 25%; margin-left: 5%; height: 40px; }
+
+/* ---- 04-css-math-units-058: min(max(30%, 150px), 360px) and max(min(10vh, 80px), 40px) composition (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: min(max(30%, 150px), 360px); height: max(min(10vh, 80px), 40px); }
+
+/* ---- 04-css-math-units-059: Percentage height in a definite-height container with calc(50% - 1rem) (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: calc(100% / 4); height: calc(50% - 1rem); }
+.box2 { height: 25%; }
+
+/* ---- 04-css-math-units-060: Root font-size 28px rebases rem; calc(100% - 12rem) (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+html { font-size: 28px; }
+.box { width: 8rem; height: 2.5rem; }
+.box2 { width: calc(100% - 12rem); height: 1rem; }
+
+/* ---- 04-css-math-units-061: Nested calc(calc(10rem - 2em) * 2) with local font-size 24px (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 400px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { font-size: 24px; width: calc(calc(10rem - 2em) * 2); height: calc(1rem + 1em); }
+
+/* ---- 04-css-math-units-062: clamp(200px, 50vw, 600px) and clamp(30px, 8vh, 72px) at 1280x800 (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 440px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: clamp(200px, 50vw, 600px); height: clamp(30px, 8vh, 72px); }
+
+/* ---- 04-css-math-units-063: Percentage padding-top and margin-left resolve against containing-block width (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: 50%; padding-top: 10%; }
+.box2 { width: 25%; margin-left: 5%; height: 40px; }
+
+/* ---- 04-css-math-units-064: min(max(30%, 150px), 360px) and max(min(10vh, 80px), 40px) composition (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: min(max(30%, 150px), 360px); height: max(min(10vh, 80px), 40px); }
+
+/* ---- 04-css-math-units-065: Percentage height in a definite-height container with calc(50% - 1rem) (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: calc(100% / 4); height: calc(50% - 1rem); }
+.box2 { height: 25%; }
+
+/* ---- 04-css-math-units-066: Root font-size 20px rebases rem; calc(100% - 12rem) (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 400px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+html { font-size: 20px; }
+.box { width: 8rem; height: 2.5rem; }
+.box2 { width: calc(100% - 12rem); height: 1rem; }
+
+/* ---- 04-css-math-units-067: Nested calc(calc(10rem - 2em) * 2) with local font-size 16px (case 67) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 440px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { font-size: 16px; width: calc(calc(10rem - 2em) * 2); height: calc(1rem + 1em); }
+
+/* ---- 04-css-math-units-068: clamp(200px, 50vw, 600px) and clamp(30px, 8vh, 72px) at 1280x800 (case 68) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: clamp(200px, 50vw, 600px); height: clamp(30px, 8vh, 72px); }
+
+/* ---- 04-css-math-units-069: Percentage padding-top and margin-left resolve against containing-block width (case 69) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: 50%; padding-top: 10%; }
+.box2 { width: 25%; margin-left: 5%; height: 40px; }
+
+/* ---- 04-css-math-units-070: min(max(30%, 150px), 360px) and max(min(10vh, 80px), 40px) composition (case 70) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: min(max(30%, 150px), 360px); height: max(min(10vh, 80px), 40px); }
+
+/* ---- 04-css-math-units-071: Percentage height in a definite-height container with calc(50% - 1rem) (case 71) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 400px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: calc(100% / 4); height: calc(50% - 1rem); }
+.box2 { height: 25%; }
+
+/* ---- 04-css-math-units-072: Root font-size 28px rebases rem; calc(100% - 12rem) (case 72) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 440px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+html { font-size: 28px; }
+.box { width: 8rem; height: 2.5rem; }
+.box2 { width: calc(100% - 12rem); height: 1rem; }
+
+/* ---- 04-css-math-units-073: Nested calc(calc(10rem - 2em) * 2) with local font-size 24px (case 73) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { font-size: 24px; width: calc(calc(10rem - 2em) * 2); height: calc(1rem + 1em); }
+
+/* ---- 04-css-math-units-074: clamp(200px, 50vw, 600px) and clamp(30px, 8vh, 72px) at 1280x800 (case 74) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: clamp(200px, 50vw, 600px); height: clamp(30px, 8vh, 72px); }
+
+/* ---- 04-css-math-units-075: Percentage padding-top and margin-left resolve against containing-block width (case 75) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: 50%; padding-top: 10%; }
+.box2 { width: 25%; margin-left: 5%; height: 40px; }
+
+/* ---- 04-css-math-units-076: min(max(30%, 150px), 360px) and max(min(10vh, 80px), 40px) composition (case 76) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 400px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: min(max(30%, 150px), 360px); height: max(min(10vh, 80px), 40px); }
+
+/* ---- 04-css-math-units-077: Percentage height in a definite-height container with calc(50% - 1rem) (case 77) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 440px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: calc(100% / 4); height: calc(50% - 1rem); }
+.box2 { height: 25%; }
+
+/* ---- 04-css-math-units-078: Root font-size 20px rebases rem; calc(100% - 12rem) (case 78) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+html { font-size: 20px; }
+.box { width: 8rem; height: 2.5rem; }
+.box2 { width: calc(100% - 12rem); height: 1rem; }
+
+/* ---- 04-css-math-units-079: Nested calc(calc(10rem - 2em) * 2) with local font-size 16px (case 79) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { font-size: 16px; width: calc(calc(10rem - 2em) * 2); height: calc(1rem + 1em); }
+
+/* ---- 04-css-math-units-080: clamp(200px, 50vw, 600px) and clamp(30px, 8vh, 72px) at 1280x800 (case 80) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: clamp(200px, 50vw, 600px); height: clamp(30px, 8vh, 72px); }
+
+/* ---- 04-css-math-units-081: Percentage padding-top and margin-left resolve against containing-block width (case 81) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 400px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: 50%; padding-top: 10%; }
+.box2 { width: 25%; margin-left: 5%; height: 40px; }
+
+/* ---- 04-css-math-units-082: min(max(30%, 150px), 360px) and max(min(10vh, 80px), 40px) composition (case 82) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 440px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: min(max(30%, 150px), 360px); height: max(min(10vh, 80px), 40px); }
+
+/* ---- 04-css-math-units-083: Percentage height in a definite-height container with calc(50% - 1rem) (case 83) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: calc(100% / 4); height: calc(50% - 1rem); }
+.box2 { height: 25%; }
+
+/* ---- 04-css-math-units-084: Root font-size 28px rebases rem; calc(100% - 12rem) (case 84) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+html { font-size: 28px; }
+.box { width: 8rem; height: 2.5rem; }
+.box2 { width: calc(100% - 12rem); height: 1rem; }

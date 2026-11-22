@@ -1,0 +1,6 @@
+/* 03-specificity-selectors-057: :is() takes its most specific argument (0,5,0) over (0,4,0) (case 57) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage :is(.item, .a.b.c.d) { width: 221px; height: 58px; }
+.wrap .item.featured.card { width: 90px; height: 24px; }

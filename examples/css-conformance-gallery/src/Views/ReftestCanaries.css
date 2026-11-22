@@ -1,0 +1,459 @@
+@layer components {
+  /* One column by default so every 160×64 stage fits a 390dp phone card; 2 columns from 520px,
+     3 columns from 960px. */
+  .canaryGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+  }
+
+  @media (min-width: 520px) {
+    .canaryGrid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 960px) {
+    .canaryGrid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .canaryCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border-radius: 12px;
+    background-color: var(--color-surface-2);
+    border: 1px solid var(--color-border);
+    min-width: 0;
+  }
+
+  .canaryCard[data-outline="true"] {
+    border-color: var(--color-primary);
+  }
+
+  .canaryStage {
+    position: relative;
+    width: 160px;
+    height: 64px;
+    margin: 0 auto;
+    background-color: var(--color-surface-3);
+    overflow: hidden;
+  }
+
+  .canaryStageAspect {
+    position: relative;
+    width: 160px;
+    height: 90px;
+    margin: 0 auto;
+    background-color: var(--color-surface-3);
+    overflow: hidden;
+  }
+
+  /* Red failure layer (#ff0000): ANY layout mismatch exposes red pixels! */
+  .redFull {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 160px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redAspect16x9 {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 160px;
+    height: 90px;
+    background-color: #ff0000;
+  }
+
+  .redLeft50 {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 52px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redRight100 {
+    position: absolute;
+    top: 0;
+    left: 60px;
+    width: 100px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redShrinkA {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redShrinkB {
+    position: absolute;
+    top: 0;
+    left: 100px;
+    width: 60px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redGridSpan2 {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 104px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redGridCol3 {
+    position: absolute;
+    top: 0;
+    left: 112px;
+    width: 48px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  /* 01: calc() exact 160x64 cover */
+  .greenCalc {
+    position: relative;
+    z-index: 2;
+    width: calc(50% + 5rem);
+    height: calc(2rem + 32px);
+    background-color: #16a34a;
+  }
+
+  /* 02: Flexbox flex-grow (1 : 2) + 8px gap in 160px -> (160-8)/3? Use 52 + 8 + 100 = 160 via basis 20/68 + grow 1/1!
+     Wait: basis 0 with 1:2 in 152px is 50.67; with basis 4px and 20px + grow 1:2 in (160-8-24=128)? Even cleaner:
+     basis 20px (grow 1) + gap 8px + basis 68px (grow 1): free = 160 - 96 = 64 -> +32 each -> 52px and 100px exact integers! */
+  .flexGrowRow {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    gap: 8px;
+    width: 160px;
+    height: 64px;
+  }
+
+  .greenGrowA {
+    flex: 1 0 20px;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  .greenGrowB {
+    flex: 1 0 68px;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 03: Flexbox weighted flex-shrink * basis:
+     Container 160px, items: basis 140px (shrink 2 -> weight 280) and basis 70px (shrink 1 -> weight 70).
+     Overflow = 210 - 160 = 50px. Total weight = 350.
+     Item A shrinks by 50 * (280/350) = 40px -> 100px exact!
+     Item B shrinks by 50 * (70/350) = 10px -> 60px exact! */
+  .flexShrinkRow {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    width: 160px;
+    height: 64px;
+  }
+
+  .greenShrinkA {
+    flex: 0 2 140px;
+    min-width: 0;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  .greenShrinkB {
+    flex: 0 1 70px;
+    min-width: 0;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 04: CSS Grid repeat(3, minmax(0, 1fr)) + gap 8px in 160px -> (160 - 16)/3 = 48px per track!
+     span 2 = 48*2 + 8 = 104px, col 3 at x = 112px with width 48px! Exact integer pixels! */
+  .gridSpanRow {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 160px;
+    height: 64px;
+  }
+
+  .greenSpan2 {
+    grid-column: span 2;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  .greenCol3 {
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 05: CSS Grid 1 / -1 full-bleed banner */
+  .greenGridFull {
+    grid-column: 1 / -1;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 06: aspect-ratio: 16 / 9 -> 160px width yields exact 90px height */
+  .greenAspect16x9 {
+    position: relative;
+    z-index: 2;
+    width: 160px;
+    aspect-ratio: 16 / 9;
+    background-color: #16a34a;
+  }
+
+  /* 07: position: absolute 4-edge inset pinning */
+  .greenInset {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    background-color: #16a34a;
+  }
+
+  /* 08: ::before and ::after 50% + 50% generated overlays */
+  .greenPseudoHost {
+    position: relative;
+    z-index: 2;
+    width: 160px;
+    height: 64px;
+  }
+
+  .greenPseudoHost::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 80px;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  .greenPseudoHost::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 80px;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 09: Custom property var() + clamp() */
+  .greenVarClamp {
+    --target-w: 160px;
+    position: relative;
+    z-index: 2;
+    width: clamp(120px, var(--target-w, 80px), 200px);
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 10: appearance: none <button> exact border-box occlusion + Ahem glyph block */
+  .greenButtonControl {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 160px;
+    height: 64px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background-color: #16a34a;
+    color: #dcfce7;
+    font-family: var(--font-ahem);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  /* 11: position: sticky; top: 0. A zero-height puller with margin-bottom: -64px places the header
+     at flow y = -64px (fully above the 160×64 scrollport); sticky top: 0 must pull it back to y = 0.
+     overflow: hidden makes the wrapper the sticky scroll container. Without sticky: all red. */
+  .stickyScroller {
+    position: relative;
+    z-index: 2;
+    width: 160px;
+    height: 64px;
+    overflow: hidden;
+  }
+
+  .stickyPull {
+    height: 0;
+    margin-bottom: -64px;
+  }
+
+  .greenSticky {
+    position: sticky;
+    top: 0;
+    width: 160px;
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 12: explicit content-box (overrides the global border-box reset):
+     width 112 + padding 16 + 16 + border 8 + 8 = 160; height 24 + 12 + 12 + 8 + 8 = 64.
+     Treating it as border-box yields 112×24 and leaks red. */
+  .greenContentBox {
+    position: relative;
+    z-index: 2;
+    box-sizing: content-box;
+    width: 112px;
+    height: 24px;
+    padding: 12px 16px;
+    border: 8px solid #16a34a;
+    background-color: #16a34a;
+  }
+
+  /* 13: repeat(auto-fit, minmax(48px, 1fr)) in 160px with 8px gaps fits 3 tracks (3×48 + 2×8 = 160).
+     Only 2 items: auto-fit collapses the empty 3rd track (and its gap), so the 2 fr tracks grow to
+     (160 - 8) / 2 = 76px each at x = 0 and x = 84. auto-fill (no collapse) would leave 48px cells. */
+  .redAutoFitA {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 76px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .redAutoFitB {
+    position: absolute;
+    top: 0;
+    left: 84px;
+    width: 76px;
+    height: 64px;
+    background-color: #ff0000;
+  }
+
+  .autoFitRow {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(48px, 1fr));
+    gap: 8px;
+    width: 160px;
+    height: 64px;
+  }
+
+  .greenAutoFitCell {
+    height: 64px;
+    background-color: #16a34a;
+  }
+
+  /* 14: SVG intrinsic sizing: only the width is given; the height must come from the
+     viewBox 0 0 160 64 aspect ratio (160 / 160 * 64 = 64px). The #16a34a path fills the viewBox. */
+  .greenSvgIntrinsic {
+    position: relative;
+    z-index: 2;
+    display: block;
+    width: 160px;
+    height: auto;
+  }
+
+  /* 15: @keyframes + animation-fill-mode: forwards. The base style parks the box off-stage at
+     translateX(-160px); only the forwards fill holds the final keyframe, translateX(0), exactly over
+     the red reference. Without forwards the box snaps back and the stage shows red. */
+  .greenKeyframesForwards {
+    position: relative;
+    z-index: 2;
+    width: 160px;
+    height: 64px;
+    background-color: #16a34a;
+    transform: translateX(-160px);
+    animation-name: canary-slide-forwards;
+    animation-duration: 700ms;
+    animation-timing-function: ease-out;
+    animation-iteration-count: 1;
+    animation-fill-mode: forwards;
+  }
+
+  /* 16: Virtual row slot. Domain.canarySlot (10 rows × 32px, 2 mounted, start 3) gives
+     --spacer-h = 96px, 2 rows = 64px, --spacer-b = 160px (canvas 320px, proved). The canvas is
+     shifted by --offset-y = -96px so the 2 mounted rows land exactly on the 160×64 reference. */
+  .slotCanvas {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: 160px;
+    margin-top: var(--offset-y, 0px);
+  }
+
+  .slotSpacerTop {
+    flex: 0 0 auto;
+    height: var(--spacer-h, 0px);
+  }
+
+  .slotSpacerBottom {
+    flex: 0 0 auto;
+    height: var(--spacer-b, 0px);
+  }
+
+  .greenSlotRow {
+    flex: 0 0 auto;
+    width: 160px;
+    height: 32px;
+    background-color: #16a34a;
+  }
+
+  .canaryMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+
+  .canaryTitle {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--color-text);
+  }
+
+  .canaryPassTag {
+    font-size: 0.6875rem;
+    font-weight: 800;
+    color: var(--color-pass);
+  }
+
+  .canaryFormula {
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+  }
+}
+
+@keyframes canary-slide-forwards {
+  from { transform: translateX(-160px); }
+  to { transform: translateX(0px); }
+}

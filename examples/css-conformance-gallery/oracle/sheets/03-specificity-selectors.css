@@ -1,0 +1,465 @@
+/* Category sheet: 03-specificity-selectors (64 cases) */
+
+/* ---- 03-specificity-selectors-001: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 134px; height: 44px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-002: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 138px; height: 50px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-003: Forced :focus and :active compound pseudo-state .item:focus:active (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 122px; padding-left: 12px; }
+.item:focus:active { width: 142px; height: 56px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-004: Disabled control pseudo-class button:disabled + [data-variant] match (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 146px; height: 62px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-005: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 32px; }
+.item[data-pinned][data-size="lg"] { width: 150px; height: 38px; }
+
+/* ---- 03-specificity-selectors-006: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 154px; height: 44px; }
+
+/* ---- 03-specificity-selectors-007: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 158px; height: 50px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-008: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 162px; height: 56px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-009: Forced :focus and :active compound pseudo-state .item:focus:active (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 146px; padding-left: 12px; }
+.item:focus:active { width: 166px; height: 62px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-010: Disabled control pseudo-class button:disabled + [data-variant] match (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 170px; height: 38px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-011: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 38px; }
+.item[data-pinned][data-size="lg"] { width: 174px; height: 44px; }
+
+/* ---- 03-specificity-selectors-012: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 178px; height: 50px; }
+
+/* ---- 03-specificity-selectors-013: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 182px; height: 56px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-014: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 186px; height: 62px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-015: Forced :focus and :active compound pseudo-state .item:focus:active (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 170px; padding-left: 12px; }
+.item:focus:active { width: 190px; height: 38px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-016: Disabled control pseudo-class button:disabled + [data-variant] match (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 194px; height: 44px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-017: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 44px; }
+.item[data-pinned][data-size="lg"] { width: 198px; height: 50px; }
+
+/* ---- 03-specificity-selectors-018: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 202px; height: 56px; }
+
+/* ---- 03-specificity-selectors-019: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 206px; height: 62px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-020: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 210px; height: 38px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-021: Forced :focus and :active compound pseudo-state .item:focus:active (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 194px; padding-left: 12px; }
+.item:focus:active { width: 214px; height: 44px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-022: Disabled control pseudo-class button:disabled + [data-variant] match (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 218px; height: 50px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-023: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 50px; }
+.item[data-pinned][data-size="lg"] { width: 222px; height: 56px; }
+
+/* ---- 03-specificity-selectors-024: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 226px; height: 62px; }
+
+/* ---- 03-specificity-selectors-025: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 230px; height: 38px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-026: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 234px; height: 44px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-027: Forced :focus and :active compound pseudo-state .item:focus:active (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 218px; padding-left: 12px; }
+.item:focus:active { width: 238px; height: 50px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-028: Disabled control pseudo-class button:disabled + [data-variant] match (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 242px; height: 56px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-029: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 56px; }
+.item[data-pinned][data-size="lg"] { width: 246px; height: 62px; }
+
+/* ---- 03-specificity-selectors-030: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 250px; height: 38px; }
+
+/* ---- 03-specificity-selectors-031: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 254px; height: 44px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-032: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 258px; height: 50px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-033: Forced :focus and :active compound pseudo-state .item:focus:active (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 242px; padding-left: 12px; }
+.item:focus:active { width: 262px; height: 56px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-034: Disabled control pseudo-class button:disabled + [data-variant] match (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 266px; height: 62px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-035: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 32px; }
+.item[data-pinned][data-size="lg"] { width: 270px; height: 38px; }
+
+/* ---- 03-specificity-selectors-036: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 274px; height: 44px; }
+
+/* ---- 03-specificity-selectors-037: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 278px; height: 50px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-038: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 282px; height: 56px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-039: Forced :focus and :active compound pseudo-state .item:focus:active (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 266px; padding-left: 12px; }
+.item:focus:active { width: 286px; height: 62px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-040: Disabled control pseudo-class button:disabled + [data-variant] match (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 290px; height: 38px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-041: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 38px; }
+.item[data-pinned][data-size="lg"] { width: 294px; height: 44px; }
+
+/* ---- 03-specificity-selectors-042: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 298px; height: 50px; }
+
+/* ---- 03-specificity-selectors-043: W3C specificity (0,2,1) div.item.featured beats (0,2,0) .item.card (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+div.item.featured { width: 302px; height: 56px; }
+.item.card { width: 90px; height: 24px; }
+div.item { width: 70px; height: 20px; }
+
+/* ---- 03-specificity-selectors-044: Forced :hover pseudo-state specificity (0,2,0) .item:hover override (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; }
+.item:hover { width: 306px; height: 62px; background-color: #4f46e5; }
+
+/* ---- 03-specificity-selectors-045: Forced :focus and :active compound pseudo-state .item:focus:active (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 290px; padding-left: 12px; }
+.item:focus:active { width: 310px; height: 38px; padding-left: 20px; }
+
+/* ---- 03-specificity-selectors-046: Disabled control pseudo-class button:disabled + [data-variant] match (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+button.item { width: 110px; height: 34px; }
+button.item[data-variant="ghost"]:disabled { width: 314px; height: 44px; opacity: 0.5; }
+
+/* ---- 03-specificity-selectors-047: Attribute existence [data-pinned] vs equality [data-size="lg"] specificity (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item[data-pinned] { width: 110px; height: 44px; }
+.item[data-pinned][data-size="lg"] { width: 318px; height: 50px; }
+
+/* ---- 03-specificity-selectors-048: Child combinator (.stage > .wrap > .item) vs descendant (.stage .item) (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .item { width: 96px; height: 28px; }
+.stage > .wrap > .item { width: 322px; height: 56px; }
+
+/* ---- 03-specificity-selectors-049: :is() takes its most specific argument (0,5,0) over (0,4,0) (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage :is(.item, .a.b.c.d) { width: 149px; height: 37px; }
+.wrap .item.featured.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-050: :where() contributes zero specificity so an earlier .item rule wins (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 158px; height: 44px; }
+:where(.stage .wrap .item.featured) { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-051: :not() selector list takes max argument specificity (0,3,0) (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item:not(.ghost, .x.y) { width: 167px; height: 51px; }
+.item.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-052: :has(> .item.featured) relational selector specificity + source order (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .wrap .item.card { width: 90px; height: 24px; }
+.wrap:has(> .item.featured) .item { width: 176px; height: 58px; }
+
+/* ---- 03-specificity-selectors-053: :is() takes its most specific argument (0,5,0) over (0,4,0) (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage :is(.item, .a.b.c.d) { width: 185px; height: 30px; }
+.wrap .item.featured.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-054: :where() contributes zero specificity so an earlier .item rule wins (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 194px; height: 37px; }
+:where(.stage .wrap .item.featured) { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-055: :not() selector list takes max argument specificity (0,3,0) (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item:not(.ghost, .x.y) { width: 203px; height: 44px; }
+.item.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-056: :has(> .item.featured) relational selector specificity + source order (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .wrap .item.card { width: 90px; height: 24px; }
+.wrap:has(> .item.featured) .item { width: 212px; height: 51px; }
+
+/* ---- 03-specificity-selectors-057: :is() takes its most specific argument (0,5,0) over (0,4,0) (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage :is(.item, .a.b.c.d) { width: 221px; height: 58px; }
+.wrap .item.featured.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-058: :where() contributes zero specificity so an earlier .item rule wins (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 230px; height: 30px; }
+:where(.stage .wrap .item.featured) { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-059: :not() selector list takes max argument specificity (0,3,0) (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item:not(.ghost, .x.y) { width: 239px; height: 37px; }
+.item.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-060: :has(> .item.featured) relational selector specificity + source order (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .wrap .item.card { width: 90px; height: 24px; }
+.wrap:has(> .item.featured) .item { width: 248px; height: 44px; }
+
+/* ---- 03-specificity-selectors-061: :is() takes its most specific argument (0,5,0) over (0,4,0) (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage :is(.item, .a.b.c.d) { width: 257px; height: 51px; }
+.wrap .item.featured.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-062: :where() contributes zero specificity so an earlier .item rule wins (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 266px; height: 58px; }
+:where(.stage .wrap .item.featured) { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-063: :not() selector list takes max argument specificity (0,3,0) (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item:not(.ghost, .x.y) { width: 275px; height: 30px; }
+.item.card { width: 90px; height: 24px; }
+
+/* ---- 03-specificity-selectors-064: :has(> .item.featured) relational selector specificity + source order (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.stage .wrap .item.card { width: 90px; height: 24px; }
+.wrap:has(> .item.featured) .item { width: 284px; height: 37px; }

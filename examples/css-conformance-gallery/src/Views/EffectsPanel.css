@@ -1,0 +1,107 @@
+@layer components {
+  .bar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.875rem 1.125rem;
+    border-radius: 14px;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .barTop {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+  }
+
+  .barTitleRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .barKicker {
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-primary);
+  }
+
+  .barStatus {
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .barActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .effectsGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  @media (min-width: 768px) {
+    .effectsGrid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1.125rem;
+    border-radius: 14px;
+    background-color: var(--color-surface-2);
+    border: 1px solid var(--color-border);
+    min-width: 0;
+  }
+
+  .cardTitle {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--color-text);
+  }
+
+  .cardDesc {
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .monoReadout {
+    padding: 0.625rem 0.75rem;
+    border-radius: 9px;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    font-size: 0.78rem;
+    color: var(--color-text-2);
+    overflow-wrap: anywhere;
+  }
+
+  .urlInput {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 0.45rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface);
+    color: var(--color-text);
+    font-size: 0.8125rem;
+  }
+
+  .urlInput:focus {
+    border-color: var(--color-primary);
+    outline: none;
+  }
+}

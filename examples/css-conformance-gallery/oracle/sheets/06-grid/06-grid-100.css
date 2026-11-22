@@ -1,0 +1,4 @@
+/* 06-grid-100: grid-auto-flow: column with grid-auto-columns: minmax(70px, 1fr) (case 100) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 50px); grid-auto-columns: minmax(70px, 1fr); gap: 6px; width: 560px; }

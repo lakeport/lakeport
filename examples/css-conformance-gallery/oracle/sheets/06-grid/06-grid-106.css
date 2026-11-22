@@ -1,0 +1,5 @@
+/* 06-grid-106: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr) free-space sizing (case 106) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: minmax(80px, 2fr) minmax(120px, 1fr) minmax(0, 1fr); gap: 14px; width: 610px; }
+.cell { height: 44px; }

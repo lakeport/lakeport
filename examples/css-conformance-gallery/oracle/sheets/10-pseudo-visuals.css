@@ -1,0 +1,529 @@
+/* Category sheet: 10-pseudo-visuals (72 cases) */
+
+/* ---- 10-pseudo-visuals-001: ::before absolute accent bar + card padding & border-radius (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 16px; }
+.card { position: relative; width: 224px; height: 68px; padding-left: 16px; border-radius: 14px; background-color: #ffffff; border: 1px solid #cbd5e1; }
+.card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; background-color: #4f46e5; border-radius: 2px; }
+
+/* ---- 10-pseudo-visuals-002: Flex container with ::before and ::after generated pill badges (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }
+
+/* ---- 10-pseudo-visuals-003: linear-gradient(135deg, ...) surface with border & shadow (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 272px; height: 92px; border-radius: 16px; background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%); box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25); }
+
+/* ---- 10-pseudo-visuals-004: radial-gradient() spotlight surface with asymmetric border-radius (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 56px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }
+
+/* ---- 10-pseudo-visuals-005: Multi-layer outer + inset box-shadow preserves exact border-box geometry (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 20px; }
+.card { width: 320px; height: 68px; padding: 12px; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+
+/* ---- 10-pseudo-visuals-006: ::after full-inset decorative overlay inside relative card (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 80px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }
+
+/* ---- 10-pseudo-visuals-007: ::before absolute accent bar + card padding & border-radius (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 16px; }
+.card { position: relative; width: 224px; height: 92px; padding-left: 16px; border-radius: 14px; background-color: #ffffff; border: 1px solid #cbd5e1; }
+.card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; background-color: #4f46e5; border-radius: 2px; }
+
+/* ---- 10-pseudo-visuals-008: Flex container with ::before and ::after generated pill badges (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }
+
+/* ---- 10-pseudo-visuals-009: linear-gradient(135deg, ...) surface with border & shadow (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 272px; height: 68px; border-radius: 16px; background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%); box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25); }
+
+/* ---- 10-pseudo-visuals-010: radial-gradient() spotlight surface with asymmetric border-radius (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 80px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }
+
+/* ---- 10-pseudo-visuals-011: Multi-layer outer + inset box-shadow preserves exact border-box geometry (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 20px; }
+.card { width: 320px; height: 92px; padding: 12px; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+
+/* ---- 10-pseudo-visuals-012: ::after full-inset decorative overlay inside relative card (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 56px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }
+
+/* ---- 10-pseudo-visuals-013: ::before absolute accent bar + card padding & border-radius (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 16px; }
+.card { position: relative; width: 224px; height: 68px; padding-left: 16px; border-radius: 14px; background-color: #ffffff; border: 1px solid #cbd5e1; }
+.card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; background-color: #4f46e5; border-radius: 2px; }
+
+/* ---- 10-pseudo-visuals-014: Flex container with ::before and ::after generated pill badges (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }
+
+/* ---- 10-pseudo-visuals-015: linear-gradient(135deg, ...) surface with border & shadow (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 272px; height: 92px; border-radius: 16px; background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%); box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25); }
+
+/* ---- 10-pseudo-visuals-016: radial-gradient() spotlight surface with asymmetric border-radius (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 56px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }
+
+/* ---- 10-pseudo-visuals-017: Multi-layer outer + inset box-shadow preserves exact border-box geometry (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 20px; }
+.card { width: 320px; height: 68px; padding: 12px; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+
+/* ---- 10-pseudo-visuals-018: ::after full-inset decorative overlay inside relative card (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 80px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }
+
+/* ---- 10-pseudo-visuals-019: ::before absolute accent bar + card padding & border-radius (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 16px; }
+.card { position: relative; width: 224px; height: 92px; padding-left: 16px; border-radius: 14px; background-color: #ffffff; border: 1px solid #cbd5e1; }
+.card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; background-color: #4f46e5; border-radius: 2px; }
+
+/* ---- 10-pseudo-visuals-020: Flex container with ::before and ::after generated pill badges (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }
+
+/* ---- 10-pseudo-visuals-021: linear-gradient(135deg, ...) surface with border & shadow (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 272px; height: 68px; border-radius: 16px; background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%); box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25); }
+
+/* ---- 10-pseudo-visuals-022: radial-gradient() spotlight surface with asymmetric border-radius (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 80px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }
+
+/* ---- 10-pseudo-visuals-023: Multi-layer outer + inset box-shadow preserves exact border-box geometry (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 20px; }
+.card { width: 320px; height: 92px; padding: 12px; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+
+/* ---- 10-pseudo-visuals-024: ::after full-inset decorative overlay inside relative card (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 56px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }
+
+/* ---- 10-pseudo-visuals-025: ::before absolute accent bar + card padding & border-radius (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 16px; }
+.card { position: relative; width: 224px; height: 68px; padding-left: 16px; border-radius: 14px; background-color: #ffffff; border: 1px solid #cbd5e1; }
+.card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; background-color: #4f46e5; border-radius: 2px; }
+
+/* ---- 10-pseudo-visuals-026: Flex container with ::before and ::after generated pill badges (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }
+
+/* ---- 10-pseudo-visuals-027: linear-gradient(135deg, ...) surface with border & shadow (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 272px; height: 92px; border-radius: 16px; background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%); box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25); }
+
+/* ---- 10-pseudo-visuals-028: radial-gradient() spotlight surface with asymmetric border-radius (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 56px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }
+
+/* ---- 10-pseudo-visuals-029: Multi-layer outer + inset box-shadow preserves exact border-box geometry (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 20px; }
+.card { width: 320px; height: 68px; padding: 12px; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+
+/* ---- 10-pseudo-visuals-030: ::after full-inset decorative overlay inside relative card (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 80px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }
+
+/* ---- 10-pseudo-visuals-031: ::before absolute accent bar + card padding & border-radius (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 16px; }
+.card { position: relative; width: 224px; height: 92px; padding-left: 16px; border-radius: 14px; background-color: #ffffff; border: 1px solid #cbd5e1; }
+.card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; background-color: #4f46e5; border-radius: 2px; }
+
+/* ---- 10-pseudo-visuals-032: Flex container with ::before and ::after generated pill badges (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.card { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-family: Ahem; font-size: 16px; line-height: 1; border-radius: 9999px; background-color: #eef2ff; }
+.card::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 9999px; background-color: #4f46e5; }
+.card::after { content: "XX"; font-family: Ahem; font-size: 16px; line-height: 1; }
+
+/* ---- 10-pseudo-visuals-033: linear-gradient(135deg, ...) surface with border & shadow (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 272px; height: 68px; border-radius: 16px; background-image: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%); box-shadow: 0 10px 24px rgba(79, 70, 229, 0.25); }
+
+/* ---- 10-pseudo-visuals-034: radial-gradient() spotlight surface with asymmetric border-radius (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 80px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }
+
+/* ---- 10-pseudo-visuals-035: Multi-layer outer + inset box-shadow preserves exact border-box geometry (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 20px; }
+.card { width: 320px; height: 92px; padding: 12px; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+
+/* ---- 10-pseudo-visuals-036: ::after full-inset decorative overlay inside relative card (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { position: relative; width: 200px; height: 56px; border-radius: 12px; overflow: hidden; background-color: #0f172a; }
+.card::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; }
+
+/* ---- 10-pseudo-visuals-037: ::before / ::after participate as flex items around a real child (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }
+
+/* ---- 10-pseudo-visuals-038: ::before / ::after auto-placed as grid items (cols 1 and 3) (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: grid; grid-template-columns: 50px 1fr 70px; column-gap: 16px; width: 300px; }
+.card::before { content: ""; height: 30px; background-color: #0ea5e9; }
+.card::after { content: ""; height: 30px; background-color: #f97316; }
+.child { height: 44px; }
+
+/* ---- 10-pseudo-visuals-039: Absolutely positioned ::before bar and ::after Ahem badge leave in-flow child untouched (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { position: relative; width: 330px; padding: 20px 12px; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background-color: #16a34a; }
+.card::after { content: "XX"; position: absolute; right: 8px; top: 8px; font-family: Ahem; font-size: 16px; line-height: 1; }
+.child { height: 40px; }
+
+/* ---- 10-pseudo-visuals-040: 5-stop linear-gradient + border-radius container keeps exact border-box geometry (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 360px; height: 90px; padding: 8px; border: 3px solid #0f172a; border-radius: 14px; background-image: linear-gradient(90deg, #ff0000 0%, #ffff00 25%, #00ff00 50%, #00ffff 75%, #0000ff 100%); }
+.child { height: 30px; }
+
+/* ---- 10-pseudo-visuals-041: repeating-linear + conic gradients, elliptical radius and outline-offset (case 41) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 102px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }
+
+/* ---- 10-pseudo-visuals-042: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 42) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 114px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }
+
+/* ---- 10-pseudo-visuals-043: ::before / ::after participate as flex items around a real child (case 43) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }
+
+/* ---- 10-pseudo-visuals-044: ::before / ::after auto-placed as grid items (cols 1 and 3) (case 44) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: grid; grid-template-columns: 50px 1fr 70px; column-gap: 16px; width: 300px; }
+.card::before { content: ""; height: 30px; background-color: #0ea5e9; }
+.card::after { content: ""; height: 30px; background-color: #f97316; }
+.child { height: 44px; }
+
+/* ---- 10-pseudo-visuals-045: Absolutely positioned ::before bar and ::after Ahem badge leave in-flow child untouched (case 45) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { position: relative; width: 330px; padding: 20px 12px; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background-color: #16a34a; }
+.card::after { content: "XX"; position: absolute; right: 8px; top: 8px; font-family: Ahem; font-size: 16px; line-height: 1; }
+.child { height: 40px; }
+
+/* ---- 10-pseudo-visuals-046: 5-stop linear-gradient + border-radius container keeps exact border-box geometry (case 46) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 360px; height: 114px; padding: 16px; border: 3px solid #0f172a; border-radius: 22px; background-image: linear-gradient(90deg, #ff0000 0%, #ffff00 25%, #00ff00 50%, #00ffff 75%, #0000ff 100%); }
+.child { height: 30px; }
+
+/* ---- 10-pseudo-visuals-047: repeating-linear + conic gradients, elliptical radius and outline-offset (case 47) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 126px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }
+
+/* ---- 10-pseudo-visuals-048: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 48) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 90px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }
+
+/* ---- 10-pseudo-visuals-049: ::before / ::after participate as flex items around a real child (case 49) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }
+
+/* ---- 10-pseudo-visuals-050: ::before / ::after auto-placed as grid items (cols 1 and 3) (case 50) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: grid; grid-template-columns: 50px 1fr 70px; column-gap: 16px; width: 300px; }
+.card::before { content: ""; height: 30px; background-color: #0ea5e9; }
+.card::after { content: ""; height: 30px; background-color: #f97316; }
+.child { height: 44px; }
+
+/* ---- 10-pseudo-visuals-051: Absolutely positioned ::before bar and ::after Ahem badge leave in-flow child untouched (case 51) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { position: relative; width: 330px; padding: 20px 12px; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background-color: #16a34a; }
+.card::after { content: "XX"; position: absolute; right: 8px; top: 8px; font-family: Ahem; font-size: 16px; line-height: 1; }
+.child { height: 40px; }
+
+/* ---- 10-pseudo-visuals-052: 5-stop linear-gradient + border-radius container keeps exact border-box geometry (case 52) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 360px; height: 90px; padding: 8px; border: 3px solid #0f172a; border-radius: 14px; background-image: linear-gradient(90deg, #ff0000 0%, #ffff00 25%, #00ff00 50%, #00ffff 75%, #0000ff 100%); }
+.child { height: 30px; }
+
+/* ---- 10-pseudo-visuals-053: repeating-linear + conic gradients, elliptical radius and outline-offset (case 53) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 102px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }
+
+/* ---- 10-pseudo-visuals-054: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 54) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 114px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }
+
+/* ---- 10-pseudo-visuals-055: ::before / ::after participate as flex items around a real child (case 55) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }
+
+/* ---- 10-pseudo-visuals-056: ::before / ::after auto-placed as grid items (cols 1 and 3) (case 56) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: grid; grid-template-columns: 50px 1fr 70px; column-gap: 16px; width: 300px; }
+.card::before { content: ""; height: 30px; background-color: #0ea5e9; }
+.card::after { content: ""; height: 30px; background-color: #f97316; }
+.child { height: 44px; }
+
+/* ---- 10-pseudo-visuals-057: Absolutely positioned ::before bar and ::after Ahem badge leave in-flow child untouched (case 57) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { position: relative; width: 330px; padding: 20px 12px; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background-color: #16a34a; }
+.card::after { content: "XX"; position: absolute; right: 8px; top: 8px; font-family: Ahem; font-size: 16px; line-height: 1; }
+.child { height: 40px; }
+
+/* ---- 10-pseudo-visuals-058: 5-stop linear-gradient + border-radius container keeps exact border-box geometry (case 58) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 360px; height: 114px; padding: 16px; border: 3px solid #0f172a; border-radius: 22px; background-image: linear-gradient(90deg, #ff0000 0%, #ffff00 25%, #00ff00 50%, #00ffff 75%, #0000ff 100%); }
+.child { height: 30px; }
+
+/* ---- 10-pseudo-visuals-059: repeating-linear + conic gradients, elliptical radius and outline-offset (case 59) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 126px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }
+
+/* ---- 10-pseudo-visuals-060: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 60) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 90px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }
+
+/* ---- 10-pseudo-visuals-061: ::before / ::after participate as flex items around a real child (case 61) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }
+
+/* ---- 10-pseudo-visuals-062: ::before / ::after auto-placed as grid items (cols 1 and 3) (case 62) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: grid; grid-template-columns: 50px 1fr 70px; column-gap: 16px; width: 300px; }
+.card::before { content: ""; height: 30px; background-color: #0ea5e9; }
+.card::after { content: ""; height: 30px; background-color: #f97316; }
+.child { height: 44px; }
+
+/* ---- 10-pseudo-visuals-063: Absolutely positioned ::before bar and ::after Ahem badge leave in-flow child untouched (case 63) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { position: relative; width: 330px; padding: 20px 12px; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background-color: #16a34a; }
+.card::after { content: "XX"; position: absolute; right: 8px; top: 8px; font-family: Ahem; font-size: 16px; line-height: 1; }
+.child { height: 40px; }
+
+/* ---- 10-pseudo-visuals-064: 5-stop linear-gradient + border-radius container keeps exact border-box geometry (case 64) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 360px; height: 90px; padding: 8px; border: 3px solid #0f172a; border-radius: 14px; background-image: linear-gradient(90deg, #ff0000 0%, #ffff00 25%, #00ff00 50%, #00ffff 75%, #0000ff 100%); }
+.child { height: 30px; }
+
+/* ---- 10-pseudo-visuals-065: repeating-linear + conic gradients, elliptical radius and outline-offset (case 65) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 102px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }
+
+/* ---- 10-pseudo-visuals-066: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 66) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 114px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }
+
+/* ---- 10-pseudo-visuals-067: ::before / ::after participate as flex items around a real child (case 67) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }
+
+/* ---- 10-pseudo-visuals-068: ::before / ::after auto-placed as grid items (cols 1 and 3) (case 68) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: grid; grid-template-columns: 50px 1fr 70px; column-gap: 16px; width: 300px; }
+.card::before { content: ""; height: 30px; background-color: #0ea5e9; }
+.card::after { content: ""; height: 30px; background-color: #f97316; }
+.child { height: 44px; }
+
+/* ---- 10-pseudo-visuals-069: Absolutely positioned ::before bar and ::after Ahem badge leave in-flow child untouched (case 69) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { position: relative; width: 330px; padding: 20px 12px; }
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background-color: #16a34a; }
+.card::after { content: "XX"; position: absolute; right: 8px; top: 8px; font-family: Ahem; font-size: 16px; line-height: 1; }
+.child { height: 40px; }
+
+/* ---- 10-pseudo-visuals-070: 5-stop linear-gradient + border-radius container keeps exact border-box geometry (case 70) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 360px; height: 114px; padding: 16px; border: 3px solid #0f172a; border-radius: 22px; background-image: linear-gradient(90deg, #ff0000 0%, #ffff00 25%, #00ff00 50%, #00ffff 75%, #0000ff 100%); }
+.child { height: 30px; }
+
+/* ---- 10-pseudo-visuals-071: repeating-linear + conic gradients, elliptical radius and outline-offset (case 71) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 390px; height: 126px; padding: 16px; border-radius: 50% / 30%; outline: 4px solid #000000; outline-offset: 4px; background: repeating-linear-gradient(45deg, #111111 0 10px, #eeeeee 10px 20px), conic-gradient(from 90deg, red, yellow, lime, aqua, blue, magenta, red); }
+.child { width: 50%; height: 50%; }
+
+/* ---- 10-pseudo-visuals-072: Multi-stop radial-gradient, per-corner radii, asymmetric borders and spread shadow (case 72) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; padding: 12px; }
+.card { width: 240px; height: 90px; padding: 10px; border-style: solid; border-width: 2px 6px 10px 4px; border-color: #1e293b; border-radius: 4px 12px 24px 48px; box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.2); background-image: radial-gradient(ellipse at 30% 40%, #ffffff 0%, #93c5fd 30%, #1d4ed8 60%, #0b1020 100%); }
+.child { height: 24px; }

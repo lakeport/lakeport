@@ -1,0 +1,411 @@
+/* Category sheet: 14-keyframes-fill (40 cases) */
+
+/* ---- 14-keyframes-fill-001: Zero-duration width animation with fill-mode forwards rests at 150px (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-1 { from { width: 60px; } to { width: 150px; } }
+.box { animation: lp-kf-1 0s linear forwards; }
+
+/* ---- 14-keyframes-fill-002: Padding animation (forwards, negative delay) offsets the inner child (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { box-sizing: content-box; }
+@keyframes lp-kf-2 { to { padding: 14px 28px; } }
+.box { animation: lp-kf-2 300ms ease-in -2s 1 forwards; }
+
+/* ---- 14-keyframes-fill-003: translate() resting transform moves the box rect but not the sibling (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-3 { to { transform: translate(36px, 18px); } }
+.box { animation: lp-kf-3 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-004: scale(2) resting transform (origin 0 0) doubles box and child rects (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { transform-origin: 0 0; }
+@keyframes lp-kf-4 { to { transform: scale(2); } }
+.box { animation: lp-kf-4 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-005: fill-mode: none reverts to base geometry once the animation has ended (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-5 { to { width: 300px; height: 90px; } }
+.box { animation: lp-kf-5 200ms linear -1s 1 none; }
+
+/* ---- 14-keyframes-fill-006: Multi-stop keyframes (0/40/70/100%) rest on the 100% stop (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-6 { 0% { width: 60px; } 40% { width: 400px; } 70% { width: 20px; } 100% { width: 120px; height: 64px; } }
+.box { animation: lp-kf-6 1s linear -5s 1 forwards; }
+
+/* ---- 14-keyframes-fill-007: 2 alternate iterations + forwards rest on the from keyframe (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-7 { from { width: 150px; margin-left: 12px; } to { width: 20px; margin-left: 0px; } }
+.box { animation: lp-kf-7 100ms linear -1s 2 alternate forwards; }
+
+/* ---- 14-keyframes-fill-008: steps(4, end) timing + fill-mode both rest on the final step (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-8 { to { width: 180px; height: 64px; } }
+.box { animation: lp-kf-8 400ms steps(4, end) -3s 1 both; }
+
+/* ---- 14-keyframes-fill-009: Zero-duration width animation with fill-mode forwards rests at 210px (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-9 { from { width: 60px; } to { width: 210px; } }
+.box { animation: lp-kf-9 0s linear forwards; }
+
+/* ---- 14-keyframes-fill-010: Padding animation (forwards, negative delay) offsets the inner child (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { box-sizing: content-box; }
+@keyframes lp-kf-10 { to { padding: 14px 28px; } }
+.box { animation: lp-kf-10 300ms ease-in -2s 1 forwards; }
+
+/* ---- 14-keyframes-fill-011: translate() resting transform moves the box rect but not the sibling (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-11 { to { transform: translate(36px, 18px); } }
+.box { animation: lp-kf-11 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-012: scale(2) resting transform (origin 0 0) doubles box and child rects (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { transform-origin: 0 0; }
+@keyframes lp-kf-12 { to { transform: scale(2); } }
+.box { animation: lp-kf-12 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-013: fill-mode: none reverts to base geometry once the animation has ended (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-13 { to { width: 300px; height: 90px; } }
+.box { animation: lp-kf-13 200ms linear -1s 1 none; }
+
+/* ---- 14-keyframes-fill-014: Multi-stop keyframes (0/40/70/100%) rest on the 100% stop (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-14 { 0% { width: 60px; } 40% { width: 400px; } 70% { width: 20px; } 100% { width: 180px; height: 64px; } }
+.box { animation: lp-kf-14 1s linear -5s 1 forwards; }
+
+/* ---- 14-keyframes-fill-015: 2 alternate iterations + forwards rest on the from keyframe (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-15 { from { width: 210px; margin-left: 12px; } to { width: 20px; margin-left: 0px; } }
+.box { animation: lp-kf-15 100ms linear -1s 2 alternate forwards; }
+
+/* ---- 14-keyframes-fill-016: steps(4, end) timing + fill-mode both rest on the final step (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-16 { to { width: 240px; height: 64px; } }
+.box { animation: lp-kf-16 400ms steps(4, end) -3s 1 both; }
+
+/* ---- 14-keyframes-fill-017: Zero-duration width animation with fill-mode forwards rests at 270px (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-17 { from { width: 60px; } to { width: 270px; } }
+.box { animation: lp-kf-17 0s linear forwards; }
+
+/* ---- 14-keyframes-fill-018: Padding animation (forwards, negative delay) offsets the inner child (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { box-sizing: content-box; }
+@keyframes lp-kf-18 { to { padding: 14px 28px; } }
+.box { animation: lp-kf-18 300ms ease-in -2s 1 forwards; }
+
+/* ---- 14-keyframes-fill-019: translate() resting transform moves the box rect but not the sibling (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-19 { to { transform: translate(36px, 18px); } }
+.box { animation: lp-kf-19 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-020: scale(2) resting transform (origin 0 0) doubles box and child rects (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { transform-origin: 0 0; }
+@keyframes lp-kf-20 { to { transform: scale(2); } }
+.box { animation: lp-kf-20 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-021: fill-mode: none reverts to base geometry once the animation has ended (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-21 { to { width: 300px; height: 90px; } }
+.box { animation: lp-kf-21 200ms linear -1s 1 none; }
+
+/* ---- 14-keyframes-fill-022: Multi-stop keyframes (0/40/70/100%) rest on the 100% stop (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-22 { 0% { width: 60px; } 40% { width: 400px; } 70% { width: 20px; } 100% { width: 240px; height: 64px; } }
+.box { animation: lp-kf-22 1s linear -5s 1 forwards; }
+
+/* ---- 14-keyframes-fill-023: 2 alternate iterations + forwards rest on the from keyframe (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-23 { from { width: 270px; margin-left: 12px; } to { width: 20px; margin-left: 0px; } }
+.box { animation: lp-kf-23 100ms linear -1s 2 alternate forwards; }
+
+/* ---- 14-keyframes-fill-024: steps(4, end) timing + fill-mode both rest on the final step (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-24 { to { width: 120px; height: 64px; } }
+.box { animation: lp-kf-24 400ms steps(4, end) -3s 1 both; }
+
+/* ---- 14-keyframes-fill-025: Zero-duration width animation with fill-mode forwards rests at 150px (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-25 { from { width: 60px; } to { width: 150px; } }
+.box { animation: lp-kf-25 0s linear forwards; }
+
+/* ---- 14-keyframes-fill-026: Padding animation (forwards, negative delay) offsets the inner child (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { box-sizing: content-box; }
+@keyframes lp-kf-26 { to { padding: 14px 28px; } }
+.box { animation: lp-kf-26 300ms ease-in -2s 1 forwards; }
+
+/* ---- 14-keyframes-fill-027: translate() resting transform moves the box rect but not the sibling (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-27 { to { transform: translate(36px, 18px); } }
+.box { animation: lp-kf-27 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-028: scale(2) resting transform (origin 0 0) doubles box and child rects (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { transform-origin: 0 0; }
+@keyframes lp-kf-28 { to { transform: scale(2); } }
+.box { animation: lp-kf-28 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-029: fill-mode: none reverts to base geometry once the animation has ended (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-29 { to { width: 300px; height: 90px; } }
+.box { animation: lp-kf-29 200ms linear -1s 1 none; }
+
+/* ---- 14-keyframes-fill-030: Multi-stop keyframes (0/40/70/100%) rest on the 100% stop (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-30 { 0% { width: 60px; } 40% { width: 400px; } 70% { width: 20px; } 100% { width: 120px; height: 64px; } }
+.box { animation: lp-kf-30 1s linear -5s 1 forwards; }
+
+/* ---- 14-keyframes-fill-031: 2 alternate iterations + forwards rest on the from keyframe (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-31 { from { width: 150px; margin-left: 12px; } to { width: 20px; margin-left: 0px; } }
+.box { animation: lp-kf-31 100ms linear -1s 2 alternate forwards; }
+
+/* ---- 14-keyframes-fill-032: steps(4, end) timing + fill-mode both rest on the final step (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-32 { to { width: 180px; height: 64px; } }
+.box { animation: lp-kf-32 400ms steps(4, end) -3s 1 both; }
+
+/* ---- 14-keyframes-fill-033: Zero-duration width animation with fill-mode forwards rests at 210px (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-33 { from { width: 60px; } to { width: 210px; } }
+.box { animation: lp-kf-33 0s linear forwards; }
+
+/* ---- 14-keyframes-fill-034: Padding animation (forwards, negative delay) offsets the inner child (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { box-sizing: content-box; }
+@keyframes lp-kf-34 { to { padding: 14px 28px; } }
+.box { animation: lp-kf-34 300ms ease-in -2s 1 forwards; }
+
+/* ---- 14-keyframes-fill-035: translate() resting transform moves the box rect but not the sibling (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-35 { to { transform: translate(36px, 18px); } }
+.box { animation: lp-kf-35 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-036: scale(2) resting transform (origin 0 0) doubles box and child rects (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+.box { transform-origin: 0 0; }
+@keyframes lp-kf-36 { to { transform: scale(2); } }
+.box { animation: lp-kf-36 200ms linear -1s 1 forwards; }
+
+/* ---- 14-keyframes-fill-037: fill-mode: none reverts to base geometry once the animation has ended (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-37 { to { width: 300px; height: 90px; } }
+.box { animation: lp-kf-37 200ms linear -1s 1 none; }
+
+/* ---- 14-keyframes-fill-038: Multi-stop keyframes (0/40/70/100%) rest on the 100% stop (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-38 { 0% { width: 60px; } 40% { width: 400px; } 70% { width: 20px; } 100% { width: 180px; height: 64px; } }
+.box { animation: lp-kf-38 1s linear -5s 1 forwards; }
+
+/* ---- 14-keyframes-fill-039: 2 alternate iterations + forwards rest on the from keyframe (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-39 { from { width: 210px; margin-left: 12px; } to { width: 20px; margin-left: 0px; } }
+.box { animation: lp-kf-39 100ms linear -1s 2 alternate forwards; }
+
+/* ---- 14-keyframes-fill-040: steps(4, end) timing + fill-mode both rest on the final step (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-40 { to { width: 240px; height: 64px; } }
+.box { animation: lp-kf-40 400ms steps(4, end) -3s 1 both; }

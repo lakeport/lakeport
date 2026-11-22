@@ -1,0 +1,7 @@
+/* 01-cascade-layers-054: Parent layer own rules beat nested-block sublayer and dotted re-open (case 54) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer outer { @layer inner { .target { width: 900px; height: 100px; } } .target { width: 192px; height: 30px; } }
+@layer outer.inner { .target { width: 800px; height: 90px; } }
+.stage { width: 640px; height: 160px; display: flex; }
+.sibling { width: 48px; height: 24px; }

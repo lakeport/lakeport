@@ -1,0 +1,7 @@
+/* 03-specificity-selectors-033: Forced :focus and :active compound pseudo-state .item:focus:active (case 33) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 640px; display: flex; }
+.item { width: 100px; height: 32px; padding-left: 4px; }
+.item:focus { width: 242px; padding-left: 12px; }
+.item:focus:active { width: 262px; height: 56px; padding-left: 20px; }

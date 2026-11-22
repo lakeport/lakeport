@@ -1,0 +1,71 @@
+/* Views/PositionZIndex.css — relative, absolute 4-edge inset, & z-index Stacking Order */
+.stage {
+  position: relative;
+  height: 210px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.insetBackdrop {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  border-radius: var(--radius-sm);
+  border: 2px dashed var(--color-border-strong);
+  padding: 0.65rem 0.85rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.layerIndigo {
+  position: absolute;
+  top: 44px;
+  left: 40px;
+  width: 230px;
+  height: 104px;
+  z-index: 10;
+  padding: 0.85rem;
+  border-radius: var(--radius-md);
+  background-color: #4f46e5;
+  color: #ffffff;
+  box-shadow: var(--shadow-elevated);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.layerIndigo[data-swapped="true"] {
+  z-index: 30;
+}
+
+.layerEmerald {
+  position: absolute;
+  top: 76px;
+  left: 150px;
+  width: 230px;
+  height: 104px;
+  z-index: 20;
+  padding: 0.85rem;
+  border-radius: var(--radius-md);
+  background-color: #16a34a;
+  color: #ffffff;
+  box-shadow: var(--shadow-elevated);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.cornerPin {
+  position: absolute;
+  top: 24px;
+  right: 28px;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-primary);
+  color: var(--color-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+}

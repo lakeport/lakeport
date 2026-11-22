@@ -1,0 +1,9 @@
+/* 04-css-math-units-060: Root font-size 28px rebases rem; calc(100% - 12rem) (case 60) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+html { font-size: 28px; }
+.box { width: 8rem; height: 2.5rem; }
+.box2 { width: calc(100% - 12rem); height: 1rem; }

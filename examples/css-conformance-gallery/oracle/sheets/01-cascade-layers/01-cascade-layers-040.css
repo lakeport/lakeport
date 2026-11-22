@@ -1,0 +1,8 @@
+/* 01-cascade-layers-040: Nested sublayers post-order precedence: parent own rules beat sublayer rules (case 40) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+@layer design.tokens, design.components, overrides;
+@layer design.tokens { .target { width: 350px; height: 36px; } }
+@layer design.components { .target { width: 360px; height: 44px; } }
+@layer design { .target { width: 400px; height: 36px; } }
+.stage { width: 640px; height: 160px; display: flex; }

@@ -1,0 +1,73 @@
+/* Views/TypographyAhem.css — Deterministic 1000-upem W3C Ahem Metric Lab */
+.specimenGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 900px) {
+  .specimenGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.specimenCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+}
+
+.cardCaption {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+
+.ahemBox {
+  display: inline-block;
+  align-self: flex-start;
+  font-family: var(--font-ahem);
+  font-size: 20px;
+  line-height: 1;
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  outline: 1px solid var(--color-primary);
+}
+
+.ahemBox[data-px="16"] { font-size: 16px; }
+.ahemBox[data-px="20"] { font-size: 20px; }
+.ahemBox[data-px="24"] { font-size: 24px; }
+
+.ahemHalfLeading {
+  display: inline-block;
+  align-self: flex-start;
+  font-family: var(--font-ahem);
+  font-size: 20px;
+  line-height: 1.5;
+  letter-spacing: 4px;
+  color: var(--color-pass);
+  background-color: var(--color-pass-soft);
+  outline: 1px solid var(--color-pass);
+}
+
+.ahemHalfLeading[data-px="16"] { font-size: 16px; }
+.ahemHalfLeading[data-px="20"] { font-size: 20px; }
+.ahemHalfLeading[data-px="24"] { font-size: 24px; }
+
+.ahemWrapColumn {
+  width: 120px;
+  font-family: var(--font-ahem);
+  font-size: 20px;
+  line-height: 1.2;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  outline: 1px dashed var(--color-border-strong);
+}
+
+.ahemWrapColumn[data-px="16"] { font-size: 16px; }
+.ahemWrapColumn[data-px="20"] { font-size: 20px; }
+.ahemWrapColumn[data-px="24"] { font-size: 24px; }

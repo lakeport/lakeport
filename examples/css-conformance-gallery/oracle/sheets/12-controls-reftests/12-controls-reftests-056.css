@@ -1,0 +1,9 @@
+/* 12-controls-reftests-056: ::before flex item (64px + 12px gap) shifts the subject vs reference (case 56) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+.pf { display: flex; gap: 12px; width: 400px; margin-left: 12px; margin-top: 10px; }
+.pf::before { content: ""; flex: 0 0 64px; height: 20px; }
+.subj { flex: 0 0 120px; height: 36px; }
+.ref { position: absolute; left: 88px; top: 10px; width: 120px; height: 36px; background-color: #16a34a; }

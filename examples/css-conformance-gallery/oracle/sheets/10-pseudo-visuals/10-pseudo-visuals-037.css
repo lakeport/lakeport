@@ -1,0 +1,8 @@
+/* 10-pseudo-visuals-037: ::before / ::after participate as flex items around a real child (case 37) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 720px; }
+.card { display: flex; gap: 10px; align-items: center; width: 270px; height: 80px; padding: 8px; }
+.card::before { content: ""; flex: 0 0 40px; height: 40px; background-color: #4f46e5; }
+.card::after { content: ""; flex: 1 1 0; height: 20px; background-color: #a5b4fc; }
+.child { flex: 0 0 60px; height: 50px; }

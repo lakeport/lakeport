@@ -1,0 +1,554 @@
+/* Views/InteractionsLab.css — Drag & drop lanes, proved 1,000-row virtual table, vector icons,
+   and live @keyframes. Row geometry (44px rows, 12 mounted, 528px viewport) mirrors
+   Domain.metricTable; spacer heights arrive as --spacer-h / --spacer-b custom properties. */
+@layer components {
+  /* ---- Vector icons (data-lp-svg, 24×24 viewBox) ---- */
+  .icon {
+    display: block;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    color: var(--color-text-2);
+  }
+
+  .icon[data-size="16"] { width: 16px; height: 16px; }
+  .icon[data-size="24"] { width: 24px; height: 24px; }
+  .icon[data-size="32"] { width: 32px; height: 32px; }
+  .icon[data-size="48"] { width: 48px; height: 48px; }
+
+  .icon[data-tone="primary"] { color: var(--color-primary); }
+  .icon[data-tone="muted"] { color: var(--color-muted); }
+  .icon[data-tone="pass"] { color: var(--color-pass); }
+  .icon[data-tone="ink"] { color: var(--color-primary-ink); }
+  .icon[data-tone="queue"] { color: var(--color-accent); }
+  .icon[data-tone="verify"] { color: var(--color-warn); }
+  .icon[data-tone="shipped"] { color: var(--color-pass); }
+
+  /* ---- Drag & drop lanes ---- */
+  .dndStatus {
+    margin-bottom: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background-color: var(--color-surface-2);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-2);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  .laneGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+  }
+
+  @media (min-width: 720px) {
+    .laneGrid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .lane {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    min-width: 0;
+    min-height: 220px;
+    padding: 0.75rem;
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface-2);
+    border: 2px dashed var(--color-border);
+    transition-property: border-color, background-color;
+    transition-duration: 160ms;
+  }
+
+  .lane[data-drag-over] {
+    border-color: var(--color-primary);
+    background-color: var(--color-primary-soft);
+  }
+
+  .laneHead {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .laneTitle {
+    flex: 1 1 auto;
+    font-size: 0.875rem;
+    font-weight: 800;
+    color: var(--color-text);
+  }
+
+  .lane[data-drag-over] .laneTitle {
+    color: var(--color-primary);
+  }
+
+  .laneCount {
+    min-width: 1.5rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface-3);
+    color: var(--color-text-2);
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .laneBody {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    flex: 1 1 auto;
+  }
+
+  .laneEmpty {
+    padding: 1.25rem 0.5rem;
+    border-radius: var(--radius-sm);
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+    text-align: center;
+  }
+
+  .dndCard {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.625rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-sm);
+    cursor: grab;
+    transition-property: opacity, transform, box-shadow;
+    transition-duration: 160ms;
+  }
+
+  .dndCard[data-dragging] {
+    opacity: 0.45;
+    transform: rotate(-1deg) scale(0.98);
+    box-shadow: var(--shadow-elevated);
+    cursor: grabbing;
+  }
+
+  .dndCard[data-lane="queue"] { border-left: 4px solid var(--color-accent); }
+  .dndCard[data-lane="verify"] { border-left: 4px solid var(--color-warn); }
+  .dndCard[data-lane="shipped"] { border-left: 4px solid var(--color-pass); }
+
+  .dndCardText {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .dndCardTitle {
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--color-text);
+    overflow-wrap: anywhere;
+  }
+
+  .dndCardSpec {
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .dndAdvance {
+    flex: 0 0 auto;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface-2);
+    color: var(--color-primary);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .dndAdvance:hover {
+    border-color: var(--color-primary);
+  }
+
+  /* ---- Virtualized 1,000-row metric table ---- */
+  .vtCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+
+  .vtToolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .vtReadout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .vtEquation {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    color: var(--color-text-2);
+    overflow-wrap: anywhere;
+  }
+
+  .vtFrame {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface);
+    overflow: hidden;
+  }
+
+  .vtHeadRow {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr) 4.25rem 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    height: 36px;
+    padding: 0 29px 0 0.75rem;
+    background-color: var(--color-surface-2);
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-muted);
+    font-size: 0.6875rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    overflow: hidden;
+  }
+
+  .vtBody {
+    display: flex;
+    min-width: 0;
+  }
+
+  /* 12 rows × 44px = 528px viewport. */
+  .vtViewport {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 528px;
+    overflow: hidden;
+  }
+
+  /* Canvas = top spacer + 12 rows + bottom spacer = 44,000px, shifted up by the top spacer. */
+  .vtCanvas {
+    display: flex;
+    flex-direction: column;
+    margin-top: var(--offset-y, 0px);
+  }
+
+  .vtSpacerTop {
+    flex: 0 0 auto;
+    height: var(--spacer-h, 0px);
+  }
+
+  .vtSpacerBottom {
+    flex: 0 0 auto;
+    height: var(--spacer-b, 0px);
+  }
+
+  .vtRow {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr) 4.25rem 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0 0.75rem;
+    border-bottom: 1px solid var(--color-border);
+    font-size: 0.75rem;
+    color: var(--color-text-2);
+    overflow: hidden;
+  }
+
+  .vtRow[data-warn="true"] {
+    background-color: var(--color-warn-soft);
+  }
+
+  .vtNum {
+    font-weight: 800;
+    color: var(--color-text);
+  }
+
+  .vtCase {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--color-primary);
+    overflow: hidden;
+  }
+
+  .vtCell {
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .vtWide {
+    display: none;
+  }
+
+  .vtBar {
+    display: block;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface-3);
+    overflow: hidden;
+  }
+
+  .vtBarFill {
+    display: block;
+    width: var(--bar-w, 0%);
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-primary);
+  }
+
+  .vtRow[data-warn="true"] .vtBarFill {
+    background-color: var(--color-warn);
+  }
+
+  @media (min-width: 720px) {
+    .vtHeadRow,
+    .vtRow {
+      grid-template-columns: 4rem minmax(0, 1fr) 5rem 5rem 6rem minmax(0, 1.4fr);
+    }
+
+    .vtWide {
+      display: block;
+    }
+  }
+
+  /* Position rail: 528px track, 24px thumb, thumb top = start × 504 / 988. */
+  .vtRail {
+    position: relative;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 528px;
+    border-left: 1px solid var(--color-border);
+    background-color: var(--color-surface-2);
+  }
+
+  .vtThumb {
+    position: absolute;
+    left: 3px;
+    top: var(--thumb-top, 0px);
+    width: 9px;
+    height: 24px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-primary);
+    transition-property: top;
+    transition-duration: 200ms;
+  }
+
+  .vtProof {
+    font-size: 0.75rem;
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+  }
+
+  /* ---- Icon showcase ---- */
+  .iconGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+
+  @media (min-width: 720px) {
+    .iconGrid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  .iconCell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.75rem;
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface-2);
+    border: 1px solid var(--color-border);
+  }
+
+  .iconSizes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 0.625rem;
+  }
+
+  .iconName {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  /* ---- Live @keyframes ---- */
+  .motionGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  @media (min-width: 720px) {
+    .motionGrid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .motionCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    padding: 1rem;
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface-2);
+    border: 1px solid var(--color-border);
+  }
+
+  .pulseStage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 96px;
+  }
+
+  .pulseRing {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    width: 64px;
+    height: 64px;
+    margin-left: -32px;
+    border-radius: 9999px;
+    border: 3px solid var(--color-primary);
+    opacity: 0.35;
+  }
+
+  .pulseRing[data-live="true"] {
+    animation-name: lab-pulse-ring;
+    animation-duration: 1600ms;
+    animation-timing-function: ease-out;
+    animation-iteration-count: infinite;
+  }
+
+  .pulseCore {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 9999px;
+    background-color: var(--color-primary);
+  }
+
+  .shimmerStack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    padding: 0.5rem 0;
+  }
+
+  .shimmerBar {
+    display: block;
+    height: 14px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface-3);
+    background-image: linear-gradient(90deg, var(--color-surface-3) 0%, var(--color-surface) 50%, var(--color-surface-3) 100%);
+    background-size: 200% 100%;
+    background-position: 100% 0;
+  }
+
+  .shimmerBar[data-w="long"] { width: 100%; }
+  .shimmerBar[data-w="mid"] { width: 78%; }
+  .shimmerBar[data-w="short"] { width: 52%; }
+
+  .shimmerBar[data-live="true"] {
+    animation-name: lab-shimmer;
+    animation-duration: 1400ms;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+
+  .spinStage {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 0.75rem;
+    height: 96px;
+  }
+
+  .spinner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+  }
+
+  .spinner[data-live="true"] {
+    animation-name: lab-spin;
+    animation-duration: 2400ms;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+
+  .floatChip {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-pass-soft);
+    border: 1px solid var(--color-pass);
+    color: var(--color-pass-ink);
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+
+  .floatChip[data-live="true"] {
+    animation-name: lab-float;
+    animation-duration: 2000ms;
+    animation-timing-function: ease-in-out;
+    animation-iteration-count: infinite;
+  }
+}
+
+@keyframes lab-pulse-ring {
+  0% { transform: scale(0.75); opacity: 0.7; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+
+@keyframes lab-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes lab-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes lab-float {
+  0% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+  100% { transform: translateY(0px); }
+}

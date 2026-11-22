@@ -1,0 +1,5 @@
+/* 04-css-math-units-047: max() selecting largest lower bound across rem, %, and px (case 47) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 560px; height: 200px; display: flex; }
+.box { width: max(310px, 35%, 12rem); height: max(44px, 3rem); }

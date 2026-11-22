@@ -1,0 +1,6 @@
+/* 07-box-aspect-015: aspect-ratio: 4 / 3 derived width from explicit height (case 15) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 16px; width: 720px; }
+.a { height: 90px; aspect-ratio: 4 / 3; }
+.b { height: 90px; aspect-ratio: 2 / 1; }

@@ -1,0 +1,10 @@
+/* 11-media-responsive-033: Orientation / aspect-ratio / range media queries at 375x812 dark=false (case 33) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.layout { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px; }
+.panel { width: 100px; height: 40px; }
+@media (orientation: portrait) { .panel { height: 60px; } }
+@media (orientation: landscape) and (min-aspect-ratio: 16/10) { .panel { width: 200px; } }
+@media (400px <= width <= 900px) { .layout { gap: 20px; } }
+@media (max-height: 700px) { .panel { height: 30px; } }
+@media (prefers-color-scheme: dark) and (min-width: 700px) { .panel { width: 150px; } }

@@ -1,0 +1,8 @@
+/* 12-controls-reftests-054: @keyframes animation-fill-mode: forwards resting width/height vs reference (case 54) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+@keyframes lp-rt-54 { from { width: 10px; height: 10px; } to { width: 220px; height: 48px; } }
+.subj { width: 10px; height: 10px; animation: lp-rt-54 250ms linear -1s 1 forwards; margin-left: 28px; margin-top: 16px; }
+.ref { position: absolute; left: 28px; top: 16px; width: 220px; height: 48px; background-color: #16a34a; }

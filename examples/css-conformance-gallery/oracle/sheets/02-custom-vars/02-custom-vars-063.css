@@ -1,0 +1,7 @@
+/* 02-custom-vars-063: Multi-value custom property substituted into padding shorthand (case 63) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.mid { --p: 8px 16px; padding: var(--p); width: 266px; }
+.leaf { height: 34px; }
+.stage { width: 640px; }
+.marker { width: 32px; height: 12px; }

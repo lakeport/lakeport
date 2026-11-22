@@ -1,0 +1,7 @@
+/* 08-position-zindex-072: Percentage absolute insets, negative z-index and negative relative offsets (case 72) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { position: relative; width: 500px; height: 300px; }
+.a { position: absolute; left: 10%; top: 20%; width: 30%; height: 25%; z-index: -1; }
+.b { position: absolute; right: 5%; bottom: 10%; left: 50%; height: 40px; z-index: 3; }
+.c { position: relative; left: -4px; top: -2px; width: 100px; height: 50px; }

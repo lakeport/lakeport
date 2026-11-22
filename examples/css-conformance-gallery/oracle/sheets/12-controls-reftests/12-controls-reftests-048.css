@@ -1,0 +1,9 @@
+/* 12-controls-reftests-048: Custom-property chain var(--u) * 20 / * 5 vs flat-px reference (case 48) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+:root { --u: 8px; }
+.vwrap { --w: calc(var(--u) * 20); --h: calc(var(--u) * 5); }
+.subj { width: var(--w); height: var(--h); margin-left: var(--ox, 12px); margin-top: 16px; }
+.ref { position: absolute; left: 12px; top: 16px; width: 160px; height: 40px; background-color: #16a34a; }

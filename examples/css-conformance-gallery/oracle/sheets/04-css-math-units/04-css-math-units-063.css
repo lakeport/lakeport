@@ -1,0 +1,8 @@
+/* 04-css-math-units-063: Percentage padding-top and margin-left resolve against containing-block width (case 63) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 480px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: 50%; padding-top: 10%; }
+.box2 { width: 25%; margin-left: 5%; height: 40px; }

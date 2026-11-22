@@ -1,0 +1,7 @@
+/* 12-controls-reftests-053: content-box width + padding + border sums to the border box vs reference (case 53) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.arena { position: relative; width: 600px; height: 200px; }
+.layer { position: absolute; top: 0; left: 0; width: 600px; height: 200px; }
+.subj { box-sizing: content-box; width: 120px; height: 30px; padding: 10px 15px; border: 5px solid #000000; margin-left: 20px; margin-top: 10px; }
+.ref { position: absolute; left: 20px; top: 10px; width: 160px; height: 60px; background-color: #16a34a; }

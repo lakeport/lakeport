@@ -1,0 +1,5 @@
+/* 10-pseudo-visuals-004: radial-gradient() spotlight surface with asymmetric border-radius (case 4) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; width: 640px; padding: 12px; }
+.card { width: 296px; height: 56px; border-radius: 20px 6px 20px 6px; background-image: radial-gradient(circle, #38bdf8 0%, #1e3a8a 100%); border: 2px solid #0ea5e9; }

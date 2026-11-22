@@ -1,0 +1,5 @@
+/* 06-grid-030: Flexible fr tracks (1fr 1fr 1fr) free-space partitioning (case 30) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 16px; row-gap: 10px; width: 480px; padding: 8px; }
+.cell { height: 44px; }

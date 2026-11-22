@@ -1,0 +1,5 @@
+/* 04-css-math-units-008: calc(vw + vh) viewport-unit linear combination (case 8) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { width: 800px; height: 300px; display: flex; }
+.box { width: calc(20vw + 0px); height: calc(10vh + 16px); }

@@ -1,0 +1,5 @@
+/* 09-typography-ahem-066: text-align: justify across 3 Ahem lines; last line (span) is not justified (case 66) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: block; width: 640px; }
+.txt { width: 112px; font-family: Ahem; font-size: 16px; line-height: 1; text-align: justify; }

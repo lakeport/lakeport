@@ -1,0 +1,9 @@
+/* 14-keyframes-fill-003: translate() resting transform moves the box rect but not the sibling (case 3) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; gap: 10px; width: 640px; padding: 10px; }
+.box { width: 60px; height: 40px; }
+.inner { width: 20px; height: 10px; }
+.sib { width: 50px; height: 30px; }
+@keyframes lp-kf-3 { to { transform: translate(36px, 18px); } }
+.box { animation: lp-kf-3 200ms linear -1s 1 forwards; }

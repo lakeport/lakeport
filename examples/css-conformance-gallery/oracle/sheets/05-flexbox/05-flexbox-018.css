@@ -1,0 +1,7 @@
+/* 05-flexbox-018: Proportional flex-grow (1 : 2 : 1) free-space distribution (case 18) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.flex { display: flex; gap: 18px; width: 600px; height: 100px; padding: 10px; }
+.a { flex: 1 1 60px; height: 48px; }
+.b { flex: 2 1 80px; height: 48px; }
+.c { flex: 1 1 60px; height: 48px; }

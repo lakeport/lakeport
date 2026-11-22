@@ -1,0 +1,5 @@
+/* 09-typography-ahem-020: Explicit length line-height (32px) half-leading block height with Ahem (case 20) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 640px; }
+.txt { font-family: Ahem; font-size: 16px; line-height: 32px; }

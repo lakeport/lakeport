@@ -1,0 +1,7 @@
+/* 04-css-math-units-074: clamp(200px, 50vw, 600px) and clamp(30px, 8vh, 72px) at 1280x800 (case 74) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 320px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: clamp(200px, 50vw, 600px); height: clamp(30px, 8vh, 72px); }

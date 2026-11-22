@@ -1,0 +1,7 @@
+/* 04-css-math-units-070: min(max(30%, 150px), 360px) and max(min(10vh, 80px), 40px) composition (case 70) */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.stage { display: flex; align-items: flex-start; width: 360px; height: 300px; }
+.stage > * { flex-shrink: 0; }
+.box2 { width: 64px; height: 24px; }
+.box { width: min(max(30%, 150px), 360px); height: max(min(10vh, 80px), 40px); }

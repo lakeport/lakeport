@@ -1,0 +1,341 @@
+/* Category sheet: 16-nested-scroll (40 cases) */
+
+/* ---- 16-nested-scroll-001: overflow-y: auto clamps a 620px content stack to 240px (unscrolled) (case 1) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-002: overflow-y: auto scrolled to scrollTop=80 shifts content rects (case 2) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-003: Nested scrollers: outer scrollTop=110, inner scrollTop=70 compose offsets (case 3) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 300px; }
+.head { height: 80px; }
+.inner { overflow-y: auto; scrollbar-width: none; height: 160px; margin: 0 10px; }
+.tail { height: 400px; }
+.a { height: 100px; }
+.b { height: 150px; }
+.c { height: 200px; }
+
+/* ---- 16-nested-scroll-004: max-height: 260px with overflow-y: auto (content 620px) (case 4) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; max-height: 260px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-005: Column flex scroll child with min-height: 0 clamps to the free space, scrollTop=20 (case 5) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: flex; flex-direction: column; width: 360px; height: 300px; }
+.head { flex: 0 0 50px; }
+.body { overflow-y: auto; scrollbar-width: none; flex: 1 1 auto; min-height: 0; }
+.item { height: 120px; }
+
+/* ---- 16-nested-scroll-006: overflow: hidden container honours programmatic scrollTop=50 (case 6) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow: hidden; width: 360px; height: 200px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-007: Grid row track 220px with an overflow-y: auto cell scrolled to 80 (case 7) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: grid; grid-template-rows: 60px 220px; width: 360px; }
+.top { }
+.cell { overflow-y: auto; scrollbar-width: none; min-height: 0; }
+.tall { height: 500px; }
+
+/* ---- 16-nested-scroll-008: Vertical scroller containing a horizontal flex scroller (scrollTop=110, scrollLeft=40) (case 8) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 260px; }
+.head { height: 160px; }
+.strip { display: flex; overflow-x: auto; scrollbar-width: none; height: 100px; }
+.tile { flex: 0 0 200px; }
+.tail { height: 300px; }
+
+/* ---- 16-nested-scroll-009: overflow-y: auto clamps a 620px content stack to 240px (unscrolled) (case 9) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-010: overflow-y: auto scrolled to scrollTop=20 shifts content rects (case 10) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-011: Nested scrollers: outer scrollTop=50, inner scrollTop=70 compose offsets (case 11) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 300px; }
+.head { height: 80px; }
+.inner { overflow-y: auto; scrollbar-width: none; height: 160px; margin: 0 10px; }
+.tail { height: 400px; }
+.a { height: 100px; }
+.b { height: 150px; }
+.c { height: 200px; }
+
+/* ---- 16-nested-scroll-012: max-height: 260px with overflow-y: auto (content 620px) (case 12) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; max-height: 260px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-013: Column flex scroll child with min-height: 0 clamps to the free space, scrollTop=110 (case 13) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: flex; flex-direction: column; width: 360px; height: 300px; }
+.head { flex: 0 0 50px; }
+.body { overflow-y: auto; scrollbar-width: none; flex: 1 1 auto; min-height: 0; }
+.item { height: 120px; }
+
+/* ---- 16-nested-scroll-014: overflow: hidden container honours programmatic scrollTop=140 (case 14) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow: hidden; width: 360px; height: 200px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-015: Grid row track 220px with an overflow-y: auto cell scrolled to 20 (case 15) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: grid; grid-template-rows: 60px 220px; width: 360px; }
+.top { }
+.cell { overflow-y: auto; scrollbar-width: none; min-height: 0; }
+.tall { height: 500px; }
+
+/* ---- 16-nested-scroll-016: Vertical scroller containing a horizontal flex scroller (scrollTop=50, scrollLeft=40) (case 16) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 260px; }
+.head { height: 160px; }
+.strip { display: flex; overflow-x: auto; scrollbar-width: none; height: 100px; }
+.tile { flex: 0 0 200px; }
+.tail { height: 300px; }
+
+/* ---- 16-nested-scroll-017: overflow-y: auto clamps a 620px content stack to 240px (unscrolled) (case 17) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-018: overflow-y: auto scrolled to scrollTop=110 shifts content rects (case 18) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-019: Nested scrollers: outer scrollTop=140, inner scrollTop=70 compose offsets (case 19) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 300px; }
+.head { height: 80px; }
+.inner { overflow-y: auto; scrollbar-width: none; height: 160px; margin: 0 10px; }
+.tail { height: 400px; }
+.a { height: 100px; }
+.b { height: 150px; }
+.c { height: 200px; }
+
+/* ---- 16-nested-scroll-020: max-height: 260px with overflow-y: auto (content 620px) (case 20) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; max-height: 260px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-021: Column flex scroll child with min-height: 0 clamps to the free space, scrollTop=50 (case 21) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: flex; flex-direction: column; width: 360px; height: 300px; }
+.head { flex: 0 0 50px; }
+.body { overflow-y: auto; scrollbar-width: none; flex: 1 1 auto; min-height: 0; }
+.item { height: 120px; }
+
+/* ---- 16-nested-scroll-022: overflow: hidden container honours programmatic scrollTop=80 (case 22) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow: hidden; width: 360px; height: 200px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-023: Grid row track 220px with an overflow-y: auto cell scrolled to 110 (case 23) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: grid; grid-template-rows: 60px 220px; width: 360px; }
+.top { }
+.cell { overflow-y: auto; scrollbar-width: none; min-height: 0; }
+.tall { height: 500px; }
+
+/* ---- 16-nested-scroll-024: Vertical scroller containing a horizontal flex scroller (scrollTop=140, scrollLeft=40) (case 24) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 260px; }
+.head { height: 160px; }
+.strip { display: flex; overflow-x: auto; scrollbar-width: none; height: 100px; }
+.tile { flex: 0 0 200px; }
+.tail { height: 300px; }
+
+/* ---- 16-nested-scroll-025: overflow-y: auto clamps a 620px content stack to 240px (unscrolled) (case 25) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-026: overflow-y: auto scrolled to scrollTop=50 shifts content rects (case 26) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-027: Nested scrollers: outer scrollTop=80, inner scrollTop=70 compose offsets (case 27) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 300px; }
+.head { height: 80px; }
+.inner { overflow-y: auto; scrollbar-width: none; height: 160px; margin: 0 10px; }
+.tail { height: 400px; }
+.a { height: 100px; }
+.b { height: 150px; }
+.c { height: 200px; }
+
+/* ---- 16-nested-scroll-028: max-height: 260px with overflow-y: auto (content 620px) (case 28) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; max-height: 260px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-029: Column flex scroll child with min-height: 0 clamps to the free space, scrollTop=140 (case 29) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: flex; flex-direction: column; width: 360px; height: 300px; }
+.head { flex: 0 0 50px; }
+.body { overflow-y: auto; scrollbar-width: none; flex: 1 1 auto; min-height: 0; }
+.item { height: 120px; }
+
+/* ---- 16-nested-scroll-030: overflow: hidden container honours programmatic scrollTop=20 (case 30) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow: hidden; width: 360px; height: 200px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-031: Grid row track 220px with an overflow-y: auto cell scrolled to 50 (case 31) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: grid; grid-template-rows: 60px 220px; width: 360px; }
+.top { }
+.cell { overflow-y: auto; scrollbar-width: none; min-height: 0; }
+.tall { height: 500px; }
+
+/* ---- 16-nested-scroll-032: Vertical scroller containing a horizontal flex scroller (scrollTop=80, scrollLeft=40) (case 32) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 260px; }
+.head { height: 160px; }
+.strip { display: flex; overflow-x: auto; scrollbar-width: none; height: 100px; }
+.tile { flex: 0 0 200px; }
+.tail { height: 300px; }
+
+/* ---- 16-nested-scroll-033: overflow-y: auto clamps a 620px content stack to 240px (unscrolled) (case 33) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-034: overflow-y: auto scrolled to scrollTop=140 shifts content rects (case 34) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 240px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-035: Nested scrollers: outer scrollTop=20, inner scrollTop=70 compose offsets (case 35) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 300px; }
+.head { height: 80px; }
+.inner { overflow-y: auto; scrollbar-width: none; height: 160px; margin: 0 10px; }
+.tail { height: 400px; }
+.a { height: 100px; }
+.b { height: 150px; }
+.c { height: 200px; }
+
+/* ---- 16-nested-scroll-036: max-height: 260px with overflow-y: auto (content 620px) (case 36) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; max-height: 260px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-037: Column flex scroll child with min-height: 0 clamps to the free space, scrollTop=80 (case 37) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: flex; flex-direction: column; width: 360px; height: 300px; }
+.head { flex: 0 0 50px; }
+.body { overflow-y: auto; scrollbar-width: none; flex: 1 1 auto; min-height: 0; }
+.item { height: 120px; }
+
+/* ---- 16-nested-scroll-038: overflow: hidden container honours programmatic scrollTop=110 (case 38) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow: hidden; width: 360px; height: 200px; }
+.c1 { height: 120px; }
+.c2 { height: 200px; }
+.c3 { height: 300px; }
+
+/* ---- 16-nested-scroll-039: Grid row track 220px with an overflow-y: auto cell scrolled to 140 (case 39) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { display: grid; grid-template-rows: 60px 220px; width: 360px; }
+.top { }
+.cell { overflow-y: auto; scrollbar-width: none; min-height: 0; }
+.tall { height: 500px; }
+
+/* ---- 16-nested-scroll-040: Vertical scroller containing a horizontal flex scroller (scrollTop=20, scrollLeft=40) (case 40) ---- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; font-size: 16px; line-height: 1; font-family: Ahem, sans-serif; }
+.outer { overflow-y: auto; scrollbar-width: none; width: 360px; height: 260px; }
+.head { height: 160px; }
+.strip { display: flex; overflow-x: auto; scrollbar-width: none; height: 100px; }
+.tile { flex: 0 0 200px; }
+.tail { height: 300px; }
