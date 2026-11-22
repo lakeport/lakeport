@@ -74,7 +74,18 @@ extern "C" {
 uint32_t lp_open(void);
 int32_t lp_reserve(uint32_t handle, uint32_t input, uint32_t publicCap, uint32_t held);
 int32_t lp_release(uint32_t handle);
-/* ---- Public lp_* export surface -------------------------------------------------- */
+/* ---- Public lp_* export surface --------------------------------------------------
+ * Concurrency & borrowing contract:
+ *  - Every lp_*, lp_web_*, and lp_codec_* export pins its Instance for the call
+ *    duration and serializes per-instance state under the owning instance lock.
+ *    Threaded/shared-memory Emscripten builds are rejected at compile time; the
+ *    selected Wasm route is threadless compiled Lean Wasm.
+ *  - Raw-pointer accessors (lp_in_buf, lp_public_buf, lp_held_buf, lp_web_json_ptr,
+ *    lp_codec_ptr) return UNLEASED borrowed addresses after releasing the lock and
+ *    pin. Returned pointers do NOT survive concurrent lp_reserve, lp_dispatch,
+ *    codec reset/publish, web projection/accept, retirement, lp_dispose, or
+ *    lp_release on the same handle; callers dereferencing a returned pointer must
+ *    externally serialize access to that handle (as single-threaded Wasm does). */
 uint32_t lp_glue_abi(void);       /* == LP_GLUE_ABI */
 uint32_t lp_wire_schema(void);    /* == LP_WIRE_SCHEMA */
 uint32_t lp_ptr_bytes(void);      /* sizeof(void*): 4 on wasm32, 8 on native 64-bit */
@@ -82,7 +93,7 @@ uint32_t lp_in_cap(uint32_t handle);
 uint32_t lp_public_cap(uint32_t handle);
 uint32_t lp_held_cap(uint32_t handle);
 uint32_t lp_min_public_cap(void); /* == LP_MIN_PUBLIC_CAP */
-uintptr_t lp_in_buf(uint32_t handle);         /* stable C offset of the input buffer */
+uintptr_t lp_in_buf(uint32_t handle);         /* unleased borrowed address of the input buffer */
 uint32_t lp_lifecycle(uint32_t handle);      /* LP_UNINIT .. LP_RETIRED */
 int32_t lp_hmr_save(uint32_t handle);
 int32_t lp_hmr_restore(uint32_t handle, uint32_t length, uint32_t reload);
@@ -105,19 +116,19 @@ uint32_t lp_codec_raw(uint32_t h);
 uint32_t lp_codec_decode(uint32_t h,uint32_t kind,uint32_t len);
 uint32_t lp_codec_get(uint32_t h,uint32_t id,uint32_t field,uint32_t index);
 uint32_t lp_codec_span(uint32_t h,uint32_t id,uint32_t field,uint32_t index);
-uintptr_t lp_codec_ptr(uint32_t h,uint32_t nonce);
+uintptr_t lp_codec_ptr(uint32_t h,uint32_t nonce); /* unleased borrowed address; see contract above */
 uint32_t lp_codec_len(uint32_t h,uint32_t nonce);
 int32_t lp_web_observe_input(uint32_t handle, uint32_t id, uint32_t captured_generation, uint32_t byte_length);
 int32_t lp_web_accept(uint32_t handle, uint32_t token);
 uint32_t lp_web_project(uint32_t handle, uint32_t kind, uint32_t argument);
-uintptr_t lp_web_json_ptr(uint32_t handle, uint32_t nonce);
+uintptr_t lp_web_json_ptr(uint32_t handle, uint32_t nonce); /* unleased borrowed address; see contract above */
 uint32_t lp_web_json_len(uint32_t handle, uint32_t nonce);
 #endif
 int32_t lp_output_status(uint32_t handle, uint32_t token);
 uint32_t lp_public_len(uint32_t handle, uint32_t token);
 uint32_t lp_held_len(uint32_t handle, uint32_t token);
-uintptr_t lp_public_buf(uint32_t handle, uint32_t token);
-uintptr_t lp_held_buf(uint32_t handle, uint32_t token); /* held length 0 has pointer 0 */
+uintptr_t lp_public_buf(uint32_t handle, uint32_t token); /* unleased borrowed address; see contract above */
+uintptr_t lp_held_buf(uint32_t handle, uint32_t token);   /* unleased borrowed address; held length 0 has pointer 0 */
 
 /* ---- Root symbols bound by the shim only ------------------------------------------------------ */
 #ifdef LP_INTERNAL_SHIM

@@ -16,6 +16,10 @@
 #include <stdlib.h>
 
 #if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN_PTHREADS__) || defined(__EMSCRIPTEN_WASM_WORKERS__) || defined(__EMSCRIPTEN_SHARED_MEMORY__)
+#error "lakeport_runtime.c does not support threaded or shared-memory Emscripten builds (__EMSCRIPTEN_PTHREADS__ / __EMSCRIPTEN_WASM_WORKERS__ / __EMSCRIPTEN_SHARED_MEMORY__); Lakeport selects the threadless compiled Lean Wasm route"
+#endif
+/* Threadless Emscripten Wasm: single execution thread, no shared memory. */
 typedef int lp_mutex_t;
 typedef int lp_cond_t;
 #define LP_MUTEX_INIT 0
@@ -58,12 +62,21 @@ static inline void lp_cond_broadcast(lp_cond_t *c) { pthread_cond_broadcast(c); 
 #if !defined(__STDC_NO_ATOMICS__) && !defined(_MSC_VER)
 #include <stdatomic.h>
 typedef _Atomic int lp_atomic_int;
-static inline int lp_atomic_load_int(const lp_atomic_int *p) { return atomic_load_explicit(p, memory_order_acquire); }
+static inline int lp_atomic_load_int(lp_atomic_int *p) { return atomic_load_explicit(p, memory_order_acquire); }
 static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { atomic_store_explicit(p, v, memory_order_release); }
+#elif defined(_WIN32)
+/* Win32 InterlockedCompareExchange / InterlockedExchange provide full memory barriers
+ * (seq_cst, strictly satisfying acquire/release) across x86, x64, and ARM64 under MSVC
+ * and non-C11-atomics Windows toolchains. */
+typedef volatile LONG lp_atomic_int;
+static inline int lp_atomic_load_int(lp_atomic_int *p) { return (int)InterlockedCompareExchange(p, 0, 0); }
+static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { (void)InterlockedExchange(p, (LONG)v); }
+#elif defined(__ATOMIC_ACQUIRE) && defined(__ATOMIC_RELEASE)
+typedef int lp_atomic_int;
+static inline int lp_atomic_load_int(const lp_atomic_int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
 #else
-typedef volatile int lp_atomic_int;
-static inline int lp_atomic_load_int(const lp_atomic_int *p) { return *p; }
-static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { *p = v; }
+#error "lakeport_runtime.c requires C11 <stdatomic.h>, Win32 Interlocked atomics, or compiler __atomic builtins; non-atomic volatile fallback is forbidden"
 #endif
 
 #include "lakeport.h"
@@ -171,18 +184,6 @@ static void lp_unpin(Instance *s) {
  lp_mutex_unlock(&g_registry_lock);
  if (should_destroy) lp_destroy_instance(s);
 }
-
-#ifdef LP_HAS_WEB_HOST
-static Instance *lookup(uint32_t id) {
- lp_mutex_lock(&g_registry_lock);
- Instance *found = NULL;
- for (Instance *s = registry; s; s = s->next) {
-  if (s->id == id) { found = s; break; }
- }
- lp_mutex_unlock(&g_registry_lock);
- return found;
-}
-#endif
 
 LP_EXPORT uint32_t lp_open(void) {
  Instance *s = calloc(1, sizeof(*s));
@@ -308,15 +309,6 @@ static int32_t lp_dispatch_contract_locked(Instance *s, lean_object *stepped) {
     return LP_E_CONTRACT;
 }
 
-#ifdef LP_HAS_WEB_HOST
-static int32_t lp_reentered(Instance *s) {
-    lp_mutex_lock(&s->lock);
-    int32_t r = lp_reentered_locked(s);
-    lp_mutex_unlock(&s->lock);
-    return r;
-}
-#endif
-
 static int lp_valid_byte_array(lean_object *a) {
     return a != NULL && !lean_is_scalar(a) && lean_ptr_tag(a) == LeanScalarArray &&
            lean_sarray_elem_size(a) == 1 && lean_sarray_size(a) <= lean_sarray_capacity(a);
@@ -376,6 +368,11 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
     int need_module_init = 0;
 
     lp_mutex_lock(&s->lock);
+    if (s->unlinking) {
+        lp_mutex_unlock(&s->lock);
+        lp_unpin(s);
+        return LP_E_INVALID_HANDLE;
+    }
     if (lp_atomic_load_int(&s->busy)) {
         int32_t r = lp_reentered_locked(s);
         lp_mutex_unlock(&s->lock);
@@ -906,6 +903,11 @@ LP_EXPORT int32_t lp_reserve(uint32_t handle, uint32_t input, uint32_t public, u
  Instance *s = lp_acquire(handle);
  if (!s) return LP_E_INVALID_HANDLE;
  lp_mutex_lock(&s->lock);
+ if (s->unlinking) {
+  lp_mutex_unlock(&s->lock);
+  lp_unpin(s);
+  return LP_E_INVALID_HANDLE;
+ }
  if (lp_atomic_load_int(&s->busy)) {
   int32_t r = lp_reentered_locked(s);
   lp_mutex_unlock(&s->lock);
