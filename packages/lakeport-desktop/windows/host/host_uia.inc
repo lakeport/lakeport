@@ -21,6 +21,7 @@ static void lpw_ime_clear_preedit(HostApp *app);
 static void lpw_ime_sync_caret(HostApp *app);
 static void host_mark_layout_dirty(HostApp *app);
 static void host_relayout_and_redraw(HostApp *app);
+static bool host_apply_scroll_fast_path(HostApp *app, int64_t node_id, float nx, float ny);
 
 /* ---- Canonical ElementProps.a11y accessors (mirrors Linux host_a11y.inc) --------------------- */
 
@@ -100,6 +101,7 @@ static bool lpw_a11y_node_is_accessible(const LpLayoutNode *n, const LpMirrorNod
     if (!mn) return false;
     if (lpw_a11y_node_is_hidden(mn)) return false;
     if (n->kind == LP_LN_BUTTON || n->kind == LP_LN_INPUT) return true;
+    if (n->scroll_x || n->scroll_y) return true;
     const LpElementValue *a11y = lpw_a11y_for_mirror(mn);
     if (a11y) {
         uint32_t role_tag = 0;
@@ -156,6 +158,29 @@ static bool lpw_node_is_focusable(const LpLayoutNode *n, const LpMirrorNode *mn)
     return false;
 }
 
+static void lpw_a11y_append_descendant_text(const LpViewMirror *m, const LpMirrorNode *mn,
+                                            char *out, size_t out_cap, size_t *pos, int depth) {
+    if (!m || !mn || !out || !pos || *pos + 1 >= out_cap || depth > 8) return;
+    if (lpw_a11y_node_is_hidden(mn)) return;
+    for (size_t i = 0; i < mn->child_count && *pos + 1 < out_cap; i++) {
+        const LpMirrorNode *ch = lp_mirror_get((LpViewMirror *)m, mn->children[i]);
+        if (!ch || lpw_a11y_node_is_hidden(ch)) continue;
+        if (ch->kind == LP_NODE_TEXT && ch->value && *ch->value) {
+            if (*pos > 0 && out[*pos - 1] != ' ' && *pos + 1 < out_cap) {
+                out[(*pos)++] = ' ';
+            }
+            size_t avail = out_cap - 1 - *pos;
+            size_t len = strlen(ch->value);
+            if (len > avail) len = avail;
+            memcpy(out + *pos, ch->value, len);
+            *pos += len;
+            out[*pos] = '\0';
+        } else if (ch->child_count > 0) {
+            lpw_a11y_append_descendant_text(m, ch, out, out_cap, pos, depth + 1);
+        }
+    }
+}
+
 /* Compute accessible name into caller buffer (fallback chain: ariaLabel -> ariaLabelledBy ->
  * mirror label -> display_text -> descendant text -> placeholder). */
 static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpMirrorNode *mn,
@@ -172,7 +197,7 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
         return;
     }
     if (a11y && lpw_a11y_opt_str(a11y, 4, &s, &slen) && app->frame) {
-        /* ariaLabelledBy: resolve matching a11y.id in mirror */
+        /* ariaLabelledBy: resolve matching a11y.id or HTML id in mirror */
         const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
         if (m) {
             for (size_t i = 0; i < m->bucket_cap; i++) {
@@ -181,7 +206,12 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
                 const LpElementValue *ca = lpw_a11y_for_mirror(cand);
                 const char *cid = NULL;
                 size_t clen = 0;
-                if (ca && lpw_a11y_opt_str(ca, 0, &cid, &clen) && clen == slen && memcmp(cid, s, slen) == 0) {
+                bool matched = (ca && lpw_a11y_opt_str(ca, 0, &cid, &clen) && clen == slen && memcmp(cid, s, slen) == 0);
+                if (!matched && cand->element) {
+                    const char *hid = lp_element_attr(cand->element, "id");
+                    if (hid && strlen(hid) == slen && memcmp(hid, s, slen) == 0) matched = true;
+                }
+                if (matched) {
                     if (cand->label && *cand->label) {
                         snprintf(out, out_cap, "%s", cand->label);
                         return;
@@ -190,6 +220,9 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
                         snprintf(out, out_cap, "%s", cand->value);
                         return;
                     }
+                    size_t pos = 0;
+                    lpw_a11y_append_descendant_text(m, cand, out, out_cap, &pos, 0);
+                    if (out[0]) return;
                 }
             }
         }
@@ -211,16 +244,11 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
         snprintf(out, out_cap, "Text input");
         return;
     }
-    /* First direct text child */
+    /* Bounded recursive descendant text (handles nested spans/labels inside buttons or landmarks) */
     if (mn && app->frame) {
         const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
-        for (size_t i = 0; i < mn->child_count && m; i++) {
-            const LpMirrorNode *ch = lp_mirror_get((LpViewMirror *)m, mn->children[i]);
-            if (ch && ch->kind == LP_NODE_TEXT && ch->value && *ch->value) {
-                snprintf(out, out_cap, "%s", ch->value);
-                return;
-            }
-        }
+        size_t pos = 0;
+        lpw_a11y_append_descendant_text(m, mn, out, out_cap, &pos, 0);
     }
 }
 
@@ -255,6 +283,7 @@ static const GUID LPW_IID_IRawElementProviderFragmentRoot = {0x620CE2A5,0xAB8F,0
 static const GUID LPW_IID_IInvokeProvider               = {0x54FCB24B,0xE18E,0x47A2,{0xB4,0xD3,0xEC,0xCB,0xE7,0x75,0x99,0xA2}};
 static const GUID LPW_IID_IValueProvider                = {0xC7935180,0x6FB3,0x4201,{0xB1,0x74,0x7D,0xF7,0x3A,0xDB,0xF6,0x4A}};
 static const GUID LPW_IID_IToggleProvider               = {0x56D00BD0,0xC4F4,0x433C,{0xA8,0x36,0x1A,0x52,0xA5,0x7E,0x08,0x92}};
+static const GUID LPW_IID_IScrollProvider               = {0xB38B8077,0x1FC3,0x42A5,{0x8C,0xAE,0xD4,0x0C,0x22,0x15,0x05,0x5A}};
 
 typedef int      LPW_ProviderOptions;
 typedef int      LPW_PROPERTYID;
@@ -299,13 +328,24 @@ typedef enum {
     LPW_ToggleState_Indeterminate = 2
 } LPW_ToggleState;
 
+typedef enum {
+    LPW_ScrollAmount_LargeDecrement = 0,
+    LPW_ScrollAmount_SmallDecrement = 1,
+    LPW_ScrollAmount_NoAmount       = 2,
+    LPW_ScrollAmount_LargeIncrement = 3,
+    LPW_ScrollAmount_SmallIncrement = 4
+} LPW_ScrollAmount;
+
 #define LPW_ProviderOptions_ServerSideProvider 0x00000002
 #define LPW_UiaRootObjectId                    (-25)
 #define LPW_UiaAppendRuntimeId                 3
+#define LPW_UIA_ScrollNoScroll                 (-1.0)
+#define LPW_UIA_E_ELEMENTNOTENABLED            ((HRESULT)0x80040200L)
 
 /* UIA Pattern IDs */
 #define LPW_UIA_InvokePatternId                10000
 #define LPW_UIA_ValuePatternId                 10002
+#define LPW_UIA_ScrollPatternId                10004
 #define LPW_UIA_TogglePatternId                10015
 
 /* UIA Property IDs */
@@ -321,6 +361,7 @@ typedef enum {
 #define LPW_UIA_IsPasswordPropertyId           30019
 #define LPW_UIA_IsRequiredForFormPropertyId    30025
 #define LPW_UIA_ValueValuePropertyId           30045
+#define LPW_UIA_ValueIsReadOnlyPropertyId      30046
 #define LPW_UIA_LiveSettingPropertyId          30135
 #define LPW_UIA_LandmarkTypePropertyId         30157
 #define LPW_UIA_HeadingLevelPropertyId         30173
@@ -419,6 +460,17 @@ struct LpwIValueProvider : public IUnknown {
 struct LpwIToggleProvider : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE Toggle(void) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_ToggleState(LPW_ToggleState *pRetVal) = 0;
+};
+
+struct LpwIScrollProvider : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Scroll(LPW_ScrollAmount horizontalAmount, LPW_ScrollAmount verticalAmount) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontalPercent, double verticalPercent) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double *pRetVal) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double *pRetVal) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double *pRetVal) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double *pRetVal) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL *pRetVal) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL *pRetVal) = 0;
 };
 
 typedef LRESULT        (WINAPI *PFN_UiaReturnRawElementProvider)(HWND, WPARAM, LPARAM, LpwIRawElementProviderSimple *);
@@ -601,7 +653,8 @@ class LpwUiaChildProvider final
     , public LpwIRawElementProviderFragment
     , public LpwIInvokeProvider
     , public LpwIValueProvider
-    , public LpwIToggleProvider {
+    , public LpwIToggleProvider
+    , public LpwIScrollProvider {
 public:
     LpwUiaRootProvider *root;
     int64_t             node_id;
@@ -663,6 +716,16 @@ public:
     /* IToggleProvider */
     HRESULT STDMETHODCALLTYPE Toggle(void) override;
     HRESULT STDMETHODCALLTYPE get_ToggleState(LPW_ToggleState *pRetVal) override;
+
+    /* IScrollProvider */
+    HRESULT STDMETHODCALLTYPE Scroll(LPW_ScrollAmount horizontalAmount, LPW_ScrollAmount verticalAmount) override;
+    HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontalPercent, double verticalPercent) override;
+    HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double *pRetVal) override;
+    HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double *pRetVal) override;
+    HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double *pRetVal) override;
+    HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double *pRetVal) override;
+    HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL *pRetVal) override;
+    HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL *pRetVal) override;
 };
 
 class LpwUiaRootProvider final
@@ -895,6 +958,11 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::QueryInterface(REFIID riid
         AddRef();
         return S_OK;
     }
+    if (IsEqualGUID(riid, LPW_IID_IScrollProvider)) {
+        *ppv = static_cast<LpwIScrollProvider *>(this);
+        AddRef();
+        return S_OK;
+    }
     *ppv = NULL;
     return E_NOINTERFACE;
 }
@@ -920,6 +988,11 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::GetPatternProvider(LPW_PAT
     }
     if (patternId == LPW_UIA_InvokePatternId && lpw_uia_node_supports_invoke(n, mn)) {
         *pRetVal = static_cast<LpwIInvokeProvider *>(this);
+        AddRef();
+        return S_OK;
+    }
+    if (patternId == LPW_UIA_ScrollPatternId && (n->scroll_x || n->scroll_y)) {
+        *pRetVal = static_cast<LpwIScrollProvider *>(this);
         AddRef();
         return S_OK;
     }
@@ -1037,14 +1110,20 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::GetPropertyValue(LPW_PROPE
         }
         return S_OK;
     }
-    if (prop == LPW_UIA_AutomationIdPropertyId && a11y && g_lpw_uia.sys_alloc_string) {
+    if (prop == LPW_UIA_AutomationIdPropertyId && g_lpw_uia.sys_alloc_string) {
         const char *aid = NULL;
         size_t alen = 0;
-        if (lpw_a11y_opt_str(a11y, 0, &aid, &alen)) {
-            char buf[256];
+        char buf[256];
+        buf[0] = '\0';
+        if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen)) {
             size_t cpy = alen < sizeof(buf) - 1 ? alen : sizeof(buf) - 1;
             memcpy(buf, aid, cpy);
             buf[cpy] = '\0';
+        } else if (mn->element) {
+            const char *hid = lp_element_attr(mn->element, "id");
+            if (hid && *hid) snprintf(buf, sizeof(buf), "%s", hid);
+        }
+        if (buf[0]) {
             wchar_t *w = lpw_utf8_to_wide(buf);
             if (w) {
                 out->vt = LPW_VT_BSTR;
@@ -1055,13 +1134,19 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::GetPropertyValue(LPW_PROPE
         return S_OK;
     }
     if (prop == LPW_UIA_ValueValuePropertyId && n->kind == LP_LN_INPUT && g_lpw_uia.sys_alloc_string) {
-        const char *val = (n->text && !lpw_input_is_password(mn)) ? n->text : "";
+        const char *raw = (mn->value && *mn->value) ? mn->value : (n->text ? n->text : "");
+        const char *val = lpw_input_is_password(mn) ? "" : raw;
         wchar_t *w = lpw_utf8_to_wide(val);
         if (w) {
             out->vt = LPW_VT_BSTR;
             out->bstrVal = g_lpw_uia.sys_alloc_string(w);
             free(w);
         }
+        return S_OK;
+    }
+    if (prop == LPW_UIA_ValueIsReadOnlyPropertyId && n->kind == LP_LN_INPUT) {
+        out->vt = LPW_VT_BOOL;
+        out->boolVal = (lpw_input_is_read_only(mn) || lpw_a11y_node_is_disabled(n, mn)) ? -1 : 0;
         return S_OK;
     }
     return S_OK;
@@ -1119,6 +1204,9 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_BoundingRectangle(LPW_
 inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::SetFocus(void) {
     HostApp *app = root ? root->app : NULL;
     if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
+    if (!n || !mn || !lpw_node_is_focusable(n, mn)) return LPW_UIA_E_ELEMENTNOTENABLED;
     lpw_set_focus_node(app, node_id, true);
     return S_OK;
 }
@@ -1133,6 +1221,11 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_FragmentRoot(LpwIRawEl
 inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::Invoke(void) {
     HostApp *app = root ? root->app : NULL;
     if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
+    if (!n || !mn || lpw_a11y_node_is_disabled(n, mn) || !lpw_uia_node_supports_invoke(n, mn)) {
+        return LPW_UIA_E_ELEMENTNOTENABLED;
+    }
     HOST_READ(app);
     if (!host_reader) return S_OK;
     if (host_send_press(app, (uint32_t)node_id)) {
@@ -1148,8 +1241,11 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::SetValue(LPCWSTR val) {
     if (!app || app->terminal || !app->frame) return S_OK;
     HOST_READ(app);
     if (!host_reader) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
     const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
-    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled || lpw_input_is_read_only(mn)) return E_FAIL;
+    if (!mn || mn->kind != LP_NODE_INPUT || lpw_a11y_node_is_disabled(n, mn) || lpw_input_is_read_only(mn)) {
+        return LPW_UIA_E_ELEMENTNOTENABLED;
+    }
     char *u8 = lpw_wide_to_utf8(val ? val : L"");
     if (!u8) return E_OUTOFMEMORY;
     bool ok = host_send_input(app, (uint32_t)node_id, u8);
@@ -1169,7 +1265,8 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_Value(LPW_BSTR *pRetVa
     if (!app || app->terminal || !app->frame || !g_lpw_uia.sys_alloc_string) return S_OK;
     const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
     const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
-    const char *v = (n && n->text && !(mn && lpw_input_is_password(mn))) ? n->text : "";
+    const char *raw = (mn && mn->value && *mn->value) ? mn->value : ((n && n->text) ? n->text : "");
+    const char *v = (mn && lpw_input_is_password(mn)) ? "" : raw;
     wchar_t *w = lpw_utf8_to_wide(v);
     if (w) {
         *pRetVal = g_lpw_uia.sys_alloc_string(w);
@@ -1181,10 +1278,11 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_Value(LPW_BSTR *pRetVa
 inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_IsReadOnly(BOOL *pRetVal) {
     if (!pRetVal) return E_POINTER;
     HostApp *app = root ? root->app : NULL;
+    const LpLayoutNode *n = (app && app->frame) ? lp_styled_doc_find_by_id(host_doc(app), node_id) : NULL;
     const LpMirrorNode *mn = (app && app->frame)
                                  ? lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id)
                                  : NULL;
-    *pRetVal = (mn && (lpw_input_is_read_only(mn) || !mn->enabled)) ? TRUE : FALSE;
+    *pRetVal = (mn && (lpw_input_is_read_only(mn) || lpw_a11y_node_is_disabled(n, mn))) ? TRUE : FALSE;
     return S_OK;
 }
 
@@ -1205,6 +1303,139 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_ToggleState(LPW_Toggle
         else if (tri == 2u) *pRetVal = LPW_ToggleState_Indeterminate;
         else *pRetVal = LPW_ToggleState_Off;
     }
+    return S_OK;
+}
+
+/* ---- IScrollProvider implementation ---------------------------------------------------------- */
+
+static float lpw_scroll_step_delta(LPW_ScrollAmount amt, float view_extent) {
+    float small_step = 40.0f;
+    float large_step = view_extent > 40.0f ? (view_extent * 0.85f) : 40.0f;
+    switch (amt) {
+        case LPW_ScrollAmount_LargeDecrement: return -large_step;
+        case LPW_ScrollAmount_SmallDecrement: return -small_step;
+        case LPW_ScrollAmount_LargeIncrement: return  large_step;
+        case LPW_ScrollAmount_SmallIncrement: return  small_step;
+        case LPW_ScrollAmount_NoAmount:
+        default: return 0.0f;
+    }
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::Scroll(LPW_ScrollAmount horizontalAmount,
+                                                             LPW_ScrollAmount verticalAmount) {
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (!n || (!n->scroll_x && !n->scroll_y)) return E_FAIL;
+    float max_x = fmaxf(0.0f, n->scroll_width - n->width);
+    float max_y = fmaxf(0.0f, n->scroll_height - n->height);
+    float nx = n->scroll_offset_x + (n->scroll_x ? lpw_scroll_step_delta(horizontalAmount, n->width) : 0.0f);
+    float ny = n->scroll_offset_y + (n->scroll_y ? lpw_scroll_step_delta(verticalAmount, n->height) : 0.0f);
+    if (nx < 0.0f) nx = 0.0f;
+    if (nx > max_x) nx = max_x;
+    if (ny < 0.0f) ny = 0.0f;
+    if (ny > max_y) ny = max_y;
+    host_apply_scroll_fast_path(app, node_id, nx, ny);
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::SetScrollPercent(double horizontalPercent,
+                                                                       double verticalPercent) {
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (!n || (!n->scroll_x && !n->scroll_y)) return E_FAIL;
+    float max_x = fmaxf(0.0f, n->scroll_width - n->width);
+    float max_y = fmaxf(0.0f, n->scroll_height - n->height);
+    float nx = n->scroll_offset_x;
+    float ny = n->scroll_offset_y;
+    if (horizontalPercent >= 0.0 && n->scroll_x && max_x > 0.0f) {
+        double p = horizontalPercent > 100.0 ? 100.0 : horizontalPercent;
+        nx = (float)((p / 100.0) * (double)max_x);
+    }
+    if (verticalPercent >= 0.0 && n->scroll_y && max_y > 0.0f) {
+        double p = verticalPercent > 100.0 ? 100.0 : verticalPercent;
+        ny = (float)((p / 100.0) * (double)max_y);
+    }
+    host_apply_scroll_fast_path(app, node_id, nx, ny);
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_HorizontalScrollPercent(double *pRetVal) {
+    if (!pRetVal) return E_POINTER;
+    *pRetVal = LPW_UIA_ScrollNoScroll;
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (!n || !n->scroll_x || n->scroll_width <= n->width) return S_OK;
+    double max_x = (double)(n->scroll_width - n->width);
+    double pct = ((double)n->scroll_offset_x / max_x) * 100.0;
+    if (pct < 0.0) pct = 0.0;
+    if (pct > 100.0) pct = 100.0;
+    *pRetVal = pct;
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_VerticalScrollPercent(double *pRetVal) {
+    if (!pRetVal) return E_POINTER;
+    *pRetVal = LPW_UIA_ScrollNoScroll;
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (!n || !n->scroll_y || n->scroll_height <= n->height) return S_OK;
+    double max_y = (double)(n->scroll_height - n->height);
+    double pct = ((double)n->scroll_offset_y / max_y) * 100.0;
+    if (pct < 0.0) pct = 0.0;
+    if (pct > 100.0) pct = 100.0;
+    *pRetVal = pct;
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_HorizontalViewSize(double *pRetVal) {
+    if (!pRetVal) return E_POINTER;
+    *pRetVal = 100.0;
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (!n || !n->scroll_x || n->scroll_width <= 0.0f) return S_OK;
+    double vs = ((double)n->width / (double)n->scroll_width) * 100.0;
+    if (vs > 100.0) vs = 100.0;
+    if (vs < 0.0) vs = 0.0;
+    *pRetVal = vs;
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_VerticalViewSize(double *pRetVal) {
+    if (!pRetVal) return E_POINTER;
+    *pRetVal = 100.0;
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (!n || !n->scroll_y || n->scroll_height <= 0.0f) return S_OK;
+    double vs = ((double)n->height / (double)n->scroll_height) * 100.0;
+    if (vs > 100.0) vs = 100.0;
+    if (vs < 0.0) vs = 0.0;
+    *pRetVal = vs;
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_HorizontallyScrollable(BOOL *pRetVal) {
+    if (!pRetVal) return E_POINTER;
+    *pRetVal = FALSE;
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (n && n->scroll_x && n->scroll_width > n->width) *pRetVal = TRUE;
+    return S_OK;
+}
+
+inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_VerticallyScrollable(BOOL *pRetVal) {
+    if (!pRetVal) return E_POINTER;
+    *pRetVal = FALSE;
+    HostApp *app = root ? root->app : NULL;
+    if (!app || app->terminal || !app->frame) return S_OK;
+    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    if (n && n->scroll_y && n->scroll_height > n->height) *pRetVal = TRUE;
     return S_OK;
 }
 
@@ -1325,7 +1556,33 @@ static bool lpw_focus_step(HostApp *app, bool backwards) {
     return true;
 }
 
-/* Execute declarative ElementProps.a11y.focusCommand (`FocusCommand`: focus=0, blur=1, moveNext=2, movePrev=3) */
+static int64_t lpw_a11y_find_node_by_id_str(const LpStyledDocument *doc, const LpViewMirror *m,
+                                            const char *id_ptr, size_t id_len) {
+    if (!doc || !m || !id_ptr || id_len == 0) return -1;
+    for (size_t i = 0; i < doc->node_count; i++) {
+        const LpLayoutNode *n = doc->all_nodes[i];
+        if (!n || n->id < 0) continue;
+        const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
+        if (!mn) continue;
+        const LpElementValue *ca = lpw_a11y_for_mirror(mn);
+        const char *cid = NULL;
+        size_t clen = 0;
+        if (ca && lpw_a11y_opt_str(ca, 0, &cid, &clen) && clen == id_len && memcmp(cid, id_ptr, id_len) == 0) {
+            return n->id;
+        }
+        if (mn->element) {
+            const char *hid = lp_element_attr(mn->element, "id");
+            if (hid && strlen(hid) == id_len && memcmp(hid, id_ptr, id_len) == 0) {
+                return n->id;
+            }
+        }
+    }
+    return -1;
+}
+
+/* Execute declarative ElementProps.a11y.focusCommand.
+ * Wire2 schema (element_value.c:561): headed 2-item vector [tag (0=focus, 1=blur), [string(targetId)]].
+ * Also retains tag-only fallback (focus=0, blur=1, moveNext=2, movePrev=3) on the declaring node. */
 static void lpw_a11y_apply_focus_commands(HostApp *app) {
     if (!app || app->terminal || !app->frame) return;
     uint32_t gen = app->mirror.generation;
@@ -1341,8 +1598,34 @@ static void lpw_a11y_apply_focus_commands(HostApp *app) {
         const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
         const LpElementValue *a11y = lpw_a11y_for_mirror(mn);
         if (!a11y) continue;
+        const LpElementValue *fc = lp_element_value_at(a11y, 16);
+        if (!fc || fc->kind == LP_ELEMENT_NULL) continue;
+
         uint32_t cmd = 0;
-        if (lpw_a11y_opt_tag(a11y, 16, &cmd)) {
+        if (fc->kind == LP_ELEMENT_VECTOR) {
+            const LpElementValue *tag_v = lp_element_value_at(fc, 0);
+            if (!tag_v || !lp_element_value_tag(tag_v, &cmd)) continue;
+            const LpElementValue *payload = lp_element_value_at(fc, 1);
+            const LpElementValue *str_v = (payload && payload->kind == LP_ELEMENT_VECTOR)
+                                              ? lp_element_value_at(payload, 0)
+                                              : payload;
+            LpElementString tid = {NULL, 0};
+            int64_t target_id = n->id;
+            if (str_v && lp_element_value_string(str_v, &tid) && tid.data && tid.length > 0) {
+                target_id = lpw_a11y_find_node_by_id_str(doc, m, reinterpret_cast<const char *>(tid.data), tid.length);
+            }
+            if (cmd == 0u && target_id >= 0) {
+                lpw_set_focus_node(app, target_id, false);
+            } else if (cmd == 1u && (target_id < 0 || app->inter.focus_id == target_id)) {
+                lpw_set_focus_node(app, -1, false);
+            } else if (cmd == 2u) {
+                lpw_focus_step(app, false);
+            } else if (cmd == 3u) {
+                lpw_focus_step(app, true);
+            }
+            break;
+        }
+        if (lp_element_value_tag(fc, &cmd)) {
             if (cmd == 0u) lpw_set_focus_node(app, n->id, false);
             else if (cmd == 1u && app->inter.focus_id == n->id) lpw_set_focus_node(app, -1, false);
             else if (cmd == 2u) lpw_focus_step(app, false);

@@ -100,6 +100,36 @@ static void host_mark_paint_dirty(HostApp *app) {
     }
 }
 
+struct LpwCssDiagCtx {
+    HostApp *app;
+    bool     log_enabled;
+    size_t   logged;
+};
+
+static void lpw_css_diag_sink(const LpCssDiagnostic *d, void *ctx) {
+    if (!d || !ctx) return;
+    LpwCssDiagCtx *c = (LpwCssDiagCtx *)ctx;
+    if (d->code == LP_CSS_DIAG_RETAINED) return;
+    c->app->css_diagnostic_count++;
+    if (d->code == LP_CSS_DIAG_UNSUPPORTED_LOWERING ||
+        d->code == LP_CSS_DIAG_NO_SHARED_CONSUMER ||
+        d->code == LP_CSS_DIAG_INVALID_LITERAL ||
+        d->code == LP_CSS_DIAG_VALUE_UNRESOLVED ||
+        d->code == LP_CSS_DIAG_SUBSTITUTION_UNRESOLVED ||
+        d->code == LP_CSS_DIAG_APPROXIMATION) {
+        c->app->css_unsupported_count++;
+    }
+    if (c->log_enabled && c->logged < 16u) {
+        c->logged++;
+        fprintf(stderr,
+                "[lakeport-win] css-diagnostic target=%s code=%s property=%s value=%s\n",
+                d->target ? d->target : "windows-d2d",
+                lpcss_diagnostic_code_name(d->code),
+                d->property ? d->property : "(unknown)",
+                d->value ? d->value : "");
+    }
+}
+
 static void host_relayout(HostApp *app) {
     if (!app || app->terminal) return;
     if (app->measurer) {
@@ -139,6 +169,15 @@ static void host_relayout(HostApp *app) {
     request.sample_time_ms = app->cfg.headless ? 0 : now_ms();
     request.motion_policy = (app->cfg.headless && app->cfg.anim_ms < 0) ? LP_NATIVE_MOTION_AT_REST : LP_NATIVE_MOTION_LIVE;
 
+    const LpCssStylesheet *cur_css = app->styles ? lp_native_stylesheet_css(app->styles) : nullptr;
+    bool should_log_css_diag = !app->dev_staging &&
+                               (app->css_diag_logged_sheet != cur_css ||
+                                app->css_diag_logged_gen != app->mirror.generation);
+    LpwCssDiagCtx diag_ctx = { app, should_log_css_diag, 0 };
+    request.diagnostics.sink = lpw_css_diag_sink;
+    request.diagnostics.context = &diag_ctx;
+    request.diagnostics.target = "windows-d2d";
+
     uint32_t *mounts = (uint32_t *)calloc(app->mirror.bucket_cap ? app->mirror.bucket_cap : 1, sizeof(uint32_t));
     if (!mounts) { app->terminal = true; return; }
     LpViewMirror snapshot;
@@ -176,6 +215,10 @@ static void host_relayout(HostApp *app) {
         app->terminal = true;
         snprintf(app->terminal_msg, sizeof(app->terminal_msg), "native frame refused (%d): %s", status, error.message);
         return;
+    }
+    if (should_log_css_diag) {
+        app->css_diag_logged_sheet = cur_css;
+        app->css_diag_logged_gen = app->mirror.generation;
     }
     app->layout_build_count++;
     app->dirty_flags &= ~(LPW_DIRTY_LAYOUT | LPW_DIRTY_SCROLL);

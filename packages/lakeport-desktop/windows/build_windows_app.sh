@@ -49,6 +49,8 @@ REMOTE_BASE="${LAKEPORT_WIN_REMOTE_BASE:-}"
 REMOTE_DIR=""
 REMOTE_TC="${LAKEPORT_WIN_LEAN_TC:-}"
 REMOTE_CACHE="${LAKEPORT_WIN_RUNTIME_CACHE:-}"
+WIN_JOBS="${LAKEPORT_WIN_JOBS:-1}"
+WIN_MIN_FREE_MIB="${LAKEPORT_WIN_MIN_FREE_MIB:-3072}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -57,6 +59,7 @@ while [[ $# -gt 0 ]]; do
     --release) RELEASE=1; shift ;;
     --debug) RELEASE=0; shift ;;
     --dev-module) DEV_MODULE=1; shift ;;
+    --jobs) [[ $# -ge 2 ]] || usage; WIN_JOBS="$2"; shift 2 ;;
     --host) [[ $# -ge 2 ]] || usage; REMOTE_HOST="$2"; shift 2 ;;
     --remote-dir) [[ $# -ge 2 ]] || usage; REMOTE_DIR="$2"; shift 2 ;;
     -h|--help) usage ;;
@@ -65,12 +68,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "${PROJECT_DIR}" ]] || usage
+[[ "${WIN_JOBS}" =~ ^[1-9][0-9]*$ ]] || die "--jobs / LAKEPORT_WIN_JOBS must be a positive integer"
+[[ "${WIN_MIN_FREE_MIB}" =~ ^[0-9]+$ ]] || die "LAKEPORT_WIN_MIN_FREE_MIB must be a non-negative integer"
 [[ "${DEV_MODULE}" != 1 || "${RELEASE}" != 1 ]] || die "native development modules cannot be enabled in a release host"
 [[ -n "${REMOTE_HOST}" ]] || die "LAKEPORT_WIN_HOST or --host must explicitly select the Windows SSH target"
 [[ -n "${REMOTE_BASE}" && -n "${REMOTE_TC}" && -n "${REMOTE_CACHE}" ]] || die "LAKEPORT_WIN_REMOTE_BASE, LAKEPORT_WIN_LEAN_TC and LAKEPORT_WIN_RUNTIME_CACHE are required"
 [[ "${REMOTE_HOST}" != -* && "${REMOTE_HOST}" != *$'\n'* ]] || die "invalid SSH target"
 [[ "${REMOTE_BASE}" =~ ^[A-Za-z0-9_:/.-]+$ && "${REMOTE_TC}" =~ ^[A-Za-z0-9_:/.-]+$ && "${REMOTE_CACHE}" =~ ^[A-Za-z0-9_:/.-]+$ ]] || die "remote paths contain unsupported shell characters"
-export LAKEPORT_WIN_HOST="${REMOTE_HOST}" LAKEPORT_WIN_LEAN_TC="${REMOTE_TC}" LAKEPORT_WIN_RUNTIME_CACHE="${REMOTE_CACHE}"
+export LAKEPORT_WIN_HOST="${REMOTE_HOST}" LAKEPORT_WIN_LEAN_TC="${REMOTE_TC}" LAKEPORT_WIN_RUNTIME_CACHE="${REMOTE_CACHE}" LAKEPORT_WIN_JOBS="${WIN_JOBS}" LAKEPORT_WIN_MIN_FREE_MIB="${WIN_MIN_FREE_MIB}"
 PROJECT_DIR="$(cd "${PROJECT_DIR}" && pwd)"
 [[ -n "${OUT_DIR}" ]] || OUT_DIR="${PROJECT_DIR}/dist/windows"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 "${REMOTE_HOST}")
@@ -224,9 +229,9 @@ if [[ "${HAS_AUTOLINK_PLUGINS}" == 1 ]]; then
   HOST_DEFS="${HOST_DEFS} -DLAKEPORT_HAS_AUTOLINK_PLUGINS=1"
 fi
 {
-  printf 'TC=%q\nCACHE=%q\nEXE_NAME=%q\nRELEASE=%q\nDEV_MODULE=%q\nROOT_INIT=%q\nLP2_H_SHA=%q\nLP2_SHIM_SHA=%q\nHOST_DEFS=%q\nEXTRA_PLUGIN_LIBS=%q\n' \
+  printf 'TC=%q\nCACHE=%q\nEXE_NAME=%q\nRELEASE=%q\nDEV_MODULE=%q\nROOT_INIT=%q\nLP2_H_SHA=%q\nLP2_SHIM_SHA=%q\nHOST_DEFS=%q\nEXTRA_PLUGIN_LIBS=%q\nWIN_JOBS=%q\nWIN_MIN_FREE_MIB=%q\n' \
     "${REMOTE_TC}" "${REMOTE_CACHE}" "${EXE_NAME}" "${RELEASE}" "${DEV_MODULE}" "${ROOT_INIT}" \
-    "${EXPECTED_LP2_H_SHA}" "${EXPECTED_LP2_SHIM_SHA}" "${HOST_DEFS}" "${EXTRA_PLUGIN_LIBS}"
+    "${EXPECTED_LP2_H_SHA}" "${EXPECTED_LP2_SHIM_SHA}" "${HOST_DEFS}" "${EXTRA_PLUGIN_LIBS}" "${WIN_JOBS}" "${WIN_MIN_FREE_MIB}"
 } > "${STAGE}/vars.env"
 
 # ---- 5. Runtime cache (owned by build_windows_runtime.sh; check, build only on miss) ------------
@@ -268,6 +273,14 @@ source ./vars.env
 sha256sum -c --quiet inputs.sha256 || { echo "FATAL remote input hash mismatch"; exit 1; }
 [[ "$(sha256sum host/lakeport.h | awk '{print $1}')" == "${LP2_H_SHA}" ]] || { echo "FATAL remote lakeport.h hash"; exit 1; }
 [[ "$(sha256sum host/lakeport_runtime.c | awk '{print $1}')" == "${LP2_SHIM_SHA}" ]] || { echo "FATAL remote lakeport_runtime.c hash"; exit 1; }
+if [[ "${WIN_MIN_FREE_MIB:-3072}" -gt 0 && -r /proc/meminfo ]]; then
+  mem_free_kb="$(awk '/^MemFree:/ {print $2; exit}' /proc/meminfo)"
+  mem_free_mib="$(( ${mem_free_kb:-0} / 1024 ))"
+  if [[ "${mem_free_mib}" -lt "${WIN_MIN_FREE_MIB}" ]]; then
+    echo "FATAL remote MemFree=${mem_free_mib} MiB < required ${WIN_MIN_FREE_MIB} MiB (refusing to launch Windows compiler)"
+    exit 1
+  fi
+fi
 TCW="$(cygpath -m "${TC}")"; CACHEW="$(cygpath -m "${CACHE}")"; WW="$(cygpath -m "${W}")"
 CC="${TC}/bin/clang.exe"
 K="C:/Program Files (x86)/Windows Kits/10"; KI="${K}/Include/10.0.26100.0"; KL="${K}/Lib/10.0.26100.0/um/x64"
@@ -296,26 +309,36 @@ eval "EXTRA_LIBS_ARR=(${EXTRA_PLUGIN_LIBS:-})"
 
 t0=$(date +%s)
 export CC; printf '%s\0' "${LEAN_CFLAGS[@]}" > lean_cflags.nul
-ls app-c/*.c | xargs -d '\n' -P "$(nproc)" -I{} bash -c '
+ls app-c/*.c | xargs -d '\n' -P "${WIN_JOBS:-1}" -I{} bash -c '
   mapfile -d "" F < lean_cflags.nul
   "${CC}" "${F[@]}" -c "$1" -o "obj/app/$(basename "$1" .c).o"' _ {}
 [[ $(ls obj/app/*.o | wc -l) -eq $(ls app-c/*.c | wc -l) ]] || { echo "FATAL app compile"; exit 1; }
 "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" "-DLP_ROOT_INIT=${ROOT_INIT}" \
   -c host/lakeport_runtime.c -o obj/lakeport_runtime.o
 "${CC}" "${HOST_CFLAGS[@]}" -c runtime/lp2_win_msvc_compat.c -o obj/lp2_win_msvc_compat.o
+run_host_job() {
+  if [[ "${WIN_JOBS:-1}" -le 1 ]]; then
+    "$@"
+  else
+    while [[ "$(jobs -pr | wc -l)" -ge "${WIN_JOBS}" ]]; do
+      wait -n || return 1
+    done
+    "$@" &
+  fi
+}
 for f in lakeport-host/native/json_mini.c lakeport-desktop/linux/lp2_wire_native.c lakeport-desktop/linux/lpcss_native.c lakeport-desktop/linux/lp_native_pure.c lakeport-desktop/linux/layout_native.c lakeport-host/native/native_text.c lakeport-host/native/native_style_engine.c; do
-  "${CC}" "${HOST_CFLAGS[@]}" -std=c11 -w -c "$f" -o "obj/$(basename "$f" .c).o" &
+  run_host_job "${CC}" "${HOST_CFLAGS[@]}" -std=c11 -w -c "$f" -o "obj/$(basename "$f" .c).o"
 done
-"${CC}" "${HOST_CFLAGS[@]}" -std=c11 -Wall -Wno-unused-parameter -c windows/effects_win.c -o obj/effects_win.o &
+run_host_job "${CC}" "${HOST_CFLAGS[@]}" -std=c11 -Wall -Wno-unused-parameter -c windows/effects_win.c -o obj/effects_win.o
 # The dynamic DirectWrite provider uses checked C++ exceptions and the current
 # MSVC STL; compile it with the installed matching MSVC toolchain.
-INCLUDE="${MSVC}/include;${KI}/ucrt;${KI}/um;${KI}/shared" \
+run_host_job env INCLUDE="${MSVC}/include;${KI}/ucrt;${KI}/um;${KI}/shared" \
   /c/BuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe -nologo -c -std:c++17 -EHsc -MD -O2 \
   -DLAKEPORT_MSVC_STL_RUNTIME=1 -D_CRT_SECURE_NO_WARNINGS -I lakeport-desktop/linux -I lakeport-desktop/windows \
-  windows/text_dwrite.cpp -Foobj/text_dwrite.o &
+  windows/text_dwrite.cpp -Foobj/text_dwrite.o
 for f in lakeport-desktop/windows/render_d2d.cpp lakeport-desktop/windows/svg_d2d.cpp lakeport-desktop/windows/lakeport_windows_host.cpp; do
-  "${CC}" "${HOST_CFLAGS[@]}" "${HOST_DEFS_ARR[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter \
-    -Wno-missing-field-initializers -c "$f" -o "obj/$(basename "$f" .cpp).o" &
+  run_host_job "${CC}" "${HOST_CFLAGS[@]}" "${HOST_DEFS_ARR[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter \
+    -Wno-missing-field-initializers -c "$f" -o "obj/$(basename "$f" .cpp).o"
 done
 PLUGIN_OBJS=()
 if [[ -d plugins-win ]]; then
@@ -325,11 +348,11 @@ if [[ -d plugins-win ]]; then
     PLUGIN_OBJS+=("${po}")
     case "${pf}" in
       *.c)
-        "${CC}" "${HOST_CFLAGS[@]}" "${HOST_DEFS_ARR[@]}" -std=c11 -Wall -Wno-unused-parameter -c "${pf}" -o "${po}" &
+        run_host_job "${CC}" "${HOST_CFLAGS[@]}" "${HOST_DEFS_ARR[@]}" -std=c11 -Wall -Wno-unused-parameter -c "${pf}" -o "${po}"
         ;;
       *.cpp|*.cc|*.cxx)
-        "${CC}" "${HOST_CFLAGS[@]}" "${HOST_DEFS_ARR[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter \
-          -Wno-missing-field-initializers -c "${pf}" -o "${po}" &
+        run_host_job "${CC}" "${HOST_CFLAGS[@]}" "${HOST_DEFS_ARR[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter \
+          -Wno-missing-field-initializers -c "${pf}" -o "${po}"
         ;;
     esac
     pidx=$((pidx + 1))

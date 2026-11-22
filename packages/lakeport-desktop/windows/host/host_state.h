@@ -89,6 +89,7 @@ typedef struct {
     uint32_t props_generation;
     HWND     child_hwnd;
     bool     seen;
+    bool     clip_rgn_active;
 } MountedNativeHwnd;
 
 struct HostApp;
@@ -110,6 +111,8 @@ typedef struct MountedNativeEdit {
     bool            seen;
     bool            syncing;   /* Echo-suppression guard during programmatic SetWindowTextW */
     bool            placed;
+    bool            ime_composing;
+    bool            clip_rgn_active;
     int             last_x;
     int             last_y;
     int             last_w;
@@ -233,6 +236,10 @@ typedef struct HostApp {
     uint64_t           pointer_event_count;
     uint64_t           context_menu_count;
     uint64_t           dblclick_count;
+    uint64_t           css_diagnostic_count;
+    uint64_t           css_unsupported_count;
+    uint32_t           css_diag_logged_gen;
+    const LpNativeStylesheet *css_diag_logged_sheet;
 
     /* Fallback input caret, selection, Win32 IMM32 IME, focus-visible & UI Automation provider */
     int64_t            edit_node_id;

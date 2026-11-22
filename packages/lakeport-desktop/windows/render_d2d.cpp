@@ -4952,19 +4952,79 @@ static void paint_node_inner(Painter *p, const LpLayoutNode *n, const D2D1_MATRI
         if (!native_edit_mounted) {
         rt->PushAxisAlignedClip(D2D1::RectF(n->pad_left, n->pad_top, n->pad_left + cw, n->pad_top + ch),
                                 D2D1_ANTIALIAS_MODE_ALIASED);
-        const char *val = n->text ? n->text : "";
-        size_t val_len = strlen(val);
+        const LpElementValue *input_el = paint_element(n);
+        bool is_password_input = false;
+        if (input_el && !n->multiline) {
+            const LpElementValue *content = lp_element_value_at(input_el, 0);
+            const LpElementValue *extras = lp_element_value_at(content, 5);
+            const LpElementValue *itype_val = lp_element_value_at(extras, 0);
+            uint32_t itype_tag = 0;
+            if (itype_val && lp_element_value_tag(itype_val, &itype_tag) && itype_tag == 1u) {
+                is_password_input = true;
+            } else {
+                const char *itype_attr = lp_element_attr(input_el, "type");
+                if (itype_attr && !_stricmp(itype_attr, "password")) is_password_input = true;
+            }
+        }
+        const char *raw_val = n->text ? n->text : "";
+        size_t raw_val_len = strlen(raw_val);
         bool focused = ctx->inter && ctx->inter->focus_id == n->id;
         const char *preedit = (focused && ctx->ime_preedit && *ctx->ime_preedit) ? ctx->ime_preedit : NULL;
         size_t preedit_len = preedit ? strlen(preedit) : 0;
 
-        size_t cur_off = val_len, anc_off = val_len;
+        size_t cur_off = raw_val_len, anc_off = raw_val_len;
         if (focused && ctx->edit_active && ctx->edit_node_id == n->id) {
-            cur_off = ctx->edit_cursor <= val_len ? ctx->edit_cursor : val_len;
-            anc_off = ctx->edit_anchor <= val_len ? ctx->edit_anchor : val_len;
+            cur_off = ctx->edit_cursor <= raw_val_len ? ctx->edit_cursor : raw_val_len;
+            anc_off = ctx->edit_anchor <= raw_val_len ? ctx->edit_anchor : raw_val_len;
         }
         size_t sel_lo = cur_off < anc_off ? cur_off : anc_off;
         size_t sel_hi = cur_off < anc_off ? anc_off : cur_off;
+
+        auto utf8_cp_count = [](const char *s, size_t nbytes) -> size_t {
+            size_t cps = 0;
+            for (size_t i = 0; i < nbytes; i++) {
+                if ((((unsigned char)s[i]) & 0xC0u) != 0x80u) cps++;
+            }
+            return cps;
+        };
+        auto alloc_bullets = [](size_t count) -> char * {
+            char *buf = (char *)malloc(count * 3u + 1u);
+            if (!buf) return NULL;
+            for (size_t i = 0; i < count; i++) {
+                buf[i * 3u + 0u] = (char)0xE2;
+                buf[i * 3u + 1u] = (char)0x80;
+                buf[i * 3u + 2u] = (char)0xA2;
+            }
+            buf[count * 3u] = '\0';
+            return buf;
+        };
+
+        char *masked_val = NULL;
+        char *masked_preedit = NULL;
+        const char *val = raw_val;
+        size_t val_len = raw_val_len;
+        if (is_password_input) {
+            size_t total_cps = utf8_cp_count(raw_val, raw_val_len);
+            masked_val = alloc_bullets(total_cps);
+            if (masked_val) {
+                cur_off = utf8_cp_count(raw_val, cur_off) * 3u;
+                anc_off = utf8_cp_count(raw_val, anc_off) * 3u;
+                sel_lo = cur_off < anc_off ? cur_off : anc_off;
+                sel_hi = cur_off < anc_off ? anc_off : cur_off;
+                val = masked_val;
+                val_len = total_cps * 3u;
+            } else {
+                val = "";
+                val_len = 0;
+                cur_off = anc_off = sel_lo = sel_hi = 0;
+            }
+            if (preedit) {
+                size_t pcps = utf8_cp_count(preedit, preedit_len);
+                masked_preedit = alloc_bullets(pcps);
+                preedit = masked_preedit ? masked_preedit : "";
+                preedit_len = masked_preedit ? (pcps * 3u) : 0;
+            }
+        }
 
         float lh = lp_measurer_line_height(ctx->measurer, cs);
         float cy = n->multiline ? n->pad_top : (n->pad_top + fmaxf_(0.0f, (ch - lh) * 0.5f));
@@ -5084,6 +5144,8 @@ static void paint_node_inner(Painter *p, const LpLayoutNode *n, const D2D1_MATRI
             }
         }
         free(composed);
+        free(masked_preedit);
+        free(masked_val);
         rt->PopAxisAlignedClip();
         }
         if (n->error_height > 0.0f && n->error_text && *n->error_text) {

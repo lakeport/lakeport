@@ -83,12 +83,16 @@ void operator delete(void *p, size_t) noexcept { free(p); }
 
 #include "host/host_state.h"
 
+#ifndef LAKEPORT_HOST_NO_BUILTIN_RUNTIME
 static const LpDevRuntimeApi builtin_runtime = {LP_DEV_MODULE_ABI, sizeof(LpDevRuntimeApi),
 #define LP_WIN_BIND(ret, name, args) lp_##name,
     LP_DEV_RUNTIME_FUNCTIONS(LP_WIN_BIND)
 #undef LP_WIN_BIND
 };
 static const LpDevRuntimeApi *host_api(HostApp *app) { return app->runtime ? app->runtime : &builtin_runtime; }
+#else
+static const LpDevRuntimeApi *host_api(HostApp *app) { return app->runtime; }
+#endif
 
 #include "host/host_cli_headless.inc"
 
@@ -622,6 +626,67 @@ static void host_process_queued_work(HostApp *app, bool immediate_timers) {
  * 3. Layout, rendering & headless PNG
  * ============================================================================================== */
 
+static bool lpw_compute_ancestor_clip_px(const HostApp *app, const LpLayoutNode *n,
+                                         int *out_l, int *out_t, int *out_r, int *out_b) {
+    if (!app || !n || !out_l || !out_t || !out_r || !out_b) return false;
+    float sc = app->scale > 0.0f ? app->scale : 1.0f;
+    int cl = 0;
+    int ct = 0;
+    int cr = (int)ceilf(app->vp.width_px * sc);
+    int cb = (int)ceilf(app->vp.height_px * sc);
+    for (const LpLayoutNode *p = n->parent; p; p = p->parent) {
+        LpOverflow ox = lp_layout_used_overflow_x(p);
+        LpOverflow oy = lp_layout_used_overflow_y(p);
+        if (ox == LP_OVF_VISIBLE && oy == LP_OVF_VISIBLE) continue;
+        float pox = 0.0f, poy = 0.0f;
+        lp_styled_doc_viewport_origin(p, &pox, &poy);
+        if (ox != LP_OVF_VISIBLE) {
+            int pl = (int)floorf(pox * sc);
+            int pr = (int)ceilf((pox + p->width) * sc);
+            if (pl > cl) cl = pl;
+            if (pr < cr) cr = pr;
+        }
+        if (oy != LP_OVF_VISIBLE) {
+            int pt = (int)floorf(poy * sc);
+            int pb = (int)ceilf((poy + p->height) * sc);
+            if (pt > ct) ct = pt;
+            if (pb < cb) cb = pb;
+        }
+    }
+    *out_l = cl;
+    *out_t = ct;
+    *out_r = cr;
+    *out_b = cb;
+    return cr > cl && cb > ct;
+}
+
+static bool lpw_apply_child_hwnd_clip(HWND hwnd, bool *rgn_active,
+                                      int rx, int ry, int rw, int rh,
+                                      int cl, int ct, int cr, int cb) {
+    int il = rx > cl ? rx : cl;
+    int it = ry > ct ? ry : ct;
+    int ir = (rx + rw) < cr ? (rx + rw) : cr;
+    int ib = (ry + rh) < cb ? (ry + rh) : cb;
+    if (ir <= il || ib <= it) return false;
+    bool partial = (il > rx) || (it > ry) || (ir < rx + rw) || (ib < ry + rh);
+    if (hwnd) {
+        if (partial) {
+            HRGN rgn = CreateRectRgn(il - rx, it - ry, ir - rx, ib - ry);
+            if (rgn) {
+                if (!SetWindowRgn(hwnd, rgn, TRUE)) {
+                    DeleteObject(rgn);
+                } else if (rgn_active) {
+                    *rgn_active = true;
+                }
+            }
+        } else if (rgn_active && *rgn_active) {
+            SetWindowRgn(hwnd, NULL, TRUE);
+            *rgn_active = false;
+        }
+    }
+    return true;
+}
+
 static void sync_native_hwnds(HostApp *app) {
     HostRead sync_reader(app,true);
     if (!sync_reader || !app->hwnd || app->cfg.headless) return;
@@ -671,9 +736,14 @@ static void sync_native_hwnds(HostApp *app) {
         }
         slot->seen = true;
         if (slot->child_hwnd) {
+            int cl = 0, ct = 0, cr = 0, cb = 0;
+            bool visible = (pw > 0 && ph > 0) &&
+                           lpw_compute_ancestor_clip_px(app, n, &cl, &ct, &cr, &cb) &&
+                           lpw_apply_child_hwnd_clip(slot->child_hwnd, &slot->clip_rgn_active,
+                                                     px, py, pw, ph, cl, ct, cr, cb);
             const auto seq=app->next_seq;const auto epoch=app->epoch;
             if (!SetWindowPos(slot->child_hwnd, HWND_TOP, px, py, pw > 0 ? pw : 0, ph > 0 ? ph : 0,
-                         SWP_NOACTIVATE | ((pw > 0 && ph > 0) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW))) {
+                         SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW))) {
                 app->terminal=true;
                 snprintf(app->terminal_msg,sizeof(app->terminal_msg),"native HWND position failed (%lu)",(unsigned long)GetLastError());
                 return;
@@ -744,6 +814,10 @@ static const LpLayoutNode *host_find_click_text(HostApp *app,const char *text) {
  * 3. Native Controls, UI Automation, Events & Frame Pipeline (modularized in windows/host/)
  * ============================================================================================== */
 
+#ifdef LP_NATIVE_DEV
+static void host_dev_poll(HostApp *app);
+#endif
+
 #include "host/host_native_inputs.inc"
 #include "host/host_uia.inc"
 #include "host/host_events.inc"
@@ -751,7 +825,6 @@ static const LpLayoutNode *host_find_click_text(HostApp *app,const char *text) {
 
 #ifdef LP_NATIVE_DEV
 #include "dev_hmr.inc"
-static void host_dev_poll(HostApp *app);
 #endif
 
 /* ==============================================================================================

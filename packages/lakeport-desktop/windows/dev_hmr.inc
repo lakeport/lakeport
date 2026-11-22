@@ -64,7 +64,8 @@ static size_t host_hmr_clamp_utf8_offset(const char *s, size_t offset) {
 }
 
 static bool host_hmr_ime_active(const HostApp *app) {
- return app && (app->ime_composing || (app->ime_preedit && *app->ime_preedit));
+ return app && (app->ime_composing || (app->ime_preedit && *app->ime_preedit) ||
+                lpw_any_native_edit_ime_composing(app));
 }
 
 static void host_cancel_generation_effects(HostApp *app) {
@@ -188,6 +189,10 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
  app->inter=next.inter;app->input_scrolls=preserved_scrolls;app->input_scroll_count=preserved_scroll_count;
  app->queued_effects=next.queued_effects;app->queued_effect_count=next.queued_effect_count;app->queued_effect_cap=next.queued_effect_cap;
  app->mouse_down=false;app->drag_candidate=false;app->pending_high_surrogate=0;app->smooth_on=false;
+ for(size_t i=0;i<app->native_edit_count;i++){
+  int64_t mapped=host_hmr_resolve_node(&old_mirror,&app->mirror,app->native_edits[i].node_id);
+  app->native_edits[i].node_id=mapped;
+ }
  if(next_edit_node>=0){
   const LpMirrorNode *edit_mn=lp_mirror_get(&app->mirror,(uint32_t)next_edit_node);
   if(edit_mn&&edit_mn->kind==LP_NODE_INPUT){
@@ -214,6 +219,12 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
  if(app->queued_effect_count>0&&!app->terminal){
   host_process_queued_work(app,false);
   if(!app->terminal)host_relayout(app);
+ }
+ if(!app->terminal){
+  lpw_reconcile_native_edits(app);
+  if(!app->cfg.headless&&app->inter.focus_id>=0&&lpw_native_edit_is_mounted(app,app->inter.focus_id)){
+   lpw_native_edit_focus_node(app,app->inter.focus_id);
+  }
  }
  if(app->hwnd)InvalidateRect(app->hwnd,NULL,FALSE);
  return true;

@@ -113,6 +113,18 @@ static MountedNativeEdit *lpw_native_edit_find_hwnd(HostApp *app, HWND child) {
     return NULL;
 }
 
+static bool lpw_any_native_edit_ime_composing(const HostApp *app) {
+    if (!app) return false;
+    for (size_t i = 0; i < app->native_edit_count; i++) {
+        if (app->native_edits[i].ime_composing &&
+            app->native_edits[i].hwnd &&
+            IsWindow(app->native_edits[i].hwnd)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void lpw_native_edit_release_slot(MountedNativeEdit *slot) {
     if (!slot) return;
     if (slot->hwnd && IsWindow(slot->hwnd)) {
@@ -280,6 +292,18 @@ static void lpw_native_edit_dispatch_key(HostApp *app, int64_t node_id, LpElemen
     if (!app || app->terminal || node_id < 0) return;
     HOST_READ(app);
     if (!host_reader) return;
+    const LpLayoutNode *start = lp_styled_doc_find_by_id(host_doc(app), node_id);
+    const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
+    int64_t target_id = -1;
+    for (const LpLayoutNode *n = start; n && m; n = n->parent) {
+        if (n->id < 0 || !n->enabled) continue;
+        const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
+        if (mn && mn->enabled && mn->element && lp_element_props_subscribed(mn->element, kind)) {
+            target_id = n->id;
+            break;
+        }
+    }
+    if (target_id < 0) return;
     char key_buf[32] = {0};
     char code_buf[32] = {0};
     const char *key_name = NULL;
@@ -317,7 +341,7 @@ static void lpw_native_edit_dispatch_key(HostApp *app, int64_t node_id, LpElemen
     ev.data.key.code_len = strlen(ev.data.key.code);
     ev.data.key.repeat = repeat;
     ev.data.key.modifiers = lpw_current_modifiers();
-    if (host_send_element_event(app, (uint32_t)node_id, app->generation, &ev)) {
+    if (host_send_element_event(app, (uint32_t)target_id, lp_native_frame_generation(host_frame(app)), &ev)) {
         host_process_queued_work(app, false);
         host_mark_layout_dirty(app);
         host_relayout_and_redraw(app);
@@ -344,7 +368,7 @@ static bool lpw_native_edit_dispatch_submit(HostApp *app, uint32_t node_id) {
     if (!subscribed) return false;
     LpElementEvent sub = {};
     sub.kind = LP_EVENT_SUBMIT;
-    if (host_send_element_event(app, target, app->generation, &sub)) {
+    if (host_send_element_event(app, target, lp_native_frame_generation(host_frame(app)), &sub)) {
         host_process_queued_work(app, false);
         host_mark_layout_dirty(app);
         host_relayout_and_redraw(app);
@@ -362,6 +386,26 @@ static LRESULT CALLBACK lpw_native_edit_subclass_proc(HWND hwnd, UINT msg, WPARA
     bool multiline = slot->multiline;
 
     switch (msg) {
+        case WM_IME_STARTCOMPOSITION:
+            slot->ime_composing = true;
+            if (app) app->ime_composing = true;
+            break;
+        case WM_IME_ENDCOMPOSITION: {
+            slot->ime_composing = false;
+            LRESULT res = CallWindowProcW(orig, hwnd, msg, wp, lp);
+            if (app && !app->terminal) {
+                if (!lpw_any_native_edit_ime_composing(app) && !(app->ime_preedit && *app->ime_preedit)) {
+                    app->ime_composing = false;
+                }
+#ifdef LP_NATIVE_DEV
+                if (app->dev_hmr_deferred && !app->ime_composing) {
+                    app->dev_hmr_deferred = false;
+                    host_dev_poll(app);
+                }
+#endif
+            }
+            return res;
+        }
         case WM_KEYDOWN: {
             bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -372,12 +416,12 @@ static LRESULT CALLBACK lpw_native_edit_subclass_proc(HWND hwnd, UINT msg, WPARA
             }
             if (wp == VK_RETURN && !multiline && app) {
                 lpw_native_edit_dispatch_key(app, node_id, LP_EVENT_KEY_DOWN, wp, repeat);
-                lpw_native_edit_dispatch_submit(app, (uint32_t)node_id);
+                if (!app->terminal) lpw_native_edit_dispatch_submit(app, (uint32_t)node_id);
                 return 0;
             }
             if (wp == VK_ESCAPE && app) {
                 lpw_native_edit_dispatch_key(app, node_id, LP_EVENT_KEY_DOWN, wp, repeat);
-                lpw_set_focus_node(app, -1, true);
+                if (!app->terminal) lpw_set_focus_node(app, -1, true);
                 if (app->hwnd) SetFocus(app->hwnd);
                 return 0;
             }
@@ -402,6 +446,10 @@ static LRESULT CALLBACK lpw_native_edit_subclass_proc(HWND hwnd, UINT msg, WPARA
             }
             break;
         case WM_KILLFOCUS:
+            slot->ime_composing = false;
+            if (app && !lpw_any_native_edit_ime_composing(app) && !(app->ime_preedit && *app->ime_preedit)) {
+                app->ime_composing = false;
+            }
             if (app && !app->native_edits_syncing_focus && app->inter.focus_id == node_id) {
                 HWND next_focus = (HWND)wp;
                 if (!next_focus || !lpw_native_edit_find_hwnd(app, next_focus)) {
@@ -556,23 +604,26 @@ static void lpw_reconcile_native_edits(HostApp *app) {
         slot->seen = true;
         slot->syncing = true;
 
-        /* Sync text content only when Lean's canonical value diverges from the native EDIT */
-        char *cur_u8 = lpw_read_edit_utf8(slot->hwnd, multiline);
-        if (!cur_u8 || strcmp(cur_u8, val) != 0) {
-            DWORD sel_s = 0, sel_e = 0;
-            SendMessageW(slot->hwnd, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
-            char *win_txt = multiline ? lpw_lf_to_crlf(val) : _strdup(val);
-            wchar_t *wval = lpw_utf8_to_wide(win_txt ? win_txt : "");
-            free(win_txt);
-            if (wval) {
-                SetWindowTextW(slot->hwnd, wval);
-                free(wval);
+        /* Sync text content only when Lean's canonical value diverges from the native EDIT,
+         * and never clobber an active IME composition preedit session. */
+        if (!slot->ime_composing) {
+            char *cur_u8 = lpw_read_edit_utf8(slot->hwnd, multiline);
+            if (!cur_u8 || strcmp(cur_u8, val) != 0) {
+                DWORD sel_s = 0, sel_e = 0;
+                SendMessageW(slot->hwnd, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
+                char *win_txt = multiline ? lpw_lf_to_crlf(val) : _strdup(val);
+                wchar_t *wval = lpw_utf8_to_wide(win_txt ? win_txt : "");
+                free(win_txt);
+                if (wval) {
+                    SetWindowTextW(slot->hwnd, wval);
+                    free(wval);
+                }
+                SendMessageW(slot->hwnd, EM_SETSEL, (WPARAM)sel_s, (LPARAM)sel_e);
+                free(slot->last_value);
+                slot->last_value = _strdup(val);
             }
-            SendMessageW(slot->hwnd, EM_SETSEL, (WPARAM)sel_s, (LPARAM)sel_e);
-            free(slot->last_value);
-            slot->last_value = _strdup(val);
+            free(cur_u8);
         }
-        free(cur_u8);
 
         if (!multiline && slot->password != is_password) {
             SendMessageW(slot->hwnd, EM_SETPASSWORDCHAR, is_password ? (WPARAM)0x25CFu : 0u, 0);
@@ -645,10 +696,11 @@ static void lpw_reconcile_native_edits(HostApp *app) {
                 ry = (int)lroundf((vy + n->pad_top) * sc);
                 rw = (int)lroundf(cw * sc);
                 rh = (int)lroundf(ch * sc);
+                int cl = 0, ct = 0, cr = 0, cb = 0;
                 if (rw < 2 || rh < 2 ||
-                    rx + rw < 0 || ry + rh < 0 ||
-                    rx > (int)ceilf(app->vp.width_px * sc) ||
-                    ry > (int)ceilf(app->vp.height_px * sc)) {
+                    !lpw_compute_ancestor_clip_px(app, n, &cl, &ct, &cr, &cb) ||
+                    !lpw_apply_child_hwnd_clip(slot->hwnd, &slot->clip_rgn_active,
+                                               rx, ry, rw, rh, cl, ct, cr, cb)) {
                     visible = false;
                 }
             }
@@ -693,10 +745,11 @@ static void lpw_reposition_native_edits(HostApp *app) {
             ry = (int)lroundf((vy + n->pad_top) * sc);
             rw = (int)lroundf(fmaxf(0.0f, n->width - n->pad_left - n->pad_right) * sc);
             rh = (int)lroundf(fmaxf(0.0f, box_h - n->pad_top - n->pad_bottom) * sc);
+            int cl = 0, ct = 0, cr = 0, cb = 0;
             if (rw < 2 || rh < 2 ||
-                rx + rw < 0 || ry + rh < 0 ||
-                rx > (int)ceilf(app->vp.width_px * sc) ||
-                ry > (int)ceilf(app->vp.height_px * sc)) {
+                !lpw_compute_ancestor_clip_px(app, n, &cl, &ct, &cr, &cb) ||
+                !lpw_apply_child_hwnd_clip(slot->hwnd, &slot->clip_rgn_active,
+                                           rx, ry, rw, rh, cl, ct, cr, cb)) {
                 visible = false;
             }
         }
