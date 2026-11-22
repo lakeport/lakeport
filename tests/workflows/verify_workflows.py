@@ -5,9 +5,13 @@ Parses `.github/workflows/ci.yml` and `.github/workflows/release-cli.yml` as YAM
 evaluates their boolean `if:` expressions with a bounded subset evaluator
 (`startsWith`, `||`, `&&`, `==`, `!=`, `!` — NOT full GitHub-hosted Actions
 runtime parity: no implicit `success()` wrapper, case-insensitive string
-comparison, or GHA type coercion), validates shell syntax (`bash -n`), and
-executes extracted workflow step scripts inside an isolated disk-backed
-temporary directory with a stubbed `npm` binary.
+comparison, or GHA type coercion), validates shell syntax (`bash -n` / `sh -n`),
+verifies bounded cross-platform installer fixture gates (`installer-unix-tests`
+with stubbed `python3`/`cc` exit-propagation and `/dev/shm` refusal checks, and
+`installer-windows-tests` engine/flag/exit-propagation checks against
+`tests/installers/test_install_ps1.ps1`), and executes extracted release
+workflow step scripts inside an isolated disk-backed temporary directory with a
+stubbed `npm` binary.
 
 With `--execute-ci-motion`, also executes the verbatim native motion ASan/UBSan
 runtime test steps and standalone Node web motion step extracted from `ci.yml`.
@@ -249,7 +253,8 @@ def check_shell_syntax(wf_name: str, wf: dict[str, Any]) -> int:
     checked = 0
     expr_re = re.compile(r"\$\{\{[^}]+\}\}")
     for job_id, job in wf["jobs"].items():
-        if not isinstance(job.get("timeout-minutes"), int) or not (1 <= job["timeout-minutes"] <= 60):
+        timeout = job.get("timeout-minutes")
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or not (1 <= timeout <= 60):
             raise AssertionError(f"{wf_name}:{job_id} must declare bounded timeout-minutes (1..60)")
         for idx, step in enumerate(job.get("steps", [])):
             run_body = step.get("run")
@@ -260,8 +265,9 @@ def check_shell_syntax(wf_name: str, wf: dict[str, Any]) -> int:
                 continue
             # Substitute GHA expressions with safe placeholder tokens only for syntax check.
             sanitized = expr_re.sub("GHA_EXPR_PLACEHOLDER", run_body)
+            checker = ["sh", "-n"] if shell == "sh" else ["bash", "-n"]
             res = subprocess.run(
-                ["bash", "-n"],
+                checker,
                 input=sanitized,
                 text=True,
                 capture_output=True,
@@ -269,7 +275,7 @@ def check_shell_syntax(wf_name: str, wf: dict[str, Any]) -> int:
             )
             if res.returncode != 0:
                 raise AssertionError(
-                    f"bash -n failed for {wf_name}:{job_id} step #{idx + 1} ({step.get('name')}):\n{res.stderr}"
+                    f"{' '.join(checker)} failed for {wf_name}:{job_id} step #{idx + 1} ({step.get('name')}):\n{res.stderr}"
                 )
             checked += 1
     return checked
@@ -280,15 +286,504 @@ def check_shell_syntax(wf_name: str, wf: dict[str, Any]) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _is_truthy_yaml_flag(val: Any) -> bool:
+    if val is None or val is False:
+        return False
+    if isinstance(val, str) and val.strip().lower() in ("", "false", "0", "no"):
+        return False
+    return True
+
+
+def _assert_unconditional_unsuppressed_job(job_id: str, job: Any, *, max_timeout: int = 30) -> dict[str, Any]:
+    if not isinstance(job, dict):
+        raise AssertionError(f"ci.yml missing required job {job_id!r}")
+    if "if" in job:
+        raise AssertionError(f"ci.yml:{job_id} must run unconditionally on PR/push (found if={job['if']!r})")
+    if _is_truthy_yaml_flag(job.get("continue-on-error")):
+        raise AssertionError(f"ci.yml:{job_id} must not set continue-on-error={job.get('continue-on-error')!r}")
+    timeout = job.get("timeout-minutes")
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not (1 <= timeout <= max_timeout):
+        raise AssertionError(f"ci.yml:{job_id} must declare bounded timeout-minutes (1..{max_timeout}), got {timeout!r}")
+    return job
+
+
+def _assert_unconditional_unsuppressed_step(label: str, step: dict[str, Any]) -> str:
+    if "if" in step:
+        raise AssertionError(f"{label} must run unconditionally (found if={step['if']!r})")
+    if _is_truthy_yaml_flag(step.get("continue-on-error")):
+        raise AssertionError(f"{label} must not set continue-on-error={step.get('continue-on-error')!r}")
+    body = step.get("run", "")
+    if not isinstance(body, str) or not body.strip():
+        raise AssertionError(f"{label} must declare a non-empty run script")
+    if "${{" in body:
+        raise AssertionError(f"{label} must not interpolate inline GHA expressions")
+    return body
+
+
+def _assert_has_checkout_step(job_id: str, job: dict[str, Any]) -> None:
+    for step in job.get("steps", []):
+        uses = str(step.get("uses", ""))
+        if uses.startswith("actions/checkout@"):
+            if "if" in step:
+                raise AssertionError(f"ci.yml:{job_id} checkout step must be unconditional")
+            return
+    raise AssertionError(f"ci.yml:{job_id} missing actions/checkout step")
+
+
+def _strip_hash_comments(body: str) -> list[str]:
+    lines: list[str] = []
+    for raw in body.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lines.append(stripped)
+    return lines
+
+
+def _assert_no_shell_suppression(label: str, body: str) -> None:
+    lines = _strip_hash_comments(body)
+    joined = "\n".join(lines)
+    forbidden_patterns = (
+        (r"(?m)(?:^|[;&|]\s*)set\s+\+[^\n#]*e\b", "set +e"),
+        (r"(?m)(?:^|[;&|]\s*)set\s+\+o\s+errexit\b", "set +o errexit"),
+        (r"\|\|\s*(?:true|:|exit\s+0)\b", "|| true / || : / || exit 0"),
+        (r";\s*(?:true|exit\s+0)\b", "; true / ; exit 0"),
+        (r"(?m)(?<![>&])&(?![>&])\s*$", "backgrounding (&)"),
+    )
+    for pat, desc in forbidden_patterns:
+        if re.search(pat, joined):
+            raise AssertionError(f"{label} must not suppress exit codes ({desc})")
+    for forbidden_tok in ("elan-init", "emsdk", "npm publish", "gh release"):
+        if forbidden_tok in joined:
+            raise AssertionError(f"{label} must not invoke unnecessary SDK download or publication ({forbidden_tok!r})")
+
+
+def _parse_ps1_declared_params(ps1_path: pathlib.Path) -> set[str]:
+    if not ps1_path.is_file():
+        raise AssertionError(f"Missing PowerShell test script: {ps1_path}")
+    text = ps1_path.read_text(encoding="utf-8")
+    if re.search(r"Get-Command\s+pwsh\b", text, re.IGNORECASE):
+        raise AssertionError(f"{ps1_path.name} must not auto-launch pwsh via Get-Command pwsh")
+    if "$PSVersionTable.PSEdition" not in text:
+        raise AssertionError(f"{ps1_path.name} must bind child installer engine via $PSVersionTable.PSEdition")
+
+    m = re.search(r"\bparam\s*\(", text, re.IGNORECASE)
+    if not m:
+        raise AssertionError(f"{ps1_path.name} missing param(...) declaration")
+    depth = 1
+    pos = m.end()
+    while pos < len(text) and depth > 0:
+        if text[pos] == "(":
+            depth += 1
+        elif text[pos] == ")":
+            depth -= 1
+        pos += 1
+    if depth != 0:
+        raise AssertionError(f"{ps1_path.name} has unbalanced param(...) block")
+    block = text[m.end() : pos - 1]
+    return set(re.findall(r"\$([A-Za-z_][A-Za-z0-9_]*)", block))
+
+
+def _assert_balanced_delims(label: str, text: str) -> None:
+    for open_ch, close_ch in (("{", "}"), ("(", ")")):
+        depth = 0
+        in_sq = False
+        in_dq = False
+        for idx, ch in enumerate(text):
+            prev = text[idx - 1] if idx > 0 else ""
+            if ch == "'" and not in_dq:
+                in_sq = not in_sq
+            elif ch == '"' and not in_sq and prev != "`":
+                in_dq = not in_dq
+            elif not in_sq and not in_dq:
+                if ch == open_ch:
+                    depth += 1
+                elif ch == close_ch:
+                    depth -= 1
+                    if depth < 0:
+                        raise AssertionError(f"{label} has unbalanced {open_ch}{close_ch}")
+        if depth != 0:
+            raise AssertionError(f"{label} has unbalanced {open_ch}{close_ch} (delta={depth})")
+
+
+def _verify_ps_installer_step(
+    label: str,
+    step: dict[str, Any],
+    *,
+    expected_shell: str,
+    expected_edition: str,
+    expected_exe: str,
+    forbidden_exe: str,
+    major_check_re: str,
+    declared_params: set[str],
+    repo_root: pathlib.Path,
+) -> None:
+    body = _assert_unconditional_unsuppressed_step(label, step)
+    actual_shell = step.get("shell")
+    if actual_shell != expected_shell:
+        raise AssertionError(f"{label} must declare shell: {expected_shell!r}, got {actual_shell!r}")
+
+    lines = _strip_hash_comments(body)
+    joined = "\n".join(lines)
+    _assert_balanced_delims(label, joined)
+
+    # Error handling: require Stop and reject any suppression.
+    if not re.search(r'\$ErrorActionPreference\s*=\s*["\']Stop["\']', joined):
+        raise AssertionError(f"{label} must set $ErrorActionPreference = 'Stop'")
+    if re.search(r'\$ErrorActionPreference\s*=\s*["\'](?:Continue|SilentlyContinue|Ignore)["\']', joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not suppress errors via $ErrorActionPreference")
+    if re.search(r"-ErrorAction\s+(?:Continue|SilentlyContinue|Ignore)\b", joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not suppress errors via -ErrorAction")
+    if re.search(r"\bcatch\s*\{", joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not swallow exceptions in a catch block")
+    if re.search(r"\|\|\s*(?:true|exit\s+0)\b", joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not suppress exit codes with || true / exit 0")
+    if re.search(r"if\s*\([^)]*-ne\s+0[^)]*\)\s*\{\s*exit\s+0\s*\}", joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not map non-zero exit codes to exit 0")
+
+    # Engine enforcement: verify edition, major version, and exact $PSHOME executable.
+    if not re.search(rf'\$PSVersionTable\.PSEdition\s*-ne\s*["\']{re.escape(expected_edition)}["\']', joined):
+        raise AssertionError(f"{label} must enforce $PSVersionTable.PSEdition == {expected_edition!r}")
+    if not re.search(major_check_re, joined):
+        raise AssertionError(f"{label} missing expected $PSVersionTable.PSVersion.Major check ({major_check_re})")
+    if not re.search(rf'Join-Path\s+\$PSHOME\s+["\']{re.escape(expected_exe)}["\']', joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must resolve {expected_exe!r} via Join-Path $PSHOME")
+    if re.search(rf"\b{re.escape(forbidden_exe)}\b", joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not invoke or reference wrong engine {forbidden_exe!r}")
+    if re.search(r"Get-Command\s+(?:pwsh|powershell)\b", joined, re.IGNORECASE):
+        raise AssertionError(f"{label} must not auto-resolve PowerShell engine via Get-Command")
+
+    # Scratch isolation: disk-backed RUNNER_TEMP, never /dev/shm.
+    if "$env:RUNNER_TEMP" not in joined:
+        raise AssertionError(f"{label} must use disk-backed $env:RUNNER_TEMP for scratch/temp")
+    if "/dev/shm" in joined:
+        raise AssertionError(f"{label} must not reference /dev/shm")
+    if "$env:TEMP" not in joined or "$env:TMP" not in joined:
+        raise AssertionError(f"{label} must isolate $env:TEMP and $env:TMP under $env:RUNNER_TEMP")
+
+    # No SDK downloads or publication.
+    for forbidden_tok in ("elan-init", "windows-cli-deps", "emsdk", "npm publish", "gh release"):
+        if forbidden_tok.lower() in joined.lower():
+            raise AssertionError(f"{label} must not download SDKs or publish ({forbidden_tok!r})")
+
+    # Parse actual test runner invocation line and verify all flags against declared param(...).
+    invoke_lines = [ln for ln in lines if ln.startswith("& ") and "-File" in ln]
+    if len(invoke_lines) != 1:
+        raise AssertionError(f"{label} must contain exactly one '& ... -File ...' test invocation, found {invoke_lines!r}")
+    inv_tokens = [tok.strip("\"'") for tok in shlex.split(invoke_lines[0], posix=False)]
+    if len(inv_tokens) < 6 or inv_tokens[0] != "&":
+        raise AssertionError(f"{label} malformed PowerShell invocation: {inv_tokens!r}")
+    if inv_tokens[1] not in ("$psExe",) and not inv_tokens[1].lower().endswith(expected_exe.lower()):
+        raise AssertionError(f"{label} must invoke verified {expected_exe}, got {inv_tokens[1]!r}")
+
+    lower_toks = [t.lower() for t in inv_tokens]
+    if "-noprofile" not in lower_toks:
+        raise AssertionError(f"{label} must pass -NoProfile")
+    if "-executionpolicy" not in lower_toks:
+        raise AssertionError(f"{label} must pass -ExecutionPolicy Bypass")
+    ep_idx = lower_toks.index("-executionpolicy")
+    if ep_idx + 1 >= len(inv_tokens) or inv_tokens[ep_idx + 1].lower() != "bypass":
+        raise AssertionError(f"{label} must pass -ExecutionPolicy Bypass")
+
+    file_idx = lower_toks.index("-file")
+    if file_idx + 1 >= len(inv_tokens):
+        raise AssertionError(f"{label} missing path after -File")
+    test_script_rel = inv_tokens[file_idx + 1]
+    if test_script_rel != "tests/installers/test_install_ps1.ps1":
+        raise AssertionError(f"{label} must invoke tests/installers/test_install_ps1.ps1, got {test_script_rel!r}")
+    if not (repo_root / test_script_rel).is_file():
+        raise AssertionError(f"{label} references missing test script: {test_script_rel}")
+
+    # Inspect all script parameters after -File <script>.
+    script_args = inv_tokens[file_idx + 2 :]
+    parsed_params: dict[str, str] = {}
+    i = 0
+    while i < len(script_args):
+        tok = script_args[i]
+        if tok in (";", "||", "&&"):
+            raise AssertionError(f"{label} test invocation must not chain commands/suppression: {script_args!r}")
+        if not tok.startswith("-"):
+            raise AssertionError(f"{label} unexpected positional argument to test_install_ps1.ps1: {tok!r}")
+        pname = tok[1:]
+        if pname not in declared_params:
+            raise AssertionError(
+                f"{label} passes undeclared parameter -{pname} to test_install_ps1.ps1 "
+                f"(declared: {sorted(declared_params)})"
+            )
+        if i + 1 >= len(script_args) or script_args[i + 1].startswith("-"):
+            raise AssertionError(f"{label} missing value for -{pname}")
+        parsed_params[pname] = script_args[i + 1]
+        i += 2
+
+    script_path_val = parsed_params.get("ScriptPath")
+    if script_path_val != "scripts/install.ps1":
+        raise AssertionError(f"{label} must pass -ScriptPath scripts/install.ps1, got {script_path_val!r}")
+    if not (repo_root / script_path_val).is_file():
+        raise AssertionError(f"{label} references missing installer script: {script_path_val}")
+
+    scratch_val = parsed_params.get("ScratchBase")
+    if not scratch_val:
+        raise AssertionError(f"{label} must pass -ScratchBase derived from $env:RUNNER_TEMP")
+    if scratch_val.startswith("$"):
+        var_pat = rf"{re.escape(scratch_val)}\s*=\s*Join-Path\s+\$env:RUNNER_TEMP\b"
+        if not re.search(var_pat, joined):
+            raise AssertionError(f"{label} -ScratchBase {scratch_val} must be derived from $env:RUNNER_TEMP")
+    elif "$env:RUNNER_TEMP" not in scratch_val:
+        raise AssertionError(f"{label} -ScratchBase must derive from $env:RUNNER_TEMP, got {scratch_val!r}")
+
+    # Require explicit child exit propagation via $LASTEXITCODE.
+    if "$LASTEXITCODE" not in joined:
+        raise AssertionError(f"{label} must inspect $LASTEXITCODE after invoking child PowerShell")
+    has_direct_prop = bool(re.search(r"if\s*\(\s*\$LASTEXITCODE\s*-ne\s*0\s*\)\s*\{\s*exit\s+\$LASTEXITCODE\s*\}", joined))
+    has_var_prop = bool(
+        re.search(r"\$rc\s*=\s*\$LASTEXITCODE", joined)
+        and re.search(r"if\s*\(\s*\$rc\s*-ne\s*0\s*\)\s*\{\s*exit\s+\$rc\s*\}", joined)
+    )
+    if not (has_direct_prop or has_var_prop):
+        raise AssertionError(f"{label} must explicitly propagate non-zero $LASTEXITCODE via exit")
+
+
+def _verify_unix_installer_step_behavior(step: dict[str, Any], work_dir: pathlib.Path) -> None:
+    """Execute the verbatim Unix installer step script against stubbed python3/cc (no C compilation)."""
+    script = step["run"]
+    inst_dir = work_dir / "installer-unix-verify"
+    if inst_dir.exists():
+        shutil.rmtree(inst_dir)
+    inst_dir.mkdir(parents=True, exist_ok=True)
+
+    def make_bin_dir(name: str, *, include_cc: bool) -> pathlib.Path:
+        bdir = inst_dir / name
+        bdir.mkdir(parents=True, exist_ok=True)
+        for tool in ("bash", "sh", "mkdir", "rm", "env", "dirname", "basename", "true", "false"):
+            found = shutil.which(tool)
+            if found and not (bdir / tool).exists():
+                os.symlink(found, bdir / tool)
+        py_stub = bdir / "python3"
+        py_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'printf "ARGS=%s\\nSCRATCH=%s\\nTMPDIR=%s\\n" "$*" "${LAKEPORT_TEST_SCRATCH:-}" "${TMPDIR:-}" > "$FAKE_PY_LOG"\n'
+            'exit "${FAKE_PY_RC:-0}"\n',
+            encoding="utf-8",
+        )
+        py_stub.chmod(py_stub.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if include_cc:
+            cc_stub = bdir / "cc"
+            cc_stub.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            cc_stub.chmod(cc_stub.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return bdir
+
+    with_cc_bin = make_bin_dir("bin-with-cc", include_cc=True)
+    no_cc_bin = make_bin_dir("bin-no-cc", include_cc=False)
+
+    def run_case(case_name: str, *, runner_temp: str, bin_dir: pathlib.Path, fake_rc: int) -> tuple[subprocess.CompletedProcess[str], dict[str, str], pathlib.Path]:
+        cdir = inst_dir / case_name
+        cdir.mkdir(parents=True, exist_ok=True)
+        log_path = cdir / "py.log"
+        env = {
+            "PATH": str(bin_dir),
+            "RUNNER_TEMP": runner_temp,
+            "FAKE_PY_LOG": str(log_path),
+            "FAKE_PY_RC": str(fake_rc),
+        }
+        proc = run_bash_script(script, env=env, cwd=REPO_ROOT)
+        logged = parse_github_output(log_path)
+        return proc, logged, log_path
+
+    # Case 1: Normal pass — stub python3 sees test_install_sh.py + disk-backed scratch under RUNNER_TEMP, cleaned after exit.
+    rt_ok = inst_dir / "rt-ok"
+    rt_ok.mkdir(parents=True, exist_ok=True)
+    proc_ok, log_ok, _ = run_case("case-ok", runner_temp=str(rt_ok), bin_dir=with_cc_bin, fake_rc=0)
+    if proc_ok.returncode != 0:
+        raise AssertionError(f"installer_sh_tests verbatim pass case failed (rc={proc_ok.returncode}): {proc_ok.stderr}")
+    if log_ok.get("ARGS") != "tests/installers/test_install_sh.py":
+        raise AssertionError(f"installer_sh_tests invoked unexpected python3 args: {log_ok.get('ARGS')!r}")
+    scratch_used = log_ok.get("SCRATCH", "")
+    tmpdir_used = log_ok.get("TMPDIR", "")
+    if not scratch_used.startswith(str(rt_ok) + "/") or scratch_used.startswith("/dev/shm"):
+        raise AssertionError(f"installer_sh_tests LAKEPORT_TEST_SCRATCH must reside under RUNNER_TEMP, got {scratch_used!r}")
+    if not tmpdir_used.startswith(str(rt_ok) + "/") or tmpdir_used.startswith("/dev/shm"):
+        raise AssertionError(f"installer_sh_tests TMPDIR must reside under RUNNER_TEMP, got {tmpdir_used!r}")
+    if pathlib.Path(scratch_used).exists() or pathlib.Path(tmpdir_used).exists():
+        raise AssertionError("installer_sh_tests must clean up its scratch/tmp directories on exit")
+
+    # Case 2: Child non-zero exit propagation (exit 42 must NOT be swallowed by || true or EXIT trap).
+    rt_fail = inst_dir / "rt-fail"
+    rt_fail.mkdir(parents=True, exist_ok=True)
+    proc_fail, log_fail, _ = run_case("case-fail", runner_temp=str(rt_fail), bin_dir=with_cc_bin, fake_rc=42)
+    if proc_fail.returncode != 42:
+        raise AssertionError(
+            f"installer_sh_tests must propagate exact child exit code 42, got rc={proc_fail.returncode}"
+        )
+    if pathlib.Path(log_fail.get("SCRATCH", "")).exists():
+        raise AssertionError("installer_sh_tests must clean up scratch directory on failure exit too")
+
+    # Case 3: /dev/shm RUNNER_TEMP must fail closed before invoking python3.
+    proc_shm, _, log_shm = run_case("case-shm", runner_temp="/dev/shm/lakeport-forbidden", bin_dir=with_cc_bin, fake_rc=0)
+    if proc_shm.returncode == 0 or log_shm.exists():
+        raise AssertionError("installer_sh_tests must reject /dev/shm RUNNER_TEMP before invoking python3")
+
+    # Case 4: Missing cc compiler must fail closed before invoking python3 (prevent silent skip of native loader test 21).
+    rt_nocc = inst_dir / "rt-nocc"
+    rt_nocc.mkdir(parents=True, exist_ok=True)
+    proc_nocc, _, log_nocc = run_case("case-nocc", runner_temp=str(rt_nocc), bin_dir=no_cc_bin, fake_rc=0)
+    if proc_nocc.returncode == 0 or log_nocc.exists():
+        raise AssertionError("installer_sh_tests must fail closed when cc is missing instead of silently skipping test 21")
+
+
+def verify_scripts_verify_workflows_step(ci: dict[str, Any], *, repo_root: pathlib.Path = REPO_ROOT) -> None:
+    scripts_job = _assert_unconditional_unsuppressed_job("scripts-and-manifests", ci["jobs"].get("scripts-and-manifests"))
+    verify_step = find_step(scripts_job, step_id="verify_workflows")
+    body = _assert_unconditional_unsuppressed_step("scripts-and-manifests:verify_workflows", verify_step)
+    _assert_no_shell_suppression("scripts-and-manifests:verify_workflows", body)
+
+    found_main = False
+    found_tests = False
+    for line in _strip_hash_comments(body):
+        toks = shlex.split(line)
+        if toks in (["python3", "tests/workflows/verify_workflows.py"], ["python", "tests/workflows/verify_workflows.py"]):
+            found_main = True
+        elif toks in (
+            ["python3", "tests/workflows/test_verify_workflows.py"],
+            ["python", "tests/workflows/test_verify_workflows.py"],
+        ):
+            found_tests = True
+    if not found_main:
+        raise AssertionError("scripts-and-manifests verify_workflows step must invoke tests/workflows/verify_workflows.py")
+    if not found_tests:
+        raise AssertionError(
+            "scripts-and-manifests verify_workflows step must invoke tests/workflows/test_verify_workflows.py"
+        )
+    for rel in ("tests/workflows/verify_workflows.py", "tests/workflows/test_verify_workflows.py"):
+        if not (repo_root / rel).is_file():
+            raise AssertionError(f"CI verify_workflows references missing file: {rel}")
+
+
+def verify_ci_installer_gates(
+    ci: dict[str, Any],
+    work_dir: pathlib.Path,
+    *,
+    repo_root: pathlib.Path = REPO_ROOT,
+) -> list[str]:
+    results: list[str] = []
+    jobs = ci.get("jobs", {})
+
+    # A. Unix installer matrix job (ubuntu-24.04 + macos-15).
+    unix_job = _assert_unconditional_unsuppressed_job("installer-unix-tests", jobs.get("installer-unix-tests"), max_timeout=30)
+    unix_name = str(unix_job.get("name", ""))
+    if "fixture" not in unix_name.lower():
+        raise AssertionError(f"installer-unix-tests job name must honestly indicate fixture scope: {unix_name!r}")
+    if str(unix_job.get("runs-on", "")).strip() != "${{ matrix.os }}":
+        raise AssertionError(f"installer-unix-tests must use runs-on: ${{{{ matrix.os }}}}, got {unix_job.get('runs-on')!r}")
+    strategy = unix_job.get("strategy", {})
+    if strategy.get("fail-fast") is not False:
+        raise AssertionError("installer-unix-tests must set strategy.fail-fast: false")
+    matrix = strategy.get("matrix", {})
+    if matrix.get("exclude"):
+        raise AssertionError(f"installer-unix-tests must not exclude matrix targets: {matrix.get('exclude')!r}")
+    include = matrix.get("include")
+    if not isinstance(include, list):
+        raise AssertionError("installer-unix-tests must define strategy.matrix.include")
+    matrix_oses = {entry.get("os") for entry in include if isinstance(entry, dict)}
+    for required_os in ("ubuntu-24.04", "macos-15"):
+        if required_os not in matrix_oses:
+            raise AssertionError(f"installer-unix-tests matrix missing required hosted runner {required_os!r} (got {matrix_oses!r})")
+    _assert_has_checkout_step("installer-unix-tests", unix_job)
+
+    sh_syntax_step = find_step(unix_job, step_id="installer_sh_syntax")
+    sh_syntax_body = _assert_unconditional_unsuppressed_step("installer-unix-tests:installer_sh_syntax", sh_syntax_step)
+    _assert_no_shell_suppression("installer-unix-tests:installer_sh_syntax", sh_syntax_body)
+    if sh_syntax_step.get("shell", "bash") not in ("bash", "sh"):
+        raise AssertionError(f"installer_sh_syntax must use bash/sh shell, got {sh_syntax_step.get('shell')!r}")
+    for req_cmd in ("sh -n scripts/install.sh", "bash -n scripts/install.sh"):
+        if req_cmd not in sh_syntax_body:
+            raise AssertionError(f"installer_sh_syntax missing required check: {req_cmd}")
+
+    sh_test_step = find_step(unix_job, step_id="installer_sh_tests")
+    sh_test_body = _assert_unconditional_unsuppressed_step("installer-unix-tests:installer_sh_tests", sh_test_step)
+    _assert_no_shell_suppression("installer-unix-tests:installer_sh_tests", sh_test_body)
+    if sh_test_step.get("shell", "bash") not in ("bash", "sh"):
+        raise AssertionError(f"installer_sh_tests must use bash/sh shell, got {sh_test_step.get('shell')!r}")
+    if "RUNNER_TEMP" not in sh_test_body or "LAKEPORT_TEST_SCRATCH" not in sh_test_body:
+        raise AssertionError("installer_sh_tests must bind LAKEPORT_TEST_SCRATCH under RUNNER_TEMP")
+    if re.search(r"LAKEPORT_TEST_SCRATCH\s*=\s*['\"]?/dev/shm", sh_test_body):
+        raise AssertionError("installer_sh_tests must never point LAKEPORT_TEST_SCRATCH at /dev/shm")
+
+    invoked_sh_test = False
+    for line in _strip_hash_comments(sh_test_body):
+        toks = shlex.split(line)
+        # Allow leading VAR=VAL env assignments before python3 tests/installers/test_install_sh.py
+        idx = 0
+        while idx < len(toks) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*$", toks[idx]):
+            idx += 1
+        cmd = toks[idx:]
+        if cmd in (["python3", "tests/installers/test_install_sh.py"], ["python", "tests/installers/test_install_sh.py"]):
+            invoked_sh_test = True
+    if not invoked_sh_test:
+        raise AssertionError("installer_sh_tests must execute python3 tests/installers/test_install_sh.py directly")
+
+    for rel in ("scripts/install.sh", "tests/installers/test_install_sh.py"):
+        if not (repo_root / rel).is_file():
+            raise AssertionError(f"installer-unix-tests references missing file: {rel}")
+
+    _verify_unix_installer_step_behavior(sh_test_step, work_dir)
+    results.append(
+        "ci.yml installer-unix-tests (ubuntu-24.04 + macos-15) structure, timeouts, scratch isolation, "
+        "cc guard, and verbatim stubbed exit-propagation behavior verified"
+    )
+
+    # B. Windows installer job (true WinPS 5.1 + PowerShell 7 on windows-2022).
+    win_job = _assert_unconditional_unsuppressed_job("installer-windows-tests", jobs.get("installer-windows-tests"), max_timeout=30)
+    win_name = str(win_job.get("name", ""))
+    if "fixture" not in win_name.lower() or "system32 pe" not in win_name.lower():
+        raise AssertionError(f"installer-windows-tests job name must honestly reflect System32 PE fixture scope: {win_name!r}")
+    if win_job.get("runs-on") != "windows-2022":
+        raise AssertionError(f"installer-windows-tests must run on 'windows-2022', got {win_job.get('runs-on')!r}")
+    _assert_has_checkout_step("installer-windows-tests", win_job)
+
+    ps1_test_path = repo_root / "tests/installers/test_install_ps1.ps1"
+    declared_params = _parse_ps1_declared_params(ps1_test_path)
+
+    winps51_step = find_step(win_job, step_id="installer_ps1_winps51")
+    _verify_ps_installer_step(
+        "installer-windows-tests:installer_ps1_winps51",
+        winps51_step,
+        expected_shell="powershell",
+        expected_edition="Desktop",
+        expected_exe="powershell.exe",
+        forbidden_exe="pwsh.exe",
+        major_check_re=r"\$PSVersionTable\.PSVersion\.Major\s*-ne\s*5\b",
+        declared_params=declared_params,
+        repo_root=repo_root,
+    )
+
+    pwsh7_step = find_step(win_job, step_id="installer_ps1_pwsh7")
+    _verify_ps_installer_step(
+        "installer-windows-tests:installer_ps1_pwsh7",
+        pwsh7_step,
+        expected_shell="pwsh",
+        expected_edition="Core",
+        expected_exe="pwsh.exe",
+        forbidden_exe="powershell.exe",
+        major_check_re=r"\$PSVersionTable\.PSVersion\.Major\s*-lt\s*7\b",
+        declared_params=declared_params,
+        repo_root=repo_root,
+    )
+
+    results.append(
+        "ci.yml installer-windows-tests (windows-2022 WinPS 5.1 Desktop + pwsh 7 Core) engine pinning, "
+        "declared param flags, scratch isolation, and unsuppressed exit propagation verified"
+    )
+    return results
+
+
 def verify_ci_workflow(ci: dict[str, Any], work_dir: pathlib.Path, execute_motion: bool) -> list[str]:
     results: list[str] = []
     jobs = ci["jobs"]
 
     # 1. Verify scripts-and-manifests wires workflow verification and referenced scripts exist.
     scripts_job = jobs["scripts-and-manifests"]
-    verify_step = find_step(scripts_job, step_id="verify_workflows")
-    if "tests/workflows/verify_workflows.py" not in verify_step.get("run", ""):
-        raise AssertionError("scripts-and-manifests verify_workflows step does not invoke verify_workflows.py")
+    verify_scripts_verify_workflows_step(ci)
 
     syntax_step = find_step(scripts_job, name="Validate shell scripts syntax")
     for line in syntax_step["run"].splitlines():
@@ -473,6 +968,9 @@ def verify_ci_workflow(ci: dict[str, Any], work_dir: pathlib.Path, execute_motio
         raise AssertionError("web-motion-standalone must run packages/lakeport-web/tests/motion_virtual_test.mjs")
     if not (REPO_ROOT / "packages/lakeport-web/tests/motion_virtual_test.mjs").is_file():
         raise AssertionError("Missing packages/lakeport-web/tests/motion_virtual_test.mjs")
+
+    # 4. Verify bounded cross-platform installer fixture gates (Linux/macOS + Windows WinPS 5.1 & pwsh 7).
+    results.extend(verify_ci_installer_gates(ci, work_dir))
 
     results.append("ci.yml structure, timeouts, file existence, and job-scope honesty verified")
 
