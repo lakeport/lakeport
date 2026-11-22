@@ -79,7 +79,7 @@ node tools/benchmarks/run-benchmark.mjs record-receipt \
   --cli "$CLI_BIN" \
   --source-sha "$SRC_SHA" \
   --toolchain-manifest .lakeport/toolchain.json \
-  --compiler "lean 4.35.0-rc2 + emcc" \
+  --compiler "lean 4.35.0 + emcc 3.1.44" \
   --build-cmd "<exact command used to build $CLI_BIN>" \
   --build-log /path/to/cli-build.log \
   --out "$RECEIPT"
