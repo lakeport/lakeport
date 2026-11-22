@@ -1,0 +1,1162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeport Verify — Empirical &amp; AST-Derived Inspector (Workspace Board)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg-app: #0c0f16;
+    --bg-topbar: #101520;
+    --bg-stage: #141926;
+    --bg-panel: #0f131d;
+    --bg-card: #131926;
+    --bg-card-hover: #182031;
+    --border: #232c3f;
+    --border-subtle: #1a2233;
+
+    --text: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+
+    --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.13);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.13);
+    --amber-border: rgba(245, 158, 11, 0.42);
+    --blue: #3b82f6;
+    --blue-soft: rgba(59, 130, 246, 0.15);
+    --indigo: #6366f1;
+
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-app);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.46;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 850px;
+  }
+
+  /* Top Bar */
+  .topbar {
+    height: 46px;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .brand-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #6366f1, #3b82f6);
+    color: #fff;
+    font-weight: 700;
+    font-size: 12px;
+    display: grid;
+    place-items: center;
+  }
+
+  .brand-title { font-weight: 600; font-size: 13.5px; color: var(--text); }
+  .brand-sep { color: var(--text-muted); }
+  .brand-app { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+
+  .mode-switch {
+    display: inline-flex;
+    background: #090c13;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .mode-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 11px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+
+  .mode-btn.active { background: #1d2536; color: var(--text); }
+
+  .source-mode-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.1);
+    border: 1px solid rgba(59, 130, 246, 0.28);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  /* 2-Pane Split */
+  .main-split {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 620px minmax(0, 1fr);
+  }
+
+  /* LEFT PANE: Real DomRenderer + Reply2 Frame Strip */
+  .stage-pane {
+    background-color: var(--bg-stage);
+    background-image: radial-gradient(#232c42 1px, transparent 1px);
+    background-size: 18px 18px;
+    border-right: 1px solid var(--border);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .stage-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .stage-caption strong { color: var(--text); font-weight: 600; }
+
+  .wasm-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: rgba(15, 19, 29, 0.9);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 5px;
+  }
+
+  .browser-frame {
+    background: #f4f6fb;
+    color: #0f172a;
+    border-radius: 11px;
+    border: 1px solid #334155;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .browser-chrome {
+    background: #e9edf5;
+    border-bottom: 1px solid #d5dce8;
+    padding: 6px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .dots { display: flex; gap: 5px; }
+  .dots span { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; }
+
+  .addr-bar {
+    flex: 1;
+    background: #ffffff;
+    border: 1px solid #d8e0ec;
+    border-radius: 5px;
+    padding: 2px 9px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* Workspace Board Live DOM (DomRenderer data-node overlay) */
+  .wb-viewport {
+    position: relative;
+    min-height: 492px;
+    display: flex;
+    flex-direction: column;
+    background: #f4f6fb;
+  }
+
+  .wb-header {
+    background: #ffffff;
+    border-bottom: 1px solid #e3e8f0;
+    padding: 9px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .wb-brand { display: flex; align-items: center; gap: 9px; }
+
+  .wb-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #ec4899 100%);
+  }
+
+  .wb-h1 { font-size: 13px; font-weight: 700; color: #0f172a; line-height: 1.2; }
+  .wb-sub { font-size: 10.5px; color: #64748b; }
+
+  /* DevTools-style data-node mutated highlight (derived solely from Reply2 setText #12) */
+  .dom-mutated-wrap {
+    position: relative;
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    outline: 1.5px dashed #3b82f6;
+    outline-offset: 2px;
+  }
+
+  .dom-node-tag {
+    position: absolute;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 3px;
+    white-space: nowrap;
+    z-index: 25;
+  }
+
+  .dom-node-tag.mutated {
+    background: #1d4ed8;
+    color: #ffffff;
+    right: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  .dom-node-tag.error-node {
+    background: #d97706;
+    color: #ffffff;
+    top: -17px;
+    left: 0;
+  }
+
+  .wb-save-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    color: #b45309;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+  }
+
+  .wb-body {
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    flex: 1;
+  }
+
+  .wb-composer {
+    background: #ffffff;
+    border: 1px solid #e3e8f0;
+    border-radius: 9px;
+    padding: 7px 8px;
+  }
+
+  .wb-composer-row { display: flex; align-items: center; gap: 6px; }
+
+  .wb-input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid #dce3ee;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    color: #0f172a;
+    background: #ffffff;
+  }
+
+  .wb-input.invalid {
+    border-color: #dc2626;
+    background: #fef2f2;
+  }
+
+  /* DevTools bounding box directly from renderer.element(47).getBoundingClientRect() */
+  .devtools-box {
+    position: relative;
+    outline: 2px solid #d97706;
+    outline-offset: 2px;
+    border-radius: 6px;
+    margin-top: 20px;
+  }
+
+  .wb-seg {
+    display: inline-flex;
+    background: #f1f4f9;
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+    font-size: 10.5px;
+  }
+
+  .wb-seg span { padding: 2px 6px; border-radius: 4px; color: #475569; font-weight: 500; }
+  .wb-seg span.on { background: #ffffff; color: #0f172a; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+
+  .wb-btn-primary {
+    background: #4f46e5;
+    color: #ffffff;
+    border: 0;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .wb-err-inline { font-size: 10.5px; font-weight: 600; color: #dc2626; margin-top: 4px; }
+
+  .wb-toolbar { display: flex; align-items: center; justify-content: space-between; }
+  .wb-chips { display: flex; gap: 5px; }
+  .wb-chip {
+    font-size: 10.5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+  }
+  .wb-chip.on { background: #eef2ff; border-color: #c7d2fe; color: #4338ca; font-weight: 600; }
+
+  .wb-columns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    flex: 1;
+  }
+
+  .wb-col {
+    background: #eef2f8;
+    border: 1px solid #e2e8f0;
+    border-radius: 9px;
+    padding: 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .wb-col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    color: #1e293b;
+  }
+
+  .wb-col-title { display: flex; align-items: center; gap: 5px; }
+  .col-dot { width: 7px; height: 7px; border-radius: 50%; }
+  .dot-todo { background: #6366f1; }
+  .dot-doing { background: #f59e0b; }
+  .dot-done { background: #10b981; }
+
+  .wb-count {
+    font-size: 10px;
+    color: #64748b;
+    background: #ffffff;
+    padding: 0 5px;
+    border-radius: 999px;
+  }
+
+  .wb-card {
+    background: #ffffff;
+    border: 1px solid #dce3ee;
+    border-radius: 7px;
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .wb-card.selected { border-color: #6366f1; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.18); }
+  .wb-card-top { display: flex; justify-content: space-between; gap: 4px; }
+  .wb-card-title { font-size: 11px; font-weight: 600; color: #0f172a; line-height: 1.25; }
+  .wb-card-title.untitled { color: #94a3b8; font-style: italic; }
+
+  .prio { font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 4px; flex-shrink: 0; }
+  .p-high { background: #fef2f2; color: #dc2626; }
+  .p-med  { background: #fffbeb; color: #b45309; }
+  .p-low  { background: #ecfdf5; color: #047857; }
+
+  .wb-card-notes { font-size: 10px; color: #64748b; line-height: 1.25; }
+  .wb-card-actions { display: flex; gap: 4px; }
+  .wb-mini-btn { font-size: 9.5px; padding: 1px 5px; border-radius: 4px; background: #f8fafc; border: 1px solid #e2e8f0; color: #475569; }
+
+  .wb-drawer-backdrop {
+    position: absolute;
+    inset: 45px 0 0 0;
+    background: rgba(15, 23, 42, 0.16);
+    display: flex;
+    justify-content: flex-end;
+    z-index: 15;
+  }
+
+  .wb-drawer {
+    width: 268px;
+    background: #ffffff;
+    border-left: 1px solid #cbd5e1;
+    box-shadow: -10px 0 24px rgba(15, 23, 42, 0.14);
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .dr-kicker { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #6366f1; }
+  .dr-head { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 7px; border-bottom: 1px solid #e2e8f0; }
+  .dr-title { font-size: 12.5px; font-weight: 700; color: #0f172a; }
+  .dr-fields { display: flex; flex-direction: column; gap: 8px; padding: 9px 0; }
+  .dr-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-bottom: 2px; }
+  .dr-textarea { width: 100%; min-height: 44px; border: 1px solid #dce3ee; border-radius: 6px; padding: 5px 7px; font-size: 10.5px; color: #334155; background: #f8fafc; }
+  .dr-foot { padding-top: 7px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; }
+  .wb-btn-danger { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 6px; padding: 4px 8px; font-size: 10.5px; font-weight: 600; }
+
+  /* EMPIRICAL REPLY2 FRAME LOG (Straight from boot.mjs LakeportSession.frames) */
+  .frame-inspector {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .fi-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+  }
+
+  .fi-title {
+    font-weight: 600;
+    color: var(--text);
+    font-family: var(--font-mono);
+  }
+
+  .fi-src {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+
+  .fi-steps {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .fi-step {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: #151c2b;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+  }
+
+  .fi-step.active {
+    background: var(--amber-soft);
+    border-color: var(--amber-border);
+    color: #fde68a;
+    font-weight: 600;
+  }
+
+  .fi-arrow { color: var(--text-muted); font-size: 11px; }
+
+  .fi-wire-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .fi-kv {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .fi-k {
+    color: var(--text-muted);
+    width: 122px;
+    flex-shrink: 0;
+  }
+
+  .fi-v { color: #cbd5e1; }
+  .fi-v .hi-amber {
+    color: #fde68a;
+    background: var(--amber-soft);
+    border: 1px solid var(--amber-border);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-weight: 600;
+  }
+  .fi-v .hi-blue {
+    color: #93c5fd;
+    background: var(--blue-soft);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* RIGHT PANE: Empirical Contradictions + AST-Printed Kernel Laws */
+  .report-pane {
+    background: var(--bg-panel);
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .report-header {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+
+  .report-header h1 {
+    margin: 0 0 3px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .report-subtitle { font-size: 12.5px; color: var(--text-secondary); }
+
+  .section-block { display: flex; flex-direction: column; gap: 7px; }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+  }
+
+  .section-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+  }
+
+  .section-title.amber { color: #fbbf24; }
+  .section-title.green { color: #4ade80; }
+
+  .section-note {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+
+  /* Empirical Contradiction Card */
+  .finding-card {
+    background: rgba(245, 158, 11, 0.07);
+    border: 1px solid var(--amber-border);
+    border-radius: 9px;
+    padding: 11px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .finding-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .finding-rule {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fef3c7;
+  }
+
+  .warn-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--amber-soft);
+    color: var(--amber);
+    display: grid;
+    place-items: center;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .frame-pill {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--amber);
+    color: #0f172a;
+  }
+
+  .finding-facts {
+    padding-left: 26px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #cbd5e1;
+  }
+
+  .fact-chip {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid #2e3a52;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+
+  /* AST-Derived Law Table (Zero Docstrings!) */
+  .law-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+
+  .law-table th {
+    text-align: left;
+    padding: 7px 11px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    background: #101521;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .law-table td {
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+
+  .law-table tr:last-child td { border-bottom: 0; }
+  .law-table tbody tr:hover { background: var(--bg-card-hover); }
+
+  .trig-ui {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .trig-fn {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .ok-dot {
+    color: var(--green);
+    font-weight: 700;
+    font-size: 12px;
+  }
+
+  .when-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #cbd5e1;
+    background: rgba(148, 163, 184, 0.11);
+    padding: 2px 6px;
+    border-radius: 4px;
+    display: inline-block;
+    white-space: nowrap;
+  }
+
+  .when-any {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-style: italic;
+  }
+
+  .post-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .eq-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #dcfce7;
+    background: rgba(34, 197, 94, 0.1);
+    border: 1px solid rgba(34, 197, 94, 0.26);
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+
+  .thm-ref {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    text-align: right;
+  }
+
+  /* Boundary List */
+  .bound-list {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+
+  .bound-row {
+    padding: 8.5px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .bound-row:last-child { border-bottom: 0; }
+  .bound-row code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #e2e8f0;
+    background: rgba(148, 163, 184, 0.12);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">L</div>
+      <span class="brand-title">Lakeport Verify</span>
+      <span class="brand-sep">/</span>
+      <span class="brand-app">examples/workspace-board</span>
+    </div>
+
+    <div class="mode-switch">
+      <button class="mode-btn active" type="button">App Guarantees</button>
+      <button class="mode-btn" type="button">Compare Branch</button>
+    </div>
+
+    <div class="source-mode-pill">
+      0 docstrings used · AST + Reply2 wire frames only
+    </div>
+  </header>
+
+  <div class="main-split">
+    <!-- LEFT: Real DomRenderer [data-node] Highlight + Empirical Reply2 Frame Output -->
+    <section class="stage-pane">
+      <div class="stage-caption">
+        <span><strong>DomRenderer Viewport</strong> — highlights nodes in <code>frame #2.ops</code></span>
+        <span class="wasm-tag">app_lp2.wasm · 1,840 frames</span>
+      </div>
+
+      <div class="browser-frame">
+        <div class="browser-chrome">
+          <div class="dots"><span></span><span></span><span></span></div>
+          <div class="addr-bar">
+            <span>#lakeport-root (DomRenderer)</span>
+            <span>generation: 3 · commit: 1</span>
+          </div>
+        </div>
+
+        <div class="wb-viewport">
+          <div class="wb-header">
+            <div class="wb-brand">
+              <div class="wb-mark"></div>
+              <div>
+                <div class="wb-h1">Workspace Board</div>
+                <div class="wb-sub">3 to do · 2 in progress · 2 done</div>
+              </div>
+            </div>
+            <!-- Highlighted ONLY because Reply2 emitted setText(id: 12) in frame #2 -->
+            <div class="dom-mutated-wrap">
+              <span class="dom-node-tag mutated">span[data-node="12"] · setText</span>
+              <span class="wb-save-pill">Saving changes…</span>
+            </div>
+          </div>
+
+          <div class="wb-body">
+            <div class="wb-composer">
+              <div class="wb-composer-row">
+                <input class="wb-input" type="text" value="" placeholder="Add a new task…" readonly>
+                <div class="wb-seg"><span>High</span><span class="on">Medium</span><span>Low</span></div>
+                <button class="wb-btn-primary" type="button">Add task</button>
+              </div>
+            </div>
+
+            <div class="wb-toolbar">
+              <div class="wb-chips">
+                <span class="wb-chip on">All · 7</span>
+                <span class="wb-chip">Active · 5</span>
+                <span class="wb-chip">High priority · 3</span>
+              </div>
+              <span class="wb-chip">Clear done</span>
+            </div>
+
+            <div class="wb-columns">
+              <div class="wb-col">
+                <div class="wb-col-head">
+                  <span class="wb-col-title"><span class="col-dot dot-todo"></span>To Do</span>
+                  <span class="wb-count">3</span>
+                </div>
+                <div class="wb-card selected">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title untitled">Untitled task</span>
+                    <span class="prio p-high">High</span>
+                  </div>
+                  <div class="wb-card-notes">Align milestones with design and mobile leads…</div>
+                  <div class="wb-card-actions">
+                    <span class="wb-mini-btn">Start →</span>
+                    <span class="wb-mini-btn">Details</span>
+                  </div>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Book dentist checkup</span>
+                    <span class="prio p-low">Low</span>
+                  </div>
+                  <div class="wb-card-notes">Morning slot preferred</div>
+                </div>
+              </div>
+
+              <div class="wb-col">
+                <div class="wb-col-head">
+                  <span class="wb-col-title"><span class="col-dot dot-doing"></span>In Progress</span>
+                  <span class="wb-count">2</span>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Redesign checkout shipping step</span>
+                    <span class="prio p-high">High</span>
+                  </div>
+                  <div class="wb-card-notes">Test address autocomplete on small screens</div>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Review vendor security questionnaire</span>
+                    <span class="prio p-med">Medium</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="wb-col">
+                <div class="wb-col-head">
+                  <span class="wb-col-title"><span class="col-dot dot-done"></span>Done</span>
+                  <span class="wb-count">2</span>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Send October client invoices</span>
+                    <span class="prio p-high">High</span>
+                  </div>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Order espresso beans</span>
+                    <span class="prio p-low">Low</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Drawer rendered by DomRenderer -->
+          <div class="wb-drawer-backdrop">
+            <aside class="wb-drawer">
+              <div>
+                <div class="dr-head">
+                  <div>
+                    <div class="dr-kicker">Task details</div>
+                    <div class="dr-title">Untitled task</div>
+                  </div>
+                  <span class="wb-mini-btn">Close</span>
+                </div>
+
+                <div class="dr-fields">
+                  <div>
+                    <div class="dr-label">Title</div>
+                    <!-- Bounding box directly from renderer.element(47) -->
+                    <div class="devtools-box">
+                      <span class="dom-node-tag error-node">input[data-node="47"] · error != null</span>
+                      <input class="wb-input invalid" type="text" value="" placeholder="Task title" readonly>
+                    </div>
+                    <div class="wb-err-inline">A task needs a title</div>
+                  </div>
+
+                  <div>
+                    <div class="dr-label">Notes</div>
+                    <div class="dr-textarea">Align milestones with design and mobile leads before Thursday</div>
+                  </div>
+
+                  <div>
+                    <div class="dr-label">Priority</div>
+                    <div class="wb-seg"><span class="on">High</span><span>Medium</span><span>Low</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dr-foot">
+                <span class="wb-btn-danger">Delete task</span>
+                <span class="wb-btn-primary">Done</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empirical Reply2 Wire Frame Log (from boot.mjs keepFrames: true) -->
+      <div class="frame-inspector">
+        <div class="fi-head">
+          <span class="fi-title">LakeportSession.frames[2] (Reply2 Wire Output)</span>
+          <span class="fi-src">boot.mjs:195</span>
+        </div>
+
+        <div class="fi-steps">
+          <span class="fi-step">#0 start()</span>
+          <span class="fi-arrow">→</span>
+          <span class="fi-step">#1 press(#24 "Details")</span>
+          <span class="fi-arrow">→</span>
+          <span class="fi-step active">#2 input(#47 "Task title", "")</span>
+        </div>
+
+        <div class="fi-wire-grid">
+          <div class="fi-kv">
+            <span class="fi-k">Reply2.ops:</span>
+            <span class="fi-v">
+              <span class="hi-amber">setInput(#47, error: "A task needs a title")</span> ·
+              <span class="hi-blue">setText(#12, "Saving changes…")</span>
+            </span>
+          </div>
+          <div class="fi-kv">
+            <span class="fi-k">Reply2.presented:</span>
+            <span class="fi-v">
+              <span class="hi-amber">1 command released (bytes: 01 00 00 00)</span>
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Zero-Prose Empirical Findings + AST-Printed Kernel Equations -->
+    <main class="report-pane">
+      <div class="report-header">
+        <div>
+          <h1>Workspace Board</h1>
+          <div class="report-subtitle">
+            Every row below is decoded from <code>Reply2</code> wire frames or kernel-checked theorem types (docstrings ignored)
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 1: EMPIRICAL WASM FINDING -->
+      <div class="section-block">
+        <div class="section-head">
+          <span class="section-title amber">Empirical Wasm Contradiction (1)</span>
+          <span class="section-note">Rule: setInput.error != null &amp;&amp; Reply2.presented.length &gt; 0</span>
+        </div>
+
+        <div class="finding-card">
+          <div class="finding-top">
+            <div class="finding-rule">
+              <span class="warn-dot">!</span>
+              <span>Input validation error and outbound host command emitted in same frame</span>
+            </div>
+            <span class="frame-pill">Frame #2</span>
+          </div>
+          <div class="finding-facts">
+            <span class="fact-chip">node #47 (label: "Task title")</span>
+            <span>→</span>
+            <span class="fact-chip">input("")</span>
+            <span>→</span>
+            <span class="fact-chip">error: "A task needs a title"</span>
+            <span>+</span>
+            <span class="fact-chip">presented: 1 command</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 2: KERNEL-CHECKED LAWS WIRED TO APP.APP -->
+      <div class="section-block">
+        <div class="section-head">
+          <span class="section-title green">Kernel-Checked Laws Wired to App.app (6)</span>
+          <span class="section-note">2 helper lemmas hidden (not directly over App.app transitions)</span>
+        </div>
+
+        <table class="law-table">
+          <thead>
+            <tr>
+              <th>UI Control / Transition (App.lp)</th>
+              <th>When (Premise)</th>
+              <th>Proven Postcondition (Pretty-Printed Theorem Type)</th>
+              <th>Theorem</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <div class="trig-ui"><span class="ok-dot">✓</span>Move buttons · Drag-drop</div>
+                <div class="trig-fn">Board.move · Board.drop</div>
+              </td>
+              <td><span class="when-any">always</span></td>
+              <td>
+                <div class="post-list">
+                  <span class="eq-chip">after.tasks.length == before.tasks.length</span>
+                </div>
+              </td>
+              <td class="thm-ref">move_preserves_<br>task_count</td>
+            </tr>
+
+            <tr>
+              <td>
+                <div class="trig-ui"><span class="ok-dot">✓</span>Any sequence of Steps</div>
+                <div class="trig-fn">Board.run(initial, steps)</div>
+              </td>
+              <td><span class="when-any">always</span></td>
+              <td>
+                <div class="post-list">
+                  <span class="eq-chip">state.savedRev &lt;= state.commitRev</span>
+                </div>
+              </td>
+              <td class="thm-ref">savedRev_le_<br>commitRev</td>
+            </tr>
+
+            <tr>
+              <td>
+                <div class="trig-ui"><span class="ok-dot">✓</span>Button “Add task”</div>
+                <div class="trig-fn">applyEvent(.addTask)</div>
+              </td>
+              <td><span class="when-chip">isBlank(draftTitle)</span></td>
+              <td>
+                <div class="post-list">
+                  <span class="eq-chip">after.tasks == before.tasks</span>
+                  <span class="eq-chip">commands == []</span>
+                  <span class="eq-chip">after.draftError == "Please enter a task title"</span>
+                </div>
+              </td>
+              <td class="thm-ref">addTask_<br>rejects_blank</td>
+            </tr>
+
+            <tr>
+              <td>
+                <div class="trig-ui"><span class="ok-dot">✓</span>Button “Add task”</div>
+                <div class="trig-fn">applyEvent(.addTask)</div>
+              </td>
+              <td><span class="when-chip">!isBlank(draftTitle)</span></td>
+              <td>
+                <div class="post-list">
+                  <span class="eq-chip">after.tasks.length == before.tasks.length + 1</span>
+                  <span class="eq-chip">commands == [before.commitRev + 1]</span>
+                </div>
+              </td>
+              <td class="thm-ref">addTask_<br>appends</td>
+            </tr>
+
+            <tr>
+              <td>
+                <div class="trig-ui"><span class="ok-dot">✓</span>Button “Clear done”</div>
+                <div class="trig-fn">applyEvent(.clearDone)</div>
+              </td>
+              <td><span class="when-any">always</span></td>
+              <td>
+                <div class="post-list">
+                  <span class="eq-chip">every t in after.tasks: t.column != .done</span>
+                </div>
+              </td>
+              <td class="thm-ref">clearDone_<br>leaves_no_done</td>
+            </tr>
+
+            <tr>
+              <td>
+                <div class="trig-ui"><span class="ok-dot">✓</span>All 10 BoardEvents</div>
+                <div class="trig-fn">applyEvent(s, e)</div>
+              </td>
+              <td><span class="when-any">always</span></td>
+              <td>
+                <div class="post-list">
+                  <span class="eq-chip">commands == []  ||  commands == [before.commitRev + 1]</span>
+                </div>
+              </td>
+              <td class="thm-ref">applyEvent_saves_<br>at_most_once</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- SECTION 3: MECHANICAL BOUNDARIES -->
+      <div class="section-block">
+        <div class="section-head">
+          <span class="section-title">Unproved Pipeline &amp; Config Boundaries (2)</span>
+          <span class="section-note">Extracted from build pipeline &amp; #lakeport-config</span>
+        </div>
+
+        <div class="bound-list">
+          <div class="bound-row">
+            <span>○ <code>Lean → C → app_lp2.wasm</code> compiler step is unproved</span>
+            <span class="thm-ref">1,840 Wasm frames · 12 Chromium tests</span>
+          </div>
+          <div class="bound-row">
+            <span>○ <code>#lakeport-config.commandAck</code> echoes commands in memory (<code>delayMs: 120</code>)</span>
+            <span class="thm-ref">dist/web/index.html</span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

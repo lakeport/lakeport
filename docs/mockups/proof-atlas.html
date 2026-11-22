@@ -1,0 +1,1218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeport Proof Atlas — Static Build Dossier Mockup</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+
+  .atlas {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    font-family: var(--font-sans);
+    color: var(--foreground);
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tab-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--muted-foreground);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+
+  .tab-btn:hover {
+    color: var(--foreground);
+    border-color: var(--ring);
+  }
+
+  .tab-btn[aria-selected="true"] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+
+  .meta-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--secondary-foreground, var(--foreground));
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pill-mono { font-family: var(--font-mono); font-weight: 500; }
+  .pill-ok { border-color: var(--success); color: var(--success); background: var(--card); }
+  .pill-warn { border-color: var(--warning); color: var(--warning); background: var(--warning-surface, var(--card)); }
+  .pill-err { border-color: var(--destructive); color: var(--destructive); background: var(--destructive-surface, var(--card)); }
+  .pill-info { border-color: var(--info); color: var(--info); background: var(--card); }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    display: inline-block;
+    background: currentColor;
+  }
+
+  .panel { display: none; flex-direction: column; gap: 12px; }
+  .panel.active { display: flex; }
+
+  .card {
+    background: var(--card);
+    color: var(--card-foreground, var(--foreground));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  @media (max-width: 600px) {
+    .split { grid-template-columns: 1fr; }
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .section-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .section-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+
+  .preset-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+
+  .preset-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: calc(var(--radius) - 2px);
+    cursor: pointer;
+  }
+
+  .preset-btn.active {
+    background: var(--accent-surface, var(--accent));
+    color: var(--accent-foreground, var(--foreground));
+    border-color: var(--ring);
+  }
+
+  .dom-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .dom-status-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    padding: 6px 9px;
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--code-background, var(--muted));
+    border: 1px solid var(--border);
+  }
+
+  .lp-node {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    background: var(--background);
+    cursor: pointer;
+    transition: border-color 0.14s, box-shadow 0.14s;
+  }
+
+  .lp-node:hover {
+    border-color: var(--ring);
+  }
+
+  .lp-node.selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+
+  .lp-node-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .lp-tag {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lp-claim-count {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--success);
+    color: var(--success);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ui-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ui-btn {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--foreground);
+  }
+
+  .ui-btn[disabled] {
+    opacity: 0.45;
+  }
+
+  .ui-counter-val {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .ui-input-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .ui-label {
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .ui-input-box {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .ui-input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    padding: 5px 8px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+  }
+
+  .ui-input[aria-invalid="true"] {
+    border-color: var(--destructive);
+  }
+
+  .ui-err-msg {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--destructive);
+  }
+
+  .keyed-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px dashed var(--border);
+    font-size: 12px;
+    margin-top: 5px;
+  }
+
+  .key-chip {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--info);
+  }
+
+  .xray-claim-box {
+    padding: 16px;
+    border-radius: var(--radius);
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    margin-bottom: 10px;
+  }
+
+  .xray-headline {
+    margin: 0 0 6px 0;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.35;
+  }
+
+  .xray-explain {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+
+  .code-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.5;
+    padding: 16px;
+    border-radius: var(--radius);
+    background: var(--code-background, var(--muted));
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin-bottom: 10px;
+  }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .kv-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+
+  .kv-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+  }
+
+  .rule-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rule-item {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--card);
+    cursor: pointer;
+    transition: border-color 0.14s;
+  }
+
+  .rule-item:hover { border-color: var(--ring); }
+  .rule-item.selected { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+
+  .if-then-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.12fr);
+    gap: 8px;
+    align-items: center;
+    margin-top: 6px;
+  }
+
+  @media (max-width: 600px) {
+    .if-then-grid { grid-template-columns: 1fr; }
+  }
+
+  .clause-box {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .arrow-badge {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--primary);
+  }
+
+  .chart-box {
+    height: 210px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .bar-row {
+    display: grid;
+    grid-template-columns: 138px minmax(0, 1fr) 92px;
+    gap: 8px;
+    align-items: center;
+    font-size: 11.5px;
+  }
+
+  .bar-label {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bar-track {
+    height: 18px;
+    border-radius: 4px;
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    display: flex;
+    overflow: hidden;
+  }
+
+  .seg-proved { background: var(--chart-2, var(--success)); }
+  .seg-mutant { background: var(--chart-1, var(--primary)); }
+  .seg-open { background: var(--chart-4, var(--warning)); }
+
+  .bar-nums {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    text-align: right;
+  }
+
+  .legend-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    margin-bottom: 8px;
+  }
+
+  .swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    display: inline-block;
+    margin-right: 5px;
+    vertical-align: -1px;
+  }
+
+  .gate-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @media (max-width: 600px) {
+    .gate-grid { grid-template-columns: 1fr; }
+  }
+
+  .gate-card {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @media (max-width: 600px) {
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .kpi-card {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+
+  .kpi-val {
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 3px;
+  }
+
+  .kpi-lbl {
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  .mutant-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+
+  .mutant-table th, .mutant-table td {
+    text-align: left;
+    padding: 7px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  .mutant-table th {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+  }
+
+  .ast-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  @media (max-width: 600px) {
+    .ast-grid { grid-template-columns: 1fr; }
+  }
+
+  .ast-pane {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--code-background, var(--muted));
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+</style>
+</head>
+<body>
+<div class="atlas">
+  <div class="topbar">
+    <div class="tabs" role="tablist" aria-label="Lakeport Proof Atlas Views">
+      <button class="tab-btn" role="tab" aria-selected="true" data-tab="xray">1. Element X-Ray</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="rules">2. If X → UI Y Claims</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline">3. E2E Bridges &amp; Gates</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="adequacy">4. Anti-Gaming Audit</button>
+    </div>
+    <div class="meta-pills">
+      <span class="pill pill-ok"><span class="dot"></span>0 sorryAx</span>
+      <span class="pill pill-mono">Lean 4.35.0</span>
+      <span class="pill pill-warn">2 Open Bridges</span>
+    </div>
+  </div>
+
+  <div class="panel active" id="panel-xray">
+    <div class="split">
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title">Rendered View Projection</h2>
+          <span class="section-sub">Click element to inspect</span>
+        </div>
+
+        <div class="preset-bar" id="preset-bar">
+          <button class="preset-btn active" data-preset="nominal">Nominal ("Ada", 4)</button>
+          <button class="preset-btn" data-preset="cap">At Cap (10/10)</button>
+          <button class="preset-btn" data-preset="blank">Error: Blank Form</button>
+          <button class="preset-btn" data-preset="stale">Stale Async Reply</button>
+        </div>
+
+        <div class="dom-stage">
+          <div class="dom-status-strip" id="dom-epoch-strip">
+            <span>epoch ⟨7,0,0⟩ · serial #1</span>
+            <span>fuel 12 → rem 7</span>
+          </div>
+
+          <div class="lp-node selected" data-node="screen">
+            <div class="lp-node-header">
+              <span class="lp-tag">&lt;Screen&gt; · publishChecked</span>
+              <span class="lp-claim-count">4 theorems</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted-foreground);" id="ui-screen-banner">
+              CheckedView valid = true · atomic rollback armed
+            </div>
+          </div>
+
+          <div class="lp-node" data-node="counter">
+            <div class="lp-node-header">
+              <span class="lp-tag">node="1" · Counter.view (h0, h11)</span>
+              <span class="lp-claim-count">4 theorems</span>
+            </div>
+            <div class="ui-row">
+              <div>
+                <div style="font-size:11px;color:var(--muted-foreground);">Bounded Count (≤ 10)</div>
+                <div class="ui-counter-val" id="ui-count">4</div>
+              </div>
+              <button class="ui-btn" id="ui-inc-btn" type="button">Increment</button>
+            </div>
+          </div>
+
+          <div class="lp-node" data-node="form">
+            <div class="lp-node-header">
+              <span class="lp-tag">node="2" · Form.view (h1, h2)</span>
+              <span class="lp-claim-count">3 theorems</span>
+            </div>
+            <div class="ui-input-wrap">
+              <div class="ui-row">
+                <span class="ui-label">Name</span>
+                <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground);" id="ui-submitted">submitted: some "Ada"</span>
+              </div>
+              <div class="ui-input-box">
+                <input class="ui-input" id="ui-draft-input" type="text" readonly value="Ada" aria-invalid="false">
+                <button class="ui-btn" type="button">Submit</button>
+              </div>
+              <div class="ui-err-msg" id="ui-form-err" hidden>Required (aria-invalid="true")</div>
+            </div>
+          </div>
+
+          <div class="lp-node" data-node="rows">
+            <div class="lp-node-header">
+              <span class="lp-tag">node="3" · &lt;Keyed Nodup&gt; (h3, h4)</span>
+              <span class="lp-claim-count">4 theorems</span>
+            </div>
+            <div class="keyed-item">
+              <span><span class="key-chip">id⟨7,0,1⟩</span> One</span>
+              <span style="font-size:11px;color:var(--muted-foreground);">Remove · Request</span>
+            </div>
+            <div class="keyed-item">
+              <span><span class="key-chip">id⟨7,0,2⟩</span> Two</span>
+              <span style="font-size:11px;color:var(--muted-foreground);">Remove · Request</span>
+            </div>
+          </div>
+
+          <div class="lp-node" data-node="async">
+            <div class="lp-node-header">
+              <span class="lp-tag">node="4" · Ticket Gate &amp; Slot #0</span>
+              <span class="lp-claim-count">5 theorems</span>
+            </div>
+            <div class="ui-row">
+              <button class="ui-btn" type="button">Search</button>
+              <span style="font-family:var(--font-mono);font-size:11.5px;" id="ui-async-status">answer: some 42</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title" id="xray-title">Screen Root · Atomic Publication</h2>
+          <span class="pill pill-mono" id="xray-axioms">propext, Quot.sound</span>
+        </div>
+
+        <div class="xray-claim-box">
+          <p class="xray-headline" id="xray-claim">
+            "This screen can never publish an invalid view tree or leak side-effect commands on rejection."
+          </p>
+          <p class="xray-explain" id="xray-explain">
+            Every incoming event passes through Lakeport.publishChecked: if domain preparation fails, fuel runs out, or View.valid returns false, the state stays identical to s and zero commands are emitted.
+          </p>
+        </div>
+
+        <div class="code-box" id="xray-lean">theorem AppSlice.host_all_rejections_atomic (s : State) (e : Event)
+    (h : (hostStep s e).rejected ≠ none) :
+    (hostStep s e).state = s ∧ (hostStep s e).commands = []
+
+theorem AppSlice.accepted_view_valid (s : State) (e : Event)
+    (h : (hostStep s e).rejected = none) :
+    (view (hostStep s e).state).valid = true</div>
+
+        <div class="kv-grid">
+          <div class="kv-row">
+            <span class="kv-label">Source &amp; Signal Read Footprint</span>
+            <span style="font-family:var(--font-mono);" id="xray-source">examples/core-v0/App.lean#L173-L190 · ReadM 12 handles (fuel ≥ 7 iff mounted)</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Non-Vacuity: Witnesses &amp; Killed Mutants</span>
+            <span id="xray-mutants">Killed rollbackcommandsleak (⊢ False), invalidcommandsleak, allerror; witness BaseTrace (10 commits, 9 atomic denials).</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Unproved Runtime Bridge (No Fake Green Badge)</span>
+            <span style="color:var(--warning);" id="xray-bridge">Pure model + AppMemo cache rollback proved; Stage 4 Host2/browser physical DOM patch conformance remains an open gate.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-rules">
+    <div class="rule-list">
+      <div class="rule-item selected">
+        <div class="ui-row">
+          <strong>1. Screen Crash / Partial Render Impossibility</strong>
+          <span class="pill pill-ok">Kernel Proved + 3 Mutants Killed</span>
+        </div>
+        <div class="if-then-grid">
+          <div class="clause-box">
+            <strong>IF Trigger X:</strong> Any action errors, candidate fails <code>View.valid</code>, memo cache drifts, or read budget <code>&lt; 7</code>
+          </div>
+          <span class="arrow-badge">⟹</span>
+          <div class="clause-box">
+            <strong>THEN Outcome Y:</strong> Previous valid UI stays mounted untouched (<code>state' = s</code>), cache rolls back, and <code>commands = []</code>
+          </div>
+        </div>
+        <div style="margin-top:6px;font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground);">
+          AppSlice.host_all_rejections_atomic · AppMemo.optimized_host_reject_no_publication · external_mounted_iff
+        </div>
+      </div>
+
+      <div class="rule-item">
+        <div class="ui-row">
+          <strong>2. Blank Form Submission → Inline Accessible Error</strong>
+          <span class="pill pill-ok">Axiom-Free (rfl) + Mutant Killed</span>
+        </div>
+        <div class="if-then-grid">
+          <div class="clause-box">
+            <strong>IF Trigger X:</strong> User sets <code>draft = ""</code> and triggers <code>&lt;Button "Submit"&gt;</code>
+          </div>
+          <span class="arrow-badge">⟹</span>
+          <div class="clause-box">
+            <strong>THEN Outcome Y:</strong> Rejects with <code>Error.required</code>, <code>submitted : Option Name</code> cannot store <code>""</code>, and <code>&lt;Input&gt;</code> shows <code>"Required"</code>
+          </div>
+        </div>
+        <div style="margin-top:6px;font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground);">
+          ViewApi.Form.submitted_valid · ViewApi.Form.denial_preserves · killed mutant: emptyformaccepted
+        </div>
+      </div>
+
+      <div class="rule-item">
+        <div class="ui-row">
+          <strong>3. Late / Out-of-Order Network Reply Isolation</strong>
+          <span class="pill pill-ok">Kernel Proved + 13-Variant Campaign</span>
+        </div>
+        <div class="if-then-grid">
+          <div class="clause-box">
+            <strong>IF Trigger X:</strong> Async <code>.reply ticket val</code> arrives after a newer Search, row removal, or hot-reload epoch bump
+          </div>
+          <span class="arrow-badge">⟹</span>
+          <div class="clause-box">
+            <strong>THEN Outcome Y:</strong> Denied with <code>Error.staleReply</code> / <code>Error.staleEpoch</code>; active screen never flashes stale data
+          </div>
+        </div>
+        <div style="margin-top:6px;font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground);">
+          AppSlice.stale_ticket · AppSlice.stale_epoch · ReactiveApp.viewPlan_stale_event · negative: StaleReplyAccepted
+        </div>
+      </div>
+
+      <div class="rule-item">
+        <div class="ui-row">
+          <strong>4. Malformed Wire Frame / Capacity Refusal Safety</strong>
+          <span class="pill pill-info">Wire2 + Entry2 Pure Accepted</span>
+        </div>
+        <div class="if-then-grid">
+          <div class="clause-box">
+            <strong>IF Trigger X:</strong> Inbound wire payload has wrong arity, corrupt integer, or reply exceeds host output cap
+          </div>
+          <span class="arrow-badge">⟹</span>
+          <div class="clause-box">
+            <strong>THEN Outcome Y:</strong> Deterministic 52-byte <code>Reject2</code> / capacity refusal returned prior to commit; session stays intact
+          </div>
+        </div>
+        <div style="margin-top:6px;font-family:var(--font-mono);font-size:10.5px;color:var(--muted-foreground);">
+          AppSlice.decode_atomic · Wire2 52B rejection geometry (report115) · Entry2 preflight precedence (report126)
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-pipeline">
+    <div class="card">
+      <div class="section-head">
+        <h2 class="section-title">Assurance Coverage vs. Unproved Target Bridges</h2>
+        <span class="section-sub">Model proofs never auto-transfer</span>
+      </div>
+
+      <div class="legend-row">
+        <span><span class="swatch seg-proved"></span>Kernel-Audited Theorems</span>
+        <span><span class="swatch seg-mutant"></span>Semantic Mutants Killed</span>
+        <span><span class="swatch seg-open"></span>Open Runtime / Platform Gates</span>
+      </div>
+
+      <div class="chart-box" role="img" aria-label="Horizontal bar comparison of audited theorems, killed mutants, and open gates across 6 Lakeport layers">
+        <div class="bar-row">
+          <span class="bar-label">M0/M1 Core &amp; App</span>
+          <div class="bar-track">
+            <div class="seg-proved" style="width:78%"></div>
+            <div class="seg-mutant" style="width:18%"></div>
+            <div class="seg-open" style="width:4%"></div>
+          </div>
+          <span class="bar-nums">354 thm · 35 mut</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">M2/M3 Signals+Memo</span>
+          <div class="bar-track">
+            <div class="seg-proved" style="width:74%"></div>
+            <div class="seg-mutant" style="width:20%"></div>
+            <div class="seg-open" style="width:6%"></div>
+          </div>
+          <span class="bar-nums">247 thm · 56 mut</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">M4 Authored Views</span>
+          <div class="bar-track">
+            <div class="seg-proved" style="width:70%"></div>
+            <div class="seg-mutant" style="width:14%"></div>
+            <div class="seg-open" style="width:16%"></div>
+          </div>
+          <span class="bar-nums">198 thm · 14 neg</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">Session2 + Wire2</span>
+          <div class="bar-track">
+            <div class="seg-proved" style="width:72%"></div>
+            <div class="seg-mutant" style="width:16%"></div>
+            <div class="seg-open" style="width:12%"></div>
+          </div>
+          <span class="bar-nums">308 thm · 25 mut</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">LP2 C Shim / Wasm</span>
+          <div class="bar-track">
+            <div class="seg-proved" style="width:36%"></div>
+            <div class="seg-mutant" style="width:12%"></div>
+            <div class="seg-open" style="width:52%"></div>
+          </div>
+          <span class="bar-nums">77 thm · Stage 2/3</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">FixedDom Browser</span>
+          <div class="bar-track">
+            <div class="seg-proved" style="width:24%"></div>
+            <div class="seg-mutant" style="width:16%"></div>
+            <div class="seg-open" style="width:60%"></div>
+          </div>
+          <span class="bar-nums">42 diff · Stage 4</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="gate-grid">
+      <div class="gate-card">
+        <div class="ui-row" style="margin-bottom:4px;">
+          <strong>Lean Closure Hygiene</strong>
+          <span class="pill pill-ok">Verified</span>
+        </div>
+        Production root <code>Classified</code> links <strong>1,315 modules</strong> with <strong>zero <code>Lean.*</code> elaborator modules</strong> (down from 2,560 in test root).
+      </div>
+      <div class="gate-card">
+        <div class="ui-row" style="margin-bottom:4px;">
+          <strong>Renderer Diff Oracle (T1/T2)</strong>
+          <span class="pill pill-ok">42 Audits</span>
+        </div>
+        Compatible semantic trees emit exact <code>create/place/set/remove</code> patch ops matching host state, including root permutations.
+      </div>
+      <div class="gate-card">
+        <div class="ui-row" style="margin-bottom:4px;">
+          <strong>LP2 ABI v4 Physical Copy</strong>
+          <span class="pill pill-warn">In Flight</span>
+        </div>
+        Pure <code>ByteArray</code> correspondence proved (19 audits); <code>lp2_shim.c</code> ASan/UBSan + Wasm32 Stage 3 execution required before browser claim.
+      </div>
+      <div class="gate-card">
+        <div class="ui-row" style="margin-bottom:4px;">
+          <strong>Browser Interactive Loop &amp; IME</strong>
+          <span class="pill pill-warn">Open Gate</span>
+        </div>
+        Combined <code>ComponentEntry2Root</code> Wasm → <code>FixedDom</code> interactive trace, OS screen-reader behavior, and HMR session continuity remain unpassed.
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-adequacy">
+    <div class="kpi-strip">
+      <div class="kpi-card">
+        <div class="kpi-val" style="color:var(--success);">0</div>
+        <div class="kpi-lbl"><code>sorryAx</code> or Custom Axioms</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">100%</div>
+        <div class="kpi-lbl">Reachability Witnesses</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val" style="color:var(--primary);">7 / 7</div>
+        <div class="kpi-lbl">Core Spec Mutants Killed</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">SHA256</div>
+        <div class="kpi-lbl">Source + Olean Bound</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-head">
+        <h2 class="section-title">Planted Cheat &amp; Vacuity Kill Matrix</h2>
+        <span class="section-sub">packages/lakeport-core/evidence/checks.json</span>
+      </div>
+
+      <table class="mutant-table">
+        <thead>
+          <tr>
+            <th>Planted Agent Bug</th>
+            <th>Failure Mode Tested</th>
+            <th>Gate That Killed It</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>allerror</code></td>
+            <td>Reducer rejects every input so safety holds vacuously</td>
+            <td><span class="pill pill-err">Compile Kill</span> Productive acceptance witness</td>
+          </tr>
+          <tr>
+            <td><code>rollbackcommandsleak</code></td>
+            <td>Failed view check still emits network <code>Command.fetch</code></td>
+            <td><span class="pill pill-err">Compile Kill</span> <code>publish_rejected_atomic</code> → <code>⊢ False</code></td>
+          </tr>
+          <tr>
+            <td><code>bound11</code></td>
+            <td>Counter allows <code>count = 11</code> past domain invariant</td>
+            <td><span class="pill pill-err">Compile Kill</span> Subtype proof <code>bounded := h</code></td>
+          </tr>
+          <tr>
+            <td><code>emptyformaccepted</code></td>
+            <td>Blank string <code>""</code> admitted into <code>Form.Name</code></td>
+            <td><span class="pill pill-err">Compile Kill</span> Non-empty witness → <code>⊢ False</code></td>
+          </tr>
+          <tr>
+            <td><code>staleepochaccept</code></td>
+            <td>Old reload epoch event mutates active state</td>
+            <td><span class="pill pill-err">Compile Kill</span> <code>stale_epoch</code> breaks on <code>Error.staleEpoch</code></td>
+          </tr>
+          <tr>
+            <td><code>rawkeyedduplicates</code></td>
+            <td>Two list rows share key <code>1</code> in rendered tree</td>
+            <td><span class="pill pill-err">Eval Kill</span> <code>View.valid</code> rejects duplicate key</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="section-head">
+        <h2 class="section-title">De Bruijn Context Bundle → Human Telescope</h2>
+        <span class="section-sub">lakeport-context-display v1</span>
+      </div>
+      <div class="ast-grid">
+        <div class="ast-pane"><strong>Raw Bundle AST (exactJSON):</strong>
+[forall [node=14 path=[3,3] depth=2]
+  binding={"index":4,"name":["old"]}
+  [app head=publishChecked
+    args=[bvar 4, bvar 2, bvar 0]]]</div>
+        <div class="ast-pane"><strong>Humanized Claim View:</strong>
+∀ (old : State) (res : Except Error Prepared),
+  (publishChecked view invalid old res).rejected ≠ none
+  → out.state = old ∧ out.commands = []</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Standalone browser fallback when opened outside T3 html_render
+  (function ensureStandaloneTheme() {
+    const root = document.documentElement;
+    if (!getComputedStyle(root).getPropertyValue('--card').trim()) {
+      const vars = {
+        '--background': 'hsl(224 20% 7%)',
+        '--foreground': 'hsl(210 20% 96%)',
+        '--card': 'hsl(224 18% 10%)',
+        '--secondary': 'hsl(224 15% 15%)',
+        '--muted': 'hsl(224 15% 14%)',
+        '--muted-foreground': 'hsl(215 14% 65%)',
+        '--border': 'hsl(220 14% 20%)',
+        '--ring': 'hsl(217 91% 60%)',
+        '--primary': 'hsl(217 91% 60%)',
+        '--primary-foreground': 'hsl(0 0% 100%)',
+        '--accent': 'hsl(220 16% 18%)',
+        '--success': 'hsl(152 69% 45%)',
+        '--warning': 'hsl(38 92% 55%)',
+        '--destructive': 'hsl(350 85% 60%)',
+        '--info': 'hsl(199 89% 55%)',
+        '--code-background': 'hsl(224 22% 8%)',
+        '--radius': '8px',
+        '--font-sans': 'system-ui, -apple-system, sans-serif',
+        '--font-mono': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      };
+      Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+      document.body.style.background = 'var(--background)';
+      document.body.style.padding = '20px';
+      document.body.style.maxWidth = '900px';
+      document.body.style.margin = '0 auto';
+    }
+  })();
+
+  const XRAY_DATA = {
+    screen: {
+      title: 'Screen Root · Atomic Publication',
+      axioms: 'propext, Quot.sound',
+      claim: '"This screen can never publish an invalid view tree or leak side-effect commands on rejection."',
+      explain: 'Every incoming event passes through Lakeport.publishChecked: if domain preparation fails, fuel runs out, or View.valid returns false, the state stays identical to s and zero commands are emitted.',
+      lean: `theorem AppSlice.host_all_rejections_atomic (s : State) (e : Event)
+    (h : (hostStep s e).rejected ≠ none) :
+    (hostStep s e).state = s ∧ (hostStep s e).commands = []
+
+theorem AppSlice.accepted_view_valid (s : State) (e : Event)
+    (h : (hostStep s e).rejected = none) :
+    (view (hostStep s e).state).valid = true`,
+      source: 'examples/core-v0/App.lean#L173-L190 · ReadM 12 handles (fuel ≥ 7 iff mounted)',
+      mutants: 'Killed rollbackcommandsleak (⊢ False), invalidcommandsleak, allerror; witness BaseTrace (10 commits, 9 atomic denials).',
+      bridge: 'Pure model + AppMemo cache rollback proved; Stage 4 Host2/browser physical DOM patch conformance remains an open gate.'
+    },
+    counter: {
+      title: 'Bounded Counter · Value & Button Sync',
+      axioms: 'propext',
+      claim: '"Count never exceeds 10, Increment disables at 10, and memoized text cannot drift from canonical count."',
+      explain: 'Counter.State carries bounded : count ≤ 10. ReactiveApp.render cross-checks the AppMemo derived string node (h11) against s.counter.count and aborts with ViewError.schema on any mismatch.',
+      lean: `theorem AppSlice.preserved_bound (s : State) (e : Event) :
+    (step s e).state.counter.count ≤ 10
+
+theorem ReactiveApp.render_canonical (s : AppSlice.State) :
+    viewPlan.render (intendedInput s) = .ok (AppSlice.view s)`,
+      source: 'examples/core-v0/ViewApi.lean#L4-L20 · examples/reactive-app/AppRender.lean#L44-L58',
+      mutants: 'Killed bound11 (subtype proof failure); warm memo hit verified in app_warm (0 bodies / 1 hit).',
+      bridge: 'Pure & Node/Wasm memo corpus accepted (report75); browser click-to-Wasm loop pending Stage 4.'
+    },
+    form: {
+      title: 'Name Input · Error X → UI Y Binding',
+      axioms: 'none (axiom-free)',
+      claim: '"If draft is empty, inline \'Required\' + aria-invalid=\'true\' always renders, and blank Name can never be stored."',
+      explain: 'Form.Name packs value ≠ "" in its type. Submitting "" returns Error.required without touching submitted, while Form.view computes error := if s.draft = "" then some "Required" else none.',
+      lean: `theorem ViewApi.Form.submitted_valid (n : Name) : n.value ≠ "" := n.nonempty
+
+theorem ViewApi.Form.denial_preserves (s : State) (e : Error) :
+    commit s (.error e) = s := rfl`,
+      source: 'examples/core-v0/ViewApi.lean#L22-L54 · packages/lakeport-web/browser/host.mjs#L119-L127',
+      mutants: 'Killed emptyformaccepted (⊢ False); snapshot restore rejects blank submitted names with MigrationError.name.',
+      bridge: 'FixedDom maps error to aria-invalid & aria-describedby in JS; OS screen-reader & IME composition remain open (M5b).'
+    },
+    rows: {
+      title: 'Keyed List · Collision-Free Identity',
+      axioms: 'propext',
+      claim: '"Duplicate row keys can never mount in the view tree, and row identity stays stable across state updates."',
+      explain: 'Constructing <Keyed> requires passing unique_children : ((children s).map Prod.fst).Nodup. Append checks key == s.nextKey and rows.all (·.key < nextKey) before commit.',
+      lean: `theorem ViewApi.KeyedList.unique_children (s : State) :
+    ((children s).map Prod.fst).Nodup
+
+theorem AppSlice.identity_stable (s t : State) (r : KeyedList.Row)
+    (ho : s.epoch.owner = t.epoch.owner) (hl : s.epoch.lifetime = t.epoch.lifetime) :
+    KeyedList.identity (listState s) r = KeyedList.identity (listState t) r`,
+      source: 'examples/core-v0/ViewApi.lean#L56-L98 · examples/core-v0/App.lean#L54-L65',
+      mutants: 'Negative DuplicateIdentity (is false); killed rawkeyedduplicates; witness row_disposal purges removed row caches.',
+      bridge: 'Initial keyed plan verified in native + Node/Wasm (report111); interactive browser list reconciliation open.'
+    },
+    async: {
+      title: 'Ticket Gate & Owned Child Slot #0',
+      axioms: 'propext, Classical.choice, Quot.sound',
+      claim: '"Stale async replies or unmounted child callbacks can never overwrite active screen state."',
+      explain: 'Search mints Ticket ⟨epoch, serial + 1⟩; .reply demands ticket = current s ∧ s.pending = true. Owned child generations must stay strictly below Domain frontier.',
+      lean: `theorem AppSlice.stale_ticket (s : State) (ticket : Ticket) (value : Nat)
+    (h : ticket ≠ current s) :
+    send s (.reply ticket value) = ⟨s, [], some .staleReply⟩
+
+theorem ComponentViewProducer.external_mounted_iff :
+    externalMountedOk remaining ↔ 7 ≤ remaining`,
+      source: 'examples/core-v0/App.lean#L74-L115 · experiments/component-view-authored/REPORT.md',
+      mutants: 'Negative StaleReplyAccepted; killed staleepochaccept; 6-group ComponentAuthoredView stock-evaluator oracle.',
+      bridge: 'Local ticket & slot admission proved; remote write idempotency (UnknownOutcome) and Stage 5 root swap remain open.'
+    }
+  };
+
+  const PRESETS = {
+    nominal: {
+      epoch: 'epoch ⟨7,0,0⟩ · serial #1',
+      fuel: 'fuel 12 → rem 7 (ok)',
+      banner: 'CheckedView valid = true · last transition committed',
+      count: '4',
+      incDisabled: false,
+      draft: 'Ada',
+      submitted: 'submitted: some "Ada"',
+      invalid: false,
+      asyncText: 'answer: some 42',
+      focusNode: 'screen'
+    },
+    cap: {
+      epoch: 'epoch ⟨7,0,0⟩ · serial #1',
+      fuel: 'fuel 12 → rem 7 (cap guard)',
+      banner: 'increment → Error.cap · atomic rollback kept count = 10',
+      count: '10',
+      incDisabled: true,
+      draft: 'Ada',
+      submitted: 'submitted: some "Ada"',
+      invalid: false,
+      asyncText: 'answer: some 42',
+      focusNode: 'counter'
+    },
+    blank: {
+      epoch: 'epoch ⟨7,0,0⟩ · serial #1',
+      fuel: 'fuel 12 → rem 7 (Error.required)',
+      banner: 'submit("") → Error.required · submitted preserved',
+      count: '4',
+      incDisabled: false,
+      draft: '',
+      submitted: 'submitted: some "Ada"',
+      invalid: true,
+      asyncText: 'answer: some 42',
+      focusNode: 'form'
+    },
+    stale: {
+      epoch: 'epoch ⟨7,0,1⟩ · serial #2',
+      fuel: 'fuel 12 → rem 7 (Error.staleReply)',
+      banner: 'reply(ticket #1, 99) → Error.staleReply · commands = []',
+      count: '4',
+      incDisabled: false,
+      draft: 'Ada',
+      submitted: 'submitted: some "Ada"',
+      invalid: false,
+      asyncText: 'Pending (ticket #2)',
+      focusNode: 'async'
+    }
+  };
+
+  function selectNode(key) {
+    const d = XRAY_DATA[key];
+    if (!d) return;
+    document.querySelectorAll('.lp-node').forEach(el => {
+      el.classList.toggle('selected', el.dataset.node === key);
+    });
+    document.getElementById('xray-title').textContent = d.title;
+    document.getElementById('xray-axioms').textContent = d.axioms;
+    document.getElementById('xray-claim').textContent = d.claim;
+    document.getElementById('xray-explain').textContent = d.explain;
+    document.getElementById('xray-lean').textContent = d.lean;
+    document.getElementById('xray-source').textContent = d.source;
+    document.getElementById('xray-mutants').textContent = d.mutants;
+    document.getElementById('xray-bridge').textContent = d.bridge;
+  }
+
+  document.querySelectorAll('.lp-node').forEach(el => {
+    el.addEventListener('click', () => selectNode(el.dataset.node));
+  });
+
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = PRESETS[btn.dataset.preset];
+      if (!p) return;
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.toggle('active', b === btn));
+      const strip = document.getElementById('dom-epoch-strip');
+      strip.children[0].textContent = p.epoch;
+      strip.children[1].textContent = p.fuel;
+      document.getElementById('ui-screen-banner').textContent = p.banner;
+      document.getElementById('ui-count').textContent = p.count;
+      document.getElementById('ui-inc-btn').disabled = p.incDisabled;
+      const inp = document.getElementById('ui-draft-input');
+      inp.value = p.draft;
+      inp.setAttribute('aria-invalid', p.invalid ? 'true' : 'false');
+      document.getElementById('ui-form-err').hidden = !p.invalid;
+      document.getElementById('ui-submitted').textContent = p.submitted;
+      document.getElementById('ui-async-status').textContent = p.asyncText;
+      selectNode(p.focusNode);
+    });
+  });
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+      });
+      document.querySelectorAll('.panel').forEach(p => {
+        p.classList.toggle('active', p.id === `panel-${target}`);
+      });
+    });
+  });
+
+  document.querySelectorAll('.rule-item').forEach(item => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.rule-item').forEach(i => i.classList.toggle('selected', i === item));
+    });
+  });
+</script>
+</body>
+</html>

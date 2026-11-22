@@ -1,0 +1,48 @@
+# Independent memo–App pure integration review
+
+Disposition: suitable for acceptance of the additive **pure memo–App integration** at the reviewed snapshot. No high or medium implementation correctness finding was identified. Acceptance remains conditional on the frozen dependency/toolchain trust boundary and does not establish compiled native/Wasm conformance, universal dynamic-call unreachability, performance superiority, or framework completion. Review date: 2026-11-10.
+
+Reviewed handoff50, implementation53, accepted reference review51 and bounded-cache review49, the project instructions and architecture/roadmap/decision register. Ownership was limited to this report and `experiments/memo-app-review/`. All production/example sources, upstream accepted artifacts/receipts and the owner's marker remained read-only. No host, device, native/C/Wasm/link/browser, network download, PR or commit action was performed.
+
+## Snapshot and independent reproduction
+
+The owner's `PURE_SUCCESS.json` matches SHA256 `35580424ecde370758b00471be5a5958b5f30a81d0af2d285a98411134b075c5`; its receipt matches `61d13455a87756bc3f924473d75651279253689588a7f11b0771b491af51c901`. Independently recomputed all 131 marker bindings, 3,623 dependency bindings, 96 baseline artifact bindings and current production input hashes; zero drift. `initial-verification.json` records the result. These counts overlap and are not independent test totals.
+
+Ran the complete checker in a source copy owned by this review:
+
+```sh
+python3 experiments/memo-app-review/isolated/packages/lakeport-app-memo/scripts/check.py
+python3 experiments/memo-app-review/finalize.py
+```
+
+Only copied `prepare.PROJECT` was redirected to the original repository for read-only upstream receipt/artifact lookup; `harness-adjustment.json` binds the exact original/changed script bytes. Compiler input snapshots, baseline and mutant outputs were fresh, with their own library under `/dev/shm`. Every one of the 90 Lean campaign commands uses `flock /dev/shm/lakeport-pure-compile.lock` and `-j1`. No shared cache was rebuilt.
+
+Fresh attempt `pure-attempt-80jnwfqf` passed all fourteen modules and umbrella, 69 exact ordered named axiom closures, four malformed-audit canaries, 24 frozen behavioral groups and all five intended compiled interpreted mutant failures. Axioms are 41 `[propext, Classical.choice, Quot.sound]`, 27 `[propext, Quot.sound]`, and empty for Work.add. The audit uses Lean's builtin extraction; it is not independent axiom discovery. The copied current checker, expected observations, exact changes, commands, compiler logs, runtime output and receipt remain in the review's isolated evidence tree.
+
+`IndependentCases.lean` adds actual successful named Term activation with a concrete counter increment and full report comparison, three distinct activation errors, and subscribe-then-unsubscribe transport with a warm diamond cache. All pass against the freshly built review library. `independent-commands.json` records the locked single-job invocation; execution is `#eval reviewMain`, using Lean's interpreter. The first attempt redeclared an imported `main`; its elaboration failure is retained as `independent-setup-failure.log` and earns no behavioral credit.
+
+## Canonical import provenance
+
+The corrected preparer first verifies the entire accepted App receipt, then selects explicit canonical App/core roots, accepted bounded Memo artifacts and accepted Signals artifact manifest. All 80 relative installed destinations are unique, each with source/resolved source/hash/selection rule. The first discriminator now initializes successfully on both paths. No mutation-control library root is selected. Extra canonical App consumer modules are included but do not shadow canonical package modules.
+
+I inspected actual artifact inventories, including possible `.olean.server`, `.olean.private` and `.ir` parts. The canonical App/core roots contain 50 `.olean` files, of which 49 are receipt-selected, and **zero** such separate parts; the selected Memo/Signals files and all fresh generated libraries likewise use monolithic `.olean` files with this toolchain. There is therefore no omitted separate part in this snapshot. This observation is specific to these actual artifacts, not approval of suffix filtering for a future split-artifact toolchain. `provenance.json` records the extension inventories, all relative destinations and end-of-review binding verification. Each compiler invocation sets a single isolated LEAN_PATH; copying frozen campaign-control libraries cannot supply duplicate project module resolutions in this rerun.
+
+The original receipt binds mutant source diffs, commands and logs but does **not** hash each mutant library artifact. This is a historical evidence limitation, not evidence that those files were bound during execution. The independent full rerun avoids relying solely on that historical claim. `fresh-artifact-inventory.json` and `fresh-artifacts.tar.gz` preserve and hash every fresh baseline and mutant artifact immediately following this review campaign. They do not retroactively strengthen the owner's original receipt. Any later supplemental owner inventory must retain the same distinction.
+
+## Concrete semantics and proof adequacy
+
+Inspected all fourteen implementation modules. `readBody` executes Memo.body using Bounded.bvalue, with exact dependent Res equality for arbitrary ReadM. `orun` structurally interprets TxnM, threading fixed depth and actual remaining fuel; accepted actions immediately rebase before subsequent demand. Subscribe/unsubscribe transport along canonical equality and report no scan. View preparation preserves reference prechecks; charged target reads, ordered observer collection and declaration lowering share the returned cache and budget. Lowering and external/queued/init wrappers use reference preservation/meaning results only in erased proof positions. No executable source reference evaluator is used to obtain the optimized answer.
+
+`ostepExternal_exact` and `orunQueued_exact` state equality of the complete erased reference Report, including aggregate, commands, disposition, diagnostic and inputConsumed; readiness is derived from that same aggregate. They are stronger than the concrete Bool comparison corpus. Initialization and both named wrappers preserve the unchanged activation path. Actual queue constructors supply the administrative retention evidence: administrative and skipped outcomes literally keep old cache, while successful observer constructors prove those kinds impossible. The public `queued_admin_cache` result consumes this earned evidence, rather than assuming an arbitrary evaluator law.
+
+`oapplyHost_exact_old` establishes equality of the entire optimized state for rejected, deferred, halted and hostRejected dispositions. Failed attempt-local caches are discarded; accepted aggregate and cache publish together. Arbitrary certified-cache noninterference and drop-soundness cover full erased Reports. Static limits/schema/registry index cache validity; no cross-registry cast, cache decoder or checkpoint authority is introduced. Work fields are output-only; body/hit/scanned counts sum and need takes maximum. No work counter controls fuel, admission or host acceptance.
+
+Reviewed exact mutation diffs and fresh derivative execution. Incoming-cache dropping adds one real executable empty-cache assignment; its proof maintenance instantiates the still-valid semantic equality at the empty cache. Host-rejection dropping edits the actual hostRejected branch, and removes only the trailing now-false standalone exact-old theorem. It removes no checking or executable branch and adds no unsafe/proof admission. Every remaining package consumer and the unchanged frozen corpus compiles before the intended `warm` or `rollback` failure. Event dropping, subscribe rescanning and zero scan accounting likewise compile and fail their named frozen assertions. Zero scan accounting is a diagnostic contract discriminator, not a semantic framework guarantee. Semantic proof maintenance, executable changes and setup failures remain separate in the evidence.
+
+## Static IR boundary and open gates
+
+The fresh IR audit reproduces 1,084 bodies from nine public/concrete closed-plan roots, 30 primitive extern frontiers and 51 dynamic application sites in 39 functions, with zero missing declarations. The static fap/pap closure includes Memo.body, bounded pvalue and rawRebase and excludes the listed reference evaluators. Source inspection supports the intended execution route for the supplied concrete closures.
+
+The audit does not resolve dynamic application values. Following the static bodies of separately supplied closed-plan roots is not a points-to proof joining every dynamic site to every possible closure; arbitrary caller-supplied ReadM/TxnM/render/registry closures remain open. Consequently **universal runtime unreachability of reference evaluators is not established**. Report53 explicitly preserves this limit, so no stronger acceptance claim is warranted. Lean kernel/compiler/interpreter, standard foundations, frozen dependency provenance and the Python checker remain trusted.
+
+Compiled native and coherent compiled Wasm execution are unrun for this increment. No physical publication, runtime heap sealing, locality, early cutoff, run-once, asymptotic/heap bound or performance superiority follows from this review. Full-list rebase scanning and logical structural weight retain their existing meanings. These gates remain open under the roadmap; this pure review does not complete M3/G-F/G-P or the framework.

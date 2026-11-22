@@ -1,0 +1,1314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feature Assurance Report — Team Seat &amp; Quote Screen</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; }
+
+  .dossier {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    font-family: var(--font-sans);
+    color: var(--foreground);
+  }
+
+  /* Navigation & Summary Strip */
+  .nav-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tab-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--muted-foreground);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 7px 11px;
+    border-radius: var(--radius);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+
+  .tab-btn:hover {
+    color: var(--foreground);
+    border-color: var(--ring);
+  }
+
+  .tab-btn[aria-selected="true"] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+
+  .summary-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--secondary-foreground, var(--foreground));
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .badge-ok {
+    border-color: var(--success);
+    color: var(--success);
+    background: var(--card);
+  }
+
+  .badge-warn {
+    border-color: var(--warning);
+    color: var(--warning);
+    background: var(--warning-surface, var(--card));
+  }
+
+  .badge-err {
+    border-color: var(--destructive);
+    color: var(--destructive);
+    background: var(--destructive-surface, var(--card));
+  }
+
+  .badge-info {
+    border-color: var(--info);
+    color: var(--info);
+    background: var(--card);
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: currentColor;
+    display: inline-block;
+  }
+
+  .panel { display: none; flex-direction: column; gap: 12px; }
+  .panel.active { display: flex; }
+
+  .card {
+    background: var(--card);
+    color: var(--card-foreground, var(--foreground));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  @media (max-width: 620px) {
+    .split { grid-template-columns: 1fr; }
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .card-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .card-hint {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+
+  /* Chaos / Scenario Bar */
+  .scenario-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    margin-bottom: 6px;
+  }
+
+  .scenario-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+
+  .scenario-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: calc(var(--radius) - 2px);
+    cursor: pointer;
+    transition: border-color 0.14s, color 0.14s, background 0.14s;
+  }
+
+  .scenario-btn:hover {
+    color: var(--foreground);
+    border-color: var(--ring);
+  }
+
+  .scenario-btn.active {
+    background: var(--accent-surface, var(--accent));
+    color: var(--accent-foreground, var(--foreground));
+    border-color: var(--primary);
+  }
+
+  /* Live Event Feedback Banner */
+  .live-event {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--code-background, var(--muted));
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    margin-bottom: 10px;
+  }
+
+  .live-event.protected {
+    border-color: var(--warning);
+  }
+
+  /* Inspectable UI Elements */
+  .app-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .inspect-box {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    background: var(--background);
+    cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+
+  .inspect-box:hover {
+    border-color: var(--ring);
+  }
+
+  .inspect-box.selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+
+  .inspect-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .inspect-name {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+  }
+
+  .shield-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--success);
+    color: var(--success);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* App Controls inside preview */
+  .row-between {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .seat-count {
+    font-size: 20px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+  }
+
+  .seat-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  .btn-group {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .app-btn {
+    appearance: none;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--foreground);
+    cursor: pointer;
+  }
+
+  .app-btn:hover:not([disabled]) {
+    border-color: var(--ring);
+  }
+
+  .app-btn[disabled] {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .field-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 5px;
+  }
+
+  .app-input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+  }
+
+  .app-input[aria-invalid="true"] {
+    border-color: var(--destructive);
+  }
+
+  .inline-error {
+    margin-top: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--destructive);
+  }
+
+  .member-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px dashed var(--border);
+    font-size: 12px;
+    margin-top: 5px;
+  }
+
+  .member-meta {
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  /* Right Inspector Panel */
+  .promise-hero {
+    padding: 16px;
+    border-radius: var(--radius);
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    margin-bottom: 12px;
+  }
+
+  .promise-kicker {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--success);
+    margin-bottom: 4px;
+  }
+
+  .promise-headline {
+    margin: 0 0 6px 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+  }
+
+  .promise-summary {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+
+  .check-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 12px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .check-item {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .check-icon {
+    color: var(--success);
+    font-weight: 700;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .info-block {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    margin-top: 10px;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+
+  .info-block-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    margin-bottom: 4px;
+  }
+
+  details.audit-drawer {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  details.audit-drawer summary {
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .audit-mono {
+    margin-top: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    padding: 8px 10px;
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--code-background, var(--muted));
+    border: 1px solid var(--border);
+  }
+
+  /* Tab 2: Cause -> Effect Rules */
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .rule-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rule-card {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+
+  .when-then {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr);
+    gap: 10px;
+    align-items: center;
+    margin-top: 8px;
+  }
+
+  @media (max-width: 620px) {
+    .when-then { grid-template-columns: 1fr; }
+  }
+
+  .wt-box {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .wt-tag {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted-foreground);
+    margin-bottom: 3px;
+  }
+
+  .wt-arrow {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--primary);
+    text-align: center;
+  }
+
+  /* Tab 3: Confidence Map & Chart */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    margin-bottom: 10px;
+  }
+
+  .swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    display: inline-block;
+    margin-right: 5px;
+    vertical-align: -1px;
+  }
+
+  .seg-math { background: var(--chart-2, var(--success)); }
+  .seg-sim { background: var(--chart-1, var(--primary)); }
+  .seg-manual { background: var(--chart-4, var(--warning)); }
+
+  .chart-fixed {
+    height: 196px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .chart-row {
+    display: grid;
+    grid-template-columns: 168px minmax(0, 1fr) 118px;
+    gap: 10px;
+    align-items: center;
+    font-size: 12px;
+  }
+
+  @media (max-width: 620px) {
+    .chart-row { grid-template-columns: 120px minmax(0, 1fr) 90px; }
+  }
+
+  .chart-label {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chart-track {
+    height: 18px;
+    border-radius: 4px;
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    display: flex;
+    overflow: hidden;
+  }
+
+  .chart-status {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 620px) {
+    .two-col { grid-template-columns: 1fr; }
+  }
+
+  .boundary-box {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--card);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  /* Tab 4: Sabotage Tests */
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @media (max-width: 620px) {
+    .kpi-row { grid-template-columns: 1fr; }
+  }
+
+  .kpi-box {
+    padding: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+
+  .kpi-big {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 3px;
+  }
+
+  .kpi-desc {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    line-height: 1.4;
+  }
+
+  .sabotage-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  .sabotage-table th, .sabotage-table td {
+    text-align: left;
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  .sabotage-table th {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+  }
+</style>
+</head>
+<body>
+<div class="dossier">
+  <!-- Top Bar -->
+  <div class="nav-row">
+    <div class="tabs" role="tablist" aria-label="Developer Assurance Report">
+      <button class="tab-btn" role="tab" aria-selected="true" data-tab="screen">1. Interactive Screen</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="rules">2. If X → UI Y Rules</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="scope">3. Proven vs. Not Proven</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="sabotage">4. Sabotage Checks</button>
+    </div>
+    <div class="summary-badges">
+      <span class="badge badge-ok"><span class="dot"></span>14 Guarantees Proven</span>
+      <span class="badge badge-info">6 Bug Injections Blocked</span>
+      <span class="badge badge-warn">2 External Caveats</span>
+    </div>
+  </div>
+
+  <!-- TAB 1: INTERACTIVE SCREEN + PLAIN-ENGLISH INSPECTOR -->
+  <div class="panel active" id="panel-screen">
+    <div class="split">
+      <!-- Left: Working Screen Preview -->
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">What the Agent Built</h2>
+          <span class="card-hint">Click any section or test edge cases</span>
+        </div>
+
+        <div class="scenario-label">Simulate an edge case to see how the UI is protected:</div>
+        <div class="scenario-bar">
+          <button class="scenario-btn active" data-scenario="normal">Normal Flow</button>
+          <button class="scenario-btn" data-scenario="overflow">Click + Past 10</button>
+          <button class="scenario-btn" data-scenario="empty">Submit Empty Name</button>
+          <button class="scenario-btn" data-scenario="race">Late Network Reply</button>
+        </div>
+
+        <div class="live-event" id="live-banner">
+          <span id="live-banner-text">Ready — click any UI element below to see what is guaranteed about it.</span>
+        </div>
+
+        <div class="app-stack">
+          <!-- Element 0: Screen Frame -->
+          <div class="inspect-box selected" data-part="screen">
+            <div class="inspect-header">
+              <span class="inspect-name">Whole Screen · Crash &amp; Rollback Shield</span>
+              <span class="shield-pill">Always Safe</span>
+            </div>
+            <div style="font-size:12px;color:var(--muted-foreground);" id="screen-status-line">
+              All UI sections in sync · 0 stray network calls
+            </div>
+          </div>
+
+          <!-- Element 1: Seat Picker -->
+          <div class="inspect-box" data-part="seats">
+            <div class="inspect-header">
+              <span class="inspect-name">Team Seats · Hard Limit (1–10)</span>
+              <span class="shield-pill">4 Guarantees</span>
+            </div>
+            <div class="row-between">
+              <div>
+                <div class="seat-count"><span id="seat-val">4</span> / 10 seats</div>
+                <div class="seat-sub" id="seat-note">Within allowed plan range</div>
+              </div>
+              <div class="btn-group">
+                <button class="app-btn" id="btn-dec" type="button">−</button>
+                <button class="app-btn" id="btn-inc" type="button">+ Add Seat</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Element 2: Billing Owner Form -->
+          <div class="inspect-box" data-part="form">
+            <div class="inspect-header">
+              <span class="inspect-name">Billing Owner · Required Field</span>
+              <span class="shield-pill">3 Guarantees</span>
+            </div>
+            <div class="row-between" style="font-size:11.5px;">
+              <span style="font-weight:600;">Owner Name</span>
+              <span style="color:var(--muted-foreground);" id="saved-owner-label">Saved: Ada Lovelace</span>
+            </div>
+            <div class="field-row">
+              <input class="app-input" id="owner-input" type="text" value="Ada Lovelace" placeholder="Enter owner name" aria-invalid="false">
+              <button class="app-btn" id="btn-save-owner" type="button">Save</button>
+            </div>
+            <div class="inline-error" id="owner-error" hidden>
+              Name is required — previous saved name was kept untouched.
+            </div>
+          </div>
+
+          <!-- Element 3: Member Rows -->
+          <div class="inspect-box" data-part="members">
+            <div class="inspect-header">
+              <span class="inspect-name">Invited Members · Unique Row IDs</span>
+              <span class="shield-pill">3 Guarantees</span>
+            </div>
+            <div id="member-list">
+              <div class="member-item">
+                <span><strong>Grace Hopper</strong> <span class="member-meta">· Row #1</span></span>
+                <span class="member-meta">Protected ID</span>
+              </div>
+              <div class="member-item">
+                <span><strong>Alan Turing</strong> <span class="member-meta">· Row #2</span></span>
+                <span class="member-meta">Protected ID</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Element 4: Live Quote / Async Request -->
+          <div class="inspect-box" data-part="quote">
+            <div class="inspect-header">
+              <span class="inspect-name">Live Price Quote · Race-Condition Shield</span>
+              <span class="shield-pill">4 Guarantees</span>
+            </div>
+            <div class="row-between">
+              <button class="app-btn" id="btn-quote" type="button">Refresh Quote</button>
+              <span style="font-size:12px;font-weight:600;" id="quote-status">$160/mo (Request #2)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Plain-English Assurance Card -->
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title" id="detail-title">Whole Screen · Crash &amp; Rollback Shield</h2>
+          <span class="badge badge-ok" id="detail-badge">100% of Inputs</span>
+        </div>
+
+        <div class="promise-hero">
+          <div class="promise-kicker">Plain-English Guarantee</div>
+          <p class="promise-headline" id="detail-headline">
+            "This screen can never crash, half-update, or fire a network call when an action fails."
+          </p>
+          <p class="promise-summary" id="detail-summary">
+            Every user click or server response is validated in a scratch workspace first. If anything is out of bounds, the entire screen stays exactly as it was before the click.
+          </p>
+        </div>
+
+        <div class="info-block-title">What Is Mathematically Guaranteed</div>
+        <ul class="check-list" id="detail-bullets">
+          <li class="check-item"><span class="check-icon">✓</span><span><strong>No broken intermediate states:</strong> Users can never see half of an update succeed while another widget fails to render.</span></li>
+          <li class="check-item"><span class="check-icon">✓</span><span><strong>Zero leaked API calls on error:</strong> Rejected actions are guaranteed to emit zero background network requests.</span></li>
+          <li class="check-item"><span class="check-icon">✓</span><span><strong>Bounded render work:</strong> Every screen update finishes in a fixed, predictable number of steps (no infinite signal loops).</span></li>
+        </ul>
+
+        <div class="info-block">
+          <div class="info-block-title">Why You Can Trust This (Beyond Unit Tests)</div>
+          <div id="detail-trust">
+            Unit tests only check a handful of examples. This rule was verified across <strong>every possible sequence of clicks and inputs</strong>—and we confirmed that injecting a bug that leaks a network call on error immediately breaks the build.
+          </div>
+        </div>
+
+        <div class="info-block">
+          <div class="info-block-title">Real-World Caveats (Not Covered by Math)</div>
+          <div style="color:var(--warning);" id="detail-caveat">
+            Covers all app state and UI structure. Browser CSS visual layout and third-party browser extensions still need normal visual QA.
+          </div>
+        </div>
+
+        <details class="audit-drawer">
+          <summary>Optional: View technical build receipt</summary>
+          <div class="audit-mono" id="detail-receipt">Source: examples/core-v0/App.lean (lines 173–190)
+Verified checks: host_all_rejections_atomic, accepted_view_valid
+Sabotage tests blocked: rollbackcommandsleak, invalidcommandsleak, allerror</div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: IF X HAPPENS -> UI Y ALWAYS SHOWS -->
+  <div class="panel" id="panel-rules">
+    <div class="rule-cards">
+      <div class="rule-card">
+        <div class="row-between">
+          <strong>1. Empty Form Submit Always Shows Inline Error (Never Wipes Saved Data)</strong>
+          <span class="badge badge-ok">Proven Always True</span>
+        </div>
+        <div class="when-then">
+          <div class="wt-box">
+            <span class="wt-tag">If This Happens</span>
+            User clears the <strong>Owner Name</strong> box to blank and clicks <strong>Save</strong> (or restores a corrupted draft).
+          </div>
+          <div class="wt-arrow">→</div>
+          <div class="wt-box">
+            <span class="wt-tag">UI Always Does This</span>
+            The red <strong>"Name is required"</strong> message renders, screen-reader <code>aria-invalid</code> turns on, and the previously saved name stays intact.
+          </div>
+        </div>
+      </div>
+
+      <div class="rule-card">
+        <div class="row-between">
+          <strong>2. Slow Network Responses Never Overwrite Newer Searches</strong>
+          <span class="badge badge-ok">Proven Always True</span>
+        </div>
+        <div class="when-then">
+          <div class="wt-box">
+            <span class="wt-tag">If This Happens</span>
+            User clicks <strong>Refresh Quote</strong> twice, and the slower response from Request #1 arrives <em>after</em> Request #2.
+          </div>
+          <div class="wt-arrow">→</div>
+          <div class="wt-box">
+            <span class="wt-tag">UI Always Does This</span>
+            The outdated response is silently dropped at the door. The screen never flashes or saves stale pricing from an older click.
+          </div>
+        </div>
+      </div>
+
+      <div class="rule-card">
+        <div class="row-between">
+          <strong>3. Seat Count Can Never Exceed 10 or Drift From the Button State</strong>
+          <span class="badge badge-ok">Proven Always True</span>
+        </div>
+        <div class="when-then">
+          <div class="wt-box">
+            <span class="wt-tag">If This Happens</span>
+            Seat count reaches <strong>10</strong> (or rapid double-clicks / keyboard shortcuts fire <strong>+ Add Seat</strong> at 10).
+          </div>
+          <div class="wt-arrow">→</div>
+          <div class="wt-box">
+            <span class="wt-tag">UI Always Does This</span>
+            The <strong>+ Add Seat</strong> button is disabled at 10, the displayed number matches the stored count, and any extra increment is rejected.
+          </div>
+        </div>
+      </div>
+
+      <div class="rule-card">
+        <div class="row-between">
+          <strong>4. Removing a Team Member Cleans Up Their Pending Background Tasks</strong>
+          <span class="badge badge-ok">Proven Always True</span>
+        </div>
+        <div class="when-then">
+          <div class="wt-box">
+            <span class="wt-tag">If This Happens</span>
+            A background check is running for <strong>Row #2</strong>, and the user removes Row #2 before it finishes.
+          </div>
+          <div class="wt-arrow">→</div>
+          <div class="wt-box">
+            <span class="wt-tag">UI Always Does This</span>
+            Row #2's cached data and callbacks are purged immediately; when the orphaned response arrives later, it cannot resurrect the deleted row.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: WHAT'S PROVEN VS. NOT PROVEN -->
+  <div class="panel" id="panel-scope">
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Confidence Breakdown Across This Feature</h2>
+        <span class="card-hint">No fake "100% bug-free" claims</span>
+      </div>
+
+      <div class="legend">
+        <span><span class="swatch seg-math"></span>Mathematically Proven (All Inputs)</span>
+        <span><span class="swatch seg-sim"></span>Automated End-to-End Trace</span>
+        <span><span class="swatch seg-manual"></span>Needs Browser / Manual QA</span>
+      </div>
+
+      <div class="chart-fixed" role="img" aria-label="Confidence breakdown across 5 layers of the Team Seat feature">
+        <div class="chart-row">
+          <span class="chart-label">Seat Limits &amp; Form Rules</span>
+          <div class="chart-track">
+            <div class="seg-math" style="width:94%"></div>
+            <div class="seg-sim" style="width:6%"></div>
+          </div>
+          <span class="chart-status">Proven (All inputs)</span>
+        </div>
+        <div class="chart-row">
+          <span class="chart-label">Crash &amp; Rollback Safety</span>
+          <div class="chart-track">
+            <div class="seg-math" style="width:90%"></div>
+            <div class="seg-sim" style="width:10%"></div>
+          </div>
+          <span class="chart-status">Proven (All inputs)</span>
+        </div>
+        <div class="chart-row">
+          <span class="chart-label">Out-of-Order API Replies</span>
+          <div class="chart-track">
+            <div class="seg-math" style="width:82%"></div>
+            <div class="seg-sim" style="width:10%"></div>
+            <div class="seg-manual" style="width:8%"></div>
+          </div>
+          <span class="chart-status">App proven · API external</span>
+        </div>
+        <div class="chart-row">
+          <span class="chart-label">DOM Element Updates</span>
+          <div class="chart-track">
+            <div class="seg-math" style="width:62%"></div>
+            <div class="seg-sim" style="width:22%"></div>
+            <div class="seg-manual" style="width:16%"></div>
+          </div>
+          <span class="chart-status">Diff proven · Browser QA</span>
+        </div>
+        <div class="chart-row">
+          <span class="chart-label">CSS Layout &amp; Mobile IME</span>
+          <div class="chart-track">
+            <div class="seg-sim" style="width:25%"></div>
+            <div class="seg-manual" style="width:75%"></div>
+          </div>
+          <span class="chart-status">Standard Visual QA</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="boundary-box">
+        <div class="row-between" style="margin-bottom:6px;">
+          <strong>Guaranteed Before You Even Run It</strong>
+          <span class="badge badge-ok">Math Checked</span>
+        </div>
+        Invalid seat counts (&gt; 10), blank saved owner names, duplicate member row keys, stale async quote overwrites, infinite reactive loops, and half-rendered error screens are <strong>impossible in app logic</strong>.
+      </div>
+      <div class="boundary-box">
+        <div class="row-between" style="margin-bottom:6px;">
+          <strong>What You Should Still Review Normally</strong>
+          <span class="badge badge-warn">Human / QA Scope</span>
+        </div>
+        Visual spacing &amp; responsive CSS, real backend Stripe/billing outages, mobile keyboard autocomplete quirks, and whether a 10-seat cap matches your actual business pricing tier.
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: SABOTAGE CHECKS (ANTI-CHEATING) -->
+  <div class="panel" id="panel-sabotage">
+    <div class="kpi-row">
+      <div class="kpi-box">
+        <div class="kpi-big" style="color:var(--success);">0 Shortcuts</div>
+        <div class="kpi-desc">The agent used zero "trust me" overrides or skipped checks anywhere in the build.</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-big">Real Flows Work</div>
+        <div class="kpi-desc">Verified that users can actually add seats, save names, and load quotes (not trivially locked down).</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-big" style="color:var(--primary);">6 / 6 Caught</div>
+        <div class="kpi-desc">Every deliberate bug we injected into the code was automatically caught and blocked.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Sabotage Test Log ("Who Watches the AI?")</h2>
+        <span class="card-hint">Deliberate bugs injected to test the guarantees</span>
+      </div>
+
+      <table class="sabotage-table">
+        <thead>
+          <tr>
+            <th>Deliberate Bug Injected</th>
+            <th>What Would Go Wrong for Users</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Reject Every Click</strong></td>
+            <td>Agent "prevents crashes" by making every button return an error and do nothing</td>
+            <td><span class="badge badge-err">Blocked</span> Happy-path reachability check failed</td>
+          </tr>
+          <tr>
+            <td><strong>Leak API Call on Error</strong></td>
+            <td>Validation fails, but <code>fetch()</code> still fires to the server in the background</td>
+            <td><span class="badge badge-err">Blocked</span> Atomic rollback guarantee rejected build</td>
+          </tr>
+          <tr>
+            <td><strong>Allow 11th Seat</strong></td>
+            <td>Off-by-one bug lets seat counter increment from 10 to 11</td>
+            <td><span class="badge badge-err">Blocked</span> Max-10 seat rule rejected build</td>
+          </tr>
+          <tr>
+            <td><strong>Save Empty Name</strong></td>
+            <td>Whitespace/empty string bypasses validation and overwrites saved owner</td>
+            <td><span class="badge badge-err">Blocked</span> Non-empty Name rule rejected build</td>
+          </tr>
+          <tr>
+            <td><strong>Accept Late Reply</strong></td>
+            <td>Older slow network response overwrites newer quote on screen</td>
+            <td><span class="badge badge-err">Blocked</span> Request ticket check rejected build</td>
+          </tr>
+          <tr>
+            <td><strong>Duplicate Row IDs</strong></td>
+            <td>Two invited members get the same row key, scrambling delete buttons</td>
+            <td><span class="badge badge-err">Blocked</span> Unique list ID rule rejected build</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function ensureStandaloneTheme() {
+    const root = document.documentElement;
+    if (!getComputedStyle(root).getPropertyValue('--card').trim()) {
+      const vars = {
+        '--background': 'hsl(224 20% 7%)',
+        '--foreground': 'hsl(210 20% 96%)',
+        '--card': 'hsl(224 18% 10%)',
+        '--secondary': 'hsl(224 15% 15%)',
+        '--muted': 'hsl(224 15% 14%)',
+        '--muted-foreground': 'hsl(215 14% 65%)',
+        '--border': 'hsl(220 14% 20%)',
+        '--ring': 'hsl(217 91% 60%)',
+        '--primary': 'hsl(217 91% 60%)',
+        '--primary-foreground': 'hsl(0 0% 100%)',
+        '--accent': 'hsl(220 16% 18%)',
+        '--success': 'hsl(152 69% 45%)',
+        '--warning': 'hsl(38 92% 55%)',
+        '--destructive': 'hsl(350 85% 60%)',
+        '--info': 'hsl(199 89% 55%)',
+        '--code-background': 'hsl(224 22% 8%)',
+        '--radius': '8px',
+        '--font-sans': 'system-ui, -apple-system, sans-serif',
+        '--font-mono': 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      };
+      Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+      document.body.style.background = 'var(--background)';
+      document.body.style.padding = '20px';
+      document.body.style.maxWidth = '920px';
+      document.body.style.margin = '0 auto';
+    }
+  })();
+
+  const PARTS = {
+    screen: {
+      title: 'Whole Screen · Crash & Rollback Shield',
+      badge: '100% of Inputs',
+      headline: '"This screen can never crash, half-update, or fire a network call when an action fails."',
+      summary: 'Every user click or server response is validated in a scratch workspace first. If anything is out of bounds, the entire screen stays exactly as it was before the click.',
+      bullets: [
+        ['No broken intermediate states:', 'Users can never see half of an update succeed while another widget fails to render.'],
+        ['Zero leaked API calls on error:', 'Rejected actions are guaranteed to emit zero background network requests.'],
+        ['Bounded render work:', 'Every screen update finishes in a fixed, predictable number of steps (no infinite signal loops).']
+      ],
+      trust: 'Unit tests only check a handful of examples. This rule was verified across every possible sequence of clicks and inputs—and injecting a bug that leaks a network call on error immediately breaks the build.',
+      caveat: 'Covers all app state and UI structure. Browser CSS visual layout and third-party browser extensions still need normal visual QA.',
+      receipt: 'Source: examples/core-v0/App.lean (lines 173–190)\nVerified checks: host_all_rejections_atomic, accepted_view_valid\nSabotage tests blocked: rollbackcommandsleak, invalidcommandsleak, allerror'
+    },
+    seats: {
+      title: 'Team Seats · Hard Limit (1–10)',
+      badge: 'Never > 10',
+      headline: '"Seat count can never exceed 10, and the displayed number can never drift out of sync with the + button."',
+      summary: 'The 10-seat cap is built directly into the data model—not just hidden behind a disabled UI button—so keyboard shortcuts, rapid clicks, or bad saved drafts cannot bypass it.',
+      bullets: [
+        ['Impossible to overflow:', 'No action or state restore can ever put a number above 10 into seat count.'],
+        ['Button & label stay in sync:', 'At 10 seats, "+ Add Seat" is guaranteed to disable, and cached label text is verified against the real number.'],
+        ['Corrupt saved data rejected:', 'Restoring a saved session with 11 seats is caught at load time without crashing the active session.']
+      ],
+      trust: 'Verified for all numbers and click sequences. We also injected an off-by-one bug allowing 11 seats ("bound11"), and the build was automatically blocked.',
+      caveat: 'Guarantees the 1–10 rule in code; you still own the product decision of whether Enterprise plans should allow more than 10 seats.',
+      receipt: 'Source: examples/core-v0/ViewApi.lean (lines 4–20) & AppRender.lean (lines 44–58)\nVerified checks: preserved_bound, render_canonical\nSabotage tests blocked: bound11'
+    },
+    form: {
+      title: 'Billing Owner · Required Field',
+      badge: 'Error → UI Linked',
+      headline: '"If Owner Name is blank, the inline \'Name is required\' warning always shows, and blank text can never overwrite a saved name."',
+      summary: 'A saved Owner Name is mathematically incapable of storing an empty string, and the input\'s error state is wired directly to the draft value.',
+      bullets: [
+        ['Error X always shows UI Y:', 'Whenever the input box is empty, the red warning and screen-reader invalid flag are guaranteed to render.'],
+        ['Saved data is protected:', 'Clicking Save while empty returns a clean validation error and keeps "Ada Lovelace" untouched.'],
+        ['No duplicate submit effects:', 'Failed submissions never trigger downstream save commands.']
+      ],
+      trust: 'Verified across all possible text strings. Injecting a bug that lets an empty string save ("emptyformaccepted") immediately failed compilation.',
+      caveat: 'Guarantees non-empty text and aria-invalid attributes; real screen-reader voice announcements and mobile IME keyboards still benefit from device testing.',
+      receipt: 'Source: examples/core-v0/ViewApi.lean (lines 22–54) & browser/host.mjs (lines 119–127)\nVerified checks: Form.submitted_valid, Form.denial_preserves\nSabotage tests blocked: emptyformaccepted'
+    },
+    members: {
+      title: 'Invited Members · Unique Row IDs',
+      badge: 'Collision-Free',
+      headline: '"Two member rows can never share the same ID—so clicking Remove can never delete the wrong person."',
+      summary: 'Every list render carries a proof that all row IDs are unique and strictly increasing, eliminating classic UI key-collision bugs when reordering or deleting items.',
+      bullets: [
+        ['Zero duplicate keys:', 'Adding or reversing rows is blocked unless every visible row has a distinct identity.'],
+        ['Stable identity across updates:', 'Editing the form or changing seat counts never scrambles or resets existing member rows.'],
+        ['Automatic cleanup on delete:', 'Removing a member immediately invalidates any in-flight tasks tied to that row.']
+      ],
+      trust: 'Verified for arbitrary list lengths and add/remove/reverse orders. A sabotage test with duplicate row key #1 ("rawkeyedduplicates") was caught automatically.',
+      caveat: 'Covers client list identity and reconciliation; server-side email invite delivery still depends on your backend API.',
+      receipt: 'Source: examples/core-v0/ViewApi.lean (lines 56–98) & Candidate.lean (lines 28–48)\nVerified checks: unique_children, identity_stable\nSabotage tests blocked: rawkeyedduplicates'
+    },
+    quote: {
+      title: 'Live Price Quote · Race-Condition Shield',
+      badge: 'Race-Proof',
+      headline: '"Slow or out-of-order network replies can never overwrite a newer quote on screen."',
+      summary: 'Every "Refresh Quote" click mints a numbered ticket tied to the current session. Only the exact ticket currently being awaited is allowed to update the UI.',
+      bullets: [
+        ['Immune to slow responses:', 'If Request #1 finishes after Request #2, Reply #1 is guaranteed to be ignored.'],
+        ['Safe across hot-reloads:', 'Advancing the session drops old pending tickets so stale callbacks from before a reload cannot fire.'],
+        ['Graceful under tight memory:', 'If a response payload is larger than the buffer limit, it refuses cleanly without corrupting state.']
+      ],
+      trust: 'Verified across out-of-order, duplicate, and post-reload reply schedules, plus 13 adversarial mutation variants.',
+      caveat: 'Prevents stale UI overwrites in the client; if a network timeout happens during a payment write, your server still needs idempotency keys.',
+      receipt: 'Source: examples/core-v0/App.lean (lines 74–115)\nVerified checks: stale_ticket, stale_epoch, viewPlan_stale_event\nSabotage tests blocked: StaleReplyAccepted, staleepochaccept'
+    }
+  };
+
+  let state = {
+    seats: 4,
+    savedOwner: 'Ada Lovelace',
+    draftOwner: 'Ada Lovelace',
+    showOwnerError: false,
+    reqSerial: 2,
+    quoteText: '$160/mo (Request #2)',
+    selectedPart: 'screen'
+  };
+
+  function selectPart(partKey) {
+    const d = PARTS[partKey];
+    if (!d) return;
+    state.selectedPart = partKey;
+    document.querySelectorAll('.inspect-box').forEach(el => {
+      el.classList.toggle('selected', el.dataset.part === partKey);
+    });
+    document.getElementById('detail-title').textContent = d.title;
+    document.getElementById('detail-badge').textContent = d.badge;
+    document.getElementById('detail-headline').textContent = d.headline;
+    document.getElementById('detail-summary').textContent = d.summary;
+    const ul = document.getElementById('detail-bullets');
+    ul.replaceChildren();
+    d.bullets.forEach(([bold, rest]) => {
+      const li = document.createElement('li');
+      li.className = 'check-item';
+      const icon = document.createElement('span');
+      icon.className = 'check-icon';
+      icon.textContent = '✓';
+      const copy = document.createElement('span');
+      const strong = document.createElement('strong');
+      strong.textContent = bold + ' ';
+      copy.append(strong, document.createTextNode(rest));
+      li.append(icon, copy);
+      ul.appendChild(li);
+    });
+    document.getElementById('detail-trust').textContent = d.trust;
+    document.getElementById('detail-caveat').textContent = d.caveat;
+    document.getElementById('detail-receipt').textContent = d.receipt;
+  }
+
+  function renderApp(bannerMsg, isProtectedShield = false) {
+    document.getElementById('seat-val').textContent = String(state.seats);
+    document.getElementById('btn-inc').disabled = state.seats >= 10;
+    document.getElementById('btn-dec').disabled = state.seats <= 1;
+    document.getElementById('seat-note').textContent =
+      state.seats >= 10 ? 'Maximum 10 seats reached — + button locked' : 'Within allowed plan range (1–10)';
+
+    const inp = document.getElementById('owner-input');
+    if (inp.value !== state.draftOwner) inp.value = state.draftOwner;
+    inp.setAttribute('aria-invalid', state.showOwnerError ? 'true' : 'false');
+    document.getElementById('owner-error').hidden = !state.showOwnerError;
+    document.getElementById('saved-owner-label').textContent = 'Saved: ' + state.savedOwner;
+    document.getElementById('quote-status').textContent = state.quoteText;
+
+    if (bannerMsg) {
+      const banner = document.getElementById('live-banner');
+      banner.classList.toggle('protected', isProtectedShield);
+      document.getElementById('live-banner-text').textContent = bannerMsg;
+    }
+  }
+
+  document.querySelectorAll('.inspect-box').forEach(box => {
+    box.addEventListener('click', () => selectPart(box.dataset.part));
+  });
+
+  document.getElementById('btn-inc').addEventListener('click', e => {
+    e.stopPropagation();
+    if (state.seats < 10) {
+      state.seats += 1;
+      state.quoteText = `$${state.seats * 40}/mo (Request #${++state.reqSerial})`;
+      renderApp(
+        state.seats === 10
+          ? 'Reached 10 seats — "+ Add Seat" automatically disabled by the 10-seat cap guarantee.'
+          : `Updated to ${state.seats} seats — UI and quote stayed in sync.`,
+        state.seats === 10
+      );
+    }
+    selectPart('seats');
+  });
+
+  document.getElementById('btn-dec').addEventListener('click', e => {
+    e.stopPropagation();
+    if (state.seats > 1) {
+      state.seats -= 1;
+      state.quoteText = `$${state.seats * 40}/mo (Request #${++state.reqSerial})`;
+      renderApp(`Updated to ${state.seats} seats.`);
+    }
+    selectPart('seats');
+  });
+
+  document.getElementById('owner-input').addEventListener('input', e => {
+    state.draftOwner = e.target.value;
+    state.showOwnerError = state.draftOwner.trim() === '';
+    renderApp();
+  });
+
+  document.getElementById('btn-save-owner').addEventListener('click', e => {
+    e.stopPropagation();
+    if (state.draftOwner.trim() === '') {
+      state.showOwnerError = true;
+      renderApp('Shield triggered: Empty name blocked! Inline error shown & "' + state.savedOwner + '" stayed saved.', true);
+    } else {
+      state.savedOwner = state.draftOwner.trim();
+      state.showOwnerError = false;
+      renderApp('Saved new Billing Owner: "' + state.savedOwner + '".');
+    }
+    selectPart('form');
+  });
+
+  document.getElementById('btn-quote').addEventListener('click', e => {
+    e.stopPropagation();
+    state.reqSerial += 1;
+    state.quoteText = `$${state.seats * 40}/mo (Request #${state.reqSerial})`;
+    renderApp(`Issued Ticket #${state.reqSerial} — any slower reply from #${state.reqSerial - 1} will be ignored.`);
+    selectPart('quote');
+  });
+
+  document.querySelectorAll('.scenario-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.scenario-btn').forEach(b => b.classList.toggle('active', b === btn));
+      const sc = btn.dataset.scenario;
+      if (sc === 'normal') {
+        state = { seats: 4, savedOwner: 'Ada Lovelace', draftOwner: 'Ada Lovelace', showOwnerError: false, reqSerial: 2, quoteText: '$160/mo (Request #2)', selectedPart: 'screen' };
+        document.getElementById('screen-status-line').textContent = 'All UI sections in sync · 0 stray network calls';
+        renderApp('Normal state — all inputs valid and synchronized.', false);
+        selectPart('screen');
+      } else if (sc === 'overflow') {
+        state.seats = 10;
+        state.showOwnerError = false;
+        state.draftOwner = state.savedOwner;
+        state.quoteText = '$400/mo (Request #3)';
+        document.getElementById('screen-status-line').textContent = '11th seat click blocked · state rolled back cleanly at 10';
+        renderApp('Tried to add an 11th seat → Blocked! Seat count stayed at 10 and "+ Add Seat" locked.', true);
+        selectPart('seats');
+      } else if (sc === 'empty') {
+        state.draftOwner = '';
+        state.showOwnerError = true;
+        document.getElementById('screen-status-line').textContent = 'Empty submit rolled back · 0 API calls sent';
+        renderApp('Tried saving a blank Owner Name → Blocked! Warning shown & "Ada Lovelace" kept safe.', true);
+        selectPart('form');
+      } else if (sc === 'race') {
+        state.reqSerial = 5;
+        state.quoteText = '$160/mo (Ticket #5 active · Late #4 dropped)';
+        document.getElementById('screen-status-line').textContent = 'Out-of-order Reply #4 ignored · Ticket #5 preserved';
+        renderApp('Simulated slow Reply #4 arriving after Request #5 → Dropped so stale price never flashed!', true);
+        selectPart('quote');
+      }
+    });
+  });
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+      });
+      document.querySelectorAll('.panel').forEach(p => {
+        p.classList.toggle('active', p.id === `panel-${target}`);
+      });
+    });
+  });
+</script>
+</body>
+</html>

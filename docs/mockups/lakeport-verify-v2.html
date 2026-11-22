@@ -1,0 +1,1474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeport Verify — Review main…HEAD (AppSlice)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg-app: #0c0f16;
+    --bg-topbar: #11151f;
+    --bg-sidebar: #0f131c;
+    --bg-canvas: #151a26;
+    --bg-panel: #11151f;
+    --bg-card: #0d1119;
+    --bg-row-hover: #171d2b;
+    --bg-row-active: rgba(59, 130, 246, 0.11);
+    --border: #232a3b;
+    --border-subtle: #1a2030;
+    --text: #edf2f7;
+    --text-secondary: #9aa5b8;
+    --text-muted: #667287;
+
+    --blue: #3b82f6;
+    --blue-soft: rgba(59, 130, 246, 0.15);
+    --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.14);
+    --teal: #14b8a6;
+    --teal-soft: rgba(20, 184, 166, 0.14);
+    --purple: #a855f7;
+    --purple-soft: rgba(168, 85, 247, 0.15);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.14);
+    --slate-soft: rgba(148, 163, 184, 0.12);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-app);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 830px;
+  }
+
+  /* Top Application Bar */
+  .topbar {
+    height: 48px;
+    flex-shrink: 0;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    gap: 14px;
+    position: relative;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 700;
+    font-size: 12px;
+  }
+
+  .brand-name { font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+  .sep { color: var(--text-muted); }
+  .target-path { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+
+  .seg-tabs {
+    display: inline-flex;
+    background: #090c12;
+    padding: 3px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active { background: #1d2433; color: var(--text); }
+  .seg-count { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+  .seg-btn.active .seg-count { color: #93c5fd; }
+
+  /* 5-Link Receipt Chain */
+  .chain-trigger {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: #0b0f17;
+    color: var(--text-secondary);
+    border-radius: 7px;
+    padding: 5px 11px;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .chain-trigger:hover { border-color: #364158; color: var(--text); }
+
+  .chain-nodes {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+  }
+
+  .c-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  .c-dot.hollow {
+    background: transparent;
+    border: 1.75px solid var(--amber);
+  }
+
+  .c-line {
+    width: 9px;
+    height: 1.5px;
+    background: #2f3a52;
+  }
+
+  .chain-popover {
+    display: none;
+    position: absolute;
+    top: 52px;
+    right: 18px;
+    width: 390px;
+    background: #141926;
+    border: 1px solid #2e384f;
+    border-radius: 9px;
+    padding: 13px 15px;
+    box-shadow: 0 20px 44px rgba(0,0,0,0.55);
+    z-index: 40;
+    font-size: 12px;
+  }
+
+  .chain-popover.open { display: block; }
+  .chain-popover h4 { margin: 0 0 8px; font-size: 12px; color: var(--text); }
+  .chain-step { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border-subtle); }
+  .chain-step:last-child { border-bottom: 0; }
+
+  /* Workspace 3-Column Layout */
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 194px 418px minmax(0, 1fr);
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    padding: 15px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .nav-group-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
+    color: var(--text-muted);
+    padding: 0 10px 6px;
+  }
+
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 16px;
+  }
+
+  .nav-item {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .nav-item:hover { background: var(--bg-row-hover); color: var(--text); }
+  .nav-item.active { background: var(--blue-soft); color: #dbeafe; font-weight: 500; }
+
+  .delta-mini {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    display: inline-flex;
+    gap: 4px;
+  }
+
+  .d-add { color: var(--green); }
+  .d-rem { color: var(--red); }
+  .d-mod { color: var(--amber); }
+
+  .epistemic-ledger {
+    border-top: 1px solid var(--border);
+    padding: 12px 10px 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+  }
+
+  .ledger-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+
+  .ledger-row {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .ledger-val { font-family: var(--font-mono); color: var(--text); }
+
+  /* Center Stage: Live Wasm Binary + Witness Strip + Causal Slice */
+  .stage {
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(#242d42 1px, transparent 1px);
+    background-size: 16px 16px;
+    border-right: 1px solid var(--border);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .stage-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .wasm-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  .probe-stat {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    background: #0f131d;
+    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  /* Actual App Viewport */
+  .browser-window {
+    background: #f6f8fa;
+    color: #0f172a;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    box-shadow: 0 16px 34px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+  }
+
+  .browser-bar {
+    background: #eef2f6;
+    border-bottom: 1px solid #dde3ec;
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .traffic-dots { display: flex; gap: 5px; }
+  .traffic-dots span { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; }
+
+  .url-pill {
+    flex: 1;
+    background: #ffffff;
+    border: 1px solid #dce3ec;
+    border-radius: 5px;
+    padding: 2px 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .app-canvas {
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .lp-card {
+    position: relative;
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 8px;
+    padding: 10px 12px;
+    cursor: pointer;
+    transition: box-shadow 0.14s, border-color 0.14s;
+  }
+
+  .lp-card:hover { border-color: #94a3b8; }
+
+  .lp-card.inspected {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  }
+
+  .lp-card.warn-focus {
+    border-color: #d97706;
+    box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
+  }
+
+  .inspect-tag {
+    display: none;
+    position: absolute;
+    top: -9px;
+    right: 10px;
+    background: #2563eb;
+    color: #ffffff;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  .lp-card.inspected .inspect-tag { display: inline-block; }
+  .lp-card.warn-focus .inspect-tag { display: inline-block; background: #d97706; }
+
+  .counter-row { display: flex; align-items: center; justify-content: space-between; }
+  .counter-readout { display: flex; align-items: baseline; gap: 8px; }
+  .counter-num { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; color: #0f172a; }
+  .counter-caption { font-size: 12px; color: #64748b; }
+
+  .lp-btn {
+    appearance: none;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .lp-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .lp-btn-primary { background: #0f172a; border-color: #0f172a; color: #ffffff; }
+
+  .form-stack { display: flex; flex-direction: column; gap: 5px; }
+  .form-label-row { display: flex; justify-content: space-between; align-items: center; }
+  .form-label { font-size: 12px; font-weight: 600; color: #1e293b; }
+  .saved-chip { font-size: 11px; color: #64748b; font-family: var(--font-mono); }
+  .form-controls { display: flex; gap: 7px; position: relative; }
+
+  .lp-input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    color: #0f172a;
+    background: #ffffff;
+  }
+
+  .lp-input[aria-invalid="true"] { border-color: #dc2626; background: #fef2f2; }
+  .lp-err-msg { font-size: 11px; font-weight: 600; color: #dc2626; }
+
+  .rows-list { display: flex; flex-direction: column; gap: 5px; }
+  .row-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .row-key { font-family: var(--font-mono); font-size: 10.5px; color: #64748b; margin-right: 6px; }
+  .lp-btn-sm { padding: 2px 7px; font-size: 11px; }
+
+  .search-row { display: flex; align-items: center; justify-content: space-between; }
+  .search-status { font-size: 11.5px; color: #475569; font-family: var(--font-mono); }
+
+  /* Witness Replay & Causal Slice Strips */
+  .power-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .power-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+  }
+
+  .power-note {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--text-secondary);
+  }
+
+  .trace-steps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .t-step {
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #171e2d;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .t-step.commit { color: #bbf7d0; border-color: rgba(34, 197, 94, 0.35); }
+  .t-step.reject {
+    color: #fde68a;
+    border: 1px dashed var(--amber);
+    background: rgba(245, 158, 11, 0.1);
+    font-weight: 600;
+  }
+
+  .t-arrow { color: var(--text-muted); font-size: 11px; }
+
+  .trace-verdict {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .slice-ribbon {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto 1fr;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+  }
+
+  .slice-cell {
+    background: #0d1119;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 5px 7px;
+    min-width: 0;
+  }
+
+  .slice-k {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 1px;
+  }
+
+  .slice-v {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.3;
+    color: var(--text);
+  }
+
+  /* Right Main Panel: Guarantee Diff & Epistemic Claims */
+  .inspector {
+    background: var(--bg-panel);
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+  }
+
+  .mode-pane { display: none; flex-direction: column; gap: 15px; }
+  .mode-pane.active { display: flex; }
+
+  .diff-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .diff-title-wrap h1 {
+    margin: 0 0 3px;
+    font-size: 16.5px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+
+  .diff-summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+
+  .ds-add { color: var(--green); }
+  .ds-rem { color: var(--red); }
+  .ds-mod { color: var(--amber); }
+  .ds-dim { color: var(--text-secondary); }
+
+  .grade-legend {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  /* Claim Groups */
+  .claim-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+  }
+
+  .group-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
+    color: var(--text-muted);
+  }
+
+  .group-note {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .claim-list {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-card);
+    overflow: hidden;
+  }
+
+  .c-item {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .c-item:last-child { border-bottom: 0; }
+
+  .c-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8.5px 12px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+
+  .c-row:hover { background: var(--bg-row-hover); }
+  .c-item.playing .c-row { background: var(--bg-row-active); }
+
+  .c-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  /* Diff Marker (+, -, ~, =, !) */
+  .diff-mark {
+    width: 16px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  .dm-add { color: var(--green); }
+  .dm-rem { color: var(--red); }
+  .dm-mod { color: var(--amber); }
+  .dm-eq  { color: var(--text-muted); }
+
+  /* Non-Ordinal Epistemic Grade Badge */
+  .grade {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    letter-spacing: 0.02em;
+  }
+
+  .g-proved  { background: var(--green-soft); color: #4ade80; }
+  .g-type    { background: var(--teal-soft); color: #2dd4bf; }
+  .g-defined { background: var(--blue-soft); color: #93c5fd; }
+  .g-probe   { background: var(--amber-soft); color: #fbbf24; }
+  .g-removed { background: var(--red-soft); color: #f87171; }
+  .g-host    { background: var(--slate-soft); color: #94a3b8; }
+
+  .c-sentence {
+    color: var(--text);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .c-sentence.struck {
+    color: var(--text-secondary);
+    text-decoration: line-through;
+    text-decoration-color: rgba(239, 68, 68, 0.55);
+  }
+
+  .c-sentence strong { font-weight: 600; color: #ffffff; }
+
+  .tok {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--slate-soft);
+    color: #e2e8f0;
+  }
+
+  .c-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .play-btn {
+    appearance: none;
+    border: 1px solid #2b354b;
+    background: #141a28;
+    color: #cbd5e1;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .play-btn:hover { border-color: var(--blue); color: #ffffff; }
+  .c-item.playing .play-btn { background: var(--blue); border-color: var(--blue); color: #ffffff; }
+
+  .src-ref {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    min-width: 78px;
+    text-align: right;
+  }
+
+  /* Single-Row Expandable Evidence Drawer */
+  .c-drawer {
+    display: none;
+    padding: 9px 14px 10px 36px;
+    background: #0a0d14;
+    border-top: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    gap: 4px;
+    flex-direction: column;
+  }
+
+  .c-item.expanded .c-drawer { display: flex; }
+
+  .drawer-kv {
+    display: flex;
+    gap: 10px;
+  }
+
+  .dk { color: var(--text-muted); min-width: 82px; }
+  .dv { color: #cbd5e1; }
+
+  /* Versions Migration Table */
+  .mig-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg-card);
+    font-size: 12.5px;
+  }
+
+  .mig-table th, .mig-table td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .mig-table th {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    background: #131824;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Studio Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <span class="brand-name">Lakeport Verify</span>
+      <span class="sep">/</span>
+      <span class="target-path">AppSlice (main…HEAD)</span>
+    </div>
+
+    <div class="seg-tabs" role="tablist">
+      <button class="seg-btn active" type="button" data-mode="review">
+        Review main…HEAD <span class="seg-count">5 Δ</span>
+      </button>
+      <button class="seg-btn" type="button" data-mode="inspect">
+        All Claims <span class="seg-count">12</span>
+      </button>
+      <button class="seg-btn" type="button" data-mode="versions">
+        Session Upgrade <span class="seg-count">312 / 329</span>
+      </button>
+    </div>
+
+    <button class="chain-trigger" id="chain-btn" type="button" title="Inspect artifact &amp; proof receipt chain">
+      <span class="chain-nodes">
+        <span class="c-dot"></span><span class="c-line"></span>
+        <span class="c-dot"></span><span class="c-line"></span>
+        <span class="c-dot hollow"></span><span class="c-line"></span>
+        <span class="c-dot"></span><span class="c-line"></span>
+        <span class="c-dot"></span>
+      </span>
+      <span>Receipt chain · 1 unproved link</span>
+    </button>
+
+    <div class="chain-popover" id="chain-pop">
+      <h4>Artifact &amp; Trust Chain (lakeport.verify/v1)</h4>
+      <div class="chain-step"><span>● Source SHA</span><span class="tok">7b5e1e0a</span></div>
+      <div class="chain-step"><span>● Lean 4.35 Kernel</span><span class="tok">0 sorryAx · propext, Quot.sound</span></div>
+      <div class="chain-step"><span style="color:var(--amber)">○ Model → C → Wasm</span><span class="tok">Trusted compiler (no proof)</span></div>
+      <div class="chain-step"><span>● Binary Vectors</span><span class="tok">64/64 pass on 9d41c2f0.wasm</span></div>
+      <div class="chain-step"><span>● Live Preview Hash</span><span class="tok">9d41c2f0 == loaded</span></div>
+    </div>
+  </header>
+
+  <!-- 3-Pane Workspace -->
+  <div class="workspace">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div>
+        <div class="nav-group-label">Target</div>
+        <div class="nav-list">
+          <button class="nav-item active" type="button" data-scope="all">
+            <span>AppSlice</span>
+            <span class="delta-mini"><span class="d-add">+2</span><span class="d-rem">−1</span><span class="d-mod">~1</span></span>
+          </button>
+        </div>
+
+        <div class="nav-group-label">Slices</div>
+        <div class="nav-list">
+          <button class="nav-item" type="button" data-scope="counter">
+            <span>Counter</span>
+            <span class="delta-mini"><span class="d-add">+2</span></span>
+          </button>
+          <button class="nav-item" type="button" data-scope="form">
+            <span>Form</span>
+            <span class="delta-mini"><span class="d-mod">1 probe</span></span>
+          </button>
+          <button class="nav-item" type="button" data-scope="rows">
+            <span>KeyedList</span>
+            <span class="delta-mini"><span class="d-rem">−1</span></span>
+          </button>
+          <button class="nav-item" type="button" data-scope="search">
+            <span>Async Request</span>
+            <span class="delta-mini"><span class="d-mod">~1</span></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="epistemic-ledger">
+        <div class="ledger-title">Evidence Composition</div>
+        <div class="ledger-row"><span>Proved (∀ states)</span><span class="ledger-val">4</span></div>
+        <div class="ledger-row"><span>By type</span><span class="ledger-val">2</span></div>
+        <div class="ledger-row"><span>View defs</span><span class="ledger-val">3</span></div>
+        <div class="ledger-row"><span>Wasm BFS (d=6)</span><span class="ledger-val">1,204</span></div>
+        <div class="ledger-row"><span>Host imports</span><span class="ledger-val">2 unchecked</span></div>
+      </div>
+    </aside>
+
+    <!-- Center Stage: Compiled Wasm + Witness Replay + Causal Slice -->
+    <section class="stage">
+      <div class="stage-toolbar">
+        <span class="wasm-pill">
+          <span class="live-dot"></span>
+          <span>Wasm · 9d41c2f0</span>
+        </span>
+        <span class="probe-stat">0 traps · 1,204 states</span>
+      </div>
+
+      <!-- Real Rendered App Window -->
+      <div class="browser-window">
+        <div class="browser-bar">
+          <div class="traffic-dots"><span></span><span></span><span></span></div>
+          <div class="url-pill">
+            <span>wasm://AppSlice.view</span>
+            <span id="w-step-badge">replay step 11 / 11</span>
+          </div>
+        </div>
+
+        <div class="app-canvas">
+          <!-- Counter Card (Active Witness Replay) -->
+          <div class="lp-card inspected" data-el="counter" id="el-counter">
+            <span class="inspect-tag" id="tag-counter">Counter · boundary .cap</span>
+            <div class="counter-row">
+              <div class="counter-readout">
+                <span class="counter-num" id="v-count">10</span>
+                <span class="counter-caption">Counter</span>
+              </div>
+              <button class="lp-btn" id="v-inc" type="button" disabled>Increment</button>
+            </div>
+          </div>
+
+          <!-- Form Card -->
+          <div class="lp-card" data-el="form" id="el-form">
+            <span class="inspect-tag" id="tag-form">Form · Submit enabled on ""</span>
+            <div class="form-stack">
+              <div class="form-label-row">
+                <label class="form-label" for="v-name">Name</label>
+                <span class="saved-chip" id="v-saved">submitted: "Ada"</span>
+              </div>
+              <div class="form-controls">
+                <input class="lp-input" id="v-name" type="text" value="Ada" aria-invalid="false">
+                <button class="lp-btn lp-btn-primary" id="v-submit" type="button">Submit</button>
+              </div>
+              <div class="lp-err-msg" id="v-err" hidden>Required</div>
+            </div>
+          </div>
+
+          <!-- KeyedList Card -->
+          <div class="lp-card" data-el="rows" id="el-rows">
+            <span class="inspect-tag">KeyedList</span>
+            <div class="rows-list">
+              <div class="row-item">
+                <span><span class="row-key">#1</span>One</span>
+                <button class="lp-btn lp-btn-sm" type="button">Remove</button>
+              </div>
+              <div class="row-item">
+                <span><span class="row-key">#2</span>Two</span>
+                <button class="lp-btn lp-btn-sm" type="button">Remove</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Search Card -->
+          <div class="lp-card" data-el="search" id="el-search">
+            <span class="inspect-tag">Async Request</span>
+            <div class="search-row">
+              <button class="lp-btn" id="v-search" type="button">Search</button>
+              <span class="search-status" id="v-status">none</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1. Witness Replay Strip -->
+      <div class="power-card">
+        <div class="power-head">
+          <span id="trace-title">Witness Replay · .cap</span>
+          <span class="power-note">1 Wasm run (not proof)</span>
+        </div>
+        <div class="trace-steps" id="trace-pills">
+          <span class="t-step commit">● init (0)</span>
+          <span class="t-arrow">→</span>
+          <span class="t-step commit">● +1 ×10 (10)</span>
+          <span class="t-arrow">→</span>
+          <span class="t-step reject">◌ +1 → .cap</span>
+        </div>
+        <div class="trace-verdict" id="trace-verdict">
+          state hash a4f9 == a4f9 · 0 commands emitted
+        </div>
+      </div>
+
+      <!-- 2. 3-Cell Causal Slice Ribbon (graphOf + ReadM) -->
+      <div class="power-card">
+        <div class="power-head">
+          <span>Causal Slice (graphOf)</span>
+          <span class="power-note" id="slice-target">Increment</span>
+        </div>
+        <div class="slice-ribbon">
+          <div class="slice-cell">
+            <div class="slice-k">Writers</div>
+            <div class="slice-v" id="sl-write">+1, restore</div>
+          </div>
+          <span class="t-arrow">→</span>
+          <div class="slice-cell">
+            <div class="slice-k">State</div>
+            <div class="slice-v" id="sl-state">Counter.count</div>
+          </div>
+          <span class="t-arrow">→</span>
+          <div class="slice-cell">
+            <div class="slice-k">Readers</div>
+            <div class="slice-v" id="sl-ui">Count, +1 btn</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Panel: Guarantee Diff & Honest Epistemic Grades -->
+    <main class="inspector">
+      <!-- MODE 1: REVIEW main...HEAD -->
+      <div class="mode-pane active" id="pane-review">
+        <div class="diff-banner">
+          <div class="diff-title-wrap">
+            <h1>Guarantee Diff · main → HEAD</h1>
+            <div class="diff-summary-strip">
+              <span class="ds-add">+2 added</span>
+              <span>·</span>
+              <span class="ds-rem">−1 removed</span>
+              <span>·</span>
+              <span class="ds-mod">~1 assumes more</span>
+              <span>·</span>
+              <span class="ds-mod">1 probe finding</span>
+              <span>·</span>
+              <span class="ds-dim">212/214 base traces identical</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 1: Regressions & Probe Findings -->
+        <div class="claim-group">
+          <div class="group-header">
+            <span class="group-title">Regressions &amp; Probe Findings (3)</span>
+            <span class="group-note">Requires reviewer sign-off</span>
+          </div>
+          <div class="claim-list">
+            <div class="c-item" data-scope="rows" data-witness="removed">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-rem">−</span>
+                  <span class="grade g-removed">REMOVED ∀</span>
+                  <span class="c-sentence struck">
+                    <span class="tok">rows.remove(k)</span> purges <span class="tok">pending[k]</span> and <span class="tok">answers[k]</span> in same step
+                  </span>
+                </div>
+                <div class="c-right">
+                  <span class="src-ref">Candidate.lean</span>
+                </div>
+              </div>
+              <div class="c-drawer">
+                <div class="drawer-kv"><span class="dk">base id</span><span class="dv">stmt#88f12c (clean_remove_purges_row_tickets) — missing in HEAD bundle</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="search" data-witness="stale">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-mod">~</span>
+                  <span class="grade g-proved">PROVED ∀</span>
+                  <span class="c-sentence">
+                    <span class="tok">Event.reply</span> rejects unless <span class="tok">ticket == active</span> <strong>(+1 assumption)</strong>
+                  </span>
+                </div>
+                <div class="c-right">
+                  <button class="play-btn" type="button" data-play="stale">▶ Replay</button>
+                  <span class="src-ref">App.lean:107</span>
+                </div>
+              </div>
+              <div class="c-drawer">
+                <div class="drawer-kv"><span class="dk">diff</span><span class="dv">telescope grew: added premise (h_pending : s.pending = true)</span></div>
+                <div class="drawer-kv"><span class="dk">axioms</span><span class="dv">propext, Quot.sound · guarded by: StaleReplyAccepted.lean</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="form" data-witness="submit">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-mod">◇</span>
+                  <span class="grade g-probe">WASM PROBE</span>
+                  <span class="c-sentence">
+                    <span class="tok">Button "Submit"</span> enabled in <span class="tok">42</span> states where <span class="tok">form.submit</span> rejects <span class="tok">.required</span>
+                  </span>
+                </div>
+                <div class="c-right">
+                  <button class="play-btn" type="button" data-play="submit">▶ Show</button>
+                  <span class="src-ref">ViewApi.lean:47</span>
+                </div>
+              </div>
+              <div class="c-drawer">
+                <div class="drawer-kv"><span class="dk">witness</span><span class="dv">ButtonProps.enabled = true constant while Form.validate "" = .error .required</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 2: Added Guarantees in HEAD (One Expanded to Show Evidence Drawer) -->
+        <div class="claim-group">
+          <div class="group-header">
+            <span class="group-title">Added in HEAD (2)</span>
+            <span class="group-note">Click any row to inspect statement &amp; axioms</span>
+          </div>
+          <div class="claim-list">
+            <div class="c-item playing expanded" data-scope="counter" data-witness="cap">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-add">+</span>
+                  <span class="grade g-type">BY TYPE</span>
+                  <span class="c-sentence">
+                    <span class="tok">Counter.count</span> <strong>stays within</strong> <span class="tok">0 .. 10</span> <span>(tightened from <span class="tok">0 .. 99</span>)</span>
+                  </span>
+                </div>
+                <div class="c-right">
+                  <button class="play-btn" type="button" data-play="cap">■ Playing</button>
+                  <span class="src-ref">ViewApi.lean:6</span>
+                </div>
+              </div>
+              <div class="c-drawer">
+                <div class="drawer-kv"><span class="dk">statement</span><span class="dv">Counter.State.bounded : s.count ≤ 10  (displayOnly structural view)</span></div>
+                <div class="drawer-kv"><span class="dk">guarded by</span><span class="dv">mutant:bound11 (compile rejected) · 17/329 main snapshots reject .count on migrate</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="counter" data-witness="cap">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-add">+</span>
+                  <span class="grade g-defined">DEFINED</span>
+                  <span class="c-sentence">
+                    <span class="tok">Button "Increment"</span> sets <span class="tok">enabled := (count &lt; 10)</span> <span>(view formula; no ↔ theorem)</span>
+                  </span>
+                </div>
+                <div class="c-right">
+                  <span class="src-ref">ViewApi.lean:15</span>
+                </div>
+              </div>
+              <div class="c-drawer">
+                <div class="drawer-kv"><span class="dk">note</span><span class="dv">Direct AST expression in Counter.view; matches .cap guard in all 1,204 explored states</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 3: Unchanged Intact Claims -->
+        <div class="claim-group">
+          <div class="group-header">
+            <span class="group-title">Unchanged Guarantees (5)</span>
+            <span class="group-note">Identical statementId in main &amp; HEAD</span>
+          </div>
+          <div class="claim-list">
+            <div class="c-item" data-scope="all">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-eq">=</span>
+                  <span class="grade g-proved">PROVED ∀</span>
+                  <span class="c-sentence">Every event returns a valid <span class="tok">CheckedView</span> or a typed error (model)</span>
+                </div>
+                <div class="c-right"><span class="src-ref">App.lean:178</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="all">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-eq">=</span>
+                  <span class="grade g-proved">PROVED ∀</span>
+                  <span class="c-sentence">Rejected events keep prior <span class="tok">State</span> and emit <span class="tok">[]</span> commands</span>
+                </div>
+                <div class="c-right"><span class="src-ref">App.lean:181</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="form">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-eq">=</span>
+                  <span class="grade g-type">BY TYPE</span>
+                  <span class="c-sentence"><span class="tok">Form.submitted</span> holds <span class="tok">none</span> or <span class="tok">value != ""</span></span>
+                </div>
+                <div class="c-right"><span class="src-ref">ViewApi.lean:25</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="form">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-eq">=</span>
+                  <span class="grade g-defined">DEFINED</span>
+                  <span class="c-sentence"><span class="tok">Input "Name"</span> sets <span class="tok">error := "Required"</span> when <span class="tok">draft == ""</span></span>
+                </div>
+                <div class="c-right"><span class="src-ref">ViewApi.lean:46</span></div>
+              </div>
+            </div>
+
+            <div class="c-item" data-scope="rows">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-eq">=</span>
+                  <span class="grade g-proved">PROVED ∀</span>
+                  <span class="c-sentence"><span class="tok">KeyedList.children</span> has no duplicate <span class="tok">(owner, lifetime, key)</span></span>
+                </div>
+                <div class="c-right"><span class="src-ref">ViewApi.lean:81</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 4: Wasm Import & Command Boundaries -->
+        <div class="claim-group">
+          <div class="group-header">
+            <span class="group-title">Host Surface (Extracted from Command &amp; Wasm Imports)</span>
+            <span class="group-note">1 added in HEAD</span>
+          </div>
+          <div class="claim-list">
+            <div class="c-item" data-scope="search">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-add">+</span>
+                  <span class="grade g-host">UNCHECKED</span>
+                  <span class="c-sentence">Wasm import <span class="tok">env.lp_cmd_fetch</span> (<span class="tok">Command.fetch</span>) — network handler unverified</span>
+                </div>
+                <div class="c-right"><span class="src-ref">import #1</span></div>
+              </div>
+            </div>
+            <div class="c-item" data-scope="all">
+              <div class="c-row">
+                <div class="c-left">
+                  <span class="diff-mark dm-eq">=</span>
+                  <span class="grade g-host">UNCHECKED</span>
+                  <span class="c-sentence">DOM patcher <span class="tok">FixedDom</span> (smoke-tested Chrome 156/Linux only; CSS &amp; IME unproved)</span>
+                </div>
+                <div class="c-right"><span class="src-ref">host.mjs</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 2: ALL CLAIMS (INSPECT VIEW) -->
+      <div class="mode-pane" id="pane-inspect">
+        <div class="diff-banner">
+          <div class="diff-title-wrap">
+            <h1>All Current Claims · HEAD</h1>
+            <div class="diff-summary-strip">
+              <span class="ds-dim">4 proved (∀) · 2 by type · 3 defined · 1 probe finding · 2 unchecked host imports</span>
+            </div>
+          </div>
+        </div>
+        <p style="margin:0;color:var(--text-secondary);">Switch back to <strong>Review main…HEAD</strong> to see the semantic guarantee diff against base.</p>
+      </div>
+
+      <!-- MODE 3: SESSION UPGRADE / MIGRATION MATRIX -->
+      <div class="mode-pane" id="pane-versions">
+        <div class="diff-banner">
+          <div class="diff-title-wrap">
+            <h1>Session Upgrade Probe · main Snapshot → HEAD.migrate</h1>
+            <div class="diff-summary-strip">
+              <span class="ds-add">312 states restore cleanly</span>
+              <span>·</span>
+              <span class="ds-mod">17 states rejected (.count &gt; 10)</span>
+            </div>
+          </div>
+        </div>
+        <table class="mig-table">
+          <thead>
+            <tr>
+              <th>main Snapshot Partition</th>
+              <th>Sampled States</th>
+              <th>HEAD.restore Result</th>
+              <th>Post-Restore Guarantee</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="tok">schema == 1 &amp;&amp; count &lt;= 10</span></td>
+              <td class="tok">312</td>
+              <td><span class="grade g-proved">RESTORED</span></td>
+              <td>Advances <span class="tok">epoch.reload + 1</span>; clears old pending tickets</td>
+            </tr>
+            <tr>
+              <td><span class="tok">schema == 1 &amp;&amp; count in 11..99</span></td>
+              <td class="tok">17</td>
+              <td><span class="grade g-probe">REJECTED · .count</span></td>
+              <td>Keeps prior live session (<span class="tok">restore_rejected</span> theorem)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  const WITNESSES = {
+    cap: {
+      el: 'counter',
+      warn: false,
+      stepBadge: 'replay step 11 / 11',
+      count: '10',
+      incDisabled: true,
+      draft: 'Ada',
+      err: false,
+      saved: 'submitted: "Ada"',
+      status: 'none',
+      title: 'Witness Replay · .cap',
+      steps: [
+        ['commit', '● init (0)'],
+        ['commit', '● +1 ×10 (10)'],
+        ['reject', '◌ +1 → .cap']
+      ],
+      verdict: 'state hash unchanged (a4f9 == a4f9) · 0 commands',
+      sliceTarget: 'Increment',
+      write: '+1, restore',
+      state: 'Counter.count',
+      ui: 'Count, +1 btn'
+    },
+    submit: {
+      el: 'form',
+      warn: true,
+      stepBadge: 'probe witness 1 / 42',
+      count: '0',
+      incDisabled: false,
+      draft: '',
+      err: true,
+      saved: 'submitted: "Ada"',
+      status: 'none',
+      title: 'Wasm Probe Witness · Submit Rejects While Enabled',
+      steps: [
+        ['commit', '● edit("Ada")'],
+        ['commit', '● submit ("Ada")'],
+        ['commit', '● edit("")'],
+        ['reject', '◌ click Submit → .required']
+      ],
+      verdict: 'Button "Submit" enabled=true, yet form.submit rejects .required (submitted kept "Ada")',
+      sliceTarget: 'Button "Submit"',
+      write: 'form.edit, form.submit',
+      state: 'Form.draft, submitted',
+      ui: 'Input "Name", Submit'
+    },
+    stale: {
+      el: 'search',
+      warn: false,
+      stepBadge: 'replay step 4 / 4',
+      count: '3',
+      incDisabled: false,
+      draft: 'Ada',
+      err: false,
+      saved: 'submitted: "Ada"',
+      status: 'Pending (ticket #2)',
+      title: 'Witness Replay · Stale Async Ticket Dropped',
+      steps: [
+        ['commit', '● request (#1)'],
+        ['commit', '● request (#2)'],
+        ['reject', '◌ reply(#1, 42) → .staleReply']
+      ],
+      verdict: 'mismatched ticket #1 != active #2 · state unchanged · 0 commands',
+      sliceTarget: 'Async Request',
+      write: 'request, reply, reload',
+      state: 'epoch, serial, pending',
+      ui: 'Search, Status Text'
+    }
+  };
+
+  function applyWitness(key) {
+    const w = WITNESSES[key];
+    if (!w) return;
+
+    document.getElementById('w-step-badge').textContent = w.stepBadge;
+    document.getElementById('v-count').textContent = w.count;
+    document.getElementById('v-inc').disabled = w.incDisabled;
+    const inp = document.getElementById('v-name');
+    inp.value = w.draft;
+    inp.setAttribute('aria-invalid', w.err ? 'true' : 'false');
+    document.getElementById('v-err').hidden = !w.err;
+    document.getElementById('v-saved').textContent = w.saved;
+    document.getElementById('v-status').textContent = w.status;
+
+    document.querySelectorAll('.lp-card').forEach(c => {
+      c.classList.remove('inspected', 'warn-focus');
+      if (c.dataset.el === w.el) {
+        c.classList.add(w.warn ? 'warn-focus' : 'inspected');
+      }
+    });
+
+    document.getElementById('trace-title').textContent = w.title;
+    const pills = document.getElementById('trace-pills');
+    pills.replaceChildren();
+    w.steps.forEach(([kind, text], idx) => {
+      if (idx > 0) {
+        const arr = document.createElement('span');
+        arr.className = 't-arrow';
+        arr.textContent = '→';
+        pills.appendChild(arr);
+      }
+      const sp = document.createElement('span');
+      sp.className = `t-step ${kind}`;
+      sp.textContent = text;
+      pills.appendChild(sp);
+    });
+    document.getElementById('trace-verdict').textContent = w.verdict;
+
+    document.getElementById('slice-target').textContent = w.sliceTarget;
+    document.getElementById('sl-write').textContent = w.write;
+    document.getElementById('sl-state').textContent = w.state;
+    document.getElementById('sl-ui').textContent = w.ui;
+
+    document.querySelectorAll('.c-item').forEach(item => {
+      const match = item.dataset.witness === key;
+      item.classList.toggle('playing', match);
+      const btn = item.querySelector('.play-btn');
+      if (btn) {
+        btn.textContent = btn.dataset.play === key ? '■ Playing' : (btn.dataset.play === 'submit' ? '▶ Show' : '▶ Replay');
+      }
+    });
+  }
+
+  document.querySelectorAll('.play-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      applyWitness(btn.dataset.play);
+    });
+  });
+
+  document.querySelectorAll('.c-item').forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.querySelector('.c-drawer')) {
+        item.classList.toggle('expanded');
+      }
+      if (item.dataset.witness && WITNESSES[item.dataset.witness]) {
+        applyWitness(item.dataset.witness);
+      }
+    });
+  });
+
+  document.querySelectorAll('.lp-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const map = { counter: 'cap', form: 'submit', search: 'stale' };
+      if (map[card.dataset.el]) applyWitness(map[card.dataset.el]);
+    });
+  });
+
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b === btn));
+      const scope = btn.dataset.scope;
+      document.querySelectorAll('#pane-review .c-item').forEach(item => {
+        const s = item.dataset.scope;
+        item.hidden = scope !== 'all' && s !== scope && s !== 'all';
+      });
+    });
+  });
+
+  document.querySelectorAll('.seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+      const mode = btn.dataset.mode;
+      document.querySelectorAll('.mode-pane').forEach(p => p.classList.toggle('active', p.id === `pane-${mode}`));
+    });
+  });
+
+  document.getElementById('chain-btn').addEventListener('click', () => {
+    document.getElementById('chain-pop').classList.toggle('open');
+  });
+</script>
+</body>
+</html>

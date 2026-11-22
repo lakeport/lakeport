@@ -1,0 +1,11 @@
+# One display-assisted authoring trial
+
+2026-11-10. One fresh Fable5.2 answer passed the preregistered task. This is a single authoring result, not a measured advantage over previous tooling or another model.
+
+Before generating the display, the parent froze `publish_rejected_atomic` as a new root, the question, exact record/source bytes and five assessment criteria in `experiments/context-authoring-cold-v1/preregistration.json` (SHA256 `1d0032c66893ae578c0518ca7416529e85c3f0254c42631c7c82a4aff9cfddd5`). The root differs from the earlier failed `publish_accepted_exact_tree` interpretation. The generated complete display contains 124,007 bytes and passed the independent structural consumer before delegation.
+
+The fresh agent received only the question and display, with instructions not to inspect source, private rubric or previous answers and not to execute Lean. The observed activity contains those two reads and the answer write; no checker or other source read appears. This is a task protocol and observed tool trace, not a sandbox guarantee. The shared-workspace checkpoint also listed concurrent parent/coordinator changes, which are not child tool actions.
+
+The answer recovered the exact rejection-field premise, state-and-command conjunction and explicit implicit-argument ordering. It supplied a wrapper applying the named theorem and explicitly excluded DOM or remote-effect rollback. The parent extracted the single Lean block without edits, compiled it against the pinned accepted Core artifacts on the first check, and audited its closure: `propext` and `Quot.sound`. There was no repair, feedback or retry. All five frozen criteria passed; `assessment.json` binds the answer, input, code, artifact and check logs.
+
+The bundle still says displayOnly, claim unknown, freshness/sourceBinding unknown and kernelReplay notPerformed. A successful local wrapper check does not rewrite those metadata dimensions. The parent used bound cached Core dependencies, not a new full transitive source build. The earlier cold failure remains failed; differing roots, questions and input sizes prevent causal comparison. This result supports continued use and evaluation of exact structural displays for authoring, not general agent reliability or framework completion.

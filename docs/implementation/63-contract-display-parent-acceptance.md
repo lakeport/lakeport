@@ -1,0 +1,15 @@
+# Exact contract display: bounded acceptance
+
+2026-11-10. The occurrence-scoped structural display and independent consumer are accepted for a new, separately preregistered authoring exercise. This is not semantic interpretation, activation permission or evidence of an agent advantage.
+
+The producer in report56 renders validated statement nodes with occurrence paths, binder identities, explicit application arguments and visible omissions. The independent consumer derives the canonical display separately from the published schema and exact record. It shares Canon/Bundle/Codec and the pinned toolchain; this is not an independent exporter or kernel. The original failed cold interpretation remains failed.
+
+The parent campaign in `experiments/context-display-parent/check.py` freshly reproduced the original Core response byte-for-byte and checked it with the independent executable. It rebuilt the unchanged activation checker from bound source. On the smaller accepted fixture bundle, a genuine policy reaches the expected `source binding unknown` refusal; substituting the display as policy rejects with `unknown or missing policy fields`, and using the display digest as an axiom type digest rejects with `axiom type hash differs`. These tests establish rejection of those substitutions, not successful activation.
+
+A copied fixture bundle first passes the actual independent verifier (433 files). Adding only `display.json` then rejects with `extra file or symlink in bundle`. The final verification binds 81 inputs and its additional checker/output files; the parent rehashed all 104 resulting path entries without mismatch. Nine recorded executions comprise two fresh display checks, two build commands, three activation checks and two file-set checks, not nine independent semantic cases.
+
+Failures remain preserved: an initial activation-binary provenance setup gap; a 90-second Core activation control timeout; and an extra-file test that initially failed because copied sibling attempt metadata was absent. The last case initially received false credit from an exit-code-only assertion. That verification is withdrawn and archived under `historical/extra-file-setup-false-credit`. The corrected campaign copies the required metadata, requires the unchanged control to pass and checks the specific rejection diagnostic. No setup failure receives semantic credit.
+
+The producer and consumer's bounded byte accounting, occurrence limits, structural fixtures and mutation evidence remain scoped as report56 and their receipts describe. No formal heap/time bound follows. Bundle ingestion and compiler/runtime trust remain separate. Parent acceptance does not establish source freshness, kernel replay, arbitrary normalization semantics or activation eligibility.
+
+The next authoring trial must freeze its distinct root, question, exact statement/source binding and assessment criteria before generating the trial display. It gets one fresh answer, with success or failure published. It will be labeled display-assisted, without comparing causal performance against the earlier failed run, which differed in task and input size.

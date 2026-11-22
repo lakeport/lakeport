@@ -1,0 +1,75 @@
+# 129 — LP2 Stage 1 Parent Verification, Gate Dispositions & Stage 2 / Component Root Release
+
+**Date:** 2026-11-11  
+**Status:** Parent verification & stage release disposition (static codegen + pure laws verified; runtime execution gated on Stages 2–5)  
+**Predecessors:** [128-lp2-abi-v4-and-production-root-disposition.md](file:///home/ubuntu/.t3/projects/lakeport/docs/implementation/128-lp2-abi-v4-and-production-root-disposition.md) (`76dd4d26ed46c60ddfadc78bac010ceef57ba75155481e21ce34adffb55ade24`, immutable), [lp2-stage1-static-production-root-verification-v1.json](file:///home/ubuntu/.t3/projects/lakeport/experiments/wire2-design-parent/lp2-stage1-static-production-root-verification-v1.json)
+
+---
+
+## 1. Stage 1 Parent Verification Summary
+
+Parent read all 8 Stage 1 source/header/status/layout files and the emitted `Root.c` and `Entry2BringupRoot.c` in full, and independently re-hashed **672 unique files** across `measurement-v1.json` (`436bd3979805f1a8a4286a5817bb74a1eb45fda129168abe7d97984b524ecb4e`), `closure-inventory-v1.json` (`df6fe86a2b5b0a6b994e11247dc8f24d0969e143d6a642fe19560f4dbcb067b8`), `prefix-v2.json` (`a3ee5169322239f8cac6848023dbc5390efc6e50c60a1e8909b99b01ad04090a`), `closure-c/` (166 files), `closure-artifacts/`, and toolchain Init C (`20261111T194834102351Z`) with **0 mismatches**:
+
+1. **[Root.lean](file:///home/ubuntu/.t3/projects/lakeport/packages/lakeport-web/LakeportWeb/Entry2/Root.lean)** (`988031158ec1...`, 41 theorems): Generic `Lean`-free glue defining `InitStage`, flat `Stepped` (`ctor(0, 3, 1)`: `obj[0] = next`, `obj[1] = publicBytes`, `obj[2] = heldBytes`, `uint8_t kind` at `sizeof(void*) * 3`), mount-first `contextWith`, single-call `stepWith` routing through `Classified.enter`, and `allowed_of_c_preflight_u32` bridging C `uint32_t` capacity preflight to `Caps.Allowed`.
+2. **[Entry2BringupRoot.lean](file:///home/ubuntu/.t3/projects/lakeport/examples/wire2-app/Entry2BringupRoot.lean)** (`82dfcea2552e...`, 0 theorems, 0 witness constants): `Lean`-free bring-up root exporting only `lakeport_lp2_create` and `lakeport_lp2_step`.
+3. **[Entry2BringupRootLaws.lean](file:///home/ubuntu/.t3/projects/lakeport/examples/wire2-app/Entry2BringupRootLaws.lean)** (`cc1092875e8a...`, 36 theorems): External proof-only module proving definitional (`rfl`) agreement with `AppEvidence.plan 0`, `AppEvidence.initial 0`, `FirstPath.{limits,companion,profile,host}`, `Entry2FirstPathProbe`, and `decide +kernel` mount-first checks.
+4. **[lp2.h](file:///home/ubuntu/.t3/projects/lakeport/packages/lakeport-web/host/lp2.h)** (`6033d2db2af5...`) & **[status-table-v2.json](file:///home/ubuntu/.t3/projects/lakeport/packages/lakeport-web/wire2-pure/entry2-c-layout-preparation-v1/status-table-v2.json)** (`ab8b308f56c1...`): Frozen 18-function `lp2_*` ABI v4 surface, wire schema `2`, lifecycles `0..4`, and statuses `0, 1, 2, -1..-13`.
+5. **Axioms (`AxiomCheck.lean`):** All 77 theorems + 8 production definitions depend only on `{propext, Classical.choice, Quot.sound}` (`0` `sorryAx`, `0` `ofReduceBool`).
+
+---
+
+## 2. Dispositions on Stage 1 Findings
+
+### D1 — Gate 2 (`*Laws` Modules in Closure)
+- **Finding:** The 1,315-module closure of `Entry2BringupRoot` (`Init` 653, `Std` 494, **`Lean` 0**, `Lake` 0, Lakeport-owned 168) contains **zero** `FirstPath`, `*Fixtures*`, `*Witnesses*`, `*Evidence*`, `*Counterexamples*`, `Entry2FirstPathProbe`, or `Entry2BringupRootLaws` modules, but contains **29 accepted pure library `*Laws` modules** (`Entry2` ×11, `Session2` ×4, `Wire2` ×14) imported transitively through immutable `LakeportWeb.Entry2.Classified` (`ByteArrayBridgeLaws`, `PublishedLaws`) and `AppComposition` (`TerminalLaws`).
+- **Disposition:** Accepted as benign without mutating frozen `Classified.lean` or `AppComposition.lean`. In Lean 4.35, `Prop` theorems erase completely from generated C; static inspection of all 168 C files confirms only pure `Lean`-free constant cells in `ValueLaws` (24) and `MetadataRecordLaws` (12), calling 0 Lean functions at `_init_`. **Gate 2 is refined** for all LP2 production roots (`Entry2BringupRoot`, `ComponentEntry2Root`, and fault roots):
+  - **Forbidden in production root closures:** `Lean.*`, `Lake.*`, `FirstPath`, `*Fixtures*`, `*Witnesses*`, `*Evidence*`, `*Counterexamples*`, `*Probe*`, `*Controls*`, `*Audit*`, and root-level `*RootLaws`.
+  - **Permitted when transitively imported by accepted pure library modules:** pure `Lean`-free library `*Laws` modules, provided `Lean == 0`, `Lake == 0`, and eager `_init_` / panic inventories are audited in the root's static measurement receipt.
+
+### D2 — 36 Non-Reproduced `.olean`s & Coherent Closure Compilation Rule
+- **Finding:** 130 of 166 bound closure `.olean`s reproduced byte-for-byte under bare `lean -o -c`, while 36 (26 from `lakeport-command-bytes-v1` built originally under `lake` flags and 10 from `reply-gate-attempts/20261110T232038653472Z`) differed in `.olean` bytes despite identical source and compiler hashes. Notably, `ResultClass.c` (`01ad81a3...`) and `Classified.c` (`650611a6...`) reproduced byte-for-byte.
+- **Disposition:** Stage 2 MUST perform a **clean bottom-up topological `.olean` + `.c` build** from the 168 pinned Lakeport sources in a private task directory, verify whether the resulting `.c` files match Stage 1's `closure-c/*.c` byte-for-byte (recording exact SHA-256s of both if any differ), and compile/link **only** from one self-consistent topological `.olean` + `.c` + `.o` tree so no cross-flag `.olean`/`.c` mismatch is ever linked.
+
+### D3 — `config.h` (`LEAN_MIMALLOC`) & Native ASan Heap UAF Effectiveness
+- **Finding:** `lean.h` is byte-identical (`eb951e1171d3...`) between the native toolchain and `lakeport-web-runtime`, whereas native `include/lean/config.h` defines `LEAN_MIMALLOC` while `lakeport-web-runtime` uses the system allocator (`malloc`/`free`) without `LEAN_MIMALLOC`. Linking `lp2_shim.c` against prebuilt `libleanshared.so` (which uses mimalloc internally) could allow mimalloc to retain freed Lean heap pages without poisoning them for Clang/GCC ASan!
+- **Disposition:** In Stage 2, the native ASan/UBSan build MUST ensure **Lean heap object deallocations (`lean_free_object` / `lean_del_core`) are visible to ASan** — e.g., by compiling a task-local native ASan `libleanrt_asan.a` from the non-mimalloc runtime sources in `/home/ubuntu/.cache/lakeport/shared/lakeport-web-runtime/src/lean4/src/runtime` (with the non-mimalloc `config.h`, linking against toolchain `libInit.a` + `libStd.a` compiled without mimalloc inline small-object allocation or verifying inline allocator compatibility — note: if `libInit.a`/`libStd.a` were compiled with `LEAN_MIMALLOC` in `config.h`, `lean_alloc_small_object` in `libInit.a` calls `mi_heap_malloc_small`! So check `nm -u` on `libInit.a`/`libStd.a` first!).
+  - Specifically: inspect `nm -u` on `$LEAN_TC/lib/lean/libInit.a` and `libStd.a`.
+  - Whether linking via a non-mimalloc runtime or via ASan + explicit poison/quarantine check, **prove empirically** that the mandated **post-install dropped `lean_inc(g_context)` UAF mutant** on a non-persistent heap-allocated `g_context` (after ≥1 committed step so `m_rc == 1`, not `m_rc == 0`!) **deterministically aborts with non-zero exit under Stage 2 ASan**! If mimalloc in `libInit.a`/`libleanshared.so` masks ASan on `lean_free_object`, either link against a non-mimalloc native build OR test how `lean_free_object` behaves and build non-mimalloc `Init`+`Std`+`leanrt` or ASan-instrumented allocator hook so heap UAF is genuinely caught by ASan, not assumed!
+
+### D4 — `Std` Closure Dependency (`LakeportSignals.Data`)
+- **Finding:** `LakeportSignals.Data` imports umbrella `Std`, so `initialize_LakeportSignals_Data` calls `initialize_Std(builtin)`.
+- **Disposition:**
+  - **Stage 2 (Native):** Link against `$LEAN_TC/lib/lean` (`libStd.a` / `libleanshared_2.so`), which already includes `Std`.
+  - **Stage 3 (Wasm32):** Do NOT mutate historical `/home/ubuntu/.cache/lakeport/shared/lakeport-web-runtime/build/{init/libInit.a,leanrt/libleanrt.a,libuv/libuv.a}` (whose SHA-256s are bound in ABI3 receipts). Instead, either build a pinned additive `libStd.a` for Wasm32 in a separate directory from `$LEAN_TC/src/lean/Std.lean` + `$LEAN_TC/src/lean/Std/` with the exact `build-manifest.json` `leanC` flags, OR inspect before Stage 3 whether `ComponentEntry2Root` / `Entry2BringupRoot` links cleanly with additive `libStd.a`.
+
+---
+
+## 3. Authorized Parallel Releases
+
+### Release A — LP2 Stage 2: `packages/lakeport-web/host/lp2_shim.c` + Native Plain & ASan/UBSan Conformance
+Authorized to implement `packages/lakeport-web/host/lp2_shim.c` conforming to `packages/lakeport-web/host/lp2.h` and `status-table-v2.json` (`ab8b308f56c1...`) without modifying `renderer_host.c`, `lp2.h`, `Report 128`, or `status-table-v2.json`:
+1. **Single-owner shim discipline:**
+   - Pre-init all non-init/non-meta calls return `LP2_ERR_NOT_INITIALIZED (-1)` (except `lp2_abi_version() == 4`, `lp2_wire_schema() == 2`, `lp2_lifecycle() == 0`, `lp2_max_input_bytes() == 65536`, `lp2_max_output_bytes() == 1048576`).
+   - `lp2_init()`: calls `lean_initialize_runtime_module()`, `lean_set_exit_on_panic(true)`, `LP2_ROOT_INIT(1)` (`builtin = 1`), `lean_io_mark_end_initialization()`, then `LP2_ROOT_CREATE(lean_box(0))`. Inspects `Except InitStage Ctx`:
+     - If `LP2_ROOT_INIT` returns `lean_io_result_is_error`: release `res`, latch `LP2_LIFECYCLE_INIT_FAILED (3)`, sticky return `LP2_ERR_INIT_RUNTIME (-8)`. Never retry!
+     - If `LP2_ROOT_CREATE` returns tag `0` (`Except.error stage`): unbox `stage` (`0 → LP2_ERR_CONTEXT_MOUNT (-12)`, `1 → LP2_ERR_CONTEXT_GENESIS (-13)`), `lean_dec(create_res)`, latch `LP2_LIFECYCLE_CONTEXT_FAILED (4)`, sticky return `-12` or `-13`.
+     - If `LP2_ROOT_CREATE` returns tag `1` (`Except.ok ctx`): `lean_inc(ctx)`, `lean_dec(create_res)`, store `g_context = ctx`, `g_lifecycle = LP2_LIFECYCLE_READY (1)`, `g_token = 0`, return `LP2_OK (0)`.
+     - Subsequent `lp2_init()` when `READY`: return `LP2_ERR_ALREADY_INIT (-10)` without re-running Lean init/create; when `TERMINAL`: return `LP2_ERR_TERMINAL (-11)`; when `INIT_FAILED` / `CONTEXT_FAILED`: return sticky `-8` / `-12` / `-13`.
+   - `lp2_dispatch(req_len, pub_cap, held_cap)`:
+     - Reentry guard first (`g_in_call` → `LP2_ERR_REENTRANT (-4)` without touching `g_token`, `g_context`, or outputs).
+     - Lifecycle checks (`UNINIT → -1`, `TERMINAL → -11`, `INIT_FAILED → -8`, `CONTEXT_FAILED → sticky -12/-13`).
+     - In `READY`: **advance `g_token` (`++g_token`) and clear prior output lengths/views BEFORE preflight `-2`/`-3`**, matching `status-table-v2.json` (`token_advances_in_READY: true` for `-2` and `-3`!).
+     - Preflight: `req_len > LP2_MAX_INPUT_BYTES` → `-2`; `pub_cap > LP2_MAX_OUTPUT_BYTES || held_cap > LP2_MAX_OUTPUT_BYTES` → `-3`.
+     - Allocate Lean `ByteArray` of `req_len`, copy `req_len` bytes from static `g_input_buf`, `lean_inc(g_context)`, call `LP2_ROOT_STEP(g_context, req_ba, pub_cap, held_cap)`.
+     - Extract flat `Stepped` (`ctor(0, 3, 1)`): borrowed `next = lean_ctor_get(step_res, 0)`, `pub = lean_ctor_get(step_res, 1)`, `held = lean_ctor_get(step_res, 2)`, `uint8_t kind = lean_ctor_get_uint8(step_res, sizeof(void*) * 3)`.
+     - Check defensive invariant breaches before mutating `g_context`: unknown `kind > 4`, `pub_size > pub_cap`, `held_size > held_cap`, or `pub_size > LP2_MAX_OUTPUT_BYTES` / `held_size > LP2_MAX_OUTPUT_BYTES` → `lean_dec(step_res)` and return `-5`/`-6` (`g_context` untouched!). Note: for `kind == 2` (`publicCapacityRefusal`) and `kind == 3` (`heldCapacityRefusal`), `Classified`/`Entry2` already returns empty refused output bytes or diagnostic bytes within cap if fitted — wait: verify exact `ByteArrayBridge`/`Classified` bytes on `kind == 2` and `kind == 3` against `Entry2BringupRoot` and `status-table-v2.json`! Specifically, check what `pub` and `held` `ByteArray`s `Classified.enter` produces for each `ResultClass` `0..4`, copy `pub` and `held` into static `g_pub_buf` / `g_held_buf`, install `next` (`lean_inc(next); lean_dec(g_context); g_context = next;` on classes that update or preserve `next` — verify `status-table-v2.json` `context_action` per class!), `lean_dec(step_res)` once, latch `LP2_LIFECYCLE_TERMINAL (2)` when `kind == 4`, and return `0, 1, 2, -6, -7`!
+   - All 18 `lp2_*` functions implemented and tested, including token-gated `lp2_public_ptr/len` and `lp2_held_ptr/len` (`token != g_token || g_token == 0` or non-delivering call → `0` / `NULL`).
+2. **Stage 2 Verification Matrix:**
+   - Coherent topological `.olean` + `.c` + `.o` build of all 168 closure modules.
+   - Native Plain (`-O2`) + Native ASan/UBSan (`-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer`) conformance test suite covering all 18 functions, lifecycles `0..4`, statuses `0, 1, 2, -1..-13`, initialize → press/txns → terminal trace, capacity refusal + retry recovery without consuming request, token invalidation across preflight `-2`/`-3`, borrowed-getter C equivalence check on native (`Entry2FirstPathProbe` or `Stepped` vs `Classified`), max-size (`64 KiB` input, `1 MiB` caps) run with stack/RSS measurement, dedicated fault test roots (`-4` reentry hook, `-8` init IO error, `-11` post-terminal, `-12` mount error, `-13` genesis error, plus subprocess panic exit test confirming `lean_set_exit_on_panic(true)`), and **empirical ASan kill of the post-install dropped-`lean_inc` UAF mutant**.
+
+### Release B — Component Stage 5 Prep: `Lean`-Free `ComponentEntry2Root` + `ComponentEntry2RootLaws` + Static Closure C
+Authorized in parallel to author the `Lean`-free production root for `ComponentViewProducer` (`ComponentSchema.schema .discard`, `ComponentViewRuntime.runtime`, `ComponentViewProducer.companion`) over `LakeportWeb.Entry2.Root`:
+1. Keep all historical files under `experiments/component-view-producer/{sources,managed,managed-transitions}` and `first-checkpoint.tar` **100% untouched** (note: `ComponentViewRuntime.lean` and `ComponentViewProducer.lean` contain theorems alongside definitions — inspect whether importing them pulls in any forbidden module; we already proved 0 `Lean.*` in their 113-seed closure! Even better, check the full transitive closure of `ComponentEntry2Root` under Refined Gate 2!).
+2. Place new files in a clean additive directory (e.g. `experiments/component-view-producer/entry2-root/`), exporting the exact same two C symbols `lakeport_lp2_create` and `lakeport_lp2_step` so `lp2_shim.c` swaps roots via `-DLP2_ROOT_INIT=initialize_ComponentEntry2Root` alone!
+3. Choose concrete `Limits`, `Session2.Profile`, `HostEpoch`, `maxDrain` / `fuel` grounded in the kernel-proved fuel theorems (`initialize_absent_iff` / `initialize_mounted_iff`, `transition_absent_fuel` `extra + 2`, `transition_mounted_fuel` `extra + 7` — e.g. fuel `≥ 64` or `128` has huge headroom!), prove mount + genesis succeed (`decide +kernel` / theorem in `ComponentEntry2RootLaws.lean`), audit `#print axioms`, emit full closure C, and run static Gates 1–8 measurement!

@@ -1,0 +1,1359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeport Verify — Workspace Board</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg-app: #0d1017;
+    --bg-topbar: #111621;
+    --bg-stage: #141926;
+    --bg-panel: #0f131d;
+    --bg-card: #141a27;
+    --bg-card-hover: #192132;
+    --border: #232c3f;
+    --border-subtle: #1b2233;
+
+    --text: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+
+    --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.13);
+    --amber-border: rgba(245, 158, 11, 0.42);
+    --blue: #6366f1;
+
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-app);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    line-height: 1.48;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 840px;
+  }
+
+  /* Quiet Top Bar */
+  .topbar {
+    height: 48px;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border);
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #6366f1, #3b82f6);
+    color: #fff;
+    font-weight: 700;
+    font-size: 12px;
+    display: grid;
+    place-items: center;
+  }
+
+  .brand-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--text);
+  }
+
+  .brand-sep { color: var(--text-muted); }
+
+  .brand-app {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .mode-switch {
+    display: inline-flex;
+    background: #0a0d14;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .mode-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 12px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+
+  .mode-btn.active {
+    background: #1e2638;
+    color: var(--text);
+  }
+
+  .trust-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: #0b0f18;
+    border: 1px solid var(--border);
+    padding: 4px 11px;
+    border-radius: 999px;
+  }
+
+  .trust-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  /* Spacious 2-Pane Split */
+  .main-split {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 650px minmax(0, 1fr);
+  }
+
+  /* LEFT PANE: Live Workspace Board Preview + Plain-English Replay */
+  .stage-pane {
+    background-color: var(--bg-stage);
+    background-image: radial-gradient(#232c42 1px, transparent 1px);
+    background-size: 18px 18px;
+    border-right: 1px solid var(--border);
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .stage-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .stage-caption strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .wasm-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: rgba(15, 19, 29, 0.85);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 5px;
+  }
+
+  /* Embedded Browser Frame for Workspace Board */
+  .browser-frame {
+    background: #f4f6fb;
+    color: #0f172a;
+    border-radius: 12px;
+    border: 1px solid #334155;
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .browser-chrome {
+    background: #e9edf5;
+    border-bottom: 1px solid #d5dce8;
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .dots { display: flex; gap: 5px; }
+  .dots span { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; }
+
+  .addr-bar {
+    flex: 1;
+    background: #ffffff;
+    border: 1px solid #d8e0ec;
+    border-radius: 5px;
+    padding: 2px 9px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* Actual Workspace Board UI (from examples/workspace-board) */
+  .wb-viewport {
+    position: relative;
+    min-height: 540px;
+    display: flex;
+    flex-direction: column;
+    background: #f4f6fb;
+  }
+
+  .wb-header {
+    background: #ffffff;
+    border-bottom: 1px solid #e3e8f0;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .wb-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .wb-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #ec4899 100%);
+  }
+
+  .wb-h1 { font-size: 13.5px; font-weight: 700; color: #0f172a; line-height: 1.2; }
+  .wb-sub { font-size: 11px; color: #64748b; }
+
+  .wb-save-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .wb-save-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .wb-save-pill.saving {
+    color: #b45309;
+    background: #fffbeb;
+    border: 1.5px solid #f59e0b;
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+  }
+
+  .wb-save-pill.saved {
+    color: #047857;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+  }
+
+  .callout-badge {
+    position: absolute;
+    background: #d97706;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    white-space: nowrap;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+    z-index: 25;
+  }
+
+  .callout-save {
+    right: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  .wb-body {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+  }
+
+  .wb-composer {
+    background: #ffffff;
+    border: 1px solid #e3e8f0;
+    border-radius: 10px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .wb-composer.focus-ring {
+    border-color: #16a34a;
+    box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+  }
+
+  .wb-composer-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .wb-input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid #dce3ee;
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 12px;
+    color: #0f172a;
+    background: #ffffff;
+  }
+
+  .wb-input.invalid {
+    border-color: #dc2626;
+    background: #fef2f2;
+  }
+
+  .wb-seg {
+    display: inline-flex;
+    background: #f1f4f9;
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+    font-size: 11px;
+  }
+
+  .wb-seg span {
+    padding: 3px 7px;
+    border-radius: 5px;
+    color: #475569;
+    font-weight: 500;
+  }
+
+  .wb-seg span.on {
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  .wb-btn-primary {
+    background: #4f46e5;
+    color: #ffffff;
+    border: 0;
+    border-radius: 7px;
+    padding: 6px 11px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .wb-err-inline {
+    font-size: 11px;
+    font-weight: 600;
+    color: #dc2626;
+    padding-left: 2px;
+  }
+
+  .wb-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .wb-chips {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+  }
+
+  .wb-chip {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+    font-weight: 500;
+  }
+
+  .wb-chip.on {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #4338ca;
+    font-weight: 600;
+  }
+
+  /* 3 Kanban Columns */
+  .wb-columns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px;
+    flex: 1;
+  }
+
+  .wb-col {
+    background: #eef2f8;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .wb-col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #1e293b;
+  }
+
+  .wb-col-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .col-dot { width: 7px; height: 7px; border-radius: 50%; }
+  .dot-todo { background: #6366f1; }
+  .dot-doing { background: #f59e0b; }
+  .dot-done { background: #10b981; }
+
+  .wb-count {
+    font-size: 10.5px;
+    color: #64748b;
+    background: #ffffff;
+    padding: 1px 6px;
+    border-radius: 999px;
+  }
+
+  .wb-card {
+    background: #ffffff;
+    border: 1px solid #dce3ee;
+    border-radius: 8px;
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  .wb-card.selected {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  }
+
+  .wb-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 5px;
+  }
+
+  .wb-card-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #0f172a;
+    line-height: 1.3;
+  }
+
+  .wb-card-title.untitled {
+    color: #94a3b8;
+    font-style: italic;
+  }
+
+  .prio {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .p-high { background: #fef2f2; color: #dc2626; }
+  .p-med  { background: #fffbeb; color: #b45309; }
+  .p-low  { background: #ecfdf5; color: #047857; }
+
+  .wb-card-notes {
+    font-size: 10.5px;
+    color: #64748b;
+    line-height: 1.3;
+  }
+
+  .wb-card-actions {
+    display: flex;
+    gap: 4px;
+    margin-top: 2px;
+  }
+
+  .wb-mini-btn {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+  }
+
+  /* Slide-Over Task Details Drawer (from App.lp detailsView) */
+  .wb-drawer-backdrop {
+    position: absolute;
+    inset: 49px 0 0 0;
+    background: rgba(15, 23, 42, 0.18);
+    display: flex;
+    justify-content: flex-end;
+    z-index: 15;
+  }
+
+  .wb-drawer-backdrop[hidden] { display: none; }
+
+  .wb-drawer {
+    width: 278px;
+    background: #ffffff;
+    border-left: 1px solid #cbd5e1;
+    box-shadow: -12px 0 28px rgba(15, 23, 42, 0.14);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .dr-kicker {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #6366f1;
+  }
+
+  .dr-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .dr-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .dr-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 0;
+  }
+
+  .dr-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #475569;
+    margin-bottom: 3px;
+  }
+
+  .dr-error-box {
+    position: relative;
+    padding: 7px;
+    border-radius: 8px;
+    background: #fffbeb;
+    border: 1.5px solid #f59e0b;
+  }
+
+  .callout-input {
+    top: -10px;
+    right: 6px;
+  }
+
+  .dr-textarea {
+    width: 100%;
+    min-height: 48px;
+    border: 1px solid #dce3ee;
+    border-radius: 7px;
+    padding: 5px 8px;
+    font-size: 11px;
+    color: #334155;
+    background: #f8fafc;
+  }
+
+  .dr-foot {
+    padding-top: 8px;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .wb-btn-danger {
+    background: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  /* Simple 3-Step Replay Bar */
+  .replay-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .replay-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+  }
+
+  .replay-label {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .replay-sub {
+    color: var(--text-muted);
+    font-size: 11.5px;
+  }
+
+  .replay-steps {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
+  .r-step {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: #161d2c;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+  }
+
+  .r-step.outcome-bad {
+    background: var(--amber-soft);
+    border-color: var(--amber-border);
+    color: #fde68a;
+    font-weight: 600;
+  }
+
+  .r-step.outcome-good {
+    background: var(--green-soft);
+    border-color: rgba(34, 197, 94, 0.4);
+    color: #bbf7d0;
+    font-weight: 600;
+  }
+
+  .r-arrow { color: var(--text-muted); font-size: 12px; }
+
+  /* RIGHT PANE: Clean Plain-English Report */
+  .report-pane {
+    background: var(--bg-panel);
+    padding: 22px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .report-header {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .report-header h1 {
+    margin: 0 0 4px;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+
+  .report-subtitle {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .section-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0 2px;
+  }
+
+  .section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+  }
+
+  .section-title.amber { color: #fbbf24; }
+  .section-title.green { color: #4ade80; }
+
+  .section-how {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  /* Issue Card (Needs Attention) */
+  .issue-card {
+    background: rgba(245, 158, 11, 0.07);
+    border: 1px solid var(--amber-border);
+    border-radius: 10px;
+    padding: 13px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .issue-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .issue-title-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #fef3c7;
+  }
+
+  .icon-warn {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--amber-soft);
+    color: var(--amber);
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .issue-desc {
+    padding-left: 29px;
+    font-size: 13px;
+    color: #cbd5e1;
+    line-height: 1.45;
+  }
+
+  .active-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--amber);
+    color: #0f172a;
+    white-space: nowrap;
+  }
+
+  /* Guarantee List */
+  .rule-list {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .rule-item {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .rule-item:last-child { border-bottom: 0; }
+
+  .rule-row {
+    padding: 10.5px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+
+  .rule-row:hover { background: var(--bg-card-hover); }
+  .rule-item.selected .rule-row { background: rgba(99, 102, 241, 0.12); }
+
+  .rule-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .icon-ok {
+    width: 19px;
+    height: 19px;
+    border-radius: 50%;
+    background: var(--green-soft);
+    color: var(--green);
+    display: grid;
+    place-items: center;
+    font-size: 11.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .icon-boundary {
+    width: 19px;
+    height: 19px;
+    border-radius: 50%;
+    border: 1.5px solid #475569;
+    color: #94a3b8;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .rule-text {
+    font-size: 13.5px;
+    color: var(--text);
+  }
+
+  .rule-text strong {
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .ui-pill {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.14);
+    color: #e2e8f0;
+  }
+
+  .file-link {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  /* Subtle Progressive Disclosure Drawer (Lean hidden until clicked) */
+  .rule-detail {
+    display: none;
+    padding: 8px 14px 10px 43px;
+    background: #0b0e16;
+    border-top: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .rule-item.expanded .rule-detail { display: block; }
+  .rule-detail span { color: #a5b4fc; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- Clean Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">L</div>
+      <span class="brand-title">Lakeport Verify</span>
+      <span class="brand-sep">/</span>
+      <span class="brand-app">examples/workspace-board</span>
+    </div>
+
+    <div class="mode-switch">
+      <button class="mode-btn active" type="button">App Guarantees</button>
+      <button class="mode-btn" type="button">Compare Branch</button>
+    </div>
+
+    <div class="trust-pill">
+      <span class="trust-dot"></span>
+      <span>Lean 4.35 · 0 unproven assumptions · Wasm checked</span>
+    </div>
+  </header>
+
+  <!-- Two-Pane Workspace -->
+  <div class="main-split">
+    <!-- LEFT: Real Workspace Board App + 3-Step Human Replay -->
+    <section class="stage-pane">
+      <div class="stage-caption">
+        <span><strong>Live App Preview</strong> — showing selected finding</span>
+        <span class="wasm-tag">app_lp2.wasm · 1,840 states explored</span>
+      </div>
+
+      <div class="browser-frame">
+        <div class="browser-chrome">
+          <div class="dots"><span></span><span></span><span></span></div>
+          <div class="addr-bar">
+            <span>workspace-board</span>
+            <span id="preview-state-label">State: Task #1 Details open</span>
+          </div>
+        </div>
+
+        <div class="wb-viewport">
+          <!-- Workspace Board Header -->
+          <div class="wb-header">
+            <div class="wb-brand">
+              <div class="wb-mark"></div>
+              <div>
+                <div class="wb-h1">Workspace Board</div>
+                <div class="wb-sub" id="wb-summary">3 to do · 2 in progress · 2 done</div>
+              </div>
+            </div>
+            <div class="wb-save-wrap">
+              <span class="callout-badge callout-save" id="callout-save">2. Emits Save #1 →</span>
+              <span class="wb-save-pill saving" id="wb-save-pill">Saving changes…</span>
+            </div>
+          </div>
+
+          <!-- Workspace Board Body -->
+          <div class="wb-body">
+            <!-- Quick Add Composer -->
+            <div class="wb-composer" id="wb-composer">
+              <div class="wb-composer-row">
+                <input class="wb-input" id="wb-new-input" type="text" value="" placeholder="Add a new task…" readonly>
+                <div class="wb-seg">
+                  <span>High</span><span class="on">Medium</span><span>Low</span>
+                </div>
+                <button class="wb-btn-primary" type="button">Add task</button>
+              </div>
+              <div class="wb-err-inline" id="wb-composer-err" hidden>Please enter a task title</div>
+            </div>
+
+            <!-- Filter Bar -->
+            <div class="wb-toolbar">
+              <div class="wb-chips">
+                <span class="wb-chip on">All · 7</span>
+                <span class="wb-chip">Active · 5</span>
+                <span class="wb-chip">High priority · 3</span>
+              </div>
+              <span class="wb-chip">Clear done</span>
+            </div>
+
+            <!-- 3 Kanban Columns -->
+            <div class="wb-columns">
+              <!-- To Do -->
+              <div class="wb-col">
+                <div class="wb-col-head">
+                  <span class="wb-col-title"><span class="col-dot dot-todo"></span>To Do</span>
+                  <span class="wb-count">3</span>
+                </div>
+                <div class="wb-card selected">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title untitled" id="card1-title">Untitled task</span>
+                    <span class="prio p-high">High</span>
+                  </div>
+                  <div class="wb-card-notes">Align milestones with design and mobile leads…</div>
+                  <div class="wb-card-actions">
+                    <span class="wb-mini-btn">Start →</span>
+                    <span class="wb-mini-btn">Details</span>
+                  </div>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Book dentist checkup</span>
+                    <span class="prio p-low">Low</span>
+                  </div>
+                  <div class="wb-card-notes">Morning slot preferred</div>
+                </div>
+              </div>
+
+              <!-- In Progress -->
+              <div class="wb-col">
+                <div class="wb-col-head">
+                  <span class="wb-col-title"><span class="col-dot dot-doing"></span>In Progress</span>
+                  <span class="wb-count">2</span>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Redesign checkout shipping step</span>
+                    <span class="prio p-high">High</span>
+                  </div>
+                  <div class="wb-card-notes">Test address autocomplete on small screens</div>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Review vendor security questionnaire</span>
+                    <span class="prio p-med">Medium</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Done -->
+              <div class="wb-col">
+                <div class="wb-col-head">
+                  <span class="wb-col-title"><span class="col-dot dot-done"></span>Done</span>
+                  <span class="wb-count">2</span>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Send October client invoices</span>
+                    <span class="prio p-high">High</span>
+                  </div>
+                  <div class="wb-card-notes">All 4 confirmed paid</div>
+                </div>
+                <div class="wb-card">
+                  <div class="wb-card-top">
+                    <span class="wb-card-title">Order espresso beans</span>
+                    <span class="prio p-low">Low</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Slide-over Task Details Drawer -->
+          <div class="wb-drawer-backdrop" id="wb-drawer">
+            <aside class="wb-drawer">
+              <div>
+                <div class="dr-head">
+                  <div>
+                    <div class="dr-kicker">Task details</div>
+                    <div class="dr-title">Untitled task</div>
+                  </div>
+                  <span class="wb-mini-btn">Close</span>
+                </div>
+
+                <div class="dr-fields">
+                  <div class="dr-error-box">
+                    <span class="callout-badge callout-input">1. Shows error</span>
+                    <div class="dr-label">Title</div>
+                    <input class="wb-input invalid" type="text" value="" placeholder="Task title" readonly>
+                    <div class="wb-err-inline" style="margin-top:4px;">A task needs a title</div>
+                  </div>
+
+                  <div>
+                    <div class="dr-label">Notes</div>
+                    <div class="dr-textarea">Align milestones with design and mobile leads before Thursday</div>
+                  </div>
+
+                  <div>
+                    <div class="dr-label">Priority</div>
+                    <div class="wb-seg">
+                      <span class="on">High</span><span>Medium</span><span>Low</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dr-foot">
+                <span class="wb-btn-danger">Delete task</span>
+                <span class="wb-btn-primary">Done</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+
+      <!-- Simple 3-Step Replay Bar (Human Actions, Zero Hex Hashes) -->
+      <div class="replay-card">
+        <div class="replay-top">
+          <span class="replay-label" id="replay-heading">How this issue happens (3 steps)</span>
+          <span class="replay-sub" id="replay-meta">Found automatically by testing compiled Wasm</span>
+        </div>
+        <div class="replay-steps" id="replay-steps">
+          <span class="r-step">1. Open task #1 Details</span>
+          <span class="r-arrow">→</span>
+          <span class="r-step">2. Clear “Title”</span>
+          <span class="r-arrow">→</span>
+          <span class="r-step outcome-bad">3. Shows error, yet emits Save #1</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Crystal-Clear Verification Report -->
+    <main class="report-pane">
+      <div class="report-header">
+        <div>
+          <h1>Workspace Board</h1>
+          <div class="report-subtitle">
+            1 issue to review · 6 guarantees proven across all user actions · 2 unchecked boundaries
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 1: NEEDS ATTENTION -->
+      <div class="section-block">
+        <div class="section-head">
+          <span class="section-title amber">Needs Attention (1)</span>
+          <span class="section-how">Found by exploring compiled Wasm states</span>
+        </div>
+
+        <div class="issue-card" id="issue-blank-edit">
+          <div class="issue-top">
+            <div class="issue-title-row">
+              <span class="icon-warn">!</span>
+              <span>Input “Task title” emits a save while displaying a validation error</span>
+            </div>
+            <span class="active-pill" id="issue-badge">Showing on left</span>
+          </div>
+          <div class="issue-desc">
+            <span class="ui-pill">error = "A task needs a title"</span> on <span class="ui-pill">Task title</span>, yet <span class="ui-pill">applyEdit .taskTitle ""</span> commits empty text and triggers <span class="ui-pill">Save #1</span>.
+            <span class="file-link" style="margin-left:6px;">App.lp:108 · Board.lean:218</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 2: PROVEN GUARANTEES -->
+      <div class="section-block">
+        <div class="section-head">
+          <span class="section-title green">Proven App Guarantees (6)</span>
+          <span class="section-how">Mathematically proven in Lean · click any row for source theorem</span>
+        </div>
+
+        <div class="rule-list">
+          <div class="rule-item" data-demo="move">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-ok">✓</span>
+                <span class="rule-text"><strong>Moving or dragging a task</strong> across columns never loses or duplicates cards</span>
+              </div>
+              <span class="file-link">BoardLaws.lean:39</span>
+            </div>
+            <div class="rule-detail">
+              theorem <span>move_preserves_task_count</span> &amp; <span>drop_preserves_task_count</span> : tasks.length stays identical for every column move or drag-drop
+            </div>
+          </div>
+
+          <div class="rule-item expanded" data-demo="save">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-ok">✓</span>
+                <span class="rule-text"><strong>“All changes saved”</strong> never appears while edits are still unsaved</span>
+              </div>
+              <span class="file-link">BoardLaws.lean:167</span>
+            </div>
+            <div class="rule-detail">
+              theorem <span>savedRev_le_commitRev</span> (steps : List Step) : (run initial steps).savedRev ≤ (run initial steps).commitRev
+            </div>
+          </div>
+
+          <div class="rule-item" data-demo="addblank">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-ok">✓</span>
+                <span class="rule-text"><strong>Add task</strong> blocks blank titles — adds no card, triggers no save, and shows an error</span>
+              </div>
+              <span class="file-link">BoardLaws.lean:173</span>
+            </div>
+            <div class="rule-detail">
+              theorem <span>addTask_rejects_blank</span> : tasks unchanged ∧ saves = [] ∧ draftError = some "Please enter a task title"
+            </div>
+          </div>
+
+          <div class="rule-item" data-demo="cleardone">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-ok">✓</span>
+                <span class="rule-text"><strong>Clear done</strong> removes every card in <span class="ui-pill">Done</span> and closes Details if open</span>
+              </div>
+              <span class="file-link">BoardLaws.lean:218</span>
+            </div>
+            <div class="rule-detail">
+              theorem <span>clearDone_leaves_no_done</span> : ∀ t ∈ (applyEvent s .clearDone).tasks, t.column ≠ .done
+            </div>
+          </div>
+
+          <div class="rule-item">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-ok">✓</span>
+                <span class="rule-text"><strong>Every click or edit</strong> emits at most one save command</span>
+              </div>
+              <span class="file-link">BoardLaws.lean:196</span>
+            </div>
+            <div class="rule-detail">
+              theorem <span>applyEvent_saves_at_most_once</span> : saves = [] ∨ saves = [s.commitRev + 1]
+            </div>
+          </div>
+
+          <div class="rule-item">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-ok">✓</span>
+                <span class="rule-text"><strong>Task cards and CSS classes</strong> cannot render with missing styles or duplicate keys</span>
+              </div>
+              <span class="file-link">App.lp:88</span>
+            </div>
+            <div class="rule-detail">
+              enforced by <span>ToChildren</span> keyed-list typecheck + <span>eraseView_valid</span> + CSS class precheck
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 3: HONEST BOUNDARIES -->
+      <div class="section-block">
+        <div class="section-head">
+          <span class="section-title">Tested or Outside Verification (2)</span>
+          <span class="section-how">Not covered by Lean proofs</span>
+        </div>
+
+        <div class="rule-list">
+          <div class="rule-item">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-boundary">○</span>
+                <span class="rule-text"><strong>Compiled Wasm &amp; browser DOM</strong> — verified by 12 / 12 Chromium tests, not formal proof</span>
+              </div>
+              <span class="file-link">REPORT.md:8</span>
+            </div>
+          </div>
+
+          <div class="rule-item">
+            <div class="rule-row">
+              <div class="rule-left">
+                <span class="icon-boundary">○</span>
+                <span class="rule-text"><strong>Disk persistence &amp; Android UI</strong> — web demo uses an in-memory save echo; Android not run</span>
+              </div>
+              <span class="file-link">REPORT.md:130</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  const issueCard = document.getElementById('issue-blank-edit');
+  const drawer = document.getElementById('wb-drawer');
+  const savePill = document.getElementById('wb-save-pill');
+  const calloutSave = document.getElementById('callout-save');
+  const composer = document.getElementById('wb-composer');
+  const composerErr = document.getElementById('wb-composer-err');
+  const newInput = document.getElementById('wb-new-input');
+  const card1Title = document.getElementById('card1-title');
+  const stateLabel = document.getElementById('preview-state-label');
+  const replayHeading = document.getElementById('replay-heading');
+  const replayMeta = document.getElementById('replay-meta');
+  const replaySteps = document.getElementById('replay-steps');
+  const issueBadge = document.getElementById('issue-badge');
+
+  function setSteps(items, good) {
+    replaySteps.replaceChildren();
+    items.forEach((txt, i) => {
+      if (i > 0) {
+        const arr = document.createElement('span');
+        arr.className = 'r-arrow';
+        arr.textContent = '→';
+        replaySteps.appendChild(arr);
+      }
+      const sp = document.createElement('span');
+      sp.className = 'r-step' + (i === items.length - 1 ? (good ? ' outcome-good' : ' outcome-bad') : '');
+      sp.textContent = txt;
+      replaySteps.appendChild(sp);
+    });
+  }
+
+  issueCard.addEventListener('click', () => {
+    document.querySelectorAll('.rule-item').forEach(r => r.classList.remove('selected'));
+    drawer.hidden = false;
+    composer.classList.remove('focus-ring');
+    composerErr.hidden = true;
+    newInput.classList.remove('invalid');
+    savePill.textContent = 'Saving changes…';
+    savePill.className = 'wb-save-pill saving';
+    calloutSave.hidden = false;
+    card1Title.textContent = 'Untitled task';
+    card1Title.classList.add('untitled');
+    stateLabel.textContent = 'State: Task #1 Details open';
+    issueBadge.textContent = 'Showing on left';
+    replayHeading.textContent = 'How this issue happens (3 steps)';
+    replayMeta.textContent = 'Found automatically by testing compiled Wasm';
+    setSteps([
+      '1. Open task #1 Details',
+      '2. Clear “Title”',
+      '3. Shows error, yet emits Save #1'
+    ], false);
+  });
+
+  document.querySelectorAll('.rule-item').forEach(item => {
+    item.addEventListener('click', () => {
+      if (item.querySelector('.rule-detail')) {
+        item.classList.toggle('expanded');
+      }
+      if (item.dataset.demo === 'addblank') {
+        document.querySelectorAll('.rule-item').forEach(r => r.classList.toggle('selected', r === item));
+        drawer.hidden = true;
+        composer.classList.add('focus-ring');
+        composerErr.hidden = false;
+        newInput.classList.add('invalid');
+        savePill.textContent = 'All changes saved';
+        savePill.className = 'wb-save-pill saved';
+        calloutSave.hidden = true;
+        card1Title.textContent = 'Finalize Q4 product roadmap';
+        card1Title.classList.remove('untitled');
+        stateLabel.textContent = 'State: Blank Add Task blocked';
+        issueBadge.textContent = 'Click to show';
+        replayHeading.textContent = 'Guaranteed behavior: Blank new task blocked';
+        replayMeta.textContent = 'Proven in BoardLaws.lean:173';
+        setSteps([
+          '1. Leave “Add a new task…” blank',
+          '2. Click “Add task”',
+          '3. Shows error · 0 tasks added · 0 saves triggered'
+        ], true);
+      }
+    });
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,1322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeport Verify — examples/core-v0/App.lean</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --bg-app: #0d1017;
+    --bg-topbar: #121620;
+    --bg-sidebar: #10141d;
+    --bg-canvas: #161b26;
+    --bg-panel: #121620;
+    --bg-row-hover: #181e2c;
+    --bg-row-active: rgba(59, 130, 246, 0.11);
+    --border: #232a3b;
+    --border-subtle: #1b2130;
+    --text: #eef2f7;
+    --text-secondary: #9aa5b8;
+    --text-muted: #687387;
+    --blue: #3b82f6;
+    --blue-soft: rgba(59, 130, 246, 0.16);
+    --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.13);
+    --code-bg: rgba(148, 163, 184, 0.12);
+    --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-app);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 780px;
+  }
+
+  /* Top Application Bar */
+  .topbar {
+    height: 48px;
+    flex-shrink: 0;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    gap: 16px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 700;
+    font-size: 12px;
+  }
+
+  .brand-name {
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+
+  .sep { color: var(--text-muted); }
+
+  .target-path {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .seg-tabs {
+    display: inline-flex;
+    background: #0b0e14;
+    padding: 3px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 12px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .seg-btn:hover { color: var(--text); }
+
+  .seg-btn.active {
+    background: #1e2534;
+    color: var(--text);
+  }
+
+  .seg-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .seg-btn.active .seg-count { color: #93c5fd; }
+
+  .build-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 3px var(--green-soft);
+  }
+
+  /* 3-Column Desktop Layout */
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 204px 416px minmax(0, 1fr);
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    padding: 16px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .nav-group-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    padding: 0 10px 6px;
+  }
+
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 18px;
+  }
+
+  .nav-item {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .nav-item:hover {
+    background: var(--bg-row-hover);
+    color: var(--text);
+  }
+
+  .nav-item.active {
+    background: var(--blue-soft);
+    color: #dbeafe;
+    font-weight: 500;
+  }
+
+  .nav-badge {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .nav-item.active .nav-badge { color: #93c5fd; }
+
+  .sidebar-receipt {
+    border-top: 1px solid var(--border);
+    padding: 12px 10px 2px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .receipt-row {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .receipt-val {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+  }
+
+  /* Center Stage: Live Wasm App Viewport */
+  .stage {
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(#262f43 1px, transparent 1px);
+    background-size: 16px 16px;
+    border-right: 1px solid var(--border);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .stage-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .preset-bar {
+    display: flex;
+    gap: 4px;
+  }
+
+  .preset-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+
+  .preset-btn:hover { color: var(--text); border-color: #364159; }
+  .preset-btn.active { border-color: var(--blue); color: #bfdbfe; background: #17233a; }
+
+  .browser-window {
+    background: #f6f8fa;
+    color: #0f172a;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    box-shadow: 0 18px 36px rgba(0, 0, 0, 0.42);
+    overflow: hidden;
+  }
+
+  .browser-bar {
+    background: #eef2f6;
+    border-bottom: 1px solid #dde3ec;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .traffic-dots {
+    display: flex;
+    gap: 5px;
+  }
+
+  .traffic-dots span {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #cbd5e1;
+  }
+
+  .url-pill {
+    flex: 1;
+    background: #ffffff;
+    border: 1px solid #dce3ec;
+    border-radius: 5px;
+    padding: 2px 9px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .app-canvas {
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .app-header h3 {
+    margin: 0 0 1px;
+    font-size: 15.5px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .app-header p {
+    margin: 0;
+    font-size: 12px;
+    color: #64748b;
+  }
+
+  .lp-card {
+    position: relative;
+    background: #ffffff;
+    border: 1px solid #d8e0ea;
+    border-radius: 8px;
+    padding: 11px 13px;
+    transition: box-shadow 0.14s, border-color 0.14s;
+    cursor: pointer;
+  }
+
+  .lp-card:hover { border-color: #94a3b8; }
+
+  .lp-card.inspected {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  }
+
+  .inspect-tag {
+    display: none;
+    position: absolute;
+    top: -9px;
+    right: 10px;
+    background: #2563eb;
+    color: #ffffff;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  .lp-card.inspected .inspect-tag { display: inline-block; }
+
+  .counter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .counter-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .counter-num {
+    font-size: 21px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #0f172a;
+  }
+
+  .counter-caption {
+    font-size: 12px;
+    color: #64748b;
+  }
+
+  .lp-btn {
+    appearance: none;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .lp-btn:hover:not(:disabled) {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+  }
+
+  .lp-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .lp-btn-primary {
+    background: #0f172a;
+    border-color: #0f172a;
+    color: #ffffff;
+  }
+
+  .lp-btn-primary:hover { background: #1e293b; }
+
+  .form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .form-label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .form-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #1e293b;
+  }
+
+  .saved-chip {
+    font-size: 11px;
+    color: #64748b;
+    font-family: var(--font-mono);
+  }
+
+  .form-controls {
+    display: flex;
+    gap: 7px;
+  }
+
+  .lp-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    color: #0f172a;
+    background: #ffffff;
+  }
+
+  .lp-input[aria-invalid="true"] {
+    border-color: #dc2626;
+    background: #fef2f2;
+  }
+
+  .lp-err-msg {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #dc2626;
+  }
+
+  .rows-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .row-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    font-size: 12.5px;
+  }
+
+  .row-key {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #64748b;
+    margin-right: 6px;
+  }
+
+  .lp-btn-sm {
+    padding: 3px 8px;
+    font-size: 11.5px;
+  }
+
+  .search-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .search-status {
+    font-size: 12px;
+    color: #475569;
+    font-family: var(--font-mono);
+  }
+
+  .host-status-bar {
+    background: #eef2f6;
+    border-top: 1px solid #dde3ec;
+    padding: 7px 14px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #475569;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .stage-hint {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  /* Right Main Panel: Assertions Sheet */
+  .inspector {
+    background: var(--bg-panel);
+    padding: 22px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .view-pane { display: none; flex-direction: column; gap: 18px; }
+  .view-pane.active { display: flex; }
+
+  .sheet-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 13px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sheet-header h1 {
+    margin: 0 0 3px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+
+  .sheet-subtitle {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+
+  .raw-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    padding-top: 2px;
+  }
+
+  .raw-toggle input { accent-color: var(--blue); }
+
+  .assertion-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 2px;
+  }
+
+  .group-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.055em;
+    color: var(--text-muted);
+  }
+
+  .group-note {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .assertion-list {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #0f131c;
+    overflow: hidden;
+  }
+
+  .a-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+
+  .a-row:last-child { border-bottom: 0; }
+  .a-row:hover { background: var(--bg-row-hover); }
+  .a-row.focused { background: var(--bg-row-active); }
+
+  .a-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .icon-check, .icon-warn {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .icon-check {
+    background: var(--green-soft);
+    color: var(--green);
+  }
+
+  .icon-warn {
+    background: var(--amber-soft);
+    color: var(--amber);
+  }
+
+  .a-text {
+    color: var(--text);
+    font-size: 13.5px;
+    line-height: 1.4;
+  }
+
+  .a-text strong {
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .tok {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--code-bg);
+    color: #e2e8f0;
+  }
+
+  .el-chip {
+    display: inline-block;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: rgba(59, 130, 246, 0.16);
+    color: #bfdbfe;
+    margin-right: 3px;
+  }
+
+  .raw-expr {
+    display: none;
+    margin-top: 4px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  body.show-raw .raw-expr { display: block; }
+
+  .a-src {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .clean-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0f131c;
+    font-size: 12.5px;
+  }
+
+  .clean-table th, .clean-table td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .clean-table th {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    background: #131824;
+  }
+
+  .clean-table tr:last-child td { border-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Application Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <span class="brand-name">Lakeport Verify</span>
+      <span class="sep">/</span>
+      <span class="target-path">examples/core-v0/App.lean</span>
+    </div>
+
+    <div class="seg-tabs" role="tablist">
+      <button class="seg-btn active" type="button" data-pane="assertions">
+        Assertions <span class="seg-count">9</span>
+      </button>
+      <button class="seg-btn" type="button" data-pane="actions">
+        Actions &amp; Errors <span class="seg-count">6</span>
+      </button>
+      <button class="seg-btn" type="button" data-pane="negatives">
+        Fault Checks <span class="seg-count">4</span>
+      </button>
+    </div>
+
+    <div class="build-status">
+      <span class="status-dot"></span>
+      <span>9 / 9 assertions verified</span>
+    </div>
+  </header>
+
+  <!-- Main 3-Pane Power-Tool Body -->
+  <div class="workspace">
+    <!-- Left Sidebar: Module Tree -->
+    <aside class="sidebar">
+      <div>
+        <div class="nav-group-label">Screen</div>
+        <div class="nav-list">
+          <button class="nav-item active" type="button" data-filter="all">
+            <span>AppSlice</span>
+            <span class="nav-badge">9</span>
+          </button>
+        </div>
+
+        <div class="nav-group-label">Submodules</div>
+        <div class="nav-list">
+          <button class="nav-item" type="button" data-filter="counter">
+            <span>Counter</span>
+            <span class="nav-badge">2</span>
+          </button>
+          <button class="nav-item" type="button" data-filter="form">
+            <span>Form</span>
+            <span class="nav-badge">2</span>
+          </button>
+          <button class="nav-item" type="button" data-filter="rows">
+            <span>KeyedList</span>
+            <span class="nav-badge">1</span>
+          </button>
+          <button class="nav-item" type="button" data-filter="search">
+            <span>Async Request</span>
+            <span class="nav-badge">2</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-receipt">
+        <div class="receipt-row"><span>Toolchain</span><span class="receipt-val">Lean 4.35.0</span></div>
+        <div class="receipt-row"><span>Custom axioms</span><span class="receipt-val">0</span></div>
+        <div class="receipt-row"><span>DOM cap</span><span class="receipt-val">512 nodes</span></div>
+        <div class="receipt-row"><span>Manifest</span><span class="receipt-val">#7b5e1e0a</span></div>
+      </div>
+    </aside>
+
+    <!-- Center Stage: Actual Rendered Screen Preview -->
+    <section class="stage">
+      <div class="stage-toolbar">
+        <span class="stage-label">Screen Preview</span>
+        <div class="preset-bar">
+          <button class="preset-btn active" type="button" data-preset="init">Initial</button>
+          <button class="preset-btn" type="button" data-preset="cap">At 10</button>
+          <button class="preset-btn" type="button" data-preset="pending">Pending</button>
+        </div>
+      </div>
+
+      <div class="browser-window">
+        <div class="browser-bar">
+          <div class="traffic-dots"><span></span><span></span><span></span></div>
+          <div class="url-pill">wasm://AppSlice.view</div>
+        </div>
+
+        <div class="app-canvas">
+          <div class="app-header">
+            <h3>Lakeport</h3>
+            <p>Compiled Lean renderer in a native browser DOM</p>
+          </div>
+
+          <!-- Counter Component -->
+          <div class="lp-card" data-target="counter" id="card-counter">
+            <span class="inspect-tag">Counter · 2 rules</span>
+            <div class="counter-row">
+              <div class="counter-readout">
+                <span class="counter-num" id="p-count">0</span>
+                <span class="counter-caption">Counter</span>
+              </div>
+              <button class="lp-btn" id="p-inc-btn" type="button">Increment</button>
+            </div>
+          </div>
+
+          <!-- Form Component (Selected by Default) -->
+          <div class="lp-card inspected" data-target="form" id="card-form">
+            <span class="inspect-tag">Form · 2 rules</span>
+            <div class="form-stack">
+              <div class="form-label-row">
+                <label class="form-label" for="p-name-input">Name</label>
+                <span class="saved-chip" id="p-saved">submitted: none</span>
+              </div>
+              <div class="form-controls">
+                <input class="lp-input" id="p-name-input" type="text" value="" placeholder="Enter name…" aria-invalid="true">
+                <button class="lp-btn lp-btn-primary" id="p-submit-btn" type="button">Submit</button>
+              </div>
+              <div class="lp-err-msg" id="p-err-msg">Required</div>
+            </div>
+          </div>
+
+          <!-- KeyedList Component -->
+          <div class="lp-card" data-target="rows" id="card-rows">
+            <span class="inspect-tag">KeyedList · 1 rule</span>
+            <div class="rows-list" id="p-rows">
+              <div class="row-item" data-row-key="1">
+                <span><span class="row-key">#1</span>One</span>
+                <button class="lp-btn lp-btn-sm" type="button" data-remove="1">Remove</button>
+              </div>
+              <div class="row-item" data-row-key="2">
+                <span><span class="row-key">#2</span>Two</span>
+                <button class="lp-btn lp-btn-sm" type="button" data-remove="2">Remove</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Search Async Component -->
+          <div class="lp-card" data-target="search" id="card-search">
+            <span class="inspect-tag">Async Request · 2 rules</span>
+            <div class="search-row">
+              <button class="lp-btn" id="p-search-btn" type="button">Search</button>
+              <span class="search-status" id="p-status">none</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="host-status-bar">
+          <span id="p-log">Ready · state valid</span>
+          <span>epoch 0</span>
+        </div>
+      </div>
+
+      <div class="stage-hint">
+        Click any control above or hover a rule on the right to cross-highlight.
+      </div>
+    </section>
+
+    <!-- Right Main Panel: Scannable Static Assertions -->
+    <main class="inspector">
+      <!-- PANE 1: ASSERTIONS -->
+      <div class="view-pane active" id="pane-assertions">
+        <div class="sheet-header">
+          <div>
+            <h1>AppSlice — 9 Verified Assertions</h1>
+            <p class="sheet-subtitle">App.lean · ViewApi.lean · 4 fault fixtures checked</p>
+          </div>
+          <label class="raw-toggle">
+            <input type="checkbox" id="toggle-raw">
+            <span>Show Lean predicates</span>
+          </label>
+        </div>
+
+        <!-- 1. Screen-Wide Safety -->
+        <div class="assertion-group">
+          <div class="group-header">
+            <span class="group-title">Screen Safety</span>
+            <span class="group-note">Checked across all events</span>
+          </div>
+          <div class="assertion-list">
+            <div class="a-row" data-scope="all">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <strong>No unhandled events</strong> — all <span class="tok">9</span> actions return a valid screen or a typed error
+                  <div class="raw-expr">accepted_view_valid : (hostStep s e).rejected = none → (view (hostStep s e).state).valid = true</div>
+                </div>
+              </div>
+              <span class="a-src">App.lean:178</span>
+            </div>
+
+            <div class="a-row" data-scope="all">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <strong>Atomic error rollback</strong> — rejected actions keep prior <span class="tok">State</span> and emit <span class="tok">0</span> commands
+                  <div class="raw-expr">host_all_rejections_atomic : rejected ≠ none → state' = s ∧ commands = []</div>
+                </div>
+              </div>
+              <span class="a-src">App.lean:181</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. UI Bindings -->
+        <div class="assertion-group">
+          <div class="group-header">
+            <span class="group-title">UI Rules (When State X → UI Shows Y)</span>
+            <span class="group-note">Proven in sync with state</span>
+          </div>
+          <div class="assertion-list">
+            <div class="a-row" data-scope="counter">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="el-chip">Button "Increment"</span> is <strong>disabled</strong> whenever <span class="tok">Counter.count == 10</span>
+                  <div class="raw-expr">disabled := !(s.count &lt; 10)  ↔  Counter.prepare s .increment = .error .cap</div>
+                </div>
+              </div>
+              <span class="a-src">ViewApi.lean:15</span>
+            </div>
+
+            <div class="a-row focused" data-scope="form">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="el-chip">Input "Name"</span> shows <strong>"Required"</strong> whenever <span class="tok">Form.draft == ""</span>
+                  <div class="raw-expr">error := (if s.draft = "" then some "Required" else none)  ↔  Form.validate s.draft = .error .required</div>
+                </div>
+              </div>
+              <span class="a-src">ViewApi.lean:46</span>
+            </div>
+
+            <div class="a-row" data-scope="search">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="el-chip">Text Status</span> shows <strong>"Pending"</strong> whenever <span class="tok">pending == true</span>
+                  <div class="raw-expr">value := if s.pending then "Pending" else toString s.answer</div>
+                </div>
+              </div>
+              <span class="a-src">App.lean:166</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Data & Async Invariants -->
+        <div class="assertion-group">
+          <div class="group-header">
+            <span class="group-title">State &amp; Async Invariants</span>
+            <span class="group-note">Enforced on init, update &amp; restore</span>
+          </div>
+          <div class="assertion-list">
+            <div class="a-row" data-scope="counter">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="tok">Counter.count</span> <strong>always stays within</strong> <span class="tok">0 .. 10</span>
+                  <div class="raw-expr">Counter.State.bounded : count ≤ 10 (Nat)</div>
+                </div>
+              </div>
+              <span class="a-src">ViewApi.lean:6</span>
+            </div>
+
+            <div class="a-row focused" data-scope="form">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="tok">Form.submitted</span> <strong>is never</strong> <span class="tok">""</span> — empty submit rejects with <span class="tok">.required</span>
+                  <div class="raw-expr">Form.Name.nonempty : value ≠ ""  ∧  commit s (.error .required) = s</div>
+                </div>
+              </div>
+              <span class="a-src">ViewApi.lean:25</span>
+            </div>
+
+            <div class="a-row" data-scope="rows">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="tok">KeyedList.rows</span> <strong>never contains duplicate</strong> <span class="tok">Row.key</span> values
+                  <div class="raw-expr">KeyedList.unique_children : ((children s).map Prod.fst).Nodup</div>
+                </div>
+              </div>
+              <span class="a-src">ViewApi.lean:81</span>
+            </div>
+
+            <div class="a-row" data-scope="search">
+              <div class="a-left">
+                <span class="icon-check">✓</span>
+                <div class="a-text">
+                  <span class="tok">Event.reply</span> <strong>is ignored unless</strong> <span class="tok">ticket == (epoch, serial)</span>
+                  <div class="raw-expr">guard : s.pending ∧ ticket == ⟨s.epoch, s.serial⟩  (else .error .staleReply)</div>
+                </div>
+              </div>
+              <span class="a-src">App.lean:105</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Explicit Unchecked Boundaries -->
+        <div class="assertion-group">
+          <div class="group-header">
+            <span class="group-title">Unchecked Host Boundaries</span>
+            <span class="group-note">Outside Lean verification</span>
+          </div>
+          <div class="assertion-list">
+            <div class="a-row" data-scope="all">
+              <div class="a-left">
+                <span class="icon-warn">!</span>
+                <div class="a-text">
+                  <span class="tok">Command.fetch</span> HTTP handler, browser CSS layout, and OS IME text composition
+                </div>
+              </div>
+              <span class="a-src">host.mjs</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 2: ACTIONS & ERRORS -->
+      <div class="view-pane" id="pane-actions">
+        <div class="sheet-header">
+          <div>
+            <h1>Actions &amp; Rejection Conditions</h1>
+            <p class="sheet-subtitle">AppSlice.hostStep · every rejected branch preserves State</p>
+          </div>
+        </div>
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Commits When</th>
+              <th>Rejects When</th>
+              <th>On Rejection</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="tok">counter.increment</td>
+              <td><span class="tok">count &lt; 10</span></td>
+              <td><span class="tok">count == 10</span> (<span class="tok">.cap</span>)</td>
+              <td>Unchanged (<span class="tok">10</span>)</td>
+            </tr>
+            <tr>
+              <td class="tok">form.edit(v)</td>
+              <td><span class="tok">epoch == current</span></td>
+              <td><span class="tok">epoch != current</span></td>
+              <td>Unchanged</td>
+            </tr>
+            <tr>
+              <td class="tok">form.submit</td>
+              <td><span class="tok">draft != ""</span></td>
+              <td><span class="tok">draft == ""</span> (<span class="tok">.required</span>)</td>
+              <td><span class="tok">submitted</span> unchanged</td>
+            </tr>
+            <tr>
+              <td class="tok">rows.append(k, label)</td>
+              <td><span class="tok">k == nextKey</span></td>
+              <td>Duplicate / reused key</td>
+              <td><span class="tok">rows</span> unchanged</td>
+            </tr>
+            <tr>
+              <td class="tok">resource.request</td>
+              <td><span class="tok">epoch == current</span></td>
+              <td><span class="tok">epoch != current</span></td>
+              <td>0 commands emitted</td>
+            </tr>
+            <tr>
+              <td class="tok">resource.reply(t, v)</td>
+              <td><span class="tok">pending &amp;&amp; t == active</span></td>
+              <td><span class="tok">.staleReply</span></td>
+              <td>Reply dropped</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- PANE 3: NEGATIVE FAULT CHECKS -->
+      <div class="view-pane" id="pane-negatives">
+        <div class="sheet-header">
+          <div>
+            <h1>Compiler Fault Checks</h1>
+            <p class="sheet-subtitle">examples/core-v0/negative · expected compile-time rejections</p>
+          </div>
+        </div>
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th>Fixture</th>
+              <th>Broken Invariant</th>
+              <th>Build Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="tok">DuplicateIdentity.lean</td>
+              <td>Duplicate <span class="tok">Row.key</span> in <span class="tok">&lt;Keyed&gt;</span> list</td>
+              <td>Compile error (expected)</td>
+            </tr>
+            <tr>
+              <td class="tok">InvalidTree.lean</td>
+              <td>Publish <span class="tok">View</span> bypassing <span class="tok">checkView</span></td>
+              <td>Compile error (expected)</td>
+            </tr>
+            <tr>
+              <td class="tok">StaleReplyAccepted.lean</td>
+              <td>Accept <span class="tok">Event.reply</span> with mismatched ticket</td>
+              <td>Compile error (expected)</td>
+            </tr>
+            <tr>
+              <td class="tok">WrongEvent.lean</td>
+              <td>Route child control to incompatible <span class="tok">Event</span></td>
+              <td>Compile error (expected)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  const state = {
+    count: 0,
+    draft: '',
+    submitted: null,
+    rows: [{ key: 1, label: 'One' }, { key: 2, label: 'Two' }],
+    pending: false,
+    log: 'Ready · state valid'
+  };
+
+  function syncPreview() {
+    document.getElementById('p-count').textContent = String(state.count);
+    document.getElementById('p-inc-btn').disabled = state.count >= 10;
+
+    const inp = document.getElementById('p-name-input');
+    if (inp.value !== state.draft) inp.value = state.draft;
+    const isBlank = state.draft === '';
+    inp.setAttribute('aria-invalid', isBlank ? 'true' : 'false');
+    document.getElementById('p-err-msg').hidden = !isBlank;
+    document.getElementById('p-saved').textContent = state.submitted ? `submitted: "${state.submitted}"` : 'submitted: none';
+
+    const rowsEl = document.getElementById('p-rows');
+    rowsEl.replaceChildren();
+    state.rows.forEach(r => {
+      const div = document.createElement('div');
+      div.className = 'row-item';
+      div.innerHTML = `<span><span class="row-key">#${r.key}</span>${r.label}</span>`;
+      const btn = document.createElement('button');
+      btn.className = 'lp-btn lp-btn-sm';
+      btn.type = 'button';
+      btn.textContent = 'Remove';
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        state.rows = state.rows.filter(x => x.key !== r.key);
+        state.log = `Committed rows.remove(${r.key})`;
+        syncPreview();
+      });
+      div.appendChild(btn);
+      rowsEl.appendChild(div);
+    });
+
+    document.getElementById('p-status').textContent = state.pending ? 'Pending' : 'none';
+    document.getElementById('p-log').textContent = state.log;
+  }
+
+  function highlightTarget(scope) {
+    document.querySelectorAll('.lp-card').forEach(c => {
+      c.classList.toggle('inspected', scope !== 'all' && c.dataset.target === scope);
+    });
+    document.querySelectorAll('.a-row').forEach(r => {
+      r.classList.toggle('focused', scope !== 'all' && r.dataset.scope === scope);
+    });
+  }
+
+  document.getElementById('p-inc-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    if (state.count < 10) {
+      state.count += 1;
+      state.log = `Committed counter.increment → count = ${state.count}`;
+    } else {
+      state.log = 'Rejected counter.increment (.cap) · unchanged';
+    }
+    highlightTarget('counter');
+    syncPreview();
+  });
+
+  document.getElementById('p-name-input').addEventListener('input', e => {
+    state.draft = e.target.value;
+    state.log = `Committed form.edit(${JSON.stringify(state.draft)})`;
+    highlightTarget('form');
+    syncPreview();
+  });
+
+  document.getElementById('p-submit-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    if (state.draft === '') {
+      state.log = 'Rejected form.submit (.required) · submitted unchanged';
+    } else {
+      state.submitted = state.draft;
+      state.log = `Committed form.submit → submitted "${state.submitted}"`;
+    }
+    highlightTarget('form');
+    syncPreview();
+  });
+
+  document.getElementById('p-search-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    state.pending = true;
+    state.log = 'Committed request → emitted Command.fetch';
+    highlightTarget('search');
+    syncPreview();
+  });
+
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.toggle('active', b === btn));
+      const p = btn.dataset.preset;
+      if (p === 'init') {
+        Object.assign(state, { count: 0, draft: '', submitted: null, pending: false, log: 'Ready · state valid', rows: [{ key: 1, label: 'One' }, { key: 2, label: 'Two' }] });
+        highlightTarget('form');
+      } else if (p === 'cap') {
+        Object.assign(state, { count: 10, draft: 'Ada', submitted: 'Ada', pending: false, log: 'count == 10 → Increment disabled' });
+        highlightTarget('counter');
+      } else if (p === 'pending') {
+        Object.assign(state, { count: 3, draft: 'Ada', submitted: 'Ada', pending: true, log: 'pending == true → Status "Pending"' });
+        highlightTarget('search');
+      }
+      syncPreview();
+    });
+  });
+
+  document.querySelectorAll('.a-row').forEach(row => {
+    row.addEventListener('mouseenter', () => {
+      if (row.dataset.scope && row.dataset.scope !== 'all') {
+        highlightTarget(row.dataset.scope);
+      }
+    });
+    row.addEventListener('click', () => highlightTarget(row.dataset.scope || 'all'));
+  });
+
+  document.querySelectorAll('.lp-card').forEach(card => {
+    card.addEventListener('click', () => highlightTarget(card.dataset.target));
+  });
+
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b === btn));
+      const f = btn.dataset.filter;
+      highlightTarget(f);
+      document.querySelectorAll('#pane-assertions .a-row').forEach(row => {
+        const s = row.dataset.scope;
+        row.hidden = f !== 'all' && s !== f && s !== 'all';
+      });
+    });
+  });
+
+  document.querySelectorAll('.seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+      const target = btn.dataset.pane;
+      document.querySelectorAll('.view-pane').forEach(p => p.classList.toggle('active', p.id === `pane-${target}`));
+    });
+  });
+
+  document.getElementById('toggle-raw').addEventListener('change', e => {
+    document.body.classList.toggle('show-raw', e.target.checked);
+  });
+</script>
+</body>
+</html>

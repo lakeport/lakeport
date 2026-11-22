@@ -1,0 +1,28 @@
+# Signal contract foundation
+
+2026-11-10. Bounded Lean 4.35 model foundation, preceding M2. Sources and reproducible checker: `packages/lakeport-signals`. This does not implement the reactive scheduler.
+
+`Data` supplies a closed retained `Term` inductive with no function fields, a closed `DataCode` including named recursive declarations and typed handles, independent inductive `WT`/`FieldsWT`, and a terminating evidence-producing decision procedure. `typed_iff` proves its soundness and completeness against that relation. Recursion decreases the finite term rather than unfolding recursive schemas. `UserTypeRepr` requires roundtrip and typing laws; `Witness.Tree` actually proves both for a recursive user datatype. These laws do not claim wire encoding or decoding correctness.
+
+`Handles` resolves full raw identity using graph/module epochs, namespace, issued-record membership (including owner/index/generation/output code), disposal and expected output. Issuance preserves the public `Authority.Valid` invariant, issues a resolving handle, increments the index, and produces distinct consecutive identities. Freshness is conditional on that invariant and monotone use of authority; clients can construct invalid authority values or roll back an old authority. Successful disposal denies later resolution in its resulting authority. No runtime sealing or globally unique identity follows.
+
+`Durability` defines semantic durability as absence of reachable handle types through the named schema graph. `durableCheck_sound` proves the conservative finite global scan sound. It is incomplete: an unused handle-bearing declaration makes `.nat` fail the helper although `.nat` remains semantically durable. Both facts have checked witnesses. `DurableValue` accepts semantic evidence directly; the helper is not a permanent semantic restriction on applications with unrelated declarations. Checkpoint encoding/execution remains absent.
+
+`Read` provides transient higher-order `ReadM` with pure/read constructors only and monad laws. This tree is permitted on the evaluation stack, never retained node/checkpoint data. A fixed partial typed snapshot returns `Option`; empty/unknown codes need not have inhabitants. `replay` aborts explicitly when a value is unavailable and returns no partial trace. `run_exact` and `replay_runs` connect successful interpretation and the inductive run relation; fixed-oracle determinism proves equality of results and traces. `run_frame`/`replay_frame` require the second snapshot to return the actual same typed values observed in the first successful trace. This supplies conditional unread-branch independence, not determinism for arbitrary unconstrained observations.
+
+`Examples` checks recursive payload rejection, unknown names, malformed schema, all handle identity mutations, disposal, repeated dynamic list reads, empty lists, a stale list element, and empty/unknown-code unavailable reads. `guarded` checks authority before snapshot lookup; core `Snapshot` itself does not silently promise handle resolution. The static registry can contain logical functions, while retained `NodeInstance` contains checked first-order parameter data. Registry matching is a proposition only; activation/admission is not implemented.
+
+Reproduce with `cd packages/lakeport-signals && scripts/check.sh`. It uses the installed toolchain at `/dev/shm/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin` (override `LEAN_BIN` explicitly), compiles modules sequentially, prints actual theorem axiom closures, rejects six false-claim mutants, and emits source SHA-256 hashes under `evidence/`. No downloads or default toolchain changes. The emitted evidence applies to these exact sources, not native/Wasm runtime conformance. Upstream Lean/kernel/compiler/runtime and the local operating system remain trusted dependencies. False-claim mutants complement the positive witnesses; they are not differential runtime testing.
+
+Not implemented: recursive graph `EvNode` oracle, memo evaluator, M1 transaction integration, dynamic-edge replacement, scheduler/atomic publication/glitch freedom, cycle/resource policy, observer congruence, M3 refinement, registry activation, codecs, checkpoint execution, platform conformance or HMR. Existing M0/M1 modules are not yet integrated. No claim here passes those later gates.
+
+Verification receipt: sequential Lean compilation and six false-claim rejections passed. The 26 named theorem audits use only `propext`, `Quot.sound`, and (for consecutive allocation distinctness) `Classical.choice`; no project axioms or `sorryAx` appear. The checker enforces that axiom allowlist and scans pure source for execution/proof escapes. Anonymous executable examples are compiled by the kernel; the axiom inventory enumerates named theorems. Source hashes bind the Lean sources and checker scripts; the receipt does not bind upstream toolchain binaries or claim a complete transitive executable-trust inventory.
+
+Parent checker hardening preserves the original scripts and receipts under
+`evidence/historical/pre-checker-hardening/`. Negative fixtures now first compile
+the correct result for the same expression, then require exactly the expected
+line-three `rfl` failure. The axiom parser requires all 26 named results in order,
+rejecting missing, duplicate, unexpected or malformed records. A failed rerun
+removes the previous success marker. The full checker passes after these changes;
+`evidence/checker-hardening.json` confirms that broken imports and an empty audit
+both fail closed. These are false-claim fixtures, not implementation mutation tests.

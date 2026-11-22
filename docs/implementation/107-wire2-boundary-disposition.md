@@ -1,0 +1,33 @@
+# 107 — Wire2 boundary disposition after concrete counsel
+
+Parent disposition of Fable counsel14de2e45. Design only: no implementation, codec theorem or runtime result. Report88 remains the architecture. Session2 review105 repairs must be accepted before Wire2 implementation begins. Existing Session1/Raw/producer/App/CommandBytes and reviewed Session2 executable definitions remain unchanged.
+
+## Concrete grammar and adapters
+
+Use additive web-owned Wire2 DTOs and actual producer adapters. The wire types have no generic Metadata/Refusal/Error parameters. Wire-owned closed enums represent the observed App and legacy cases; exhaustive concrete adapters expose changes rather than serializing Repr strings or accepting an open numeric escape. Keep App/Legacy implementation imports in adapters, not in the low-level grammar. A generic mapping record is a function interface only, never a law-field mock or proof of losslessness. Earn exact correspondence for actual App and selected legacy instances separately.
+
+Retain every actual finite refusal and codec-error distinction. Include distinct legacy refusal/metadata cases in a disjoint code range; their existence does not confer general legacy state equivalence. Add a distinct request-decoding failure class rather than collapsing all malformed input into the schema1 transport code. Exact numeric tags, enum tables, arities and unused words must be frozen with independently written vectors at the first signature checkpoint. No52-byte or92-byte minimum is adopted without the actual frame-size theorem.
+
+Fixed rejection DTO numeric payloads use UInt32, with checked projection from model Nat. Out-of-range indices or needed sizes produce the existing finite wireValueOutOfRange resource reason. Do not use a many-to-one outOfRange sentinel while claiming decode(encode r)=r for arbitrary Nat-valued model reasons. Codec inverse laws apply to the finite wire DTO; model-to-wire laws expose representability and the explicit refusal branch. Successful conversions retain exact values. All these outcomes preserve prior state and consume nothing.
+
+Installed metadata preserves actual disposition, consumption, readiness and sanitized ExternalAbort. It belongs to variable-size installed frames. The oldLive subject's full handle and recursive outputCode must be represented canonically and included in complete size/range checks; it cannot be squeezed into a fixed rejection header or silently redacted. This is typed diagnostic data, not authority to use a handle. No unsanitized TxnFault or tentative runtime handle is exported.
+
+## App information and internal faults
+
+Initialize app-info consists of mount mode and actual descriptor bytes. Separate module-epoch/limit fields are not required by88 and are not added here. Derive correspondence from actual App.mount_success and CommandBytes mount facts: successful mounting yields encodeDescriptor(configurationOf schema commandLimits) and the chosen mode. Descriptor byte identity proves only its checked configuration relation, not grants, registry execution, artifact identity or policy approval. No additional retained configuration authority is needed. Descriptor decoding by a host remains a separate capability.
+
+Do not adopt ordinary recoverable fault frames. Preserve the established distinction between preflight and internal contract failure: preflight is rejected by the future C boundary before Lean; an internal fault after admitted invocation returns exact prior with empty outputs and requires terminal instance retirement. The pure diagnostic remains available internally, but these output bytes do not transport it. A diagnostic-bearing terminal ABI would need its own explicit versioned contract. Neither malformed requests nor normal capacity rejection use this sentinel. No physical teardown/termination theorem follows from a pure empty-output result.
+
+## Entry composition and precedence
+
+Preflight comes before decoding. Then apply Raw decoding and schema2 typed shape checks, leaving Payload.valid at its existing Session2 position after retired/epoch/sequence gates. Prepare exactly once. A rejected preparation is encoded directly without candidate capacity evaluation; a fault takes the terminal sentinel. For a prepared candidate, check wire representability, construct public and optional snapshot frames, derive complete sizes, compare both capacities and only then return installed state plus both encoded outputs. Prove this actual prepare/deliver composition equals the existing step at the derived non-preflight verdict. Do not call step again to reconstruct the candidate.
+
+Absent snapshot means empty held output and needHeld=0. A coordinator committed empty batch still has a real snapshot frame. PublicOnly therefore permits heldCap=0. Needed frame sizes that are representable but exceed a per-call cap retain the exact capacity reason; values beyond fixed-width representation use wireValueOutOfRange. A need above the allowed deployment maximum is not an automatic retry instruction. Neither pure sizes nor encoded arrays prove successful physical copies.
+
+The minimum public preflight capacity must fit every fixed rejection. Both cap maxima use the selected Raw limit; frozen schema1 geometry does not transfer. All public narrowing is checked before capacity comparison, in a documented deterministic field order. Later dual-buffer ABI must check/copy both outputs before installation, distinguish faults from ordinary rejection, and re-earn reentry/trap/release/disposal behavior. No ABI3 binary receipt transfers.
+
+## First implementation gate after Session2 repair acceptance
+
+Proceed serially through actual Pack, Request2 and fixed rejection signatures/laws before Reply2/Snapshot and Entry2. Freeze literal lengths0–5, exact count/zero-padding, wrong schema both directions, reserved words, malformed combined cases and invalid-payload-versus-stale-epoch precedence. Later Entry cases independently vary both caps at exact size and one below, cover publicOnly zero held cap, coordinator empty batches, ordered multi-command images and refusal with tiny held cap. Test integer boundary conversion directly; do not pretend to allocate4GiB for an overflow fixture.
+
+Matched semantic mutants must fail actual frozen expectations. Duplicating pure prepare is output-invisible and receives structural-control credit only. Keep inherited proof/module/runtime scope distinct. Std/Init ABI compatibility, actual Wasm heap/stack costs, Host2 recovery, coordinator token/grant/epoch integration, memo substitution, HMR and all native/platform adapters remain open.

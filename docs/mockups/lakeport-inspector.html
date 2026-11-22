@@ -1,0 +1,1512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lakeport inspect — Static Build &amp; Assurance Inspector</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; }
+
+  .workbench {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    font-family: var(--font-sans);
+    color: var(--foreground);
+    font-size: 12px;
+  }
+
+  .mono { font-family: var(--font-mono); }
+  .dim { color: var(--muted-foreground); }
+
+  /* Top Power-Tool Chrome */
+  .tool-chrome {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .chrome-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cli-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+
+  .cli-bin {
+    font-weight: 700;
+    color: var(--primary);
+  }
+
+  .metrics-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: calc(var(--radius) - 3px);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--foreground);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pill-ok {
+    border-color: var(--success);
+    color: var(--success);
+    background: var(--card);
+  }
+
+  .pill-warn {
+    border-color: var(--warning);
+    color: var(--warning);
+    background: var(--warning-surface, var(--card));
+  }
+
+  .pill-err {
+    border-color: var(--destructive);
+    color: var(--destructive);
+    background: var(--destructive-surface, var(--card));
+  }
+
+  .pill-info {
+    border-color: var(--info);
+    color: var(--info);
+    background: var(--card);
+  }
+
+  .chrome-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .view-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .vtab {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 9px;
+    border-radius: calc(var(--radius) - 2px);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .vtab:hover {
+    color: var(--foreground);
+    border-color: var(--ring);
+  }
+
+  .vtab[aria-selected="true"] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+
+  .vtab-count {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    opacity: 0.85;
+  }
+
+  .search-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 8px;
+    width: 196px;
+    flex: 1 1 168px;
+    max-width: 220px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  .panel { display: none; flex-direction: column; gap: 10px; }
+  .panel.active { display: flex; }
+
+  /* Two-Pane Inspector Grid */
+  .inspector-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.16fr);
+    gap: 10px;
+    align-items: start;
+  }
+
+  @media (max-width: 650px) {
+    .inspector-grid { grid-template-columns: 1fr; }
+    .search-box { max-width: 100%; }
+  }
+
+  .pane {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sec-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sec-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted-foreground);
+  }
+
+  .sec-meta {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Trace Scrubber Controls */
+  .scrubber {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .step-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .step-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 3px 6px;
+    border-radius: calc(var(--radius) - 3px);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .step-btn:hover {
+    color: var(--foreground);
+    border-color: var(--ring);
+  }
+
+  .step-btn.active {
+    border-color: var(--primary);
+    color: var(--foreground);
+    background: var(--accent-surface, var(--accent));
+    font-weight: 600;
+  }
+
+  .trace-console {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    padding: 7px 9px;
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--code-background, var(--muted));
+    border: 1px solid var(--border);
+  }
+
+  /* Element Picker Surface (Rendered Snapshot) */
+  .picker-stage {
+    padding: 12px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--background);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .pick-target {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: calc(var(--radius) - 3px);
+    border: 1px dashed var(--border);
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+
+  .pick-target:hover {
+    border-style: solid;
+    border-color: var(--ring);
+  }
+
+  .pick-target.selected {
+    border-style: solid;
+    border-color: var(--primary);
+    background: var(--accent-surface, var(--secondary));
+  }
+
+  .node-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--primary);
+    font-weight: 700;
+  }
+
+  .ui-mock-btn {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .ui-mock-btn[disabled] { opacity: 0.38; }
+
+  .ui-mock-input {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    width: 88px;
+    pointer-events: none;
+  }
+
+  .ui-mock-input.err { border-color: var(--destructive); }
+
+  /* Collapsible DOM Tree */
+  .dom-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+
+  .tree-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: calc(var(--radius) - 3px);
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+
+  .tree-line:hover { background: var(--secondary); }
+
+  .tree-line.selected {
+    background: var(--accent-surface, var(--accent));
+    border-color: var(--primary);
+  }
+
+  .tree-line.dimmed { opacity: 0.28; }
+
+  .tree-expr {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tree-cnt {
+    font-size: 10px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .syn-el { color: var(--primary); font-weight: 600; }
+  .syn-attr { color: var(--info); }
+  .syn-str { color: var(--success); }
+  .syn-err { color: var(--destructive); font-weight: 600; }
+
+  /* Right Pane: Static Rule Templates + Property Tables */
+  .template-legend {
+    font-size: 10px;
+    color: var(--muted-foreground);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .slot {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--code-background, var(--muted));
+    border: 1px solid var(--border);
+    color: var(--foreground);
+  }
+
+  .slot-err {
+    color: var(--destructive);
+    border-color: var(--destructive);
+  }
+
+  .rule-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .rule-card {
+    padding: 8px 10px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .rule-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .rule-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--foreground);
+  }
+
+  .rule-body {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+
+  .prop-grid {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 4px 10px;
+    font-size: 11px;
+    align-items: baseline;
+  }
+
+  .prop-k {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+  }
+
+  .prop-v {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    word-break: break-word;
+  }
+
+  .grid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+
+  .grid-table th,
+  .grid-table td {
+    text-align: left;
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    line-height: 1.4;
+  }
+
+  .grid-table th {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+
+  .grid-table tr:last-child td { border-bottom: none; }
+
+  /* Fixed-Height Subsystem Coverage Chart */
+  .cov-chart {
+    height: 184px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .cov-row {
+    display: grid;
+    grid-template-columns: 176px minmax(0, 1fr) 144px;
+    gap: 8px;
+    align-items: center;
+    font-size: 11.5px;
+  }
+
+  @media (max-width: 620px) {
+    .cov-row { grid-template-columns: 122px minmax(0, 1fr) 106px; }
+  }
+
+  .cov-track {
+    height: 14px;
+    border-radius: 3px;
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    display: flex;
+    overflow: hidden;
+  }
+
+  .c-exhaust { background: var(--chart-2, var(--success)); }
+  .c-trace { background: var(--chart-1, var(--primary)); }
+  .c-runtime { background: var(--chart-3, var(--info)); }
+  .c-port { background: var(--chart-4, var(--warning)); }
+
+  .legend-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  .dot-sq {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 4px;
+  }
+
+  .foot-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    padding: 0 2px;
+  }
+</style>
+</head>
+<body>
+<div class="workbench">
+  <!-- Power Tool Command & Telemetry Header -->
+  <div class="tool-chrome">
+    <div class="chrome-top">
+      <div class="cli-title">
+        <span class="cli-bin">lakeport inspect</span>
+        <span class="dim">examples/core-v0/App.lean</span>
+        <span class="dim">· manifest:</span>
+        <span>checks.json#7b5e1e0a</span>
+      </div>
+      <div class="metrics-bar">
+        <span class="pill pill-ok">18/18 CHECKS PASS</span>
+        <span class="pill pill-ok">0 BYPASSED PROOFS</span>
+        <span class="pill pill-info">6/6 FAULT SEEDS CAUGHT</span>
+        <span class="pill pill-warn">3 UNCHECKED HOST PORTS</span>
+      </div>
+    </div>
+
+    <div class="chrome-nav">
+      <div class="view-tabs" role="tablist" aria-label="Lakeport Inspector Views">
+        <button class="vtab" role="tab" aria-selected="true" data-tab="inspector">
+          Inspector <span class="vtab-count">[8]</span>
+        </button>
+        <button class="vtab" role="tab" aria-selected="false" data-tab="lockstep">
+          If-Then UI <span class="vtab-count">[6]</span>
+        </button>
+        <button class="vtab" role="tab" aria-selected="false" data-tab="actions">
+          Actions <span class="vtab-count">[11]</span>
+        </button>
+        <button class="vtab" role="tab" aria-selected="false" data-tab="scope">
+          Faults &amp; Scope <span class="vtab-count">[10]</span>
+        </button>
+      </div>
+      <input class="search-box" id="symbol-filter" type="search" placeholder="Filter node, field, action…" aria-label="Filter static symbols">
+    </div>
+  </div>
+
+  <!-- TAB 1: ELEMENT PICKER + TRACE SCRUBBER + TEMPLATED ASSURANCES -->
+  <div class="panel active" id="panel-inspector">
+    <div class="inspector-grid">
+      <!-- Left: Recorded Trace Scrubber + Element Picker + Semantic Tree -->
+      <div class="pane">
+        <div class="sec-bar">
+          <span class="sec-title">Recorded Trace (BaseTrace · 19 steps)</span>
+          <span class="sec-meta" id="step-counter">step 1 / 5</span>
+        </div>
+
+        <div class="scrubber">
+          <div class="step-btns">
+            <button class="step-btn active" type="button" data-step="0">#0 Init</button>
+            <button class="step-btn" type="button" data-step="1">#10 At Cap</button>
+            <button class="step-btn" type="button" data-step="2">#11 +1 Blocked</button>
+            <button class="step-btn" type="button" data-step="3">#12 Blank Submit</button>
+            <button class="step-btn" type="button" data-step="4">#17 Stale Reply</button>
+          </div>
+          <div class="trace-console" id="trace-box">
+            event:   (initial state)<br>
+            verdict: COMMIT · count=0, draft="", submitted=None, rows=[1,2] · cmds=[]
+          </div>
+        </div>
+
+        <div class="sec-bar">
+          <span class="sec-title">Element Picker (Click to Inspect)</span>
+          <span class="sec-meta">⌖ FixedDom</span>
+        </div>
+
+        <div class="picker-stage">
+          <div class="pick-target" data-node="root">
+            <span><span class="node-tag">#0</span> Root Container</span>
+            <span class="pill pill-ok">Crash-Free · Atomic</span>
+          </div>
+          <div class="pick-target" data-node="counterBtn">
+            <span><span class="node-tag">#2/#3</span> Count: <strong class="mono" id="ui-count">0</strong> <span class="dim">(0..10)</span></span>
+            <button class="ui-mock-btn" id="ui-inc-btn" type="button">Increment</button>
+          </div>
+          <div class="pick-target selected" data-node="nameInput">
+            <span><span class="node-tag">#5</span> Name <span class="syn-err mono" id="ui-err-tag">[Required]</span></span>
+            <input class="ui-mock-input err" id="ui-input" type="text" value="" readonly aria-label="Name preview">
+          </div>
+          <div class="pick-target" data-node="keyedRows">
+            <span><span class="node-tag">#7</span> Rows <span class="mono">[1:"One", 2:"Two"]</span></span>
+            <span class="pill pill-ok">Unique Keys</span>
+          </div>
+          <div class="pick-target" data-node="searchBtn">
+            <button class="ui-mock-btn" type="button">#11 Search</button>
+            <span class="mono"><span class="node-tag">#12</span> <span id="ui-status">none</span></span>
+          </div>
+        </div>
+
+        <div class="sec-bar">
+          <span class="sec-title">Semantic View Tree ([data-lp-node])</span>
+          <span class="sec-meta">9 / 512 nodes</span>
+        </div>
+
+        <div class="dom-tree">
+          <div class="tree-line" data-node="root">
+            <span class="tree-expr"><span class="syn-el">&lt;Group&gt;</span> #0 <span class="syn-attr">view=</span><span class="syn-str">"AppSlice.view"</span></span>
+            <span class="tree-cnt">2 rules</span>
+          </div>
+          <div class="tree-line" data-node="counterText" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Text&gt;</span> #2 <span class="syn-attr">value=</span><span class="syn-str" id="t-count">"0"</span></span>
+            <span class="tree-cnt">2 rules</span>
+          </div>
+          <div class="tree-line" data-node="counterBtn" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Button&gt;</span> #3 <span class="syn-str">"Increment"</span> <span class="syn-attr" id="t-inc">disabled=false</span></span>
+            <span class="tree-cnt">2 rules</span>
+          </div>
+          <div class="tree-line selected" data-node="nameInput" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Input&gt;</span> #5 <span class="syn-str">"Name"</span> <span class="syn-err" id="t-err">error="Required"</span></span>
+            <span class="tree-cnt">3 rules</span>
+          </div>
+          <div class="tree-line" data-node="submitBtn" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Button&gt;</span> #6 <span class="syn-str">"Submit"</span> <span class="syn-attr">action=</span>form.submit</span>
+            <span class="tree-cnt">2 rules</span>
+          </div>
+          <div class="tree-line" data-node="keyedRows" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Keyed&gt;</span> #7 <span class="syn-attr">key=</span>(owner,life,key)</span>
+            <span class="tree-cnt">2 rules</span>
+          </div>
+          <div class="tree-line" data-node="searchBtn" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Button&gt;</span> #11 <span class="syn-str">"Search"</span> <span class="syn-attr">cmd=</span>fetch</span>
+            <span class="tree-cnt">2 rules</span>
+          </div>
+          <div class="tree-line" data-node="statusText" style="padding-left:12px;">
+            <span class="tree-expr"><span class="syn-el">&lt;Text&gt;</span> #12 <span class="syn-attr">value=</span><span class="syn-str" id="t-status">"none"</span></span>
+            <span class="tree-cnt">1 rule</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Deterministic Slotted Plain-English Assurances + Node Tables -->
+      <div class="pane">
+        <div class="sec-bar">
+          <span class="sec-title" id="d-title">Inspector · &lt;Input #5 "Name"&gt;</span>
+          <span class="pill pill-ok" id="d-badge">ALL INPUTS PROVEN</span>
+        </div>
+
+        <div class="prop-grid" id="d-props"></div>
+
+        <div class="sec-bar">
+          <span class="sec-title">Static Rule Templates</span>
+          <span class="template-legend">text = rule · <span class="slot">code</span> = AST</span>
+        </div>
+
+        <div class="rule-stack" id="d-rules"></div>
+
+        <div class="sec-bar">
+          <span class="sec-title">DOM Attribute ↔ State Expressions</span>
+          <span class="sec-meta">View AST</span>
+        </div>
+
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th>DOM Attribute</th>
+              <th>Exact Condition</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="d-attrs"></tbody>
+        </table>
+
+        <div class="sec-bar">
+          <span class="sec-title">Coupled Action Branches</span>
+          <span class="sec-meta">hostStep</span>
+        </div>
+
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>When</th>
+              <th>Result &amp; State Effect</th>
+            </tr>
+          </thead>
+          <tbody id="d-actions"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: IF-THEN UI LOCKSTEP RULES (PLAIN-ENGLISH STATIC MATRIX) -->
+  <div class="panel" id="panel-lockstep">
+    <div class="pane">
+      <div class="sec-bar">
+        <span class="sec-title">UI ↔ State &amp; Error Lockstep Matrix (Automatically Extracted Biconditionals)</span>
+        <span class="mono dim">6 / 6 Proven Equivalent</span>
+      </div>
+
+      <table class="grid-table" id="lockstep-table">
+        <thead>
+          <tr>
+            <th>UI Element</th>
+            <th>Guaranteed UI Behavior</th>
+            <th>If and Only If (State / Error Condition)</th>
+            <th>Check Type</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-search="button #3 increment disabled counter.cap 10">
+            <td class="mono">&lt;Button #3 "Increment"&gt;</td>
+            <td>Button is disabled (<span class="slot">disabled = true</span>)</td>
+            <td><span class="slot">!(counter.count &lt; 10)</span> — exact state where <span class="slot">counter.increment</span> fails with <span class="slot slot-err">counter.cap</span></td>
+            <td><span class="pill pill-ok">LOCKSTEP</span></td>
+            <td class="mono dim">ViewApi.lean:15</td>
+          </tr>
+          <tr data-search="input #5 name required form.submit draft empty">
+            <td class="mono">&lt;Input #5 "Name"&gt;</td>
+            <td>Inline error shows <span class="slot">"Required"</span></td>
+            <td><span class="slot">form.draft == ""</span> — exact state where <span class="slot">form.submit</span> fails with <span class="slot slot-err">form.required</span></td>
+            <td><span class="pill pill-ok">LOCKSTEP</span></td>
+            <td class="mono dim">ViewApi.lean:46</td>
+          </tr>
+          <tr data-search="input #5 aria-invalid accessibility error">
+            <td class="mono">&lt;Input #5 "Name"&gt;</td>
+            <td>Sets <span class="slot">aria-invalid="true"</span> &amp; links error ID</td>
+            <td><span class="slot">error != null</span> (<span class="slot">form.draft == ""</span>) in FixedDom host adapter</td>
+            <td><span class="pill pill-ok">LOCKSTEP</span></td>
+            <td class="mono dim">host.mjs:124</td>
+          </tr>
+          <tr data-search="text #2 counter count label">
+            <td class="mono">&lt;Text #2&gt;</td>
+            <td>Renders exact string <span class="slot">toString(counter.count)</span></td>
+            <td>Always within <span class="slot">"0" .. "10"</span>; cannot show stale or out-of-range count</td>
+            <td><span class="pill pill-ok">DIRECT_SYNC</span></td>
+            <td class="mono dim">ViewApi.lean:14</td>
+          </tr>
+          <tr data-search="keyed #7 list rows unique remove">
+            <td class="mono">&lt;Keyed #7&gt;</td>
+            <td>Every row DOM anchor has unique key <span class="slot">(owner, lifetime, key)</span></td>
+            <td><span class="slot">rows.append</span> blocks any duplicate key before render</td>
+            <td><span class="pill pill-ok">UNIQUE_KEYS</span></td>
+            <td class="mono dim">ViewApi.lean:81</td>
+          </tr>
+          <tr data-search="text #12 pending search reply status">
+            <td class="mono">&lt;Text #12&gt;</td>
+            <td>Shows <span class="slot">"Pending"</span> while in-flight, else <span class="slot">answer</span></td>
+            <td><span class="slot">state.pending == true</span>; late/mismatched <span class="slot">reply</span> tickets cannot overwrite</td>
+            <td><span class="pill pill-ok">DIRECT_SYNC</span></td>
+            <td class="mono dim">App.lean:166</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB 3: EXHAUSTIVE ACTION & ROLLBACK DECISION TABLE -->
+  <div class="panel" id="panel-actions">
+    <div class="pane">
+      <div class="sec-bar">
+        <span class="sec-title">Action Preconditions, State Mutations &amp; Rollback Table (AppSlice.hostStep)</span>
+        <span class="mono dim">Every BLOCKED row proven: state unchanged &amp; 0 commands</span>
+      </div>
+
+      <table class="grid-table" id="actions-table">
+        <thead>
+          <tr>
+            <th>Action</th>
+            <th>Condition</th>
+            <th>Outcome</th>
+            <th>State Update</th>
+            <th>Background Commands</th>
+            <th>Trace</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-search="any staleepoch reload">
+            <td class="mono">* (any event)</td>
+            <td class="mono">event.epoch != state.epoch</td>
+            <td><span class="pill pill-err">BLOCKED · staleEpoch</span></td>
+            <td class="dim">Unchanged (rolled back)</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#14</td>
+          </tr>
+          <tr data-search="counter.increment pass">
+            <td class="mono">counter.increment</td>
+            <td class="mono">counter.count + 1 &lt;= 10</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">counter.count += 1</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#1..10</td>
+          </tr>
+          <tr data-search="counter.increment cap blocked">
+            <td class="mono">counter.increment</td>
+            <td class="mono">counter.count == 10</td>
+            <td><span class="pill pill-err">BLOCKED · counter.cap</span></td>
+            <td class="dim">Unchanged (stays 10)</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#11</td>
+          </tr>
+          <tr data-search="form.edit draft">
+            <td class="mono">form.edit(value)</td>
+            <td class="mono">event.epoch == state.epoch</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">form.draft := value</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#13</td>
+          </tr>
+          <tr data-search="form.submit commit">
+            <td class="mono">form.submit</td>
+            <td class="mono">form.draft != ""</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">form.submitted := Some(draft)</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#15</td>
+          </tr>
+          <tr data-search="form.submit required empty blocked">
+            <td class="mono">form.submit</td>
+            <td class="mono">form.draft == ""</td>
+            <td><span class="pill pill-err">BLOCKED · form.required</span></td>
+            <td class="dim">Unchanged (prior saved kept)</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#12</td>
+          </tr>
+          <tr data-search="rows.append unique">
+            <td class="mono">rows.append(k, label)</td>
+            <td class="mono">k == nextKey &amp;&amp; unique(keys)</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">rows += {k, label}; nextKey += 1</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">row#2</td>
+          </tr>
+          <tr data-search="rows.remove cleanup">
+            <td class="mono">rows.remove(k)</td>
+            <td class="mono">row with key k exists</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">removes row k + pending[k] + answers[k]</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">row#5</td>
+          </tr>
+          <tr data-search="request search fetch">
+            <td class="mono">request</td>
+            <td class="mono">event.epoch == state.epoch</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">serial += 1; pending := true</td>
+            <td class="mono">fetch((epoch,serial), draft)</td>
+            <td class="mono">step#16</td>
+          </tr>
+          <tr data-search="reply commit active ticket">
+            <td class="mono">reply(ticket, val)</td>
+            <td class="mono">ticket == (epoch,serial) &amp;&amp; pending</td>
+            <td><span class="pill pill-ok">COMMIT</span></td>
+            <td class="mono">pending := false; answer := Some(val)</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#18</td>
+          </tr>
+          <tr data-search="reply stalereply late blocked">
+            <td class="mono">reply(ticket, val)</td>
+            <td class="mono">ticket != (epoch,serial) || !pending</td>
+            <td><span class="pill pill-err">BLOCKED · staleReply</span></td>
+            <td class="dim">Unchanged (late reply dropped)</td>
+            <td class="mono dim">0 emitted</td>
+            <td class="mono">step#17</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB 4: SEEDED FAULT TESTS & STATIC TRUST BOUNDARIES -->
+  <div class="panel" id="panel-scope">
+    <div class="pane">
+      <div class="sec-bar">
+        <span class="sec-title">Subsystem Assurance Classification (Fixed Build Taxonomy)</span>
+        <div class="legend-row">
+          <span><span class="dot-sq c-exhaust"></span>Proven (All Inputs)</span>
+          <span><span class="dot-sq c-trace"></span>Recorded Trace Parity</span>
+          <span><span class="dot-sq c-runtime"></span>Runtime Guard</span>
+          <span><span class="dot-sq c-port"></span>Unchecked Host Port</span>
+        </div>
+      </div>
+
+      <div class="cov-chart" role="img" aria-label="Subsystem verification breakdown">
+        <div class="cov-row">
+          <span>State Bounds &amp; Rollback</span>
+          <div class="cov-track"><div class="c-exhaust" style="width:100%"></div></div>
+          <span class="mono dim">Proven · 100% inputs</span>
+        </div>
+        <div class="cov-row">
+          <span>UI ↔ Error Attributes</span>
+          <div class="cov-track"><div class="c-exhaust" style="width:100%"></div></div>
+          <span class="mono dim">Proven · 6/6 bindings</span>
+        </div>
+        <div class="cov-row">
+          <span>Wire &amp; Codec Framing</span>
+          <div class="cov-track"><div class="c-exhaust" style="width:55%"></div><div class="c-trace" style="width:45%"></div></div>
+          <span class="mono dim">33 vectors · 64 tests</span>
+        </div>
+        <div class="cov-row">
+          <span>DOM Patch Host (JS)</span>
+          <div class="cov-track"><div class="c-trace" style="width:65%"></div><div class="c-runtime" style="width:35%"></div></div>
+          <span class="mono dim">512-node cap · fail-safe</span>
+        </div>
+        <div class="cov-row">
+          <span>Native C Runtime (LP2)</span>
+          <div class="cov-track"><div class="c-trace" style="width:85%"></div><div class="c-port" style="width:15%"></div></div>
+          <span class="mono dim">133 ASan · 8,624B stack</span>
+        </div>
+        <div class="cov-row">
+          <span>CSS, OS IME &amp; HTTP Fetch</span>
+          <div class="cov-track"><div class="c-port" style="width:100%"></div></div>
+          <span class="mono dim">Unchecked External</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane">
+      <div class="sec-bar">
+        <span class="sec-title">Seeded Fault / Mutation Runner (Verifies Checks Are Not Vacuous)</span>
+        <span class="pill pill-info">6 / 6 FAULTS BLOCKED</span>
+      </div>
+
+      <table class="grid-table" id="fault-table">
+        <thead>
+          <tr>
+            <th>Fixture / Fault ID</th>
+            <th>Static Mutation Operator</th>
+            <th>Target Location</th>
+            <th>Build Result</th>
+            <th>Rule That Caught It</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-search="duplicateidentity list key">
+            <td class="mono">DuplicateIdentity.lean</td>
+            <td>Insert duplicate list key (<span class="slot">key=1, key=1</span>)</td>
+            <td class="mono dim">core-v0/negative</td>
+            <td><span class="pill pill-err">BUILD REJECTED</span></td>
+            <td>Unique List Item Keys (<span class="slot">#7</span>)</td>
+          </tr>
+          <tr data-search="invalidtree bypass validator">
+            <td class="mono">InvalidTree.lean</td>
+            <td>Publish view tree without key validation</td>
+            <td class="mono dim">core-v0/negative</td>
+            <td><span class="pill pill-err">BUILD REJECTED</span></td>
+            <td>Validated View Publication (<span class="slot">#0</span>)</td>
+          </tr>
+          <tr data-search="stalereplyaccepted async ticket">
+            <td class="mono">StaleReplyAccepted.lean</td>
+            <td>Accept <span class="slot">reply</span> with outdated ticket serial</td>
+            <td class="mono dim">core-v0/negative</td>
+            <td><span class="pill pill-err">BUILD REJECTED</span></td>
+            <td>Out-of-Order Async Reply Ignored (<span class="slot">#11</span>)</td>
+          </tr>
+          <tr data-search="wrongevent route action">
+            <td class="mono">WrongEvent.lean</td>
+            <td>Wire button to mismatched child event type</td>
+            <td class="mono dim">core-v0/negative</td>
+            <td><span class="pill pill-err">BUILD REJECTED</span></td>
+            <td>Typed Event Routing</td>
+          </tr>
+          <tr data-search="bound11 counter <= 11">
+            <td class="mono">mutant:bound11</td>
+            <td>Relax upper bound <span class="slot">&lt;= 10</span> to <span class="slot">&lt;= 11</span></td>
+            <td class="mono dim">ViewApi.lean:12</td>
+            <td><span class="pill pill-err">BUILD REJECTED</span></td>
+            <td>Bounded Field Range (<span class="slot">0..10</span>)</td>
+          </tr>
+          <tr data-search="rollback_cmd_leak fetch error">
+            <td class="mono">mutant:rollback_cmd_leak</td>
+            <td>Keep <span class="slot">Command.fetch</span> when action rejects</td>
+            <td class="mono dim">Transition.lean:41</td>
+            <td><span class="pill pill-err">BUILD REJECTED</span></td>
+            <td>No Partial Updates or Leaked Effects</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Static Generator Footer -->
+  <div class="foot-bar">
+    <span>static build output · 0 LLM / free-text strings · templates interpolated from AST + checks.json</span>
+    <span>unchecked external ports: [Command.fetch HTTP, browser CSS layout, OS IME]</span>
+  </div>
+</div>
+
+<script>
+  (function ensureStandaloneTheme() {
+    const root = document.documentElement;
+    if (!getComputedStyle(root).getPropertyValue('--card').trim()) {
+      const vars = {
+        '--background': 'hsl(224 20% 7%)',
+        '--foreground': 'hsl(210 20% 96%)',
+        '--card': 'hsl(224 18% 10%)',
+        '--secondary': 'hsl(224 15% 14%)',
+        '--muted': 'hsl(224 15% 14%)',
+        '--muted-foreground': 'hsl(215 14% 64%)',
+        '--border': 'hsl(220 14% 20%)',
+        '--ring': 'hsl(217 91% 60%)',
+        '--primary': 'hsl(217 91% 60%)',
+        '--primary-foreground': 'hsl(0 0% 100%)',
+        '--accent': 'hsl(220 18% 17%)',
+        '--success': 'hsl(152 69% 45%)',
+        '--warning': 'hsl(38 92% 55%)',
+        '--destructive': 'hsl(350 85% 60%)',
+        '--info': 'hsl(199 89% 55%)',
+        '--code-background': 'hsl(224 24% 7.5%)',
+        '--radius': '6px',
+        '--font-sans': 'system-ui, -apple-system, sans-serif',
+        '--font-mono': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+      };
+      Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+      document.body.style.background = 'var(--background)';
+      document.body.style.padding = '18px';
+      document.body.style.maxWidth = '1220px';
+      document.body.style.margin = '0 auto';
+    }
+  })();
+
+  const STEPS = [
+    {
+      label: 'step 1 / 5',
+      console: 'event:   (initial state)\nverdict: COMMIT · count=0, draft="", submitted=None, rows=[1,2] · cmds=[]',
+      count: '0',
+      incDisabled: false,
+      draft: '',
+      err: true,
+      status: 'none',
+      focus: 'nameInput'
+    },
+    {
+      label: 'step 2 / 5',
+      console: 'event:   counter.increment (x10)\nverdict: COMMIT · count=10, Button#3.disabled=true · cmds=[]',
+      count: '10',
+      incDisabled: true,
+      draft: '',
+      err: true,
+      status: 'none',
+      focus: 'counterBtn'
+    },
+    {
+      label: 'step 3 / 5',
+      console: 'event:   counter.increment @ count=10\nverdict: BLOCKED (counter.cap) · state unchanged (count=10) · 0 cmds emitted',
+      count: '10',
+      incDisabled: true,
+      draft: '',
+      err: true,
+      status: 'none',
+      focus: 'counterBtn'
+    },
+    {
+      label: 'step 4 / 5',
+      console: 'event:   form.submit @ draft=""\nverdict: BLOCKED (form.required) · Input#5 shows "Required" · submitted unchanged · 0 cmds',
+      count: '10',
+      incDisabled: true,
+      draft: '',
+      err: true,
+      status: 'none',
+      focus: 'nameInput'
+    },
+    {
+      label: 'step 5 / 5',
+      console: 'event:   reply(ticket=#0, val=42) while awaiting ticket=#1\nverdict: BLOCKED (staleReply) · state unchanged (pending=true) · 0 cmds emitted',
+      count: '10',
+      incDisabled: true,
+      draft: 'Ada',
+      err: false,
+      status: 'Pending',
+      focus: 'searchBtn'
+    }
+  ];
+
+  const ELEMENTS = {
+    root: {
+      title: 'Inspector · <Group #0> (Screen Root)',
+      badge: 'ALL INPUTS PROVEN',
+      props: [
+        ['element', '<div data-lp-node="0" data-lp-kind="group">'],
+        ['source', 'examples/core-v0/App.lean:161'],
+        ['entry_gate', 'AppSlice.hostStep (validated before publish)'],
+        ['unchecked_ports', 'CSS layout, OS IME, Command.fetch HTTP handler']
+      ],
+      rules: [
+        {
+          name: 'Crash-Free Event Dispatch',
+          verdict: 'PROVEN (100% inputs)',
+          parts: ['Every event sent to ', ['hostStep'], ' finishes in bounded steps with ', ['COMMIT'], ' or a typed ', ['BLOCKED', true], ' code (0 runtime exceptions).']
+        },
+        {
+          name: 'Atomic Rollback on Any Error',
+          verdict: 'PROVEN (8/8 errors)',
+          parts: ['Whenever an action returns ', ['BLOCKED', true], ', ', ['state'], ' stays identical to the previous state and ', ['0'], ' background commands are emitted.']
+        }
+      ],
+      attrs: [
+        ['tree_valid', 'Validated before DOM diff (no partial tree)', 'PROVEN'],
+        ['child_slots', '5 root slots (#1, #4, #7, #11, #12)', 'STATIC']
+      ],
+      actions: [
+        ['* (valid)', 'guard holds', 'COMMIT · applies DOM diff'],
+        ['* (invalid)', 'any guard fails', 'BLOCKED · full rollback, 0 cmds']
+      ]
+    },
+    counterText: {
+      title: 'Inspector · <Text #2> (Count Label)',
+      badge: 'RANGE 0..10 PROVEN',
+      props: [
+        ['element', '<span data-lp-node="2" data-lp-kind="text">'],
+        ['source', 'examples/core-v0/ViewApi.lean:14'],
+        ['reads_field', 'state.counter.count (bounded integer 0..10)'],
+        ['dispatches', 'none (read-only text node)']
+      ],
+      rules: [
+        {
+          name: 'Bounded Numeric Field',
+          verdict: 'PROVEN (100% inputs)',
+          parts: ['Field ', ['counter.count'], ' stays within ', ['0 .. 10'], ' on initial load, after every action, and when restoring saved snapshots.']
+        },
+        {
+          name: 'Direct Text Sync',
+          verdict: 'PROVEN',
+          parts: ['Element ', ['<Text #2>'], ' always renders ', ['toString(counter.count)'], ' and cannot drift from stored state.']
+        }
+      ],
+      attrs: [
+        ['textContent', 'toString(state.counter.count)', 'DIRECT_SYNC'],
+        ['output_range', '"0" .. "10"', 'PROVEN_BOUND']
+      ],
+      actions: [
+        ['counter.increment', 'count < 10', 'COMMIT · text updates to count + 1'],
+        ['restore(snapshot)', 'snapshot.count > 10', 'BLOCKED (count) · state unchanged']
+      ]
+    },
+    counterBtn: {
+      title: 'Inspector · <Button #3 "Increment">',
+      badge: 'LOCKSTEP PROVEN',
+      props: [
+        ['element', '<button data-lp-node="3" type="button">Increment</button>'],
+        ['source', 'examples/core-v0/ViewApi.lean:15'],
+        ['reads_field', 'state.counter.count'],
+        ['dispatches', 'counter.increment']
+      ],
+      rules: [
+        {
+          name: 'Disabled State Locked to Action Cap',
+          verdict: 'LOCKSTEP',
+          parts: ['Button ', ['"Increment" (#3)'], ' sets ', ['disabled = true'], ' if and only if ', ['counter.increment'], ' would fail with ', ['counter.cap', true], ' (at ', ['count == 10'], ').']
+        },
+        {
+          name: 'Seeded Off-by-One Fault Blocked',
+          verdict: 'FAULT CAUGHT',
+          parts: ['Mutating guard ', ['<= 10'], ' to ', ['<= 11', true], ' at ', ['ViewApi.lean:12'], ' was automatically rejected at build time.']
+        }
+      ],
+      attrs: [
+        ['textContent', '"Increment"', 'CONSTANT'],
+        ['disabled', '!(state.counter.count < 10)', 'LOCKSTEP']
+      ],
+      actions: [
+        ['counter.increment', 'counter.count < 10', 'COMMIT · counter.count += 1'],
+        ['counter.increment', 'counter.count == 10', 'BLOCKED (counter.cap) · unchanged, 0 cmds']
+      ]
+    },
+    nameInput: {
+      title: 'Inspector · <Input #5 "Name">',
+      badge: 'LOCKSTEP PROVEN',
+      props: [
+        ['element', '<div data-lp-node="5" class="lp-input-node">'],
+        ['source', 'examples/core-v0/ViewApi.lean:45 & browser/host.mjs:119'],
+        ['reads_field', 'state.form.draft (String) · state.form.submitted (NonEmpty?)'],
+        ['dispatches', 'form.edit(value) on input']
+      ],
+      rules: [
+        {
+          name: 'Error Message Locked to Submit Failure',
+          verdict: 'LOCKSTEP',
+          parts: ['Input ', ['"Name" (#5)'], ' displays ', ['"Required"'], ' and ', ['aria-invalid="true"'], ' if and only if ', ['form.submit'], ' would fail with ', ['form.required', true], ' (when ', ['form.draft == ""'], ').']
+        },
+        {
+          name: 'Non-Empty Saved Value',
+          verdict: 'PROVEN (100% inputs)',
+          parts: ['Field ', ['form.submitted'], ' can only hold ', ['None'], ' or text with ', ['value != ""'], '. Blank submissions never overwrite prior saved text.']
+        },
+        {
+          name: 'Zero Leaked Effects on Validation Failure',
+          verdict: 'PROVEN',
+          parts: ['When ', ['form.submit'], ' fails with ', ['form.required', true], ', ', ['0'], ' background commands are emitted.']
+        }
+      ],
+      attrs: [
+        ['input.value', 'state.form.draft', 'DIRECT_SYNC'],
+        ['span.error', 'form.draft == "" ? "Required" : hidden', 'LOCKSTEP'],
+        ['aria-invalid', 'form.draft == "" ? "true" : "false"', 'LOCKSTEP']
+      ],
+      actions: [
+        ['form.edit(v)', 'current session', 'COMMIT · form.draft := v'],
+        ['form.submit', 'form.draft == ""', 'BLOCKED (form.required) · saved value kept'],
+        ['form.submit', 'form.draft != ""', 'COMMIT · form.submitted := Some(draft)']
+      ]
+    },
+    submitBtn: {
+      title: 'Inspector · <Button #6 "Submit">',
+      badge: 'GUARDED',
+      props: [
+        ['element', '<button data-lp-node="6" type="button">Submit</button>'],
+        ['source', 'examples/core-v0/ViewApi.lean:47'],
+        ['reads_field', 'state.epoch'],
+        ['dispatches', 'form.submit']
+      ],
+      rules: [
+        {
+          name: 'Safe Rejection Preserves Saved State',
+          verdict: 'PROVEN',
+          parts: ['Clicking ', ['"Submit" (#6)'], ' when ', ['form.draft == ""'], ' returns ', ['form.required', true], ' and leaves ', ['form.submitted'], ' unchanged.']
+        },
+        {
+          name: 'Happy-Path Reachability Verified',
+          verdict: 'TRACE PASS',
+          parts: ['Recorded trace ', ['BaseTrace#15'], ' confirms ', ['form.edit("Ada") -> form.submit'], ' succeeds (guard is not trivially locked).']
+        }
+      ],
+      attrs: [
+        ['textContent', '"Submit"', 'CONSTANT'],
+        ['disabled', 'false', 'CONSTANT']
+      ],
+      actions: [
+        ['form.submit', 'form.draft != ""', 'COMMIT · saves non-empty draft'],
+        ['form.submit', 'form.draft == ""', 'BLOCKED (form.required) · rolled back']
+      ]
+    },
+    keyedRows: {
+      title: 'Inspector · <Keyed #7> (Row List)',
+      badge: 'COLLISION-FREE',
+      props: [
+        ['element', '<div data-lp-node="7"> (keyed child list)'],
+        ['source', 'examples/core-v0/ViewApi.lean:88 & Candidate.lean:41'],
+        ['reads_field', 'state.rows · state.nextKey · state.epoch'],
+        ['dispatches', 'rows.remove(key) | rows.reverse | rows.append']
+      ],
+      rules: [
+        {
+          name: 'Unique List Item Keys',
+          verdict: 'PROVEN (100% lists)',
+          parts: ['Every row inside ', ['<Keyed #7>'], ' has a distinct key ', ['(owner, lifetime, row.key)'], ' across ', ['append'], ', ', ['remove'], ', and ', ['reverse'], '.']
+        },
+        {
+          name: 'Pending Work Cleaned Up on Row Delete',
+          verdict: 'PROVEN',
+          parts: ['Action ', ['rows.remove(key)'], ' removes matching entries in ', ['pending'], ' and ', ['answers'], ' in the same step.']
+        }
+      ],
+      attrs: [
+        ['row_key', '(epoch.owner, epoch.lifetime, row.key)', 'UNIQUE'],
+        ['next_key', 'all existing row.key < state.nextKey', 'MONOTONIC']
+      ],
+      actions: [
+        ['rows.append(k, l)', 'k == nextKey && unique', 'COMMIT · appends row, increments nextKey'],
+        ['rows.append(k, l)', 'duplicate or reused key', 'BLOCKED (keyReuse) · rolled back'],
+        ['rows.remove(k)', 'row k exists', 'COMMIT · deletes row + cancels row tickets']
+      ]
+    },
+    searchBtn: {
+      title: 'Inspector · <Button #11 "Search">',
+      badge: 'RACE-SHIELDED',
+      props: [
+        ['element', '<button data-lp-node="11" type="button">Search</button>'],
+        ['source', 'examples/core-v0/App.lean:165'],
+        ['reads_field', 'state.epoch · state.serial · state.form.draft'],
+        ['dispatches', 'request -> emits Command.fetch(ticket, query)']
+      ],
+      rules: [
+        {
+          name: 'Out-of-Order Async Reply Ignored',
+          verdict: 'PROVEN (100% schedules)',
+          parts: ['Callback ', ['reply(ticket, value)'], ' fails with ', ['staleReply', true], ' unless ', ['ticket'], ' equals current ', ['(epoch, serial)'], ' and ', ['pending == true'], '.']
+        },
+        {
+          name: 'Session Reload Invalidates In-Flight Tickets',
+          verdict: 'PROVEN',
+          parts: ['Action ', ['reload(1)'], ' advances ', ['epoch.reload'], ' and resets ', ['pending = false'], ', blocking pre-reload callbacks.']
+        }
+      ],
+      attrs: [
+        ['textContent', '"Search"', 'CONSTANT'],
+        ['emitted_effect', 'Command.fetch((epoch, serial+1), form.draft)', 'EXTERNAL_PORT']
+      ],
+      actions: [
+        ['request', 'current session', 'COMMIT · serial += 1, emits Command.fetch'],
+        ['reply(ticket, v)', 'ticket != current || !pending', 'BLOCKED (staleReply) · late reply dropped']
+      ]
+    },
+    statusText: {
+      title: 'Inspector · <Text #12> (Async Status)',
+      badge: 'DIRECT SYNC',
+      props: [
+        ['element', '<span data-lp-node="12" data-lp-kind="text">'],
+        ['source', 'examples/core-v0/App.lean:166'],
+        ['reads_field', 'state.pending · state.answer'],
+        ['dispatches', 'none (read-only text node)']
+      ],
+      rules: [
+        {
+          name: 'Loading Indicator Locked to In-Flight Flag',
+          verdict: 'PROVEN',
+          parts: ['Element ', ['<Text #12>'], ' displays ', ['"Pending"'], ' whenever ', ['state.pending == true'], ', and never flashes data from rejected stale replies.']
+        }
+      ],
+      attrs: [
+        ['textContent', 'pending ? "Pending" : toString(answer)', 'DIRECT_SYNC']
+      ],
+      actions: [
+        ['request', 'current session', 'COMMIT · text becomes "Pending"'],
+        ['reply(ticket, v)', 'matching active ticket', 'COMMIT · text becomes answer value']
+      ]
+    }
+  };
+
+  function renderInspector(nodeKey) {
+    const info = ELEMENTS[nodeKey];
+    if (!info) return;
+
+    document.querySelectorAll('.pick-target').forEach(el => el.classList.toggle('selected', el.dataset.node === nodeKey));
+    document.querySelectorAll('.tree-line').forEach(el => el.classList.toggle('selected', el.dataset.node === nodeKey));
+
+    document.getElementById('d-title').textContent = info.title;
+    document.getElementById('d-badge').textContent = info.badge;
+
+    const propsEl = document.getElementById('d-props');
+    propsEl.replaceChildren();
+    info.props.forEach(([k, v]) => {
+      const kDiv = document.createElement('div');
+      kDiv.className = 'prop-k';
+      kDiv.textContent = k;
+      const vDiv = document.createElement('div');
+      vDiv.className = 'prop-v';
+      vDiv.textContent = v;
+      propsEl.append(kDiv, vDiv);
+    });
+
+    const rulesEl = document.getElementById('d-rules');
+    rulesEl.replaceChildren();
+    info.rules.forEach(r => {
+      const card = document.createElement('div');
+      card.className = 'rule-card';
+      const head = document.createElement('div');
+      head.className = 'rule-head';
+      const nm = document.createElement('span');
+      nm.className = 'rule-name';
+      nm.textContent = r.name;
+      const pill = document.createElement('span');
+      pill.className = r.verdict.includes('FAULT') ? 'pill pill-info' : 'pill pill-ok';
+      pill.textContent = r.verdict;
+      head.append(nm, pill);
+
+      const body = document.createElement('div');
+      body.className = 'rule-body';
+      r.parts.forEach(part => {
+        if (Array.isArray(part)) {
+          const code = document.createElement('span');
+          code.className = part[1] ? 'slot slot-err' : 'slot';
+          code.textContent = part[0];
+          body.appendChild(code);
+        } else {
+          body.appendChild(document.createTextNode(part));
+        }
+      });
+      card.append(head, body);
+      rulesEl.appendChild(card);
+    });
+
+    const attrsEl = document.getElementById('d-attrs');
+    attrsEl.replaceChildren();
+    info.attrs.forEach(([attr, cond, st]) => {
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td');
+      td1.className = 'mono';
+      td1.textContent = attr;
+      const td2 = document.createElement('td');
+      td2.className = 'mono';
+      td2.textContent = cond;
+      const td3 = document.createElement('td');
+      const p = document.createElement('span');
+      p.className = st === 'EXTERNAL_PORT' ? 'pill pill-warn' : 'pill pill-ok';
+      p.textContent = st;
+      td3.appendChild(p);
+      tr.append(td1, td2, td3);
+      attrsEl.appendChild(tr);
+    });
+
+    const actsEl = document.getElementById('d-actions');
+    actsEl.replaceChildren();
+    info.actions.forEach(([act, wh, res]) => {
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td');
+      td1.className = 'mono';
+      td1.textContent = act;
+      const td2 = document.createElement('td');
+      td2.className = 'mono dim';
+      td2.textContent = wh;
+      const td3 = document.createElement('td');
+      td3.className = 'mono';
+      if (res.startsWith('BLOCKED')) td3.style.color = 'var(--warning)';
+      td3.textContent = res;
+      tr.append(td1, td2, td3);
+      actsEl.appendChild(tr);
+    });
+  }
+
+  function setStep(idx) {
+    const s = STEPS[idx];
+    if (!s) return;
+    document.querySelectorAll('.step-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+    document.getElementById('step-counter').textContent = s.label;
+    document.getElementById('trace-box').innerHTML = s.console.replace('\n', '<br>');
+
+    document.getElementById('ui-count').textContent = s.count;
+    document.getElementById('ui-inc-btn').disabled = s.incDisabled;
+    const inp = document.getElementById('ui-input');
+    inp.value = s.draft;
+    inp.classList.toggle('err', s.err);
+    document.getElementById('ui-err-tag').hidden = !s.err;
+    document.getElementById('ui-status').textContent = s.status;
+
+    document.getElementById('t-count').textContent = `"${s.count}"`;
+    document.getElementById('t-inc').textContent = `disabled=${s.incDisabled}`;
+    const tErr = document.getElementById('t-err');
+    tErr.textContent = s.err ? 'error="Required"' : 'error=null';
+    tErr.className = s.err ? 'syn-err' : 'syn-attr';
+    document.getElementById('t-status').textContent = `"${s.status}"`;
+
+    renderInspector(s.focus);
+  }
+
+  document.querySelectorAll('.pick-target, .tree-line').forEach(el => {
+    el.addEventListener('click', () => renderInspector(el.dataset.node));
+  });
+
+  document.querySelectorAll('.step-btn').forEach(btn => {
+    btn.addEventListener('click', () => setStep(Number(btn.dataset.step)));
+  });
+
+  document.querySelectorAll('.vtab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.vtab').forEach(b => b.setAttribute('aria-selected', b === btn ? 'true' : 'false'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === `panel-${target}`));
+    });
+  });
+
+  document.getElementById('symbol-filter').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('#lockstep-table tbody tr, #actions-table tbody tr, #fault-table tbody tr').forEach(tr => {
+      const hay = ((tr.dataset.search || '') + ' ' + tr.textContent).toLowerCase();
+      tr.hidden = q !== '' && !hay.includes(q);
+    });
+    document.querySelectorAll('.tree-line').forEach(line => {
+      line.classList.toggle('dimmed', q !== '' && !line.textContent.toLowerCase().includes(q));
+    });
+  });
+
+  renderInspector('nameInput');
+</script>
+</body>
+</html>
