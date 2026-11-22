@@ -320,7 +320,9 @@ private def renderIosBuildScript
     (extraFrameworkFlags : String := "")
     (extraLibFlags : String := "")
     (xcframeworks : Array NativeDeps.AppleResolver.StagedXcframework := #[])
-    (hasSwiftPm : Bool := false) : String :=
+    (hasSwiftPm : Bool := false)
+    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax) : String :=
+  let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let archList := " ".intercalate archs.toList
   let cOpt := NativeOpt.nativeOptFlag release
   let swiftOpt := NativeOpt.appleSwiftOptFlags release
@@ -498,7 +500,7 @@ private def renderIosBuildScript
     "    CIDX=$((CIDX + 1))",
     "  done",
     ""
-  ] ++ NativeOpt.appleFwCacheShellLines "$ADIR" cOpt "  " ++ [
+  ] ++ NativeOpt.appleFwCacheShellLines "$ADIR" cOpt "  " boundedWorkers ++ [
     "",
     "  # 4. Compile generated application Lean C files in parallel",
     "  GEN_LIST=\"$ADIR/gen_sources.txt\"",
@@ -511,7 +513,7 @@ private def renderIosBuildScript
     s!"\"$CLANG\" -target \"$TARGET\" -isysroot \"$SDK_PATH\" {cOpt} -ffunction-sections -fdata-sections -w $LEAN_INC_FLAGS -c \"\\$SRC\" -o \"$ADIR/gen/\\$\{BASE}.o\"",
     "GENEOF",
     "  chmod 755 \"$ADIR/compile_gen.sh\"",
-    "  NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)",
+    s!"  NCPU={boundedWorkers}",
     "  xargs -P \"$NCPU\" -n 1 \"$ADIR/compile_gen.sh\" < \"$GEN_LIST\"",
     "  GEN_OBJS=$(find \"$ADIR/gen\" -maxdepth 1 -name '*.o' | LC_ALL=C sort)",
     ""
@@ -531,7 +533,7 @@ private def renderIosBuildScript
     "  SBIN=\"$ADIR/$EXEC_NAME\"",
     "  # shellcheck disable=SC2086",
     "  \"$SWIFTC\" -target \"$TARGET\" -sdk \"$SDK_PATH\" -module-cache-path \"$WORK/module-cache\" \\",
-    s!"    -swift-version 6 -strict-concurrency=complete -warnings-as-errors $SWIFT_OPT{deadStrip} -j 4 \\",
+    s!"    -swift-version 6 -strict-concurrency=complete -warnings-as-errors $SWIFT_OPT{deadStrip} -j {boundedWorkers} \\",
     s!"    -module-name \"$EXEC_NAME\" -I \"$C_DIR/include\"{spmSwiftUse}{xcfCompileFlags}{pluginDefine} \\",
     s!"    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework CryptoKit{extraFrameworkFlags} \\",
     "    $SWIFT_SRCS \"$APP_MAIN\" $CORE_OBJS $GEN_OBJS $LINK_EXTRA -o \"$SBIN\"",
@@ -803,6 +805,9 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
   ]
   IO.FS.writeFile (stageDir / "lakeport-app.json") (appCfgJson.pretty 2 ++ "\n")
 
+  let (appleBudget, _) ← match ← WasmCache.resolveCommonWorkerBudgetEnv with
+    | .ok r => pure r
+    | .error err => throw <| IO.userError err
   let remote ← IO.getEnv "LAKEPORT_APPLE_REMOTE"
   let some remote := remote | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging"
   if (strTrim remote).isEmpty then throw <| IO.userError "LAKEPORT_APPLE_REMOTE must not be empty"
@@ -812,7 +817,7 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
   let extraFwFlags := renderAppleFrameworkFlags iosFws
   let extraLibFlags := renderAppleLibFlags appleNative.extraLibraries
   let scriptText := renderIosBuildScript remoteDir execName spec.minIos spec.archs genRootInit spec.release hasPlugins
-    extraFwFlags extraLibFlags appleNative.xcframeworks appleNative.hasSwiftPm
+    extraFwFlags extraLibFlags appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
   IO.FS.writeFile (stageDir / "build_ios_sim.sh") scriptText
 
   -- Sync staged workspace to configured remote & run POSIX /bin/sh build

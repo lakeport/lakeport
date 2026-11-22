@@ -4,9 +4,12 @@ import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
+import LakeportCli.Build.LeanScheduler
 import LakeportCli.WasmCache
 
 namespace LakeportCli.NativeOpt
+
+open LakeportCli.Build
 
 /-! ## Native Binary Size Optimization & Persistent Parallel Object Cache
 
@@ -93,7 +96,10 @@ def compileNativeCachedBatch
     (cc : String)
     (jobs : Array NativeCompileJob)
     (tmpDir : System.FilePath)
-    (parallelism : Nat := 8) : IO (Except String (Nat × Nat)) := do
+    (parallelism? : Option Nat := none) : IO (Except String (Nat × Nat)) := do
+  let (parallelism, _, _) ← match ← WasmCache.resolveExplicitOrCommonWorkers parallelism? "native-parallelism" with
+    | .ok r => pure r
+    | .error err => return .error err
   if jobs.isEmpty then return .ok (0, 0)
   let rtRoot ← WasmCache.runtimeCacheRoot
   let ccSha ← if ← (System.FilePath.mk cc).pathExists then Ffi.sha256File cc else pure cc
@@ -127,37 +133,52 @@ def compileNativeCachedBatch
       misses := misses.push (idx, j, key)
 
   if !misses.isEmpty then
-    let mut i : Nat := 0
-    while i < misses.size do
-      let batch := misses.extract i (min (i + parallelism) misses.size)
-      let mut tasks : Array (Task (Except IO.Error (IO.Process.Output × NativeCompileJob × String × System.FilePath))) := #[]
-      for (idx, j, key) in batch do
+    let batches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        parallelism misses "native-parallelism" with
+      | .ok bs => pure bs
+      | .error err => return .error err.toMessage
+    for batch in batches do
+      -- Settle EVERY worker in `batch` before inspecting errors, returning, or moving on.
+      let settled ← WasmCache.runBatchSettled batch fun (idx, j, key) => do
         let depFile := tmpDir / s!"dep-{pid}-{idx}.d"
-        let t ← IO.asTask (prio := .dedicated) do
-          let args := j.flags ++ #["-MMD", "-MF", depFile.toString, "-c", j.src.toString, "-o", j.outObj.toString]
-          let res ← IO.Process.output { cmd := cc, args, env := envVars }
-          pure (res, j, key, depFile)
-        tasks := tasks.push t
-      for t in tasks do
-        match ← IO.wait t with
-        | .error e => return .error s!"native compile worker error: {e}"
-        | .ok (res, j, key, depFile) =>
+        let args := j.flags ++ #["-MMD", "-MF", depFile.toString, "-c", j.src.toString, "-o", j.outObj.toString]
+        let res ← IO.Process.output { cmd := cc, args, env := envVars }
+        pure (res, j, key, depFile)
+
+      let mut firstErr : Option String := none
+      for (_, itemRes) in settled do
+        match itemRes with
+        | .error e =>
+          if firstErr.isNone then
+            firstErr := some s!"native compile worker error: {e}"
+        | .ok (res, j, _, depFile) =>
           if res.exitCode != 0 then
             if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
-            return .error s!"{cc} failed (exit {res.exitCode}) on {j.src}:\n{strTake (res.stdout ++ res.stderr) 3000}"
-          if !disableCache then
-            let hdrs ← parseMakeDepfile depFile j.src.toString
-            let oSha ← Ffi.sha256File j.outObj.toString
-            let dstO := cacheDir / (key ++ ".o")
-            let tmpO := System.FilePath.mk (dstO.toString ++ s!".tmp-{pid}")
-            try
-              Toolchain.copyFileVerified j.outObj tmpO
-              IO.FS.rename tmpO dstO
-              writeNativeDepManifest cacheDir key oSha hdrs
-            catch _ =>
-              if ← tmpO.pathExists then try IO.FS.removeFile tmpO catch _ => pure ()
-          if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
-      i := i + parallelism
+            if firstErr.isNone then
+              firstErr := some s!"{cc} failed (exit {res.exitCode}) on {j.src}:\n{strTake (res.stdout ++ res.stderr) 3000}"
+
+      match firstErr with
+      | some err =>
+        -- Clean up all depfiles from succeeded siblings in the failed batch and stop launching next batches.
+        for (_, itemRes) in settled do
+          if let .ok (_, _, _, depFile) := itemRes then
+            if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
+        return .error err
+      | none =>
+        for (_, itemRes) in settled do
+          if let .ok (_, j, key, depFile) := itemRes then
+            if !disableCache then
+              let hdrs ← parseMakeDepfile depFile j.src.toString
+              let oSha ← Ffi.sha256File j.outObj.toString
+              let dstO := cacheDir / (key ++ ".o")
+              let tmpO := System.FilePath.mk (dstO.toString ++ s!".tmp-{pid}")
+              try
+                Toolchain.copyFileVerified j.outObj tmpO
+                IO.FS.rename tmpO dstO
+                writeNativeDepManifest cacheDir key oSha hdrs
+              catch _ =>
+                if ← tmpO.pathExists then try IO.FS.removeFile tmpO catch _ => pure ()
+            if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
   return .ok (hits, misses.size)
 
 /-- Build a content-addressed cached `init_treeshake.o` for ELF native targets (Linux or Android)
@@ -215,8 +236,10 @@ def buildNativeInitTreeshake
 /-- POSIX `sh` lines for `macos-vm` that content-address-cache `liblakeport_framework.a`
     under `$HOME/.cache/lakeport/apple-fw-cache/` so incremental macOS/iOS builds skip
     recompiling all ~170 framework `.c` files. -/
-def appleFwCacheShellLines (workVar : String) (cOptFlag : String) (indent : String := "") : List String :=
+def appleFwCacheShellLines (workVar : String) (cOptFlag : String) (indent : String := "")
+    (workers : Nat := LeanScheduler.defaultWorkerBudgetPolicy.defaultMax) : List String :=
   let i := indent
+  let boundedWorkers := Nat.max 1 (Nat.min workers LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   [
     s!"{i}# 3. Build or reuse content-addressed cached framework archive",
     s!"{i}FW_LIST=\"{workVar}/fw_sources.txt\"",
@@ -238,7 +261,7 @@ def appleFwCacheShellLines (workVar : String) (cOptFlag : String) (indent : Stri
     s!"\"$CLANG\" -target \"$TARGET\" -isysroot \"$SDK_PATH\" {cOptFlag} -ffunction-sections -fdata-sections -w $LEAN_INC_FLAGS -c \"\\$SRC\" -o \"{workVar}/fw/\\$\{BASE}.o\"",
     "FWEOF",
     s!"{i}  chmod 755 \"{workVar}/compile_fw.sh\"",
-    s!"{i}  NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)",
+    s!"{i}  NCPU={boundedWorkers}",
     s!"{i}  xargs -P \"$NCPU\" -n 1 \"{workVar}/compile_fw.sh\" < \"$FW_LIST\"",
     s!"{i}  FW_TMP=\"{workVar}/liblakeport_framework.tmp.a\"",
     s!"{i}  rm -f \"$FW_TMP\"",

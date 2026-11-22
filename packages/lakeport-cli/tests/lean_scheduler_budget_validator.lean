@@ -35,6 +35,26 @@ open LakeportCli.Build.LeanScheduler
 #print axioms chunkArray_flatten
 #print axioms chunkArray_mem_bounds
 #print axioms resolved_batches_bounded
+#print axioms resolveScopedWorkerBudget_bounds
+#print axioms resolveScopedWorkerBudget_phase_overrides_common
+#print axioms resolveScopedWorkerBudget_phase_valid
+#print axioms resolveScopedWorkerBudget_phase_rejects_invalid
+#print axioms resolveScopedWorkerBudget_common_valid
+#print axioms resolveScopedWorkerBudget_common_rejects_zero
+#print axioms resolveScopedWorkerBudget_common_rejects_above_hardMax
+#print axioms resolveScopedWorkerBudget_common_rejects_non_numeric
+#print axioms resolveScopedWorkerBudget_default_bounds
+#print axioms resolveScopedWorkerBudget_default_low_memory
+#print axioms resolveScopedWorkerBudget_explicit_ignores_low_memory
+#print axioms validateWorkerCount_bounds
+#print axioms validateWorkerCount_rejects_zero
+#print axioms validateWorkerCount_rejects_above_hardMax
+#print axioms validateWorkerCount_valid
+#print axioms chunkList_nonempty_of_nonempty
+#print axioms chunkArray_nonempty_of_nonempty
+#print axioms partitionJobsChecked_sound
+#print axioms partitionJobsChecked_rejects_zero
+#print axioms scoped_batches_bounded
 #print axioms validateWavePlan_sound
 #print axioms validateCompilationPlan_sound
 #print axioms ValidWavePlan.inventory_iff
@@ -94,6 +114,20 @@ theorem witness_budget_explicit_zero_rejected :
       { explicitRaw := some "0", memHeadroomMiB := none } =
     .error (.explicitOutOfRange "0" 0 16) := rfl
 
+theorem witness_scoped_phase_overrides_common :
+    resolveScopedWorkerBudget defaultWorkerBudgetPolicy
+      { phaseRaw := some "2", commonRaw := some "4", memHeadroomMiB := some 512 } =
+    .ok { workers := 2, source := .explicitEnv } := rfl
+
+theorem witness_scoped_common_overrides_low_mem :
+    resolveScopedWorkerBudget defaultWorkerBudgetPolicy
+      { phaseRaw := none, commonRaw := some "3", memHeadroomMiB := some 512 } =
+    .ok { workers := 3, source := .explicitCommonEnv } := rfl
+
+theorem witness_partition_zero_rejected :
+    partitionJobsChecked defaultWorkerBudgetPolicy 0 #["a", "b"] "emcc-parallelism" =
+    .error { varName := "emcc-parallelism", error := .explicitOutOfRange "0" 0 16 } := rfl
+
 theorem witness_diamond_non_topo_admitted :
     scheduleValidatedWaves
       #["Top", "Right", "Left", "Base"]
@@ -119,6 +153,9 @@ theorem witness_unknown_module_rejected :
     .error (.unknownScheduledModule "Base") := rfl
 
 #print axioms witness_budget_default_bounded
+#print axioms witness_scoped_phase_overrides_common
+#print axioms witness_scoped_common_overrides_low_mem
+#print axioms witness_partition_zero_rejected
 #print axioms witness_diamond_non_topo_admitted
 #print axioms witness_cycle_rejected
 #print axioms witness_unknown_module_rejected
@@ -404,4 +441,53 @@ def main : IO Unit := do
     [["A"], ["B"]]
     "stale or missing module identity 'B'"
 
-  IO.println "PASS lean_scheduler_budget_validator: all budget, chunking, DAG, cycle, identity, and adversarial validator checks passed"
+  -- F. Scoped multi-knob worker budget & checked batching (`LAKEPORT_JOBS` / `LAKEPORT_LEAN_JOBS`)
+  match resolveScopedWorkerBudget p { phaseRaw := some "2", commonRaw := some "4", memHeadroomMiB := some 0 } with
+  | .ok d =>
+    check "scoped-phase-overrides-common-workers" (d.workers == 2)
+    check "scoped-phase-overrides-common-source" (d.source == .explicitEnv)
+  | .error e => throw <| IO.userError s!"FAIL [scoped-phase-overrides-common]: {e.toMessage}"
+
+  match resolveScopedWorkerBudget p { phaseRaw := none, commonRaw := some "3", memHeadroomMiB := some 0 } with
+  | .ok d =>
+    check "scoped-common-overrides-lowmem-workers" (d.workers == 3)
+    check "scoped-common-overrides-lowmem-source" (d.source == .explicitCommonEnv)
+    check "scoped-common-label" (d.source.toLabel == "env:LAKEPORT_JOBS")
+  | .error e => throw <| IO.userError s!"FAIL [scoped-common-overrides-lowmem]: {e.toMessage}"
+
+  match resolveScopedWorkerBudget p { phaseRaw := none, commonRaw := none, memHeadroomMiB := some 4096 } with
+  | .ok d =>
+    check "scoped-default-lowmem-workers" (d.workers == 1)
+    check "scoped-default-lowmem-source" (d.source == .defaultLowMemoryHeadroom)
+  | .error e => throw <| IO.userError s!"FAIL [scoped-default-lowmem]: {e.toMessage}"
+
+  match resolveScopedWorkerBudget p { phaseRaw := some "0", commonRaw := some "2", memHeadroomMiB := none } with
+  | .ok _ => throw <| IO.userError "FAIL [scoped-phase-zero-rejected]: expected error"
+  | .error e =>
+    checkContains "scoped-phase-zero-var" e.toMessage "LAKEPORT_LEAN_JOBS='0'"
+    checkContains "scoped-phase-zero-range" e.toMessage "1..16"
+
+  match resolveScopedWorkerBudget p { phaseRaw := none, commonRaw := some "0", memHeadroomMiB := none } with
+  | .ok _ => throw <| IO.userError "FAIL [scoped-common-zero-rejected]: expected error"
+  | .error e =>
+    checkContains "scoped-common-zero-var" e.toMessage "LAKEPORT_JOBS='0'"
+    checkContains "scoped-common-zero-range" e.toMessage "1..16"
+
+  match resolveScopedWorkerBudget p { phaseRaw := none, commonRaw := some "bad", memHeadroomMiB := none } with
+  | .ok _ => throw <| IO.userError "FAIL [scoped-common-bad-rejected]: expected error"
+  | .error e =>
+    checkContains "scoped-common-bad-var" e.toMessage "LAKEPORT_JOBS='bad'"
+
+  match partitionJobsChecked p 0 #["a", "b"] "native-parallelism" with
+  | .ok _ => throw <| IO.userError "FAIL [partition-zero]: expected error"
+  | .error e => checkContains "partition-zero-msg" e.toMessage "native-parallelism='0'"
+
+  match partitionJobsChecked p 17 #["a", "b"] "native-parallelism" with
+  | .ok _ => throw <| IO.userError "FAIL [partition-above-hardmax]: expected error"
+  | .error e => checkContains "partition-above-hardmax-msg" e.toMessage "1..16"
+
+  match partitionJobsChecked p 2 #["a", "b", "c"] "native-parallelism" with
+  | .ok bs => check "partition-valid-2" (bs == #[#["a", "b"], #["c"]])
+  | .error e => throw <| IO.userError s!"FAIL [partition-valid-2]: {e.toMessage}"
+
+  IO.println "PASS lean_scheduler_budget_validator: all budget, scoped-knob, checked-chunking, DAG, cycle, identity, and adversarial validator checks passed"

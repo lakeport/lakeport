@@ -431,7 +431,7 @@ def compileFramework (cc : String) (flags : Array String) (objDir tmpDir : Syste
     let obj := objDir / s!"framework-{src.fileStem.getD "module"}.o"
     jobs := jobs.push { src, outObj := obj, flags := fwFlags }
     objects := objects.push obj.toString
-  match ← NativeOpt.compileNativeCachedBatch "android-fw" cc jobs tmpDir 8 with
+  match ← NativeOpt.compileNativeCachedBatch "android-fw" cc jobs tmpDir none with
   | .ok _ => pure ()
   | .error err => throw <| IO.userError s!"APK framework compile failed: {err}"
   let mut hashes : Array (String × Lean.Json) := #[]
@@ -568,7 +568,7 @@ private def buildNativeAbi
     genJobs := genJobs.push { src, outObj := objPath, flags := baseFlags ++ #["-w"] }
     appGenObjs := appGenObjs.push objPath.toString
     idx := idx + 1
-  match ← NativeOpt.compileNativeCachedBatch s!"android-gen-{abi}" cc genJobs tmpDir 8 with
+  match ← NativeOpt.compileNativeCachedBatch s!"android-gen-{abi}" cc genJobs tmpDir none with
   | .ok _ => pure ()
   | .error err => throw <| IO.userError s!"Android generated C compile failed ({abi}): {err}"
   let mut objs : Array String := appGenObjs

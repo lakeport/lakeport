@@ -1890,6 +1890,145 @@ private def testObjectCacheInputs (workRoot : System.FilePath) : IO Unit := do
     assertCond (diagnostics.any (fun d => d.code == "object-tamper")) "tamper gets an explicit diagnostic"
   | .error error => throw <| IO.userError ("wrong tamper refusal: " ++ reprStr error)
 
+private def testSchedulerBudgetSettlingAndLocks (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "scheduler-settling"
+  let tmpDir := dir / "tmp"
+  IO.FS.createDirAll tmpDir
+
+  -- 1. `runBatchSettled` inside `Toolchain.withCompileLocks`: failing-first + slow-second
+  -- proves every launched worker settles BEFORE return/lock release, preserving root error.
+  let slowDoneFile := dir / "slow_done.txt"
+  let lockHeldFile := dir / "lock_held.txt"
+  let primaryLock := Toolchain.locks[0]!
+  let hasFlock := (← IO.Process.output { cmd := "sh", args := #["-c", "command -v flock >/dev/null 2>&1"] }).exitCode == 0
+
+  let settledRes ← Toolchain.withCompileLocks do
+    WasmCache.runBatchSettled #[("fast-fail", true), ("slow-ok", false)] fun (name, shouldFail) => do
+      if shouldFail then
+        throw <| IO.userError s!"root-failure-{name}"
+      else
+        let probeCmd :=
+          if hasFlock then
+            "sleep 0.35; if flock -n \"$1\" -c true 2>/dev/null; then printf unlocked > \"$2\"; else printf locked > \"$2\"; fi; printf done > \"$3\""
+          else
+            "sleep 0.35; printf skipped > \"$2\"; printf done > \"$3\""
+        let out ← IO.Process.output {
+          cmd := "sh"
+          args := #["-c", probeCmd, "_", primaryLock, lockHeldFile.toString, slowDoneFile.toString]
+        }
+        if out.exitCode != 0 then
+          throw <| IO.userError s!"slow worker failed: {out.stderr}"
+        pure "slow-settled"
+
+  assertEq settledRes.size 2 "both tasks in failing batch settled"
+  match settledRes[0]! with
+  | ((name, _), .error e) =>
+    assertEq name "fast-fail" "first item preserves batch order"
+    assertCond (containsSub e.toString "root-failure-fast-fail") s!"first/root error preserved: {e}"
+  | _ => throw <| IO.userError "expected first worker to fail"
+  match settledRes[1]! with
+  | ((name, _), .ok v) =>
+    assertEq name "slow-ok" "second item preserves batch order"
+    assertEq v "slow-settled" "second worker completed normally"
+  | ((_, _), .error e) => throw <| IO.userError s!"expected slow worker to settle cleanly, got: {e}"
+  assertCond (← slowDoneFile.pathExists) "slow sibling marker exists immediately on return (no orphan)"
+  assertEq (← IO.FS.readFile slowDoneFile) "done" "slow sibling finished writing before return"
+  if hasFlock then
+    assertEq (← IO.FS.readFile lockHeldFile) "locked" "compile lock remained held while slow sibling ran after worker-0 failed"
+    let afterUnlock ← IO.Process.output { cmd := "flock", args := #["-n", primaryLock, "-c", "true"] }
+    assertEq afterUnlock.exitCode 0 "compile lock cleanly released after settled batch returned"
+
+  -- 2. `NativeOpt.compileNativeCachedBatch`: zero/overflow refusal + failing-first/slow-second
+  -- settling + proving batch 2 is NEVER launched after batch 1 fails.
+  match ← NativeOpt.compileNativeCachedBatch "zero-check" "/bin/true" #[] tmpDir (some 0) with
+  | .ok _ => throw <| IO.userError "compileNativeCachedBatch accepted 0 workers"
+  | .error msg => assertCond (containsSub msg "native-parallelism='0'") s!"zero worker diagnostic: {msg}"
+  match ← NativeOpt.compileNativeCachedBatch "overflow-check" "/bin/true" #[] tmpDir (some 17) with
+  | .ok _ => throw <| IO.userError "compileNativeCachedBatch accepted >16 workers"
+  | .error msg => assertCond (containsSub msg "1..16") s!"overflow diagnostic: {msg}"
+
+  let fakeCc := dir / "fake_cc.sh"
+  let slowNativeMarker := dir / "native_slow_settled.txt"
+  let batch2Marker := dir / "native_batch2_ran.txt"
+  let src0 := dir / "fail_first.c"
+  let src1 := dir / "slow_second.c"
+  let src2 := dir / "batch2_never.c"
+  IO.FS.writeFile src0 "int fail_first(void) { return 0; }\n"
+  IO.FS.writeFile src1 "int slow_second(void) { return 1; }\n"
+  IO.FS.writeFile src2 "int batch2_never(void) { return 2; }\n"
+  let fakeCcScript := String.intercalate "\n" [
+    "#!/bin/sh",
+    "set -eu",
+    "DEP=\"\"; SRC=\"\"; OUT=\"\"",
+    "while [ \"$#\" -gt 0 ]; do",
+    "  case \"$1\" in",
+    "    -MF) DEP=\"$2\"; shift 2 ;;",
+    "    -c)  SRC=\"$2\"; shift 2 ;;",
+    "    -o)  OUT=\"$2\"; shift 2 ;;",
+    "    *)   shift 1 ;;",
+    "  esac",
+    "done",
+    "case \"$SRC\" in",
+    "  *fail_first.c)",
+    "    echo \"root-c-error-fail-first\" >&2",
+    "    exit 1",
+    "    ;;",
+    "  *slow_second.c)",
+    "    sleep 0.35",
+    s!"    printf settled > \"{slowNativeMarker}\"",
+    "    printf 'obj' > \"$OUT\"",
+    "    printf '%s: %s\\n' \"$OUT\" \"$SRC\" > \"$DEP\"",
+    "    exit 0",
+    "    ;;",
+    "  *batch2_never.c)",
+    s!"    printf ran > \"{batch2Marker}\"",
+    "    printf 'obj' > \"$OUT\"",
+    "    printf '%s: %s\\n' \"$OUT\" \"$SRC\" > \"$DEP\"",
+    "    exit 0",
+    "    ;;",
+    "esac",
+    "exit 2"
+  ] ++ "\n"
+  IO.FS.writeFile fakeCc fakeCcScript
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", fakeCc.toString] }
+  let nativeJobs : Array NativeOpt.NativeCompileJob := #[
+    { src := src0, outObj := dir / "out0.o", flags := #["-O1"] },
+    { src := src1, outObj := dir / "out1.o", flags := #["-O1"] },
+    { src := src2, outObj := dir / "out2.o", flags := #["-O1"] }
+  ]
+  match ← NativeOpt.compileNativeCachedBatch "settling-reg" fakeCc.toString nativeJobs tmpDir (some 2) with
+  | .ok _ => throw <| IO.userError "expected native batch with failing first job to fail"
+  | .error msg =>
+    assertCond (containsSub msg "root-c-error-fail-first") s!"root native diagnostic preserved: {msg}"
+  assertCond (← slowNativeMarker.pathExists) "native slow sibling settled before compileNativeCachedBatch returned"
+  assertCond (!(← batch2Marker.pathExists)) "native batch 2 was NOT launched after batch 1 failed"
+
+  -- 3. `WasmCache.compileObjectsFast` and `Build.compileObjectsCached` refuse 0 workers before disk mutation.
+  let wasmZeroDir := dir / "wasm-zero-dir"
+  match ← WasmCache.compileObjectsFast wasmZeroDir "debug" #[] (some 0) (fun _ => pure ()) with
+  | .ok _ => throw <| IO.userError "compileObjectsFast accepted 0 workers"
+  | .error (.toolError msg) =>
+    assertCond (containsSub msg "emcc-parallelism='0'") s!"compileObjectsFast zero diagnostic: {msg}"
+  | .error other => throw <| IO.userError s!"unexpected compileObjectsFast zero error: {reprStr other}"
+  assertCond (!(← wasmZeroDir.pathExists)) "compileObjectsFast did not create cacheDir on invalid 0 workers"
+
+  let cachedZeroDir := dir / "cached-zero-dir"
+  match ← Build.compileObjectsCached cachedZeroDir "debug" #[] (fun _ => pure ()) (some 0) with
+  | .ok _ => throw <| IO.userError "compileObjectsCached accepted 0 workers"
+  | .error (.toolError msg) =>
+    assertCond (containsSub msg "emcc-parallelism='0'") s!"compileObjectsCached zero diagnostic: {msg}"
+  | .error other => throw <| IO.userError s!"unexpected compileObjectsCached zero error: {reprStr other}"
+  assertCond (!(← cachedZeroDir.pathExists)) "compileObjectsCached did not create cacheDir on invalid 0 workers"
+
+  -- 4. Apple framework shell script emits bounded worker count, never unbounded sysctl hw.ncpu or 0.
+  let fw2 := String.intercalate "\n" (NativeOpt.appleFwCacheShellLines "$WORK" "-O1" "" 2)
+  assertCond (containsSub fw2 "NCPU=2") "appleFwCacheShellLines emits bounded NCPU=2"
+  assertCond (!containsSub fw2 "hw.ncpu") "appleFwCacheShellLines does not emit unbounded sysctl hw.ncpu"
+  let fw0 := String.intercalate "\n" (NativeOpt.appleFwCacheShellLines "$WORK" "-O1" "" 0)
+  assertCond (containsSub fw0 "NCPU=1") "appleFwCacheShellLines clamps 0 to NCPU=1"
+  let fw99 := String.intercalate "\n" (NativeOpt.appleFwCacheShellLines "$WORK" "-O1" "" 99)
+  assertCond (containsSub fw99 "NCPU=16") "appleFwCacheShellLines clamps 99 to NCPU=16"
+
 private def testViewTransitionSelectorsAndAtRule : IO Unit := do
   let css :=
     "@layer base { @view-transition { navigation: auto; types: base-slide; } }\n" ++
@@ -2098,6 +2237,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("project.native_packaging_requires_app", testNativePackagingRequiresApp workRoot),
     ("project.plugin_web_staging", testPluginWebStaging workRoot),
     ("build.object_cache_inputs_and_tamper", testObjectCacheInputs workRoot),
+    ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
     ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),

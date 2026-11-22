@@ -39,6 +39,10 @@ fi
 BUILD_DIR="${LAKEPORT_CLI_BUILD_DIR:-$CACHE_HOME/lakeport/tasks/lean-cli-v1/host-build}"
 LOCK_DIR="$CACHE_HOME/lakeport/locks"
 export TMPDIR="${LAKEPORT_CLI_TMPDIR:-${TMPDIR:-$CACHE_HOME/lakeport/tasks/lean-cli-v1/tmp}}"
+if [[ "$BUILD_DIR" == /dev/shm* || "$TMPDIR" == /dev/shm* ]]; then
+  echo "build.sh: refusing /dev/shm build/tmp directory (BUILD_DIR=$BUILD_DIR TMPDIR=$TMPDIR)" >&2
+  exit 2
+fi
 unset LEAN_SYSROOT LD_PRELOAD LD_AUDIT
 
 mkdir -p "$BUILD_DIR/olean/LakeportCli" "$BUILD_DIR/c" "$BUILD_DIR/obj" "$TMPDIR" "$CLI_DIR/bin" "$LOCK_DIR"
@@ -51,6 +55,7 @@ MODULES=(
   Init
   Types
   Toolchain
+  Build/LeanScheduler
   WasmCache
   NativeOpt
   SizeReport
@@ -83,7 +88,6 @@ MODULES=(
   DesktopPackager
   VerifyStage3b
   Build/Common
-  Build/LeanScheduler
   Build/LeanCompile
   Build/WebBuild
   Build/NativeBuild

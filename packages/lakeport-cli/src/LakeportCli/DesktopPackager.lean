@@ -370,7 +370,9 @@ private def renderMacosBuildScript
     (extraFrameworkFlags : String := "")
     (extraLibFlags : String := "")
     (xcframeworks : Array NativeDeps.AppleResolver.StagedXcframework := #[])
-    (hasSwiftPm : Bool := false) : String :=
+    (hasSwiftPm : Bool := false)
+    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax) : String :=
+  let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let cOpt := NativeOpt.nativeOptFlag release
   let swiftOpt := NativeOpt.appleSwiftOptFlags release
   let deadStrip := NativeOpt.appleDeadStripFlags release
@@ -521,7 +523,7 @@ private def renderMacosBuildScript
     "  CIDX=$((CIDX + 1))",
     "done",
     ""
-  ] ++ NativeOpt.appleFwCacheShellLines "$WORK" cOpt "" ++ [
+  ] ++ NativeOpt.appleFwCacheShellLines "$WORK" cOpt "" boundedWorkers ++ [
     "",
     "# 4. Compile generated application Lean C files in parallel",
     "GEN_LIST=\"$WORK/gen_sources.txt\"",
@@ -534,7 +536,7 @@ private def renderMacosBuildScript
     s!"\"$CLANG\" -target \"$TARGET\" -isysroot \"$SDK_PATH\" {cOpt} -ffunction-sections -fdata-sections -w $LEAN_INC_FLAGS -c \"\\$SRC\" -o \"$WORK/gen/\\$\{BASE}.o\"",
     "GENEOF",
     "chmod 755 \"$WORK/compile_gen.sh\"",
-    "NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)",
+    s!"NCPU={boundedWorkers}",
     "xargs -P \"$NCPU\" -n 1 \"$WORK/compile_gen.sh\" < \"$GEN_LIST\"",
     "GEN_OBJS=$(find \"$WORK/gen\" -maxdepth 1 -name '*.o' | LC_ALL=C sort)",
     ""
@@ -584,7 +586,7 @@ private def renderMacosBuildScript
     "FINAL_BIN=\"$OUT_APP/Contents/MacOS/$EXEC_NAME\"",
     "# shellcheck disable=SC2086",
     "\"$SWIFTC\" -target \"$TARGET\" -sdk \"$SDK_PATH\" -module-cache-path \"$WORK/module-cache\" \\",
-    s!"  -swift-version 6 -strict-concurrency=complete -warnings-as-errors $SWIFT_OPT{deadStrip} -j 4 \\",
+    s!"  -swift-version 6 -strict-concurrency=complete -warnings-as-errors $SWIFT_OPT{deadStrip} -j {boundedWorkers} \\",
     s!"  -module-name \"$EXEC_NAME\" -I \"$C_DIR/include\"{spmSwiftUse}{xcfCompileFlags}{pluginDefine} \\",
     s!"  -framework AppKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework CryptoKit -framework UniformTypeIdentifiers{extraFrameworkFlags} \\",
     "  $SWIFT_SRCS \"$APP_MAIN\" $CORE_OBJS $GEN_OBJS $LINK_EXTRA -o \"$FINAL_BIN\"",
@@ -815,6 +817,9 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
     ]
     IO.FS.writeFile (stageDir / "lakeport-app.json") (appCfgJson.pretty 2 ++ "\n")
 
+    let (appleBudget, _) ← match ← WasmCache.resolveCommonWorkerBudgetEnv with
+      | .ok r => pure r
+      | .error err => throw <| IO.userError err
     let some remote ← IO.getEnv "LAKEPORT_APPLE_REMOTE"
       | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging"
     if (strTrim remote).isEmpty then throw <| IO.userError "LAKEPORT_APPLE_REMOTE must not be empty"
@@ -822,7 +827,7 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
     let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/macos-build-{execName}-{nowVal}"
     let scriptText := renderMacosBuildScript remoteDir execName minMacos genRootInit spec.release hasPlugins
       (renderAppleFrameworkFlags frameworks) (renderAppleLibFlags appleNative.extraLibraries)
-      appleNative.xcframeworks appleNative.hasSwiftPm
+      appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
     IO.FS.writeFile (stageDir / "build_macos_app.sh") scriptText
 
     let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmp
@@ -933,7 +938,10 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
 /-! ## Linux x86_64 Native Desktop Packager -/
 
 private def ensureLinuxClosureArchive (_taskDir tmpDir : System.FilePath) (excludeModStems : Array String) : IO System.FilePath := do
-  let objSrcDir := Toolchain.s3TaskCache / "native/obj/plain"
+  let releaseObjDir := Toolchain.closureReleaseDir / "native/obj/plain"
+  let objSrcDir ←
+    if ← releaseObjDir.pathExists then pure releaseObjDir
+    else pure (Toolchain.s3TaskCache / "native/obj/plain")
   if !(← objSrcDir.pathExists) then
     throw <| IO.userError s!"Linux native closure objects not found at {objSrcDir}"
   let archiveOut := tmpDir / "libComponentEntry2Closure_linux.a"
@@ -1018,7 +1026,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       genJobs := genJobs.push { src := sc, outObj := oPath, flags := genFlags }
       genObjs := genObjs.push oPath.toString
       idx := idx + 1
-    match ← NativeOpt.compileNativeCachedBatch s!"linux-gen-{linuxProfile}" "/usr/bin/cc" genJobs tmpDir 8 with
+    match ← NativeOpt.compileNativeCachedBatch s!"linux-gen-{linuxProfile}" "/usr/bin/cc" genJobs tmpDir none with
     | .ok _ => pure ()
     | .error err => throw <| IO.userError s!"Linux generated C compile failed: {err}"
 
@@ -1072,7 +1080,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
           hostObjs := hostObjs.push ho.toString
           hIdx := hIdx + 1
         let mut hostCompileOk := true
-        match ← NativeOpt.compileNativeCachedBatch s!"linux-host-{linuxProfile}" "/usr/bin/cc" hostJobs tmpDir 8 with
+        match ← NativeOpt.compileNativeCachedBatch s!"linux-host-{linuxProfile}" "/usr/bin/cc" hostJobs tmpDir none with
         | .ok _ => pure ()
         | .error err =>
           nativeHostFailure := err

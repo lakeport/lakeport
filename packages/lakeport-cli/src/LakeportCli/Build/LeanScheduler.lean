@@ -2,10 +2,13 @@
 # `LakeportCli.Build.LeanScheduler` — Proved Worker Budget & Checked Dependency-Wave Validator
 
 Pure, total, dependency-free Lean 4 module providing:
-1. Configurable bounded Lean compiler worker concurrency (`resolveWorkerBudget`) and
-   exact batch slicing (`chunkList` / `chunkArray`), with kernel proofs of positivity,
-   upper bounds, default policy bounds, explicit configuration admission/rejection,
-   and batch inventory preservation over the exact executed definitions.
+1. Configurable bounded compiler worker concurrency (`resolveWorkerBudget`,
+   `resolveScopedWorkerBudget`, `validateWorkerCount`) and exact batch slicing
+   (`chunkList` / `chunkArray` / `partitionJobsChecked`), with kernel proofs of
+   positivity, upper bounds, default policy bounds, common `LAKEPORT_JOBS` vs per-phase
+   `LAKEPORT_LEAN_JOBS` precedence, explicit configuration admission/rejection,
+   zero-worker rejection (no infinite batch or silent empty launch), and batch inventory
+   preservation over the exact executed definitions.
 2. Conservative untrusted Kahn-style DAG wave planner (`planDagWaves`) guarded by a
    kernel-proved executable dependency-wave validator (`validateWavePlan`,
    `validateCompilationPlan`, `scheduleValidatedWaves`) that enforces:
@@ -17,24 +20,27 @@ Pure, total, dependency-free Lean 4 module providing:
      intra-wave independence and internal acyclicity),
    - known-module identity check rejecting stale/missing identities before launching subprocesses.
 
-Trust boundary notes:
-- `memHeadroomMiB : Option Nat` passed into `resolveWorkerBudget` is an optional, unproved
-  best-effort host/cgroup telemetry hint supplied by IO callers; all theorems quantify
-  universally over every `Option Nat`.
-- Kernel proofs establish properties of these Lean definitions under Lean's trusted kernel
-  and standard axioms; compiled executable correspondence relies on the pinned Lean compiler,
-  generated C, C compiler/linker, and OS process scheduler.
+Policy and trust boundary notes:
+- Explicit env overrides (`LAKEPORT_LEAN_JOBS` for Lean, `LAKEPORT_JOBS` for all phases)
+  override the default `memHeadroomMiB` hint while still enforcing `1..policy.hardMax`
+  (default policy: `defaultMax = 4`, `hardMax = 16`, `minMultiWorkerHeadroomMiB = 16384`).
+- `memHeadroomMiB : Option Nat` is an optional, unproved best-effort host/cgroup telemetry
+  hint supplied by IO callers; it governs only the unconfigured default path, and all
+  theorems quantify universally over every `Option Nat`.
+- Kernel proofs establish properties of these pure Lean definitions under Lean's trusted
+  kernel and standard axioms only; they do NOT prove IO task settling, lock release timing,
+  C/OS process scheduling, or compiler/linker codegen.
 -/
 
 namespace LakeportCli.Build.LeanScheduler
 
 /-! ## 1. Configurable Bounded Worker Concurrency -/
 
-/-- Policy bounds governing parallel Lean worker launches within a single wave. -/
+/-- Policy bounds governing parallel compiler worker launches within a single batch/wave. -/
 structure WorkerBudgetPolicy where
-  /-- Safe upper bound when `LAKEPORT_LEAN_JOBS` is not explicitly configured. -/
+  /-- Safe upper bound when neither per-phase nor common explicit env knob is configured. -/
   defaultMax : Nat := 4
-  /-- Absolute upper bound enforced even when `LAKEPORT_LEAN_JOBS` is explicitly set. -/
+  /-- Absolute upper bound enforced even when an explicit env knob is configured. -/
   hardMax : Nat := 16
   /-- Host/cgroup memory headroom threshold (MiB) below which default policy uses 1 worker. -/
   minMultiWorkerHeadroomMiB : Nat := 16384
@@ -44,8 +50,9 @@ structure WorkerBudgetPolicy where
     probed headroom), and at most 16 workers when explicitly requested. -/
 def defaultWorkerBudgetPolicy : WorkerBudgetPolicy := {}
 
-/-- Inputs to the pure worker-budget decision.
-    `memHeadroomMiB` is an optional unproved host/cgroup telemetry hint. -/
+/-- Inputs to the pure single-knob worker-budget decision.
+    `memHeadroomMiB` is an optional unproved host/cgroup telemetry hint used only when
+    `explicitRaw = none`. -/
 structure WorkerBudgetInput where
   explicitRaw : Option String := none
   memHeadroomMiB : Option Nat := none
@@ -53,6 +60,7 @@ structure WorkerBudgetInput where
 
 inductive WorkerBudgetSource where
   | explicitEnv
+  | explicitCommonEnv
   | defaultBounded
   | defaultLowMemoryHeadroom
   deriving Repr, Inhabited, BEq, DecidableEq
@@ -61,6 +69,7 @@ namespace WorkerBudgetSource
 
 def toLabel : WorkerBudgetSource → String
   | .explicitEnv => "env:LAKEPORT_LEAN_JOBS"
+  | .explicitCommonEnv => "env:LAKEPORT_JOBS"
   | .defaultBounded => "default:safe-bounded"
   | .defaultLowMemoryHeadroom => "default:low-memory-headroom"
 
@@ -79,6 +88,17 @@ inductive WorkerBudgetError where
   deriving Repr, Inhabited, BEq, DecidableEq
 
 namespace WorkerBudgetError
+
+/-- Format an error diagnostic naming a specific configuration knob (`varName`). -/
+def toMessageFor (varName : String) : WorkerBudgetError → String
+  | .invalidPolicyHardMax =>
+    s!"invalid worker budget policy ({varName}): hardMax must be at least 1"
+  | .emptyExplicitValue =>
+    s!"invalid {varName}='': expected positive integer (unset the variable to use the default bounded policy)"
+  | .nonNumericExplicitValue raw =>
+    s!"invalid {varName}='{raw}': expected base-10 positive integer"
+  | .explicitOutOfRange raw parsed hardMax =>
+    s!"invalid {varName}='{raw}': value {parsed} must be in 1..{hardMax}"
 
 def toMessage : WorkerBudgetError → String
   | .invalidPolicyHardMax =>
@@ -430,6 +450,350 @@ theorem resolved_batches_bounded {α : Type u}
   refine ⟨chunkArray_flatten misses d.workers hb.1, ?_⟩
   intro b hmem
   have hbb := chunkArray_mem_bounds misses d.workers hb.1 b hmem
+  exact ⟨hbb.1, hbb.2, hb.2⟩
+
+/-- Scoped multi-knob worker-budget input: per-phase override (e.g. `LAKEPORT_LEAN_JOBS`)
+    takes precedence over the common CLI knob (`LAKEPORT_JOBS`), and either explicit knob
+    overrides the default `memHeadroomMiB` hint while still enforcing `1..policy.hardMax`. -/
+structure ScopedWorkerBudgetInput where
+  phaseRaw : Option String := none
+  commonRaw : Option String := none
+  memHeadroomMiB : Option Nat := none
+  phaseVarName : String := "LAKEPORT_LEAN_JOBS"
+  commonVarName : String := "LAKEPORT_JOBS"
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+/-- Worker-budget error tagged with the exact configuration knob that failed validation. -/
+structure ScopedWorkerBudgetError where
+  varName : String
+  error : WorkerBudgetError
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+namespace ScopedWorkerBudgetError
+
+def toMessage (e : ScopedWorkerBudgetError) : String :=
+  e.error.toMessageFor e.varName
+
+end ScopedWorkerBudgetError
+
+instance : ToString ScopedWorkerBudgetError := ⟨ScopedWorkerBudgetError.toMessage⟩
+
+/-- Exact multi-knob worker-budget decision function shared across CLI compilation phases.
+    Precedence:
+    1. `phaseRaw` (e.g. `LAKEPORT_LEAN_JOBS` for Lean compilation), validated in `1..policy.hardMax`.
+    2. `commonRaw` (`LAKEPORT_JOBS`), validated in `1..policy.hardMax`.
+    3. Default bounded policy (`1..min(defaultMax, hardMax)` or `1` when probed `memHeadroomMiB`
+       is below `policy.minMultiWorkerHeadroomMiB`). -/
+def resolveScopedWorkerBudget (policy : WorkerBudgetPolicy) (input : ScopedWorkerBudgetInput) :
+    Except ScopedWorkerBudgetError WorkerBudgetDecision :=
+  match input.phaseRaw with
+  | some raw =>
+    match resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } with
+    | .ok d => .ok d
+    | .error e => .error { varName := input.phaseVarName, error := e }
+  | none =>
+    match input.commonRaw with
+    | some raw =>
+      match resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } with
+      | .ok d => .ok { d with source := .explicitCommonEnv }
+      | .error e => .error { varName := input.commonVarName, error := e }
+    | none =>
+      match resolveWorkerBudget policy { explicitRaw := none, memHeadroomMiB := input.memHeadroomMiB } with
+      | .ok d => .ok d
+      | .error e => .error { varName := input.commonVarName, error := e }
+
+/-- Validate an explicit numeric worker count against `policy.hardMax`.
+    Rejects `0` and any count exceeding `policy.hardMax` before any batch loop can execute. -/
+def validateWorkerCount (policy : WorkerBudgetPolicy) (workers : Nat)
+    (varName : String := "workers") : Except ScopedWorkerBudgetError Nat :=
+  if policy.hardMax == 0 then
+    .error { varName := varName, error := .invalidPolicyHardMax }
+  else if workers == 0 || workers > policy.hardMax then
+    .error { varName := varName, error := .explicitOutOfRange (toString workers) workers policy.hardMax }
+  else
+    .ok workers
+
+/-- Checked batch partitioner executed by all parallel CLI launchers:
+    rejects zero or out-of-range worker counts before slicing `jobs` via `chunkArray`. -/
+def partitionJobsChecked {α : Type u} (policy : WorkerBudgetPolicy) (workers : Nat)
+    (jobs : Array α) (varName : String := "workers") :
+    Except ScopedWorkerBudgetError (Array (Array α)) :=
+  match validateWorkerCount policy workers varName with
+  | .error e => .error e
+  | .ok w => .ok (chunkArray jobs w)
+
+theorem resolveScopedWorkerBudget_bounds (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (d : WorkerBudgetDecision)
+    (h : resolveScopedWorkerBudget policy input = .ok d) :
+    1 ≤ d.workers ∧ d.workers ≤ policy.hardMax := by
+  unfold resolveScopedWorkerBudget at h
+  cases hp : input.phaseRaw with
+  | some raw =>
+    simp [hp] at h
+    cases hr : resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } with
+    | error e => simp [hr] at h
+    | ok d0 =>
+      simp [hr] at h
+      subst h
+      exact resolveWorkerBudget_bounds policy _ d0 hr
+  | none =>
+    simp [hp] at h
+    cases hc : input.commonRaw with
+    | some raw =>
+      simp [hc] at h
+      cases hr : resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } with
+      | error e => simp [hr] at h
+      | ok d0 =>
+        simp [hr] at h
+        subst h
+        simpa using resolveWorkerBudget_bounds policy _ d0 hr
+    | none =>
+      simp [hc] at h
+      cases hr : resolveWorkerBudget policy { explicitRaw := none, memHeadroomMiB := input.memHeadroomMiB } with
+      | error e => simp [hr] at h
+      | ok d0 =>
+        simp [hr] at h
+        subst h
+        exact resolveWorkerBudget_bounds policy _ d0 hr
+
+theorem resolveScopedWorkerBudget_phase_overrides_common (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String) (d : WorkerBudgetDecision)
+    (hphase : input.phaseRaw = some raw)
+    (h : resolveScopedWorkerBudget policy input = .ok d) :
+    resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } = .ok d := by
+  unfold resolveScopedWorkerBudget at h
+  simp [hphase] at h
+  cases hr : resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } with
+  | error e => simp [hr] at h
+  | ok d0 =>
+    simp [hr] at h
+    subst h
+    rfl
+
+theorem resolveScopedWorkerBudget_phase_valid (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String) (n : Nat)
+    (hphase : input.phaseRaw = some raw)
+    (hparse : parseAsciiNat raw = some n)
+    (hlo : 1 ≤ n) (hhi : n ≤ policy.hardMax) :
+    resolveScopedWorkerBudget policy input = .ok { workers := n, source := .explicitEnv } := by
+  unfold resolveScopedWorkerBudget
+  rw [hphase]
+  have hr := resolveWorkerBudget_explicit_exact policy raw input.memHeadroomMiB n hparse hlo hhi
+  simp [hr]
+
+theorem resolveScopedWorkerBudget_phase_rejects_invalid (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String) (e : WorkerBudgetError)
+    (hphase : input.phaseRaw = some raw)
+    (herr : resolveWorkerBudget policy { explicitRaw := some raw, memHeadroomMiB := input.memHeadroomMiB } = .error e) :
+    resolveScopedWorkerBudget policy input = .error { varName := input.phaseVarName, error := e } := by
+  unfold resolveScopedWorkerBudget
+  simp [hphase, herr]
+
+theorem resolveScopedWorkerBudget_common_valid (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String) (n : Nat)
+    (hphase : input.phaseRaw = none)
+    (hcommon : input.commonRaw = some raw)
+    (hparse : parseAsciiNat raw = some n)
+    (hlo : 1 ≤ n) (hhi : n ≤ policy.hardMax) :
+    resolveScopedWorkerBudget policy input = .ok { workers := n, source := .explicitCommonEnv } := by
+  unfold resolveScopedWorkerBudget
+  rw [hphase, hcommon]
+  have hr := resolveWorkerBudget_explicit_exact policy raw input.memHeadroomMiB n hparse hlo hhi
+  simp [hr]
+
+theorem resolveScopedWorkerBudget_common_rejects_zero (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String)
+    (hphase : input.phaseRaw = none)
+    (hcommon : input.commonRaw = some raw)
+    (hparse : parseAsciiNat raw = some 0) (d : WorkerBudgetDecision) :
+    resolveScopedWorkerBudget policy input ≠ .ok d := by
+  intro h
+  unfold resolveScopedWorkerBudget at h
+  simp [hphase, hcommon] at h
+  rcases resolveWorkerBudget_explicit_rejects_zero policy raw input.memHeadroomMiB hparse with ⟨e, he⟩
+  simp [he] at h
+
+theorem resolveScopedWorkerBudget_common_rejects_above_hardMax (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String) (n : Nat)
+    (hphase : input.phaseRaw = none)
+    (hcommon : input.commonRaw = some raw)
+    (hparse : parseAsciiNat raw = some n) (hgt : policy.hardMax < n) (d : WorkerBudgetDecision) :
+    resolveScopedWorkerBudget policy input ≠ .ok d := by
+  intro h
+  unfold resolveScopedWorkerBudget at h
+  simp [hphase, hcommon] at h
+  rcases resolveWorkerBudget_explicit_rejects_above_max policy raw input.memHeadroomMiB n hparse hgt with ⟨e, he⟩
+  simp [he] at h
+
+theorem resolveScopedWorkerBudget_common_rejects_non_numeric (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (raw : String)
+    (hphase : input.phaseRaw = none)
+    (hcommon : input.commonRaw = some raw)
+    (hparse : parseAsciiNat raw = none) (d : WorkerBudgetDecision) :
+    resolveScopedWorkerBudget policy input ≠ .ok d := by
+  intro h
+  unfold resolveScopedWorkerBudget at h
+  simp [hphase, hcommon] at h
+  rcases resolveWorkerBudget_explicit_rejects_unparseable policy raw input.memHeadroomMiB hparse with ⟨e, he⟩
+  simp [he] at h
+
+theorem resolveScopedWorkerBudget_default_bounds (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (d : WorkerBudgetDecision)
+    (hphase : input.phaseRaw = none) (hcommon : input.commonRaw = none)
+    (h : resolveScopedWorkerBudget policy input = .ok d) :
+    1 ≤ d.workers ∧ d.workers ≤ policy.hardMax ∧
+      (1 ≤ policy.defaultMax → d.workers ≤ policy.defaultMax) := by
+  unfold resolveScopedWorkerBudget at h
+  simp [hphase, hcommon] at h
+  cases hr : resolveWorkerBudget policy { explicitRaw := none, memHeadroomMiB := input.memHeadroomMiB } with
+  | error e => simp [hr] at h
+  | ok d0 =>
+    simp [hr] at h
+    subst h
+    exact resolveWorkerBudget_default_bounds policy input.memHeadroomMiB d0 hr
+
+theorem resolveScopedWorkerBudget_default_low_memory (policy : WorkerBudgetPolicy)
+    (input : ScopedWorkerBudgetInput) (m : Nat) (d : WorkerBudgetDecision)
+    (hphase : input.phaseRaw = none) (hcommon : input.commonRaw = none)
+    (hmem : input.memHeadroomMiB = some m)
+    (hlow : m < policy.minMultiWorkerHeadroomMiB)
+    (h : resolveScopedWorkerBudget policy input = .ok d) :
+    d.workers = 1 ∧ d.source = .defaultLowMemoryHeadroom := by
+  unfold resolveScopedWorkerBudget at h
+  simp [hphase, hcommon, hmem] at h
+  cases hr : resolveWorkerBudget policy { explicitRaw := none, memHeadroomMiB := some m } with
+  | error e => simp [hr] at h
+  | ok d0 =>
+    simp [hr] at h
+    subst h
+    exact resolveWorkerBudget_default_low_memory policy m d0 hlow hr
+
+theorem resolveScopedWorkerBudget_explicit_ignores_low_memory (policy : WorkerBudgetPolicy)
+    (raw : String) (n : Nat) (mem1 mem2 : Option Nat) (phaseVar commonVar : String)
+    (hparse : parseAsciiNat raw = some n)
+    (hlo : 1 ≤ n) (hhi : n ≤ policy.hardMax) :
+    resolveScopedWorkerBudget policy
+      { phaseRaw := none, commonRaw := some raw, memHeadroomMiB := mem1, phaseVarName := phaseVar, commonVarName := commonVar } =
+    resolveScopedWorkerBudget policy
+      { phaseRaw := none, commonRaw := some raw, memHeadroomMiB := mem2, phaseVarName := phaseVar, commonVarName := commonVar } := by
+  have h1 := resolveScopedWorkerBudget_common_valid policy
+    { phaseRaw := none, commonRaw := some raw, memHeadroomMiB := mem1, phaseVarName := phaseVar, commonVarName := commonVar }
+    raw n rfl rfl hparse hlo hhi
+  have h2 := resolveScopedWorkerBudget_common_valid policy
+    { phaseRaw := none, commonRaw := some raw, memHeadroomMiB := mem2, phaseVarName := phaseVar, commonVarName := commonVar }
+    raw n rfl rfl hparse hlo hhi
+  rw [h1, h2]
+
+theorem validateWorkerCount_bounds (policy : WorkerBudgetPolicy) (w w' : Nat) (varName : String)
+    (h : validateWorkerCount policy w varName = .ok w') :
+    w' = w ∧ 1 ≤ w' ∧ w' ≤ policy.hardMax := by
+  unfold validateWorkerCount at h
+  by_cases hHard : policy.hardMax = 0
+  · simp [hHard] at h
+  · by_cases hBad : w = 0 ∨ w > policy.hardMax
+    · rcases hBad with rfl | hgt
+      · simp [hHard] at h
+      · have hgt' : decide (policy.hardMax < w) = true := decide_eq_true hgt
+        simp [hHard, hgt'] at h
+    · have hw0 : w ≠ 0 := fun h0 => hBad (Or.inl h0)
+      have hwle : ¬ (policy.hardMax < w) := fun hgt => hBad (Or.inr hgt)
+      simp [hHard, hw0, hwle] at h
+      subst h
+      omega
+
+theorem validateWorkerCount_rejects_zero (policy : WorkerBudgetPolicy) (varName : String) (w' : Nat) :
+    validateWorkerCount policy 0 varName ≠ .ok w' := by
+  intro h
+  have hb := validateWorkerCount_bounds policy 0 w' varName h
+  omega
+
+theorem validateWorkerCount_rejects_above_hardMax (policy : WorkerBudgetPolicy)
+    (w : Nat) (varName : String) (hgt : policy.hardMax < w) (w' : Nat) :
+    validateWorkerCount policy w varName ≠ .ok w' := by
+  intro h
+  have hb := validateWorkerCount_bounds policy w w' varName h
+  omega
+
+theorem validateWorkerCount_valid (policy : WorkerBudgetPolicy) (w : Nat) (varName : String)
+    (hHard : 1 ≤ policy.hardMax) (hlo : 1 ≤ w) (hhi : w ≤ policy.hardMax) :
+    validateWorkerCount policy w varName = .ok w := by
+  unfold validateWorkerCount
+  have hHard0 : policy.hardMax ≠ 0 := by omega
+  have hw0 : w ≠ 0 := by omega
+  have hnotgt : ¬ (policy.hardMax < w) := by omega
+  simp [hHard0, hw0, hnotgt]
+
+theorem chunkList_nonempty_of_nonempty {α : Type u} (xs : List α) (k : Nat)
+    (hk : 1 ≤ k) (hxs : xs ≠ []) :
+    chunkList xs k ≠ [] := by
+  have hk0 : k ≠ 0 := by omega
+  cases xs with
+  | nil => exact absurd rfl hxs
+  | cons a as =>
+    rw [chunkList]
+    simp [hk0]
+
+theorem chunkArray_nonempty_of_nonempty {α : Type u} (xs : Array α) (k : Nat)
+    (hk : 1 ≤ k) (hxs : 0 < xs.size) :
+    0 < (chunkArray xs k).size := by
+  unfold chunkArray
+  have hne : xs.toList ≠ [] := by
+    intro hnil
+    have hlen : xs.size = 0 := by
+      have := congrArg List.length hnil
+      simpa using this
+    omega
+  have hcne := chunkList_nonempty_of_nonempty xs.toList k hk hne
+  cases hc : chunkList xs.toList k with
+  | nil => exact absurd hc hcne
+  | cons hd tl => simp
+
+theorem partitionJobsChecked_sound {α : Type u} (policy : WorkerBudgetPolicy)
+    (w : Nat) (jobs : Array α) (varName : String) (batches : Array (Array α))
+    (h : partitionJobsChecked policy w jobs varName = .ok batches) :
+    ((batches.toList.map Array.toList).flatten = jobs.toList) ∧
+    (∀ b ∈ batches.toList, 1 ≤ b.size ∧ b.size ≤ w ∧ w ≤ policy.hardMax) ∧
+    (0 < jobs.size → 0 < batches.size) := by
+  unfold partitionJobsChecked at h
+  cases hv : validateWorkerCount policy w varName with
+  | error e => simp [hv] at h
+  | ok w' =>
+    simp [hv] at h
+    subst h
+    have ⟨heq, hlo, hhi⟩ := validateWorkerCount_bounds policy w w' varName hv
+    subst heq
+    refine ⟨chunkArray_flatten jobs w' hlo, ?_, ?_⟩
+    · intro b hb
+      have hbb := chunkArray_mem_bounds jobs w' hlo b hb
+      exact ⟨hbb.1, hbb.2, hhi⟩
+    · intro hpos
+      exact chunkArray_nonempty_of_nonempty jobs w' hlo hpos
+
+theorem partitionJobsChecked_rejects_zero {α : Type u} (policy : WorkerBudgetPolicy)
+    (jobs : Array α) (varName : String) (batches : Array (Array α)) :
+    partitionJobsChecked policy 0 jobs varName ≠ .ok batches := by
+  intro h
+  unfold partitionJobsChecked at h
+  cases hv : validateWorkerCount policy 0 varName with
+  | error e => simp [hv] at h
+  | ok w' => exact validateWorkerCount_rejects_zero policy varName w' hv
+
+/-- End-to-end scoped batching theorem: any budget admitted by `resolveScopedWorkerBudget`
+    is admitted by `partitionJobsChecked` and slices jobs into non-empty bounded batches
+    preserving the exact job inventory. -/
+theorem scoped_batches_bounded {α : Type u}
+    (policy : WorkerBudgetPolicy) (input : ScopedWorkerBudgetInput)
+    (d : WorkerBudgetDecision) (jobs : Array α) (varName : String)
+    (hres : resolveScopedWorkerBudget policy input = .ok d) :
+    partitionJobsChecked policy d.workers jobs varName = .ok (chunkArray jobs d.workers) ∧
+    ((chunkArray jobs d.workers).toList.map Array.toList).flatten = jobs.toList ∧
+    (∀ b ∈ (chunkArray jobs d.workers).toList, 1 ≤ b.size ∧ b.size ≤ d.workers ∧ d.workers ≤ policy.hardMax) := by
+  have hb := resolveScopedWorkerBudget_bounds policy input d hres
+  have hHard : 1 ≤ policy.hardMax := Nat.le_trans hb.1 hb.2
+  have hv := validateWorkerCount_valid policy d.workers varName hHard hb.1 hb.2
+  refine ⟨by unfold partitionJobsChecked; simp [hv], chunkArray_flatten jobs d.workers hb.1, ?_⟩
+  intro b hmem
+  have hbb := chunkArray_mem_bounds jobs d.workers hb.1 b hmem
   exact ⟨hbb.1, hbb.2, hb.2⟩
 
 /-! ## 3. Executable Checked Dependency-Wave Validator & Conservative Planner -/

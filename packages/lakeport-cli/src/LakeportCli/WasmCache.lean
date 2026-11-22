@@ -4,8 +4,11 @@ import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
+import LakeportCli.Build.LeanScheduler
 
 namespace LakeportCli.WasmCache
+
+open LakeportCli.Build
 
 /-! ## Content-Addressed Web Wasm Runtime Cache, Fast Object Cache & Initializer Tree-Shaker
 
@@ -25,6 +28,168 @@ def runtimeCacheRoot : IO System.FilePath := do
     throw <| IO.userError s!"LAKEPORT_RUNTIME_CACHE_DIR ({p}) must be disk-backed, never /dev/shm"
   IO.FS.createDirAll p
   pure p
+
+/-! ## Shared Bounded Worker-Budget IO Wrapper & Settled Batch Launcher
+
+All parallel compiler phases (`Lean`, `emcc`, native C, Apple packager scripts) resolve
+worker concurrency through the kernel-proved pure functions in `LakeportCli.Build.LeanScheduler`
+and execute concurrent `IO.asTask` batches through `runBatchSettled`.
+
+Trust boundary:
+- `LeanScheduler` proofs cover pure budget bounds, precedence, zero-worker rejection, and
+  checked batch partitioning under standard Lean axioms only.
+- `probeMemoryHeadroomMiB` is an unproved best-effort OS/cgroup telemetry hint used ONLY
+  on the unconfigured default path (explicit `LAKEPORT_JOBS` / `LAKEPORT_LEAN_JOBS` overrides
+  override the memory hint while still enforcing `1..policy.hardMax`).
+- `runBatchSettled` provides runtime resource safety (unconditionally awaiting every launched
+  `IO.asTask` before returning, rethrowing, or releasing compile locks), verified empirically
+  by dedicated failing-first/slow-second and lock-contention regressions. -/
+
+/-- Best-effort, explicitly unproved parser for Linux `/proc/meminfo` `MemAvailable:` (MiB). -/
+private def parseMemInfoAvailableMiB (text : String) : Option Nat :=
+  (text.splitOn "\n").findSome? fun line =>
+    if !line.startsWith "MemAvailable:" then
+      none
+    else
+      let rest := strDrop line "MemAvailable:".length
+      let toks := (rest.splitOn " ").filter fun tok => !(strTrim tok).isEmpty
+      match toks with
+      | first :: _ => (LeanScheduler.parseAsciiNat first).map (· / 1024)
+      | [] => none
+
+/-- Best-effort, explicitly unproved parser for Linux cgroup v2 path from `/proc/self/cgroup`. -/
+private def parseCgroupV2RelPath (text : String) : Option String :=
+  (text.splitOn "\n").findSome? fun line =>
+    if line.startsWith "0::" then
+      some (strTrim (strDrop line 3))
+    else
+      none
+
+/-- Best-effort, explicitly unproved host memory headroom probe (MiB).
+    Returns `none` on non-Linux hosts or if `/proc/meminfo` is unavailable. -/
+private def probeHostMemAvailableMiB : IO (Option Nat) := do
+  try
+    let p : System.FilePath := "/proc/meminfo"
+    if !(← p.pathExists) then return none
+    return parseMemInfoAvailableMiB (← IO.FS.readFile p)
+  catch _ =>
+    return none
+
+/-- Best-effort, explicitly unproved Linux cgroup v2 ancestor headroom probe (MiB).
+    Checks the process cgroup and every ancestor up to `/sys/fs/cgroup`, returning the
+    minimum finite `(memory.max - memory.current) / 1048576` when present, or `none`
+    on non-Linux hosts / unbounded cgroups. -/
+private def probeCgroupHeadroomMiB : IO (Option Nat) := do
+  try
+    let procCg : System.FilePath := "/proc/self/cgroup"
+    let cgRoot : System.FilePath := "/sys/fs/cgroup"
+    if !(← procCg.pathExists) || !(← cgRoot.pathExists) then return none
+    let some rel := parseCgroupV2RelPath (← IO.FS.readFile procCg) | return none
+    let segs : Array String := ((rel.splitOn "/").filter fun s => !s.isEmpty).toArray
+    let mut minHeadroom : Option Nat := none
+    for depth in [0:segs.size + 1] do
+      let mut dir := cgRoot
+      for idx in [0:depth] do
+        dir := dir / segs[idx]!
+      let maxPath := dir / "memory.max"
+      let curPath := dir / "memory.current"
+      if (← maxPath.pathExists) && (← curPath.pathExists) then
+        let maxRaw ← IO.FS.readFile maxPath
+        let curRaw ← IO.FS.readFile curPath
+        if let (some maxBytes, some curBytes) :=
+            (LeanScheduler.parseAsciiNat maxRaw, LeanScheduler.parseAsciiNat curRaw) then
+          let headroomMiB := (maxBytes - curBytes) / 1048576
+          minHeadroom := match minHeadroom with
+            | none => some headroomMiB
+            | some prev => some (Nat.min prev headroomMiB)
+    return minHeadroom
+  catch _ =>
+    return none
+
+/-- Best-effort, explicitly unproved memory headroom hint (MiB) combining host `MemAvailable`
+    and any finite Linux cgroup v2 ancestor limit. All worker-budget theorems quantify
+    universally over `Option Nat` and do not depend on OS telemetry accuracy. -/
+def probeMemoryHeadroomMiB : IO (Option Nat) := do
+  let host ← probeHostMemAvailableMiB
+  let cg ← probeCgroupHeadroomMiB
+  match host, cg with
+  | some h, some c => return some (Nat.min h c)
+  | some h, none => return some h
+  | none, some c => return some c
+  | none, none => return none
+
+/-- Resolve scoped worker concurrency from an optional phase-specific env knob (e.g.
+    `LAKEPORT_LEAN_JOBS`) and the common CLI knob (`LAKEPORT_JOBS`), guarded by the
+    kernel-proved `LeanScheduler.resolveScopedWorkerBudget`. -/
+def resolveScopedWorkerBudgetEnv (phaseVar? : Option String := none)
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (LeanScheduler.WorkerBudgetDecision × Option Nat)) := do
+  let phaseRaw ← match phaseVar? with
+    | some v => IO.getEnv v
+    | none => pure none
+  let commonRaw ← IO.getEnv "LAKEPORT_JOBS"
+  let memHeadroomMiB ← probeMemoryHeadroomMiB
+  let input : LeanScheduler.ScopedWorkerBudgetInput := {
+    phaseRaw
+    commonRaw
+    memHeadroomMiB
+    phaseVarName := phaseVar?.getD "LAKEPORT_JOBS"
+    commonVarName := "LAKEPORT_JOBS"
+  }
+  match LeanScheduler.resolveScopedWorkerBudget policy input with
+  | .ok decision => return .ok (decision, memHeadroomMiB)
+  | .error err => return .error err.toMessage
+
+/-- Resolve common CLI worker concurrency (`LAKEPORT_JOBS` or default bounded policy). -/
+def resolveCommonWorkerBudgetEnv
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (LeanScheduler.WorkerBudgetDecision × Option Nat)) :=
+  resolveScopedWorkerBudgetEnv none policy
+
+/-- Resolve Lean compiler worker concurrency (`LAKEPORT_LEAN_JOBS` > `LAKEPORT_JOBS` > default). -/
+def resolveLeanWorkerBudgetEnv
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (LeanScheduler.WorkerBudgetDecision × Option Nat)) :=
+  resolveScopedWorkerBudgetEnv (some "LAKEPORT_LEAN_JOBS") policy
+
+/-- Validate an explicit programmatic worker count via `LeanScheduler.validateWorkerCount`,
+    or fall back to `resolveCommonWorkerBudgetEnv` when `explicit? = none`.
+    Rejects `0` and any count above `policy.hardMax` before any batch executes. -/
+def resolveExplicitOrCommonWorkers (explicit? : Option Nat) (varName : String := "workers")
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (Nat × String × Option Nat)) := do
+  match explicit? with
+  | some w =>
+    match LeanScheduler.validateWorkerCount policy w varName with
+    | .ok validW => return .ok (validW, s!"explicit:{varName}", none)
+    | .error err => return .error err.toMessage
+  | none =>
+    match ← resolveCommonWorkerBudgetEnv policy with
+    | .ok (decision, memHint) => return .ok (decision.workers, decision.source.toLabel, memHint)
+    | .error msg => return .error msg
+
+/-- Launch one bounded batch of IO workers via `IO.asTask (prio := .dedicated)` and
+    unconditionally await (`IO.wait`) EVERY launched task before returning or rethrowing.
+    Even if spawning a later task throws an `IO.Error`, every already-launched task is
+    awaited to completion first so no orphan worker can survive past lock release. -/
+def runBatchSettled {α β : Type} (batch : Array α) (worker : α → IO β) :
+    IO (Array (α × Except IO.Error β)) := do
+  let mut tasks : Array (α × Task (Except IO.Error β)) := #[]
+  let mut spawnErr : Option IO.Error := none
+  for item in batch do
+    try
+      let t ← IO.asTask (prio := .dedicated) (worker item)
+      tasks := tasks.push (item, t)
+    catch e =>
+      spawnErr := some e
+      break
+  let mut settled : Array (α × Except IO.Error β) := #[]
+  for (item, t) in tasks do
+    let res ← IO.wait t
+    settled := settled.push (item, res)
+  if let some e := spawnErr then
+    throw e
+  return settled
 
 /-- Essential Emscripten `wasm32-emscripten` sysroot archives needed to link compiled Lean Wasm
     without triggering an 8-minute single-threaded sysroot rebuild. -/
@@ -287,7 +452,11 @@ private def tailStr (s : String) (n : Nat) : String :=
 /-- Content-addressed parallel object compilation with L1 (project) + L2 (shared runtime-cache)
     and header-verified zero-subprocess fast hits (eliminates ~10s of redundant `emcc -E` calls). -/
 def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : Array FastObjJob)
-    (parallelism : Nat := 8) (log : String → IO Unit) : IO (Except CliError FastObjOutcome) := do
+    (parallelism? : Option Nat := none) (log : String → IO Unit) : IO (Except CliError FastObjOutcome) := do
+  let (parallelism, budgetSource, memHeadroomHintMiB) ←
+    match ← resolveExplicitOrCommonWorkers parallelism? "emcc-parallelism" with
+    | .ok r => pure r
+    | .error msg => return .error (.toolError msg)
   let _ ← ensureWarmEmCache
   IO.FS.createDirAll cacheDir
   let rtRoot ← runtimeCacheRoot
@@ -354,33 +523,45 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
   let mut pending : Array (Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) := #[]
   let mut preFailures : Array Diag := #[]
   if !needPreprocess.isEmpty then
-    let preResults ← Toolchain.withCompileLocks do
-      let mut acc : Array (Except IO.Error (Toolchain.RunEmResult × System.FilePath)) := #[]
-      let mut i := 0
-      while i < needPreprocess.size do
-        let batch := needPreprocess.extract i (min (i + parallelism) needPreprocess.size)
-        let mut tasks : Array (Task (Except IO.Error (Toolchain.RunEmResult × System.FilePath))) := #[]
-        for (idx, j, _, _) in batch do
+    let preBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        parallelism needPreprocess "emcc-parallelism" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    let preSettled ← Toolchain.withCompileLocks do
+      let mut acc : Array ((Nat × FastObjJob × String × String) × Except IO.Error (Toolchain.RunEmResult × System.FilePath)) := #[]
+      for batch in preBatches do
+        let settled ← runBatchSettled batch fun (idx, j, _, _) => do
           let scratch := cacheDir / s!".preprocess-{pid}-{idx}.i"
-          let t ← IO.asTask (prio := .dedicated) do
-            let r ← Toolchain.runEmUnlocked Toolchain.emccBin (j.flags ++ #["-E", j.src.toString, "-o", scratch.toString])
-            pure (r, scratch)
-          tasks := tasks.push t
-        for t in tasks do
-          acc := acc.push (← IO.wait t)
-        i := i + parallelism
+          let r ← Toolchain.runEmUnlocked Toolchain.emccBin (j.flags ++ #["-E", j.src.toString, "-o", scratch.toString])
+          pure (r, scratch)
+        let mut batchFailed := false
+        for item in settled do
+          acc := acc.push item
+          match item.2 with
+          | .error _ => batchFailed := true
+          | .ok (r, _) => if r.exitCode != 0 then batchFailed := true
+        -- Every task in `batch` has settled above; do not launch the next batch after failure.
+        if batchFailed then
+          break
       pure acc
 
-    for k in [0:needPreprocess.size] do
-      let (idx, j, srcSha, fKey) := needPreprocess[k]!
-      match preResults[k]? with
-      | some (.ok (pre, scratch)) =>
+    let mut anyPreFailed := false
+    for (_, res) in preSettled do
+      match res with
+      | .error _ => anyPreFailed := true
+      | .ok (pre, _) => if pre.exitCode != 0 then anyPreFailed := true
+
+    for ((idx, j, srcSha, fKey), res) in preSettled do
+      match res with
+      | .ok (pre, scratch) =>
         if pre.exitCode != 0 then
-          if ← scratch.pathExists then IO.FS.removeFile scratch
+          if ← scratch.pathExists then try IO.FS.removeFile scratch catch _ => pure ()
           preFailures := preFailures.push {
             file := j.src.toString, line := 1, col := 1,
             message := "emcc preprocessing failed: " ++ tailStr pre.stderr 3000, code := "emcc-preprocess"
           }
+        else if anyPreFailed then
+          if ← scratch.pathExists then try IO.FS.removeFile scratch catch _ => pure ()
         else
           let prepSha ← Ffi.sha256File scratch.toString
           if (← Ffi.sha256File j.src.toString) != srcSha then
@@ -434,10 +615,8 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
                 IO.FS.rename scratch prepared
               objs := objs.set! idx oPath
               pending := pending.push (idx, j, srcSha, fKey, prepSha, oKey, oPath, hdrs)
-      | some (.error e) =>
+      | .error e =>
         preFailures := preFailures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc preprocess worker error: {e}", code := "emcc-preprocess" }
-      | none =>
-        preFailures := preFailures.push { file := j.src.toString, line := 1, col := 1, message := "emcc preprocess worker missing result", code := "emcc-preprocess" }
 
   if !preFailures.isEmpty then
     return .error (.buildFailed preFailures "emcc")
@@ -445,39 +624,45 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
   let mut batches : Nat := 0
   let mut failures : Array Diag := #[]
   if !pending.isEmpty then
-    let results ← Toolchain.withCompileLocks do
-      let mut acc : Array (Except IO.Error Toolchain.RunEmResult) := #[]
-      let mut i := 0
-      while i < pending.size do
-        let batch := pending.extract i (min (i + parallelism) pending.size)
-        let mut tasks : Array (Task (Except IO.Error Toolchain.RunEmResult)) := #[]
-        for (_, j, _, _, prepSha, oKey, oPath, _) in batch do
+    let compileBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        parallelism pending "emcc-parallelism" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    let (compileSettled, executedBatches) ← Toolchain.withCompileLocks do
+      let mut acc : Array ((Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) × Except IO.Error Toolchain.RunEmResult) := #[]
+      let mut ranBatches : Nat := 0
+      for batch in compileBatches do
+        ranBatches := ranBatches + 1
+        let settled ← runBatchSettled batch fun (_, j, _, _, prepSha, oKey, oPath, _) => do
           let tmp : System.FilePath := oPath.toString ++ s!".tmp-{pid}-{strTake oKey 8}"
-          let t ← IO.asTask (prio := .dedicated) do
-            let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedFlagsOnly j.flags ++ #["-c", (cacheDir / (oKey ++ ".i")).toString, "-o", tmp.toString])
-            if r.exitCode == 0 then
-              if (← Ffi.sha256File (cacheDir / (oKey ++ ".i")).toString) != prepSha then
-                IO.FS.removeFile tmp
-                throw <| IO.userError "Preprocessed input changed during compilation"
-              let outputSha ← Ffi.sha256File tmp.toString
-              IO.FS.rename tmp oPath
-              let man := cacheDir / (oKey ++ ".o.sha256")
-              let manTmp := System.FilePath.mk (man.toString ++ s!".tmp-{pid}")
-              IO.FS.writeFile manTmp (outputSha ++ "\n")
-              IO.FS.rename manTmp man
-            else if ← tmp.pathExists then
+          let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedFlagsOnly j.flags ++ #["-c", (cacheDir / (oKey ++ ".i")).toString, "-o", tmp.toString])
+          if r.exitCode == 0 then
+            if (← Ffi.sha256File (cacheDir / (oKey ++ ".i")).toString) != prepSha then
               IO.FS.removeFile tmp
-            pure r
-          tasks := tasks.push t
-        for t in tasks do
-          acc := acc.push (← IO.wait t)
-        i := i + parallelism
-      pure acc
-    batches := (pending.size + parallelism - 1) / parallelism
-    for k in [0:pending.size] do
-      let (_, j, srcSha, fKey, prepSha, oKey, oPath, hdrs) := pending[k]!
-      match results[k]? with
-      | some (.ok r) =>
+              throw <| IO.userError "Preprocessed input changed during compilation"
+            let outputSha ← Ffi.sha256File tmp.toString
+            IO.FS.rename tmp oPath
+            let man := cacheDir / (oKey ++ ".o.sha256")
+            let manTmp := System.FilePath.mk (man.toString ++ s!".tmp-{pid}")
+            IO.FS.writeFile manTmp (outputSha ++ "\n")
+            IO.FS.rename manTmp man
+          else if ← tmp.pathExists then
+            IO.FS.removeFile tmp
+          pure r
+        let mut batchFailed := false
+        for item in settled do
+          acc := acc.push item
+          match item.2 with
+          | .error _ => batchFailed := true
+          | .ok r => if r.exitCode != 0 then batchFailed := true
+        -- Every task in `batch` has settled above; do not launch the next batch after failure.
+        if batchFailed then
+          break
+      pure (acc, ranBatches)
+    batches := executedBatches
+    for ((_, j, srcSha, fKey, prepSha, oKey, oPath, hdrs), res) in compileSettled do
+      match res with
+      | .ok r =>
         if r.exitCode != 0 then
           failures := failures.push {
             file := j.src.toString, line := 1, col := 1,
@@ -504,10 +689,8 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
             ("key", .str oKey), ("cached", .bool false),
             ("out_sha256", .str oSha), ("seconds", secJson)])
           log s!"  emcc {j.name} {r.seconds}s"
-      | some (.error e) =>
+      | .error e =>
         failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker error for {j.name}: {e}", code := "emcc" }
-      | none =>
-        failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker for {j.name} produced no result", code := "emcc" }
 
   let t1 ← Ffi.nowMs
   if !failures.isEmpty then
@@ -529,6 +712,9 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
     ("shared_hits", .num sharedHits),
     ("misses", .num misses),
     ("parallelism", .num parallelism),
+    ("worker_budget", .num parallelism),
+    ("worker_budget_source", .str budgetSource),
+    ("memory_headroom_hint_mib", match memHeadroomHintMiB with | some m => .num m | none => .null),
     ("batches", .num batches),
     ("locks", .arr (Toolchain.locks.map Lean.Json.str)),
     ("compile_seconds", compileSecsJson),

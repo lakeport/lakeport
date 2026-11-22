@@ -3,6 +3,7 @@ import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
+import LakeportCli.WasmCache
 import LakeportCli.CssParser
 import LakeportCli.LpCss
 import LakeportCli.Utilities
@@ -53,10 +54,25 @@ private def stepDiscover (st0 : PipelineState) : IO (Except CliError PipelineSta
       if sdk && m.kind == "lean" then
         let source ← IO.FS.realPath m.source
         let sourceSha ← Ffi.sha256File source.toString
+        let repoReal? ← try some <$> IO.FS.realPath Toolchain.repoDir catch _ => pure none
+        let repoRel? : Option String :=
+          match repoReal? with
+          | some rr =>
+            let pref := rr.toString ++ "/"
+            if source.toString.startsWith pref then
+              some (strDrop source.toString pref.length)
+            else none
+          | none => none
         for row in runtimeRows do
           if (row.getObjValAs? String "module").toOption == some name then
             if let some recordedSource := (row.getObjValAs? String "source").toOption then
-              if (← IO.FS.realPath recordedSource) == source &&
+              let recordedReal? ← try some <$> IO.FS.realPath recordedSource catch _ => pure none
+              let exactPath := recordedReal? == some source
+              let sameWorktreeSdkPath :=
+                match repoRel? with
+                | some rel => !rel.isEmpty && recordedSource.endsWith ("/" ++ rel)
+                | none => false
+              if (exactPath || sameWorktreeSdkPath) &&
                   (row.getObjValAs? String "source_sha256").toOption == some sourceSha then
                 matchesRuntime := true
       if matchesRuntime then
@@ -702,90 +718,15 @@ private def isProofOnlyLeanText (raw : String) : Bool := Id.run do
     return false
   return true
 
-/-- Best-effort, explicitly unproved parser for Linux `/proc/meminfo` `MemAvailable:` (MiB). -/
-private def parseMemInfoAvailableMiB (text : String) : Option Nat :=
-  (text.splitOn "\n").findSome? fun line =>
-    if !line.startsWith "MemAvailable:" then
-      none
-    else
-      let rest := strDrop line "MemAvailable:".length
-      let toks := (rest.splitOn " ").filter fun tok => !(strTrim tok).isEmpty
-      match toks with
-      | first :: _ => (LeanScheduler.parseAsciiNat first).map (· / 1024)
-      | [] => none
-
-/-- Best-effort, explicitly unproved parser for Linux cgroup v2 path from `/proc/self/cgroup`. -/
-private def parseCgroupV2RelPath (text : String) : Option String :=
-  (text.splitOn "\n").findSome? fun line =>
-    if line.startsWith "0::" then
-      some (strTrim (strDrop line 3))
-    else
-      none
-
-/-- Best-effort, explicitly unproved host memory headroom probe (MiB).
-    Returns `none` on non-Linux hosts or if `/proc/meminfo` is unavailable. -/
-private def probeHostMemAvailableMiB : IO (Option Nat) := do
-  try
-    let p : System.FilePath := "/proc/meminfo"
-    if !(← p.pathExists) then return none
-    return parseMemInfoAvailableMiB (← IO.FS.readFile p)
-  catch _ =>
-    return none
-
-/-- Best-effort, explicitly unproved Linux cgroup v2 ancestor headroom probe (MiB).
-    Checks the process cgroup and every ancestor up to `/sys/fs/cgroup`, returning the
-    minimum finite `(memory.max - memory.current) / 1048576` when present, or `none`
-    on non-Linux hosts / unbounded cgroups. -/
-private def probeCgroupHeadroomMiB : IO (Option Nat) := do
-  try
-    let procCg : System.FilePath := "/proc/self/cgroup"
-    let cgRoot : System.FilePath := "/sys/fs/cgroup"
-    if !(← procCg.pathExists) || !(← cgRoot.pathExists) then return none
-    let some rel := parseCgroupV2RelPath (← IO.FS.readFile procCg) | return none
-    let segs : Array String := ((rel.splitOn "/").filter fun s => !s.isEmpty).toArray
-    let mut minHeadroom : Option Nat := none
-    for depth in [0:segs.size + 1] do
-      let mut dir := cgRoot
-      for idx in [0:depth] do
-        dir := dir / segs[idx]!
-      let maxPath := dir / "memory.max"
-      let curPath := dir / "memory.current"
-      if (← maxPath.pathExists) && (← curPath.pathExists) then
-        let maxRaw ← IO.FS.readFile maxPath
-        let curRaw ← IO.FS.readFile curPath
-        if let (some maxBytes, some curBytes) :=
-            (LeanScheduler.parseAsciiNat maxRaw, LeanScheduler.parseAsciiNat curRaw) then
-          let headroomMiB := (maxBytes - curBytes) / 1048576
-          minHeadroom := match minHeadroom with
-            | none => some headroomMiB
-            | some prev => some (Nat.min prev headroomMiB)
-    return minHeadroom
-  catch _ =>
-    return none
-
-/-- Best-effort, explicitly unproved memory headroom hint (MiB) combining host `MemAvailable`
-    and any finite Linux cgroup v2 ancestor limit. All Lean worker-budget theorems quantify
-    universally over `Option Nat` and do not depend on OS telemetry accuracy. -/
-private def probeMemoryHeadroomMiB : IO (Option Nat) := do
-  let host ← probeHostMemAvailableMiB
-  let cg ← probeCgroupHeadroomMiB
-  match host, cg with
-  | some h, some c => return some (Nat.min h c)
-  | some h, none => return some h
-  | none, some c => return some c
-  | none, none => return none
-
-/-- Resolve the bounded Lean compiler worker concurrency using the proved pure function
-    `LeanScheduler.resolveWorkerBudget`. Fails with a clear diagnostic on invalid
-    `LAKEPORT_LEAN_JOBS` values before any subprocess is launched. -/
+/-- Resolve the bounded Lean compiler worker concurrency using the shared proved pure
+    function `LeanScheduler.resolveScopedWorkerBudget` (`LAKEPORT_LEAN_JOBS` >
+    `LAKEPORT_JOBS` > default bounded policy). Fails with a clear diagnostic naming the
+    offending knob before any mutation or subprocess launch. -/
 private def resolveLeanWorkerBudget :
     IO (Except CliError (LeanScheduler.WorkerBudgetDecision × Option Nat)) := do
-  let explicitRaw ← IO.getEnv "LAKEPORT_LEAN_JOBS"
-  let memHeadroomMiB ← probeMemoryHeadroomMiB
-  let input : LeanScheduler.WorkerBudgetInput := { explicitRaw, memHeadroomMiB }
-  match LeanScheduler.resolveWorkerBudget LeanScheduler.defaultWorkerBudgetPolicy input with
-  | .ok decision => return .ok (decision, memHeadroomMiB)
-  | .error err => return .error (.toolError err.toMessage)
+  match ← WasmCache.resolveLeanWorkerBudgetEnv with
+  | .ok res => return .ok res
+  | .error msg => return .error (.toolError msg)
 
 /-- Plan and validate dependency waves via `LeanScheduler.scheduleValidatedWaves`.
     Guarded by the kernel-proved validator before any artifact mutation or subprocess launch. -/
@@ -1033,11 +974,16 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       }
 
     -- Compile cache misses in this validated topological wave in bounded parallel batches.
-    -- Exact `chunkArray` and `resolveWorkerBudget` functions are kernel-proved to keep
+    -- Exact `partitionJobsChecked` and `resolveScopedWorkerBudget` are kernel-proved to keep
     -- every batch size in `1..workerBudget.workers` (<= `defaultWorkerBudgetPolicy.hardMax`).
-    for batch in LeanScheduler.chunkArray misses workerBudget.workers do
-      let mut tasks : Array (PendingLeanJob × Task (Except IO.Error Toolchain.RunLeanResult)) := #[]
-      for job in batch do
+    -- Runtime resource safety (settling EVERY launched worker before returning or releasing
+    -- `Toolchain.withCompileLocks`) is enforced by `WasmCache.runBatchSettled`.
+    let missBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        workerBudget.workers misses "LAKEPORT_LEAN_JOBS" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    for batch in missBatches do
+      let settled ← WasmCache.runBatchSettled batch fun job => do
         let args :=
           if job.proofOnly then
             #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, job.rel]
@@ -1045,31 +991,58 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
             #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, "-c", job.cfile.toString, job.rel]
         let logFile := st.buildDir / "logs" / s!"lean-{job.name}.log"
         let oleanDirs := #[st.oleanDir]
-        let t ← IO.asTask (prio := .dedicated) do
-          Toolchain.runLeanUnlocked args oleanDirs job.root (some logFile)
-        tasks := tasks.push (job, t)
+        Toolchain.runLeanUnlocked args oleanDirs job.root (some logFile)
 
-      for (job, t) in tasks do
-        let runRes ← match ← IO.wait t with
-          | .ok r => pure r
-          | .error ioErr => return .error (.toolError s!"lean worker ({job.name}): {ioErr}")
+      -- Inspect all settled workers in deterministic batch order; preserve first/root
+      -- failure & diagnostics, clean failed artifacts/stamps, and never launch next batch/wave.
+      let mut anyFailed := false
+      let mut firstIoError : Option String := none
+      let mut firstBuildFailName : Option String := none
+      let mut firstFailureWasIo := false
+      let mut okResults : Array (PendingLeanJob × Toolchain.RunLeanResult) := #[]
+      for (job, waitRes) in settled do
+        match waitRes with
+        | .error ioErr =>
+          if !anyFailed then
+            firstFailureWasIo := true
+          anyFailed := true
+          if firstIoError.isNone then
+            firstIoError := some s!"lean worker ({job.name}): {ioErr}"
+          if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean job.splitModule do
+            if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+        | .ok runRes =>
+          let mut jobHadErrDiag := false
+          for line in runRes.output.splitOn "\n" do
+            let trimmed := strTrimStart line
+            if trimmed.startsWith "{" then
+              if let .ok msgJson := Lean.Json.parse trimmed then
+                if let some d ← mapLeanDiag st job.mod msgJson then
+                  if d.severity == "error" then
+                    jobHadErrDiag := true
+                    st := { st with diags := st.diags.push d }
+          if runRes.exitCode != 0 then
+            anyFailed := true
+            if firstBuildFailName.isNone then
+              firstBuildFailName := some job.name
+            if !jobHadErrDiag then
+              let disp ← relDisplay job.mod.source
+              let tail := if runRes.output.length > 2000 then strDrop runRes.output (runRes.output.length - 2000) else runRes.output
+              st := pushErr st disp 1 1 s!"lean exited {runRes.exitCode}: {tail}" "lean"
+            if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean job.splitModule do
+              if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+          else
+            okResults := okResults.push (job, runRes)
 
-        for line in runRes.output.splitOn "\n" do
-          let trimmed := strTrimStart line
-          if trimmed.startsWith "{" then
-            if let .ok msgJson := Lean.Json.parse trimmed then
-              if let some d ← mapLeanDiag st job.mod msgJson then
-                if d.severity == "error" then
-                  st := { st with diags := st.diags.push d }
+      if anyFailed then
+        if firstFailureWasIo then
+          if let some msg := firstIoError then
+            return .error (.toolError msg)
+        let failName := firstBuildFailName.getD "batch"
+        return .error (.buildFailed st.diags s!"lean ({failName})")
 
-        if runRes.exitCode != 0 then
-          if !st.diags.any (·.severity == "error") then
-            let disp ← relDisplay job.mod.source
-            let tail := if runRes.output.length > 2000 then strDrop runRes.output (runRes.output.length - 2000) else runRes.output
-            st := pushErr st disp 1 1 s!"lean exited {runRes.exitCode}: {tail}" "lean"
-          if ← job.sp.pathExists then IO.FS.removeFile job.sp
-          return .error (.buildFailed st.diags s!"lean ({job.name})")
-
+      for (job, runRes) in okResults do
         let oh ← Ffi.sha256File job.olean.toString
         let (ch, cSz, sorryCnt, initCnt) ←
           if job.proofOnly then
@@ -1250,6 +1223,11 @@ def finalizeResult (st : PipelineState) (distDir : System.FilePath := "")
   }
 
 def runCheckPipeline (st0 : PipelineState) : IO (Except CliError PipelineState) := do
+  -- Fail fast on invalid worker budget configuration before creating directories,
+  -- mutating generated artifacts, or launching any compiler subprocess.
+  match ← resolveLeanWorkerBudget with
+  | .ok _ => pure ()
+  | .error e => return .error e
   let t0 ← Ffi.nowMs
   let st1 ← match ← stepDiscover st0 with | .ok s => pure s | .error e => return .error e
   let st2 ← match ← stepLoadGlobals st1 with | .ok s => pure s | .error e => return .error e
