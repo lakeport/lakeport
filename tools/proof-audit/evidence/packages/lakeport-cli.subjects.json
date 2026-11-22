@@ -1,0 +1,910 @@
+{
+  "package": "lakeport-cli",
+  "export_sha256": "885d22102096c00281a3d56ab8593278627610bdc793c3c7d004c55184c7091a",
+  "subjects_count": 81,
+  "subjects": {
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.deps_ordered_or_external": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "957f43df4af158c46e16455215095b1272db30b6a8450397e529c3b3884bb520",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.scheduleValidatedWaves_sound": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4584bb3dda91aa474266b593c23cf2566c1075624d9f58468314f5daafe722ba",
+      "level_params": [],
+      "transitive_decls": 1794,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_defaultPolicy_bounds": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "362526f91ad68960317a1269ec022f03f409951582ea92b27640edec60234a08",
+      "level_params": [],
+      "transitive_decls": 3491,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.findFirstFailing_none_imp_all": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3981caf218a93c38723c113a07f09ebc471e817b6024285f2de2d8253014e909",
+      "level_params": [],
+      "transitive_decls": 392,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.dependencyOrderViolation.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "719f203b21aff45c19e3f7ad78bef9af2e0263779dad4779e7a57d11cc8a1002",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.validateWavePlan_rejects_empty_wave": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1983bf8aeb660fc45aec7d9ef47b292253e2d4e067aaf73420586cf8031a3206",
+      "level_params": [],
+      "transitive_decls": 1741,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidCompilationPlan.all_plan_modules_known": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7cec37047953c8575a04687506ee624894c6ebbb93423fe9cb16d5b531198681",
+      "level_params": [],
+      "transitive_decls": 353,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.chunkList_mem_bounds": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8d5d937cedb8ae79002eee2a2ff6b20c343d251c1ece778b5e803ca63a373788",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 1536,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.inventory_length": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9ddc8f5501307ffb87ead38030e879b444472c5690e39f41d4ca480e302d535e",
+      "level_params": [],
+      "transitive_decls": 1704,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.nodup_flatten_unique_index": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "41a1a7631f15e4cb45bd7bc9f954eca51244c0852b16a599426175455d83e8d7",
+      "level_params": [],
+      "transitive_decls": 516,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WorkerBudgetInput.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "aea679c7a9130a99cbd48bcb27ef8996ca15c2690b1497ae0e153a449042a5b9",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.scheduleValidatedWaves_rejects_unknown_module": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8f914d066480f2e61c7371d5eff3a76e44dfb773b5e880686cf8fc711d80099e",
+      "level_params": [],
+      "transitive_decls": 1796,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.scheduled_has_wave": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "71d24cf1adace8ae4b16719127167f629f56669aa975a9612e49414fa50e4838",
+      "level_params": [],
+      "transitive_decls": 451,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.missingScheduledModule.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "458f226545c2ad705f109b85088f339161a7032819b0b10c0ea1d324768f2809",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.validateWavePlan_rejects_duplicate_in_plan": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "01e81dd23e03e4dff297b72c45c7f3659928f99934729e8361b688f1a69288b5",
+      "level_params": [],
+      "transitive_decls": 1741,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.scheduleValidatedWaves_rejects_missing_dep": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "260b9c456a1acd0285e85dce44165bd2cb6e922a5984d78d22c29acada882ab7",
+      "level_params": [],
+      "transitive_decls": 1839,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.unscheduledModuleInPlan.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "3525f56232e2f9a0553d078d7daf8e7d938cdd54a3e66582549ab7c3983dc12c",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.scheduleValidatedWaves_rejects_cycle": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "089bd962a2708f2dc7f535d31c1f5478ca1492bc96ead99dee27134aacecbe5e",
+      "level_params": [],
+      "transitive_decls": 1873,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.parseAsciiNat._sparseCasesOn_1.else_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cbc300e2b87f64da6b42937c473c741b0bcf509909d0836f0da7565dfc292534",
+      "level_params": [
+        "u_1",
+        "u"
+      ],
+      "transitive_decls": 374,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.resolved_batches_bounded": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "293d5a0e213fc1d347c9065933afc6de1f2599eebe9e30a91a2f6c4602cfab69",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 3526,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.scheduled_subset_plan": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c926764b781347728554b6bbe840a42ce472bf63638b48086121981deeed409d",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.scheduledShadowsExternal.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ac4fb3dbb7681b31f0d2b51b2e6d81263fb1f14f53f3fea74dc9a3fd875353b8",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_default_low_memory": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "11855b9ce43ca9e9dddd6ef150594069c0a519a6f653d7e7680e2213e07a3d9f",
+      "level_params": [],
+      "transitive_decls": 3480,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WorkerBudgetPolicy.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "d0b12cec1bb2c25f66f7327f5ef9a1b6dac820141cb47b1c341c063f54c9122a",
+      "level_params": [],
+      "transitive_decls": 18,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.chunkList_flatten": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "57e2e59d483dbfc644924f0cb2993b80a592f7a08af837c0143450fa2c09c7f1",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 1513,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.inventory_perm": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f443ba439c36b01ea6e2c4e35d042b323074c3e0dec38bc6895266cd5d9d3083",
+      "level_params": [],
+      "transitive_decls": 1703,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.waveIndexOf_eq_some": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f00c9eb1f0952642e0773a131a7e847a2f07a44f7197b85d607a9a45f205cd09",
+      "level_params": [],
+      "transitive_decls": 1590,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_defaultPolicy_safe": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bd16d422229c4ca34bd4c10bef0b74122fd38dc25c0c9d5b3ef8f5b81fbf580a",
+      "level_params": [],
+      "transitive_decls": 3492,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_bounds._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c5130e53ab699415b7c58448475b8f11849c908e71accfb28a155380d92f0f1d",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 37,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WorkerBudgetError.explicitOutOfRange.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ffec733cdd5719201bb67d0d9c546378eec3a603001501a4813338835b29aae2",
+      "level_params": [],
+      "transitive_decls": 351,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.unique_wave_index": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cf34683404274f0cbccb4eb3be55434929f94da1358688c336f94a83df951b3c",
+      "level_params": [],
+      "transitive_decls": 520,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.internal_dep_strictly_earlier": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b61c2909ab8537e2073c8d8d85f0dc3a3edf9572a21deae00804b5d4120b2c06",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.findEmptyWaveIdx_none_imp_nonempty": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7ba4f4aced9405d5ba4e1aa43ea7195085b2bb489f46fd18d3610fd0555519e9",
+      "level_params": [],
+      "transitive_decls": 422,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.validateCompilationPlan_sound": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "39e7eba2107c0bd7a52f17f21f44961c42a29830800a0ab6e6e11c144821e6b7",
+      "level_params": [],
+      "transitive_decls": 1750,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidCompilationPlan.all_scheduled_known": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e9fd68910cac2ff777fdb064e018bd7357f9ab71be37bad9c3d9abec50d59cf8",
+      "level_params": [],
+      "transitive_decls": 350,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.validateWavePlan_rejects_external_shadow": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0eb33cf66addb2bbed5d2318a9a7015f4d70d82bde9be1b64a7e4459d9eebd56",
+      "level_params": [],
+      "transitive_decls": 1741,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.chunkArray_mem_bounds": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "65d87cbf216a781913eec6f52e3153b19fe04c829230e8d1e428f8eaa8b51ed4",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 1565,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_explicit_rejects_zero": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f2ac1604bd1174fdc3a9ef3b2660f2b20bdfece41e83e1efeab6657b6890cc9b",
+      "level_params": [],
+      "transitive_decls": 3473,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.unknownScheduledModule.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7a86cff8066fb7751bc696a640abce72a5a88d32e3fc3c9f727754c11ec76f6d",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.chunkList_mem_bounds._simp_1_6": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.waveIndexOfAux_eq_some": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "60601d823e619ee1046cb7554ce73eda49da20dec79ba1adf98d9cb25dc06a9b",
+      "level_params": [],
+      "transitive_decls": 1587,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.validateWavePlan_rejects_missing_dep": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ed929b7885e5bed2bd83ec29f2abb1341a47c91fefe9b86745acedf215f3c3a0",
+      "level_params": [],
+      "transitive_decls": 1791,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.findFirstNotIn_none_imp_subset": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8e733f19acb4a9d9a452f2812c3ab15656b0affb44ee51332cad46bc012b9016",
+      "level_params": [],
+      "transitive_decls": 540,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.each_wave_nodup": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ea2f1499d7684407a3bb9518c89278264a0026487f4341fd49d013eb08a90ea9",
+      "level_params": [],
+      "transitive_decls": 444,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WorkerBudgetDecision.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c116347f3d6aebf1823a895a0b70a578887cd45bf586a5bdf6d7052d56a75bea",
+      "level_params": [],
+      "transitive_decls": 22,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.validateWavePlan_rejects_cycle": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "638c0139e6c6224019de1d7037ae0996810ad74cc758b9a6bd21803010288757",
+      "level_params": [],
+      "transitive_decls": 1825,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.no_intra_wave_dependency": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cf4b568a4fafa00eef403b646eb84a49c7d69f00884c87db4f332cb69782e691",
+      "level_params": [],
+      "transitive_decls": 1517,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.chunkArray_flatten": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3e772fe8284a4180fe8ba06efd3af751eddc023d486c6fdddb58947793046839",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 1516,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.validateCompilationPlan_rejects_unknown_module": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4bf02cc94ed046a9f6bcaf6b1b42d4a0e653104028860b61c81adb3e8c8b8012",
+      "level_params": [],
+      "transitive_decls": 1752,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.waves_nonempty": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "cb15d4b55c40bae5f3afeabb66cc721b956f5e34784349052b8c8234711b030a",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidCompilationPlan.wavePlan": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0d3284cbe50f49ef5055bc65bec9b682546bcf53289800c29936320c16ddf7a7",
+      "level_params": [],
+      "transitive_decls": 350,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_explicit_exact": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "365209eac7790821b9bf618b5532e98d436fac538c3786c77e30cc6cee2b8ab0",
+      "level_params": [],
+      "transitive_decls": 3473,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.checkWaveDeps_ok": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5d445d46ca320055580332db6b6efa4fc46089d299eda56d4dffd2bd9028530f",
+      "level_params": [],
+      "transitive_decls": 1665,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_explicit_rejects_unparseable": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b928b4df5dae22c0ead7087d1bb8fe9e7c7b97b9174809496babd0e9e8c995d9",
+      "level_params": [],
+      "transitive_decls": 3471,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WorkerBudgetSource.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a54c884e6e799fa4773df06ac9928682c3fb7f347e0fab39e03978c295b0bb19",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.validateWavePlan_sound": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0950492b24ee9f3df0d127f580ac6ec472870c1345c557c0b571652b8c9e87c6",
+      "level_params": [],
+      "transitive_decls": 1739,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.chunkArray_mem_bounds._simp_1_1": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b5b798ca2fb57ea9cfdc571c3bd2dbc6546e5a1752b5ee6fad7de47cc45e8f93",
+      "level_params": [
+        "u_1",
+        "u_2"
+      ],
+      "transitive_decls": 151,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.nodup_flatten_imp_each_nodup": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b1060e70c95b2b0a5c6af3b1588da7b74677a16874c98152b89bb9590898a154",
+      "level_params": [],
+      "transitive_decls": 427,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.defaultWorkerBudgetPolicy_spec": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "892f214aeeee392b43483a2bd517e02b8e6cbaaece43cf5e68a180e751f336f0",
+      "level_params": [],
+      "transitive_decls": 19,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.scheduled_disjoint_external": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5d68decc255fc4c64dab68f4e2bc84de3259e3cb29df1b1c8e6a70b3c43434b5",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.path_wave_strict_lt": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6544e7253ae3ec511b9a7c21db1f5f0928e111aeb297554b3acd742ac015564f",
+      "level_params": [],
+      "transitive_decls": 1560,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.plan_subset_scheduled": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9880a3f215740c7c6ea2cd78ad7c93917837b4b53568fcf1a13abefde86375b8",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_default_bounds": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "25f27ef537e6fcec36a9d35363a98019567fb41cd049e271fccc085e29bd16fd",
+      "level_params": [],
+      "transitive_decls": 3490,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.cycleDetected.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "3b2b36a099281ac7151fcccbd4b4d235a6782f9164dabcbbfbac0ecb7a3d423d",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.map_toArray_toList_id": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6de074567d9fec79a3e6552b4dbd02733b0731bbfacd588c43a79ddb93375b52",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 43,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.findFirstIn_none_imp_disjoint": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "acb74188b8ea478f40b03b75bf1295380f483122cc3c8cb4b6763e77bab8a4a7",
+      "level_params": [],
+      "transitive_decls": 540,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WorkerBudgetError.nonNumericExplicitValue.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7768358e1e83dd9603db99ace71ab597da574ca716539a0aa952c6352fb43ab9",
+      "level_params": [],
+      "transitive_decls": 351,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.findDuplicate_none_imp_nodup": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c30c841cd19622c2ec97b5d0b7e8ae0f1c0220adfa95d9a6c949cb9ea68bc487",
+      "level_params": [],
+      "transitive_decls": 549,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.duplicateInPlan.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a2b8e0ae1c72bc9d4a74fd614c3c72cc41706d17c86febafa3bb92d9cbb9e167",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.checkModuleDeps_ok": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f1a88b5b8e17000584d843ae390e65af5975e61178965d9dcac3dd2696ae2614",
+      "level_params": [],
+      "transitive_decls": 1632,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_bounds": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "456d3e0ab44153fc39ef727d228b2169c2e737ebc5e25e66e6be48e42044a3ef",
+      "level_params": [],
+      "transitive_decls": 3489,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.plan_nodup": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1e33ad89a00fb7784dbaf48a3956c57830a0ff15d96cb207d13371329168e21e",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.no_internal_cycle": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f5d60ef7924daac2a43588ead105963da7b4e39b23e2f5fd4250638da37ad83a",
+      "level_params": [],
+      "transitive_decls": 1570,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.missingDependency.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6dccded72272ff97cfa8f8d17acad816bc4f4b8c5ae4b56ebdf26d1b239cc41c",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.inventory_iff": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e714dbf8f964384b57774116d4f66fcc8a83871255d82403ae026f89588a455e",
+      "level_params": [],
+      "transitive_decls": 352,
+      "used_opaques": []
+    },
+    "_private.LakeportCli.Build.LeanScheduler.0.LakeportCli.Build.LeanScheduler.checkAllWavesDeps_ok": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "71e0461da453bd17711fa2cb5bb39575af880f7d8ea6c8ecedcfd47b13b89d63",
+      "level_params": [],
+      "transitive_decls": 1688,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.resolveWorkerBudget_explicit_rejects_above_max": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bec167bd7f9fd1c52569739d6b5171cc27812b96b30eb7b250de8508567a3e7e",
+      "level_params": [],
+      "transitive_decls": 3471,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.emptyWave.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "cd24c4064dc9f52fd65e687c8099f86246947e92beb72178e9783923e00c1ccb",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.WavePlanError.duplicateScheduled.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5dd79983477c634adc53a5f35e2ead50d3c18d1d836a031338d35a7a92de1fa0",
+      "level_params": [],
+      "transitive_decls": 363,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.scheduled_nodup": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ea74174961c70537fa6266abad50a8eefd85a2ec352800e305a3de768672f453",
+      "level_params": [],
+      "transitive_decls": 348,
+      "used_opaques": []
+    },
+    "LakeportCli.Build.LeanScheduler.ValidWavePlan.no_self_dependency": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b2fd555b09150cc31a5200352e4f5eb84c57fe57293a285eb56eff06f147bd85",
+      "level_params": [],
+      "transitive_decls": 1525,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    }
+  }
+}

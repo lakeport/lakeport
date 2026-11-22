@@ -1,0 +1,52 @@
+[
+  {
+    "path": "packages/lakeport-cli/tests/lean_scheduler_budget_validator.lean",
+    "source_sha256": "5f60ae639fab9f17dffd8f7da6a5eb28e003593e8c9eeaf034f2d3e0d941cf16",
+    "ok": true,
+    "rc": 0,
+    "wall_s": 26.828,
+    "peak_rss_mb": 488.0,
+    "stdout": "'LakeportCli.Build.LeanScheduler.defaultWorkerBudgetPolicy_spec' does not depend on any axioms\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_bounds' depends on axioms: [propext, Classical.choice, Quot.sound]\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_default_bounds' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_defaultPolicy_safe' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_defaultPolicy_bounds' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_default_low_memory' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_explicit_exact' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'LakeportCli.Build.LeanScheduler.resolveWorkerBudget_explicit_rejects_zero' depends on axioms: [propext,\n Classical.choic",
+    "stderr": ""
+  },
+  {
+    "path": "packages/lakeport-host/tests/FastPlacementRegression.lean",
+    "source_sha256": "b28b79b53f96c84071fbf04326e2d07aaa189023a0b6d8cece52d52825535aa7",
+    "ok": false,
+    "rc": 1,
+    "wall_s": 0.468,
+    "peak_rss_mb": 244.8,
+    "stdout": "/home/ubuntu/.t3/worktrees/lakeport/t3-fdf06bf6/packages/lakeport-host/tests/FastPlacementRegression.lean:1:0: error: object file '/home/ubuntu/.cache/lakeport/tasks/proof-audit/olean/LakeportHost/Renderer/Correctness.olean' of module LakeportHost.Renderer.Correctness does not exist",
+    "stderr": ""
+  },
+  {
+    "path": "packages/lakeport-host/tests/RendererLayerB.lean",
+    "source_sha256": "6ddd20afd794f9c51db26affb7469cfb92f9d10271c77019a6707e774e9ab4a8",
+    "ok": true,
+    "rc": 0,
+    "wall_s": 2.272,
+    "peak_rss_mb": 573.2,
+    "stdout": "'Lakeport.Host.Renderer.runBatch_append' depends on axioms: [propext]\n'Lakeport.Host.Renderer.propsDiff_refl' depends on axioms: [propext, Classical.choice, Quot.sound]\n'Lakeport.Host.Renderer.propsDiff_setters' depends on axioms: [propext]\n'Lakeport.Host.Renderer.runOp_create_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_remove_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_setText_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_place_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runOp_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.runBatch_valid' depends on axioms: [propext, Quot.sound]\n'Lakeport.Host.Renderer.Ho",
+    "stderr": ""
+  },
+  {
+    "path": "packages/lakeport-desktop/tests/http-spans/HttpSpanConsumer.lean",
+    "source_sha256": "16d6c141c1ca0779c998f71055f5656a310508f9a5e2ea20653b9f4df1c03af0",
+    "ok": false,
+    "rc": 1,
+    "wall_s": 0.463,
+    "peak_rss_mb": 244.8,
+    "stdout": "/home/ubuntu/.t3/worktrees/lakeport/t3-fdf06bf6/packages/lakeport-desktop/tests/http-spans/HttpSpanConsumer.lean:1:0: error: unknown module prefix 'LakeportEffects'\n\nNo directory 'LakeportEffects' or file 'LakeportEffects.olean' in the search path entries:\n/home/ubuntu/.cache/lakeport/tasks/proof-audit/olean\n/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/lib/lean\n/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/lib/lean",
+    "stderr": ""
+  },
+  {
+    "path": "packages/lakeport-desktop/tests/ws-spans/SpanConsumer.lean",
+    "source_sha256": "796e52ebeeffad22f3f95642cb9de99587f7ae01d0ec8d959b66323a360def68",
+    "ok": false,
+    "rc": 1,
+    "wall_s": 0.519,
+    "peak_rss_mb": 244.8,
+    "stdout": "/home/ubuntu/.t3/worktrees/lakeport/t3-fdf06bf6/packages/lakeport-desktop/tests/ws-spans/SpanConsumer.lean:1:0: error: unknown module prefix 'LakeportEffects'\n\nNo directory 'LakeportEffects' or file 'LakeportEffects.olean' in the search path entries:\n/home/ubuntu/.cache/lakeport/tasks/proof-audit/olean\n/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/lib/lean\n/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/lib/lean",
+    "stderr": ""
+  }
+]

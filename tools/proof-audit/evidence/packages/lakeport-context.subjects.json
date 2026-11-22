@@ -1,0 +1,65 @@
+{
+  "package": "lakeport-context",
+  "export_sha256": "6cb88a589a4c07bb291620b8473bb46136ae556b0a8bf926546151d63f552485",
+  "subjects_count": 5,
+  "subjects": {
+    "Lakeport.Context.Bundle.Loaded.mk.inj": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "83bf64aa0e2de418d31a8c3e845fb42a31bbe3cf5ee793ad0a4fdb688e629050",
+      "level_params": [],
+      "transitive_decls": 3513,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.Lakeport.Context.Codec.0.Lakeport.Context.Codec.EncState.mk.inj": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "117608673b9a0b5309a07a6620c900d54762b3f377feeba0e0e6b78d5ef1ccc5",
+      "level_params": [],
+      "transitive_decls": 3558,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "Lakeport.Context.Codec.Encoded.mk.inj": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bcc1e789125c1a72c3a5bf73477b22f2ad6dfcbb6de2644843f33451f7bf98dd",
+      "level_params": [],
+      "transitive_decls": 3513,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.Lakeport.Context.Graph.0.Lakeport.Context.Graph.Todo.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ca66dffd2ce1fd75622c318e5306b3affed70a22d598bcde76a6b4cd305a0342",
+      "level_params": [],
+      "transitive_decls": 332,
+      "used_opaques": []
+    },
+    "Lakeport.Context.Graph.Limits.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "4ae18d2e155b6767608638d6c2b0691ba631eed70af8b8d5c94756f8c6835ca5",
+      "level_params": [],
+      "transitive_decls": 18,
+      "used_opaques": []
+    }
+  }
+}

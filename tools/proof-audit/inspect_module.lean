@@ -1,0 +1,138 @@
+import Lean
+
+open Lean
+
+private def jsonEscape (s : String) : String :=
+  let s := s.replace "\\" "\\\\"
+  let s := s.replace "\"" "\\\""
+  let s := s.replace "\n" "\\n"
+  let s := s.replace "\r" "\\r"
+  let s := s.replace "\t" "\\t"
+  s
+
+private def jsonStr (s : String) : String :=
+  "\"" ++ jsonEscape s ++ "\""
+
+private def jsonStrArray (xs : Array String) : String :=
+  "[" ++ String.intercalate "," (xs.toList.map jsonStr) ++ "]"
+
+private def hasSubstr (s sub : String) : Bool :=
+  (s.splitOn sub).length > 1
+
+private def isHelperDecl (n : Name) : Bool :=
+  let s := n.toString
+  s.endsWith "._proof_1" || hasSubstr s "._proof_" ||
+  hasSubstr s ".match_" || hasSubstr s ".eq_" ||
+  s.endsWith ".injEq" || s.endsWith ".sizeOf_spec" ||
+  s.endsWith ".noConfusion" || s.endsWith ".noConfusionType" ||
+  s.endsWith ".brecOn" || s.endsWith ".binductionOn" ||
+  s.endsWith ".below" || s.endsWith ".ibelow" ||
+  s.endsWith ".recOn" || s.endsWith ".casesOn" ||
+  s.endsWith ".ctorIdx" || s.endsWith ".toCtorIdx" ||
+  s.endsWith ".elim" || hasSubstr s "._sunfold" ||
+  hasSubstr s "._unary" || hasSubstr s ".induct"
+
+/-- Collect axioms by directly walking kernel constant bodies with a shared memo table.
+    Always uses `loadExts := false` (zero module initializers executed). -/
+private partial def collectAxiomsRec (env : Environment) (c : Name) :
+    StateM (NameMap (Array Name)) (Array Name) := do
+  if let some axs := (← get).find? c then
+    return axs
+  modify fun m => m.insert c #[]
+  let mut acc : NameSet := {}
+  let mergeDeps (deps : Array Name) (acc : NameSet) : StateM (NameMap (Array Name)) NameSet := do
+    let mut a := acc
+    for d in deps do
+      let dAxs ← collectAxiomsRec env d
+      for ax in dAxs do
+        a := a.insert ax
+    return a
+  match env.find? c with
+  | some (.axiomInfo v) =>
+    acc := acc.insert c
+    acc ← mergeDeps v.type.getUsedConstants acc
+  | some (.defnInfo v) =>
+    acc ← mergeDeps v.type.getUsedConstants acc
+    acc ← mergeDeps v.value.getUsedConstants acc
+  | some (.thmInfo v) =>
+    acc ← mergeDeps v.type.getUsedConstants acc
+    acc ← mergeDeps v.value.getUsedConstants acc
+  | some (.opaqueInfo v) =>
+    acc ← mergeDeps v.type.getUsedConstants acc
+    acc ← mergeDeps v.value.getUsedConstants acc
+  | some (.ctorInfo v) =>
+    acc ← mergeDeps v.type.getUsedConstants acc
+  | some (.recInfo v) =>
+    acc ← mergeDeps v.type.getUsedConstants acc
+  | some (.inductInfo v) =>
+    acc ← mergeDeps v.type.getUsedConstants acc
+    acc ← mergeDeps v.ctors.toArray acc
+  | _ => pure ()
+  let res := acc.toArray.qsort Name.lt
+  modify fun m => m.insert c res
+  return res
+
+def main (args : List String) : IO UInt32 := do
+  if args.isEmpty then
+    IO.eprintln "usage: inspect_module <ModuleName> [ModuleName ...]"
+    return 2
+  Lean.initSearchPath (← Lean.findSysroot)
+  let modNames := args.toArray.map fun s => s.splitOn "." |>.foldl Name.str .anonymous
+  let imports := modNames.map fun m => { module := m : Import }
+  -- Strictly loadExts := false: NEVER executes module environment extension initializers
+  let env ← Lean.importModules imports {} (trustLevel := 0) (loadExts := false)
+  let env := env.setExporting false
+  IO.println "{"
+  let mut firstMod := true
+  let mut axCache : NameMap (Array Name) := {}
+  for modName in modNames do
+    let some modIdx := env.getModuleIdx? modName
+      | do
+        IO.eprintln s!"module not found in environment: {modName}"
+        return 1
+    let modData := env.header.moduleData[modIdx.toNat]!
+    let mut thms : Array String := #[]
+    let mut axioms : Array String := #[]
+    let mut opaques : Array String := #[]
+    let mut unsafeDefs : Array String := #[]
+    let mut thmEntries : Array String := #[]
+    for cName in modData.constNames do
+      match env.find? cName with
+      | some (.thmInfo _) =>
+        let isPriv := isPrivateName cName
+        let isHelper := isHelperDecl cName
+        let (axsRaw, nextCache) := (collectAxiomsRec env cName).run axCache
+        axCache := nextCache
+        let axs := axsRaw.map Name.toString
+        let cStr := cName.toString
+        thms := thms.push cStr
+        let entry :=
+          "{" ++
+          "\"name\":" ++ jsonStr cStr ++ "," ++
+          "\"private\":" ++ (if isPriv then "true" else "false") ++ "," ++
+          "\"helper\":" ++ (if isHelper then "true" else "false") ++ "," ++
+          "\"axioms\":" ++ jsonStrArray axs ++
+          "}"
+        thmEntries := thmEntries.push entry
+      | some (.axiomInfo _) =>
+        axioms := axioms.push cName.toString
+      | some (.opaqueInfo _) =>
+        opaques := opaques.push cName.toString
+      | some (.defnInfo d) =>
+        match d.safety with
+        | .safe => pure ()
+        | .unsafe => unsafeDefs := unsafeDefs.push (cName.toString ++ ":unsafe")
+        | .partial => unsafeDefs := unsafeDefs.push (cName.toString ++ ":partial")
+      | _ => pure ()
+    if !firstMod then IO.println ","
+    firstMod := false
+    IO.print (jsonStr modName.toString ++ ":{")
+    IO.print ("\"theorems_count\":" ++ toString thms.size ++ ",")
+    IO.print ("\"axioms_declared\":" ++ jsonStrArray axioms ++ ",")
+    IO.print ("\"opaques_declared\":" ++ jsonStrArray opaques ++ ",")
+    IO.print ("\"non_safe_defs\":" ++ jsonStrArray unsafeDefs ++ ",")
+    IO.print ("\"theorems\":[" ++ String.intercalate "," thmEntries.toList ++ "]")
+    IO.print "}"
+  IO.println ""
+  IO.println "}"
+  return 0
