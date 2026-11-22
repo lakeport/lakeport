@@ -6,7 +6,7 @@ set -euo pipefail
 MODE=${1:-unit}
 case "$MODE" in unit|application) ;; *) echo "usage: $0 [unit|application]" >&2; exit 2;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
-LAKEPORT_BIN="$HERE/../lakeport-cli/bin/lakeport"
+LAKEPORT_BIN=${LAKEPORT_BIN:-"$HERE/../lakeport-cli/bin/lakeport"}
 TASK=${LAKEPORT_ANDROID_TASK:-${XDG_CACHE_HOME:-$HOME/.cache}/lakeport/tasks/android-host-tests}
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
 if [ ! -d "$SDK" ]; then SDK=${XDG_CACHE_HOME:-$HOME/.cache}/lakeport-android-sdk; fi

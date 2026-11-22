@@ -310,12 +310,17 @@ JNIEXPORT jobject JNICALL Java_dev_lakeport_runtime_NativeWire_reply0(JNIEnv *e,
   jlong fields[]={md->kind,md->disposition,md->legacy,md->has_diagnostic,d->category,d->detail,d->step,d->subject,d->tentative_index,v->graph_epoch,v->module_epoch,v->namespace_id,v->owner,v->index,v->generation};
   jlongArray ns=longs(e,fields,15);jobject code=code_to_dto(e,c,v->output_code);
   jmethodID method=cached?jni_cache.mid_NW_metadataDto:(*e)->GetStaticMethodID(e,c,"metadataDto","(Ldev/lakeport/runtime/Wire2$Message;[JLdev/lakeport/runtime/Wire2$Code;)V");
-  if(method)(*e)->CallStaticVoidMethod(e,c,method,out,ns,code);(void)(*e)->ExceptionCheck(e);if(ns)(*e)->DeleteLocalRef(e,ns);if(code)(*e)->DeleteLocalRef(e,code);
+  if(method){(*e)->CallStaticVoidMethod(e,c,method,out,ns,code);}
+  (void)(*e)->ExceptionCheck(e);
+  if(ns)(*e)->DeleteLocalRef(e,ns);
+  if(code)(*e)->DeleteLocalRef(e,code);
  }
  if(out&&m.has_app_info&&!(*e)->ExceptionCheck(e)){
   jbyteArray descriptor=byte_array(e,m.app_info.descriptor,m.app_info.descriptor_len);
   jmethodID method=cached?jni_cache.mid_NW_appInfoDto:(*e)->GetStaticMethodID(e,c,"appInfoDto","(Ldev/lakeport/runtime/Wire2$Message;J[B)V");
-  if(method)(*e)->CallStaticVoidMethod(e,c,method,out,(jlong)m.app_info.mode,descriptor);(void)(*e)->ExceptionCheck(e);if(descriptor)(*e)->DeleteLocalRef(e,descriptor);
+  if(method){(*e)->CallStaticVoidMethod(e,c,method,out,(jlong)m.app_info.mode,descriptor);}
+  (void)(*e)->ExceptionCheck(e);
+  if(descriptor)(*e)->DeleteLocalRef(e,descriptor);
  }
  lp_reply2_free(&m);return out;
 }
@@ -329,7 +334,9 @@ JNIEXPORT jobject JNICALL Java_dev_lakeport_runtime_NativeWire_snapshot0(JNIEnv 
  for(size_t i=0;images&&i<s.image_count;i++){jbyteArray b=byte_array(e,s.images[i].bytes,s.images[i].len);(*e)->SetObjectArrayElement(e,images,(jsize)i,b);if(b)(*e)->DeleteLocalRef(e,b);}
  jmethodID f=cached?jni_cache.mid_NW_snapshotDto:(*e)->GetStaticMethodID(e,c,"snapshotDto","([J[[B)Ldev/lakeport/runtime/Wire2$Snapshot;");
  jobject out=(a&&images&&f)?(*e)->CallStaticObjectMethod(e,c,f,a,images):NULL;(void)(*e)->ExceptionCheck(e);
- if(a)(*e)->DeleteLocalRef(e,a);if(images)(*e)->DeleteLocalRef(e,images);lp_snapshot_free(&s);return out;
+ if(a){(*e)->DeleteLocalRef(e,a);}
+ if(images){(*e)->DeleteLocalRef(e,images);}
+ lp_snapshot_free(&s);return out;
 }
 static jobjectArray mirror_nodes(JNIEnv *e,jclass c,LpViewMirror *m){
  if(!m){invalid(e);return NULL;}
@@ -352,7 +359,8 @@ static jobjectArray mirror_nodes(JNIEnv *e,jclass c,LpViewMirror *m){
  jstring label=string_span(e,n->label,n->label_len),value=string_span(e,n->value,n->value_len),error=string_span(e,n->error,n->error_len);jobject props=semantic(e,n->element);
  jobject node=(*e)->CallStaticObjectMethod(e,c,factory,(jlong)n->id,(jint)n->kind,n->has_parent?(jlong)n->parent_id:(jlong)-1,children,(jboolean)n->enabled,label,value,error,props);(void)(*e)->ExceptionCheck(e);
  (*e)->SetObjectArrayElement(e,out,(jsize)index++,node);
- if(node)(*e)->DeleteLocalRef(e,node);(*e)->DeleteLocalRef(e,children);
+ if(node){(*e)->DeleteLocalRef(e,node);}
+ (*e)->DeleteLocalRef(e,children);
  if(label)(*e)->DeleteLocalRef(e,label);
  if(value)(*e)->DeleteLocalRef(e,value);
  if(error)(*e)->DeleteLocalRef(e,error);
@@ -398,14 +406,17 @@ JNIEXPORT jobject JNICALL Java_dev_lakeport_runtime_NativeWire_rawDecode0(JNIEnv
  }
  jmethodID factory=cached?jni_cache.mid_NW_rawFrame:(*e)->GetStaticMethodID(e,c,"rawFrame","(J[Ldev/lakeport/runtime/Wire2$RawRecord;)Ldev/lakeport/runtime/Wire2$RawFrame;");
  jobject out=(records&&factory)?(*e)->CallStaticObjectMethod(e,c,factory,(jlong)f.schema_version,records):NULL;(void)(*e)->ExceptionCheck(e);
- if(records)(*e)->DeleteLocalRef(e,records);if(!cached&&sc)(*e)->DeleteLocalRef(e,sc);lp_raw_frame_free(&f);return out;
+ if(records){(*e)->DeleteLocalRef(e,records);}
+ if(!cached&&sc){(*e)->DeleteLocalRef(e,sc);}
+ lp_raw_frame_free(&f);return out;
 }
 /* Data trees are projected directly; framing, bounds and canonicality belong to lp_data_*. */
 static const char *code_names[]={"unit","bool","nat","int","string","bytes","prod","sum","list","option","handle","named"};
 static const char *term_names[]={"unit","bool","bool","nat","int","int","string","bytes","pair","left","right","nil","cons","none","some","handle","ctor"};
 static int dto_tag(JNIEnv *e,jobject o,const char **names,int count){size_t n=0;char *tag=utf8(e,object(e,o,"tag","Ljava/lang/String;"),&n);if(!tag)return -1;int out=-1;for(int i=0;i<count;i++)if(strlen(names[i])==n&&!memcmp(names[i],tag,n)){out=i;break;}free(tag);return out;}
 static jbyteArray nat_bytes(JNIEnv *e,jobject value){
- if((*e)->ExceptionCheck(e))return NULL;if(!value){invalid(e);return NULL;}
+ if((*e)->ExceptionCheck(e)){return NULL;}
+ if(!value){invalid(e);return NULL;}
  if(jni_cache_ensure(e)){
   jbyteArray a=(*e)->CallStaticObjectMethod(e,jni_cache.cls_NativeWire,jni_cache.mid_NW_natBytes,value);
   (void)(*e)->ExceptionCheck(e);return a;
@@ -479,7 +490,8 @@ static void data_error(JNIEnv *e,jclass c,const char *reason){
  bool cached=jni_cache_ensure(e);
  jmethodID m=cached?jni_cache.mid_NW_dataError:(*e)->GetStaticMethodID(e,c,"dataError","(Ljava/lang/String;)V");
  jstring str=(*e)->NewStringUTF(e,reason);
- if(m&&str)(*e)->CallStaticVoidMethod(e,c,m,str);(void)(*e)->ExceptionCheck(e);
+ if(m&&str){(*e)->CallStaticVoidMethod(e,c,m,str);}
+ (void)(*e)->ExceptionCheck(e);
  if(str)(*e)->DeleteLocalRef(e,str);
 }
 JNIEXPORT jbyteArray JNICALL Java_dev_lakeport_runtime_NativeWire_dataEncode0(JNIEnv *e,jclass c,jobject epoch,jobject code,jobject term,jint cap){(void)c;LpDataPayload p={0};bool ok=nat_fixed(e,epoch,p.module_epoch_le,&p.module_epoch_len);p.code=code_from_dto(e,code,1,LP_DATA_MAX_DEPTH);p.term=term_from_dto(e,term,1,LP_DATA_MAX_DEPTH,LP_DATA_MAX_NAT_BYTES,LP_DATA_MAX_BYTES);LpByteBuf b;lp_buf_init(&b);char err[256]="data.invalidDTO";ok=ok&&!(*e)->ExceptionCheck(e)&&lp_data_encode(&p,&b,err,sizeof err);
@@ -496,7 +508,10 @@ JNIEXPORT jobject JNICALL Java_dev_lakeport_runtime_NativeWire_dataDecode0(JNIEn
  jbyteArray epoch=byte_array(e,p.module_epoch_le,p.module_epoch_len);jobject code=code_to_dto(e,c,p.code),term=term_to_dto(e,c,p.term);
  jmethodID m=cached?jni_cache.mid_NW_dataDto:(*e)->GetStaticMethodID(e,c,"dataDto","([BLdev/lakeport/runtime/Wire2$Code;Ldev/lakeport/runtime/Wire2$Term;)Ldev/lakeport/runtime/Wire2$DataPayload;");
  jobject out=m?(*e)->CallStaticObjectMethod(e,c,m,epoch,code,term):NULL;(void)(*e)->ExceptionCheck(e);
- if(epoch)(*e)->DeleteLocalRef(e,epoch);if(code)(*e)->DeleteLocalRef(e,code);if(term)(*e)->DeleteLocalRef(e,term);lp_data_payload_free(&p);return out;
+ if(epoch){(*e)->DeleteLocalRef(e,epoch);}
+ if(code){(*e)->DeleteLocalRef(e,code);}
+ if(term){(*e)->DeleteLocalRef(e,term);}
+ lp_data_payload_free(&p);return out;
 }
 JNIEXPORT jlong JNICALL Java_dev_lakeport_runtime_NativeWire_rawFrameExtent0(JNIEnv *e,jclass c,jbyteArray bytes){(void)c;if(!bytes){invalid(e);return -1;}jbyte *b=(*e)->GetByteArrayElements(e,bytes,NULL);if(!b)return -1;int64_t n=lp_raw_frame_extent((uint8_t*)b,(size_t)(*e)->GetArrayLength(e,bytes));(*e)->ReleaseByteArrayElements(e,bytes,b,JNI_ABORT);return (jlong)n;}
 

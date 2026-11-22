@@ -36,7 +36,8 @@ FLAGS=(-std=c11 -fPIC -Wall -Wextra -Werror -I"$JAVA_PREFIX/include" -I"$JAVA_PR
 "$CC" "${FLAGS[@]}" -O1 -g -shared "${SOURCES[@]}" -lm -Wl,--no-undefined \
  -Wl,--version-script="$HERE/c/jni-exports.map" -o "$TASK/isolated/libframes.so"
 printf '' > "$TASK/fixtures/frame-empty.css"
-"$REPO/packages/lakeport-cli/bin/lakeport" compile-lpcss "$TASK/fixtures/frame-empty.css" "$TASK/fixtures/frame-empty.lpcss"
+LAKEPORT_BIN=${LAKEPORT_BIN:-"$REPO/packages/lakeport-cli/bin/lakeport"}
+"$LAKEPORT_BIN" compile-lpcss "$TASK/fixtures/frame-empty.css" "$TASK/fixtures/frame-empty.lpcss"
 cat > "$TASK/fixtures/environment.css" <<'CSS'
 * { opacity: .2; }
 @media screen and (min-width: 300px) and (max-height: 250px) and (orientation: landscape) and (hover: hover) and (pointer: fine) and (any-hover: hover) and (any-pointer: coarse) and (any-pointer: fine) and (prefers-reduced-motion: reduce) { * { opacity: .77; } }
@@ -44,7 +45,7 @@ CSS
 printf '* { width: var(--missing); }' > "$TASK/fixtures/unknown.css"
 printf '@keyframes pulse { from { opacity: 0; } to { opacity: 1; } } * { animation: pulse 10s infinite; }' > "$TASK/fixtures/motion.css"
 for fixture in environment unknown motion; do
- "$REPO/packages/lakeport-cli/bin/lakeport" compile-lpcss "$TASK/fixtures/$fixture.css" "$TASK/fixtures/$fixture.lpcss"
+ "$LAKEPORT_BIN" compile-lpcss "$TASK/fixtures/$fixture.css" "$TASK/fixtures/$fixture.lpcss"
 done
 mkdir -p "$TASK/isolated/classes"
 javac -Xlint:all,-serial,-options -Werror --release 11 -encoding UTF-8 -classpath "$JAR" \

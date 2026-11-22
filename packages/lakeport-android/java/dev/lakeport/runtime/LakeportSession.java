@@ -104,11 +104,13 @@ public final class LakeportSession {
     public int publicCap = DEFAULT_PUBLIC_CAP, heldCap = DEFAULT_HELD_CAP;
 
     private final Scheduler scheduler;
-    private final HostEffects.Executor effectsExecutor = new HostEffects.Executor();
+    private final dev.lakeport.runtime.plugin.LakeportPluginRegistry pluginRegistry;
+    private final HostEffects.Executor effectsExecutor;
     private final StorageHook storage;
     private HostEffects.Platform effectPlatform;
     private Listener listener;
     private boolean busy;
+    private volatile boolean retired;
     private boolean staged, stagingBoot, stagingAllowCommands;
     private final List<Long> stagedSaves = new ArrayList<Long>();
     private final List<HostEffects.Request> stagedEffects = new ArrayList<HostEffects.Request>();
@@ -116,12 +118,21 @@ public final class LakeportSession {
     private boolean saveScheduled;
 
     public LakeportSession(Lp2Client client, Wire2.Epoch hostEpoch, Scheduler scheduler, StorageHook storage) {
+        this(client, hostEpoch, scheduler, storage, dev.lakeport.runtime.plugin.LakeportPluginRegistry.getInstance());
+    }
+
+    public LakeportSession(Lp2Client client, Wire2.Epoch hostEpoch, Scheduler scheduler, StorageHook storage,
+            dev.lakeport.runtime.plugin.LakeportPluginRegistry pluginRegistry) {
         if (client == null || hostEpoch == null || scheduler == null || storage == null)
             throw new IllegalArgumentException("client, epoch, scheduler and storage are required");
         this.client = client;
         this.hostEpoch = hostEpoch;
         this.scheduler = scheduler;
         this.storage = storage;
+        this.pluginRegistry = pluginRegistry != null
+                ? pluginRegistry
+                : dev.lakeport.runtime.plugin.LakeportPluginRegistry.getInstance();
+        this.effectsExecutor = new HostEffects.Executor(this.pluginRegistry);
     }
 
     public void setListener(Listener l) { listener = l; }
@@ -131,6 +142,34 @@ public final class LakeportSession {
     }
 
     public HostEffects.Platform effectPlatform() { return effectPlatform; }
+
+    /** True if this session has been retired or disposed. */
+    public boolean isRetired() { return retired; }
+
+    /** True if any queued or in-flight effect exists on this session's executor. */
+    public boolean hasInFlightEffects() { return !pendingEffects.isEmpty() || effectsExecutor.hasInFlightEffects(); }
+
+    /**
+     * Returns {@code null} if all pending/in-flight effects are safe to cancel cooperatively
+     * on HMR cutover (timers, local KV reads, read-only HTTP GET/HEAD/OPTIONS), or an explicit
+     * quiescent refusal reason otherwise.
+     */
+    public String hotReplacementEffectBlocker() {
+        for (HostEffects.Request eff : pendingEffects) {
+            if (!eff.isCancelableForHmr()) {
+                return "pending " + eff.hmrCategory() + " requires quiescence before HMR";
+            }
+        }
+        return effectsExecutor.hotReplacementBlocker();
+    }
+
+    private static boolean isNativeViewElement(ViewMirror.Node node) {
+        if (node == null || node.element == null || node.element.length == 0) return false;
+        Object content = node.element[0];
+        if (!(content instanceof Object[])) return false;
+        Object[] arr = (Object[]) content;
+        return arr.length > 0 && arr[0] instanceof Number && ((Number) arr[0]).intValue() == 5;
+    }
 
     /** Current style record of a node, or null (unstyled). */
 
@@ -173,8 +212,9 @@ public final class LakeportSession {
             finished = true;
             candidate.staged = false;
             candidate.stagingAllowCommands = false;
-            // Retire the old callback target and cancel superseded timers/HTTP/WS
-            // before closing native owners and unloading the superseded .so.
+            // Retire the old callback target and cooperatively cancel superseded
+            // cancelable timers/reads/read-only HTTP before closing native owners
+            // and unloading the superseded .so.
             listener = null;
             pendingEffects.clear();
             dispose("hot replacement");
@@ -194,17 +234,21 @@ public final class LakeportSession {
     }
 
     private void requireHotQuiescence(boolean reconcileEffects) {
-        if (!state.started || terminal != null || staged || busy || pendingPlumbing() != null
+        if (!state.started || retired || terminal != null || staged || busy || pendingPlumbing() != null
                 || !"idle".equals(state.phase) || savesInFlight()
-                || (!reconcileEffects && !pendingEffects.isEmpty()))
+                || (!reconcileEffects && (!pendingEffects.isEmpty() || effectsExecutor.hasInFlightEffects())))
             throw new IllegalStateException("hot replacement requires an idle, acknowledged session");
         // Until native-view adoption has generation-independent reconciliation, refusal
         // is safer than discarding an external native view owner.
         for (ViewMirror.Node root : mirror.roots()) for (ViewMirror.Node node : mirror.preorder(root.id))
-            if (node.element != null && ((Number)((Object[])node.element[0])[0]).intValue() == 5)
+            if (isNativeViewElement(node))
                 throw new IllegalStateException("native-view adoption requires reconciliation");
         if (!reconcileEffects && stats.effectRequests != 0)
             throw new IllegalStateException("effect reconciliation is required before replacing this session");
+        if (reconcileEffects) {
+            String blocker = hotReplacementEffectBlocker();
+            if (blocker != null) throw new IllegalStateException(blocker);
+        }
     }
 
     /** Takes ownership of a freshly allocated, uninitialized module client even on
@@ -215,9 +259,11 @@ public final class LakeportSession {
     }
 
     /** Takes ownership of a freshly allocated, uninitialized module client even on
-     * failure. When reconcileEffects is true, superseded generation timers/HTTP/WS
-     * effects are cancelled at commit() and candidate initialization effects are
-     * rebound on the adopted generation after cutover. */
+     * failure. When reconcileEffects is true, cancelable superseded effects (timers,
+     * local KV reads, read-only HTTP GET/HEAD/OPTIONS) are cooperatively cancelled at
+     * commit() and candidate initialization effects are rebound on the adopted
+     * generation after cutover; non-cancelable effects (remote HTTP writes, local
+     * writes, WebSockets, plugins, saves) fail closed with an explicit quiescent refusal. */
     public PreparedReplacement prepareHotReplacement(Lp2Client freshClient, boolean reconcileEffects) {
         if (freshClient == null) throw new NullPointerException("fresh client");
         if (freshClient == client) throw new IllegalArgumentException("a fresh instance is required");
@@ -229,7 +275,8 @@ public final class LakeportSession {
             byte[] canonical = client.checkpoint();
             int token = client.token();
             next = new LakeportSession(freshClient,
-                    new Wire2.Epoch(hostEpoch.owner,hostEpoch.lifetime,hostEpoch.reload+1),scheduler,storage);
+                    new Wire2.Epoch(hostEpoch.owner,hostEpoch.lifetime,hostEpoch.reload+1),
+                    scheduler,storage,pluginRegistry);
             next.effectPlatform = effectPlatform;
             next.staged = true;
             next.stagingAllowCommands = reconcileEffects;
@@ -256,9 +303,13 @@ public final class LakeportSession {
     private Lp2Client.Init disposedResult;
     public Lp2Client.Init dispose(String reason) {
         if (disposedResult != null) return disposedResult;
+        retired = true;
+        saveScheduled = false;
         if (terminal == null) terminal = "disposed:" + reason;
         effectsExecutor.close();
         pendingEffects.clear();
+        stagedSaves.clear();
+        stagedEffects.clear();
         Lp2Client.Init r = client.dispose();
         client.release();
         mirror.close();
@@ -358,6 +409,7 @@ public final class LakeportSession {
     }
 
     private void queueSave(long rev) {
+        if (retired || terminal != null) return;
         stats.saveCommands++;
         if (rev > pendingRev) pendingRev = rev;
         if (saveScheduled) return;
@@ -367,6 +419,7 @@ public final class LakeportSession {
 
     private void saveTimerFired() {
         saveScheduled = false;
+        if (retired || terminal != null) return;
         try {
             sendSaveAck();
         } catch (RuntimeException e) {
@@ -376,22 +429,23 @@ public final class LakeportSession {
     }
 
     private Result sendSaveAck() {
-        if (terminal != null) return null;
+        if (retired || terminal != null) return null;
         long rev = pendingRev;
         if (rev <= lastAcked) return null;
         if (!storage.commitRevision(rev)) {
             // Not durable yet: do not acknowledge; try again shortly.
-            if (!saveScheduled) {
+            if (!retired && terminal == null && !saveScheduled) {
                 saveScheduled = true;
                 scheduler.schedule(this::saveTimerFired, SAVE_DELAY_MS);
             }
             return null;
         }
+        if (retired || terminal != null) return null;
         Result r = send(Wire2.Payload.named(NAMED_SAVE_ACK, encodeSaveAck(rev)), false);
         if (r.installed()) {
             lastAcked = rev;
             stats.saveAcks++;
-        } else if ("refused".equals(r.klass) && !saveScheduled) {
+        } else if ("refused".equals(r.klass) && !retired && terminal == null && !saveScheduled) {
             saveScheduled = true;
             scheduler.schedule(this::saveTimerFired, SAVE_DELAY_MS);
         }
@@ -405,7 +459,7 @@ public final class LakeportSession {
     /* ------------------------------ plumbing ------------------------------ */
 
     public String pendingPlumbing() {
-        if (terminal != null || !state.started) return null;
+        if (retired || terminal != null || !state.started) return null;
         String p = state.phase;
         if ("awaitAck".equals(p) || "awaitRemountAck".equals(p)) return "ack";
         if ("idle".equals(p) && "drainObserver".equals(state.readiness)) return "drain";
@@ -426,9 +480,9 @@ public final class LakeportSession {
 
     private Result send(Wire2.Payload payload, boolean plumbing) {
         if (staged && !stagingBoot) throw new IllegalStateException("candidate is not admitted");
-        if (terminal != null) {
+        if (retired || terminal != null) {
             Result t = new Result("terminal");
-            t.detail = terminal;
+            t.detail = terminal != null ? terminal : "retired";
             return t;
         }
         byte[] request = Wire2.encodeRequest2(new Wire2.Request(hostEpoch, state.nextSeq, payload));
@@ -436,9 +490,9 @@ public final class LakeportSession {
     }
 
     private Result dispatch(byte[] request, int pubCap, int hCap, boolean plumbing, boolean retry) {
-        if (terminal != null) {
+        if (retired || terminal != null) {
             Result t = new Result("terminal");
-            t.detail = terminal;
+            t.detail = terminal != null ? terminal : "retired";
             return t;
         }
         if (busy) throw new IllegalStateException("dispatch is not reentrant");
@@ -463,12 +517,12 @@ public final class LakeportSession {
             busy = false;
         }
         if (result.commit != null) deliver(result);
-        if ("installed".equals(result.klass) && !plumbing && terminal == null) {
+        if ("installed".equals(result.klass) && !plumbing && !retired && terminal == null) {
             runPlumbing();
             drainPendingEffects();
         }
         if ("refused".equals(result.klass) && result.reject != null && "capacity".equals(result.reject.kind) && autoCapacityRetry
-                && !retry && terminal == null) {
+                && !retry && !retired && terminal == null) {
             stats.retries++;
             if (result.reject.needPublic > Wire2.RAW_MAX_BYTES || result.reject.needHeld > Wire2.RAW_MAX_BYTES) return result;
             int np = (int) Math.max(pubCap, result.reject.needPublic);
@@ -476,7 +530,7 @@ public final class LakeportSession {
             publicCap = np;
             heldCap = nh;
             result.retry = dispatch(request, np, nh, plumbing, true);
-            if ("installed".equals(result.retry.klass) && !plumbing && terminal == null) {
+            if ("installed".equals(result.retry.klass) && !plumbing && !retired && terminal == null) {
                 runPlumbing();
                 drainPendingEffects();
             }
@@ -486,7 +540,7 @@ public final class LakeportSession {
     }
 
     private void drainPendingEffects() {
-        while (!pendingEffects.isEmpty() && terminal == null) {
+        while (!pendingEffects.isEmpty() && !retired && terminal == null) {
             HostEffects.Request eff = pendingEffects.pollFirst();
             if (eff == null) break;
             stats.effectRequests++;
@@ -499,7 +553,7 @@ public final class LakeportSession {
     }
 
     private void deliverEffectResponse(int messageId, byte[] responseBytes, int attempts) {
-        if (terminal != null) return;
+        if (retired || terminal != null) return;
         if (busy) {
             if (attempts == 0) {
                 stop("host:terminal effect response delivery exhausted");
@@ -513,13 +567,15 @@ public final class LakeportSession {
             Result r = send(Wire2.Payload.named(messageId, responseBytes), false);
             if (r.installed()) {
                 stats.effectResponses++;
-            } else if (terminal == null) {
+            } else if (!retired && terminal == null) {
                 stop("host:terminal effect response refused");
                 changed();
             }
         } catch (RuntimeException e) {
-            stop("host:" + e.getMessage());
-            changed();
+            if (!retired) {
+                stop("host:" + e.getMessage());
+                changed();
+            }
         }
     }
 
@@ -566,7 +622,7 @@ public final class LakeportSession {
         }
         if (staged) {
             for (ViewMirror.Node root : mirror.roots()) for (ViewMirror.Node node : mirror.preorder(root.id))
-                if (node.element != null && ((Number)((Object[])node.element[0])[0]).intValue() == 5)
+                if (isNativeViewElement(node))
                     return invariant("candidateNativeView", new IllegalStateException("native-view adoption requires reconciliation"));
         }
         state.generation = h.generation;
