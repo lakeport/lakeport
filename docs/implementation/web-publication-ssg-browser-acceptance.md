@@ -25,7 +25,7 @@ In [266-runtime-renderer-integration-validation.md](266-runtime-renderer-integra
    - Checks `typeof parent.moveBefore === 'function'`, `parent.isConnected && el.isConnected`, `parent.getRootNode() === el.getRootNode()`, and `!el.contains(parent)`.
 3. **Prior-publication composition safety preflight (`preflight(applied, options)` / `#preflightCompositionSafety`)**:
    - Before any DOM mutation (skipped only when `options?.remounting === true`), simulates the full commit batch's parent/child/native-mount transitions against all currently composing nodes.
-   - Refuses any unavoidable composition detachment **before publication** by throwing `Error` with `code = 'ERR_COMPOSITION_MOVE_UNSUPPORTED'` and a structured `reason`:
+   - Refuses detectable unavoidable composition detachment **before publication** by throwing `Error` with `code = 'ERR_COMPOSITION_MOVE_UNSUPPORTED'` and a structured `reason`:
      - `cross-parent-no-moveBefore`: composing node reparented to a different parent without atomic `moveBefore`.
      - `cross-root-no-moveBefore`: composing node moved across root/shadow boundaries without atomic `moveBefore`.
      - `disconnected-moveBefore-unavailable`: composing node or target parent is disconnected and cannot use `moveBefore`.
@@ -33,11 +33,11 @@ In [266-runtime-renderer-integration-validation.md](266-runtime-renderer-integra
      - `native-view-mount-detaches-composing`: a `nativeView` mount/remount would clear or replace an ancestor/container holding an active composition.
      - `conflicting-composing-siblings`: an intervening sibling in a same-parent anchored relocation is itself actively composing.
      - `ancestor-cycle-unsupported`: move would create an ancestor cycle (`el.contains(parent)`).
-     - `moveBefore-rejected`: atomic `moveBefore` threw at runtime on a composing node that cannot be relocated without detachment.
+   - Separate runtime refusal: `moveBefore-rejected` means atomic `moveBefore` threw during commit on a composing node that cannot be relocated without detachment. Earlier operations in the batch may already have mutated DOM; `domMayBePartial` is then true. Preflight cannot predict arbitrary host-method exceptions.
    - Removed silent `node.composing = false` drops and fabricated `#pendingCompositionEnds` callbacks on detachment.
 4. **Fail-closed `LakeportSession` wiring ([boot.mjs](../../packages/lakeport-cli/web-runtime/boot.mjs))**:
    - `#installed` passes `{ remounting: h.outcome === 'remounting' }` into `this.renderer?.preflight(applied, ...)`.
-   - On preflight refusal, `LakeportSession` records `canonicalDomFailure` with `{ code, reason, domMayBePartial: false }`, queues zero commands/acks, mutates zero DOM nodes, preserves the in-flight browser composition untouched, and fails closed via `#invariant('dom', e)`.
+   - On preflight refusal, `LakeportSession` records `canonicalDomFailure` with `{ code, reason, domMayBePartial: false }`, queues zero commands/acks, mutates zero DOM nodes, preserves the in-flight browser composition untouched, and fails closed via `#invariant('dom', e)`. This terminates the session; it is not deferred publication or a guarantee that the previous Lean generation remains runnable. Runtime host exceptions after commit starts have a separate partial-DOM boundary.
 
 ---
 
