@@ -1,0 +1,569 @@
+{
+  "status": "Frozen before CommandBytes witness execution; initial52 and base descriptor81 authored as literal hex; remaining long cases independently constructed with Python grammar, never Lean codec output",
+  "commands": [
+    {
+      "name": "real-initial",
+      "moduleEpoch": 0,
+      "code": [
+        "prod",
+        "nat",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              "string"
+            ]
+          ]
+        ]
+      ],
+      "term": [
+        "pair",
+        [
+          "nat",
+          7
+        ],
+        [
+          "pair",
+          [
+            "nat",
+            0
+          ],
+          [
+            "pair",
+            [
+              "nat",
+              0
+            ],
+            [
+              "pair",
+              [
+                "nat",
+                1
+              ],
+              [
+                "string",
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      "hex": "4c504454010000000000000006020602060206020408030100000007080300000000080300000000080301000000010600000000"
+    },
+    {
+      "name": "real-second",
+      "moduleEpoch": 0,
+      "code": [
+        "prod",
+        "nat",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              "string"
+            ]
+          ]
+        ]
+      ],
+      "term": [
+        "pair",
+        [
+          "nat",
+          7
+        ],
+        [
+          "pair",
+          [
+            "nat",
+            0
+          ],
+          [
+            "pair",
+            [
+              "nat",
+              0
+            ],
+            [
+              "pair",
+              [
+                "nat",
+                2
+              ],
+              [
+                "string",
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      "hex": "4c504454010000000000000006020602060206020408030100000007080300000000080300000000080301000000020600000000"
+    },
+    {
+      "name": "real-row-third",
+      "moduleEpoch": 0,
+      "code": [
+        "sum",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              [
+                "prod",
+                "nat",
+                "string"
+              ]
+            ]
+          ]
+        ],
+        [
+          "prod",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              [
+                "prod",
+                "nat",
+                [
+                  "prod",
+                  "nat",
+                  "nat"
+                ]
+              ]
+            ]
+          ],
+          "string"
+        ]
+      ],
+      "term": [
+        "right",
+        [
+          "pair",
+          [
+            "pair",
+            [
+              "nat",
+              7
+            ],
+            [
+              "pair",
+              [
+                "nat",
+                0
+              ],
+              [
+                "pair",
+                [
+                  "nat",
+                  0
+                ],
+                [
+                  "pair",
+                  [
+                    "nat",
+                    2
+                  ],
+                  [
+                    "nat",
+                    3
+                  ]
+                ]
+              ]
+            ]
+          ],
+          [
+            "string",
+            "Two"
+          ]
+        ]
+      ],
+      "hex": "4c50445401000000000000000706020602060206020406060206020602060202040a080803010000000708030000000008030000000008030100000002030100000003060300000054776f"
+    },
+    {
+      "name": "typed-unequal-unicode",
+      "moduleEpoch": 0,
+      "code": [
+        "prod",
+        "nat",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              "string"
+            ]
+          ]
+        ]
+      ],
+      "term": [
+        "pair",
+        [
+          "nat",
+          7
+        ],
+        [
+          "pair",
+          [
+            "nat",
+            11
+          ],
+          [
+            "pair",
+            [
+              "nat",
+              13
+            ],
+            [
+              "pair",
+              [
+                "nat",
+                17
+              ],
+              [
+                "string",
+                "λ\u0000﻿"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "hex": "4c5044540100000000000000060206020602060204080301000000070803010000000b0803010000000d080301000000110606000000cebb00efbbbf"
+    }
+  ],
+  "descriptors": [
+    {
+      "name": "base-marker-version",
+      "configuration": {
+        "moduleEpoch": 0,
+        "declarations": [],
+        "commandCode": [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              [
+                "prod",
+                "nat",
+                "string"
+              ]
+            ]
+          ]
+        ],
+        "limits": [
+          52,
+          5,
+          1
+        ]
+      },
+      "hex": "0806190000004c616b65706f72742e436f6d6d616e64536368656d612e763108030100000001080300000000080b0807090000000602060206020602040803010000003408030100000005030100000001"
+    },
+    {
+      "name": "same-epoch-extra-declarations",
+      "configuration": {
+        "moduleEpoch": 0,
+        "declarations": [
+          {
+            "id": 9,
+            "constructors": [
+              [
+                "nat",
+                [
+                  "named",
+                  9
+                ]
+              ],
+              []
+            ]
+          },
+          {
+            "id": 3,
+            "constructors": [
+              [
+                "bool"
+              ]
+            ]
+          }
+        ],
+        "commandCode": [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              [
+                "prod",
+                "nat",
+                "string"
+              ]
+            ]
+          ]
+        ],
+        "limits": [
+          52,
+          5,
+          1
+        ]
+      },
+      "hex": "0806190000004c616b65706f72742e436f6d6d616e64536368656d612e763108030100000001080300000000080c080301000000090c0c0701000000020c07060000000b01000000090b0c0b0b0c080301000000030c0c0701000000010b0b0b0807090000000602060206020602040803010000003408030100000005030100000001"
+    },
+    {
+      "name": "permuted-declarations",
+      "configuration": {
+        "moduleEpoch": 0,
+        "declarations": [
+          {
+            "id": 3,
+            "constructors": [
+              [
+                "bool"
+              ]
+            ]
+          },
+          {
+            "id": 9,
+            "constructors": [
+              [
+                "nat",
+                [
+                  "named",
+                  9
+                ]
+              ],
+              []
+            ]
+          }
+        ],
+        "commandCode": [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              [
+                "prod",
+                "nat",
+                "string"
+              ]
+            ]
+          ]
+        ],
+        "limits": [
+          52,
+          5,
+          1
+        ]
+      },
+      "hex": "0806190000004c616b65706f72742e436f6d6d616e64536368656d612e763108030100000001080300000000080c080301000000030c0c0701000000010b0b0c080301000000090c0c0701000000020c07060000000b01000000090b0c0b0b0b0807090000000602060206020602040803010000003408030100000005030100000001"
+    }
+  ],
+  "decodeErrors": [
+    {
+      "name": "wrong-epoch",
+      "epoch": 1,
+      "code": [
+        "prod",
+        "nat",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              "string"
+            ]
+          ]
+        ]
+      ],
+      "term": [
+        "pair",
+        [
+          "nat",
+          7
+        ],
+        [
+          "pair",
+          [
+            "nat",
+            0
+          ],
+          [
+            "pair",
+            [
+              "nat",
+              0
+            ],
+            [
+              "pair",
+              [
+                "nat",
+                1
+              ],
+              [
+                "string",
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      "tail": "",
+      "hex": "4c50445401000000010000000106020602060206020408030100000007080300000000080300000000080301000000010600000000",
+      "error": "wrongEpoch"
+    },
+    {
+      "name": "wrong-code",
+      "epoch": 0,
+      "code": "nat",
+      "term": "unit",
+      "tail": "",
+      "hex": "4c50445401000000000000000200",
+      "error": "wrongCode"
+    },
+    {
+      "name": "not-command",
+      "epoch": 0,
+      "code": [
+        "prod",
+        "nat",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              "string"
+            ]
+          ]
+        ]
+      ],
+      "term": "unit",
+      "tail": "",
+      "hex": "4c504454010000000000000006020602060206020400",
+      "error": "notCommand"
+    },
+    {
+      "name": "epoch-before-code",
+      "epoch": 1,
+      "code": "nat",
+      "term": "unit",
+      "tail": "",
+      "hex": "4c5044540100000001000000010200",
+      "error": "wrongEpoch"
+    },
+    {
+      "name": "malformed-tail-before-epoch",
+      "epoch": 1,
+      "code": [
+        "prod",
+        "nat",
+        [
+          "prod",
+          "nat",
+          [
+            "prod",
+            "nat",
+            [
+              "prod",
+              "nat",
+              "string"
+            ]
+          ]
+        ]
+      ],
+      "term": [
+        "pair",
+        [
+          "nat",
+          7
+        ],
+        [
+          "pair",
+          [
+            "nat",
+            0
+          ],
+          [
+            "pair",
+            [
+              "nat",
+              0
+            ],
+            [
+              "pair",
+              [
+                "nat",
+                1
+              ],
+              [
+                "string",
+                ""
+              ]
+            ]
+          ]
+        ]
+      ],
+      "tail": "ff",
+      "hex": "4c50445401000000010000000106020602060206020408030100000007080300000000080300000000080301000000010600000000ff",
+      "error": "codec.trailingBytes"
+    }
+  ],
+  "expectations": {
+    "minimal-app": [
+      22,
+      5,
+      0
+    ],
+    "actual-initial": [
+      52,
+      5,
+      1
+    ],
+    "minimal-epoch256": [
+      24,
+      5,
+      2
+    ],
+    "ordered-two-real-total": 104,
+    "batch-order": "count first; element encoding then running sum left to right; fail index1 only if first52fits; cap51 beats invalid element1",
+    "configuration-order": "duplicate ids, unknown field, unknown command, minimal envelope",
+    "descriptor-boundary": "same epoch/different declarations and declaration permutation differ; same Configuration/different commandRepr can agree"
+  }
+}

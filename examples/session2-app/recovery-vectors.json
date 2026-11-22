@@ -1,0 +1,14 @@
+{
+  "scope": "Recovery literals frozen before executing these actual-public-step predicates",
+  "parent_sha256": "a83f8ba0b9083948b5a6c1fa32d6ecf975f6b4ccd20a823b65adf26118874167",
+  "checks": [
+    "held-remount-preserves-images",
+    "remount-ack-issues-original-once",
+    "stale-pre-remount-ack",
+    "second-failure-retains-undispatched-summary",
+    "remount-delivery-capacity-stutter",
+    "bootstrap-first-failure-retires",
+    "idle-host-invariant-remount-and-ack",
+    "wrong-recovery-generation-exact-old"
+  ]
+}

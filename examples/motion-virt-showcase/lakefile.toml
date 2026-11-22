@@ -1,0 +1,33 @@
+name = "motion-virt-showcase"
+version = "0.1.0"
+defaultTargets = ["MotionVirtShowcase"]
+
+[[lean_lib]]
+name = "MotionVirtShowcase"
+srcDir = "src"
+roots = ["App"]
+
+[[require]]
+name = "lakeport-virtual"
+path = "../../packages/lakeport-virtual"
+
+[lakeport]
+bundleId = "dev.lakeport.motionvirtshowcase"
+applicationId = "dev.lakeport.motionvirtshowcase"
+entry = "App"
+app = "App.app"
+css = "src/app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Lakeport — 10k VirtualList, 120Hz Motion & Native Nav Showcase"
+mode = "spa"
+themeColor = "#0b0e17"
+caps = { publicCap = 524288, heldCap = 262144 }
+
+[lakeport.desktop]
+title = "Lakeport Motion & Virtualization Showcase"
+width = 1200
+height = 820

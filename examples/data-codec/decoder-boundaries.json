@@ -1,0 +1,268 @@
+{
+  "scope": "Separately frozen supplemental decoder boundaries before execution; first10 are literal parent corpus; extra cases remain outside frozen725",
+  "cases": [
+    {
+      "name": "nested-code-exact",
+      "parser": "code",
+      "hex": "080802",
+      "depth": 3,
+      "value": [
+        "list",
+        [
+          "list",
+          "nat"
+        ]
+      ]
+    },
+    {
+      "name": "nested-code-one-less",
+      "parser": "code",
+      "hex": "080802",
+      "depth": 2,
+      "error": "tooDeep"
+    },
+    {
+      "name": "nested-term-exact",
+      "parser": "term",
+      "hex": "0e0e00",
+      "depth": 3,
+      "value": [
+        "some",
+        [
+          "some",
+          "unit"
+        ]
+      ]
+    },
+    {
+      "name": "nested-term-one-less",
+      "parser": "term",
+      "hex": "0e0e00",
+      "depth": 2,
+      "error": "tooDeep"
+    },
+    {
+      "name": "handle-code-exact",
+      "parser": "term",
+      "hex": "0f0000000000000000000000000000000000000000000000000802",
+      "depth": 3,
+      "value": [
+        "handle",
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        [
+          "list",
+          "nat"
+        ]
+      ]
+    },
+    {
+      "name": "handle-code-one-less",
+      "parser": "term",
+      "hex": "0f0000000000000000000000000000000000000000000000000802",
+      "depth": 2,
+      "error": "tooDeep"
+    },
+    {
+      "name": "nested-width-exact",
+      "parser": "term",
+      "hex": "0e03020000000101",
+      "width": 2,
+      "value": [
+        "some",
+        [
+          "nat",
+          257
+        ]
+      ]
+    },
+    {
+      "name": "nested-width-one-less",
+      "parser": "term",
+      "hex": "0e03020000000101",
+      "width": 1,
+      "error": "natTooWide"
+    },
+    {
+      "name": "valid-payload-byte-cap",
+      "parser": "payload",
+      "hex": "4c50445401000000000000000000",
+      "cap": 12,
+      "error": "tooLarge"
+    },
+    {
+      "name": "malformed-payload-byte-cap",
+      "parser": "payload",
+      "hex": "00000000000000000000000000",
+      "cap": 12,
+      "error": "tooLarge"
+    },
+    {
+      "name": "handle-output-width-exact",
+      "parser": "term",
+      "hex": "0f0000000000000000000000000000000000000000000000000b020000000101",
+      "depth": 2,
+      "width": 2,
+      "value": [
+        "handle",
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        [
+          "named",
+          257
+        ]
+      ]
+    },
+    {
+      "name": "handle-output-width-one-less",
+      "parser": "term",
+      "hex": "0f0000000000000000000000000000000000000000000000000b020000000101",
+      "depth": 2,
+      "width": 1,
+      "error": "natTooWide",
+      "sourceValue": [
+        "handle",
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        [
+          "named",
+          257
+        ]
+      ]
+    },
+    {
+      "name": "handle-field-width-exact",
+      "parser": "term",
+      "hex": "0f020000000101000000000000000000000000000000000000000000",
+      "depth": 2,
+      "width": 2,
+      "value": [
+        "handle",
+        257,
+        0,
+        0,
+        0,
+        0,
+        0,
+        "unit"
+      ]
+    },
+    {
+      "name": "handle-field-width-one-less",
+      "parser": "term",
+      "hex": "0f020000000101000000000000000000000000000000000000000000",
+      "depth": 2,
+      "width": 1,
+      "error": "natTooWide",
+      "sourceValue": [
+        "handle",
+        257,
+        0,
+        0,
+        0,
+        0,
+        0,
+        "unit"
+      ]
+    },
+    {
+      "name": "code-named-width-exact",
+      "parser": "code",
+      "hex": "080b020000000101",
+      "depth": 2,
+      "width": 2,
+      "value": [
+        "list",
+        [
+          "named",
+          257
+        ]
+      ]
+    },
+    {
+      "name": "code-named-width-one-less",
+      "parser": "code",
+      "hex": "080b020000000101",
+      "depth": 2,
+      "width": 1,
+      "error": "natTooWide",
+      "sourceValue": [
+        "list",
+        [
+          "named",
+          257
+        ]
+      ]
+    },
+    {
+      "name": "code-byte-exact",
+      "parser": "code",
+      "hex": "080802",
+      "depth": 3,
+      "cap": 3,
+      "value": [
+        "list",
+        [
+          "list",
+          "nat"
+        ]
+      ]
+    },
+    {
+      "name": "code-byte-one-less",
+      "parser": "code",
+      "hex": "080802",
+      "depth": 3,
+      "cap": 2,
+      "error": "tooLarge"
+    },
+    {
+      "name": "term-byte-exact",
+      "parser": "term",
+      "hex": "0e0e00",
+      "depth": 3,
+      "cap": 3,
+      "value": [
+        "some",
+        [
+          "some",
+          "unit"
+        ]
+      ]
+    },
+    {
+      "name": "term-byte-one-less",
+      "parser": "term",
+      "hex": "0e0e00",
+      "depth": 3,
+      "cap": 2,
+      "error": "tooLarge"
+    },
+    {
+      "name": "malformed-code-byte-first",
+      "parser": "code",
+      "hex": "ff",
+      "cap": 0,
+      "error": "tooLarge"
+    },
+    {
+      "name": "malformed-term-byte-first",
+      "parser": "term",
+      "hex": "0602000000c080",
+      "cap": 6,
+      "error": "tooLarge"
+    }
+  ]
+}

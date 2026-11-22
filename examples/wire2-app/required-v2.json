@@ -1,0 +1,3304 @@
+{
+  "scope": "Frozen549 propositions, including encode/decode pairs and proper prefixes; not549 independent scenarios",
+  "inputs": {
+    "vectors-v2.json": "c4ce56d434ad03a6640cbeffd5e1f2670230d450c5812b38a6c1c3731eebcf7f",
+    "vectors-supplement-v1.json": "00989a1ac4b40895829baa8282f98a3fe66b9f5ad4e9af47e017c1eb56114d0e"
+  },
+  "source_sha256": "5d188a218ec1f24cbe5a5661c47703c436fa0a2c21b6753342bb1699d07b51a8",
+  "checks": [
+    {
+      "name": "pack-length0-encode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0000",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length0-decode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0001",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length1-encode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0002",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length1-decode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0003",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length2-encode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0004",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length2-decode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0005",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length3-encode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0006",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length3-decode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0007",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length4-encode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0008",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length4-decode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0009",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length5-encode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0010",
+      "expected": "true"
+    },
+    {
+      "name": "pack-length5-decode",
+      "category": "pack",
+      "declaration": "Wire2Witnesses.case_0011",
+      "expected": "true"
+    },
+    {
+      "name": "pack-missing",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0012",
+      "expected": "true"
+    },
+    {
+      "name": "pack-extra-zero",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0013",
+      "expected": "true"
+    },
+    {
+      "name": "pack-max-length-short-words",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0014",
+      "expected": "true"
+    },
+    {
+      "name": "pack-count-before-padding",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0015",
+      "expected": "true"
+    },
+    {
+      "name": "pack-padding-byte1",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0016",
+      "expected": "true"
+    },
+    {
+      "name": "pack-padding-byte2",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0017",
+      "expected": "true"
+    },
+    {
+      "name": "pack-padding-byte3",
+      "category": "pack-negative",
+      "declaration": "Wire2Witnesses.case_0018",
+      "expected": "true"
+    },
+    {
+      "name": "checkedNat-0",
+      "category": "narrowing",
+      "declaration": "Wire2Witnesses.case_0019",
+      "expected": "true"
+    },
+    {
+      "name": "checkedNat-4294967295",
+      "category": "narrowing",
+      "declaration": "Wire2Witnesses.case_0020",
+      "expected": "true"
+    },
+    {
+      "name": "checkedNat-4294967296",
+      "category": "narrowing",
+      "declaration": "Wire2Witnesses.case_0021",
+      "expected": "true"
+    },
+    {
+      "name": "checkedNat-4294967297",
+      "category": "narrowing",
+      "declaration": "Wire2Witnesses.case_0022",
+      "expected": "true"
+    },
+    {
+      "name": "request-capture-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0023",
+      "expected": "true"
+    },
+    {
+      "name": "request-capture-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0024",
+      "expected": "true"
+    },
+    {
+      "name": "request-ack-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0025",
+      "expected": "true"
+    },
+    {
+      "name": "request-ack-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0026",
+      "expected": "true"
+    },
+    {
+      "name": "request-presentationFailed-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0027",
+      "expected": "true"
+    },
+    {
+      "name": "request-presentationFailed-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0028",
+      "expected": "true"
+    },
+    {
+      "name": "request-recoverHostInvariant-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0029",
+      "expected": "true"
+    },
+    {
+      "name": "request-recoverHostInvariant-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0030",
+      "expected": "true"
+    },
+    {
+      "name": "request-named-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0031",
+      "expected": "true"
+    },
+    {
+      "name": "request-named-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0032",
+      "expected": "true"
+    },
+    {
+      "name": "request-drain-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0033",
+      "expected": "true"
+    },
+    {
+      "name": "request-drain-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0034",
+      "expected": "true"
+    },
+    {
+      "name": "request-retire-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0035",
+      "expected": "true"
+    },
+    {
+      "name": "request-retire-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0036",
+      "expected": "true"
+    },
+    {
+      "name": "request-initialize-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0037",
+      "expected": "true"
+    },
+    {
+      "name": "request-initialize-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0038",
+      "expected": "true"
+    },
+    {
+      "name": "request-invalid-click-payload-remains-decodable-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0039",
+      "expected": "true"
+    },
+    {
+      "name": "request-invalid-click-payload-remains-decodable-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0040",
+      "expected": "true"
+    },
+    {
+      "name": "request-max-u32-distinct-fields-encode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0041",
+      "expected": "true"
+    },
+    {
+      "name": "request-max-u32-distinct-fields-decode",
+      "category": "request-positive",
+      "declaration": "Wire2Witnesses.case_0042",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-to-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0043",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-capture",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0044",
+      "expected": "true"
+    },
+    {
+      "name": "capture-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0045",
+      "expected": "true"
+    },
+    {
+      "name": "capture-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0046",
+      "expected": "true"
+    },
+    {
+      "name": "capture-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0047",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-ack",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0048",
+      "expected": "true"
+    },
+    {
+      "name": "ack-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0049",
+      "expected": "true"
+    },
+    {
+      "name": "ack-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0050",
+      "expected": "true"
+    },
+    {
+      "name": "ack-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0051",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-presentationFailed",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0052",
+      "expected": "true"
+    },
+    {
+      "name": "presentationFailed-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0053",
+      "expected": "true"
+    },
+    {
+      "name": "presentationFailed-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0054",
+      "expected": "true"
+    },
+    {
+      "name": "presentationFailed-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0055",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-recoverHostInvariant",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0056",
+      "expected": "true"
+    },
+    {
+      "name": "recoverHostInvariant-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0057",
+      "expected": "true"
+    },
+    {
+      "name": "recoverHostInvariant-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0058",
+      "expected": "true"
+    },
+    {
+      "name": "recoverHostInvariant-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0059",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-named",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0060",
+      "expected": "true"
+    },
+    {
+      "name": "named-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0061",
+      "expected": "true"
+    },
+    {
+      "name": "named-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0062",
+      "expected": "true"
+    },
+    {
+      "name": "named-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0063",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-drain",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0064",
+      "expected": "true"
+    },
+    {
+      "name": "drain-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0065",
+      "expected": "true"
+    },
+    {
+      "name": "drain-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0066",
+      "expected": "true"
+    },
+    {
+      "name": "drain-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0067",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-retire",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0068",
+      "expected": "true"
+    },
+    {
+      "name": "retire-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0069",
+      "expected": "true"
+    },
+    {
+      "name": "retire-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0070",
+      "expected": "true"
+    },
+    {
+      "name": "retire-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0071",
+      "expected": "true"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-initialize",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0072",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1024-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0073",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1025-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0074",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1026-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0075",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1027-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0076",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1028-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0077",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1029-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0078",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1030-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0079",
+      "expected": "true"
+    },
+    {
+      "name": "schema1-tag-1031-under-schema2",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0080",
+      "expected": "true"
+    },
+    {
+      "name": "initialize-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0081",
+      "expected": "true"
+    },
+    {
+      "name": "initialize-short-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0082",
+      "expected": "true"
+    },
+    {
+      "name": "initialize-arity-before-reserved",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0083",
+      "expected": "true"
+    },
+    {
+      "name": "unknown-tag",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0084",
+      "expected": "true"
+    },
+    {
+      "name": "named-maxlen-short-words",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0085",
+      "expected": "true"
+    },
+    {
+      "name": "named-extra-words",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0086",
+      "expected": "true"
+    },
+    {
+      "name": "named-count-before-padding",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0087",
+      "expected": "true"
+    },
+    {
+      "name": "named-padding-1",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0088",
+      "expected": "true"
+    },
+    {
+      "name": "named-padding-2",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0089",
+      "expected": "true"
+    },
+    {
+      "name": "named-padding-3",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0090",
+      "expected": "true"
+    },
+    {
+      "name": "capture-reserved-before-kind-origin",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0091",
+      "expected": "true"
+    },
+    {
+      "name": "capture-kind-before-origin",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0092",
+      "expected": "true"
+    },
+    {
+      "name": "capture-invalid-origin",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0093",
+      "expected": "true"
+    },
+    {
+      "name": "schema-before-tag-arity",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0094",
+      "expected": "true"
+    },
+    {
+      "name": "raw-magic-before-schema",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0095",
+      "expected": "true"
+    },
+    {
+      "name": "raw-version-before-schema",
+      "category": "malformed-request",
+      "declaration": "Wire2Witnesses.case_0096",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-malformed-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0097",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-malformed-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0098",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-epoch-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0099",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-epoch-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0100",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-sequence-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0101",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-sequence-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0102",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-deadTarget-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0103",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-deadTarget-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0104",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-disabled-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0105",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-disabled-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0106",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongKind-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0107",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongKind-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0108",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-oldValueGeneration-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0109",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-oldValueGeneration-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0110",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-compositionSequence-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0111",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-compositionSequence-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0112",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-busy-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0113",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-busy-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0114",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-desync-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0115",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-desync-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0116",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongPhase-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0117",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongPhase-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0118",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongAckPhase-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0119",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongAckPhase-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0120",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongAckGeneration-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0121",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongAckGeneration-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0122",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongAckCommit-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0123",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongAckCommit-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0124",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongRecoveryGeneration-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0125",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-wrongRecoveryGeneration-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0126",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-retired-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0127",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-transport-retired-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0128",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-busy-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0129",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-busy-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0130",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-halted-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0131",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-halted-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0132",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-deferred-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0133",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-deferred-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0134",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeWrongCode-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0135",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeWrongCode-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0136",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeUnknownCode-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0137",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeUnknownCode-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0138",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeNoncanonical-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0139",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeNoncanonical-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0140",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeStale-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0141",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-routeStale-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0142",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-activationMissingCode-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0143",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-activationMissingCode-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0144",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-activationParameterCode-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0145",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-activationParameterCode-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0146",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-activationParameterIllTyped-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0147",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-activationParameterIllTyped-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0148",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyNoRoute-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0149",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyNoRoute-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0150",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyInvalidMappedView-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0151",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyInvalidMappedView-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0152",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyEmptyDrain-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0153",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyEmptyDrain-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0154",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyUnready-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0155",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-refused-legacyUnready-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0156",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-truncated-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0157",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-truncated-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0158",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-badMagic-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0159",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-badMagic-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0160",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-badVersion-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0161",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-badVersion-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0162",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-badTag-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0163",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-badTag-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0164",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-nonCanonicalNat-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0165",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-nonCanonicalNat-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0166",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-malformedUTF8-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0167",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-malformedUTF8-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0168",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-trailingBytes-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0169",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-trailingBytes-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0170",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-tooLarge-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0171",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-tooLarge-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0172",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-tooDeep-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0173",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-tooDeep-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0174",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-natTooWide-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0175",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-inboundCodec-natTooWide-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0176",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-resource-allocationExhausted-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0177",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-resource-allocationExhausted-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0178",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-resource-wireValueOutOfRange-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0179",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-resource-wireValueOutOfRange-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0180",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-resource-identifierExhausted-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0181",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-resource-identifierExhausted-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0182",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawTooLarge-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0183",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawTooLarge-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0184",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawTruncated-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0185",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawTruncated-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0186",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadMagic-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0187",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadMagic-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0188",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadVersion-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0189",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadVersion-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0190",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawMalformedUTF8-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0191",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawMalformedUTF8-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0192",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawTrailingBytes-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0193",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawTrailingBytes-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0194",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawImpossibleCount-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0195",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-rawImpossibleCount-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0196",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidSchema-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0197",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidSchema-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0198",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidRecord-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0199",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidRecord-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0200",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidKind-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0201",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidKind-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0202",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidOrigin-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0203",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-invalidOrigin-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0204",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-reservedWord-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0205",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-reservedWord-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0206",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-packWrongCount-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0207",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-packWrongCount-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0208",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-packNonzeroPadding-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0209",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-requestDecode-packNonzeroPadding-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0210",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-truncated-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0211",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-truncated-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0212",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-badMagic-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0213",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-badMagic-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0214",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-badVersion-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0215",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-badVersion-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0216",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-badTag-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0217",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-badTag-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0218",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-nonCanonicalNat-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0219",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-nonCanonicalNat-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0220",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-malformedUTF8-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0221",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-malformedUTF8-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0222",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-trailingBytes-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0223",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-trailingBytes-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0224",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-tooLarge-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0225",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-tooLarge-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0226",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-tooDeep-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0227",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-tooDeep-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0228",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-natTooWide-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0229",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-natTooWide-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0230",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-wrongModuleEpoch-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0231",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-wrongModuleEpoch-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0232",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandTooMany-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0233",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandTooMany-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0234",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandNotCommand-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0235",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandNotCommand-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0236",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandTotalTooLarge-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0237",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandTotalTooLarge-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0238",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-capacity-unequal-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0239",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-capacity-unequal-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0240",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-capacity-max-encode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0241",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-capacity-max-decode",
+      "category": "rejection-positive",
+      "declaration": "Wire2Witnesses.case_0242",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-0-16",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0243",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-1-10",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0244",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-1-255",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0245",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-1-260",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0246",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-2-10",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0247",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-3-1",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0248",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-4-1",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0249",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-5-1",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0250",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-6-10",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0251",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-7-1",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0252",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-8-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0253",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-9-1",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0254",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-10-14",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0255",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-invalid-11-0",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0256",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-0-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0257",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-0-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0258",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-1-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0259",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-1-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0260",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-2-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0261",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-2-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0262",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-3-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0263",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-3-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0264",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-4-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0265",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-4-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0266",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-7-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0267",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-7-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0268",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-8-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0269",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-8-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0270",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-10-2",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0271",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unused-10-3",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0272",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandNotCommand-unused-b",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0273",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-commandCodec-unused-b",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0274",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-reserved-4",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0275",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-reserved-5",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0276",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-reserved-before-code",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0277",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-arity-before-reserved",
+      "category": "malformed-rejection",
+      "declaration": "Wire2Witnesses.case_0278",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-wrong-schema",
+      "category": "schema",
+      "declaration": "Wire2Witnesses.case_0279",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-0",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0280",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-1",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0281",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-2",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0282",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-3",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0283",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-4",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0284",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-5",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0285",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-6",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0286",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-7",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0287",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-8",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0288",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-9",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0289",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-10",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0290",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-11",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0291",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-12",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0292",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-13",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0293",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-14",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0294",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-15",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0295",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-16",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0296",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-17",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0297",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-18",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0298",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-19",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0299",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-20",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0300",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-21",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0301",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-22",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0302",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-23",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0303",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-24",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0304",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-25",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0305",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-26",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0306",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-27",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0307",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-28",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0308",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-29",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0309",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-30",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0310",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-31",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0311",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-32",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0312",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-33",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0313",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-34",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0314",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-35",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0315",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-36",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0316",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-37",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0317",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-38",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0318",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-39",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0319",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-40",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0320",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-41",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0321",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-42",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0322",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-43",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0323",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-44",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0324",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-45",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0325",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-46",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0326",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-47",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0327",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-48",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0328",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-49",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0329",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-50",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0330",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-51",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0331",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-52",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0332",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-53",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0333",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-54",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0334",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-55",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0335",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-56",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0336",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-57",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0337",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-58",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0338",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-59",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0339",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-60",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0340",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-61",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0341",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-62",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0342",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-63",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0343",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-64",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0344",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-65",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0345",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-66",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0346",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-67",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0347",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-68",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0348",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-69",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0349",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-70",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0350",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-71",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0351",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-72",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0352",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-73",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0353",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-74",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0354",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-75",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0355",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-76",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0356",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-proper-prefix-77",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0357",
+      "expected": "true"
+    },
+    {
+      "name": "unicode-request-trailing-byte",
+      "category": "trailing",
+      "declaration": "Wire2Witnesses.case_0358",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-0",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0359",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-1",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0360",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-2",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0361",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-3",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0362",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-4",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0363",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-5",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0364",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-6",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0365",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-7",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0366",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-8",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0367",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-9",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0368",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-10",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0369",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-11",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0370",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-12",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0371",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-13",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0372",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-14",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0373",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-15",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0374",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-16",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0375",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-17",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0376",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-18",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0377",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-19",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0378",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-20",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0379",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-21",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0380",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-22",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0381",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-23",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0382",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-24",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0383",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-25",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0384",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-26",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0385",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-27",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0386",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-28",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0387",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-29",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0388",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-30",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0389",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-31",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0390",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-32",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0391",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-33",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0392",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-34",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0393",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-35",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0394",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-36",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0395",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-37",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0396",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-38",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0397",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-39",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0398",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-40",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0399",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-41",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0400",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-42",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0401",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-43",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0402",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-44",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0403",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-45",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0404",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-46",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0405",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-47",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0406",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-48",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0407",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-49",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0408",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-50",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0409",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-51",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0410",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-52",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0411",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-53",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0412",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-54",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0413",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-55",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0414",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-56",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0415",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-57",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0416",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-58",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0417",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-59",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0418",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-60",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0419",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-61",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0420",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-62",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0421",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-proper-prefix-63",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0422",
+      "expected": "true"
+    },
+    {
+      "name": "named-request-trailing-byte",
+      "category": "trailing",
+      "declaration": "Wire2Witnesses.case_0423",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-0",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0424",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-1",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0425",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-2",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0426",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-3",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0427",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-4",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0428",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-5",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0429",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-6",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0430",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-7",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0431",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-8",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0432",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-9",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0433",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-10",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0434",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-11",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0435",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-12",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0436",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-13",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0437",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-14",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0438",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-15",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0439",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-16",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0440",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-17",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0441",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-18",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0442",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-19",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0443",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-20",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0444",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-21",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0445",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-22",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0446",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-23",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0447",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-24",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0448",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-25",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0449",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-26",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0450",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-27",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0451",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-28",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0452",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-29",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0453",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-30",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0454",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-31",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0455",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-32",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0456",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-33",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0457",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-34",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0458",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-35",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0459",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-36",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0460",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-37",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0461",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-38",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0462",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-39",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0463",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-40",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0464",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-41",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0465",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-42",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0466",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-43",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0467",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-44",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0468",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-45",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0469",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-46",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0470",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-47",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0471",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-48",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0472",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-49",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0473",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-50",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0474",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-51",
+      "category": "strict-prefix",
+      "declaration": "Wire2Witnesses.case_0475",
+      "expected": "true"
+    },
+    {
+      "name": "fixed-rejection-trailing-byte",
+      "category": "trailing",
+      "declaration": "Wire2Witnesses.case_0476",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-malformed",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0477",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-epoch",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0478",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-sequence",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0479",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-deadTarget",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0480",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-disabled",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0481",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-wrongKind",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0482",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-oldValueGeneration",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0483",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-compositionSequence",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0484",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-busy",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0485",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-desync",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0486",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-wrongPhase",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0487",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-wrongAckPhase",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0488",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-wrongAckGeneration",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0489",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-wrongAckCommit",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0490",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-wrongRecoveryGeneration",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0491",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Transport-retired",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0492",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-busy",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0493",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-halted",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0494",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-deferred",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0495",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-routeWrongCode",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0496",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-routeUnknownCode",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0497",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-routeNoncanonical",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0498",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-routeStale",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0499",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-activationMissingCode",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0500",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-activationParameterCode",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0501",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-activationParameterIllTyped",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0502",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-legacyNoRoute",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0503",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-legacyInvalidMappedView",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0504",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-legacyEmptyDrain",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0505",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Refusal-legacyUnready",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0506",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-truncated",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0507",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-badMagic",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0508",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-badVersion",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0509",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-badTag",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0510",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-nonCanonicalNat",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0511",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-malformedUTF8",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0512",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-trailingBytes",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0513",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-tooLarge",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0514",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-tooDeep",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0515",
+      "expected": "true"
+    },
+    {
+      "name": "enum-CodecError-natTooWide",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0516",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Resource-allocationExhausted",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0517",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Resource-wireValueOutOfRange",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0518",
+      "expected": "true"
+    },
+    {
+      "name": "enum-Resource-identifierExhausted",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0519",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawTooLarge",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0520",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawTruncated",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0521",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawBadMagic",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0522",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawBadVersion",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0523",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawMalformedUTF8",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0524",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawTrailingBytes",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0525",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-rawImpossibleCount",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0526",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-invalidSchema",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0527",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-invalidRecord",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0528",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-invalidKind",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0529",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-invalidOrigin",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0530",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-reservedWord",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0531",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-packWrongCount",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0532",
+      "expected": "true"
+    },
+    {
+      "name": "enum-RequestDecode-packNonzeroPadding",
+      "category": "enum-exactness",
+      "declaration": "Wire2Witnesses.case_0533",
+      "expected": "true"
+    },
+    {
+      "name": "Request2-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0534",
+      "expected": "true"
+    },
+    {
+      "name": "Request2-two-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0535",
+      "expected": "true"
+    },
+    {
+      "name": "Request2-wrong-schema-before-two-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0536",
+      "expected": "true"
+    },
+    {
+      "name": "Request2-wrong-schema-before-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0537",
+      "expected": "true"
+    },
+    {
+      "name": "Reject-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0538",
+      "expected": "true"
+    },
+    {
+      "name": "Reject-two-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0539",
+      "expected": "true"
+    },
+    {
+      "name": "Reject-wrong-schema-before-two-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0540",
+      "expected": "true"
+    },
+    {
+      "name": "Reject-wrong-schema-before-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0541",
+      "expected": "true"
+    },
+    {
+      "name": "capture-zero-texts",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0542",
+      "expected": "true"
+    },
+    {
+      "name": "capture-two-texts",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0543",
+      "expected": "true"
+    },
+    {
+      "name": "initialize-unexpected-text",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0544",
+      "expected": "true"
+    },
+    {
+      "name": "named-unexpected-text",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0545",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-unexpected-text",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0546",
+      "expected": "true"
+    },
+    {
+      "name": "capture-strict-malformed-UTF8",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0547",
+      "expected": "true"
+    },
+    {
+      "name": "rejection-UTF8-before-text-arity",
+      "category": "record-count/text-arity-supplement",
+      "declaration": "Wire2Witnesses.case_0548",
+      "expected": "true"
+    }
+  ]
+}

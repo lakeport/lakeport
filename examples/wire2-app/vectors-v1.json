@@ -1,0 +1,293 @@
+{
+  "scope": "Preregistered before any Lean codec evaluation; positive and negative corpus execution follows compiled signature inspection",
+  "pack": [
+    {
+      "name": "length0",
+      "bytes": "",
+      "byteLength": 0,
+      "words": [],
+      "numbers": [
+        0
+      ]
+    },
+    {
+      "name": "length1",
+      "bytes": "01",
+      "byteLength": 1,
+      "words": [
+        1
+      ],
+      "numbers": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "length2",
+      "bytes": "0102",
+      "byteLength": 2,
+      "words": [
+        513
+      ],
+      "numbers": [
+        2,
+        513
+      ]
+    },
+    {
+      "name": "length3",
+      "bytes": "010203",
+      "byteLength": 3,
+      "words": [
+        197121
+      ],
+      "numbers": [
+        3,
+        197121
+      ]
+    },
+    {
+      "name": "length4",
+      "bytes": "01020304",
+      "byteLength": 4,
+      "words": [
+        67305985
+      ],
+      "numbers": [
+        4,
+        67305985
+      ]
+    },
+    {
+      "name": "length5",
+      "bytes": "0102030405",
+      "byteLength": 5,
+      "words": [
+        67305985,
+        5
+      ],
+      "numbers": [
+        5,
+        67305985,
+        5
+      ]
+    }
+  ],
+  "pack_negative": [
+    {
+      "byteLength": 1,
+      "words": [],
+      "expected": "wrongCount"
+    },
+    {
+      "byteLength": 1,
+      "words": [
+        256
+      ],
+      "expected": "nonzeroPadding"
+    },
+    {
+      "byteLength": 1,
+      "words": [
+        256,
+        0
+      ],
+      "expected": "wrongCount before padding"
+    },
+    {
+      "byteLength": 0,
+      "words": [
+        0
+      ],
+      "expected": "wrongCount"
+    }
+  ],
+  "requests": [
+    {
+      "name": "capture",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0,
+        5,
+        6,
+        1,
+        7,
+        0
+      ],
+      "texts": [
+        "λ🙂"
+      ],
+      "hex": "4c505254010000000200000001000000002400000a000000010000000200000003000000040000000000000005000000060000000100000007000000000000000100000006000000cebbf09f9982"
+    },
+    {
+      "name": "ack",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0,
+        5,
+        6
+      ],
+      "texts": [],
+      "hex": "4c50525401000000020000000100000001240000070000000100000002000000030000000400000000000000050000000600000000000000"
+    },
+    {
+      "name": "presentationFailed",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0,
+        5
+      ],
+      "texts": [],
+      "hex": "4c505254010000000200000001000000022400000600000001000000020000000300000004000000000000000500000000000000"
+    },
+    {
+      "name": "recoverHostInvariant",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0,
+        5
+      ],
+      "texts": [],
+      "hex": "4c505254010000000200000001000000032400000600000001000000020000000300000004000000000000000500000000000000"
+    },
+    {
+      "name": "named",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0,
+        9,
+        5,
+        67305985,
+        5
+      ],
+      "texts": [],
+      "hex": "4c505254010000000200000001000000042400000900000001000000020000000300000004000000000000000900000005000000010203040500000000000000"
+    },
+    {
+      "name": "drain",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0
+      ],
+      "texts": [],
+      "hex": "4c5052540100000002000000010000000524000005000000010000000200000003000000040000000000000000000000"
+    },
+    {
+      "name": "retire",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0
+      ],
+      "texts": [],
+      "hex": "4c5052540100000002000000010000000624000005000000010000000200000003000000040000000000000000000000"
+    },
+    {
+      "name": "initialize",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0
+      ],
+      "texts": [],
+      "hex": "4c5052540100000002000000010000000724000005000000010000000200000003000000040000000000000000000000"
+    },
+    {
+      "name": "invalid-click-payload-remains-decodable",
+      "numbers": [
+        1,
+        2,
+        3,
+        4,
+        0,
+        5,
+        6,
+        0,
+        0,
+        0
+      ],
+      "texts": [
+        "x"
+      ],
+      "hex": "4c505254010000000200000001000000002400000a00000001000000020000000300000004000000000000000500000006000000000000000000000000000000010000000100000078",
+      "expected": "decode success; later stale host epoch must precede invalid Payload.valid"
+    },
+    {
+      "name": "schema1-frame-to-request2",
+      "hex": "4c5052540100000001000000010000000724000005000000010000000200000003000000040000000000000000000000",
+      "expected": "invalidSchema"
+    }
+  ],
+  "rejections": [
+    {
+      "name": "capacity-unequal",
+      "hex": "4c50525401000000020000000100000000250000060000000900000000000000110000001d000000000000000000000000000000",
+      "numbers": [
+        9,
+        0,
+        17,
+        29,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "legacy-noRoute",
+      "hex": "4c505254010000000200000001000000002500000600000001000000000100000000000000000000000000000000000000000000",
+      "numbers": [
+        1,
+        256,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "checked_nat": [
+    {
+      "value": 0,
+      "expected": 0
+    },
+    {
+      "value": 4294967295,
+      "expected": 4294967295
+    },
+    {
+      "value": 4294967296,
+      "expected": "wireValueOutOfRange"
+    },
+    {
+      "value": 4294967297,
+      "expected": "wireValueOutOfRange"
+    }
+  ],
+  "later_controls": [
+    "schema2 rejected by frozen schema1 request decoder",
+    "nonzero reserved word",
+    "malformed combined arity/reserved and count/padding cases",
+    "invalid payload with stale host epoch retains epoch precedence"
+  ]
+}

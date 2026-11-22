@@ -1,0 +1,12 @@
+{
+  "status": "Candidate literal frozen before any CommandBytes implementation or Lean evaluation, 2026-11-10",
+  "source": "Actual ReactiveApp initial request: AppSlice.prepareAction initial .request -> fetch ticket(epoch owner7,lifetime0,reload0,request1) query empty; schema moduleEpoch0",
+  "moduleEpoch": 0,
+  "commandCode": ["prod","nat",["prod","nat",["prod","nat",["prod","nat","string"]]]],
+  "term": ["pair",["nat",7],["pair",["nat",0],["pair",["nat",0],["pair",["nat",1],["string",""]]]]],
+  "codeHex": "060206020602060204",
+  "termHex": "08030100000007080300000000080300000000080301000000010600000000",
+  "payloadHex": "4c504454010000000000000006020602060206020408030100000007080300000000080300000000080301000000010600000000",
+  "length": 52,
+  "meaning": "Canonical LPDT command data only; no grant, handle liveness, staging, dispatch or physical effect claim"
+}

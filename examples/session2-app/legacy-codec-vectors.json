@@ -1,0 +1,43 @@
+{
+  "scope": "Independent Python construction before Session2 legacy execution; frozen Session1 reference precedes this",
+  "reference_sha256": "3ef0f9b6817fe981ffaae96e91cbf6fa6a81024f22cb5f406af719594e45c97e",
+  "requests": [
+    {
+      "id": 0,
+      "kind": "stale-baseReply",
+      "values": [
+        999,
+        0,
+        0,
+        1,
+        7
+      ],
+      "hex": "4c5044540100000000000000060206020602060202080302000000e70308030000000008030000000008030100000001030100000007"
+    },
+    {
+      "id": 1,
+      "kind": "app-rowReply-noHandler",
+      "values": [
+        7,
+        0,
+        0,
+        1,
+        1,
+        7
+      ],
+      "hex": "4c50445401000000000000000602060206020602060202080301000000070803000000000803000000000803010000000108030100000001030100000007"
+    }
+  ],
+  "limits": {
+    "maxBytes": 65536,
+    "maxDepth": 128,
+    "maxNatBytes": 16
+  },
+  "profile": {
+    "inputCount": 1024,
+    "inputTotal": 1048576,
+    "drainCount": 0,
+    "drainTotal": 0
+  },
+  "claim": "finite accepted legacy corpus and new three-cause reference only; no universal equality of arbitrary Routes or malformed/range behavior"
+}

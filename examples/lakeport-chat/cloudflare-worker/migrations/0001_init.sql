@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, name TEXT NOT NULL, short_code TEXT NOT NULL, accent_hex TEXT NOT NULL, icon_kind TEXT NOT NULL, sort_order INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS channels (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, category TEXT NOT NULL, name TEXT NOT NULL, topic TEXT NOT NULL, kind TEXT NOT NULL, sort_order INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, channel_id TEXT NOT NULL REFERENCES channels(id), client_msg_id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '', author_id TEXT NOT NULL, author_name TEXT NOT NULL, author_role TEXT NOT NULL, author_color TEXT NOT NULL, body TEXT NOT NULL, created_label TEXT NOT NULL, created_ms INTEGER NOT NULL, UNIQUE(channel_id, client_msg_id));
+CREATE INDEX IF NOT EXISTS messages_channel_seq ON messages(channel_id, seq);
+CREATE TABLE IF NOT EXISTS reactions (channel_id TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id), emoji TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY(message_id, emoji, user_id));

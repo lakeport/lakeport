@@ -1,0 +1,15 @@
+name = "ui-kit"
+version = "0.1.0"
+description = "Reusable Lakeport TSX components: styled pills and badges"
+keywords = ["lakeport", "ui", "components"]
+license = "Apache-2.0"
+defaultTargets = ["UiKit"]
+
+[[lean_lib]]
+name = "UiKit"
+srcDir = "src"
+globs = ["UiKit.*"]
+
+# Lake ignores this table; the lakeport CLI reads it.
+[lakeport]
+kind = "library"

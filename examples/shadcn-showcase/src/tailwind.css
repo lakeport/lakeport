@@ -1,0 +1,5 @@
+@import "tailwindcss" source(none);
+@import "../../../packages/lakeport-shadcn/styles/shadcn.css";
+@source "./App.lp";
+@source "../../../packages/lakeport-shadcn/src";
+@source "../../../packages/lakeport-primitives/src";

@@ -1,0 +1,1666 @@
+{
+  "status": "preregistered before evaluation",
+  "base_vectors_sha256": "c4ce56d434ad03a6640cbeffd5e1f2670230d450c5812b38a6c1c3731eebcf7f",
+  "positive": [
+    {
+      "name": "wrongCode",
+      "code": 256,
+      "hex": "4c50525401000000020000000100000000250000060000000b000000000100000000000000000000000000000000000000000000",
+      "size": 52
+    },
+    {
+      "name": "malformed",
+      "code": 257,
+      "hex": "4c50525401000000020000000100000000250000060000000b000000010100000000000000000000000000000000000000000000",
+      "size": 52
+    },
+    {
+      "name": "unknownId",
+      "code": 258,
+      "hex": "4c50525401000000020000000100000000250000060000000b000000020100000000000000000000000000000000000000000000",
+      "size": 52
+    }
+  ],
+  "checks": [
+    {
+      "name": "base-rejection-transport-malformed-encode",
+      "proposition": "RejectX.encode (.base (.transport .malformed)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-malformed-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .malformed))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-epoch-encode",
+      "proposition": "RejectX.encode (.base (.transport .epoch)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-epoch-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .epoch))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-sequence-encode",
+      "proposition": "RejectX.encode (.base (.transport .sequence)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-sequence-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .sequence))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-deadTarget-encode",
+      "proposition": "RejectX.encode (.base (.transport .deadTarget)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-deadTarget-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .deadTarget))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-disabled-encode",
+      "proposition": "RejectX.encode (.base (.transport .disabled)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-disabled-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .disabled))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongKind-encode",
+      "proposition": "RejectX.encode (.base (.transport .wrongKind)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongKind-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .wrongKind))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-oldValueGeneration-encode",
+      "proposition": "RejectX.encode (.base (.transport .oldValueGeneration)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-oldValueGeneration-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .oldValueGeneration))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-compositionSequence-encode",
+      "proposition": "RejectX.encode (.base (.transport .compositionSequence)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-compositionSequence-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .compositionSequence))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-busy-encode",
+      "proposition": "RejectX.encode (.base (.transport .busy)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-busy-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .busy))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-desync-encode",
+      "proposition": "RejectX.encode (.base (.transport .desync)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-desync-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .desync))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongPhase-encode",
+      "proposition": "RejectX.encode (.base (.transport .wrongPhase)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongPhase-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .wrongPhase))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongAckPhase-encode",
+      "proposition": "RejectX.encode (.base (.transport .wrongAckPhase)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongAckPhase-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .wrongAckPhase))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongAckGeneration-encode",
+      "proposition": "RejectX.encode (.base (.transport .wrongAckGeneration)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongAckGeneration-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .wrongAckGeneration))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongAckCommit-encode",
+      "proposition": "RejectX.encode (.base (.transport .wrongAckCommit)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongAckCommit-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .wrongAckCommit))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongRecoveryGeneration-encode",
+      "proposition": "RejectX.encode (.base (.transport .wrongRecoveryGeneration)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-wrongRecoveryGeneration-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .wrongRecoveryGeneration))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-retired-encode",
+      "proposition": "RejectX.encode (.base (.transport .retired)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-transport-retired-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.transport .retired))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-busy-encode",
+      "proposition": "RejectX.encode (.base (.refused .busy)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-busy-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .busy))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-halted-encode",
+      "proposition": "RejectX.encode (.base (.refused .halted)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-halted-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .halted))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-deferred-encode",
+      "proposition": "RejectX.encode (.base (.refused .deferred)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-deferred-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .deferred))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeWrongCode-encode",
+      "proposition": "RejectX.encode (.base (.refused .routeWrongCode)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeWrongCode-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .routeWrongCode))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeUnknownCode-encode",
+      "proposition": "RejectX.encode (.base (.refused .routeUnknownCode)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeUnknownCode-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .routeUnknownCode))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeNoncanonical-encode",
+      "proposition": "RejectX.encode (.base (.refused .routeNoncanonical)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeNoncanonical-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .routeNoncanonical))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeStale-encode",
+      "proposition": "RejectX.encode (.base (.refused .routeStale)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-routeStale-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .routeStale))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-activationMissingCode-encode",
+      "proposition": "RejectX.encode (.base (.refused .activationMissingCode)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-activationMissingCode-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .activationMissingCode))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-activationParameterCode-encode",
+      "proposition": "RejectX.encode (.base (.refused .activationParameterCode)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-activationParameterCode-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .activationParameterCode))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-activationParameterIllTyped-encode",
+      "proposition": "RejectX.encode (.base (.refused .activationParameterIllTyped)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-activationParameterIllTyped-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .activationParameterIllTyped))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyNoRoute-encode",
+      "proposition": "RejectX.encode (.base (.refused .legacyNoRoute)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyNoRoute-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .legacyNoRoute))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyInvalidMappedView-encode",
+      "proposition": "RejectX.encode (.base (.refused .legacyInvalidMappedView)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyInvalidMappedView-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .legacyInvalidMappedView))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyEmptyDrain-encode",
+      "proposition": "RejectX.encode (.base (.refused .legacyEmptyDrain)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyEmptyDrain-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .legacyEmptyDrain))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyUnready-encode",
+      "proposition": "RejectX.encode (.base (.refused .legacyUnready)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-refused-legacyUnready-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.refused .legacyUnready))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-truncated-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .truncated)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-truncated-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .truncated))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-badMagic-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .badMagic)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-badMagic-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .badMagic))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-badVersion-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .badVersion)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-badVersion-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .badVersion))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-badTag-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .badTag)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-badTag-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .badTag))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-nonCanonicalNat-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .nonCanonicalNat)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-nonCanonicalNat-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .nonCanonicalNat))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-malformedUTF8-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .malformedUTF8)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-malformedUTF8-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .malformedUTF8))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-trailingBytes-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .trailingBytes)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-trailingBytes-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .trailingBytes))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-tooLarge-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .tooLarge)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-tooLarge-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .tooLarge))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-tooDeep-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .tooDeep)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-tooDeep-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .tooDeep))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-natTooWide-encode",
+      "proposition": "RejectX.encode (.base (.inboundCodec .natTooWide)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-inboundCodec-natTooWide-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.inboundCodec .natTooWide))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-resource-allocationExhausted-encode",
+      "proposition": "RejectX.encode (.base (.resource .allocationExhausted)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-resource-allocationExhausted-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.resource .allocationExhausted))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-resource-wireValueOutOfRange-encode",
+      "proposition": "RejectX.encode (.base (.resource .wireValueOutOfRange)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-resource-wireValueOutOfRange-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.resource .wireValueOutOfRange))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-resource-identifierExhausted-encode",
+      "proposition": "RejectX.encode (.base (.resource .identifierExhausted)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-resource-identifierExhausted-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.resource .identifierExhausted))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawTooLarge-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawTooLarge)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawTooLarge-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawTooLarge))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawTruncated-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawTruncated)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawTruncated-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawTruncated))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawBadMagic-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawBadMagic)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawBadMagic-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawBadMagic))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawBadVersion-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawBadVersion)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawBadVersion-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawBadVersion))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawMalformedUTF8-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawMalformedUTF8)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawMalformedUTF8-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawMalformedUTF8))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawTrailingBytes-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawTrailingBytes)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawTrailingBytes-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawTrailingBytes))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawImpossibleCount-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .rawImpossibleCount)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-rawImpossibleCount-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .rawImpossibleCount))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidSchema-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .invalidSchema)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidSchema-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .invalidSchema))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidRecord-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .invalidRecord)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidRecord-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .invalidRecord))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidKind-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .invalidKind)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidKind-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .invalidKind))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidOrigin-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .invalidOrigin)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-invalidOrigin-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .invalidOrigin))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-reservedWord-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .reservedWord)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-reservedWord-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .reservedWord))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-packWrongCount-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .packWrongCount)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-packWrongCount-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .packWrongCount))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-packNonzeroPadding-encode",
+      "proposition": "RejectX.encode (.base (.requestDecode .packNonzeroPadding)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-requestDecode-packNonzeroPadding-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.requestDecode .packNonzeroPadding))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-truncated-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .truncated)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-truncated-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .truncated))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-badMagic-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .badMagic)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,1,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-badMagic-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,1,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .badMagic))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-badVersion-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .badVersion)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,2,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-badVersion-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,2,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .badVersion))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-badTag-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .badTag)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,3,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-badTag-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,3,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .badTag))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-nonCanonicalNat-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .nonCanonicalNat)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,4,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-nonCanonicalNat-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,4,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .nonCanonicalNat))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-malformedUTF8-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .malformedUTF8)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,5,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-malformedUTF8-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,5,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .malformedUTF8))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-trailingBytes-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .trailingBytes)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,6,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-trailingBytes-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,6,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .trailingBytes))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-tooLarge-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .tooLarge)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,7,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-tooLarge-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,7,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .tooLarge))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-tooDeep-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .tooDeep)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,8,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-tooDeep-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,8,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .tooDeep))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-natTooWide-encode",
+      "proposition": "RejectX.encode (.base (.commandCodec 4294967295 .natTooWide)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,9,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-natTooWide-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,9,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandCodec 4294967295 .natTooWide))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-wrongModuleEpoch-encode",
+      "proposition": "RejectX.encode (.base (.wrongModuleEpoch)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-wrongModuleEpoch-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.wrongModuleEpoch))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandTooMany-encode",
+      "proposition": "RejectX.encode (.base (.commandTooMany)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandTooMany-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandTooMany))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandNotCommand-encode",
+      "proposition": "RejectX.encode (.base (.commandNotCommand 4294967295)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandNotCommand-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandNotCommand 4294967295))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandTotalTooLarge-encode",
+      "proposition": "RejectX.encode (.base (.commandTotalTooLarge)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandTotalTooLarge-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.commandTotalTooLarge))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-capacity-unequal-encode",
+      "proposition": "RejectX.encode (.base (.capacity 17 29)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-capacity-unequal-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.capacity 17 29))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-capacity-max-encode",
+      "proposition": "RejectX.encode (.base (.capacity 4294967295 4294967295)) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-capacity-max-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.base (.capacity 4294967295 4294967295))",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-0-16",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-1-10",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-1-255",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-1-260",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-2-10",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-3-1",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-4-1",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-5-1",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-6-10",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-7-1",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-8-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-9-1",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-10-14",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-invalid-11-0",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-0-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-0-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-1-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-1-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-2-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-2-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-3-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-3-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-4-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-4-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-7-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-7-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-8-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-8-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-10-2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-unused-10-3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandNotCommand-unused-b",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,0,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-commandCodec-unused-b",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,0,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-reserved-4",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0] = .error .reservedWord",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-reserved-5",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-reserved-before-code",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-arity-before-reserved",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,5,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-rejection-wrong-schema",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,1,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "base-fixed-rejection-trailing-byte",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,120] = .error (.raw .trailingBytes)",
+      "scope": "r0 literal replay through extension"
+    },
+    {
+      "name": "r1-wrongCode-encode",
+      "proposition": "RejectX.encode (.legacyInbound .wrongCode) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"
+    },
+    {
+      "name": "r1-wrongCode-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.legacyInbound .wrongCode)"
+    },
+    {
+      "name": "r0-rejects-wrongCode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-wrongCode-prefix-0",
+      "proposition": "RejectX.decode [] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-1",
+      "proposition": "RejectX.decode [76] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-2",
+      "proposition": "RejectX.decode [76,80] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-3",
+      "proposition": "RejectX.decode [76,80,82] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-4",
+      "proposition": "RejectX.decode [76,80,82,84] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-5",
+      "proposition": "RejectX.decode [76,80,82,84,1] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-6",
+      "proposition": "RejectX.decode [76,80,82,84,1,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-7",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-8",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-9",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-10",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-11",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-12",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-13",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-14",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-15",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-16",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-17",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-18",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-19",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-20",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-21",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-22",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-23",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-24",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-25",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-26",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-27",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-28",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-29",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-30",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-31",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-32",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-33",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-34",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-35",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-36",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-37",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-38",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-39",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-40",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-41",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-42",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-43",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-44",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-45",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-46",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-47",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-48",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-49",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-50",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-prefix-51",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-wrongCode-trailing",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .trailingBytes)"
+    },
+    {
+      "name": "r1-malformed-encode",
+      "proposition": "RejectX.encode (.legacyInbound .malformed) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"
+    },
+    {
+      "name": "r1-malformed-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.legacyInbound .malformed)"
+    },
+    {
+      "name": "r0-rejects-malformed",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-malformed-prefix-0",
+      "proposition": "RejectX.decode [] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-1",
+      "proposition": "RejectX.decode [76] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-2",
+      "proposition": "RejectX.decode [76,80] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-3",
+      "proposition": "RejectX.decode [76,80,82] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-4",
+      "proposition": "RejectX.decode [76,80,82,84] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-5",
+      "proposition": "RejectX.decode [76,80,82,84,1] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-6",
+      "proposition": "RejectX.decode [76,80,82,84,1,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-7",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-8",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-9",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-10",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-11",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-12",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-13",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-14",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-15",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-malformed-prefix-16",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-17",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-18",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-19",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-20",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-21",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-22",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-23",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-24",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-25",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-26",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-27",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-28",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-29",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-30",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-31",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-32",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-33",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-34",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-35",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-36",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-37",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-38",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-39",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-40",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-41",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-42",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-43",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-44",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-45",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-46",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-47",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-48",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-49",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-50",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-prefix-51",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-malformed-trailing",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .trailingBytes)"
+    },
+    {
+      "name": "r1-unknownId-encode",
+      "proposition": "RejectX.encode (.legacyInbound .unknownId) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"
+    },
+    {
+      "name": "r1-unknownId-decode",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.legacyInbound .unknownId)"
+    },
+    {
+      "name": "r0-rejects-unknownId",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-unknownId-prefix-0",
+      "proposition": "RejectX.decode [] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-1",
+      "proposition": "RejectX.decode [76] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-2",
+      "proposition": "RejectX.decode [76,80] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-3",
+      "proposition": "RejectX.decode [76,80,82] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-4",
+      "proposition": "RejectX.decode [76,80,82,84] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-5",
+      "proposition": "RejectX.decode [76,80,82,84,1] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-6",
+      "proposition": "RejectX.decode [76,80,82,84,1,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-7",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-8",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-9",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-10",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-11",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-12",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-13",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-14",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-15",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0] = .error (.raw .truncated)"
+    },
+    {
+      "name": "r1-unknownId-prefix-16",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-17",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-18",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-19",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-20",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-21",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-22",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-23",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-24",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-25",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-26",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-27",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-28",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-29",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-30",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-31",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-32",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-33",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-34",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-35",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-36",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-37",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-38",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-39",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-40",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-41",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-42",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-43",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-44",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-45",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-46",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-47",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-48",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-49",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-50",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-prefix-51",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .impossibleCount)"
+    },
+    {
+      "name": "r1-unknownId-trailing",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.raw .trailingBytes)"
+    },
+    {
+      "name": "r1-invalid-code0",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-code255",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-code259",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,3,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-kind12",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,12,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-a",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-b",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-reserved1",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0] = .error .reservedWord"
+    },
+    {
+      "name": "r1-invalid-reserved2",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord"
+    },
+    {
+      "name": "r1-invalid-reserved-before-code",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0] = .error .reservedWord"
+    },
+    {
+      "name": "r1-invalid-no-codec-alias",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-no-refusal-alias",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode"
+    },
+    {
+      "name": "r1-invalid-schema3",
+      "proposition": "RejectX.decode [76,80,82,84,1,0,0,0,3,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema"
+    }
+  ]
+}

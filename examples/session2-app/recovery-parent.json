@@ -1,0 +1,85 @@
+{
+  "scope": "Independent source-derived recovery expectations, frozen before Session2 recovery fixture execution; not test results",
+  "bindings": {
+    "packages/lakeport-web/LakeportWeb/Session2/Control.lean": "4047ef24c36704495192fcd8184374702b807b18b4462e937a3ee30731ac8c24",
+    "packages/lakeport-web/LakeportWeb/Session2/Recovery.lean": "84fc9bab04d93023f99cafecffde5a80a8645cd2ef19e0a2da53b65ae082bcf9",
+    "packages/lakeport-web/LakeportWeb/Session2/Step.lean": "c2d76690b114eec6b13ba02e909f42384552ed7e5a7d5dc651189dc36cb79e8f",
+    "packages/lakeport-host/LakeportHost/Renderer/Machine.lean": "d718d5bc0f991bcfe9d047fd664ad56794264f8181796c0f71705c0a118bfb57",
+    "examples/session2-app/FirstPath.lean": "26e9a7aac605d8e6a657d70a16cd4e6da3eea3e36ab5518d3ff895da50f86b98"
+  },
+  "common_prefix": "FirstPath boot seq0, ack seq1/gen1/cid0, named10 at seq2 produces two held commands at gen2/cid1/nextSeq3",
+  "cases": [
+    {
+      "name": "held-remount-preserves-images",
+      "input": "presentationFailed seq3/gen2",
+      "expected": {
+        "phase": "awaitRemountAck 3",
+        "generation": 3,
+        "commit": 1,
+        "nextSeq": 4,
+        "heldCommands": "unchanged ordered two commands",
+        "publicCommands": [],
+        "snapshot": null,
+        "domain": "unchanged"
+      }
+    },
+    {
+      "name": "remount-ack-issues-original-once",
+      "input": "ack seq4/gen3/cid1 after remount",
+      "expected": {
+        "phase": "idle",
+        "nextSeq": 5,
+        "held": null,
+        "releasedThrough": 1,
+        "images": "FirstPath.image0 then image1",
+        "commandIds": [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "name": "stale-pre-remount-ack",
+      "input": "ack seq4/gen2/cid1 after remount",
+      "expected": {
+        "reason": "wrongAckGeneration",
+        "state": "exact prior",
+        "commands": []
+      }
+    },
+    {
+      "name": "second-failure-retains-undispatched-summary",
+      "input": "presentationFailed seq4/gen3 after remount",
+      "expected": {
+        "phase": "retired",
+        "nextSeq": 5,
+        "held": null,
+        "undispatched": {
+          "commitId": 1,
+          "count": 2
+        },
+        "commands": []
+      }
+    },
+    {
+      "name": "remount-delivery-capacity-stutter",
+      "input": "presentationFailed seq3/gen2 with modeled capacity verdict",
+      "expected": {
+        "state": "exact original awaitAck 2 with both held commands",
+        "nextSeq": 3,
+        "commands": [],
+        "retry": "same seq3 may prepare remount again"
+      }
+    }
+  ],
+  "limitations": [
+    "No physical DOM, bytes, allocation-success or C copy claim. Successful remount fixture must use actual renderer result, never supplied ops.",
+    "Preflight is a separately planned versioned modeled verdict; these cases use current post-preparation verdict semantics."
+  ]
+}

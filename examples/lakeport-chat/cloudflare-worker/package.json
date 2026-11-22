@@ -1,0 +1,24 @@
+{
+  "name": "lakeport-harbor-chat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --ip 0.0.0.0 --port 8787",
+    "db:migrate:local": "wrangler d1 migrations apply lakeport-harbor-chat-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply lakeport-harbor-chat-db --remote",
+    "deploy": "wrangler deploy",
+    "test": "node scripts/gen-seed-data.mjs --check && node --experimental-strip-types --no-warnings --test test/policy-wasm.test.mjs test/lp1-codec.test.mjs test/worker-e2e.test.mjs",
+    "seed:gen": "node scripts/gen-seed-data.mjs",
+    "typecheck": "tsc --noEmit",
+    "backend:build": "node scripts/build-backend.mjs",
+    "predev": "npm run backend:build",
+    "predeploy": "npm run backend:build",
+    "pretest": "npm run backend:build"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261113.1",
+    "typescript": "^7.0.2",
+    "undici": "^8.12.4",
+    "wrangler": "^4.162.0"
+  }
+}

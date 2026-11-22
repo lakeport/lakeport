@@ -1,0 +1,374 @@
+/* Lakeport Motion, Virtualization & Native Navigation Showcase Stylesheet */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background-color: #0b0e17;
+  color: #e6edf7;
+  font-family: sans-serif;
+  padding-top: var(--safe-area-inset-top, 0px);
+  padding-bottom: var(--safe-area-inset-bottom, 0px);
+  padding-left: var(--safe-area-inset-left, 0px);
+  padding-right: var(--safe-area-inset-right, 0px);
+}
+
+.rootLight {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background-color: #f4f7fb;
+  color: #111827;
+  font-family: sans-serif;
+  padding-top: var(--safe-area-inset-top, 0px);
+  padding-bottom: var(--safe-area-inset-bottom, 0px);
+  padding-left: var(--safe-area-inset-left, 0px);
+  padding-right: var(--safe-area-inset-right, 0px);
+}
+
+.menuBar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 16px;
+  background-color: #111827;
+  border-bottom: 1px solid #243045;
+  font-size: 13px;
+}
+
+.menuTitle {
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.topBar {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 20px;
+  background-color: #121826;
+  border-bottom: 1px solid #243045;
+}
+
+.brandTitle {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.brandSub {
+  font-size: 12px;
+  color: #94a3b8;
+  margin: 2px 0 0 0;
+}
+
+.tabBar {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  padding: 10px 20px;
+  background-color: #0f1522;
+  border-bottom: 1px solid #243045;
+}
+
+.tabBtn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #2b3852;
+  background-color: #182235;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabBtnActive {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #3b82f6;
+  background-color: #1d4ed8;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 20px;
+  flex: 1;
+}
+
+.hudRow {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.statPill {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background-color: #161f33;
+  border: 1px solid #263552;
+  min-width: 118px;
+}
+
+.statLabel {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.statVal {
+  font-size: 16px;
+  font-weight: 700;
+  color: #60a5fa;
+}
+
+.controlsRow {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn {
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid #334155;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.btnPrimary {
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid #2563eb;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.viewport {
+  height: 440px;
+  overflow-y: auto;
+  border: 1px solid #2b3a55;
+  border-radius: 12px;
+  background-color: #0e1421;
+  position: relative;
+}
+
+.viewportHoriz {
+  height: 180px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid #2b3a55;
+  border-radius: 12px;
+  background-color: #0e1421;
+  display: flex;
+  flex-direction: row;
+}
+
+.track {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.trackHoriz {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: 100%;
+}
+
+.spacer {
+  height: var(--lp-spacer-px, 0px);
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.spacerHoriz {
+  width: var(--lp-spacer-px, 0px);
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.stickyHeader {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 8px 14px;
+  background-color: #1d2b45;
+  border-bottom: 1px solid #334a73;
+  font-size: 12px;
+  font-weight: 700;
+  color: #93c5fd;
+}
+
+.row {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid #1c263b;
+  background-color: #111829;
+  box-sizing: border-box;
+}
+
+.rowSection {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid #2b3f66;
+  background-color: #17233b;
+  color: #93c5fd;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+.rowTitle {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rowMeta {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.gridBody {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px;
+}
+
+.gridCard {
+  width: 220px;
+  height: 128px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #283652;
+  background-color: #151f33;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+}
+
+.horizCard {
+  width: 160px;
+  height: 140px;
+  margin-right: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #283652;
+  background-color: #151f33;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+}
+
+.panel {
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid #263552;
+  background-color: #131b2d;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panelTitle {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.motionStage {
+  min-height: 220px;
+  border-radius: 12px;
+  border: 1px dashed #334a73;
+  background-color: #0c1220;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+}
+
+.springCard {
+  width: 280px;
+  padding: 20px;
+  border-radius: 14px;
+  background-color: #1d4ed8;
+  color: #ffffff;
+  border: 1px solid #60a5fa;
+  cursor: grab;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.splitShell {
+  display: flex;
+  flex-direction: row;
+  gap: 14px;
+}
+
+.splitSidebar {
+  width: 240px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid #263552;
+  background-color: #111829;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.splitDetail {
+  flex: 1;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid #263552;
+  background-color: #131b2d;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sheetBackdrop {
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid #3b82f6;
+  background-color: #172544;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheetGrabber {
+  width: 48px;
+  height: 5px;
+  border-radius: 4px;
+  background-color: #64748b;
+  align-self: center;
+}

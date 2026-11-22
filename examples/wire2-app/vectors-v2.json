@@ -1,0 +1,2679 @@
+{
+  "version": 2,
+  "scope": "Expanded independently constructed finite codec corpus; v1 remains seed-only history; no owner codec called during generation",
+  "seed_sha256": "722a35cd9cc683c764bc0a83a65cc40241142b44dc49c93d1b297f26b1315bd2",
+  "tables_sha256": "8081f6c0c6e8816681669270397768047a27977d630c5ef68eed6f486dd5c19a",
+  "checks": [
+    {
+      "name": "pack-length0-encode",
+      "proposition": "Pack.encode [] = .ok (⟨0,[]⟩ : Pack.Image)",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length0-decode",
+      "proposition": "Pack.decode (⟨0,[]⟩ : Pack.Image) = .ok []",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length1-encode",
+      "proposition": "Pack.encode [1] = .ok (⟨1,[1]⟩ : Pack.Image)",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length1-decode",
+      "proposition": "Pack.decode (⟨1,[1]⟩ : Pack.Image) = .ok [1]",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length2-encode",
+      "proposition": "Pack.encode [1,2] = .ok (⟨2,[513]⟩ : Pack.Image)",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length2-decode",
+      "proposition": "Pack.decode (⟨2,[513]⟩ : Pack.Image) = .ok [1,2]",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length3-encode",
+      "proposition": "Pack.encode [1,2,3] = .ok (⟨3,[197121]⟩ : Pack.Image)",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length3-decode",
+      "proposition": "Pack.decode (⟨3,[197121]⟩ : Pack.Image) = .ok [1,2,3]",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length4-encode",
+      "proposition": "Pack.encode [1,2,3,4] = .ok (⟨4,[67305985]⟩ : Pack.Image)",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length4-decode",
+      "proposition": "Pack.decode (⟨4,[67305985]⟩ : Pack.Image) = .ok [1,2,3,4]",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length5-encode",
+      "proposition": "Pack.encode [1,2,3,4,5] = .ok (⟨5,[67305985,5]⟩ : Pack.Image)",
+      "category": "pack"
+    },
+    {
+      "name": "pack-length5-decode",
+      "proposition": "Pack.decode (⟨5,[67305985,5]⟩ : Pack.Image) = .ok [1,2,3,4,5]",
+      "category": "pack"
+    },
+    {
+      "name": "pack-missing",
+      "proposition": "Pack.decode ⟨1,[]⟩ = .error .wrongCount",
+      "category": "pack-negative"
+    },
+    {
+      "name": "pack-extra-zero",
+      "proposition": "Pack.decode ⟨0,[0]⟩ = .error .wrongCount",
+      "category": "pack-negative"
+    },
+    {
+      "name": "pack-max-length-short-words",
+      "proposition": "Pack.decode ⟨4294967295,[]⟩ = .error .wrongCount",
+      "category": "pack-negative"
+    },
+    {
+      "name": "pack-count-before-padding",
+      "proposition": "Pack.decode ⟨1,[256,0]⟩ = .error .wrongCount",
+      "category": "pack-negative"
+    },
+    {
+      "name": "pack-padding-byte1",
+      "proposition": "Pack.decode ⟨1,[256]⟩ = .error .nonzeroPadding",
+      "category": "pack-negative"
+    },
+    {
+      "name": "pack-padding-byte2",
+      "proposition": "Pack.decode ⟨1,[65536]⟩ = .error .nonzeroPadding",
+      "category": "pack-negative"
+    },
+    {
+      "name": "pack-padding-byte3",
+      "proposition": "Pack.decode ⟨1,[16777216]⟩ = .error .nonzeroPadding",
+      "category": "pack-negative"
+    },
+    {
+      "name": "checkedNat-0",
+      "proposition": "Pack.checkedNat 0 = .ok 0",
+      "category": "narrowing"
+    },
+    {
+      "name": "checkedNat-4294967295",
+      "proposition": "Pack.checkedNat 4294967295 = .ok 4294967295",
+      "category": "narrowing"
+    },
+    {
+      "name": "checkedNat-4294967296",
+      "proposition": "Pack.checkedNat 4294967296 = .error .outOfRange",
+      "category": "narrowing"
+    },
+    {
+      "name": "checkedNat-4294967297",
+      "proposition": "Pack.checkedNat 4294967297 = .error .outOfRange",
+      "category": "narrowing"
+    },
+    {
+      "name": "request-capture-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.capture 6 5 .input 7 \"λ🙂\" .captured⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-capture-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130] = .ok (⟨⟨1,2,3⟩,4,.capture 6 5 .input 7 \"λ🙂\" .captured⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-ack-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.ack 5 6⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,7,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-ack-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,7,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.ack 5 6⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-presentationFailed-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.presentationFailed 5⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-presentationFailed-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.presentationFailed 5⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-recoverHostInvariant-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.recoverHostInvariant 5⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-recoverHostInvariant-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.recoverHostInvariant 5⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-named-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.named 9 [1,2,3,4,5]⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-named-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.named 9 [1,2,3,4,5]⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-drain-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.drain⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-drain-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.drain⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-retire-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.retire⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-retire-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.retire⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-initialize-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.initialize⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-initialize-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .ok (⟨⟨1,2,3⟩,4,.initialize⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-invalid-click-payload-remains-decodable-encode",
+      "proposition": "Request2.encode (⟨⟨1,2,3⟩,4,.capture 6 5 .click 0 \"x\" .captured⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,120]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-invalid-click-payload-remains-decodable-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,120] = .ok (⟨⟨1,2,3⟩,4,.capture 6 5 .click 0 \"x\" .captured⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-max-u32-distinct-fields-encode",
+      "proposition": "Request2.encode (⟨⟨4294967295,17,29⟩,4294967295,.ack 4294967295 23⟩ : Request2.Request) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,7,0,0,0,255,255,255,255,17,0,0,0,29,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255,23,0,0,0,0,0,0,0]",
+      "category": "request-positive"
+    },
+    {
+      "name": "request-max-u32-distinct-fields-decode",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,7,0,0,0,255,255,255,255,17,0,0,0,29,0,0,0,255,255,255,255,0,0,0,0,255,255,255,255,23,0,0,0,0,0,0,0] = .ok (⟨⟨4294967295,17,29⟩,4294967295,.ack 4294967295 23⟩ : Request2.Request)",
+      "category": "request-positive"
+    },
+    {
+      "name": "schema1-to-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,1,0,0,0,1,0,0,0,7,4,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-capture",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "capture-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "capture-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "capture-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-ack",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,7,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "ack-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,7,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,5,0,0,0,6,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "ack-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "ack-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-presentationFailed",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "presentationFailed-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "presentationFailed-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "presentationFailed-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-recoverHostInvariant",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "recoverHostInvariant-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "recoverHostInvariant-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "recoverHostInvariant-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-named",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "named-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-drain",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "drain-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "drain-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "drain-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-retire",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "retire-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "retire-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "retire-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema2-to-frozen-schema1-initialize",
+      "proposition": "Wire.Request.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1024-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1025-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,1,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1026-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,2,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1027-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,3,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1028-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1029-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,5,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1030-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,6,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "schema1-tag-1031-under-schema2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,4,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "schema"
+    },
+    {
+      "name": "initialize-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "initialize-short-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,4,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "initialize-arity-before-reserved",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,6,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "unknown-tag",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,8,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-maxlen-short-words",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,7,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,255,255,255,255,0,0,0,0] = .error (.pack .wrongCount)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-extra-words",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,8,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error (.pack .wrongCount)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-count-before-padding",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0] = .error (.pack .wrongCount)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-padding-1",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,8,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0] = .error (.pack .nonzeroPadding)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-padding-2",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,8,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0] = .error (.pack .nonzeroPadding)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "named-padding-3",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,8,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0] = .error (.pack .nonzeroPadding)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "capture-reserved-before-kind-origin",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,1,0,0,0,5,0,0,0,6,0,0,0,99,0,0,0,7,0,0,0,99,0,0,0,1,0,0,0,1,0,0,0,120] = .error .reservedWord",
+      "category": "malformed-request"
+    },
+    {
+      "name": "capture-kind-before-origin",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,99,0,0,0,7,0,0,0,99,0,0,0,1,0,0,0,1,0,0,0,120] = .error .invalidKind",
+      "category": "malformed-request"
+    },
+    {
+      "name": "capture-invalid-origin",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,99,0,0,0,1,0,0,0,1,0,0,0,120] = .error .invalidOrigin",
+      "category": "malformed-request"
+    },
+    {
+      "name": "schema-before-tag-arity",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,1,0,0,0,1,0,0,0,8,36,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "malformed-request"
+    },
+    {
+      "name": "raw-magic-before-schema",
+      "proposition": "Request2.decode [77,80,82,84,1,0,0,0,1,0,0,0,1,0,0,0,8,36,0,0,0,0,0,0,0,0,0,0] = .error (.raw .badMagic)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "raw-version-before-schema",
+      "proposition": "Request2.decode [76,80,82,84,99,0,0,0,1,0,0,0,1,0,0,0,8,36,0,0,0,0,0,0,0,0,0,0] = .error (.raw .badVersion)",
+      "category": "malformed-request"
+    },
+    {
+      "name": "rejection-transport-malformed-encode",
+      "proposition": "Reject.encode (.transport .malformed) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-malformed-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .malformed)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-epoch-encode",
+      "proposition": "Reject.encode (.transport .epoch) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-epoch-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .epoch)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-sequence-encode",
+      "proposition": "Reject.encode (.transport .sequence) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-sequence-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .sequence)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-deadTarget-encode",
+      "proposition": "Reject.encode (.transport .deadTarget) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-deadTarget-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .deadTarget)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-disabled-encode",
+      "proposition": "Reject.encode (.transport .disabled) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-disabled-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .disabled)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongKind-encode",
+      "proposition": "Reject.encode (.transport .wrongKind) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongKind-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .wrongKind)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-oldValueGeneration-encode",
+      "proposition": "Reject.encode (.transport .oldValueGeneration) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-oldValueGeneration-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .oldValueGeneration)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-compositionSequence-encode",
+      "proposition": "Reject.encode (.transport .compositionSequence) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-compositionSequence-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .compositionSequence)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-busy-encode",
+      "proposition": "Reject.encode (.transport .busy) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-busy-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .busy)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-desync-encode",
+      "proposition": "Reject.encode (.transport .desync) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-desync-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .desync)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongPhase-encode",
+      "proposition": "Reject.encode (.transport .wrongPhase) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongPhase-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .wrongPhase)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongAckPhase-encode",
+      "proposition": "Reject.encode (.transport .wrongAckPhase) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongAckPhase-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .wrongAckPhase)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongAckGeneration-encode",
+      "proposition": "Reject.encode (.transport .wrongAckGeneration) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongAckGeneration-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .wrongAckGeneration)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongAckCommit-encode",
+      "proposition": "Reject.encode (.transport .wrongAckCommit) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongAckCommit-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .wrongAckCommit)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongRecoveryGeneration-encode",
+      "proposition": "Reject.encode (.transport .wrongRecoveryGeneration) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-wrongRecoveryGeneration-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .wrongRecoveryGeneration)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-retired-encode",
+      "proposition": "Reject.encode (.transport .retired) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-transport-retired-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.transport .retired)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-busy-encode",
+      "proposition": "Reject.encode (.refused .busy) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-busy-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .busy)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-halted-encode",
+      "proposition": "Reject.encode (.refused .halted) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-halted-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .halted)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-deferred-encode",
+      "proposition": "Reject.encode (.refused .deferred) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-deferred-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .deferred)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeWrongCode-encode",
+      "proposition": "Reject.encode (.refused .routeWrongCode) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeWrongCode-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .routeWrongCode)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeUnknownCode-encode",
+      "proposition": "Reject.encode (.refused .routeUnknownCode) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeUnknownCode-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .routeUnknownCode)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeNoncanonical-encode",
+      "proposition": "Reject.encode (.refused .routeNoncanonical) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeNoncanonical-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .routeNoncanonical)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeStale-encode",
+      "proposition": "Reject.encode (.refused .routeStale) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-routeStale-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .routeStale)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-activationMissingCode-encode",
+      "proposition": "Reject.encode (.refused .activationMissingCode) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-activationMissingCode-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .activationMissingCode)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-activationParameterCode-encode",
+      "proposition": "Reject.encode (.refused .activationParameterCode) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-activationParameterCode-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .activationParameterCode)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-activationParameterIllTyped-encode",
+      "proposition": "Reject.encode (.refused .activationParameterIllTyped) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-activationParameterIllTyped-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .activationParameterIllTyped)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyNoRoute-encode",
+      "proposition": "Reject.encode (.refused .legacyNoRoute) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyNoRoute-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .legacyNoRoute)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyInvalidMappedView-encode",
+      "proposition": "Reject.encode (.refused .legacyInvalidMappedView) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyInvalidMappedView-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .legacyInvalidMappedView)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyEmptyDrain-encode",
+      "proposition": "Reject.encode (.refused .legacyEmptyDrain) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyEmptyDrain-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .legacyEmptyDrain)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyUnready-encode",
+      "proposition": "Reject.encode (.refused .legacyUnready) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-refused-legacyUnready-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,3,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.refused .legacyUnready)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-truncated-encode",
+      "proposition": "Reject.encode (.inboundCodec .truncated) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-truncated-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .truncated)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-badMagic-encode",
+      "proposition": "Reject.encode (.inboundCodec .badMagic) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-badMagic-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .badMagic)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-badVersion-encode",
+      "proposition": "Reject.encode (.inboundCodec .badVersion) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-badVersion-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .badVersion)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-badTag-encode",
+      "proposition": "Reject.encode (.inboundCodec .badTag) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-badTag-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .badTag)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-nonCanonicalNat-encode",
+      "proposition": "Reject.encode (.inboundCodec .nonCanonicalNat) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-nonCanonicalNat-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .nonCanonicalNat)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-malformedUTF8-encode",
+      "proposition": "Reject.encode (.inboundCodec .malformedUTF8) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-malformedUTF8-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .malformedUTF8)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-trailingBytes-encode",
+      "proposition": "Reject.encode (.inboundCodec .trailingBytes) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-trailingBytes-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .trailingBytes)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-tooLarge-encode",
+      "proposition": "Reject.encode (.inboundCodec .tooLarge) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-tooLarge-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .tooLarge)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-tooDeep-encode",
+      "proposition": "Reject.encode (.inboundCodec .tooDeep) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-tooDeep-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .tooDeep)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-natTooWide-encode",
+      "proposition": "Reject.encode (.inboundCodec .natTooWide) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-inboundCodec-natTooWide-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.inboundCodec .natTooWide)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-resource-allocationExhausted-encode",
+      "proposition": "Reject.encode (.resource .allocationExhausted) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-resource-allocationExhausted-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.resource .allocationExhausted)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-resource-wireValueOutOfRange-encode",
+      "proposition": "Reject.encode (.resource .wireValueOutOfRange) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-resource-wireValueOutOfRange-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.resource .wireValueOutOfRange)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-resource-identifierExhausted-encode",
+      "proposition": "Reject.encode (.resource .identifierExhausted) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-resource-identifierExhausted-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.resource .identifierExhausted)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawTooLarge-encode",
+      "proposition": "Reject.encode (.requestDecode .rawTooLarge) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawTooLarge-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawTooLarge)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawTruncated-encode",
+      "proposition": "Reject.encode (.requestDecode .rawTruncated) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawTruncated-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawTruncated)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadMagic-encode",
+      "proposition": "Reject.encode (.requestDecode .rawBadMagic) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadMagic-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawBadMagic)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadVersion-encode",
+      "proposition": "Reject.encode (.requestDecode .rawBadVersion) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawBadVersion-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawBadVersion)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawMalformedUTF8-encode",
+      "proposition": "Reject.encode (.requestDecode .rawMalformedUTF8) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawMalformedUTF8-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawMalformedUTF8)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawTrailingBytes-encode",
+      "proposition": "Reject.encode (.requestDecode .rawTrailingBytes) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawTrailingBytes-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawTrailingBytes)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawImpossibleCount-encode",
+      "proposition": "Reject.encode (.requestDecode .rawImpossibleCount) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-rawImpossibleCount-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .rawImpossibleCount)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidSchema-encode",
+      "proposition": "Reject.encode (.requestDecode .invalidSchema) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidSchema-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .invalidSchema)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidRecord-encode",
+      "proposition": "Reject.encode (.requestDecode .invalidRecord) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidRecord-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .invalidRecord)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidKind-encode",
+      "proposition": "Reject.encode (.requestDecode .invalidKind) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidKind-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .invalidKind)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidOrigin-encode",
+      "proposition": "Reject.encode (.requestDecode .invalidOrigin) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-invalidOrigin-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .invalidOrigin)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-reservedWord-encode",
+      "proposition": "Reject.encode (.requestDecode .reservedWord) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-reservedWord-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .reservedWord)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-packWrongCount-encode",
+      "proposition": "Reject.encode (.requestDecode .packWrongCount) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-packWrongCount-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .packWrongCount)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-packNonzeroPadding-encode",
+      "proposition": "Reject.encode (.requestDecode .packNonzeroPadding) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-requestDecode-packNonzeroPadding-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.requestDecode .packNonzeroPadding)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-truncated-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .truncated) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-truncated-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .truncated)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-badMagic-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .badMagic) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,1,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-badMagic-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,1,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .badMagic)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-badVersion-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .badVersion) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,2,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-badVersion-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,2,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .badVersion)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-badTag-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .badTag) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,3,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-badTag-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,3,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .badTag)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-nonCanonicalNat-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .nonCanonicalNat) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,4,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-nonCanonicalNat-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,4,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .nonCanonicalNat)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-malformedUTF8-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .malformedUTF8) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,5,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-malformedUTF8-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,5,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .malformedUTF8)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-trailingBytes-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .trailingBytes) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,6,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-trailingBytes-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,6,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .trailingBytes)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-tooLarge-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .tooLarge) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,7,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-tooLarge-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,7,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .tooLarge)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-tooDeep-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .tooDeep) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,8,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-tooDeep-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,8,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .tooDeep)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-natTooWide-encode",
+      "proposition": "Reject.encode (.commandCodec 4294967295 .natTooWide) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,9,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandCodec-natTooWide-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,9,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandCodec 4294967295 .natTooWide)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-wrongModuleEpoch-encode",
+      "proposition": "Reject.encode (.wrongModuleEpoch) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-wrongModuleEpoch-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.wrongModuleEpoch)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandTooMany-encode",
+      "proposition": "Reject.encode (.commandTooMany) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandTooMany-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandTooMany)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandNotCommand-encode",
+      "proposition": "Reject.encode (.commandNotCommand 4294967295) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandNotCommand-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandNotCommand 4294967295)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandTotalTooLarge-encode",
+      "proposition": "Reject.encode (.commandTotalTooLarge) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-commandTotalTooLarge-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.commandTotalTooLarge)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-capacity-unequal-encode",
+      "proposition": "Reject.encode (.capacity 17 29) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-capacity-unequal-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.capacity 17 29)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-capacity-max-encode",
+      "proposition": "Reject.encode (.capacity 4294967295 4294967295) = .ok [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0]",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-capacity-max-decode",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0] = .ok (.capacity 4294967295 4294967295)",
+      "category": "rejection-positive"
+    },
+    {
+      "name": "rejection-invalid-0-16",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-1-10",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-1-255",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-1-260",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,4,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-2-10",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-3-1",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-4-1",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-5-1",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-6-10",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-7-1",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-8-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-9-1",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-10-14",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-invalid-11-0",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-0-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-0-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-1-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-1-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-2-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-2-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-3-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-3-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-4-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-4-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-7-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-7-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-8-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-8-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-10-2",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-unused-10-3",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-commandNotCommand-unused-b",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,5,0,0,0,0,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-commandCodec-unused-b",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,6,0,0,0,0,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidCode",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-reserved-4",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-reserved-5",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-reserved-before-code",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0] = .error .reservedWord",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-arity-before-reserved",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,5,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,99,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidRecord",
+      "category": "malformed-rejection"
+    },
+    {
+      "name": "rejection-wrong-schema",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,1,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema",
+      "category": "schema"
+    },
+    {
+      "name": "unicode-request-proper-prefix-0",
+      "proposition": "(match Request2.decode [] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-1",
+      "proposition": "(match Request2.decode [76] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-2",
+      "proposition": "(match Request2.decode [76,80] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-3",
+      "proposition": "(match Request2.decode [76,80,82] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-4",
+      "proposition": "(match Request2.decode [76,80,82,84] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-5",
+      "proposition": "(match Request2.decode [76,80,82,84,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-6",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-7",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-8",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-9",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-10",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-11",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-12",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-13",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-14",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-15",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-16",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-17",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-18",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-19",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-20",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-21",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-22",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-23",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-24",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-25",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-26",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-27",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-28",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-29",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-30",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-31",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-32",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-33",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-34",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-35",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-36",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-37",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-38",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-39",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-40",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-41",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-42",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-43",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-44",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-45",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-46",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-47",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-48",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-49",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-50",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-51",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-52",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-53",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-54",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-55",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-56",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-57",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-58",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-59",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-60",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-61",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-62",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-63",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-64",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-65",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-66",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-67",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-68",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-69",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-70",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-71",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-72",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-73",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-74",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-75",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-76",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-proper-prefix-77",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "unicode-request-trailing-byte",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,6,0,0,0,206,187,240,159,153,130,120] = .error (.raw .trailingBytes)",
+      "category": "trailing"
+    },
+    {
+      "name": "named-request-proper-prefix-0",
+      "proposition": "(match Request2.decode [] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-1",
+      "proposition": "(match Request2.decode [76] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-2",
+      "proposition": "(match Request2.decode [76,80] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-3",
+      "proposition": "(match Request2.decode [76,80,82] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-4",
+      "proposition": "(match Request2.decode [76,80,82,84] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-5",
+      "proposition": "(match Request2.decode [76,80,82,84,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-6",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-7",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-8",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-9",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-10",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-11",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-12",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-13",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-14",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-15",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-16",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-17",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-18",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-19",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-20",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-21",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-22",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-23",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-24",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-25",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-26",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-27",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-28",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-29",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-30",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-31",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-32",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-33",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-34",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-35",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-36",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-37",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-38",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-39",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-40",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-41",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-42",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-43",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-44",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-45",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-46",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-47",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-48",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-49",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-50",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-51",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-52",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-53",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-54",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-55",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-56",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-57",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-58",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-59",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-60",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-61",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-62",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-proper-prefix-63",
+      "proposition": "(match Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "named-request-trailing-byte",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,9,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,5,0,0,0,1,2,3,4,5,0,0,0,0,0,0,0,120] = .error (.raw .trailingBytes)",
+      "category": "trailing"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-0",
+      "proposition": "(match Reject.decode [] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-1",
+      "proposition": "(match Reject.decode [76] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-2",
+      "proposition": "(match Reject.decode [76,80] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-3",
+      "proposition": "(match Reject.decode [76,80,82] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-4",
+      "proposition": "(match Reject.decode [76,80,82,84] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-5",
+      "proposition": "(match Reject.decode [76,80,82,84,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-6",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-7",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-8",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-9",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-10",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-11",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-12",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-13",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-14",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-15",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-16",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-17",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-18",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-19",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-20",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-21",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-22",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-23",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-24",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-25",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-26",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-27",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-28",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-29",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-30",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-31",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-32",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-33",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-34",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-35",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-36",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-37",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-38",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-39",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-40",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-41",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-42",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-43",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-44",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-45",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-46",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-47",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-48",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-49",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-50",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-proper-prefix-51",
+      "proposition": "(match Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0] with | .error _ => true | _ => false) = true",
+      "category": "strict-prefix"
+    },
+    {
+      "name": "fixed-rejection-trailing-byte",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,120] = .error (.raw .trailingBytes)",
+      "category": "trailing"
+    },
+    {
+      "name": "enum-Transport-malformed",
+      "proposition": "Reject.Transport.code .malformed = 0",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-epoch",
+      "proposition": "Reject.Transport.code .epoch = 1",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-sequence",
+      "proposition": "Reject.Transport.code .sequence = 2",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-deadTarget",
+      "proposition": "Reject.Transport.code .deadTarget = 3",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-disabled",
+      "proposition": "Reject.Transport.code .disabled = 4",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-wrongKind",
+      "proposition": "Reject.Transport.code .wrongKind = 5",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-oldValueGeneration",
+      "proposition": "Reject.Transport.code .oldValueGeneration = 6",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-compositionSequence",
+      "proposition": "Reject.Transport.code .compositionSequence = 7",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-busy",
+      "proposition": "Reject.Transport.code .busy = 8",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-desync",
+      "proposition": "Reject.Transport.code .desync = 9",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-wrongPhase",
+      "proposition": "Reject.Transport.code .wrongPhase = 10",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-wrongAckPhase",
+      "proposition": "Reject.Transport.code .wrongAckPhase = 11",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-wrongAckGeneration",
+      "proposition": "Reject.Transport.code .wrongAckGeneration = 12",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-wrongAckCommit",
+      "proposition": "Reject.Transport.code .wrongAckCommit = 13",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-wrongRecoveryGeneration",
+      "proposition": "Reject.Transport.code .wrongRecoveryGeneration = 14",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Transport-retired",
+      "proposition": "Reject.Transport.code .retired = 15",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-busy",
+      "proposition": "Reject.Refusal.code .busy = 0",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-halted",
+      "proposition": "Reject.Refusal.code .halted = 1",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-deferred",
+      "proposition": "Reject.Refusal.code .deferred = 2",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-routeWrongCode",
+      "proposition": "Reject.Refusal.code .routeWrongCode = 3",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-routeUnknownCode",
+      "proposition": "Reject.Refusal.code .routeUnknownCode = 4",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-routeNoncanonical",
+      "proposition": "Reject.Refusal.code .routeNoncanonical = 5",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-routeStale",
+      "proposition": "Reject.Refusal.code .routeStale = 6",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-activationMissingCode",
+      "proposition": "Reject.Refusal.code .activationMissingCode = 7",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-activationParameterCode",
+      "proposition": "Reject.Refusal.code .activationParameterCode = 8",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-activationParameterIllTyped",
+      "proposition": "Reject.Refusal.code .activationParameterIllTyped = 9",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-legacyNoRoute",
+      "proposition": "Reject.Refusal.code .legacyNoRoute = 256",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-legacyInvalidMappedView",
+      "proposition": "Reject.Refusal.code .legacyInvalidMappedView = 257",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-legacyEmptyDrain",
+      "proposition": "Reject.Refusal.code .legacyEmptyDrain = 258",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Refusal-legacyUnready",
+      "proposition": "Reject.Refusal.code .legacyUnready = 259",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-truncated",
+      "proposition": "Reject.CodecError.code .truncated = 0",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-badMagic",
+      "proposition": "Reject.CodecError.code .badMagic = 1",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-badVersion",
+      "proposition": "Reject.CodecError.code .badVersion = 2",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-badTag",
+      "proposition": "Reject.CodecError.code .badTag = 3",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-nonCanonicalNat",
+      "proposition": "Reject.CodecError.code .nonCanonicalNat = 4",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-malformedUTF8",
+      "proposition": "Reject.CodecError.code .malformedUTF8 = 5",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-trailingBytes",
+      "proposition": "Reject.CodecError.code .trailingBytes = 6",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-tooLarge",
+      "proposition": "Reject.CodecError.code .tooLarge = 7",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-tooDeep",
+      "proposition": "Reject.CodecError.code .tooDeep = 8",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-CodecError-natTooWide",
+      "proposition": "Reject.CodecError.code .natTooWide = 9",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Resource-allocationExhausted",
+      "proposition": "Reject.Resource.code .allocationExhausted = 0",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Resource-wireValueOutOfRange",
+      "proposition": "Reject.Resource.code .wireValueOutOfRange = 1",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-Resource-identifierExhausted",
+      "proposition": "Reject.Resource.code .identifierExhausted = 2",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawTooLarge",
+      "proposition": "Reject.RequestDecode.code .rawTooLarge = 0",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawTruncated",
+      "proposition": "Reject.RequestDecode.code .rawTruncated = 1",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawBadMagic",
+      "proposition": "Reject.RequestDecode.code .rawBadMagic = 2",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawBadVersion",
+      "proposition": "Reject.RequestDecode.code .rawBadVersion = 3",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawMalformedUTF8",
+      "proposition": "Reject.RequestDecode.code .rawMalformedUTF8 = 4",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawTrailingBytes",
+      "proposition": "Reject.RequestDecode.code .rawTrailingBytes = 5",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-rawImpossibleCount",
+      "proposition": "Reject.RequestDecode.code .rawImpossibleCount = 6",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-invalidSchema",
+      "proposition": "Reject.RequestDecode.code .invalidSchema = 7",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-invalidRecord",
+      "proposition": "Reject.RequestDecode.code .invalidRecord = 8",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-invalidKind",
+      "proposition": "Reject.RequestDecode.code .invalidKind = 9",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-invalidOrigin",
+      "proposition": "Reject.RequestDecode.code .invalidOrigin = 10",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-reservedWord",
+      "proposition": "Reject.RequestDecode.code .reservedWord = 11",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-packWrongCount",
+      "proposition": "Reject.RequestDecode.code .packWrongCount = 12",
+      "category": "enum-exactness"
+    },
+    {
+      "name": "enum-RequestDecode-packNonzeroPadding",
+      "proposition": "Reject.RequestDecode.code .packNonzeroPadding = 13",
+      "category": "enum-exactness"
+    }
+  ],
+  "later_scope": "Actual Entry preflight/capacity and production model adapters remain excluded; invalid payload decoder success here does not move Session2 validity gate"
+}

@@ -1,0 +1,42 @@
+name = "workspace-board"
+version = "0.2.0"
+description = "Workspace Board: a responsive Kanban board authored in .lp TSX + standard CSS"
+keywords = ["lakeport", "example", "kanban"]
+license = "Apache-2.0"
+defaultTargets = ["WorkspaceBoard"]
+
+# External Lake package (path dependency; Reservoir/Git requires work the same way for Lake).
+[[require]]
+name = "ui-kit"
+path = "../ui-kit"
+
+[[lean_lib]]
+name = "WorkspaceBoard"
+srcDir = "src"
+roots = ["App"]
+
+# Lake ignores this table; the lakeport CLI reads it.
+[lakeport]
+bundleId = "dev.lakeport.workspaceboard"
+entry = "App"
+app = "App.app"
+css = "app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Workspace Board"
+description = "A simple, responsive Kanban task board."
+themeColor = "#4f46e5"
+loading = "Loading your board…"
+failure = "The board could not be started. Please refresh the page to try again."
+caps = { publicCap = 262144, heldCap = 262144 }
+# Echo every released save command back as named message 1 after 120 ms (host acknowledgement only).
+commandAck = { messageId = 1, delayMs = 120 }
+# Pre-rendered pages (Routes.parseAppUrl_root / _motion / _router prove each path parses to its route).
+ssgRoutes = ["/", "/motion", "/router"]
+
+[lakeport.android]
+applicationId = "dev.lakeport.workspaceboard"
+minSdk = 24

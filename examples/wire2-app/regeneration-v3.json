@@ -1,0 +1,17 @@
+{
+  "status": "exact-fixture-regeneration-pass",
+  "generator_sha256": "666c17a6f9619676a51993362a94dce0cf2e5ce7a4a0be70b861bacffa009df3",
+  "python": {
+    "path": "/usr/bin/python3",
+    "sha256": "e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f",
+    "version": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]"
+  },
+  "inputs": {
+    "vectors-v2.json": "c4ce56d434ad03a6640cbeffd5e1f2670230d450c5812b38a6c1c3731eebcf7f",
+    "vectors-supplement-v1.json": "00989a1ac4b40895829baa8282f98a3fe66b9f5ad4e9af47e017c1eb56114d0e"
+  },
+  "source_sha256": "6beedbf4e49e6298ed7beaaa3ffbb1d243f04f1b1456d982d68b940a696bdf2c",
+  "required_sha256": "0ea395f4a04e5ed3b3c23facdb55852c6995161b0b141c4c7568eb8355601971",
+  "propositions": 549,
+  "change_from_first_generator": "one derived DecidableEq(Except) instance only; expectations unchanged"
+}

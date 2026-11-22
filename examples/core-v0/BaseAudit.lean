@@ -1,0 +1,19 @@
+import App
+#print axioms AppSlice.initial_keys
+#print axioms AppSlice.initial_bound
+#print axioms AppSlice.preserved_keys
+#print axioms AppSlice.preserved_bound
+#print axioms AppSlice.rejection_atomic
+#print axioms AppSlice.stale_epoch
+#print axioms AppSlice.stale_ticket
+#print axioms AppSlice.adapter_keys
+#print axioms AppSlice.adapter_owner
+#print axioms AppSlice.adapter_counter
+#print axioms AppSlice.identity_stable
+#print axioms AppSlice.migration_keys
+#print axioms AppSlice.migration_bound
+#print axioms AppSlice.host_rejection_atomic
+#print axioms AppSlice.accepted_view_valid
+#print axioms AppSlice.restore_rejected
+#print axioms AppSlice.decode_atomic
+#print axioms AppSlice.allocated_row

@@ -1,0 +1,26 @@
+name = "lakeport-harbor-chat"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+[[d1_databases]]
+binding = "DB"
+database_name = "lakeport-harbor-chat-db"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
+[[durable_objects.bindings]]
+name = "CHAT_ROOM"
+class_name = "ChatRoomDO"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoomDO"]
+[[rules]]
+type = "Text"
+globs = ["**/*.sql"]
+fallthrough = true
+
+# Attachment support stays disabled until the frontend has shipped. Local integration
+# tests opt in explicitly; no bucket is created remotely by this configuration.
+[vars]
+ATTACHMENTS_V1 = "disabled"
+[[r2_buckets]]
+binding = "ATTACHMENTS"
+bucket_name = "lakeport-harbor-chat-attachments"

@@ -1,0 +1,183 @@
+{
+  "schema": 2,
+  "raw_version": 1,
+  "magic": 1414680652,
+  "common_numbers": [
+    "host.owner",
+    "host.lifetime",
+    "host.reload",
+    "transportSeq",
+    "reservedZero"
+  ],
+  "request_tags": {
+    "capture": 9216,
+    "ack": 9217,
+    "presentationFailed": 9218,
+    "recoverHostInvariant": 9219,
+    "named": 9220,
+    "drain": 9221,
+    "retire": 9222,
+    "initialize": 9223
+  },
+  "request_extra_numbers": {
+    "capture": [
+      "capturedGen",
+      "serial",
+      "kind",
+      "compSeq",
+      "origin"
+    ],
+    "ack": [
+      "generation",
+      "hostDeliveryCommit"
+    ],
+    "presentationFailed": [
+      "generation"
+    ],
+    "recoverHostInvariant": [
+      "generation"
+    ],
+    "named": [
+      "messageId",
+      "byteLength",
+      "exact ceil(byteLength/4) littleEndianWords"
+    ],
+    "drain": [],
+    "retire": [],
+    "initialize": []
+  },
+  "request_text_arity": {
+    "capture": 1,
+    "ack": 0,
+    "presentationFailed": 0,
+    "recoverHostInvariant": 0,
+    "named": 0,
+    "drain": 0,
+    "retire": 0,
+    "initialize": 0
+  },
+  "event_kind": [
+    "click",
+    "input",
+    "compositionStart",
+    "compositionUpdate",
+    "compositionEnd"
+  ],
+  "origin": [
+    "captured",
+    "resync"
+  ],
+  "pack_error_order": [
+    "wrongCount",
+    "nonzeroPadding"
+  ],
+  "request_error_order": [
+    "Raw",
+    "schema",
+    "recordCount",
+    "tag/arity",
+    "reservedZero",
+    "kind/origin",
+    "packCount",
+    "packPadding"
+  ],
+  "rejection_tag": 9472,
+  "rejection_numbers": [
+    "class",
+    "code",
+    "a",
+    "b",
+    "reservedZero",
+    "reservedZero"
+  ],
+  "rejection_classes": {
+    "transport": 0,
+    "refused": 1,
+    "inboundCodec": 2,
+    "wrongModuleEpoch": 3,
+    "commandTooMany": 4,
+    "commandNotCommand": 5,
+    "commandCodec": 6,
+    "commandTotalTooLarge": 7,
+    "resource": 8,
+    "capacity": 9,
+    "requestDecode": 10
+  },
+  "transport_codes": [
+    "malformed",
+    "epoch",
+    "sequence",
+    "deadTarget",
+    "disabled",
+    "wrongKind",
+    "oldValueGeneration",
+    "compositionSequence",
+    "busy",
+    "desync",
+    "wrongPhase",
+    "wrongAckPhase",
+    "wrongAckGeneration",
+    "wrongAckCommit",
+    "wrongRecoveryGeneration",
+    "retired"
+  ],
+  "refusal_codes": {
+    "busy": 0,
+    "halted": 1,
+    "deferred": 2,
+    "routeWrongCode": 3,
+    "routeUnknownCode": 4,
+    "routeNoncanonical": 5,
+    "routeStale": 6,
+    "activationMissingCode": 7,
+    "activationParameterCode": 8,
+    "activationParameterIllTyped": 9,
+    "legacyNoRoute": 256,
+    "legacyInvalidMappedView": 257,
+    "legacyEmptyDrain": 258,
+    "legacyUnready": 259
+  },
+  "data_error_codes": [
+    "truncated",
+    "badMagic",
+    "badVersion",
+    "badTag",
+    "nonCanonicalNat",
+    "malformedUTF8",
+    "trailingBytes",
+    "tooLarge",
+    "tooDeep",
+    "natTooWide"
+  ],
+  "resource_codes": [
+    "allocationExhausted",
+    "wireValueOutOfRange",
+    "identifierExhausted"
+  ],
+  "request_decode_codes": [
+    "rawTooLarge",
+    "rawTruncated",
+    "rawBadMagic",
+    "rawBadVersion",
+    "rawMalformedUTF8",
+    "rawTrailingBytes",
+    "rawImpossibleCount",
+    "invalidSchema",
+    "invalidRecord",
+    "invalidKind",
+    "invalidOrigin",
+    "reservedWord",
+    "packWrongCount",
+    "packNonzeroPadding"
+  ],
+  "rejection_payloads": {
+    "commandNotCommand": "a=index;b=0;code=0",
+    "commandCodec": "a=index;b=0;code=dataError",
+    "capacity": "a=needPublic;b=needHeld;code=0",
+    "other": "a=0;b=0;code=enum or0"
+  },
+  "unused_words": "must equal zero; no ignored words",
+  "fault_policy": "No ordinary fault frame; future terminal sentinel retains exact prior and empty outputs",
+  "request_validity": "Payload.valid is not decoder admission; retained at Session2 gates",
+  "minimum_capacity": "Not selected; fixed frame size must first be proved from actual encoder"
+}

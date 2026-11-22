@@ -1,0 +1,49 @@
+{
+  "scope": "Separate preregistered strengthening, derived from actual administrativeBase/observerProposal and RuntimeSmoke source; not prior17 coverage",
+  "observer": {
+    "jobsLeft": 2,
+    "dirty": [],
+    "valueCount": 1,
+    "subId": 0,
+    "lastSeen": 2,
+    "lastAttempted": 2,
+    "heldCommit": 2,
+    "heldCount": 1,
+    "publicPresented": [],
+    "ackIds": [
+      [
+        2,
+        0
+      ]
+    ]
+  },
+  "admin": {
+    "jobsLeft": 2,
+    "dirty": [],
+    "valueCount": 1,
+    "subId": 0,
+    "lastSeen": 2,
+    "lastAttempted": 2,
+    "heldCommit": 2,
+    "heldCount": 0,
+    "publicPresented": [],
+    "ackIds": []
+  },
+  "skipped": {
+    "jobsLeft": 0,
+    "dirty": [],
+    "valueCount": 1,
+    "subId": 0,
+    "lastSeen": 2,
+    "lastAttempted": 0,
+    "heldCommit": 2,
+    "heldCount": 0,
+    "publicPresented": [],
+    "ackIds": []
+  },
+  "preflight": [
+    "pending malformed named epoch/seq prior",
+    "ready malformed named epoch/seq prior"
+  ],
+  "qualification": "Preflight modeled before prepare; no measured cap or target cost claim"
+}

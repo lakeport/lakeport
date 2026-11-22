@@ -1,0 +1,49 @@
+name = "lakeport-chat"
+version = "3.0.0"
+defaultTargets = ["HarborChat"]
+[[lean_lib]]
+name = "HarborChat"
+srcDir = "src"
+roots = ["App"]
+[lakeport]
+bundleId = "dev.lakeport.harborchat"
+applicationId = "dev.lakeport.harborchat"
+entry = "App"
+app = "App.app"
+css = "src/app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+[lakeport.web]
+title = "Harbor Chat — Lakeport team chat"
+mode = "ssg"
+themeColor = "#0b0c0e"
+caps = { publicCap = 524288, heldCap = 262144 }
+ssgRoutes = ["/", "/g/lakeport/general", "/g/lakeport/general/t/t-avatars", "/g/lakeport/lean-proofs", "/g/lakeport/lean-proofs/p/p-wf", "/g/lakeport/releases", "/g/provers/tactics", "/g/edge/durable-objects", "/dm/maya"]
+[lakeport.android]
+applicationId = "dev.lakeport.harborchat"
+minSdk = 24
+
+[[require]]
+name = "harbor-contract"
+path = "shared"
+
+[lakeport.plugin]
+id = "dev.lakeport.harbor.account"
+iosSwift = ["native/apple/HarborSecureStore.swift", "native/apple/HarborAccountPlugin.swift", "native/apple/HarborPushPlugin.swift"]
+iosRegisterExprs = ["HarborAccountPlugin.register()", "HarborPushPlugin.register()"]
+iosFrameworks = ["Security", "StoreKit", "UserNotifications"]
+macosSwift = ["native/apple/HarborSecureStore.swift", "native/apple/HarborAccountPlugin.swift"]
+macosRegisterExprs = ["HarborAccountPlugin.register()"]
+macosFrameworks = ["Security", "StoreKit"]
+androidJava = ["native/android/HarborSecureStore.java", "native/android/HarborAccountPlugin.java", "native/android/HarborApplication.java"]
+androidApplicationClass = "dev.lakeport.harbor.account.HarborApplication"
+androidClasses = ["dev.lakeport.harbor.account.HarborAccountPlugin"]
+
+[[require]]
+name = "lakeport-plugin-media-device"
+path = "../../packages/lakeport-plugin-media-device"
+
+[[require]]
+name = "lakeport-plugin-transport"
+path = "../../packages/lakeport-plugin-transport"

@@ -1,0 +1,291 @@
+{
+  "version": 2,
+  "scope": "Existing48 + separately preregistered count4 + separately preregistered delivery4; no claim56 newly executed cases",
+  "inventories": {
+    "full-required.json": "ee8300d7f31ed1bbbb82ad71e2de3cdf6636e5661d46c1c77b3faf1c6a2c00aa",
+    "count-vectors.json": "19ee71408fa6bf8310cbf45f461c701321e0f8aecf1fc25fa204fab652a3610e",
+    "delivery-vectors.json": "b5030cc545b9f46cac779c057c7a71b22799c65b2927f5ab257fba9fffed6d0a"
+  },
+  "checks": [
+    {
+      "module": "FirstPath",
+      "name": "boot-await-remount-1-0-seq1",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "initial-ack-idle-gen1-cid0-seq2",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "named-increment-committed-gen2-cid1-seq3",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "coordinator-empty-commit-snapshot",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "public-commit-no-snapshot",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "commit-ack-idle-gen2-cid1-seq4",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "empty-drain-refused-exact-seq4",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "capacity-named-exact-old",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "phase-reject-before-readiness",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "real-two-request-command-images-104",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "ack-two-images-ignores-drain52",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "ack-capacity-retains-held-and-retry",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "app-unready-constructors",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "batch-drain52-rejects-two-images",
+      "expected": true
+    },
+    {
+      "module": "FirstPath",
+      "name": "actual-App-report-correspondence",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "observer-drain-command20-commit2-ack",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "admin-valid-reaction-reject-commit2-ack",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "skipped-zerojobs-dirty-commit2-ack",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "repeated-drain-total19-preserves-head",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "busy-named-precedes-inbound",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "halted-trusted-genesis-defensive",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "row-three-real-requests-last-image75",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "row-routed-busy-edit-exact-old-text",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "row-routeless-composition-noCommit-text-only",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "row-observation-capacity-exact-old",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "normal-edit-Ada-real-field",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "consumed-rejection-installed-NoCommit",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "consumed-rejection-capacity-exact-old",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "wrong-module-epoch-before-activation",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "truncated-named-payload",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "trailing-named-payload",
+      "expected": true
+    },
+    {
+      "module": "ObserverPath",
+      "name": "renderer-allocation-before-batch-total",
+      "expected": true
+    },
+    {
+      "module": "PreflightPath",
+      "name": "pending malformed named epoch/seq prior",
+      "expected": true
+    },
+    {
+      "module": "PreflightPath",
+      "name": "ready malformed named epoch/seq prior",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "held-remount-preserves-images",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "remount-ack-issues-original-once",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "stale-pre-remount-ack",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "second-failure-retains-undispatched-summary",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "remount-delivery-capacity-stutter",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "bootstrap-first-failure-retires",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "idle-host-invariant-remount-and-ack",
+      "expected": true
+    },
+    {
+      "module": "RecoveryPath",
+      "name": "wrong-recovery-generation-exact-old",
+      "expected": true
+    },
+    {
+      "module": "LegacyDifferential",
+      "name": "accepted-App-corpora-44typed-exact-projections",
+      "expected": true
+    },
+    {
+      "module": "LegacyDifferential",
+      "name": "new-reference-stale-denied",
+      "expected": true
+    },
+    {
+      "module": "LegacyDifferential",
+      "name": "new-reference-app-noHandler",
+      "expected": true
+    },
+    {
+      "module": "LegacyDifferential",
+      "name": "new-reference-framework-observation",
+      "expected": true
+    },
+    {
+      "module": "LegacyDifferential",
+      "name": "independent-baseReply-LPDT-literal",
+      "expected": true
+    },
+    {
+      "module": "LegacyDifferential",
+      "name": "independent-rowReply-LPDT-literal",
+      "expected": true
+    },
+    {
+      "module": "CountPath",
+      "name": "named-two-command-count2-512bytes-accepts-ordered104",
+      "expected": true
+    },
+    {
+      "module": "CountPath",
+      "name": "named-two-command-count1-512bytes-tooMany-exact-old",
+      "expected": true
+    },
+    {
+      "module": "CountPath",
+      "name": "observer-one-command-count1-512bytes-accepts20",
+      "expected": true
+    },
+    {
+      "module": "CountPath",
+      "name": "observer-one-command-count0-512bytes-tooMany-preserves-head",
+      "expected": true
+    },
+    {
+      "module": "DeliveryPath",
+      "name": "accepted-named-capacity-unconsumed-zero-images-exact-old",
+      "expected": true
+    },
+    {
+      "module": "DeliveryPath",
+      "name": "consumed-reject-named-capacity-unconsumed-zero-images-exact-old",
+      "expected": true
+    },
+    {
+      "module": "DeliveryPath",
+      "name": "actual-dirty-named-reply-readiness-drainObserver",
+      "expected": true
+    },
+    {
+      "module": "DeliveryPath",
+      "name": "actual-observer-drain-reply-readiness-acceptExternal",
+      "expected": true
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "status": "preregistered additive119 only",
+  "revision": 1,
+  "schema": 2,
+  "tag": 9472,
+  "arityNumbers": 6,
+  "arityTexts": 0,
+  "newKind": 11,
+  "codes": {
+    "wrongCode": 256,
+    "malformed": 257,
+    "unknownId": 258
+  },
+  "inactive": "a,b,reserved1,reserved2 all zero",
+  "compatibility": "r0 base images byte-identical; r0 readers reject new kind11; deployment must bind exact reader vocabulary/revision, not unproved numeric ordering",
+  "scope": "pure grammar and later example-owned adapter; no Entry2 or terminal/capacity/sequence execution claim"
+}

@@ -1,0 +1,39 @@
+{
+  "status": "Frozen literal primitive expectations before codec evaluation, 2026-11-10",
+  "u32": [
+    {"n": 0, "hex": "00000000"},
+    {"n": 1, "hex": "01000000"},
+    {"n": 255, "hex": "ff000000"},
+    {"n": 256, "hex": "00010000"},
+    {"n": 305419896, "hex": "78563412"},
+    {"n": 4294967295, "hex": "ffffffff"}
+  ],
+  "u32Reject": [4294967296, 4294967297],
+  "magnitude": [
+    {"n": 0, "hex": ""},
+    {"n": 1, "hex": "01"},
+    {"n": 255, "hex": "ff"},
+    {"n": 256, "hex": "0001"},
+    {"n": 65536, "hex": "000001"},
+    {"n": 1208925819614629174706467, "hex": "2301000000000000000001"}
+  ],
+  "noncanonical": ["00", "0100", "0000", "230100"],
+  "utf8": [
+    {"string": "", "hex": ""},
+    {"string": "q", "hex": "71"},
+    {"string": "\u0000", "hex": "00"},
+    {"string": "\ufeff", "hex": "efbbbf"},
+    {"string": "λ🙂", "hex": "cebbf09f9982"},
+    {"string": "\u0000\ufeffq", "hex": "00efbbbf71"}
+  ],
+  "invalidUTF8": ["80", "c080", "c1bf", "e282", "eda080", "f4908080", "ff"],
+  "width": [
+    {"cap": 0, "n": 0, "accept": true},
+    {"cap": 0, "n": 1, "accept": false},
+    {"cap": 1, "n": 255, "accept": true},
+    {"cap": 1, "n": 256, "accept": false},
+    {"cap": 10, "n": 1208925819614629174706467, "accept": false},
+    {"cap": 11, "n": 1208925819614629174706467, "accept": true}
+  ],
+  "suffix": "a5ff"
+}

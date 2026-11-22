@@ -1,0 +1,7 @@
+{
+ "status":"Separate preregistration after unchanged41 baseline, before supplemental Lean evaluation",
+ "cases":[
+  {"name":"unknown-command-reference-fitting-envelope","moduleEpoch":0,"declarations":[],"commandCode":["list",["named",99]],"limits":[512,32,16],"error":"unknownCommandReference"},
+  {"name":"unknown-field-reference-fitting-envelope","moduleEpoch":0,"declarations":[{"id":0,"constructors":[[["named",99]]]}],"commandCode":"nat","limits":[512,32,16],"error":"unknownFieldReference"}
+ ]
+}

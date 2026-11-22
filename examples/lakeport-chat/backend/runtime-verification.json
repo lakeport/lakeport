@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "command": "npm run test --ignore-scripts",
+  "reason": "Current compiled source and ABI receipt hashes verified by test; redundant pretest rebuild was queued behind unrelated CLI rebuild and was stopped.",
+  "tests": 12,
+  "passed": 12,
+  "failed": 0,
+  "logPath": "/home/ubuntu/.cache/lakeport/tasks/harbor-backend/test.log",
+  "logSha256": "fc2d33272f254b7a772f21c99ac77fac0b50eb697627de3df7e59891cc80e471",
+  "typecheck": {
+    "command": "npm run typecheck",
+    "exitCode": 0,
+    "logPath": "/home/ubuntu/.cache/lakeport/tasks/harbor-backend/typecheck.log",
+    "logSha256": "8fa1cf5506304e8abac55868e7f1a136c9b1dde57a3981a382da4c21ea129a6f"
+  },
+  "subjects": [
+    {
+      "path": "cloudflare-worker/src/data.ts",
+      "sha256": "8f0b48810cce8fa60402eb24d7e34a2db8125e0b5bdb0c6d0633737f876081da"
+    },
+    {
+      "path": "cloudflare-worker/src/policy.ts",
+      "sha256": "4b7557ed6dd432d5c35304461a19b21ede5e7a69c88b867eda8e8fc11e403747"
+    },
+    {
+      "path": "cloudflare-worker/src/index.ts",
+      "sha256": "5487d80b8c3b66e5b2677472375b9c01c3608d25795ec7eed502b581c2b9c468"
+    },
+    {
+      "path": "cloudflare-worker/src/room-do.ts",
+      "sha256": "203cba647596a2a37d9c4d167e51a41b179af379d6005e47ea0f7bc6be9c6e5f"
+    },
+    {
+      "path": "cloudflare-worker/src/lp1.ts",
+      "sha256": "04e4350bd73ad364f55d87bc92d8883994978d0cd249aa1c185a70ed0a40e02d"
+    },
+    {
+      "path": "cloudflare-worker/src/compiled/backend.js",
+      "sha256": "ef7b87d4f7380b1b533d87fb93bc7beb59d85e4bbe093bcae723d5da1ea4c8bf"
+    },
+    {
+      "path": "cloudflare-worker/src/compiled/backend.wasm",
+      "sha256": "7a7de09452ce3f694def9a7bcfabf7d72bcf75ef53f788736d15a5658dc4a9c3"
+    },
+    {
+      "path": "cloudflare-worker/src/compiled/receipt.json",
+      "sha256": "e0bbbc8728f1e0b0c529506447257ab57aaed845c8305135ed4cab463cc8d783"
+    },
+    {
+      "path": "cloudflare-worker/test/policy-wasm.test.mjs",
+      "sha256": "c51fe368b5035b93652772d5280eb0434eb960e4a3e2315a106fe890872e390e"
+    },
+    {
+      "path": "cloudflare-worker/test/worker-e2e.test.mjs",
+      "sha256": "8254ec3635e7439c9b43ef1038aef7b213973448f3925632280eac7058a01cc5"
+    },
+    {
+      "path": "cloudflare-worker/test/lp1-codec.test.mjs",
+      "sha256": "19361589e1be43de6221d5335b9434e2c367697cf90271696e300d808fc4d7e5"
+    }
+  ],
+  "limitations": [
+    "Bounded runtime conformance, not a universal SQL/adapter/runtime proof",
+    "Authentication absent; caller identities remain trusted",
+    "TS transport/bootstrap/WebSocket and SQL effect interpretation remain trusted"
+  ]
+}

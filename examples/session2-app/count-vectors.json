@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "scope": "Separate actual-public count-boundary supplement; original48 inventory unchanged",
+  "checks": [
+    "named-two-command-count2-512bytes-accepts-ordered104",
+    "named-two-command-count1-512bytes-tooMany-exact-old",
+    "observer-one-command-count1-512bytes-accepts20",
+    "observer-one-command-count0-512bytes-tooMany-preserves-head"
+  ],
+  "input": {"actualNamedId":10,"commands":2,"imageBytes":104,"maxTotalBytes":512,"successMaxCommands":2,"rejectMaxCommands":1},
+  "drain": {"jobs":3,"parameter":0,"actualNamedId":20,"commands":1,"imageBytes":20,"maxTotalBytes":512,"successMaxCommands":1,"rejectMaxCommands":0},
+  "failure": {"constructor":"command.tooMany","state":"exact prior","inputConsumed":false,"presented":[]}
+}

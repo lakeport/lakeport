@@ -1,0 +1,84 @@
+{
+  "status": "preregistered, not evaluated",
+  "legacyInputs": [
+    {
+      "name": "base-success",
+      "id": 0,
+      "hex": "4c5044540100000000000000060206020602060202080301000000070803010000000b0803010000000d08030100000011030100000013",
+      "expected": "baseReply",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "row-success",
+      "id": 1,
+      "hex": "4c50445401000000000000000602060206020602060202080301000000170803010000001d0803010000001f080301000000250803010000002903010000002b",
+      "expected": "rowReply",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "id0-wrong-code",
+      "id": 0,
+      "hex": "4c50445401000000000000000602060206020602060202080301000000170803010000001d0803010000001f080301000000250803010000002903010000002b",
+      "expected": "wrongCode",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "id1-wrong-code",
+      "id": 1,
+      "hex": "4c5044540100000000000000060206020602060202080301000000070803010000000b0803010000000d08030100000011030100000013",
+      "expected": "wrongCode",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "unknown-id",
+      "id": 2,
+      "hex": "4c5044540100000000000000060206020602060202080301000000070803010000000b0803010000000d08030100000011030100000013",
+      "expected": "unknownId",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "id0-malformed",
+      "id": 0,
+      "hex": "4c50445401000000000000000602060206020602020300000000",
+      "expected": "malformed",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "id1-malformed",
+      "id": 1,
+      "hex": "4c504454010000000000000006020602060206020602020300000000",
+      "expected": "malformed",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "code-before-shape",
+      "id": 0,
+      "hex": "4c504454010000000000000006020602060206020602020300000000",
+      "expected": "wrongCode",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "epoch-before-unknown-id",
+      "id": 7,
+      "hex": "4c504454010000000100000001060206020602060202080301000000070803010000000b0803010000000d08030100000011030100000013",
+      "expected": "wrongEpoch",
+      "scope": "new-side-only Legacy inbound; no Session1 negative oracle"
+    },
+    {
+      "name": "codec-before-id",
+      "id": 7,
+      "hex": "01",
+      "expected": "codec.truncated",
+      "scope": "new-side-only"
+    }
+  ],
+  "actualInitializeAppInfo": {
+    "mode": "coordinator",
+    "descriptorHex": "0806190000004c616b65706f72742e436f6d6d616e64536368656d612e763108030100000001080300000000080b080709000000060206020602060204080302000000000208030100000020030100000010",
+    "descriptorSize": 82,
+    "recordHex": "402600001700000001000000520000000806190000004c616b65706f72742e436f6d6d616e64536368656d612e763108030100000001080300000000080b080709000000060206020602060204080302000000000208030100000020030100000010000000000000",
+    "scope": "record projection from actual FirstPath mount, not complete boot frame; source request.initialize and actual mounted descriptor required"
+  },
+  "writer_sha256": "7f00a4e47f52acfd47766d300b62e4e2dd0ad09a2a467ec3d0d8c1f647ae0b44",
+  "no_Entry2": true
+}

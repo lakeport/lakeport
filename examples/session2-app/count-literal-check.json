@@ -1,0 +1,20 @@
+{
+  "scope": "Finite independent literal count/byte arithmetic only; no Lean/public-state conformance claim",
+  "checks": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "inputLengths": [
+    52,
+    52
+  ],
+  "observerLength": 20,
+  "bindings": {
+    "check-count-literals.py": "9af2567d4f4d591bef4359fc687fe9aef397afa42961895a30163848ead75d38",
+    "count-vectors.json": "19ee71408fa6bf8310cbf45f461c701321e0f8aecf1fc25fa204fab652a3610e",
+    "FirstPath.lean": "26e9a7aac605d8e6a657d70a16cd4e6da3eea3e36ab5518d3ff895da50f86b98",
+    "ObserverPath.lean": "14e202483d26304575bb473fb0169cdb430ef96c910a8611183cd85dbbbca490"
+  }
+}

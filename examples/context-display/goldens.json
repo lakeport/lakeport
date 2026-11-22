@@ -1,0 +1,23 @@
+{
+  "frozenBeforeRendererExecution": true,
+  "source": "packages/lakeport-context/receipts/cold-run/statement-excerpt.json",
+  "statementId": "beda535d1fdc6f3a5042fd62ed27621e56365499de81de51b3ed5df886c9c4f2",
+  "oldPremise": {"binderNode":"92","typeNode":"42","equalityHead":"16","equalityArguments":["19","38","41"],"leftHead":"21","leftName":["str",["str",["str",["anonymous"],"Lakeport"],"Output"],"rejected"],"leftArguments":["22","1","18","37"],"leftChain":["23","24","25","38"],"rightHead":"40","rightArguments":["18"],"explicitProjection":false},
+  "sharedBvar22": [
+    {"path":["3","3","3","3","3","3","3","3","3","2","1","2","1","1","1","2"],"depth":"9","index":"8","level":"0","binderPath":[],"name":["str",["anonymous"],"S"]},
+    {"path":["3","3","3","3","3","3","3","3","3","3","1","2","1","2"],"depth":"10","index":"8","level":"1","binderPath":["3"],"name":["str",["anonymous"],"E"]},
+    {"path":["3","3","3","3","3","3","3","3","3","3","2","3","1","2","1","1","2","2","2"],"depth":"11","index":"8","level":"2","binderPath":["3","3"],"name":["str",["anonymous"],"F"]}
+  ],
+  "synthetic": {
+    "proj":{"tag":"proj","row":["proj",["str",["anonymous"],"P"],"2","0"],"childSlots":["3"]},
+    "let":{"tag":"let","childSlots":["2","3","4"],"bodyDepthIncrement":"1"},
+    "mdata":{"tag":"mdata","childSlots":["2"],"visible":true},
+    "shadowing":{"names":[["str",["anonymous"],"x"],["str",["anonymous"],"x"]],"binderPaths":[[],["3"]],"distinct":true},
+    "hygienicName":["num",["str",["str",["anonymous"],"x"],"_hyg"],"7"],
+    "universeHead":{"row":["const",["str",["anonymous"],"C"],["1","0"]],"orderedLevels":["1","0"]},
+    "bvarHead":{"row":["app","1","0"],"headNode":"1","headTag":"bvar","arguments":["0"]},
+    "zeroOccurrences":{"status":"partial","visits":"0","treeTag":"omitted","reason":"occurrence_limit","path":[]},
+    "exactOccurrences":{"source":["nat","7"],"limit":"1","status":"complete","visits":"1"},
+    "zeroBytes":{"result":"boundedFailure"}
+  }
+}

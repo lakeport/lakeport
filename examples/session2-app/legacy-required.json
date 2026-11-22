@@ -1,0 +1,10 @@
+{
+  "checks": [
+    "accepted-App-corpora-44typed-exact-projections",
+    "new-reference-stale-denied",
+    "new-reference-app-noHandler",
+    "new-reference-framework-observation",
+    "independent-baseReply-LPDT-literal",
+    "independent-rowReply-LPDT-literal"
+  ]
+}

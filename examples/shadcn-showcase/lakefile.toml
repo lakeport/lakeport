@@ -1,0 +1,33 @@
+name = "shadcn-showcase"
+version = "0.1.0"
+description = "Interactive Lakeport showcase gallery for lakeport-primitives (Radix) and lakeport-shadcn (shadcn/ui v4)"
+keywords = ["lakeport", "shadcn", "radix", "tailwind", "showcase"]
+license = "Apache-2.0"
+defaultTargets = ["ShadcnShowcase"]
+
+[[require]]
+name = "lakeport-primitives"
+path = "../../packages/lakeport-primitives"
+
+[[require]]
+name = "lakeport-shadcn"
+path = "../../packages/lakeport-shadcn"
+
+[[lean_lib]]
+name = "ShadcnShowcase"
+srcDir = "src"
+roots = ["App"]
+
+[lakeport]
+entry = "App"
+app = "App.app"
+css = "src/app.css"
+outDir = "dist"
+bundleId = "dev.lakeport.shadcnshowcase"
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Lakeport shadcn/ui Showcase"
+description = "Interactive Radix UI primitives and shadcn/ui v4 component gallery compiled to Lean Wasm."
+loading = "Loading Lakeport shadcn/ui Showcase…"
+caps = { publicCap = 524288, heldCap = 262144 }

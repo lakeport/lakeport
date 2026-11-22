@@ -1,0 +1,11 @@
+name = "harbor-contract"
+version = "1.0.0"
+[[lean_lib]]
+name = "HarborContract"
+srcDir = "."
+roots = ["HarborContract.Types", "HarborContract.Wire", "HarborContract.Versions", "HarborContract.Api", "HarborContract.V1", "HarborContract.AttachmentsV1"]
+[[require]]
+name = "lakeport-effects"
+path = "../../../packages/lakeport-effects"
+[lakeport]
+kind = "sdk"

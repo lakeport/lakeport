@@ -1,0 +1,36 @@
+/* UiKit.Badge — component-local stylesheet (classes are scoped to UiKit_Badge_<name>_<hash6>). */
+@layer components {
+  .badge {
+    gap: 0.375rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    border: 1px solid var(--badge-border, transparent);
+    background-color: var(--badge-bg, #f1f5f9);
+    color: var(--badge-fg, #334155);
+    font-size: 0.6875rem;
+    line-height: 1.125rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .badge[data-tone="info"] { --badge-fg: #1d4ed8; --badge-bg: #eff6ff; --badge-border: #bfdbfe; }
+  .badge[data-tone="success"] { --badge-fg: #047857; --badge-bg: #ecfdf5; --badge-border: #a7f3d0; }
+  .badge[data-tone="warning"] { --badge-fg: #b45309; --badge-bg: #fffbeb; --badge-border: #fde68a; }
+  .badge[data-tone="danger"] { --badge-fg: #b91c1c; --badge-bg: #fef2f2; --badge-border: #fecaca; }
+  .badge[data-tone="accent"] { --badge-fg: #4338ca; --badge-bg: #eef2ff; --badge-border: #c7d2fe; }
+  .dot {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 9999px;
+    background-color: currentColor;
+  }
+  @media (prefers-color-scheme: dark) {
+    .badge { --badge-fg: #cbd5e1; --badge-bg: #1e293b; --badge-border: #334155; }
+    .badge[data-tone="info"] { --badge-fg: #93c5fd; --badge-bg: rgba(59, 130, 246, 0.14); --badge-border: rgba(59, 130, 246, 0.35); }
+    .badge[data-tone="success"] { --badge-fg: #6ee7b7; --badge-bg: rgba(16, 185, 129, 0.14); --badge-border: rgba(16, 185, 129, 0.35); }
+    .badge[data-tone="warning"] { --badge-fg: #fcd34d; --badge-bg: rgba(245, 158, 11, 0.14); --badge-border: rgba(245, 158, 11, 0.35); }
+    .badge[data-tone="danger"] { --badge-fg: #fca5a5; --badge-bg: rgba(239, 68, 68, 0.14); --badge-border: rgba(239, 68, 68, 0.35); }
+    .badge[data-tone="accent"] { --badge-fg: #a5b4fc; --badge-bg: rgba(99, 102, 241, 0.16); --badge-border: rgba(99, 102, 241, 0.38); }
+  }
+}

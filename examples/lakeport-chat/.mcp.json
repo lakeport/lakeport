@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "lakeport-devtools": {
+      "command": "/home/ubuntu/.t3/projects/lakeport/packages/lakeport-cli/bin/lakeport",
+      "args": [
+        "mcp",
+        "--project",
+        "/home/ubuntu/.t3/projects/lakeport/examples/lakeport-chat"
+      ]
+    }
+  }
+}

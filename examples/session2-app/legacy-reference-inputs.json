@@ -1,0 +1,100 @@
+{
+  "scope": "NEW frozen Session1 reference cases; app noHandler was absent from older corpus. No Session2 execution establishes these expectations.",
+  "hostEpoch": [
+    91,
+    2,
+    3
+  ],
+  "capacity": 256,
+  "replyCap": 65536,
+  "prefix": [
+    "initialize seq0",
+    "ack seq1 gen1 cid0"
+  ],
+  "cases": [
+    {
+      "name": "stale-baseReply-denied",
+      "payload": [
+        "baseReply",
+        [
+          999,
+          0,
+          0
+        ],
+        1,
+        7
+      ],
+      "expected": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "app-rowReply-noHandler",
+      "payload": [
+        "rowReply",
+        [
+          7,
+          0,
+          0
+        ],
+        1,
+        1,
+        7
+      ],
+      "expected": [
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "current-live-input-resync-observation",
+      "payload": [
+        "capture",
+        "actual current live input serial",
+        1,
+        "input",
+        0,
+        "committed text",
+        "resync"
+      ],
+      "expected": [
+        2,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        0
+      ]
+    }
+  ],
+  "columns": [
+    "cause(denied0/noHandler1/observation2)",
+    "opsCount",
+    "issuedCount",
+    "phase(idle0)",
+    "generation",
+    "presentationCommit",
+    "nextSeq",
+    "counter",
+    "draftLength"
+  ],
+  "limitations": "These numerical observations accompany later exact outcome/ops/issued differential; no cross-type state equality or bytes equality claim."
+}

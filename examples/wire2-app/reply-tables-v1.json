@@ -1,0 +1,290 @@
+{
+  "status": "preregistered focused reply/snapshot signatures; no Entry or conformance claim",
+  "schema": 2,
+  "frame": 1,
+  "header": {
+    "tag": 9728,
+    "numbers": [
+      "outcome",
+      "noCommitCauseOrZero",
+      "owner",
+      "lifetime",
+      "reload",
+      "generation",
+      "hostCommit",
+      "nextSeq",
+      "phase",
+      "released",
+      "heldPresent",
+      "heldCommitOrZero",
+      "heldCountOrZero",
+      "undispatchedPresent",
+      "undispatchedCommitOrZero",
+      "undispatchedCountOrZero",
+      "consumed",
+      "readiness"
+    ],
+    "texts": 0
+  },
+  "outcome": {
+    "noCommit": 0,
+    "committed": 1,
+    "presented": 2,
+    "remounting": 3,
+    "retired": 4
+  },
+  "noCommit": {
+    "denied": 0,
+    "noHandler": 1,
+    "observationOnly": 2
+  },
+  "phase": {
+    "idle": 0,
+    "awaitAck": 1,
+    "awaitRemountAck": 2,
+    "retired": 3
+  },
+  "readiness": {
+    "acceptExternal": 0,
+    "drainObserver": 1,
+    "halted": 2
+  },
+  "mode": {
+    "publicOnly": 0,
+    "coordinator": 1
+  },
+  "ops": [
+    {
+      "name": "createText",
+      "tag": 9744,
+      "numbers": [
+        "id"
+      ],
+      "texts": [
+        "value"
+      ]
+    },
+    {
+      "name": "createButton",
+      "tag": 9745,
+      "numbers": [
+        "id",
+        "enabled"
+      ],
+      "texts": [
+        "label"
+      ]
+    },
+    {
+      "name": "createInput",
+      "tag": 9746,
+      "numbers": [
+        "id",
+        "enabled",
+        "errorPresent"
+      ],
+      "texts": [
+        "label",
+        "errorOrEmpty",
+        "value"
+      ]
+    },
+    {
+      "name": "createGroup",
+      "tag": 9747,
+      "numbers": [
+        "id"
+      ],
+      "texts": []
+    },
+    {
+      "name": "remove",
+      "tag": 9748,
+      "numbers": [
+        "id"
+      ],
+      "texts": []
+    },
+    {
+      "name": "place",
+      "tag": 9749,
+      "numbers": [
+        "id",
+        "parentPresent",
+        "parentOrZero",
+        "index"
+      ],
+      "texts": []
+    },
+    {
+      "name": "setText",
+      "tag": 9750,
+      "numbers": [
+        "id"
+      ],
+      "texts": [
+        "value"
+      ]
+    },
+    {
+      "name": "setButton",
+      "tag": 9751,
+      "numbers": [
+        "id",
+        "enabled"
+      ],
+      "texts": [
+        "label"
+      ]
+    },
+    {
+      "name": "setInputMetadata",
+      "tag": 9752,
+      "numbers": [
+        "id",
+        "enabled",
+        "errorPresent"
+      ],
+      "texts": [
+        "label",
+        "errorOrEmpty"
+      ]
+    },
+    {
+      "name": "setValue",
+      "tag": 9753,
+      "numbers": [
+        "id"
+      ],
+      "texts": [
+        "value"
+      ]
+    }
+  ],
+  "presented": {
+    "tag": 9760,
+    "numbers": [
+      "hostCommit",
+      "index",
+      "byteLength",
+      "packedWords..."
+    ],
+    "texts": 0
+  },
+  "metadata": {
+    "tag": 9776,
+    "numbers": [
+      "family",
+      "disposition",
+      "diagnosticPresent",
+      "category",
+      "categoryDetail",
+      "step",
+      "subjectKind",
+      "graphEpoch",
+      "moduleEpoch",
+      "namespace",
+      "owner",
+      "index",
+      "generation",
+      "tentativeIndex",
+      "codeByteLength",
+      "packedCodeWords..."
+    ],
+    "texts": 0
+  },
+  "family": {
+    "app": 0,
+    "legacy": 1
+  },
+  "legacy": {
+    "accepted": 0,
+    "denied": 1,
+    "noHandler": 2
+  },
+  "disposition": {
+    "external": 0,
+    "observer": 1,
+    "adminConsumed": 2,
+    "skipped": 3,
+    "rejected": 4,
+    "deferred": 5,
+    "halted": 6,
+    "hostRejected": 7
+  },
+  "category": {
+    "domain": 0,
+    "subscription": 1,
+    "rejected": 2,
+    "semantic": 3,
+    "fuel": 4,
+    "schema": 5,
+    "invalidView": 6,
+    "resource": 7
+  },
+  "domain": {
+    "denied": 0,
+    "counterCap": 1,
+    "formRequired": 2,
+    "staleEpoch": 3,
+    "staleReply": 4,
+    "unsupportedSchema": 5,
+    "keyReuse": 6,
+    "duplicate": 7,
+    "missingOwner": 8
+  },
+  "declaration": {
+    "deadOwner": 0,
+    "unboundOwner": 1,
+    "deadTarget": 2,
+    "unboundTarget": 3,
+    "unknownReaction": 4,
+    "unknownCode": 5,
+    "targetCode": 6,
+    "parameter": 7,
+    "capacity": 8,
+    "invariant": 9
+  },
+  "subject": {
+    "none": 0,
+    "oldLive": 1,
+    "tentative": 2
+  },
+  "appInfo": {
+    "tag": 9792,
+    "numbers": [
+      "mode",
+      "descriptorByteLength",
+      "packedDescriptorWords..."
+    ],
+    "texts": 0
+  },
+  "snapshot": {
+    "tag": 9984,
+    "numbers": [
+      "owner",
+      "lifetime",
+      "reload",
+      "requestSeq",
+      "generation",
+      "presentationCommit",
+      "appCommit",
+      "count",
+      "imageBytes"
+    ],
+    "texts": 0
+  },
+  "snapshotImage": {
+    "tag": 9985,
+    "numbers": [
+      "byteLength",
+      "packedWords..."
+    ],
+    "texts": 0
+  },
+  "order": "header, ordered ops, ordered presented, optional metadata, optional initialize appInfo; snapshot header then ordered images",
+  "reserved": "all inactive scalar fields zero; non-noCommit reason zero; absent summary triples zero; absent error text empty; packed tail zero",
+  "size_policy": "Nat complete needs before code packing; each checked scalar and need<2^32, then exact two caps; encode only after complete fit; Raw max is not a static diagnostic profile",
+  "helper_domain": "metadataPrefix codeSize.toUInt32 requires projected code length representability or complete frame fit; arbitrary helpers are not inverse-law domains",
+  "remaining_gates": "decoders/canonicality laws, actual public prepare outcome/initialize image, descriptor provenance and Entry ordering are not certified by this signature corpus"
+}

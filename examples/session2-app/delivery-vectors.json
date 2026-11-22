@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scope": "Separate delivery-flag and actual next-readiness supplement; original48 and count4 unchanged",
+  "checks": [
+    "accepted-named-capacity-unconsumed-zero-images-exact-old",
+    "consumed-reject-named-capacity-unconsumed-zero-images-exact-old",
+    "actual-dirty-named-reply-readiness-drainObserver",
+    "actual-observer-drain-reply-readiness-acceptExternal"
+  ],
+  "capacity": {"publicNeed":100,"heldNeed":0,"inputConsumed":false,"commands":[],"nextTransportSeq":2},
+  "readiness": {"afterNamed20":"drainObserver","afterDrain":"acceptExternal"}
+}

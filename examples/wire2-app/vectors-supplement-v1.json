@@ -1,0 +1,81 @@
+{
+  "scope": "15 supplemental frozen propositions before evaluation; no modification of534 v2 propositions",
+  "base_v2_sha256": "c4ce56d434ad03a6640cbeffd5e1f2670230d450c5812b38a6c1c3731eebcf7f",
+  "checks": [
+    {
+      "name": "Request2-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,0,0,0,0] = .error .invalidRecord"
+    },
+    {
+      "name": "Request2-two-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,2,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord"
+    },
+    {
+      "name": "Request2-wrong-schema-before-two-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,1,0,0,0,2,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema"
+    },
+    {
+      "name": "Request2-wrong-schema-before-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidSchema"
+    },
+    {
+      "name": "Reject-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,0,0,0,0] = .error .invalidRecord"
+    },
+    {
+      "name": "Reject-two-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,2,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord"
+    },
+    {
+      "name": "Reject-wrong-schema-before-two-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,1,0,0,0,2,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidSchema"
+    },
+    {
+      "name": "Reject-wrong-schema-before-zero-records",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,1,0,0,0,0,0,0,0] = .error .invalidSchema"
+    },
+    {
+      "name": "capture-zero-texts",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0] = .error .invalidRecord"
+    },
+    {
+      "name": "capture-two-texts",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,2,0,0,0,1,0,0,0,120,1,0,0,0,121] = .error .invalidRecord"
+    },
+    {
+      "name": "initialize-unexpected-text",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,7,36,0,0,5,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,120] = .error .invalidRecord"
+    },
+    {
+      "name": "named-unexpected-text",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,4,36,0,0,7,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,120] = .error .invalidRecord"
+    },
+    {
+      "name": "rejection-unexpected-text",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,120] = .error .invalidRecord"
+    },
+    {
+      "name": "capture-strict-malformed-UTF8",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Request2.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,36,0,0,10,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,6,0,0,0,1,0,0,0,7,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,255] = .error (.raw .malformedUTF8)"
+    },
+    {
+      "name": "rejection-UTF8-before-text-arity",
+      "category": "record-count/text-arity-supplement",
+      "proposition": "Reject.decode [76,80,82,84,1,0,0,0,2,0,0,0,1,0,0,0,0,37,0,0,6,0,0,0,9,0,0,0,0,0,0,0,17,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,255] = .error (.raw .malformedUTF8)"
+    }
+  ]
+}
