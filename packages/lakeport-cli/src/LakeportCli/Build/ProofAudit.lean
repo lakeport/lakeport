@@ -141,35 +141,40 @@ private def mergeSummary (dst src : ConstSummary) : ConstSummary :=
     missingConsts := src.missingConsts.foldl pushUniqueName dst.missingConsts
   }
 
-/-- Memoized body-based transitive axiom traversal over the kernel environment (`env.checked.get`).
-    Does not rely on extension-cached axiom tables (`loadExts := false`) and treats unavailable
-    constant lookups as explicit missing-constant frontiers rather than silently clean.
-    Returns `(summary, hitCycle)` and NEVER inserts cycle-truncated nodes (`hitCycle = true`)
-    into `memo`, preventing mutual/inductive back-edges from poisoning the memo table with
-    incomplete summaries.
+private structure TarjanState where
+  memo : Std.HashMap Name ConstSummary := {}
+  index : Std.HashMap Name Nat := {}
+  lowlink : Std.HashMap Name Nat := {}
+  onStack : NameSet := {}
+  stack : Array Name := #[]
+  localSummary : Std.HashMap Name ConstSummary := {}
+  nextIdx : Nat := 0
+
+/-- Linear `O(V + E)` Tarjan SCC transitive axiom traversal over the kernel environment
+    (`env.checked.get`). Does not rely on extension-cached axiom tables (`loadExts := false`)
+    and treats unavailable constant lookups as explicit missing-constant frontiers rather than
+    silently clean. Because Lean inductive types, constructors, and mutual definitions form
+    strongly connected components (cycles), collapsing each SCC at its root (`low == idx`)
+    simultaneously prevents cycle-truncated memo poisoning AND guarantees every constant is
+    visited at most once.
     Legitimate `@[extern ...]` declarations are `.opaqueInfo` whose bodies only use standard
     Lean primitives (`Inhabited.default` / `Classical.choice` at most), preserving audited host
     FFI boundaries while still catching `sorry`/custom axioms inside opaque bodies. -/
-private partial def collectConstSummary
-    (env : Environment)
-    (memo : IO.Ref (Std.HashMap Name ConstSummary))
-    (inStack : NameSet)
-    (c : Name) : IO (ConstSummary × Bool) := do
-  if let some cached := (← memo.get).get? c then
-    return (cached, false)
-  if inStack.contains c then
-    return ({}, true)
-  let inStack' := inStack.insert c
+private partial def tarjanDfs (env : Environment) (c : Name) : StateRefT TarjanState IO Unit := do
+  if (← get).memo.contains c then
+    return ()
+  let idx ← modifyGet fun s =>
+    (s.nextIdx, { s with
+      nextIdx := s.nextIdx + 1
+      index := s.index.insert c s.nextIdx
+      lowlink := s.lowlink.insert c s.nextIdx
+      onStack := s.onStack.insert c
+      stack := s.stack.push c
+    })
   let mut acc : ConstSummary := {}
-  let mut hitCycle : Bool := false
-  let visitExpr (e : Expr) (cur : ConstSummary) (cyc : Bool) : IO (ConstSummary × Bool) := do
-    let mut s := cur
-    let mut cFlag := cyc
-    for d in e.getUsedConstants do
-      let (sub, subCyc) ← collectConstSummary env memo inStack' d
-      s := mergeSummary s sub
-      cFlag := cFlag || subCyc
-    return (s, cFlag)
+  let mut deps : Array Name := #[]
+  let pushExprDeps (e : Expr) (ds : Array Name) : Array Name :=
+    e.getUsedConstants.foldl (fun a d => a.push d) ds
   match env.checked.get.find? c with
   | none =>
     acc := { acc with missingConsts := pushUniqueName acc.missingConsts c }
@@ -178,41 +183,76 @@ private partial def collectConstSummary
       acc := { acc with stdAxioms := pushUniqueName acc.stdAxioms c }
     else
       acc := { acc with nonStdAxioms := pushUniqueName acc.nonStdAxioms c }
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    acc := a1; hitCycle := c1
+    deps := pushExprDeps v.type deps
   | some (.defnInfo v) =>
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    let (a2, c2) ← visitExpr v.value a1 c1
-    acc := a2; hitCycle := c2
+    deps := pushExprDeps v.type deps
+    deps := pushExprDeps v.value deps
   | some (.thmInfo v) =>
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    let (a2, c2) ← visitExpr v.value a1 c1
-    acc := a2; hitCycle := c2
+    deps := pushExprDeps v.type deps
+    deps := pushExprDeps v.value deps
   | some (.opaqueInfo v) =>
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    let (a2, c2) ← visitExpr v.value a1 c1
-    acc := a2; hitCycle := c2
+    deps := pushExprDeps v.type deps
+    deps := pushExprDeps v.value deps
   | some (.quotInfo _) =>
     pure ()
   | some (.ctorInfo v) =>
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    acc := a1; hitCycle := c1
+    deps := pushExprDeps v.type deps
   | some (.recInfo v) =>
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    acc := a1; hitCycle := c1
+    deps := pushExprDeps v.type deps
     for r in v.rules do
-      let (a2, c2) ← visitExpr r.rhs acc hitCycle
-      acc := a2; hitCycle := c2
+      deps := pushExprDeps r.rhs deps
   | some (.inductInfo v) =>
-    let (a1, c1) ← visitExpr v.type acc hitCycle
-    acc := a1; hitCycle := c1
+    deps := pushExprDeps v.type deps
     for ctor in v.ctors do
-      let (sub, subCyc) ← collectConstSummary env memo inStack' ctor
-      acc := mergeSummary acc sub
-      hitCycle := hitCycle || subCyc
-  if !hitCycle then
-    memo.modify fun m => m.insert c acc
-  return (acc, hitCycle)
+      deps := deps.push ctor
+  let mut low := idx
+  for d in deps do
+    if let some cached := (← get).memo.get? d then
+      acc := mergeSummary acc cached
+    else if !((← get).index.contains d) then
+      tarjanDfs env d
+      let dLow := (← get).lowlink.getD d idx
+      if dLow < low then
+        low := dLow
+      if let some cached := (← get).memo.get? d then
+        acc := mergeSummary acc cached
+    else if (← get).onStack.contains d then
+      let dIdx := (← get).index.getD d idx
+      if dIdx < low then
+        low := dIdx
+  modify fun s => { s with
+    lowlink := s.lowlink.insert c low
+    localSummary := s.localSummary.insert c acc
+  }
+  if low == idx then
+    let mut members : Array Name := #[]
+    let mut sccSummary : ConstSummary := {}
+    let mut done := false
+    while !done do
+      let top? ← modifyGet fun s =>
+        match s.stack.back? with
+        | none => (none, s)
+        | some u =>
+          let uSum := s.localSummary.getD u {}
+          (some (u, uSum), { s with
+            stack := s.stack.pop
+            onStack := s.onStack.erase u
+            localSummary := s.localSummary.erase u
+          })
+      match top? with
+      | none => done := true
+      | some (u, uSum) =>
+        members := members.push u
+        sccSummary := mergeSummary sccSummary uSum
+        if u == c then
+          done := true
+    modify fun s =>
+      let memo' := members.foldl (fun m u => m.insert u sccSummary) s.memo
+      { s with memo := memo' }
+
+private def collectConstSummary (env : Environment) (c : Name) : StateRefT TarjanState IO ConstSummary := do
+  tarjanDfs env c
+  return (← get).memo.getD c {}
 
 def DeclAuditViolation.toJson (v : DeclAuditViolation) : Lean.Json :=
   Lean.Json.mkObj [
@@ -269,45 +309,47 @@ def auditCompiledModulesInProcess
     let imports : Array Import := moduleNames.map fun m => { module := m.toName, importAll := true }
     let env0 ← importModules imports {} (loadExts := false)
     let env := env0.setExporting false
-    let memo ← IO.mkRef ({} : Std.HashMap Name ConstSummary)
-    let mut records : Array ModuleAuditRecord := #[]
-    for modStr in moduleNames do
-      let modName := modStr.toName
-      match env.getModuleIdx? modName with
-      | none =>
-        records := records.push {
-          moduleName := modStr
-          checkedConstants := 0
-          observedStandardAxioms := #[]
-          violations := #[]
-          missingModule := true
-        }
-      | some idx =>
-        let modData := env.header.moduleData[idx.toNat]!
-        let mut stdSeen : Array String := #[]
-        let mut violations : Array DeclAuditViolation := #[]
-        for cName in modData.constNames do
-          let (summary, _) ← collectConstSummary env memo {} cName
-          for ax in summary.stdAxioms do
-            let axStr := ax.toString
-            if !stdSeen.contains axStr then
-              stdSeen := stdSeen.push axStr
-          if !summary.nonStdAxioms.isEmpty || !summary.missingConsts.isEmpty then
-            let badAxs := Toolchain.sortByteOrder (summary.nonStdAxioms.map (·.toString))
-            let missCs := Toolchain.sortByteOrder (summary.missingConsts.map (·.toString))
-            violations := violations.push {
-              declName := cName.toString
-              nonStandardAxioms := badAxs
-              missingConstants := missCs
-            }
-        let sortedViolations := violations.qsort fun a b => Toolchain.byteLt a.declName b.declName
-        records := records.push {
-          moduleName := modStr
-          checkedConstants := modData.constNames.size
-          observedStandardAxioms := Toolchain.sortByteOrder stdSeen
-          violations := sortedViolations
-          missingModule := false
-        }
+    let records ← (do
+      let mut records : Array ModuleAuditRecord := #[]
+      for modStr in moduleNames do
+        let modName := modStr.toName
+        match env.getModuleIdx? modName with
+        | none =>
+          records := records.push {
+            moduleName := modStr
+            checkedConstants := 0
+            observedStandardAxioms := #[]
+            violations := #[]
+            missingModule := true
+          }
+        | some idx =>
+          let modData := env.header.moduleData[idx.toNat]!
+          let mut stdSeen : Array String := #[]
+          let mut violations : Array DeclAuditViolation := #[]
+          for cName in modData.constNames do
+            let summary ← collectConstSummary env cName
+            for ax in summary.stdAxioms do
+              let axStr := ax.toString
+              if !stdSeen.contains axStr then
+                stdSeen := stdSeen.push axStr
+            if !summary.nonStdAxioms.isEmpty || !summary.missingConsts.isEmpty then
+              let badAxs := Toolchain.sortByteOrder (summary.nonStdAxioms.map (·.toString))
+              let missCs := Toolchain.sortByteOrder (summary.missingConsts.map (·.toString))
+              violations := violations.push {
+                declName := cName.toString
+                nonStandardAxioms := badAxs
+                missingConstants := missCs
+              }
+          let sortedViolations := violations.qsort fun a b => Toolchain.byteLt a.declName b.declName
+          records := records.push {
+            moduleName := modStr
+            checkedConstants := modData.constNames.size
+            observedStandardAxioms := Toolchain.sortByteOrder stdSeen
+            violations := sortedViolations
+            missingModule := false
+          }
+      return records
+    : StateRefT TarjanState IO (Array ModuleAuditRecord)).run' {}
     Lean.searchPathRef.set prevSearchPath
     return .ok records
   catch e =>
