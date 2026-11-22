@@ -8,9 +8,9 @@ import LakeportIOS
 @MainActor
 private final class ConformanceBadgeView: UIView {
     static var creationCount: Int = 0
-    static var updateCount: Int = 0
 
     let instanceNumber: Int
+    private var updateCount: Int = 0
     let label = UILabel()
 
     override init(frame: CGRect) {
@@ -42,10 +42,10 @@ private final class ConformanceBadgeView: UIView {
     }
 
     func apply(attributes: [String: String]) {
-        Self.updateCount += 1
+        updateCount += 1
         let status = attributes["status"] ?? "missing"
         let ready = attributes["ready"] ?? "missing"
-        let text = "NV#\(instanceNumber) upd=\(Self.updateCount) ready=\(ready) \(status)"
+        let text = "NV#\(instanceNumber) upd=\(updateCount) ready=\(ready) \(status)"
         label.text = text
         accessibilityLabel = text
     }
@@ -53,8 +53,9 @@ private final class ConformanceBadgeView: UIView {
 
 @_cdecl("lakeport_autolink_register_plugins")
 public func lakeport_autolink_register_plugins() {
+    precondition(Thread.isMainThread, "lakeport_autolink_register_plugins must be invoked on the main thread")
     MainActor.assumeIsolated {
-        NativeAppleViewRegistry.registerAppShellConfigurator { registry in
+        _ = NativeAppleViewRegistry.registerAppShellConfigurator(id: "lakeport.conformance.badge") { registry in
             registry.register(
                 viewType: "lakeport.conformance.badge",
                 factory: { _, _, attributes in

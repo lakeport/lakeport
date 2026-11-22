@@ -37,7 +37,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     private var textFields: [UInt32: NSTextField] = [:]
     private var textViewScrolls: [UInt32: (scroll: NSScrollView, textView: LakeportNSTextView)] = [:]
     private var inputHosts: [UInt32: LakeportNSClipHostView] = [:]
-    private var errorLabels: [UInt32: (label: NSTextField, baseFrame: CGRect, enclosingScrollIds: [UInt32])] = [:]
+    private var errorLabels: [UInt32: (host: LakeportNSClipHostView, label: NSTextField)] = [:]
     private var buttons: [UInt32: LakeportNSButton] = [:]
     private var buttonHosts: [UInt32: LakeportNSClipHostView] = [:]
     private var nativeViewHosts: [UInt32: (host: LakeportNSClipHostView, view: NSView, viewType: String)] = [:]
@@ -245,7 +245,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         inputHosts.removeAll()
         textFields.removeAll()
         textViewScrolls.removeAll()
-        for entry in errorLabels.values { entry.label.removeFromSuperview() }
+        for entry in errorLabels.values { entry.host.removeFromSuperview() }
         errorLabels.removeAll()
         for v in buttonHosts.values { v.removeFromSuperview() }
         buttonHosts.removeAll()
@@ -261,9 +261,8 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         for host in inputHosts.values where !host.enclosingScrollIds.isEmpty {
             host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
         }
-        for entry in errorLabels.values where !entry.enclosingScrollIds.isEmpty {
-            let delta = rasterizer.cumulativeScrollDelta(for: entry.enclosingScrollIds)
-            entry.label.frame = entry.baseFrame.offsetBy(dx: -delta.x, dy: -delta.y)
+        for entry in errorLabels.values where !entry.host.enclosingScrollIds.isEmpty {
+            entry.host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: entry.host.enclosingScrollIds))
         }
         for host in buttonHosts.values where !host.enclosingScrollIds.isEmpty {
             host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
@@ -436,20 +435,26 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
 
             if let errRect = desc.errorFrame {
                 liveErrorIds.insert(desc.nodeId)
+                let host: LakeportNSClipHostView
                 let label: NSTextField
                 if let existing = errorLabels[desc.nodeId] {
+                    host = existing.host
                     label = existing.label
                 } else {
+                    host = LakeportNSClipHostView(frame: desc.clipRect)
                     label = NSTextField(labelWithString: "")
                     label.textColor = .systemRed
                     label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
                     label.wantsLayer = true
-                    addSubview(label)
+                    host.contentView.addSubview(label)
+                    addSubview(host)
+                    errorLabels[desc.nodeId] = (host: host, label: label)
                 }
-                if label.frame != errRect { label.frame = errRect }
+                host.apply(clipRect: desc.clipRect, contentFrame: errRect, world: desc.world,
+                           opacity: desc.opacity, radii: (0, 0, 0, 0), zOrder: desc.order + 1001,
+                           enclosingScrollIds: desc.enclosingScrollIds)
+                if label.frame != host.contentView.bounds { label.frame = host.contentView.bounds }
                 if label.stringValue != desc.errorText { label.stringValue = desc.errorText }
-                label.layer?.zPosition = CGFloat(desc.order + 1001)
-                errorLabels[desc.nodeId] = (label: label, baseFrame: errRect, enclosingScrollIds: desc.enclosingScrollIds)
             }
         }
         for (id, host) in inputHosts where !liveInputIds.contains(id) {
@@ -459,7 +464,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
             textViewScrolls.removeValue(forKey: id)
         }
         for (id, entry) in errorLabels where !liveErrorIds.contains(id) {
-            entry.label.removeFromSuperview()
+            entry.host.removeFromSuperview()
             errorLabels.removeValue(forKey: id)
         }
 
@@ -504,12 +509,12 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         for desc in snap.nativeViews {
             if let existing = nativeViewHosts[desc.nodeId], existing.viewType == desc.viewType {
                 liveNativeIds.insert(desc.nodeId)
-                viewRegistry.updateView(existing.view, viewType: desc.viewType, attributes: desc.attributes)
+                viewRegistry.updateView(existing.view, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes)
                 existing.host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
                                     opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
                                     enclosingScrollIds: desc.enclosingScrollIds)
                 existing.view.frame = existing.host.contentView.bounds
-            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, attributes: desc.attributes) {
+            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes) {
                 if let stale = nativeViewHosts.removeValue(forKey: desc.nodeId) {
                     stale.host.removeFromSuperview()
                 }
@@ -530,7 +535,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         }
         if liveNativeIds != mountedNativeIds {
             mountedNativeIds = liveNativeIds
-            scheduleNativeMountSync(Array(liveNativeIds).sorted())
+            scheduleNativeMountSync()
         }
 
         // 4. Unified NSAccessibility tree
@@ -547,7 +552,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         )
     }
 
-    private func scheduleNativeMountSync(_ ids: [UInt32]) {
+    private func scheduleNativeMountSync() {
         guard !pendingNativeMountSync else { return }
         pendingNativeMountSync = true
         let mainLoop = CFRunLoopGetMain()
@@ -555,8 +560,9 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pendingNativeMountSync = false
-                guard let session = self.session, session.isStarted, !session.isClosed else { return }
-                if session.setNativeMounts(ids) {
+                guard self.active != nil, let session = self.session, session.isStarted, !session.isClosed else { return }
+                let latestIds = Array(self.mountedNativeIds).sorted()
+                if session.setNativeMounts(latestIds) {
                     try? session.relayoutInteraction()
                 }
             }
@@ -588,6 +594,14 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     public func controlTextDidChange(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl,
               !ctrl.isSyncing, let active else { return }
+        if ctrl.isReadOnly {
+            if field.stringValue != ctrl.lastObservedText {
+                ctrl.isSyncing = true
+                field.stringValue = ctrl.lastObservedText
+                ctrl.isSyncing = false
+            }
+            return
+        }
         var current = field.stringValue
         if let maxLen = ctrl.maxLength, maxLen >= 0, current.count > maxLen {
             current = String(current.prefix(maxLen))
@@ -663,6 +677,14 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
 
     public func textDidChange(_ notification: Notification) {
         guard let tv = notification.object as? LakeportNSTextView, !tv.isSyncing, let active else { return }
+        if tv.isReadOnly {
+            if tv.string != tv.lastObservedText {
+                tv.isSyncing = true
+                tv.string = tv.lastObservedText
+                tv.isSyncing = false
+            }
+            return
+        }
         tv.needsDisplay = true
         var current = tv.string
         if let maxLen = tv.maxLength, maxLen >= 0, current.count > maxLen {

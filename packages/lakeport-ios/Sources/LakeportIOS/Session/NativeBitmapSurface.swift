@@ -42,7 +42,7 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
     private var textFields: [UInt32: LakeportUITextField] = [:]
     private var textViews: [UInt32: LakeportUITextView] = [:]
     private var inputHosts: [UInt32: LakeportUIClipHostView] = [:]
-    private var errorLabels: [UInt32: (label: UILabel, baseFrame: CGRect, enclosingScrollIds: [UInt32])] = [:]
+    private var errorLabels: [UInt32: (host: LakeportUIClipHostView, label: UILabel)] = [:]
     private var buttons: [UInt32: LakeportUIButton] = [:]
     private var buttonHosts: [UInt32: LakeportUIClipHostView] = [:]
     private var nativeViewHosts: [UInt32: (host: LakeportUIClipHostView, view: UIView, viewType: String)] = [:]
@@ -294,7 +294,7 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
         inputHosts.removeAll()
         textFields.removeAll()
         textViews.removeAll()
-        for entry in errorLabels.values { entry.label.removeFromSuperview() }
+        for entry in errorLabels.values { entry.host.removeFromSuperview() }
         errorLabels.removeAll()
         for v in buttonHosts.values { v.removeFromSuperview() }
         buttonHosts.removeAll()
@@ -310,9 +310,8 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
         for host in inputHosts.values where !host.enclosingScrollIds.isEmpty {
             host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
         }
-        for entry in errorLabels.values where !entry.enclosingScrollIds.isEmpty {
-            let delta = rasterizer.cumulativeScrollDelta(for: entry.enclosingScrollIds)
-            entry.label.frame = entry.baseFrame.offsetBy(dx: -delta.x, dy: -delta.y)
+        for entry in errorLabels.values where !entry.host.enclosingScrollIds.isEmpty {
+            entry.host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: entry.host.enclosingScrollIds))
         }
         for host in buttonHosts.values where !host.enclosingScrollIds.isEmpty {
             host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
@@ -501,21 +500,28 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
 
             if let errRect = desc.errorFrame {
                 liveErrorIds.insert(desc.nodeId)
+                let host: LakeportUIClipHostView
                 let label: UILabel
                 if let existing = errorLabels[desc.nodeId] {
+                    host = existing.host
                     label = existing.label
                 } else {
+                    host = LakeportUIClipHostView(frame: desc.clipRect)
+                    host.isUserInteractionEnabled = false
                     label = UILabel()
                     label.textColor = .systemRed
                     label.font = UIFont.systemFont(ofSize: 12, weight: .regular)
                     label.numberOfLines = 0
                     label.isUserInteractionEnabled = false
-                    controlsLayerHost.addSubview(label)
+                    host.contentView.addSubview(label)
+                    controlsLayerHost.addSubview(host)
+                    errorLabels[desc.nodeId] = (host: host, label: label)
                 }
-                label.frame = errRect
+                host.apply(clipRect: desc.clipRect, contentFrame: errRect, world: desc.world,
+                           opacity: desc.opacity, radii: (0, 0, 0, 0), zOrder: desc.order + 1001,
+                           enclosingScrollIds: desc.enclosingScrollIds)
+                label.frame = host.contentView.bounds
                 label.text = desc.errorText
-                label.layer.zPosition = CGFloat(desc.order + 1001)
-                errorLabels[desc.nodeId] = (label: label, baseFrame: errRect, enclosingScrollIds: desc.enclosingScrollIds)
             }
         }
         for (id, host) in inputHosts where !liveInputIds.contains(id) {
@@ -525,7 +531,7 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
             textViews.removeValue(forKey: id)
         }
         for (id, entry) in errorLabels where !liveErrorIds.contains(id) {
-            entry.label.removeFromSuperview()
+            entry.host.removeFromSuperview()
             errorLabels.removeValue(forKey: id)
         }
 
@@ -569,12 +575,12 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
         for desc in snap.nativeViews {
             if let existing = nativeViewHosts[desc.nodeId], existing.viewType == desc.viewType {
                 liveNativeIds.insert(desc.nodeId)
-                viewRegistry.updateView(existing.view, viewType: desc.viewType, attributes: desc.attributes)
+                viewRegistry.updateView(existing.view, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes)
                 existing.host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
                                     opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
                                     enclosingScrollIds: desc.enclosingScrollIds)
                 existing.view.frame = existing.host.contentView.bounds
-            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, attributes: desc.attributes) {
+            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes) {
                 if let stale = nativeViewHosts.removeValue(forKey: desc.nodeId) {
                     stale.host.removeFromSuperview()
                 }
@@ -595,7 +601,7 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
         }
         if liveNativeIds != mountedNativeIds {
             mountedNativeIds = liveNativeIds
-            scheduleNativeMountSync(Array(liveNativeIds).sorted())
+            scheduleNativeMountSync()
         }
 
         // 5. Unified VoiceOver accessibility elements in paint order
@@ -612,7 +618,7 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
         )
     }
 
-    private func scheduleNativeMountSync(_ ids: [UInt32]) {
+    private func scheduleNativeMountSync() {
         guard !pendingNativeMountSync else { return }
         pendingNativeMountSync = true
         let mainLoop = CFRunLoopGetMain()
@@ -620,8 +626,9 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pendingNativeMountSync = false
-                guard let session = self.session, session.isStarted, !session.isClosed else { return }
-                if session.setNativeMounts(ids) {
+                guard self.active != nil, let session = self.session, session.isStarted, !session.isClosed else { return }
+                let latestIds = Array(self.mountedNativeIds).sorted()
+                if session.setNativeMounts(latestIds) {
                     try? session.relayoutInteraction()
                 }
             }
@@ -777,8 +784,21 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
         updateKeyboardAvoidance(duration: 0.2)
     }
 
+    public func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard let tv = textView as? LakeportUITextView else { return true }
+        return !tv.isReadOnly
+    }
+
     public func textViewDidChange(_ textView: UITextView) {
         guard let tv = textView as? LakeportUITextView, !tv.isSyncing, let active else { return }
+        if tv.isReadOnly {
+            if (tv.text ?? "") != tv.lastObservedText {
+                tv.isSyncing = true
+                tv.text = tv.lastObservedText
+                tv.isSyncing = false
+            }
+            return
+        }
         tv.updatePlaceholderVisibility()
         var current = tv.text ?? ""
         if let maxLen = tv.maxLength, maxLen >= 0, current.count > maxLen {

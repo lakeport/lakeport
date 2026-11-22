@@ -175,28 +175,28 @@ int32_t lpai_close(LpAppleInstance id){
         status=old.api->dispose(old.handle);
         if(status!=LP_OK){
             (void)old.api->release(old.handle);
+#if defined(LP_APPLE_NATIVE_DEV)
             if(old.owns_module){
                 (void)lp_dev_module_unload(&old.module);
-#if defined(LP_APPLE_NATIVE_DEV)
                 pthread_mutex_lock(&instances_mutex);
                 if(active_module_count)active_module_count--;
                 if(active_module_bytes>=old.module_bytes)active_module_bytes-=old.module_bytes;
                 pthread_mutex_unlock(&instances_mutex);
-#endif
             }
+#endif
             return status;
         }
     }
     status=old.api->release(old.handle);
+#if defined(LP_APPLE_NATIVE_DEV)
     if(old.owns_module){
         (void)lp_dev_module_unload(&old.module);
-#if defined(LP_APPLE_NATIVE_DEV)
         pthread_mutex_lock(&instances_mutex);
         if(active_module_count)active_module_count--;
         if(active_module_bytes>=old.module_bytes)active_module_bytes-=old.module_bytes;
         pthread_mutex_unlock(&instances_mutex);
-#endif
     }
+#endif
     return status;
 }
 int32_t lpai_reserve(LpAppleInstance id,uint32_t in,uint32_t pub,uint32_t held){

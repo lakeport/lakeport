@@ -151,12 +151,14 @@ private func runSuite() throws {
     var badgeCreateCount = 0
     var badgeUpdateCount = 0
     var lastBadgeAttrs: [String: String] = [:]
+    var lastBadgeProps: [NativePropertyEntry] = []
     weak var firstBadgeRef: ConformanceAppKitBadgeView?
 
-    registry.register(
+    registry.registerTyped(
         viewType: "lakeport.conformance.badge",
-        factory: { _, _, attrs in
+        factory: { _, _, props, attrs in
             badgeCreateCount += 1
+            lastBadgeProps = props
             lastBadgeAttrs = attrs
             let v = ConformanceAppKitBadgeView(instanceId: badgeCreateCount)
             v.label.stringValue = "NV#\(badgeCreateCount) \(attrs["status"] ?? "")"
@@ -164,8 +166,9 @@ private func runSuite() throws {
             if firstBadgeRef == nil { firstBadgeRef = v }
             return v
         },
-        updater: { view, attrs in
+        updater: { view, props, attrs in
             badgeUpdateCount += 1
+            lastBadgeProps = props
             lastBadgeAttrs = attrs
             if let badge = view as? ConformanceAppKitBadgeView {
                 badge.label.stringValue = "NV#\(badge.instanceId) \(attrs["status"] ?? "")"
@@ -213,6 +216,9 @@ private func runSuite() throws {
     tracker.check(firstBadgeRef?.superview != nil, "native-view mounted in AppKit hierarchy")
     tracker.check(lastBadgeAttrs["status"] == "clicks=0;enter=0;scroll=0", "native-view string prop 'status' decoded from compiled Lean (got \(String(describing: lastBadgeAttrs["status"])))")
     tracker.check(lastBadgeAttrs["ready"] == "true", "native-view bool prop 'ready' decoded from compiled Lean (got \(String(describing: lastBadgeAttrs["ready"])))")
+    tracker.check(lastBadgeProps.contains(NativePropertyEntry(key: "status", value: .string("clicks=0;enter=0;scroll=0"))) &&
+                  lastBadgeProps.contains(NativePropertyEntry(key: "ready", value: .bool(true))),
+                  "native-view typed NativePropertyEntry list preserves exact structured values (got \(lastBadgeProps))")
 
     let nativeNode = initialFrame.allNodes.first(where: { $0.nativeViewType == "lakeport.conformance.badge" })
     tracker.check(nativeNode?.isNativeMounted == true, "native-view reports native_mounted=true (fallback suppressed, id=\(String(describing: nativeNode?.id)), upd=\(badgeUpdateCount))")
@@ -326,6 +332,13 @@ private func runSuite() throws {
         pumpRunLoop(0.05)
     }
 
+    if let lf = lockedField {
+        lf.stringValue = "TAMPERED"
+        surface.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: lf))
+        pumpRunLoop(0.05)
+        tracker.check(lf.stringValue == "LOCKED-42", "AppKit readOnly controlTextDidChange reverts mutation to 'LOCKED-42' (got \(lf.stringValue))")
+    }
+
     if let pf = passField {
         pf.stringValue = "s3cr3t!"
         surface.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: pf))
@@ -421,12 +434,17 @@ private func runSuite() throws {
     // 8. NSAccessibility tree semantics (node presence + roles + labels; explicitly NOT VoiceOver screen-reader usability)
     let axChildren = surface.accessibilityChildren() ?? []
     tracker.check(!axChildren.isEmpty, "NSAccessibility children populated (\(axChildren.count) elements)")
-    let axHeading = axChildren.compactMap { $0 as? NSAccessibilityElement }.first {
+    let axElements = axChildren.compactMap { $0 as? NSAccessibilityElement }
+    let matchingHeadings = axElements.filter {
         $0.accessibilityLabel() == "LAKEPORT HYBRID CONFORMANCE"
     }
-    tracker.check(axHeading != nil, "heading 'LAKEPORT HYBRID CONFORMANCE' present in NSAccessibility tree")
+    tracker.check(matchingHeadings.count == 1, "heading 'LAKEPORT HYBRID CONFORMANCE' appears exactly once without duplicate reads (count=\(matchingHeadings.count))")
+    let axHeading = matchingHeadings.first
     tracker.check(axHeading?.accessibilitySubrole()?.rawValue == "AXHeading",
                   "heading has AXHeading subrole (got \(String(describing: axHeading?.accessibilitySubrole()?.rawValue)))")
+    let passiveStaticTexts = axElements.filter { $0.accessibilityRole() == .staticText }
+    tracker.check(!passiveStaticTexts.isEmpty && passiveStaticTexts.allSatisfy { $0.isAccessibilityEnabled() },
+                  "all passive AXStaticText/AXHeading elements remain enabled (count=\(passiveStaticTexts.count))")
     let axButtonLabels = axChildren.compactMap { ($0 as? NSButton)?.accessibilityLabel() }
     tracker.check(axButtonLabels.contains("Increment counter") && axButtonLabels.contains("Disabled action") && axButtonLabels.contains("Scroll bottom action"),
                   "NSButton accessibility labels match visible button text (got \(axButtonLabels))")

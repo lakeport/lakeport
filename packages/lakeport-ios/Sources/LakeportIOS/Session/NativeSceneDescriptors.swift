@@ -77,6 +77,7 @@ internal struct NativeButtonDescriptor {
 internal struct NativeEmbeddedViewDescriptor {
     let nodeId: UInt32
     let viewType: String
+    let properties: [NativePropertyEntry]
     let attributes: [String: String]
     let frame: CGRect
     let clipRect: CGRect
@@ -138,19 +139,55 @@ internal final class NativeHybridSceneSnapshot {
             abs(m.a - 1.0) < 1e-4 && abs(m.d - 1.0) < 1e-4 && abs(m.b) < 1e-4 && abs(m.c) < 1e-4
         }
 
-        func collectDescendantText(_ node: NativeFrameNode) -> String {
-            if !node.text.isEmpty { return node.text }
+        func collectVisibleDescendantText(_ item: NativePaintNode) -> String {
+            let frameNode = item.frameNode
+            let nodePtr = frameNode.nativeNode
+            let stylePtr = nodePtr.stylePtr
+            guard nodePtr.pointee.laid_out,
+                  nodePtr.pointee.visual.opacity > 0.002,
+                  stylePtr.pointee.display != LP_DISP_NONE else {
+                return ""
+            }
+            if stylePtr.pointee.visible && !frameNode.text.isEmpty {
+                return frameNode.text
+            }
+            guard !nodePtr.pointee.native_mounted else { return "" }
             var parts: [String] = []
-            for child in node.children {
-                let t = collectDescendantText(child)
+            for child in item.children {
+                let t = collectVisibleDescendantText(child)
                 if !t.isEmpty { parts.append(t) }
             }
             return parts.joined(separator: " ")
         }
 
-        func semanticTextRole(for frameNode: NativeFrameNode, tag: Int32) -> NativeAccessibleDescriptor.Role? {
+        func containsInteractiveDescendant(_ item: NativePaintNode) -> Bool {
+            for child in item.children {
+                let fn = child.frameNode
+                let np = fn.nativeNode
+                let sp = np.stylePtr
+                guard np.pointee.laid_out,
+                      np.pointee.visual.opacity > 0.002,
+                      sp.pointee.display != LP_DISP_NONE else { continue }
+                if sp.pointee.visible {
+                    let k = np.pointee.kind
+                    if k == LP_LN_BUTTON || k == LP_LN_INPUT || fn.nativeViewType != nil || fn.isLink {
+                        return true
+                    }
+                    let role = fn.attribute("role")?.lowercased()
+                    if role == "button" || role == "link" {
+                        return true
+                    }
+                }
+                if !np.pointee.native_mounted && containsInteractiveDescendant(child) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        func semanticTextRole(for frameNode: NativeFrameNode) -> NativeAccessibleDescriptor.Role? {
             let ariaRole = frameNode.attribute("role")?.lowercased()
-            if (tag >= LP_TAG_KIND_H1 && tag <= LP_TAG_KIND_H3) || ariaRole == "heading" {
+            if frameNode.isHeading || ariaRole == "heading" {
                 return .heading
             }
             if frameNode.isLink || ariaRole == "link" {
@@ -159,7 +196,7 @@ internal final class NativeHybridSceneSnapshot {
             return nil
         }
 
-        func visit(_ item: NativePaintNode, clip: CGRect, scrollStack: [UInt32], insideButton: Bool, inheritedRole: NativeAccessibleDescriptor.Role?, shown: Bool) {
+        func visit(_ item: NativePaintNode, clip: CGRect, scrollStack: [UInt32], insideButton: Bool, insideGroupedAccessible: Bool, shown: Bool) {
             let frameNode = item.frameNode
             let nodePtr = frameNode.nativeNode
             let stylePtr = nodePtr.stylePtr
@@ -184,9 +221,10 @@ internal final class NativeHybridSceneSnapshot {
             let validId = frameNode.id >= 0 && frameNode.id <= Int64(UInt32.max)
             let nodeId: UInt32 = validId ? UInt32(frameNode.id) : 0
             let nodeKind = nodePtr.pointee.kind
-            let ownRole = semanticTextRole(for: frameNode, tag: stylePtr.pointee.tag_kind)
+            let ownRole = semanticTextRole(for: frameNode)
 
             var childScrollStack = scrollStack
+            var groupedHere = false
 
             if validId && stylePtr.pointee.visible {
                 // Scroll container
@@ -220,6 +258,7 @@ internal final class NativeHybridSceneSnapshot {
                     nativeViews.append(NativeEmbeddedViewDescriptor(
                         nodeId: nodeId,
                         viewType: vt,
+                        properties: frameNode.nativeProperties,
                         attributes: frameNode.attributes,
                         frame: frame,
                         clipRect: visibleClip,
@@ -242,6 +281,11 @@ internal final class NativeHybridSceneSnapshot {
                     let errRect: CGRect?
                     let errHeight = nodePtr.pointee.error_height
                     if !frameNode.errorText.isEmpty {
+                        // When shared C layout reserved space (errHeight > 0), render inside the
+                        // reserved band below boxH. Styled inputs (record != NULL) currently report
+                        // error_height == 0 from shared C measure_input_error; fallback 16pt overlay
+                        // preserves visibility/AX exposure but can overlap tight-margin siblings until
+                        // shared C layout reserves styled error height across hosts.
                         let errH = errHeight > 0 ? max(CGFloat(errHeight), CGFloat(totalH - boxH)) : 16
                         errRect = CGRect(x: CGFloat(item.world.tx), y: CGFloat(item.world.ty) + CGFloat(boxH) + 2, width: CGFloat(w), height: max(14, errH))
                     } else {
@@ -292,7 +336,7 @@ internal final class NativeHybridSceneSnapshot {
                     } else if !frameNode.text.isEmpty {
                         label = frameNode.text
                     } else {
-                        label = collectDescendantText(frameNode)
+                        label = collectVisibleDescendantText(item)
                     }
                     buttons.append(NativeButtonDescriptor(
                         nodeId: nodeId,
@@ -308,10 +352,40 @@ internal final class NativeHybridSceneSnapshot {
                         enclosingScrollIds: scrollStack,
                         order: order
                     ))
-                } else if nodeKind == LP_LN_TEXT && !insideButton && !frameNode.text.isEmpty {
+                } else if !insideButton && !insideGroupedAccessible,
+                          let role = ownRole,
+                          (role == .heading || role == .link),
+                          nodeKind != LP_LN_TEXT,
+                          !containsInteractiveDescendant(item) {
+                    // Group heading/link containers on their owning semantic node so:
+                    // 1. Multi-child headings/links emit a single AX element (no duplicate reads).
+                    // 2. Links retain the container's `enabled` state and `.click` subscription
+                    //    rather than inheriting `enabled == false` from child `LP_LN_TEXT` leaves.
+                    let explicitLabel = frameNode.semanticLabel ?? frameNode.attribute("aria-label")
+                    let label: String
+                    if let explicitLabel, !explicitLabel.isEmpty {
+                        label = explicitLabel
+                    } else if !frameNode.text.isEmpty {
+                        label = frameNode.text
+                    } else {
+                        label = collectVisibleDescendantText(item)
+                    }
+                    let clipped = worldRect.intersection(visibleClip)
+                    if !label.isEmpty && !clipped.isNull && !clipped.isEmpty {
+                        accessibles.append(NativeAccessibleDescriptor(
+                            node: frameNode,
+                            rect: clipped,
+                            role: role,
+                            label: label,
+                            enabled: nodePtr.pointee.enabled,
+                            order: order
+                        ))
+                        groupedHere = true
+                    }
+                } else if nodeKind == LP_LN_TEXT && !insideButton && !insideGroupedAccessible && !frameNode.text.isEmpty {
                     let clipped = worldRect.intersection(visibleClip)
                     if !clipped.isNull && !clipped.isEmpty {
-                        let role = ownRole ?? inheritedRole ?? .text
+                        let role = ownRole ?? .text
                         accessibles.append(NativeAccessibleDescriptor(
                             node: frameNode,
                             rect: clipped,
@@ -321,7 +395,8 @@ internal final class NativeHybridSceneSnapshot {
                             order: order
                         ))
                     }
-                } else if let alt = frameNode.attribute("alt"), !alt.isEmpty {
+                } else if !insideButton && !insideGroupedAccessible,
+                          let alt = frameNode.attribute("alt"), !alt.isEmpty {
                     let clipped = worldRect.intersection(visibleClip)
                     if !clipped.isNull && !clipped.isEmpty {
                         accessibles.append(NativeAccessibleDescriptor(
@@ -356,15 +431,15 @@ internal final class NativeHybridSceneSnapshot {
             }
             if !nodePtr.pointee.native_mounted {
                 let childInsideButton = insideButton || nodeKind == LP_LN_BUTTON
-                let childRole = ownRole ?? inheritedRole
+                let childInsideGrouped = insideGroupedAccessible || groupedHere
                 for child in item.children {
-                    visit(child, clip: childClip, scrollStack: childScrollStack, insideButton: childInsideButton, inheritedRole: childRole, shown: isShown)
+                    visit(child, clip: childClip, scrollStack: childScrollStack, insideButton: childInsideButton, insideGroupedAccessible: childInsideGrouped, shown: isShown)
                 }
             }
         }
 
         for root in assets.roots {
-            visit(root, clip: viewport, scrollStack: [], insideButton: false, inheritedRole: nil, shown: true)
+            visit(root, clip: viewport, scrollStack: [], insideButton: false, insideGroupedAccessible: false, shown: true)
         }
     }
 }
