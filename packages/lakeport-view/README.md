@@ -1,0 +1,3 @@
+# Lakeport view authoring probe
+
+Controls and Syntax are the additive bounded report77 prototype. Controls lowers typed props directly to Core constructors. Syntax remains a bounded experimental frontend: compact tags conflict with existing Core.Syntax global tokens, and the emitted sample retains a Syntax initializer dependency and macro helper object symbols. Do not import this frontend into production apps before parent disposition and runtime separation work. See docs/implementation/77-view-authoring-probe.md and experiments/view-authoring for retained positive, negative, LSP and object evidence. Inputs and full consumers are deferred.

@@ -1,0 +1,132 @@
+/-!
+# `LakeportShadcn.Registry` — Component Registry Manifest
+
+Metadata catalog of every `lakeport-shadcn` component (mirroring `registry.json`) for copy-source
+scaffolding and tooling discovery.
+-/
+
+namespace LakeportShadcn
+
+structure RegistryEntry where
+  name : String
+  sourceFile : String
+  primitiveModules : List String
+  peerComponents : List String := []
+  description : String
+  deriving Repr, DecidableEq, Inhabited
+
+def registryEntries : List RegistryEntry := [
+  { name := "cn", sourceFile := "src/LakeportShadcn/Cn.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"],
+    description := "Tailwind-aware class merger (cn) and Class Variance Authority (cva)." },
+  { name := "button", sourceFile := "src/LakeportShadcn/Button.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Displays a button with 6 variants and 4 sizes." },
+  { name := "badge", sourceFile := "src/LakeportShadcn/Button.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Displays a badge or status pill." },
+  { name := "card", sourceFile := "src/LakeportShadcn/Card.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Surface container with Header, Title, Description, Action, Content, and Footer." },
+  { name := "alert", sourceFile := "src/LakeportShadcn/Card.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Callout for user attention with default and destructive variants." },
+  { name := "separator", sourceFile := "src/LakeportShadcn/Card.lean",
+    primitiveModules := ["LakeportPrimitives.Display"], peerComponents := ["cn"],
+    description := "Visually or semantically separates content." },
+  { name := "skeleton", sourceFile := "src/LakeportShadcn/Card.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Animated loading placeholder." },
+  { name := "input", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Single-line text input field." },
+  { name := "textarea", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Multi-line text input area." },
+  { name := "label", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn"],
+    description := "Semantic <label> control associated with a form field via htmlFor." },
+  { name := "form", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn", "label"],
+    description := "Semantic <form> container with FormField, FormDescription, and FormMessage helpers." },
+  { name := "checkbox", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn"],
+    description := "Tri-state checkbox control (unchecked, checked, indeterminate)." },
+  { name := "switch", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn"],
+    description := "Two-state toggle switch control." },
+  { name := "radio-group", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn"],
+    description := "Set of mutually exclusive radio buttons with roving keyboard navigation." },
+  { name := "slider", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Slider"], peerComponents := ["cn"],
+    description := "Range slider with pointer drag and full WAI-ARIA keyboard support." },
+  { name := "toggle", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn"],
+    description := "Two-state pressable button." },
+  { name := "toggle-group", sourceFile := "src/LakeportShadcn/Forms.lean",
+    primitiveModules := ["LakeportPrimitives.Controls"], peerComponents := ["cn", "toggle"],
+    description := "Single or multiple selection toggle button group." },
+  { name := "tabs", sourceFile := "src/LakeportShadcn/Navigation.lean",
+    primitiveModules := ["LakeportPrimitives.Disclosure"], peerComponents := ["cn"],
+    description := "Layered tablist/tab/tabpanel views with automatic or manual activation." },
+  { name := "accordion", sourceFile := "src/LakeportShadcn/Navigation.lean",
+    primitiveModules := ["LakeportPrimitives.Disclosure"], peerComponents := ["cn"],
+    description := "Vertically stacked expandable sections (single or multiple mode)." },
+  { name := "breadcrumb", sourceFile := "src/LakeportShadcn/Navigation.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Hierarchical page trail." },
+  { name := "pagination", sourceFile := "src/LakeportShadcn/Navigation.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Page navigation with previous, next, numbered links, and ellipsis." },
+  { name := "dialog", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Dialog"], peerComponents := ["cn"],
+    description := "Modal dialog overlay with focus scope and Escape/backdrop dismiss." },
+  { name := "alert-dialog", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Dialog"], peerComponents := ["cn", "button"],
+    description := "Interruptive confirmation dialog requiring explicit action or cancel." },
+  { name := "sheet", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Sheet", "LakeportPrimitives.Dialog"], peerComponents := ["cn"],
+    description := "Directional slide-over drawer/sheet (top, right, bottom, left)." },
+  { name := "popover", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Overlay"], peerComponents := ["cn"],
+    description := "Anchored floating popover panel." },
+  { name := "hover-card", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Overlay"], peerComponents := ["cn"],
+    description := "Preview card triggered by pointer hover or focus." },
+  { name := "tooltip", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Overlay"], peerComponents := ["cn"],
+    description := "Accessible tooltip with delay & skip-delay warm window." },
+  { name := "dropdown-menu", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Menu"], peerComponents := ["cn"],
+    description := "Menu with action, checkbox, radio, label, separator, and submenu items." },
+  { name := "select", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Select"], peerComponents := ["cn"],
+    description := "Accessible dropdown listbox with typeahead search and arrow navigation." },
+  { name := "native-select", sourceFile := "src/LakeportShadcn/Overlays.lean",
+    primitiveModules := ["LakeportPrimitives.Select"], peerComponents := ["cn"],
+    description := "Semantic native <select>/<option>/<optgroup> control styled with shadcn tokens." },
+  { name := "avatar", sourceFile := "src/LakeportShadcn/DataDisplay.lean",
+    primitiveModules := ["LakeportPrimitives.Display"], peerComponents := ["cn"],
+    description := "Image avatar with explicit loading/error fallback state." },
+  { name := "progress", sourceFile := "src/LakeportShadcn/DataDisplay.lean",
+    primitiveModules := ["LakeportPrimitives.Display"], peerComponents := ["cn"],
+    description := "Determinate and indeterminate progress indicator." },
+  { name := "scroll-area", sourceFile := "src/LakeportShadcn/DataDisplay.lean",
+    primitiveModules := ["LakeportPrimitives.Display"], peerComponents := ["cn"],
+    description := "Scrollable viewport with pure thumb geometry calculation." },
+  { name := "table", sourceFile := "src/LakeportShadcn/DataDisplay.lean",
+    primitiveModules := ["LakeportPrimitives.Compat"], peerComponents := ["cn"],
+    description := "Responsive data table with Header, Body, Footer, Row, Head, Cell, Caption." },
+  { name := "toast", sourceFile := "src/LakeportShadcn/DataDisplay.lean",
+    primitiveModules := ["LakeportPrimitives.Toast"], peerComponents := ["cn"],
+    description := "Toast / Sonner notification queue with timer, pause-on-hover, and swipe dismiss." },
+  { name := "command", sourceFile := "src/LakeportShadcn/DataDisplay.lean",
+    primitiveModules := ["LakeportPrimitives.Command", "LakeportPrimitives.Dialog"], peerComponents := ["cn"],
+    description := "Filterable command palette (cmdk-style) and CommandDialog." }
+]
+
+def findRegistryEntry? (name : String) : Option RegistryEntry :=
+  registryEntries.find? (·.name == name)
+
+end LakeportShadcn

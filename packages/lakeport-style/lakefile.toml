@@ -1,0 +1,16 @@
+name = "lakeport-style"
+version = "0.1.0"
+description = "Lakeport checked semantic views, presentation, memoization and application builder"
+keywords = ["lakeport", "ui", "css"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportStyle"]
+
+[[lean_lib]]
+name = "LakeportStyle"
+srcDir = "."
+roots = ["LakeportStyle"]
+
+# Lake ignores this table. Imports beyond Init (LakeportWeb.*, Lakeport.*, LakeportDataCodec.*)
+# resolve from the verified current-source runtime closure selected by the CLI.
+[lakeport]
+kind = "sdk"

@@ -1,0 +1,17 @@
+name = "lakeport-router"
+version = "0.1.0"
+description = "AI-native, platform-agnostic router for Lakeport (Stacks, Drawers, Responsive Sheets, Tabs, LawfulUrlCodec)"
+keywords = ["lakeport", "router", "navigation"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportRouter"]
+
+[[lean_lib]]
+name = "LakeportRouter"
+srcDir = "src"
+roots = ["LakeportRouter.Url", "LakeportRouter.State", "LakeportRouter.RouterLaws"]
+
+# Lake builds the pure Lean core modules (`Url`, `State`, `RouterLaws`) cleanly.
+# `LakeportRouter.Protocol`, `LakeportRouter.UI` (`UI.lp`), and the umbrella `LakeportRouter.lp`
+# are compiled by the `lakeport` CLI with the full SDK + `.lp` lowering pipeline.
+[lakeport]
+kind = "sdk"

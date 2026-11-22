@@ -1,0 +1,15 @@
+name = "lakeport-primitives"
+version = "0.1.0"
+description = "Unstyled, accessible, composable UI primitives for Lakeport (Radix UI equivalent in Lean 4)"
+keywords = ["lakeport", "primitives", "radix", "accessibility", "aria", "ui"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportPrimitives"]
+
+[[lean_lib]]
+name = "LakeportPrimitives"
+srcDir = "src"
+roots = ["LakeportPrimitives"]
+
+# Lake ignores this table; the lakeport CLI reads it.
+[lakeport]
+kind = "library"

@@ -1,0 +1,18 @@
+name = "lakeport-virtual"
+version = "0.1.0"
+description = "Virtualized lists & grids (O(log N) Fenwick), 120Hz UI-thread gesture/spring motion, native navigation patterns, and system chrome for Lakeport"
+keywords = ["lakeport", "virtual-list", "motion", "springs", "gestures", "navigation", "chrome"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportVirtual"]
+
+[[lean_lib]]
+name = "LakeportVirtual"
+srcDir = "src"
+roots = ["LakeportVirtual"]
+
+[lakeport.plugin]
+id = "dev.lakeport.motion"
+webModule = "native/web/motion-plugin.mjs"
+linuxC = ["native/linux/lp_gesture_spring_plugin.c"]
+linuxInitSymbols = ["lp_motion_linux_plugin_init"]
+linuxLibs = ["-lm"]

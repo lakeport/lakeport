@@ -1,0 +1,19 @@
+name = "lakeport-shadcn"
+version = "0.1.0"
+description = "shadcn/ui mirror for Lakeport built on lakeport-primitives and Tailwind CSS v4"
+keywords = ["lakeport", "shadcn", "tailwind", "ui", "components"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportShadcn"]
+
+[[require]]
+name = "lakeport-primitives"
+path = "../lakeport-primitives"
+
+[[lean_lib]]
+name = "LakeportShadcn"
+srcDir = "src"
+roots = ["LakeportShadcn"]
+
+# Lake ignores this table; the lakeport CLI reads it.
+[lakeport]
+kind = "library"

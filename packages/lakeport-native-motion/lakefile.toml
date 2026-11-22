@@ -1,0 +1,10 @@
+name = "lakeport-native-motion"
+version = "0.1.0"
+description = "120Hz native UI-thread spring physics, gesture recognition, and FLIP motion engine (C11 + platform adapters)"
+keywords = ["lakeport", "motion", "spring", "gestures", "native"]
+license = "Apache-2.0"
+
+[lakeport]
+kind = "native-runtime"
+includeDirs = ["include"]
+cSources = ["src/lp_motion.c"]
