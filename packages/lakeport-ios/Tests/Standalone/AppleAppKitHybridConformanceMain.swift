@@ -310,7 +310,11 @@ private func runSuite() throws {
         }
         let nameBeforeRect = rectInSurface(nf)
         let passBeforeRect = passField.map(rectInSurface)
-        tracker.check(abs(nameBeforeRect.height - 36) <= 1.5, "Display name initial box height matches CSS height:36px (got \(nameBeforeRect.height))")
+        let nameNodeBefore = initialFrame.allNodes.first(where: { $0.attribute("id") == "name-input" })
+        let passNodeBefore = initialFrame.allNodes.first(where: { $0.attribute("id") == "pass-input" })
+        tracker.check(nameNodeBefore != nil && abs(CGFloat(nameNodeBefore!.height - nameNodeBefore!.errorHeight) - 36.0) <= 1.0 &&
+                      abs(nameBeforeRect.height - 22.0) <= 1.5,
+                      "Display name initial border-box height matches CSS height:36px and AppKit contentFrame is 22px (nodeH=\(String(describing: nameNodeBefore?.height)) contentH=\(nameBeforeRect.height))")
 
         window.makeFirstResponder(nf)
         surface.controlTextDidBeginEditing(Notification(name: NSControl.textDidBeginEditingNotification, object: nf))
@@ -326,36 +330,70 @@ private func runSuite() throws {
         tracker.check(errLabel != nil, "dynamic validation error label 'Name cannot be bad' rendered")
 
         let nameBadRect = rectInSurface(nf)
-        tracker.check(abs(nameBadRect.height - nameBeforeRect.height) <= 1.0,
-                      "Display name box height stays ~36px when validation error shown (before=\(nameBeforeRect.height) bad=\(nameBadRect.height))")
-        if let el = errLabel, let pf = passField, let pb = passBeforeRect {
+        let nameNodeBad = badFrame.allNodes.first(where: { $0.attribute("id") == "name-input" })
+        let passNodeBad = badFrame.allNodes.first(where: { $0.attribute("id") == "pass-input" })
+        let nameBadBoxH = nameNodeBad.map { CGFloat($0.height - $0.errorHeight) } ?? -1
+        let nameBadErrH = nameNodeBad.map { CGFloat($0.errorHeight) } ?? 0
+        tracker.check(abs(nameBadBoxH - 36.0) <= 1.0 && abs(nameBadRect.height - nameBeforeRect.height) <= 1.0 && nameBadErrH >= 14.0,
+                      "Display name border-box stays 36px and contentFrame stays 22px while C reserves errorHeight (boxH=\(nameBadBoxH) errH=\(nameBadErrH) contentBefore=\(nameBeforeRect.height) contentBad=\(nameBadRect.height))")
+        if let el = errLabel, let pf = passField, let pb = passBeforeRect,
+           let nb = nameNodeBad, let pnb = passNodeBefore, let pbad = passNodeBad {
             let errRect = rectInSurface(el)
             let passBadRect = rectInSurface(pf)
             let passShift = passBadRect.minY - pb.minY
-            tracker.check(passShift >= 14.0,
-                          "Passcode shifts down in flow by reserved error height (beforeY=\(pb.minY) badY=\(passBadRect.minY) shift=\(passShift))")
-            tracker.check(errRect.minY >= nameBadRect.maxY - 0.5 && errRect.maxY <= passBadRect.minY - 2.0,
-                          "Validation error label fits strictly between Display name and Passcode with zero overlap (nameMaxY=\(nameBadRect.maxY) err=[\(errRect.minY),\(errRect.maxY)] passMinY=\(passBadRect.minY))")
+            let passNodeShift = CGFloat(pbad.y - pnb.y)
+            let nameBoxMaxY = CGFloat(nb.y + nb.height - nb.errorHeight)
+            let passBoxMinY = CGFloat(pbad.y)
+            tracker.check(passShift >= 14.0 && abs(passNodeShift - nameBadErrH) <= 1.0,
+                          "Passcode shifts down in flow by C-reserved errorHeight (nodeBeforeY=\(pnb.y) nodeBadY=\(pbad.y) nodeShift=\(passNodeShift) viewShift=\(passShift) errH=\(nameBadErrH))")
+            tracker.check(errRect.minY >= nameBoxMaxY + 2.0 && errRect.maxY <= passBoxMinY - 2.0,
+                          "Validation error label fits strictly between Display name border-box bottom and Passcode border-box top with zero overlap (nameBoxMaxY=\(nameBoxMaxY) err=[\(errRect.minY),\(errRect.maxY)] passBoxMinY=\(passBoxMinY))")
             let errHit = surface.hitTest(centerInSurfaceSuperview(el))
             tracker.check(errHit !== el && errHit !== nf && errHit?.isDescendant(of: nf) != true,
                           "hitTest over validation error row passes through without hitting error label or Display name (got \(String(describing: errHit)))")
             let passBadHit = surface.hitTest(centerInSurfaceSuperview(pf))
             tracker.check(passBadHit === pf || passBadHit?.isDescendant(of: pf) == true,
                           "hitTest(passField) still reaches Passcode at its shifted-down position (got \(String(describing: passBadHit)))")
+
+            // Narrow-viewport wrapped multi-line error reservation check while error is active
+            let narrowVp = NativeViewport(width: 120, height: 820, density: 2, fontScale: 1, dark: false)
+            surface.frame = NSRect(x: 0, y: 0, width: 120, height: 820)
+            try surface.replaceViewport(narrowVp)
+            pumpRunLoop(0.05)
+            let wrappedFrame = try currentFrame()
+            let nameNodeWrap = wrappedFrame.allNodes.first(where: { $0.attribute("id") == "name-input" })
+            let passNodeWrap = wrappedFrame.allNodes.first(where: { $0.attribute("id") == "pass-input" })
+            let wrapErrLabel = findAllSubviews(in: surface, ofType: NSTextField.self)
+                .first(where: { $0.stringValue == "Name cannot be bad" })
+            let wrapBoxH = nameNodeWrap.map { CGFloat($0.height - $0.errorHeight) } ?? -1
+            let wrapErrH = nameNodeWrap.map { CGFloat($0.errorHeight) } ?? 0
+            let wrapErrRect = wrapErrLabel.map(rectInSurface)
+            let wrapPassBoxMinY = passNodeWrap.map { CGFloat($0.y) } ?? -1
+            tracker.check(wrapErrH > nameBadErrH + 8.0 && abs(wrapBoxH - 36.0) <= 1.0 &&
+                          wrapErrRect != nil && wrapErrRect!.maxY <= wrapPassBoxMinY - 2.0,
+                          "Narrow-width wrapped validation error expands errorHeight while keeping 36px box and clearing Passcode border-box (singleErrH=\(nameBadErrH) wrapErrH=\(wrapErrH) wrapBoxH=\(wrapBoxH) wrapErr=\(String(describing: wrapErrRect)) passBoxMinY=\(wrapPassBoxMinY))")
+            surface.frame = NSRect(x: 0, y: 0, width: 520, height: 820)
+            try surface.replaceViewport(initialViewport)
+            pumpRunLoop(0.05)
         }
 
         nf.stringValue = "Alice"
         surface.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: nf))
         pumpRunLoop(0.05)
 
+        let clearFrame = try currentFrame()
+        let nameNodeClear = clearFrame.allNodes.first(where: { $0.attribute("id") == "name-input" })
+        let passNodeClear = clearFrame.allNodes.first(where: { $0.attribute("id") == "pass-input" })
         let errLabelCleared = !findAllSubviews(in: surface, ofType: NSTextField.self)
             .contains(where: { $0.stringValue == "Name cannot be bad" })
         tracker.check(errLabelCleared, "validation error label cleared when valid text entered")
-        if let pf = passField, let pb = passBeforeRect {
+        if let pf = passField, let pb = passBeforeRect, let pnb = passNodeBefore, let pnc = passNodeClear, let nnc = nameNodeClear {
             let nameClearRect = rectInSurface(nf)
             let passClearRect = rectInSurface(pf)
-            tracker.check(abs(nameClearRect.height - nameBeforeRect.height) <= 1.0 && abs(passClearRect.minY - pb.minY) <= 1.0,
-                          "Display name height and Passcode Y snap back cleanly when error clears (nameH=\(nameClearRect.height) passBeforeY=\(pb.minY) passClearY=\(passClearRect.minY))")
+            tracker.check(abs(CGFloat(nnc.height) - 36.0) <= 1.0 && abs(CGFloat(nnc.errorHeight)) <= 0.5 &&
+                          abs(CGFloat(pnc.y - pnb.y)) <= 1.0 &&
+                          abs(nameClearRect.height - nameBeforeRect.height) <= 1.0 && abs(passClearRect.minY - pb.minY) <= 1.0,
+                          "Display name height and Passcode Y snap back cleanly when error clears (nodeH=\(nnc.height) errH=\(nnc.errorHeight) nodePassY=\(pnc.y) contentH=\(nameClearRect.height) passBeforeY=\(pb.minY) passClearY=\(passClearRect.minY))")
         }
 
         let editor = (nf.currentEditor() as? NSTextView) ?? NSTextView()

@@ -359,7 +359,7 @@ if [[ "$BUILD_IOS_APP" == "1" ]]; then
 fi
 
 # 6. Write machine-readable receipt.json
-python3 - "$OUT_DIR" "$APP_C" "$ROOT_C" "$FW_ARCHIVE" "$LPCSS" "${IOS_FW_ARCHIVE:-}" "${IOS_BIN_SHA:-}" <<'PY'
+python3 - "$OUT_DIR" "$APP_C" "$ROOT_C" "$FW_ARCHIVE" "$LPCSS" "${IOS_FW_ARCHIVE:-}" "${IOS_BIN_SHA:-}" "$REPO_DIR/packages/lakeport-desktop/linux/layout_native.c" <<'PY'
 import hashlib, json, pathlib, subprocess, sys
 out = pathlib.Path(sys.argv[1])
 def h(p): return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() if p and pathlib.Path(p).is_file() else None
@@ -367,6 +367,10 @@ receipt = {
     "xcode": subprocess.check_output(["xcodebuild", "-version"], text=True).strip(),
     "swift": subprocess.check_output(["swift", "--version"], text=True).splitlines()[0],
     "freshSourcesManifestSHA256": h(out / "fresh-sources-sha256.json"),
+    "canonicalSharedLayoutC": {
+        "path": "packages/lakeport-desktop/linux/layout_native.c",
+        "sha256": h(sys.argv[8]),
+    },
     "reusedInputs": {
         "App.c": h(sys.argv[2]),
         "LakeportAppRoot.c": h(sys.argv[3]),
