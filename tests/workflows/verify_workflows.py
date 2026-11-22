@@ -16,9 +16,11 @@ runtime test steps and standalone Node web motion step extracted from `ci.yml`.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -295,6 +297,124 @@ def verify_ci_workflow(ci: dict[str, Any], work_dir: pathlib.Path, execute_motio
             rel = line.split("bash -n ", 1)[1].strip()
             if not (REPO_ROOT / rel).is_file():
                 raise AssertionError(f"CI references missing shell script: {rel}")
+
+    docs_step = find_step(scripts_job, step_id="docs_hygiene")
+    if "if" in docs_step:
+        raise AssertionError(f"scripts-and-manifests docs_hygiene step must run unconditionally: {docs_step['if']!r}")
+    docs_run = docs_step.get("run", "")
+    if "${{" in docs_run:
+        raise AssertionError("scripts-and-manifests docs_hygiene step must not interpolate inline GHA expressions")
+
+    docs_cmds: list[list[str]] = []
+    for raw_line in docs_run.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lexer = shlex.shlex(stripped, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        docs_cmds.append(list(lexer))
+
+    checker_cmd: list[str] | None = None
+    test_cmd: list[str] | None = None
+    for argv in docs_cmds:
+        if len(argv) >= 2 and argv[0] in ("python3", "python") and argv[1] == "scripts/check-docs-hygiene.py":
+            if len(argv) != 4 or set(argv[2:]) != {"--strict-baseline", "--check-fragments"}:
+                raise AssertionError(
+                    f"docs_hygiene check command must pass only --strict-baseline and --check-fragments: {argv!r}"
+                )
+            checker_cmd = argv
+        elif argv in (["python3", "scripts/test-check-docs-hygiene.py"], ["python", "scripts/test-check-docs-hygiene.py"]):
+            test_cmd = argv
+        else:
+            raise AssertionError(f"Unexpected command in scripts-and-manifests docs_hygiene step: {argv!r}")
+
+    if checker_cmd is None or test_cmd is None:
+        raise AssertionError(
+            "scripts-and-manifests docs_hygiene step must run both scripts/check-docs-hygiene.py "
+            "(--strict-baseline --check-fragments) and scripts/test-check-docs-hygiene.py"
+        )
+    for rel in (
+        "scripts/check-docs-hygiene.py",
+        "scripts/test-check-docs-hygiene.py",
+        "scripts/docs-hygiene-baseline.json",
+    ):
+        if not (REPO_ROOT / rel).is_file():
+            raise AssertionError(f"CI docs_hygiene references missing file: {rel}")
+
+    docs_fx_root = work_dir / "docs-hygiene-fixtures"
+    if docs_fx_root.exists():
+        shutil.rmtree(docs_fx_root)
+    docs_fx_root.mkdir(parents=True, exist_ok=True)
+
+    def make_docs_fixture(name: str, files: dict[str, str], missing_links: list[dict[str, Any]]) -> pathlib.Path:
+        fx = docs_fx_root / name
+        fx.mkdir(parents=True, exist_ok=True)
+        for rel, content in files.items():
+            target = fx / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        baseline_file = fx / "scripts" / "docs-hygiene-baseline.json"
+        baseline_file.parent.mkdir(parents=True, exist_ok=True)
+        baseline_file.write_text(
+            json.dumps(
+                {
+                    "schema": "lakeport.docs-hygiene-baseline/1",
+                    "source_baseline_sha": "workflow-verify-fixture",
+                    "missing_links": missing_links,
+                    "duplicate_prefixes": {},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return fx
+
+    docs_env = os.environ.copy()
+    docs_env["TMPDIR"] = str(docs_fx_root)
+    negative_fixtures = (
+        (
+            "bad-missing-link",
+            {"README.md": "# Root\n", "docs/page.md": "# Page\n\nSee [broken](./missing.md).\n"},
+            [],
+            "FAIL:",
+        ),
+        (
+            "bad-fragment",
+            {
+                "README.md": "# Root\n",
+                "docs/page.md": "# Page\n\nSee [bad anchor](target.md#nonexistent-anchor).\n",
+                "docs/target.md": "# Target\n\n## Real Heading\n",
+            },
+            [],
+            "missing_fragment",
+        ),
+        (
+            "stale-baseline",
+            {"README.md": "# Root\n", "docs/page.md": "# Page\n"},
+            [{"file": "docs/page.md", "target": "./removed.md", "reason": "missing", "count": 1}],
+            "--strict-baseline",
+        ),
+    )
+    for fx_name, fx_files, fx_missing, expected_marker in negative_fixtures:
+        fx_dir = make_docs_fixture(fx_name, fx_files, fx_missing)
+        proc = subprocess.run(
+            [sys.executable, str(REPO_ROOT / checker_cmd[1]), *checker_cmd[2:], "--repo-root", str(fx_dir)],
+            cwd=str(REPO_ROOT),
+            env=docs_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 1 or expected_marker not in proc.stdout:
+            raise AssertionError(
+                f"Extracted CI docs_hygiene command failed to reject {fx_name} "
+                f"(rc={proc.returncode}, expected {expected_marker!r}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+            )
+    results.append(
+        "ci.yml scripts-and-manifests docs_hygiene references verified and extracted checker rejected "
+        "missing-link, missing-fragment, and stale-baseline fixtures"
+    )
 
     # 2. Verify c-sanitizers honesty: compile-only cli_ffi + real runtime motion ASan/UBSan tests.
     csan = jobs["c-sanitizers"]

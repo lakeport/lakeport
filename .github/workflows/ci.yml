@@ -15,7 +15,7 @@ env:
 
 jobs:
   scripts-and-manifests:
-    name: Scripts, Manifests & Workflow Verification
+    name: Scripts, Manifests, Docs Hygiene & Workflow Verification
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -58,6 +58,12 @@ jobs:
             }
             console.log(`Validated ${files.length} package.json manifests`);
           '
+
+      - name: Check documentation hygiene and fixture tests
+        id: docs_hygiene
+        run: |
+          python3 scripts/check-docs-hygiene.py --strict-baseline --check-fragments
+          python3 scripts/test-check-docs-hygiene.py
 
       - name: Verify CI and release workflow gates
         id: verify_workflows
