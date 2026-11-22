@@ -17,15 +17,30 @@ public final class NativeAppleViewRegistry {
     public typealias PlatformView = UIView
     public typealias Factory = @MainActor (_ nodeId: UInt32, _ viewType: String, _ attributes: [String: String]) -> PlatformView
     public typealias Updater = @MainActor (_ view: PlatformView, _ attributes: [String: String]) -> Void
+    public typealias AppShellConfigurator = @MainActor (NativeAppleViewRegistry) -> Void
 
     private struct Entry {
         let factory: Factory
         let updater: Updater?
     }
 
+    private static var appShellConfigurators: [AppShellConfigurator] = []
     private var entries: [String: Entry] = [:]
 
     public init() {}
+
+    /// Registers an autolinked plugin configurator invoked explicitly by the app shell
+    /// via `applyAppShellConfigurators()`. Standalone `NativeAppleViewRegistry()` instances
+    /// remain completely isolated unless they opt in.
+    public static func registerAppShellConfigurator(_ configurator: @escaping AppShellConfigurator) {
+        appShellConfigurators.append(configurator)
+    }
+
+    public func applyAppShellConfigurators() {
+        for configure in Self.appShellConfigurators {
+            configure(self)
+        }
+    }
 
     public func register(viewType: String, factory: @escaping Factory, updater: Updater? = nil) {
         entries[viewType] = Entry(factory: factory, updater: updater)
@@ -350,15 +365,30 @@ public final class NativeAppleViewRegistry {
     public typealias PlatformView = NSView
     public typealias Factory = @MainActor (_ nodeId: UInt32, _ viewType: String, _ attributes: [String: String]) -> PlatformView
     public typealias Updater = @MainActor (_ view: PlatformView, _ attributes: [String: String]) -> Void
+    public typealias AppShellConfigurator = @MainActor (NativeAppleViewRegistry) -> Void
 
     private struct Entry {
         let factory: Factory
         let updater: Updater?
     }
 
+    private static var appShellConfigurators: [AppShellConfigurator] = []
     private var entries: [String: Entry] = [:]
 
     public init() {}
+
+    /// Registers an autolinked plugin configurator invoked explicitly by the app shell
+    /// via `applyAppShellConfigurators()`. Standalone `NativeAppleViewRegistry()` instances
+    /// remain completely isolated unless they opt in.
+    public static func registerAppShellConfigurator(_ configurator: @escaping AppShellConfigurator) {
+        appShellConfigurators.append(configurator)
+    }
+
+    public func applyAppShellConfigurators() {
+        for configure in Self.appShellConfigurators {
+            configure(self)
+        }
+    }
 
     public func register(viewType: String, factory: @escaping Factory, updater: Updater? = nil) {
         entries[viewType] = Entry(factory: factory, updater: updater)

@@ -458,8 +458,9 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
                 field.textColor = fgColor
                 field.tintColor = tint
                 field.textAlignment = align
-                field.isEnabled = desc.enabled
-                field.isSecureTextEntry = (desc.inputType == "password")
+                if field.isEnabled != desc.enabled { field.isEnabled = desc.enabled }
+                let wantsSecure = (desc.inputType == "password")
+                if field.isSecureTextEntry != wantsSecure { field.isSecureTextEntry = wantsSecure }
                 field.maxLength = desc.maxLength
                 field.isReadOnly = desc.readOnly
                 field.dataSubmit = desc.dataSubmit
@@ -476,11 +477,22 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
                 }
 
                 if field.markedTextRange == nil && !field.activeComposition && (field.text ?? "") != desc.rawText {
-                    let savedRange = field.selectedTextRange
+                    let savedOffsets: (Int, Int)? = field.selectedTextRange.map { range in
+                        (
+                            field.offset(from: field.beginningOfDocument, to: range.start),
+                            field.offset(from: field.beginningOfDocument, to: range.end)
+                        )
+                    }
                     field.isSyncing = true
                     field.text = desc.rawText
-                    if field.isFirstResponder, let savedRange {
-                        field.selectedTextRange = savedRange
+                    if field.isFirstResponder, let (startOff, endOff) = savedOffsets {
+                        let utf16Len = (desc.rawText as NSString).length
+                        let clampedStart = max(0, min(startOff, utf16Len))
+                        let clampedEnd = max(clampedStart, min(endOff, utf16Len))
+                        if let s = field.position(from: field.beginningOfDocument, offset: clampedStart),
+                           let e = field.position(from: field.beginningOfDocument, offset: clampedEnd) {
+                            field.selectedTextRange = field.textRange(from: s, to: e)
+                        }
                     }
                     field.lastObservedText = desc.rawText
                     field.isSyncing = false
@@ -603,14 +615,18 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
     private func scheduleNativeMountSync(_ ids: [UInt32]) {
         guard !pendingNativeMountSync else { return }
         pendingNativeMountSync = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.pendingNativeMountSync = false
-            guard let session = self.session, session.isStarted, !session.isClosed else { return }
-            if session.setNativeMounts(ids) {
-                try? session.relayoutInteraction()
+        let mainLoop = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(mainLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingNativeMountSync = false
+                guard let session = self.session, session.isStarted, !session.isClosed else { return }
+                if session.setNativeMounts(ids) {
+                    try? session.relayoutInteraction()
+                }
             }
         }
+        CFRunLoopWakeUp(mainLoop)
     }
 
     // MARK: - UIButton Actions
@@ -647,6 +663,14 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
 
     @objc private func handleTextFieldEditingChanged(_ field: LakeportUITextField) {
         guard !field.isSyncing, let active else { return }
+        if field.isReadOnly {
+            if (field.text ?? "") != field.lastObservedText {
+                field.isSyncing = true
+                field.text = field.lastObservedText
+                field.isSyncing = false
+            }
+            return
+        }
         var current = field.text ?? ""
         if let maxLen = field.maxLength, maxLen >= 0, current.count > maxLen {
             current = String(current.prefix(maxLen))

@@ -138,7 +138,28 @@ internal final class NativeHybridSceneSnapshot {
             abs(m.a - 1.0) < 1e-4 && abs(m.d - 1.0) < 1e-4 && abs(m.b) < 1e-4 && abs(m.c) < 1e-4
         }
 
-        func visit(_ item: NativePaintNode, clip: CGRect, scrollStack: [UInt32], insideButton: Bool, shown: Bool) {
+        func collectDescendantText(_ node: NativeFrameNode) -> String {
+            if !node.text.isEmpty { return node.text }
+            var parts: [String] = []
+            for child in node.children {
+                let t = collectDescendantText(child)
+                if !t.isEmpty { parts.append(t) }
+            }
+            return parts.joined(separator: " ")
+        }
+
+        func semanticTextRole(for frameNode: NativeFrameNode, tag: Int32) -> NativeAccessibleDescriptor.Role? {
+            let ariaRole = frameNode.attribute("role")?.lowercased()
+            if (tag >= LP_TAG_KIND_H1 && tag <= LP_TAG_KIND_H3) || ariaRole == "heading" {
+                return .heading
+            }
+            if frameNode.isLink || ariaRole == "link" {
+                return .link
+            }
+            return nil
+        }
+
+        func visit(_ item: NativePaintNode, clip: CGRect, scrollStack: [UInt32], insideButton: Bool, inheritedRole: NativeAccessibleDescriptor.Role?, shown: Bool) {
             let frameNode = item.frameNode
             let nodePtr = frameNode.nativeNode
             let stylePtr = nodePtr.stylePtr
@@ -163,6 +184,7 @@ internal final class NativeHybridSceneSnapshot {
             let validId = frameNode.id >= 0 && frameNode.id <= Int64(UInt32.max)
             let nodeId: UInt32 = validId ? UInt32(frameNode.id) : 0
             let nodeKind = nodePtr.pointee.kind
+            let ownRole = semanticTextRole(for: frameNode, tag: stylePtr.pointee.tag_kind)
 
             var childScrollStack = scrollStack
 
@@ -219,8 +241,8 @@ internal final class NativeHybridSceneSnapshot {
                     let contentFrame = CGRect(x: CGFloat(item.world.tx) + padL, y: CGFloat(item.world.ty) + padT, width: innerW, height: innerH)
                     let errRect: CGRect?
                     let errHeight = nodePtr.pointee.error_height
-                    if errHeight > 0 && !frameNode.errorText.isEmpty {
-                        let errH = max(CGFloat(errHeight), CGFloat(totalH - boxH))
+                    if !frameNode.errorText.isEmpty {
+                        let errH = errHeight > 0 ? max(CGFloat(errHeight), CGFloat(totalH - boxH)) : 16
                         errRect = CGRect(x: CGFloat(item.world.tx), y: CGFloat(item.world.ty) + CGFloat(boxH) + 2, width: CGFloat(w), height: max(14, errH))
                     } else {
                         errRect = nil
@@ -244,7 +266,7 @@ internal final class NativeHybridSceneSnapshot {
                         errorText: frameNode.errorText,
                         isMultiline: nodePtr.pointee.multiline,
                         enabled: nodePtr.pointee.enabled,
-                        readOnly: (frameNode.attribute("readOnly") ?? frameNode.attribute("readonly")) != nil,
+                        readOnly: frameNode.isReadOnly,
                         fontSize: fontSize,
                         fontWeight: Int(stylePtr.pointee.font_weight),
                         italic: stylePtr.pointee.italic,
@@ -263,7 +285,15 @@ internal final class NativeHybridSceneSnapshot {
                         order: order
                     ))
                 } else if nodeKind == LP_LN_BUTTON {
-                    let label = frameNode.semanticLabel ?? frameNode.attribute("aria-label") ?? frameNode.text
+                    let explicitLabel = frameNode.semanticLabel ?? frameNode.attribute("aria-label")
+                    let label: String
+                    if let explicitLabel, !explicitLabel.isEmpty {
+                        label = explicitLabel
+                    } else if !frameNode.text.isEmpty {
+                        label = frameNode.text
+                    } else {
+                        label = collectDescendantText(frameNode)
+                    }
                     buttons.append(NativeButtonDescriptor(
                         nodeId: nodeId,
                         frame: worldRect,
@@ -281,10 +311,7 @@ internal final class NativeHybridSceneSnapshot {
                 } else if nodeKind == LP_LN_TEXT && !insideButton && !frameNode.text.isEmpty {
                     let clipped = worldRect.intersection(visibleClip)
                     if !clipped.isNull && !clipped.isEmpty {
-                        let tag = stylePtr.pointee.tag_kind
-                        let isHeading = (tag >= 16 && tag <= 21) // h1..h6
-                        let isLink = (tag == 23) // a
-                        let role: NativeAccessibleDescriptor.Role = isHeading ? .heading : (isLink ? .link : .text)
+                        let role = ownRole ?? inheritedRole ?? .text
                         accessibles.append(NativeAccessibleDescriptor(
                             node: frameNode,
                             rect: clipped,
@@ -329,14 +356,15 @@ internal final class NativeHybridSceneSnapshot {
             }
             if !nodePtr.pointee.native_mounted {
                 let childInsideButton = insideButton || nodeKind == LP_LN_BUTTON
+                let childRole = ownRole ?? inheritedRole
                 for child in item.children {
-                    visit(child, clip: childClip, scrollStack: childScrollStack, insideButton: childInsideButton, shown: isShown)
+                    visit(child, clip: childClip, scrollStack: childScrollStack, insideButton: childInsideButton, inheritedRole: childRole, shown: isShown)
                 }
             }
         }
 
         for root in assets.roots {
-            visit(root, clip: viewport, scrollStack: [], insideButton: false, shown: true)
+            visit(root, clip: viewport, scrollStack: [], insideButton: false, inheritedRole: nil, shown: true)
         }
     }
 }

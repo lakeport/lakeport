@@ -152,6 +152,98 @@ public struct NativeFrameNode {
         }
         return nil
     }
+    private static func decodeElementInteger(_ value: UnsafePointer<LpElementValue>) -> String? {
+        guard value.pointee.kind == LP_ELEMENT_INTEGER else { return nil }
+        let span = value.pointee.as.span
+        if span.len == 0 {
+            return span.negative ? "-1" : "0"
+        }
+        guard let ptr = span.ptr else { return nil }
+        if span.len <= 8 {
+            var mag: UInt64 = 0
+            for i in 0..<span.len {
+                mag |= UInt64(ptr[i]) << (UInt64(i) * 8)
+            }
+            if span.negative {
+                if mag < UInt64(Int64.max) {
+                    return "-\(mag + 1)"
+                }
+                if mag == UInt64(Int64.max) {
+                    return String(Int64.min)
+                }
+            } else {
+                return String(mag)
+            }
+        }
+        // Arbitrary-precision little-endian base-256 to decimal fallback.
+        var digits: [UInt8] = [0]
+        for byte in UnsafeBufferPointer(start: ptr, count: span.len).reversed() {
+            var carry = Int(byte)
+            for idx in 0..<digits.count {
+                let acc = Int(digits[idx]) * 256 + carry
+                digits[idx] = UInt8(acc % 10)
+                carry = acc / 10
+            }
+            while carry > 0 {
+                digits.append(UInt8(carry % 10))
+                carry /= 10
+            }
+        }
+        if span.negative {
+            var carry = 1
+            for idx in 0..<digits.count {
+                let acc = Int(digits[idx]) + carry
+                digits[idx] = UInt8(acc % 10)
+                carry = acc / 10
+            }
+            if carry > 0 { digits.append(UInt8(carry)) }
+            return "-" + digits.reversed().map(String.init).joined()
+        }
+        return digits.reversed().map(String.init).joined()
+    }
+    private static func decodeNativePropertyValue(_ vNode: UnsafePointer<LpElementValue>) -> String? {
+        // Canonical ABI5 NativeValue encoding: vector headed by LP_ELEMENT_TAG
+        // (0=null, 1=bool, 2=integer, 3=string, 4=array, 5=object).
+        if vNode.pointee.kind == LP_ELEMENT_VECTOR {
+            var tag: UInt32 = 0
+            if lp_element_value_tag(lp_element_value_at(vNode, 0), &tag) {
+                switch tag {
+                case 0:
+                    return "null"
+                case 1:
+                    if let payload = lp_element_value_at(vNode, 1), payload.pointee.kind == LP_ELEMENT_BOOL {
+                        return payload.pointee.as.boolean ? "true" : "false"
+                    }
+                    return nil
+                case 2:
+                    if let payload = lp_element_value_at(vNode, 1) {
+                        return decodeElementInteger(payload)
+                    }
+                    return nil
+                case 3:
+                    var vSpan = LpElementString()
+                    if lp_element_value_string(lp_element_value_at(vNode, 1), &vSpan), let vData = vSpan.data {
+                        return String(decoding: UnsafeBufferPointer(start: vData, count: vSpan.length), as: UTF8.self)
+                    }
+                    return nil
+                default:
+                    return nil
+                }
+            }
+        }
+        // Fallback for direct primitive DTOs in synthetic fixtures.
+        var vSpan = LpElementString()
+        if lp_element_value_string(vNode, &vSpan), let vData = vSpan.data {
+            return String(decoding: UnsafeBufferPointer(start: vData, count: vSpan.length), as: UTF8.self)
+        }
+        if vNode.pointee.kind == LP_ELEMENT_BOOL {
+            return vNode.pointee.as.boolean ? "true" : "false"
+        }
+        if vNode.pointee.kind == LP_ELEMENT_INTEGER {
+            return decodeElementInteger(vNode)
+        }
+        return nil
+    }
     public var attributes: [String: String] {
         var out: [String: String] = [:]
         if let rec = node.pointee.record, let attrs = rec.pointee.attrs {
@@ -170,17 +262,36 @@ public struct NativeFrameNode {
                 guard lp_element_value_string(lp_element_value_at(pair, 0), &kSpan),
                       let kData = kSpan.data else { continue }
                 let key = String(decoding: UnsafeBufferPointer(start: kData, count: kSpan.length), as: UTF8.self)
-                if let vNode = lp_element_value_at(pair, 1) {
-                    var vSpan = LpElementString()
-                    if lp_element_value_string(vNode, &vSpan), let vData = vSpan.data {
-                        out[key] = String(decoding: UnsafeBufferPointer(start: vData, count: vSpan.length), as: UTF8.self)
-                    } else if vNode.pointee.kind == LP_ELEMENT_BOOL {
-                        out[key] = vNode.pointee.as.boolean ? "true" : "false"
-                    }
+                if let vNode = lp_element_value_at(pair, 1),
+                   let decoded = Self.decodeNativePropertyValue(vNode) {
+                    out[key] = decoded
                 }
             }
         }
         return out
+    }
+    public var isReadOnly: Bool {
+        if let el = element {
+            var ck = LP_CONTENT_CONTAINER
+            if lp_element_props_kind(el, &ck), ck == LP_CONTENT_INPUT,
+               let content = lp_element_value_at(el, 0),
+               let extras = lp_element_value_at(content, 5),
+               extras.pointee.kind == LP_ELEMENT_VECTOR,
+               let ro = lp_element_value_at(extras, 7),
+               ro.pointee.kind == LP_ELEMENT_BOOL {
+                return ro.pointee.as.boolean
+            }
+        }
+        if let raw = attribute("readOnly") ?? attribute("readonly") {
+            let lower = raw.lowercased()
+            return !(lower == "false" || lower == "0")
+        }
+        return false
+    }
+    public var isLink: Bool {
+        guard let el = element else { return false }
+        var ck = LP_CONTENT_CONTAINER
+        return lp_element_props_kind(el, &ck) && ck == LP_CONTENT_LINK
     }
     public var nativeViewType: String? {
         guard let el = element else { return nil }
