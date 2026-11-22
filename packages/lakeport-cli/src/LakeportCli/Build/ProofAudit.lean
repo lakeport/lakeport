@@ -9,13 +9,27 @@ namespace LakeportCli.Build.ProofAudit
 open Lean
 
 /-- Canonical proof-admission policy identifier bound into local stamps, shared cache keys,
-    and build/check manifests. Bump whenever allowed-axiom or inspection semantics change. -/
-def admissionPolicyId : String := "lakeport-proof-admission/1"
+    and build/check manifests. Bump whenever allowed-axiom, artifact-digest, or inspection
+    semantics change. -/
+def admissionPolicyId : String := "lakeport-proof-admission/2"
+
+/-- Subprocess JSON response envelope schema for `lakeport __proof-audit`. -/
+def auditSubprocessSchema : String := "lakeport-proof-audit-response/2"
 
 /-- Explicit importer/visibility configuration recorded in every admission receipt.
     `importAll := true` + `setExporting false` loads private bodies (including split `module`
     `.olean.private` companions) while `loadExts := false` avoids executing user initializers. -/
 def admissionImportMode : String := "importAll=true,loadExts=false,setExporting=false"
+
+/-- Machine-readable trust-boundary identifier for cached admission JSON receipts.
+    Local/shared cache receipts are unsigned JSON integrity bindings, NOT cryptographic
+    kernel certificates. -/
+def admissionTrustBoundary : String :=
+  "unsigned_local_cache_receipt_not_cryptographic_certificate"
+
+/-- Human-readable trust-boundary statement recorded in build/check manifests. -/
+def admissionTrustBoundaryNote : String :=
+  "Compiled .olean (+ split-module .olean.private/.olean.server/.ir/.ir.sig companions) transitive kernel-environment axiom closure verified under pinned Lean 4.35 with loadExts=false (no user initializers run). Local/shared admission JSON receipts bind source, dependency cache key, runtime base, .olean, split companions, and generated .c SHA-256 digests against accidental drift, stale stamps, and single-artifact tampering, but are unsigned local JSON (NOT cryptographic kernel certificates) and do not defend against a same-UID adversary who rewrites both artifacts and receipts; Lean compiler/kernel soundness, audited @[extern]/C/JS/host FFI implementations, and OS/hardware remain outside pure Lean proof."
 
 /-- Strict default logical axiom whitelist: standard Lean 4 logic only (`propext`,
     `Classical.choice`, `Quot.sound`). Disallows `sorryAx`, custom `axiom`s, `native_decide`
@@ -24,6 +38,75 @@ def allowedStandardAxioms : Array Name := #[``propext, ``Classical.choice, ``Quo
 
 def allowedStandardAxiomNames : Array String :=
   allowedStandardAxioms.map (·.toString)
+
+def isSha256Hex (s : String) : Bool :=
+  s.length == 64 && s.toList.all fun c =>
+    ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
+
+/-- Canonical sorted list of Lean 4.35 split-`module` companion artifacts next to `<stem>.olean`. -/
+def companionArtifactPaths (olean : System.FilePath) : Array (String × System.FilePath) := #[
+  ("ir",            olean.withExtension "ir"),
+  ("ir.sig",        olean.withExtension "ir.sig"),
+  ("olean.private", System.FilePath.mk (olean.toString ++ ".private")),
+  ("olean.server",  System.FilePath.mk (olean.toString ++ ".server"))
+]
+
+/-- Exact on-disk SHA-256 digest inventory for a compiled Lean module's `.olean`,
+    split-module companions (all 4 for `module` files, 0 for non-split files), and
+    generated `.c` output (empty when `proofOnly = true`). -/
+structure ModuleArtifactDigests where
+  oleanSha256      : String
+  splitModule      : Bool
+  companionsSha256 : Array (String × String) := #[]
+  proofOnly        : Bool := false
+  cSha256          : String := ""
+  deriving Repr, Inhabited, BEq
+
+def ModuleArtifactDigests.companionsJson (d : ModuleArtifactDigests) : Lean.Json :=
+  Lean.Json.mkObj (d.companionsSha256.toList.map fun (k, v) => (k, .str v))
+
+/-- Inspect and SHA-256-hash a compiled module's `.olean`, all split-module companions, and
+    optional generated `.c` file on disk. Fails closed on missing `.olean`, missing `.c`
+    (when `!proofOnly`), or partial/stray split-module companion sets (neither 0 nor all 4). -/
+def collectModuleArtifactDigests
+    (olean cfile : System.FilePath)
+    (proofOnly : Bool) : IO (Except String ModuleArtifactDigests) := do
+  if !(← olean.pathExists) then
+    return .error s!"missing compiled .olean artifact: {olean}"
+  let oleanSha ← try Ffi.sha256File olean.toString catch e =>
+    return .error s!"failed hashing .olean artifact {olean}: {e}"
+  if !isSha256Hex oleanSha then
+    return .error s!"invalid SHA-256 digest for .olean artifact: {olean}"
+  let companions := companionArtifactPaths olean
+  let mut present : Array (String × String) := #[]
+  for (key, path) in companions do
+    if ← path.pathExists then
+      let sha ← try Ffi.sha256File path.toString catch e =>
+        return .error s!"failed hashing companion artifact {path}: {e}"
+      if !isSha256Hex sha then
+        return .error s!"invalid SHA-256 digest for companion artifact: {path}"
+      present := present.push (key, sha)
+  if present.size != 0 && present.size != companions.size then
+    return .error s!"incomplete or stray split-module companions ({present.size}/{companions.size} present) for {olean}"
+  let splitModule := present.size == companions.size
+  let cSha ←
+    if proofOnly then
+      pure ""
+    else
+      if !(← cfile.pathExists) then
+        return .error s!"missing generated .c artifact: {cfile}"
+      let sha ← try Ffi.sha256File cfile.toString catch e =>
+        return .error s!"failed hashing generated .c artifact {cfile}: {e}"
+      if !isSha256Hex sha then
+        return .error s!"invalid SHA-256 digest for generated .c artifact: {cfile}"
+      pure sha
+  return .ok {
+    oleanSha256 := oleanSha
+    splitModule
+    companionsSha256 := present
+    proofOnly
+    cSha256 := cSha
+  }
 
 structure DeclAuditViolation where
   declName : String
@@ -61,6 +144,9 @@ private def mergeSummary (dst src : ConstSummary) : ConstSummary :=
 /-- Memoized body-based transitive axiom traversal over the kernel environment (`env.checked.get`).
     Does not rely on extension-cached axiom tables (`loadExts := false`) and treats unavailable
     constant lookups as explicit missing-constant frontiers rather than silently clean.
+    Returns `(summary, hitCycle)` and NEVER inserts cycle-truncated nodes (`hitCycle = true`)
+    into `memo`, preventing mutual/inductive back-edges from poisoning the memo table with
+    incomplete summaries.
     Legitimate `@[extern ...]` declarations are `.opaqueInfo` whose bodies only use standard
     Lean primitives (`Inhabited.default` / `Classical.choice` at most), preserving audited host
     FFI boundaries while still catching `sorry`/custom axioms inside opaque bodies. -/
@@ -68,19 +154,22 @@ private partial def collectConstSummary
     (env : Environment)
     (memo : IO.Ref (Std.HashMap Name ConstSummary))
     (inStack : NameSet)
-    (c : Name) : IO ConstSummary := do
+    (c : Name) : IO (ConstSummary × Bool) := do
   if let some cached := (← memo.get).get? c then
-    return cached
+    return (cached, false)
   if inStack.contains c then
-    return {}
+    return ({}, true)
   let inStack' := inStack.insert c
   let mut acc : ConstSummary := {}
-  let visitExpr (e : Expr) (cur : ConstSummary) : IO ConstSummary := do
+  let mut hitCycle : Bool := false
+  let visitExpr (e : Expr) (cur : ConstSummary) (cyc : Bool) : IO (ConstSummary × Bool) := do
     let mut s := cur
+    let mut cFlag := cyc
     for d in e.getUsedConstants do
-      let sub ← collectConstSummary env memo inStack' d
+      let (sub, subCyc) ← collectConstSummary env memo inStack' d
       s := mergeSummary s sub
-    return s
+      cFlag := cFlag || subCyc
+    return (s, cFlag)
   match env.checked.get.find? c with
   | none =>
     acc := { acc with missingConsts := pushUniqueName acc.missingConsts c }
@@ -89,31 +178,41 @@ private partial def collectConstSummary
       acc := { acc with stdAxioms := pushUniqueName acc.stdAxioms c }
     else
       acc := { acc with nonStdAxioms := pushUniqueName acc.nonStdAxioms c }
-    acc ← visitExpr v.type acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    acc := a1; hitCycle := c1
   | some (.defnInfo v) =>
-    acc ← visitExpr v.type acc
-    acc ← visitExpr v.value acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    let (a2, c2) ← visitExpr v.value a1 c1
+    acc := a2; hitCycle := c2
   | some (.thmInfo v) =>
-    acc ← visitExpr v.type acc
-    acc ← visitExpr v.value acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    let (a2, c2) ← visitExpr v.value a1 c1
+    acc := a2; hitCycle := c2
   | some (.opaqueInfo v) =>
-    acc ← visitExpr v.type acc
-    acc ← visitExpr v.value acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    let (a2, c2) ← visitExpr v.value a1 c1
+    acc := a2; hitCycle := c2
   | some (.quotInfo _) =>
     pure ()
   | some (.ctorInfo v) =>
-    acc ← visitExpr v.type acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    acc := a1; hitCycle := c1
   | some (.recInfo v) =>
-    acc ← visitExpr v.type acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    acc := a1; hitCycle := c1
     for r in v.rules do
-      acc ← visitExpr r.rhs acc
+      let (a2, c2) ← visitExpr r.rhs acc hitCycle
+      acc := a2; hitCycle := c2
   | some (.inductInfo v) =>
-    acc ← visitExpr v.type acc
+    let (a1, c1) ← visitExpr v.type acc hitCycle
+    acc := a1; hitCycle := c1
     for ctor in v.ctors do
-      let sub ← collectConstSummary env memo inStack' ctor
+      let (sub, subCyc) ← collectConstSummary env memo inStack' ctor
       acc := mergeSummary acc sub
-  memo.modify fun m => m.insert c acc
-  return acc
+      hitCycle := hitCycle || subCyc
+  if !hitCycle then
+    memo.modify fun m => m.insert c acc
+  return (acc, hitCycle)
 
 def DeclAuditViolation.toJson (v : DeclAuditViolation) : Lean.Json :=
   Lean.Json.mkObj [
@@ -188,7 +287,7 @@ def auditCompiledModulesInProcess
         let mut stdSeen : Array String := #[]
         let mut violations : Array DeclAuditViolation := #[]
         for cName in modData.constNames do
-          let summary ← collectConstSummary env memo {} cName
+          let (summary, _) ← collectConstSummary env memo {} cName
           for ax in summary.stdAxioms do
             let axStr := ax.toString
             if !stdSeen.contains axStr then
@@ -215,15 +314,63 @@ def auditCompiledModulesInProcess
     Lean.searchPathRef.set prevSearchPath
     return .error s!"proof-admission .olean audit failed: {e}"
 
+/-- Structured JSON response envelope emitted by `lakeport __proof-audit`. -/
+def mkAuditResponseEnvelope (moduleNames : Array String) (records : Array ModuleAuditRecord) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("schema", .str auditSubprocessSchema),
+    ("policy", .str admissionPolicyId),
+    ("import_mode", .str admissionImportMode),
+    ("allowed_axioms", .arr (allowedStandardAxiomNames.map Lean.Json.str)),
+    ("modules", .arr (moduleNames.map Lean.Json.str)),
+    ("records", .arr (records.map ModuleAuditRecord.toJson))
+  ]
+
+/-- Parse and strictly validate a `lakeport __proof-audit` response envelope against the exact
+    requested `moduleNames` list, policy, import mode, and allowed-axiom whitelist. -/
+def parseAuditResponseEnvelope
+    (rawStdout : String)
+    (expectedModules : Array String) : Except String (Array ModuleAuditRecord) := do
+  let parsed ← match Lean.Json.parse rawStdout.trimAscii.toString with
+    | .ok j => pure j
+    | .error e => throw s!"proof-admission subprocess returned invalid JSON: {e}"
+  let schema ← match parsed.getObjValAs? String "schema" with
+    | .ok s => pure s
+    | .error _ => throw "proof-admission subprocess response missing schema envelope"
+  if schema != auditSubprocessSchema then
+    throw s!"proof-admission subprocess schema mismatch: got {schema}, expected {auditSubprocessSchema}"
+  if (parsed.getObjValAs? String "policy").toOption != some admissionPolicyId then
+    throw "proof-admission subprocess policy mismatch"
+  if (parsed.getObjValAs? String "import_mode").toOption != some admissionImportMode then
+    throw "proof-admission subprocess import_mode mismatch"
+  if (parsed.getObjValAs? (Array String) "allowed_axioms").toOption != some allowedStandardAxiomNames then
+    throw "proof-admission subprocess allowed_axioms mismatch"
+  if (parsed.getObjValAs? (Array String) "modules").toOption != some expectedModules then
+    throw "proof-admission subprocess modules list mismatch"
+  let recArr ← match parsed.getObjVal? "records" with
+    | .ok (.arr xs) => pure xs
+    | _ => throw "proof-admission subprocess response missing records array"
+  if recArr.size != expectedModules.size then
+    throw s!"proof-admission subprocess returned {recArr.size} record(s) for {expectedModules.size} requested module(s)"
+  let mut records : Array ModuleAuditRecord := #[]
+  for i in [0:recArr.size] do
+    let r ← match ModuleAuditRecord.fromJson? recArr[i]! with
+      | .ok r => pure r
+      | .error e => throw s!"proof-admission subprocess returned malformed record: {e}"
+    if r.moduleName != expectedModules[i]! then
+      throw s!"proof-admission subprocess record mismatch at index {i}: got {r.moduleName}, expected {expectedModules[i]!}"
+    records := records.push r
+  return records
+
 /-- Internal CLI subcommand `lakeport __proof-audit <oleanDir> <toolchainLibLean> <mod1> ...`.
     Runs the `.olean` kernel axiom audit in an isolated short-lived process and exits immediately
     so the OS reclaims all compacted regions and kernel environment allocations. -/
 def runAuditSubcommand (args : List String) : IO UInt32 := do
   match args with
   | oleanDir :: tcLib :: modNames =>
-    match ← auditCompiledModulesInProcess (System.FilePath.mk oleanDir) modNames.toArray (System.FilePath.mk tcLib) with
+    let mods := modNames.toArray
+    match ← auditCompiledModulesInProcess (System.FilePath.mk oleanDir) mods (System.FilePath.mk tcLib) with
     | .ok records =>
-      IO.println (Lean.Json.arr (records.map ModuleAuditRecord.toJson)).compress
+      IO.println (mkAuditResponseEnvelope mods records).compress
       return 0
     | .error msg =>
       IO.eprintln msg
@@ -231,6 +378,55 @@ def runAuditSubcommand (args : List String) : IO UInt32 := do
   | _ =>
     IO.eprintln "lakeport __proof-audit: expected <oleanDir> <toolchainLibLean> [module ...]"
     return 2
+
+/-- Execute `lakeport __proof-audit` using an explicit executable path with fail-closed spawn
+    handling, sanitized environment, bounded wall-clock timeout (when `/usr/bin/timeout` exists),
+    and strict JSON envelope + exact module-set verification. -/
+def auditCompiledModulesWithExe
+    (exePath : System.FilePath)
+    (oleanDir : System.FilePath)
+    (moduleNames : Array String)
+    (toolchainLibLean : System.FilePath := Toolchain.libLeanDir)
+    (timeoutSecs : Nat := 180) :
+    IO (Except String (Array ModuleAuditRecord)) := do
+  if moduleNames.isEmpty then
+    return .ok #[]
+  let tmpDir ← try
+    let td ← Toolchain.getTaskDir
+    let d := td / "tmp"
+    IO.FS.createDirAll d
+    pure (some d.toString)
+  catch e =>
+    return .error s!"proof-admission disk-backed task/tmp preflight failed: {e}"
+  let childEnv : Array (String × Option String) := #[
+    ("LD_PRELOAD", none),
+    ("LD_AUDIT", none),
+    ("LEAN_SYSROOT", none),
+    ("LAKEPORT_PROOF_AUDIT_IN_PROCESS", none),
+    ("TMPDIR", tmpDir),
+    ("TEMP", tmpDir),
+    ("TMP", tmpDir)
+  ]
+  let timeoutBin : System.FilePath := "/usr/bin/timeout"
+  let useTimeout ← try timeoutBin.pathExists catch _ => pure false
+  let (cmd, args) :=
+    if useTimeout && timeoutSecs > 0 then
+      (timeoutBin.toString,
+       #["--kill-after=5s", s!"{timeoutSecs}s", exePath.toString,
+         "__proof-audit", oleanDir.toString, toolchainLibLean.toString] ++ moduleNames)
+    else
+      (exePath.toString,
+       #["__proof-audit", oleanDir.toString, toolchainLibLean.toString] ++ moduleNames)
+  let res ← try
+    IO.Process.output { cmd, args, env := childEnv }
+  catch e =>
+    return .error s!"proof-admission subprocess spawn failed ({exePath}): {e}"
+  if res.exitCode != 0 then
+    let stderrTrim := res.stderr.trimAscii.toString
+    let stdoutTrim := res.stdout.trimAscii.toString
+    let detail := if !stderrTrim.isEmpty then stderrTrim else stdoutTrim
+    return .error s!"proof-admission subprocess failed (exit {res.exitCode}): {detail}"
+  return parseAuditResponseEnvelope res.stdout moduleNames
 
 /-- Audit compiled `.olean` (and `.olean.private` for split modules) files in `oleanDir` for
     every module in `moduleNames` by loading them into Lean 4.35's environment with
@@ -246,32 +442,14 @@ def auditCompiledModules
   if moduleNames.isEmpty then
     return .ok #[]
   let forceInProc := ((← IO.getEnv "LAKEPORT_PROOF_AUDIT_IN_PROCESS").getD "") == "1"
-  let selfExe ← IO.appPath
+  let selfExe ← try
+    IO.appPath
+  catch e =>
+    return .error s!"proof-admission failed resolving CLI executable path: {e}"
   let isLeanInterpreter := selfExe.fileName == some "lean" || selfExe.fileName == some "lean.exe"
   if forceInProc || isLeanInterpreter then
     return ← auditCompiledModulesInProcess oleanDir moduleNames toolchainLibLean
-  let res ← IO.Process.output {
-    cmd := selfExe.toString
-    args := #["__proof-audit", oleanDir.toString, toolchainLibLean.toString] ++ moduleNames
-  }
-  if res.exitCode != 0 then
-    let stderrTrim := res.stderr.trimAscii.toString
-    let stdoutTrim := res.stdout.trimAscii.toString
-    let detail := if !stderrTrim.isEmpty then stderrTrim else stdoutTrim
-    return .error s!"proof-admission subprocess failed (exit {res.exitCode}): {detail}"
-  let parsed ← match Lean.Json.parse res.stdout.trimAscii.toString with
-    | .ok j => pure j
-    | .error e => return .error s!"proof-admission subprocess returned invalid JSON: {e}"
-  match parsed with
-  | .arr xs =>
-    let mut records : Array ModuleAuditRecord := #[]
-    for x in xs do
-      match ModuleAuditRecord.fromJson? x with
-      | .ok r => records := records.push r
-      | .error e => return .error s!"proof-admission subprocess returned malformed record: {e}"
-    return .ok records
-  | _ =>
-    return .error "proof-admission subprocess did not return a JSON array"
+  auditCompiledModulesWithExe selfExe oleanDir moduleNames toolchainLibLean
 
 /-- Format a concise, deterministic diagnostic message for a failed module audit record. -/
 def formatModuleViolation (rec : ModuleAuditRecord) : String := Id.run do
@@ -296,20 +474,28 @@ def formatModuleViolation (rec : ModuleAuditRecord) : String := Id.run do
     else ""
   return s!"proof admission rejected module {rec.moduleName} (policy {admissionPolicyId}, allowed axioms: propext, Classical.choice, Quot.sound): {"; ".intercalate parts}{more}"
 
-/-- Construct a policy-, source-, dependency-, and `.olean`-hash-bound admission receipt JSON
-    for an admitted module. -/
+/-- Construct a policy-, source-, dependency-, `.olean`-, split-companion-, and `.c`-hash-bound
+    admission receipt JSON for an admitted module.
+    Explicitly records `trust_boundary = unsigned_local_cache_receipt_not_cryptographic_certificate`. -/
 def mkAdmissionReceiptJson
-    (modName srcSha oleanSha runtimeBaseSha cacheKey : String)
+    (modName srcSha : String)
+    (digests : ModuleArtifactDigests)
+    (runtimeBaseSha cacheKey : String)
     (rec : ModuleAuditRecord) : Lean.Json :=
   Lean.Json.mkObj [
     ("schema", .str admissionPolicyId),
     ("policy", .str admissionPolicyId),
+    ("trust_boundary", .str admissionTrustBoundary),
     ("allowed_axioms", .arr (allowedStandardAxiomNames.map Lean.Json.str)),
     ("import_mode", .str admissionImportMode),
     ("module", .str modName),
     ("ok", .bool rec.isAdmitted),
     ("source_sha256", .str srcSha),
-    ("olean_sha256", .str oleanSha),
+    ("olean_sha256", .str digests.oleanSha256),
+    ("split_module", .bool digests.splitModule),
+    ("companions_sha256", digests.companionsJson),
+    ("proof_only", .bool digests.proofOnly),
+    ("c_sha256", .str digests.cSha256),
     ("runtime_base_sha256", .str runtimeBaseSha),
     ("cache_key", .str cacheKey),
     ("checked_constants", .num rec.checkedConstants),
@@ -319,28 +505,53 @@ def mkAdmissionReceiptJson
   ]
 
 /-- Verify that a stored admission receipt JSON (from a local stamp or shared cache entry)
-    strictly matches the active admission policy, allowed-axiom whitelist, import mode,
-    module name, source SHA-256, actual `.olean` SHA-256 on disk, runtime base SHA-256,
-    and transitive dependency `cacheKey`, with zero non-standard axioms and zero missing frontiers. -/
+    strictly matches the active admission policy, explicit unsigned-cache trust boundary,
+    allowed-axiom whitelist, import mode, module name, source SHA-256, actual `.olean` SHA-256,
+    exact split-module companion digests (`.olean.private`, `.olean.server`, `.ir`, `.ir.sig`),
+    generated `.c` SHA-256 (when `!proofOnly`), runtime base SHA-256, and transitive dependency
+    `cacheKey`, with zero non-standard axioms and zero missing frontiers. -/
 def validateAdmissionReceiptJson
     (j : Lean.Json)
-    (modName srcSha actualOleanSha runtimeBaseSha cacheKey : String) : Bool :=
+    (modName srcSha : String)
+    (actual : ModuleArtifactDigests)
+    (runtimeBaseSha cacheKey : String) : Bool :=
   let okSchema := (j.getObjValAs? String "schema").toOption == some admissionPolicyId
   let okPolicy := (j.getObjValAs? String "policy").toOption == some admissionPolicyId
+  let okTrust := (j.getObjValAs? String "trust_boundary").toOption == some admissionTrustBoundary
   let okAllowed := (j.getObjValAs? (Array String) "allowed_axioms").toOption == some allowedStandardAxiomNames
   let okMode := (j.getObjValAs? String "import_mode").toOption == some admissionImportMode
   let okMod := (j.getObjValAs? String "module").toOption == some modName
   let okFlag := (j.getObjValAs? Bool "ok").toOption == some true
   let okSrc := (j.getObjValAs? String "source_sha256").toOption == some srcSha
-  let okOlean := actualOleanSha.length == 64 &&
-    (j.getObjValAs? String "olean_sha256").toOption == some actualOleanSha
+  let okOlean := isSha256Hex actual.oleanSha256 &&
+    (j.getObjValAs? String "olean_sha256").toOption == some actual.oleanSha256
+  let okSplitShape :=
+    if actual.splitModule then actual.companionsSha256.size == 4
+    else actual.companionsSha256.isEmpty
+  let okSplit := okSplitShape &&
+    (j.getObjValAs? Bool "split_module").toOption == some actual.splitModule
+  let okCompanions := match j.getObjVal? "companions_sha256" with
+    | .ok (.obj kvs) =>
+      kvs.toArray.size == actual.companionsSha256.size &&
+      actual.companionsSha256.all fun (k, wantSha) =>
+        isSha256Hex wantSha &&
+        (Lean.Json.obj kvs |>.getObjValAs? String k).toOption == some wantSha
+    | _ => false
+  let okProofOnly := (j.getObjValAs? Bool "proof_only").toOption == some actual.proofOnly
+  let okCSha :=
+    if actual.proofOnly then
+      actual.cSha256.isEmpty && (j.getObjValAs? String "c_sha256").toOption == some ""
+    else
+      isSha256Hex actual.cSha256 &&
+      (j.getObjValAs? String "c_sha256").toOption == some actual.cSha256
   let okBase := (j.getObjValAs? String "runtime_base_sha256").toOption == some runtimeBaseSha
   let okKey := (j.getObjValAs? String "cache_key").toOption == some cacheKey
   let okConsts := (j.getObjValAs? Nat "checked_constants").toOption.isSome
   let okStd := (j.getObjValAs? (Array String) "observed_standard_axioms").toOption.isSome
   let okNonStd := (j.getObjValAs? (Array String) "non_standard_axioms").toOption == some #[]
   let okMissing := (j.getObjValAs? (Array String) "missing_constants").toOption == some #[]
-  okSchema && okPolicy && okAllowed && okMode && okMod && okFlag &&
-    okSrc && okOlean && okBase && okKey && okConsts && okStd && okNonStd && okMissing
+  okSchema && okPolicy && okTrust && okAllowed && okMode && okMod && okFlag &&
+    okSrc && okOlean && okSplit && okCompanions && okProofOnly && okCSha &&
+    okBase && okKey && okConsts && okStd && okNonStd && okMissing
 
 end LakeportCli.Build.ProofAudit

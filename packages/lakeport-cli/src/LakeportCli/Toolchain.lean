@@ -149,13 +149,8 @@ initialize oleanBaseSource : System.FilePath ← configuredPath "oleanBaseSource
 
 def defaultTaskDir : System.FilePath := cacheHome / "lakeport/tasks/lean-cli-v1"
 
-/-- Check whether `p` (either lexically normalized or via symlink resolution of its longest
-    existing prefix) resolves to `/dev/shm` or a path inside `/dev/shm`. -/
-def isDevShmPath (p : System.FilePath) : IO Bool := do
+private def normalizeLexicalAbsPath (cwd : System.FilePath) (p : System.FilePath) : String := Id.run do
   let raw := p.toString
-  if raw == "/dev/shm" || raw.startsWith "/dev/shm/" then
-    return true
-  let cwd ← IO.currentDir
   let absRaw := if p.isRelative then (cwd / p).toString else raw
   let mut stack : Array String := #[]
   for seg in absRaw.splitOn "/" do
@@ -165,17 +160,61 @@ def isDevShmPath (p : System.FilePath) : IO Bool := do
       if !stack.isEmpty then stack := stack.pop
     else
       stack := stack.push seg
-  let normStr := if stack.isEmpty then "/" else "/" ++ "/".intercalate stack.toList
-  if normStr == "/dev/shm" || normStr.startsWith "/dev/shm/" then
+  return if stack.isEmpty then "/" else "/" ++ "/".intercalate stack.toList
+
+private def isLexicalDevShm (s : String) : Bool :=
+  s == "/dev/shm" || s.startsWith "/dev/shm/"
+
+/-- Check whether `p` (lexically, via multi-hop symlink expansion including dangling symlinks,
+    or via `realPath` of its longest existing prefix) resolves to `/dev/shm` or inside `/dev/shm`. -/
+def isDevShmPath (p : System.FilePath) : IO Bool := do
+  let raw := p.toString
+  if isLexicalDevShm raw then
     return true
-  let mut cur := System.FilePath.mk normStr
+  let cwd ← IO.currentDir
+  let mut curStr := normalizeLexicalAbsPath cwd p
+  if isLexicalDevShm curStr then
+    return true
+  -- Expand symlinks segment-by-segment (handles dangling symlinks like `/tmp/link -> /dev/shm/missing`
+  -- where `pathExists` returns `false`, as well as relative multi-hop symlink chains).
+  for _ in [0:16] do
+    let segs : Array String := ((curStr.splitOn "/").filter fun s => !s.isEmpty).toArray
+    let mut expanded : Option String := none
+    let mut prefixStr := ""
+    for i in [0:segs.size] do
+      prefixStr := prefixStr ++ "/" ++ segs[i]!
+      let isLnk ← try Ffi.isSymlink prefixStr catch _ => pure false
+      if isLnk then
+        let target ← try Ffi.readLink prefixStr catch _ => pure ""
+        if !target.isEmpty then
+          let parentStr :=
+            if i == 0 then "/"
+            else "/" ++ "/".intercalate (segs.extract 0 i).toList
+          let baseTarget :=
+            if target.startsWith "/" then target
+            else parentStr ++ "/" ++ target
+          let rest := segs.extract (i + 1) segs.size
+          let combined :=
+            if rest.isEmpty then baseTarget
+            else baseTarget ++ "/" ++ "/".intercalate rest.toList
+          expanded := some (normalizeLexicalAbsPath cwd (System.FilePath.mk combined))
+          break
+    match expanded with
+    | some nextStr =>
+      if isLexicalDevShm nextStr then
+        return true
+      if nextStr == curStr then
+        break
+      curStr := nextStr
+    | none => break
+  let finalSegs : Array String := ((curStr.splitOn "/").filter fun s => !s.isEmpty).toArray
+  let mut cur := System.FilePath.mk curStr
   let mut suffix : Array String := #[]
-  for _ in [0:stack.size + 1] do
+  for _ in [0:finalSegs.size + 1] do
     if ← cur.pathExists then
       let realCur ← try IO.FS.realPath cur catch _ => pure cur
       let realFull := suffix.foldr (fun seg acc => acc / seg) realCur
-      let rs := realFull.toString
-      return rs == "/dev/shm" || rs.startsWith "/dev/shm/"
+      return isLexicalDevShm realFull.toString
     match cur.parent, cur.fileName with
     | some par, some fn =>
       if par == cur then break

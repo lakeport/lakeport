@@ -549,10 +549,11 @@ end AaaMid
     # 7. Compiled-.olean proof admission canaries, receipt tamper & HMR epoch retention
     # ------------------------------------------------------------------
     if want("admission"):
-        print("[7/7] Proof admission canaries (sorry/admit/axiom/native_decide/macro/split-module/extern/HMR)...", flush=True)
+        print("[7/7] Proof admission canaries (sorry/admit/axiom/native_decide/macro/split-module/companions/extern/HMR)...", flush=True)
+        adm_jobs = os.environ.get("LAKEPORT_TEST_MAX_JOBS", "2")
         env_adm = clean_env(os.environ, tmp_dir, {
-            "LAKEPORT_JOBS": "2",
-            "LAKEPORT_LEAN_JOBS": "2",
+            "LAKEPORT_JOBS": adm_jobs,
+            "LAKEPORT_LEAN_JOBS": adm_jobs,
             "LAKEPORT_NO_SHARED_LEAN_CACHE": "1",
         })
 
@@ -573,6 +574,10 @@ end AaaMid
                 "  descriptor := \"sched-admission/1\"\nend App\n"
             )
 
+        init_marker = run_dir / "adm-init-side-effect.marker"
+        if init_marker.exists():
+            init_marker.unlink()
+
         adm_cases = [
             ("direct_sorry_no_warn_err", False, "sorryAx", "set_option warningAsError false", "", "theorem bad_sorry : False := by sorry", {}, None),
             ("direct_admit", False, "sorryAx", "", "", "theorem bad_admit : False := by admit", {}, None),
@@ -584,9 +589,19 @@ end AaaMid
             ("macro_sorry", False, "sorryAx", "", "", "macro \"sneaky_proof\" : tactic => `(tactic| sorry)\ntheorem bad_macro : False := by sneaky_proof", {}, None),
             ("split_module_private_sorry", False, "sorryAx", "", "import PrivMod", "def usePriv : Nat := okVal",
              {"src/PrivMod.lean": "module\npublic def okVal : Nat := 1\nprivate theorem hidden_sorry : False := by sorry\n"}, None),
-            ("harmless_and_legit_extern", True, "", "", "",
-             "-- sorry admit native_decide Lean.ofReduceBool axiom\n/- nested sorry -/\ndef harmlessText : String := \"sorry admit native_decide\"\n@[extern \"lakeport_test_host_noop\"]\nopaque legitHostExtern : Nat → IO Nat\ntheorem ok_thm : 1 + 1 = 2 := rfl",
-             {}, None),
+            ("split_module_unused_private_axiom", False, "unused_priv_ax", "", "import PrivAxMod", "def usePrivAx : Nat := okVal",
+             {"src/PrivAxMod.lean": "module\npublic def okVal : Nat := 1\nprivate axiom unused_priv_ax : False\n"}, None),
+            ("transitive_unused_private_axiom", False, "deep_unused_ax", "", "import MidPrivMod", "def useDeep : Nat := okVal",
+             {
+                 "src/DeepPrivMod.lean": "module\npublic def deepVal : Nat := 7\nprivate axiom deep_unused_ax : False\n",
+                 "src/MidPrivMod.lean": "module\npublic import DeepPrivMod\npublic def okVal : Nat := deepVal\n",
+             }, None),
+            ("harmless_and_legit_extern", True, "", "", "import PrivCleanMod\nimport InitProbeMod",
+             "-- sorry admit native_decide Lean.ofReduceBool axiom\n/- nested sorry -/\ndef harmlessText : String := \"sorry admit native_decide\"\ndef useCleanPriv : Nat := okCleanVal + initProbeVal\n@[extern \"lakeport_test_host_noop\"]\nopaque legitHostExtern : Nat → IO Nat\ntheorem ok_thm : 1 + 1 = 2 := rfl",
+             {
+                 "src/PrivCleanMod.lean": "module\npublic def okCleanVal : Nat := 1\nprivate theorem ok_priv_thm : 1 = 1 := rfl\n",
+                 "src/InitProbeMod.lean": f"def initProbeVal : Nat := 2\ninitialize IO.FS.writeFile \"{init_marker}\" \"EXECUTED\"\n",
+             }, None),
         ]
         adm_case_results = []
         for label, expect_ok, expect_sub, hdr, extra_imp, extra_body, extra_files, hmr_override in adm_cases:
@@ -601,19 +616,80 @@ end AaaMid
                 assert expect_sub in res["output"], f"{label}: missing {expect_sub!r}:\n{res['output']}"
                 assert not (pdir / ".lakeport/build/web/stamps/App.json").exists(), f"{label}: App stamp written on rejected proof!"
             else:
+                assert not init_marker.exists(), f"{label}: imported initialize side-effect executed during ProofAudit!"
                 st_path = pdir / ".lakeport/build/web/stamps/App.json"
                 st_json = json.loads(st_path.read_text())
-                assert st_json["schema"] == "lakeport-lean-stamp/4"
+                assert st_json["schema"] == "lakeport-lean-stamp/5"
+                assert st_json["admission"]["policy"] == "lakeport-proof-admission/2"
+                assert st_json["admission"]["trust_boundary"] == "unsigned_local_cache_receipt_not_cryptographic_certificate"
                 assert st_json["admission"]["ok"] is True
                 assert st_json["admission"]["non_standard_axioms"] == []
+                assert len(st_json["admission"]["c_sha256"]) == 64
+
+                # Verify split module stamp binds all 4 companions and rejects .olean.private corruption!
+                priv_st_path = pdir / ".lakeport/build/web/stamps/PrivCleanMod.json"
+                priv_st = json.loads(priv_st_path.read_text())
+                assert priv_st["admission"]["split_module"] is True
+                assert sorted(priv_st["admission"]["companions_sha256"].keys()) == ["ir", "ir.sig", "olean.private", "olean.server"]
+                priv_comp_path = pdir / ".lakeport/build/web/olean/PrivCleanMod.olean.private"
+                orig_priv_sha = sha256_file(priv_comp_path)
+                priv_comp_path.write_bytes(b"CORRUPTED_PRIVATE_COMPANION_BYTES")
+                res_priv_recheck = run_cli_measured([str(cli), "check", str(pdir), "--no-reachability"], env_adm)
+                assert res_priv_recheck["returncode"] == 0, f"recheck after .olean.private corruption failed:\n{res_priv_recheck['output']}"
+                assert sha256_file(priv_comp_path) == orig_priv_sha, "corrupted .olean.private was accepted via local cache hit!"
+
+                # Verify tampering generated App.c rejects local cache hit and restores clean .c!
+                app_c_path = pdir / ".lakeport/build/web/c/App.c"
+                orig_c_sha = sha256_file(app_c_path)
+                app_c_path.write_bytes(app_c_path.read_bytes() + b"\n/* TAMPERED_C */\n")
+                res_c_recheck = run_cli_measured([str(cli), "check", str(pdir), "--no-reachability"], env_adm)
+                assert res_c_recheck["returncode"] == 0, f"recheck after App.c tamper failed:\n{res_c_recheck['output']}"
+                assert sha256_file(app_c_path) == orig_c_sha, "tampered App.c was accepted via local cache hit!"
+
                 # Tamper with cached admission receipt policy -> next check must reject cache hit and rewrite valid receipt
                 st_json["admission"]["policy"] = "tampered-policy/0"
                 st_path.write_text(json.dumps(st_json))
                 res_recheck = run_cli_measured([str(cli), "check", str(pdir), "--no-reachability"], env_adm)
                 assert res_recheck["returncode"] == 0, f"recheck after receipt tamper failed:\n{res_recheck['output']}"
                 st_fixed = json.loads(st_path.read_text())
-                assert st_fixed["admission"]["policy"] == "lakeport-proof-admission/1", "tampered cached admission receipt was accepted without re-audit!"
+                assert st_fixed["admission"]["policy"] == "lakeport-proof-admission/2", "tampered cached admission receipt was accepted without re-audit!"
             adm_case_results.append({"case": label, "expect_ok": expect_ok, "returncode": res["returncode"]})
+
+        # Verify shared cache hit also rejects corrupted .olean.private companion (isolated XDG_CACHE_HOME)
+        shared_xdg = run_dir / "adm-shared-xdg"
+        if shared_xdg.exists():
+            shutil.rmtree(shared_xdg)
+        shared_xdg.mkdir(parents=True)
+        env_shared = clean_env(os.environ, tmp_dir, {
+            "XDG_CACHE_HOME": str(shared_xdg),
+            "LAKEPORT_JOBS": adm_jobs,
+            "LAKEPORT_LEAN_JOBS": adm_jobs,
+            "LAKEPORT_NO_SHARED_LEAN_CACHE": None,
+        })
+        p_sh1 = make_project(
+            run_dir / "adm-shared-1",
+            extra_files={"src/PrivSh.lean": "module\npublic def shVal : Nat := 42\nprivate theorem ok_sh : 1 = 1 := rfl\n"},
+        )
+        (p_sh1 / "src/App.lp").write_text(make_adm_app("import PrivSh", "def useSh : Nat := shVal", "Shared1"))
+        res_sh1 = run_cli_measured([str(cli), "check", str(p_sh1), "--no-reachability"], env_shared)
+        assert res_sh1["returncode"] == 0, f"shared cache populate failed:\n{res_sh1['output']}"
+        sh_priv_stamp = json.loads((p_sh1 / ".lakeport/build/web/stamps/PrivSh.json").read_text())
+        sh_cache_key = sh_priv_stamp["admission"]["cache_key"]
+        sh_cache_dir = shared_xdg / "lakeport/shared/olean-c-cache-v1"
+        sh_priv_comp = sh_cache_dir / f"{sh_cache_key}.olean.private"
+        assert sh_priv_comp.exists(), f"missing shared cache companion {sh_priv_comp}"
+        orig_sh_priv_sha = sha256_file(sh_priv_comp)
+        sh_priv_comp.write_bytes(b"POISONED_SHARED_PRIVATE_COMPANION")
+        p_sh2 = make_project(
+            run_dir / "adm-shared-2",
+            extra_files={"src/PrivSh.lean": "module\npublic def shVal : Nat := 42\nprivate theorem ok_sh : 1 = 1 := rfl\n"},
+        )
+        (p_sh2 / "src/App.lp").write_text(make_adm_app("import PrivSh", "def useSh : Nat := shVal", "Shared1"))
+        res_sh2 = run_cli_measured([str(cli), "check", str(p_sh2), "--no-reachability"], env_shared)
+        assert res_sh2["returncode"] == 0, f"shared cache recovery failed:\n{res_sh2['output']}"
+        assert sha256_file(p_sh2 / ".lakeport/build/web/olean/PrivSh.olean.private") == orig_sh_priv_sha, (
+            "poisoned shared-cache .olean.private was accepted without recompilation!"
+        )
 
         # Verify build web rejects erased sorry before dist creation
         p_sorry = run_dir / "adm-direct_sorry_no_warn_err"
@@ -621,31 +697,32 @@ end AaaMid
         assert res_sorry_web["returncode"] != 0 and "sorryAx" in res_sorry_web["output"]
         assert not (p_sorry / "dist/web").exists(), "build web created dist/web on rejected proof"
 
-        # Same-batch failing-proof + slow-clean-sibling settling (LAKEPORT_LEAN_JOBS=2):
+        # Same-batch failing-proof + slow-clean-sibling settling (when adm_jobs >= 2):
         # Batch 0 = [AaaSorry (compiles exit 0, rejected by proof admission), BbbCleanSlow (valid)]
         # Verify BbbCleanSlow settled, ZERO partial stamps published, and Wave 1 (AaaMid) never launched.
-        bbb_clean = "\n".join(
-            ["namespace BbbCleanSlow"]
-            + [f"theorem t{i} (a b : Nat) : a + b + {i} = b + a + {i} := by omega" for i in range(40)]
-            + ["def okVal : Nat := 9", "end BbbCleanSlow\n"]
-        )
-        p_batch = make_project(
-            run_dir / "adm-batch-settle",
-            extra_imports="import AaaMid",
-            extra_files={
-                "src/AaaSorry.lean": "namespace AaaSorry\ntheorem bad : False := by sorry\ndef v : Nat := 1\nend AaaSorry\n",
-                "src/BbbCleanSlow.lean": bbb_clean,
-                "src/AaaMid.lean": "import AaaSorry\nimport BbbCleanSlow\nnamespace AaaMid\ndef m : Nat := AaaSorry.v + BbbCleanSlow.okVal\nend AaaMid\n",
-            },
-        )
-        res_batch = run_cli_measured([str(cli), "check", str(p_batch), "--no-reachability"], env_adm)
-        assert res_batch["returncode"] != 0 and "sorryAx" in res_batch["output"], f"batch proof failure expected:\n{res_batch['output']}"
-        bw = p_batch / ".lakeport/build/web"
-        assert not (bw / "olean/AaaSorry.olean").exists(), "offending AaaSorry.olean was not removed!"
-        assert not (bw / "stamps/AaaSorry.json").exists(), "offending AaaSorry stamp was written!"
-        assert (bw / "olean/BbbCleanSlow.olean").exists(), "clean sibling BbbCleanSlow did not settle before return!"
-        assert not (bw / "stamps/BbbCleanSlow.json").exists(), "partial stamp written for sibling in proof-failed batch!"
-        assert not (bw / "olean/AaaMid.olean").exists(), "next wave AaaMid launched after proof-failed batch!"
+        if int(adm_jobs) >= 2:
+            bbb_clean = "\n".join(
+                ["namespace BbbCleanSlow"]
+                + [f"theorem t{i} (a b : Nat) : a + b + {i} = b + a + {i} := by omega" for i in range(40)]
+                + ["def okVal : Nat := 9", "end BbbCleanSlow\n"]
+            )
+            p_batch = make_project(
+                run_dir / "adm-batch-settle",
+                extra_imports="import AaaMid",
+                extra_files={
+                    "src/AaaSorry.lean": "namespace AaaSorry\ntheorem bad : False := by sorry\ndef v : Nat := 1\nend AaaSorry\n",
+                    "src/BbbCleanSlow.lean": bbb_clean,
+                    "src/AaaMid.lean": "import AaaSorry\nimport BbbCleanSlow\nnamespace AaaMid\ndef m : Nat := AaaSorry.v + BbbCleanSlow.okVal\nend AaaMid\n",
+                },
+            )
+            res_batch = run_cli_measured([str(cli), "check", str(p_batch), "--no-reachability"], env_adm)
+            assert res_batch["returncode"] != 0 and "sorryAx" in res_batch["output"], f"batch proof failure expected:\n{res_batch['output']}"
+            bw = p_batch / ".lakeport/build/web"
+            assert not (bw / "olean/AaaSorry.olean").exists(), "offending AaaSorry.olean was not removed!"
+            assert not (bw / "stamps/AaaSorry.json").exists(), "offending AaaSorry stamp was written!"
+            assert (bw / "olean/BbbCleanSlow.olean").exists(), "clean sibling BbbCleanSlow did not settle before return!"
+            assert not (bw / "stamps/BbbCleanSlow.json").exists(), "partial stamp written for sibling in proof-failed batch!"
+            assert not (bw / "olean/AaaMid.olean").exists(), "next wave AaaMid launched after proof-failed batch!"
 
         # Live dev HMR previous-checked-epoch retention: start clean web dev, inject sorry, verify previous wasm kept!
         p_hmr = make_project(run_dir / "adm-hmr-retention", heading="Epoch 1 Checked")
@@ -703,14 +780,18 @@ end AaaMid
 
         receipt["checks"]["proof_admission_canaries"] = {
             "pass": True,
+            "jobs": int(adm_jobs),
             "cases": adm_case_results,
             "build_web_rejected_sorry": True,
-            "batch_proof_failure_settled_no_partial_stamps": True,
+            "batch_proof_failure_settled_no_partial_stamps": int(adm_jobs) >= 2,
+            "local_companion_and_c_tamper_rejected": True,
+            "shared_cache_companion_tamper_rejected": True,
+            "imported_initialize_not_executed": True,
             "cached_receipt_tamper_rejected": True,
             "hmr_previous_epoch_retained": True,
         }
         save_receipt()
-        print(f"  PASS ({len(adm_case_results)} canaries, batch settling, tamper check, & live HMR epoch retention)", flush=True)
+        print(f"  PASS ({len(adm_case_results)} canaries, companion/.c local+shared tamper, init non-exec, & live HMR epoch retention)", flush=True)
 
     receipt["result"] = "pass"
     save_receipt()

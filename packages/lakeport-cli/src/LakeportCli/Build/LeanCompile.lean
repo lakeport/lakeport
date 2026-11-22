@@ -74,6 +74,49 @@ private def findReceiptArtifactSha (artifacts : Lean.Json) (exactKey : String)
     return none
   | _, _ => return none
 
+/-- Verify that a module row in `receipt["modules"]` has a matching `.olean` in `oleanBaseSource`,
+    that every split-module companion recorded in `row["artifacts"]` (`.olean.private`,
+    `.olean.server`, `.ir`, `.ir.sig`) exists and matches its SHA-256 on disk, and that NO
+    unrecorded stray companion file exists on disk in `oleanBaseSource`. -/
+private def verifyClosureRowLibArtifacts
+    (closureReleaseDir oleanBaseSource : System.FilePath)
+    (modName : String)
+    (row : Lean.Json) : IO Bool := do
+  let .ok artifacts := row.getObjVal? "artifacts" | return false
+  let relBase := modName.replace "." "/"
+  let relOlean := relBase ++ ".olean"
+  let oleanPath := oleanBaseSource / relOlean
+  if !(← oleanPath.pathExists) then
+    return false
+  let exactOleanKey := (closureReleaseDir / "lib" / relOlean).toString
+  let some wantOleanSha ← findReceiptArtifactSha artifacts exactOleanKey oleanPath | return false
+  let actualOleanSha ← Ffi.sha256File oleanPath.toString
+  if !(ProofAudit.isSha256Hex wantOleanSha && actualOleanSha == wantOleanSha) then
+    return false
+  let companions : Array (String × System.FilePath) := #[
+    (relBase ++ ".olean.private", System.FilePath.mk (oleanPath.toString ++ ".private")),
+    (relBase ++ ".olean.server",  System.FilePath.mk (oleanPath.toString ++ ".server")),
+    (relBase ++ ".ir",            oleanPath.withExtension "ir"),
+    (relBase ++ ".ir.sig",        oleanPath.withExtension "ir.sig")
+  ]
+  for (relComp, compPath) in companions do
+    let exactCompKey := (closureReleaseDir / "lib" / relComp).toString
+    let recordedSha? ← findReceiptArtifactSha artifacts exactCompKey compPath
+    let existsOnDisk ← compPath.pathExists
+    match recordedSha?, existsOnDisk with
+    | some wantSha, true =>
+      let actualSha ← Ffi.sha256File compPath.toString
+      if !(ProofAudit.isSha256Hex wantSha && actualSha == wantSha) then
+        return false
+    | some _, false =>
+      return false
+    | none, true =>
+      -- Stray companion on disk not attested by closure receipt: fail closed.
+      return false
+    | none, false =>
+      pure ()
+  return true
+
 /-- Verify which discovered SDK modules in `base` are provably supplied by the active runtime
     closure receipt (`closureReleaseDir/receipt.json`):
     1. `receipt.json` must have schema `lakeport.current-runtime-closure/1`, non-empty `modules`,
@@ -82,12 +125,14 @@ private def findReceiptArtifactSha (artifacts : Lean.Json) (exactKey : String)
        `closureArchive` must be bound in `receipt["archives"]` with matching SHA-256.
     3. Each matched SDK module must be a `.lean` file in an SDK package whose canonical path
        either matches `row["source"]` or shares the exact `packages/...` relative path in the
-       current repo worktree, whose `source_sha256` matches, and whose `.olean` in
-       `oleanBaseSource` matches `row["artifacts"]`.
-    4. Every transitive non-upstream import of a matched module in `receipt["modules"]` must exist
-       in `receipt["modules"]` with an `.olean` present in `oleanBaseSource`, and if that import
-       is also discovered in `modMap`, it must itself pass receipt verification (so editing any
-       runtime-provided SDK module invalidates both itself and downstream SDK dependents). -/
+       current repo worktree, whose `source_sha256` matches, and whose `.olean` and any
+       split-module companions in `oleanBaseSource` match `row["artifacts"]` (with no stray
+       unrecorded companions).
+    4. Every transitive non-upstream import of a matched module in `receipt["modules"]` must have
+       a valid `imports` array, exist in `receipt["modules"]` with `.olean` (+ companion) SHA-256
+       matching `row["artifacts"]`, and if that import is also discovered in `modMap`, it must
+       itself pass receipt verification (so editing any runtime-provided SDK module invalidates
+       both itself and downstream SDK dependents). -/
 def matchRuntimeClosureSdkModules
     (closureReleaseDir oleanBaseSource closureArchive repoDir : System.FilePath)
     (base : Array String)
@@ -128,7 +173,7 @@ def matchRuntimeClosureSdkModules
       match ← findReceiptArtifactSha archivesJson closureArchive.toString closureArchive with
       | some wantSha =>
         let actualSha ← Ffi.sha256File closureArchive.toString
-        pure (wantSha.length == 64 && actualSha == wantSha)
+        pure (ProofAudit.isSha256Hex wantSha && actualSha == wantSha)
       | none => pure false
     | .error _ => pure false
   if !archiveBound then
@@ -136,8 +181,9 @@ def matchRuntimeClosureSdkModules
 
   let repoReal? ← try some <$> IO.FS.realPath repoDir catch _ => pure none
 
-  -- Pass 1: verify each candidate SDK module individually against source + .olean receipt entries.
+  -- Pass 1: verify each candidate SDK module individually against source + .olean + companion receipt entries.
   let mut directMatched : Std.HashMap String Bool := {}
+  let mut verifiedLibArtifacts : Std.HashMap String Bool := {}
   for name in sortedNames do
     if !base.contains name then
       continue
@@ -148,7 +194,6 @@ def matchRuntimeClosureSdkModules
     let some row := rowMap.get? name | continue
     let some recordedSource := (row.getObjValAs? String "source").toOption | continue
     let some recordedSha := (row.getObjValAs? String "source_sha256").toOption | continue
-    let .ok artifacts := row.getObjVal? "artifacts" | continue
     let source ← IO.FS.realPath m.source
     let sourceSha ← Ffi.sha256File source.toString
     if sourceSha != recordedSha then
@@ -161,17 +206,12 @@ def matchRuntimeClosureSdkModules
       | none => false
     if !(exactPath || sameWorktreeSdkPath) then
       continue
-    let relOlean := (name.replace "." "/") ++ ".olean"
-    let oleanPath := oleanBaseSource / relOlean
-    if !(← oleanPath.pathExists) then
-      continue
-    let exactOleanKey := (closureReleaseDir / "lib" / relOlean).toString
-    let some wantOleanSha ← findReceiptArtifactSha artifacts exactOleanKey oleanPath | continue
-    let actualOleanSha ← Ffi.sha256File oleanPath.toString
-    if wantOleanSha.length == 64 && actualOleanSha == wantOleanSha then
+    let okLib ← verifyClosureRowLibArtifacts closureReleaseDir oleanBaseSource name row
+    verifiedLibArtifacts := verifiedLibArtifacts.insert name okLib
+    if okLib then
       directMatched := directMatched.insert name true
 
-  -- Pass 2: verify transitive dependency closure in `receipt["modules"]` and `modMap`.
+  -- Pass 2: verify transitive dependency closure in `receipt["modules"]`, `modMap`, and lib artifact hashes.
   let mut suppliedByRuntime : Array String := #[]
   for name in sortedNames do
     if !(directMatched.getD name false) then
@@ -186,23 +226,31 @@ def matchRuntimeClosureSdkModules
       match rowMap.get? cur with
       | none => depsCoherent := false
       | some row =>
-        let imps := (row.getObjValAs? (Array String) "imports").toOption.getD #[]
-        for dep in imps do
-          if isUpstreamLeanModule dep then
-            continue
-          if !rowMap.contains dep then
-            depsCoherent := false
-            break
-          if modMap.contains dep && !(directMatched.getD dep false) then
-            depsCoherent := false
-            break
-          if !(visited.getD dep false) then
-            let depOlean := oleanBaseSource / ((dep.replace "." "/") ++ ".olean")
-            if !(← depOlean.pathExists) then
+        match row.getObjValAs? (Array String) "imports" with
+        | .error _ =>
+          -- Fail closed on missing or non-array `imports` field in receipt row.
+          depsCoherent := false
+        | .ok imps =>
+          for dep in imps do
+            if isUpstreamLeanModule dep then
+              continue
+            let some depRow := rowMap.get? dep
+              | do depsCoherent := false; break
+            if modMap.contains dep && !(directMatched.getD dep false) then
               depsCoherent := false
               break
-            visited := visited.insert dep true
-            queue := queue.push dep
+            if !(visited.getD dep false) then
+              let depOk ← match verifiedLibArtifacts.get? dep with
+                | some ok => pure ok
+                | none =>
+                  let ok ← verifyClosureRowLibArtifacts closureReleaseDir oleanBaseSource dep depRow
+                  verifiedLibArtifacts := verifiedLibArtifacts.insert dep ok
+                  pure ok
+              if !depOk then
+                depsCoherent := false
+                break
+              visited := visited.insert dep true
+              queue := queue.push dep
     if depsCoherent then
       suppliedByRuntime := suppliedByRuntime.push name
   return suppliedByRuntime
@@ -1032,8 +1080,17 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
           else
             return .error (.toolError s!"missing dependency module metadata: {name} imports {d}")
         | some dm =>
-          let dh ← Ffi.sha256File (st.oleanDir / (dm.rel ++ ".olean")).toString
-          depPairs := depPairs.push (d, .str dh)
+          let depOlean := st.oleanDir / (dm.rel ++ ".olean")
+          let depDigests ← match ← ProofAudit.collectModuleArtifactDigests depOlean depOlean true with
+            | .ok dg => pure dg
+            | .error msg =>
+              return .error (.toolError s!"invalid dependency artifacts for {d} (imported by {name}): {msg}")
+          let depArtifactJson := Lean.Json.mkObj [
+            ("olean_sha256", .str depDigests.oleanSha256),
+            ("split_module", .bool depDigests.splitModule),
+            ("companions_sha256", depDigests.companionsJson)
+          ]
+          depPairs := depPairs.push (d, depArtifactJson)
           match dependencyBuildKeys.get? d with
           | some key => depBuildPairs := depBuildPairs.push (d, .str key)
           | none => return .error (.toolError s!"missing dependency compilation identity: {name} imports {d}")
@@ -1041,8 +1098,9 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       let srcSha ← Ffi.sha256File src.toString
       let allowedAxJson := Lean.Json.arr (ProofAudit.allowedStandardAxiomNames.map Lean.Json.str)
       let stampBaseFields : List (String × Lean.Json) := [
-        ("schema", .str "lakeport-lean-stamp/4"),
+        ("schema", .str "lakeport-lean-stamp/5"),
         ("proof_admission_policy", .str ProofAudit.admissionPolicyId),
+        ("trust_boundary", .str ProofAudit.admissionTrustBoundary),
         ("allowed_axioms", allowedAxJson),
         ("import_mode", .str ProofAudit.admissionImportMode),
         ("runtime_base_sha256", .str baseHash),
@@ -1055,8 +1113,9 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         ("proof_only", .bool proofOnly)
       ]
       let sharedKeyPayload := Lean.Json.mkObj [
-        ("schema", .str "lakeport-lean-cache/4"),
+        ("schema", .str "lakeport-lean-cache/5"),
         ("proof_admission_policy", .str ProofAudit.admissionPolicyId),
+        ("trust_boundary", .str ProofAudit.admissionTrustBoundary),
         ("allowed_axioms", allowedAxJson),
         ("import_mode", .str ProofAudit.admissionImportMode),
         ("runtime_base_sha256", .str baseHash),
@@ -1072,7 +1131,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       let sp := stampsDir / (name ++ ".json")
 
       let cReady ← if proofOnly then pure true else cfile.pathExists
-      let localCachedAdmission? : Option Lean.Json ←
+      let localCached? : Option (Lean.Json × ProofAudit.ModuleArtifactDigests) ←
         if (← sp.pathExists) && (← completeLeanModule olean splitModule) && (← ilean.pathExists) && cReady then
           try
             let prev ← Toolchain.loadJson sp
@@ -1080,11 +1139,13 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
             | .ok prevAdm =>
               let expectedStamp := Lean.Json.mkObj (stampBaseFields ++ [("admission", prevAdm)])
               if prev == expectedStamp then
-                let actualOh ← Ffi.sha256File olean.toString
-                if ProofAudit.validateAdmissionReceiptJson prevAdm name srcSha actualOh baseHash cacheKey then
-                  pure (some prevAdm)
-                else
-                  pure none
+                match ← ProofAudit.collectModuleArtifactDigests olean cfile proofOnly with
+                | .ok actualDigests =>
+                  if ProofAudit.validateAdmissionReceiptJson prevAdm name srcSha actualDigests baseHash cacheKey then
+                    pure (some (prevAdm, actualDigests))
+                  else
+                    pure none
+                | .error _ => pure none
               else
                 pure none
             | .error _ => pure none
@@ -1092,67 +1153,81 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         else
           pure none
 
-      if let some localAdm := localCachedAdmission? then
+      if let some (localAdm, actualDigests) := localCached? then
         if proofOnly && (← cfile.pathExists) then IO.FS.removeFile cfile
-        let oh ← Ffi.sha256File olean.toString
-        let ch ← if proofOnly then pure "" else Ffi.sha256File cfile.toString
         let cSz ← if proofOnly then pure 0 else pure (← IO.FS.readBinFile cfile).size
         admissionRowMap := admissionRowMap.insert name (Lean.Json.mkObj [
           ("admitted", .bool true),
           ("receipt_source", .str "local_stamp"),
-          ("olean_sha256", .str oh),
+          ("olean_sha256", .str actualDigests.oleanSha256),
+          ("split_module", .bool actualDigests.splitModule),
+          ("companions_sha256", actualDigests.companionsJson),
+          ("c_sha256", .str actualDigests.cSha256),
           ("receipt", localAdm)
         ])
         rowMap := rowMap.insert name (Lean.Json.mkObj [
           ("cached", .bool true),
           ("proof_only", .bool proofOnly),
           ("c_bytes", .num cSz),
-          ("olean_sha256", .str oh),
-          ("c_sha256", .str ch),
+          ("olean_sha256", .str actualDigests.oleanSha256),
+          ("split_module", .bool actualDigests.splitModule),
+          ("companions_sha256", actualDigests.companionsJson),
+          ("c_sha256", .str actualDigests.cSha256),
           ("proof_admission", localAdm)
         ])
         continue
 
-      -- Check cross-target / cross-project content-addressed .olean/.ilean/.c + admission receipt cache
+      -- Check cross-target / cross-project content-addressed .olean/.ilean/companions/.c + admission receipt cache
       let sharedOlean := sharedLeanCacheDir / (cacheKey ++ ".olean")
       let sharedIlean := sharedLeanCacheDir / (cacheKey ++ ".ilean")
       let sharedC     := sharedLeanCacheDir / (cacheKey ++ ".c")
       let sharedAdm   := sharedLeanCacheDir / (cacheKey ++ ".admission.json")
-      let sharedCachedAdmission? : Option Lean.Json ←
+      let sharedCached? : Option (Lean.Json × ProofAudit.ModuleArtifactDigests) ←
         if disableSharedCache then pure none
         else if !(← completeLeanModule sharedOlean splitModule) || !(← sharedIlean.pathExists) || !(← sharedAdm.pathExists) then pure none
         else if !proofOnly && !(← sharedC.pathExists) then pure none
         else
           try
             let admJson ← Toolchain.loadJson sharedAdm
-            let actualSharedOh ← Ffi.sha256File sharedOlean.toString
-            if ProofAudit.validateAdmissionReceiptJson admJson name srcSha actualSharedOh baseHash cacheKey then
-              pure (some admJson)
-            else
-              pure none
+            match ← ProofAudit.collectModuleArtifactDigests sharedOlean sharedC proofOnly with
+            | .ok sharedDigests =>
+              if ProofAudit.validateAdmissionReceiptJson admJson name srcSha sharedDigests baseHash cacheKey then
+                pure (some (admJson, sharedDigests))
+              else
+                pure none
+            | .error _ => pure none
           catch _ => pure none
 
-      if let some sharedAdmJson := sharedCachedAdmission? then
+      if let some (sharedAdmJson, sharedDigests) := sharedCached? then
         if let some par := olean.parent then IO.FS.createDirAll par
+        -- Clear any stale local companions so a non-split hit never inherits stray companions.
+        for f in leanCompanions olean true do
+          if ← f.pathExists then IO.FS.removeFile f
         Toolchain.copyFileVerified sharedOlean olean
-        for (src, dst) in (leanCompanions sharedOlean splitModule).zip (leanCompanions olean splitModule) do
+        for (src, dst) in (leanCompanions sharedOlean sharedDigests.splitModule).zip
+            (leanCompanions olean sharedDigests.splitModule) do
           Toolchain.copyFileVerified src dst
         if ← sharedIlean.pathExists then Toolchain.copyFileVerified sharedIlean ilean
         if proofOnly then
           if ← cfile.pathExists then IO.FS.removeFile cfile
         else
           Toolchain.copyFileVerified sharedC cfile
-        let oh ← Ffi.sha256File olean.toString
-        if !ProofAudit.validateAdmissionReceiptJson sharedAdmJson name srcSha oh baseHash cacheKey then
+        let copiedDigests ← match ← ProofAudit.collectModuleArtifactDigests olean cfile proofOnly with
+          | .ok d => pure d
+          | .error msg =>
+            return .error (.toolError s!"shared cache artifact collection failed after copy for {name}: {msg}")
+        if !ProofAudit.validateAdmissionReceiptJson sharedAdmJson name srcSha copiedDigests baseHash cacheKey then
           return .error (.toolError s!"shared cache admission receipt mismatch after copy for {name}")
         let fullStamp := Lean.Json.mkObj (stampBaseFields ++ [("admission", sharedAdmJson)])
         Toolchain.saveJson sp fullStamp
-        let ch ← if proofOnly then pure "" else Ffi.sha256File cfile.toString
         let cSz ← if proofOnly then pure 0 else pure (← IO.FS.readBinFile cfile).size
         admissionRowMap := admissionRowMap.insert name (Lean.Json.mkObj [
           ("admitted", .bool true),
           ("receipt_source", .str "shared_cache"),
-          ("olean_sha256", .str oh),
+          ("olean_sha256", .str copiedDigests.oleanSha256),
+          ("split_module", .bool copiedDigests.splitModule),
+          ("companions_sha256", copiedDigests.companionsJson),
+          ("c_sha256", .str copiedDigests.cSha256),
           ("receipt", sharedAdmJson)
         ])
         rowMap := rowMap.insert name (Lean.Json.mkObj [
@@ -1160,14 +1235,16 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
           ("shared_cache", .bool true),
           ("proof_only", .bool proofOnly),
           ("c_bytes", .num cSz),
-          ("olean_sha256", .str oh),
-          ("c_sha256", .str ch),
+          ("olean_sha256", .str copiedDigests.oleanSha256),
+          ("split_module", .bool copiedDigests.splitModule),
+          ("companions_sha256", copiedDigests.companionsJson),
+          ("c_sha256", .str copiedDigests.cSha256),
           ("proof_admission", sharedAdmJson)
         ])
         continue
 
       if let some par := olean.parent then IO.FS.createDirAll par
-      for f in #[olean, ilean, cfile] ++ leanCompanions olean splitModule do
+      for f in #[olean, ilean, cfile] ++ leanCompanions olean true do
         if ← f.pathExists then IO.FS.removeFile f
       misses := misses.push {
         name, mod := m, root, rel, srcSha, olean, ilean, cfile, sp, stampBaseFields, cacheKey, proofOnly, splitModule
@@ -1209,7 +1286,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
           if firstIoError.isNone then
             firstIoError := some s!"lean worker ({job.name}): {ioErr}"
           if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
-          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean job.splitModule do
+          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
             if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
         | .ok runRes =>
           let mut jobHadErrDiag := false
@@ -1230,7 +1307,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
               let tail := if runRes.output.length > 2000 then strDrop runRes.output (runRes.output.length - 2000) else runRes.output
               st := pushErr st disp 1 1 s!"lean exited {runRes.exitCode}: {tail}" "lean"
             if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
-            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean job.splitModule do
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
               if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
           else
             okResults := okResults.push (job, runRes)
@@ -1250,7 +1327,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         | .error msg =>
           for (job, _) in okResults do
             if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
-            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean job.splitModule do
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
               if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
           return .error (.toolError msg)
       let mut auditByMod : Std.HashMap String ProofAudit.ModuleAuditRecord := {}
@@ -1272,7 +1349,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
           let disp ← relDisplay job.mod.source
           st := pushErr st disp 1 1 (ProofAudit.formatModuleViolation auditRec) "proof-admission"
           if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
-          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean job.splitModule do
+          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
             if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
 
       if let some failName := firstAdmissionFailName then
@@ -1280,27 +1357,34 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         return .error (.buildFailed st.diags s!"proof-admission ({failName})")
 
       for (job, runRes) in okResults do
-        let oh ← Ffi.sha256File job.olean.toString
+        let digests ← match ← ProofAudit.collectModuleArtifactDigests job.olean job.cfile job.proofOnly with
+          | .ok d => pure d
+          | .error msg =>
+            if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
+              if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+            return .error (.toolError s!"proof-admission artifact digest collection failed for {job.name}: {msg}")
         let auditRec := auditByMod.get! job.name
-        let admissionReceipt := ProofAudit.mkAdmissionReceiptJson job.name job.srcSha oh baseHash job.cacheKey auditRec
-        let (ch, cSz, sorryCnt, initCnt) ←
+        let admissionReceipt := ProofAudit.mkAdmissionReceiptJson job.name job.srcSha digests baseHash job.cacheKey auditRec
+        let (cSz, sorryCnt, initCnt) ←
           if job.proofOnly then
-            pure ("", 0, 0, 0)
+            pure (0, 0, 0)
           else
             let cbytes ← IO.FS.readBinFile job.cfile
             let ctext ← IO.FS.readFile job.cfile
-            pure (Ffi.sha256Bytes cbytes, cbytes.size, countSubstrStr ctext "sorryAx", countInitLeanOrLakeCalls ctext)
+            pure (cbytes.size, countSubstrStr ctext "sorryAx", countInitLeanOrLakeCalls ctext)
 
         if !disableSharedCache then
           let pid ← Ffi.nowMs
-          for (src, dst) in (leanCompanions job.olean job.splitModule).zip
-              (leanCompanions (sharedLeanCacheDir / (job.cacheKey ++ ".olean")) job.splitModule) do
+          let sharedOleanTarget := sharedLeanCacheDir / (job.cacheKey ++ ".olean")
+          for (src, dst) in (leanCompanions job.olean digests.splitModule).zip
+              (leanCompanions sharedOleanTarget digests.splitModule) do
             let tmp := System.FilePath.mk (dst.toString ++ s!".{pid}.tmp")
             Toolchain.copyFileVerified src tmp
             IO.FS.rename tmp dst
           let tmpO := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.olean.tmp"
           Toolchain.copyFileVerified job.olean tmpO
-          IO.FS.rename tmpO (sharedLeanCacheDir / (job.cacheKey ++ ".olean"))
+          IO.FS.rename tmpO sharedOleanTarget
           if ← job.ilean.pathExists then
             let tmpI := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.ilean.tmp"
             Toolchain.copyFileVerified job.ilean tmpI
@@ -1309,6 +1393,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
             let tmpC := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.c.tmp"
             Toolchain.copyFileVerified job.cfile tmpC
             IO.FS.rename tmpC (sharedLeanCacheDir / (job.cacheKey ++ ".c"))
+          -- Atomically publish `.admission.json` LAST after all referenced artifacts are in place.
           let tmpA := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.admission.json.tmp"
           Toolchain.saveJson tmpA admissionReceipt
           IO.FS.rename tmpA (sharedLeanCacheDir / (job.cacheKey ++ ".admission.json"))
@@ -1316,7 +1401,10 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         admissionRowMap := admissionRowMap.insert job.name (Lean.Json.mkObj [
           ("admitted", .bool true),
           ("receipt_source", .str "compiled_audit"),
-          ("olean_sha256", .str oh),
+          ("olean_sha256", .str digests.oleanSha256),
+          ("split_module", .bool digests.splitModule),
+          ("companions_sha256", digests.companionsJson),
+          ("c_sha256", .str digests.cSha256),
           ("receipt", admissionReceipt)
         ])
         rowMap := rowMap.insert job.name (Lean.Json.mkObj [
@@ -1324,8 +1412,10 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
           ("proof_only", .bool job.proofOnly),
           ("seconds", jsonFloat runRes.seconds),
           ("argv", .arr (runRes.argv.map Lean.Json.str)),
-          ("olean_sha256", .str oh),
-          ("c_sha256", .str ch),
+          ("olean_sha256", .str digests.oleanSha256),
+          ("split_module", .bool digests.splitModule),
+          ("companions_sha256", digests.companionsJson),
+          ("c_sha256", .str digests.cSha256),
           ("c_bytes", .num cSz),
           ("C_sorryAx", .num sorryCnt),
           ("C_initialize_Lean_or_Lake_calls", .num initCnt),
@@ -1354,11 +1444,12 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
     return .error (.toolError "toolchain pins changed during Lean compilation")
   let proofAdmissionSummary := Lean.Json.mkObj [
     ("policy", .str ProofAudit.admissionPolicyId),
+    ("trust_boundary_kind", .str ProofAudit.admissionTrustBoundary),
     ("allowed_axioms", .arr (ProofAudit.allowedStandardAxiomNames.map Lean.Json.str)),
     ("import_mode", .str ProofAudit.admissionImportMode),
     ("all_modules_admitted", .bool true),
     ("modules", Lean.Json.mkObj admissionRows.toList),
-    ("trust_boundary", .str "Compiled .olean transitive kernel-environment axiom closure verified under pinned Lean 4.35 with loadExts=false (no user initializers run); Lean compiler/kernel soundness, audited @[extern]/C/JS/host FFI implementations, and OS/hardware remain outside pure Lean proof.")
+    ("trust_boundary", .str ProofAudit.admissionTrustBoundaryNote)
   ]
   let leanPhase := Lean.Json.mkObj [
     ("pruned_obsolete_artifacts", .arr (removedArtifacts.map Lean.Json.str)),
