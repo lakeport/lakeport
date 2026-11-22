@@ -42,10 +42,10 @@ private def pushF32LE (b : ByteArray) (v : Float) : ByteArray :=
   pushU32LE b (Ffi.f32ToBits v)
 
 private partial def removeDirIfExists (dir : System.FilePath) : IO Unit := do
-  if ← dir.pathExists then
-    if ← Ffi.isSymlink dir.toString then
-      IO.FS.removeFile dir
-    else if ← dir.isDir then
+  if ← Ffi.isSymlink dir.toString then
+    IO.FS.removeFile dir
+  else if ← dir.pathExists then
+    if ← dir.isDir then
       for e in (← dir.readDir) do
         removeDirIfExists e.path
       IO.FS.removeDir dir
