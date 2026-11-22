@@ -1,0 +1,209 @@
+@import "tailwindcss";
+@source "../src";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@font-face {
+  font-family: "Geist";
+  src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("./assets/fonts/SchibstedGrotesk-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./assets/fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Lakeport Math";
+  src: url("./assets/fonts/JuliaMono-Math.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+0370-03FF, U+1D00-1DBF, U+2070-209F, U+2100-214F, U+2190-21FF, U+2200-22FF, U+2300-23FF, U+25A0-25FF, U+27C0-27FF, U+2900-2AFF, U+2B00-2BFF, U+1D400-1D7FF;
+}
+
+@theme {
+  --font-display: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Lakeport Math", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Lakeport v2 brand palette (brand/tokens/lakeport.css) */
+  --color-abyss: #00181B;
+  --color-deep: #112424;
+  --color-stone-800: #293634;
+  --color-stone-700: #444D4A;
+  --color-stone-600: #5F6562;
+  --color-stone-300: #BDBEBC;
+  --color-stone-200: #DADBD8;
+  --color-stone-100: #EDEDEA;
+  --color-mist: #F8F6F3;
+  --color-foam: #E1F5F2;
+
+  --color-lake: #06736A;
+  --color-lake-dark: #005750;
+  --color-shallows: #54D5CA;
+  --color-shallows-light: #97EDE4;
+
+  /* Evidence colours: proof & target state only */
+  --color-proved: #037743;
+  --color-proved-dark: #77D59A;
+  --color-trusted: #1C62B3;
+  --color-trusted-dark: #91C1FE;
+  --color-unknown: #A16207;
+  --color-unknown-dark: #F0B054;
+  --color-failed: #B91C1C;
+  --color-failed-dark: #F87171;
+}
+
+:root,
+[data-theme="light"] {
+  --mdx-display: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mdx-mono: "JetBrains Mono", "Lakeport Math", ui-monospace, "SF Mono", Menlo, monospace;
+  --mdx-ink: #293634;
+  --mdx-strong: #112424;
+  --mdx-muted: #5F6562;
+  --mdx-faint: #5F6562;
+  --mdx-rule: #DADBD8;
+  --mdx-rule-strong: #5F6562;
+  --mdx-accent: #06736A;
+  --mdx-accent-hover: #005750;
+  --mdx-inline-bg: #EDEDEA;
+  --mdx-inline-border: #DADBD8;
+  --mdx-inline-ink: #112424;
+  --mdx-code-bg: #00181B;
+  --mdx-code-head: #112424;
+  --mdx-code-border: #293634;
+  --mdx-table-head: #EDEDEA;
+  --mdx-callout-bg: rgba(6, 115, 106, 0.06);
+  --mdx-callout-tip: rgba(6, 115, 106, 0.06);
+  --mdx-callout-imp: rgba(95, 101, 98, 0.08);
+  --mdx-callout-warn: rgba(68, 77, 74, 0.08);
+
+  --lp-syn-keyword: #91C1FE;
+  --lp-syn-tactic: #77D59A;
+  --lp-syn-type: #54D5CA;
+  --lp-syn-string: #F0B054;
+  --lp-syn-comment: #9D9F9D;
+  --lp-syn-number: #C3AFFE;
+}
+
+[data-theme="dark"] {
+  --mdx-ink: rgba(225, 245, 242, 0.84);
+  --mdx-strong: #E1F5F2;
+  --mdx-muted: #BDBEBC;
+  --mdx-faint: #9D9F9D;
+  --mdx-rule: #293634;
+  --mdx-rule-strong: #5F6562;
+  --mdx-accent: #54D5CA;
+  --mdx-accent-hover: #97EDE4;
+  --mdx-inline-bg: #112424;
+  --mdx-inline-border: #293634;
+  --mdx-inline-ink: #E1F5F2;
+  --mdx-code-bg: #001113;
+  --mdx-code-head: #0B1D1F;
+  --mdx-code-border: #293634;
+  --mdx-table-head: #112424;
+  --mdx-callout-bg: rgba(84, 213, 202, 0.08);
+  --mdx-callout-tip: rgba(84, 213, 202, 0.08);
+  --mdx-callout-imp: rgba(189, 190, 188, 0.08);
+  --mdx-callout-warn: rgba(240, 176, 84, 0.09);
+}
+
+html {
+  background-color: #F8F6F3;
+  color: #112424;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Syntax token classes shared with LakeportMdx.Highlight */
+.syn-dark-plain { color: #EDEDEA; }
+.syn-dark-keyword { color: #91C1FE; font-weight: 500; }
+.syn-dark-tactic { color: #77D59A; }
+.syn-dark-type { color: #54D5CA; }
+.syn-dark-decl { color: #91C1FE; font-weight: 600; }
+.syn-dark-string { color: #F0B054; }
+.syn-dark-comment { color: #9D9F9D; font-style: italic; }
+.syn-dark-tag { color: #54D5CA; }
+.syn-dark-attr { color: #BDBEBC; }
+.syn-dark-number { color: #C3AFFE; }
+
+.syn-light-plain { color: #112424; }
+.syn-light-keyword { color: #1C62B3; font-weight: 500; }
+.syn-light-tactic { color: #037743; }
+.syn-light-type { color: #06736A; }
+.syn-light-decl { color: #1C62B3; font-weight: 600; }
+.syn-light-string { color: #9A5500; }
+.syn-light-comment { color: #5F6562; font-style: italic; }
+.syn-light-tag { color: #06736A; }
+.syn-light-attr { color: #444D4A; }
+.syn-light-number { color: #6B3FA0; }
+
+[data-theme="dark"] .syn-light-plain { color: #EDEDEA; }
+[data-theme="dark"] .syn-light-keyword { color: #91C1FE; }
+[data-theme="dark"] .syn-light-tactic { color: #77D59A; }
+[data-theme="dark"] .syn-light-type { color: #54D5CA; }
+[data-theme="dark"] .syn-light-decl { color: #91C1FE; }
+[data-theme="dark"] .syn-light-string { color: #F0B054; }
+[data-theme="dark"] .syn-light-comment { color: #9D9F9D; }
+[data-theme="dark"] .syn-light-tag { color: #54D5CA; }
+[data-theme="dark"] .syn-light-attr { color: #BDBEBC; }
+[data-theme="dark"] .syn-light-number { color: #C3AFFE; }
+
+/* Interactive WebGL2 water plate behind the top Abyss band */
+.water-stage {
+  position: relative;
+  overflow: hidden;
+  background-color: #00181B;
+}
+
+.water-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.water-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 700ms ease-out;
+}
+
+.water-canvas.is-live {
+  opacity: 0.72;
+}
+
+.water-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 24, 27, 0.34) 0%,
+    rgba(0, 24, 27, 0.24) 55%,
+    rgba(0, 24, 27, 0.88) 100%
+  );
+}

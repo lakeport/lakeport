@@ -1,0 +1,69 @@
+---
+title: "Styling, CSS engine, and Tailwind plugin"
+summary: "Full 3-browser Baseline W3C CSS across all six targets, scoped CSS modules, and an optional Tailwind build plugin."
+section: "Modules and capabilities"
+order: 8
+readingMinutes: 4
+updated: "2026-11-22"
+---
+
+# Styling, CSS engine, and Tailwind plugin
+
+Style Lakeport apps with **standard W3C CSS**. All five native targets (iOS, Android, macOS, Windows, Linux) share one built-in native CSS and layout engine with **full 3-browser Baseline parity** (matching Chrome, Firefox, and Safari) plus Chrome-leading CSS Level 5 and 6 features, verified pixel-for-pixel against Chrome. Web uses the browser's CSS engine directly.
+
+Write ordinary `.css` stylesheets, scoped CSS modules (`import_css`), or add external CSS tools such as Tailwind CSS, PostCSS, or Lightning CSS through `lakeport.json`.
+
+## W3C CSS specification coverage vs. browsers
+
+Lakeport Native implements the full 3-browser Baseline W3C CSS specification plus newer CSS Level 5 and 6 modules directly in its shared native engine. As of November 2026:
+
+| W3C CSS Module / Feature | Lakeport | Chrome | Firefox | Safari |
+| --- | --- | --- | --- | --- |
+| Layout, Grid 2 (`subgrid`), tables, multicol, floats, Writing Modes 4, Ruby Layout | Supported | Supported | Supported | Supported |
+| `@container` size & `style()` queries, `cq*` units, `contain-intrinsic-size`, `content-visibility`, `@scope`, `:has()`, `:lang()`, `@property` | Supported | Supported | Supported | Supported |
+| Anchor Positioning (`anchor()`, `@position-try`), Scroll-Driven Animations (`scroll()`, `view()`), View Transitions (`@view-transition`), `@starting-style` | Supported | Supported | Supported | Supported |
+| CSS Color 5 (OKLCH, relative `from <color>`), Images 4 (`image-set()`, `cross-fade()`), SVG `<filter>`/`<mask>`/`<clipPath>` refs, `backdrop-filter`, 16 blend modes, 3D transforms | Supported | Supported | Supported | Supported |
+| Fonts 4 (`@font-face`, COLRv1, `@font-palette-values`, `font-size-adjust`), Text 3/4 (multi-locale `hyphens: auto`, `hyphenate-character`, `text-combine-upright`, `unicode-bidi`, `text-emphasis`, `text-wrap`, `line-break`) | Supported | Supported | Supported | Supported |
+| Form styling (`accent-color`, `appearance`, `field-sizing`), `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior` | Supported | Supported | Supported | Supported |
+| Values 5 typed `attr()` & `sibling-index()` / `sibling-count()` | Supported | Supported | Supported | Preview (`attr()`) |
+| `calc-size()` & `interpolate-size: allow-keywords` | Supported | Supported | Unsupported | Preview |
+| `@container scroll-state()` & inline `if()` | Supported | Supported | Unsupported | Unsupported |
+
+## Using Tailwind CSS (optional build plugin)
+
+Because Lakeport implements full 3-browser Baseline W3C CSS (covering all 284 Tailwind CSS v4.3.5 properties with zero warnings), you can use Tailwind CSS across Web, mobile, and desktop by adding Lakeport's optional build plugin to `lakeport.json`:
+
+```json
+{
+  "plugins": [
+    { "package": "@lakeport/plugin-tailwind" }
+  ]
+}
+```
+
+When enabled in a project, the plugin hooks into the build pipeline to:
+
+1. Scan `.lp` and `.lean` sources for utility classes and run your project's Tailwind CLI during `lakeport dev` and `lakeport build`.
+2. Cache compiled CSS by content hash and feed standard CSS into Lakeport's Web and native stylesheet bundles.
+3. Validate static class names at compile time during `lakeport check` and hot-swap CSS edits in milliseconds without recompiling Lean.
+
+The same `cssTransform` plugin hook works for PostCSS, Lightning CSS, or any custom CSS preprocessor.
+
+## Standard CSS & scoped modules (`import_css`)
+
+Point `lakeport.json` (or `lakefile.toml`) at your entry stylesheet (`src/app.css`). Lakeport bundles recursive `@import` graphs with cycle detection, resolves custom fonts and content-hashed `url(...)` assets, validates static class references in `.lp` at compile time, and compiles stylesheets for both Web and native targets.
+
+For component-scoped styles beside global CSS, use `import_css`:
+
+```lean
+import_css Card from "./Card.css"
+```
+
+## Advanced: inspecting compiled native stylesheets (`.lpcss`)
+
+For native targets, Lakeport compiles standard `.css` into a compact binary stylesheet format (`.lpcss`) at build time. You never author `.lpcss` by hand, though the CLI exposes commands to compile and inspect it when debugging:
+
+```sh
+lakeport compile-lpcss src/app.css /path/to/output.lpcss
+lakeport inspect-lpcss /path/to/output.lpcss
+```

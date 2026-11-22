@@ -1,0 +1,19 @@
+{
+  "name": "lakeport-site",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -i src/tailwind.css -o src/app.css",
+    "check": "npm run build:css && ../packages/lakeport-cli/bin/lakeport check .",
+    "build:web": "npm run build:css && ../packages/lakeport-cli/bin/lakeport build web .",
+    "build:release": "npm run build:css && ../packages/lakeport-cli/bin/lakeport build web --release .",
+    "preview": "../packages/lakeport-cli/bin/lakeport serve dist/web",
+    "dev": "npm run build:css && ../packages/lakeport-cli/bin/lakeport dev .",
+    "deploy:dry-run": "wrangler deploy --dry-run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "wrangler": "^4.162.0"
+  }
+}

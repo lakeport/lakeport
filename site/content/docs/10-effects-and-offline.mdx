@@ -1,0 +1,42 @@
+---
+title: "Effects, device plugins, and native SDKs"
+summary: "Typed side effects, offline retry queues, 6-target device plugins, and declarative SwiftPM and Maven dependency management."
+section: "Modules and capabilities"
+order: 10
+readingMinutes: 4
+updated: "2026-11-20"
+---
+
+# Effects, device plugins, and native SDKs
+
+Pure state transitions never perform I/O directly. Instead, reducers return typed `EffectReq` commands executed by the host, and receive correlated `EffectResp` events back into the state machine.
+
+## First-party 6-target plugin packages
+
+Lakeport includes five first-party plugin packages with typed Lean APIs and native adapters across Web, iOS, Android, macOS, Windows, and Linux:
+
+| Plugin package | Capability ID | Capabilities |
+| --- | --- | --- |
+| `lakeport-plugin-transport` | `dev.lakeport.transport` | HTTP/1.1 & HTTP/2, SSE streams, WebSockets, binary & multipart `FormData`, upload/download progress, cookie jars |
+| `lakeport-plugin-storage` | `dev.lakeport.storage` | OS Keychain / Android Keystore secure credentials, local SQLite databases, typed file & key-value persistence |
+| `lakeport-plugin-media-device` | `dev.lakeport.media-device` | Camera capture, audio/video playback, 2D canvas, and embedded WebView adapters |
+| `lakeport-plugin-device-platform` | `dev.lakeport.device-platform` | Runtime permissions, biometrics, geolocation, haptics, native share sheets, deep links, and push/local notifications |
+| `lakeport-plugin-on-device-ai` | `dev.lakeport.on-device-ai` | Typed host bridge for local on-device inference |
+
+## Declarative native SDK dependencies
+
+Plugins and apps declare native third-party SDKs, permissions, and entitlements in `lakeport.json` (schema `lakeport.native-deps/2`):
+
+- **Android (Maven/AAR):** Resolves transitive Maven packages with highest-version mediation, unpacks `.aar` resources and native `.so` libraries, and merges `AndroidManifest.xml` cleanly with `${applicationId}` placeholders and `tools:node` conflict rules.
+- **iOS & macOS (SwiftPM & XCFramework):** Selects `.xcframework` slices, pins SwiftPM revisions, stages resource bundles, and merges `Info.plist`, `.entitlements`, and Apple `PrivacyInfo.xcprivacy`.
+- **Linux & Windows:** Resolves `pkg-config` system libraries and stages SHA-256-verified bundled `.so` and `.dll` files.
+- **Reproducible lockfile (`lakeport.native.lock`):** Pins every resolved native artifact by SHA-256 and verifies digests during `lakeport build`.
+
+## Offline outbox & pure-Lean JSON/XML
+
+`packages/lakeport-effects/src/LakeportEffects/Outbox.lean` models durable client send queues keyed by `(channelId, clientMsgId)`:
+
+- `Outbox.enqueue` guarantees no duplicate key enters the queue.
+- `markReqUnknown` marks timed-out requests as `unknownOutcome` so retries reuse the same idempotency key rather than assuming failure meant the server saw nothing.
+
+Pair `Outbox` with `lakeport-json` and `lakeport-xml` pure-Lean parsers and exhaustive schema unions (see [Versioned contracts at the edge](/docs/versioned-contracts)) to keep network boundaries strictly typed.

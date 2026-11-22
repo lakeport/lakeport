@@ -1,0 +1,404 @@
+/* Scoped CSS module for `lakeport-mdx`.
+ * Inherits typography and surface custom properties from the host application
+ * (`brand/tokens/lakeport.css`) with Lakeport stone/water fallbacks.
+ */
+
+.article {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  gap: 16px;
+  color: var(--mdx-ink, #112424);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.h1 {
+  font-family: var(--mdx-display, inherit);
+  font-size: 34px;
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--mdx-strong, #112424);
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+
+.h2Row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  scroll-margin-top: 88px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--mdx-rule, #DADBD8);
+}
+
+.h2 {
+  font-family: var(--mdx-display, inherit);
+  font-size: 23px;
+  line-height: 1.24;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--mdx-strong, #112424);
+}
+
+.h3Row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  scroll-margin-top: 88px;
+  margin-top: 16px;
+}
+
+.h3 {
+  font-family: var(--mdx-display, inherit);
+  font-size: 17.5px;
+  line-height: 1.32;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--mdx-strong, #112424);
+}
+
+.anchorBtn {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--mdx-faint, #5F6562);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.h2Row:hover .anchorBtn,
+.h3Row:hover .anchorBtn,
+.anchorBtn:focus-within,
+.anchorBtn[data-copied="true"] {
+  opacity: 1;
+}
+
+.anchorBtn:hover {
+  color: var(--mdx-accent, #06736A);
+  background: var(--mdx-inline-bg, #F0F1EF);
+}
+
+.anchorBtn[data-copied="true"] {
+  color: var(--mdx-accent, #06736A);
+}
+
+
+.anchorIcon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .anchorBtn { opacity: 0.55; }
+}
+
+.para {
+  color: var(--mdx-ink, #112424);
+  font-size: 16px;
+  line-height: 1.6;
+  max-width: 65ch;
+}
+
+.strongSpan {
+  font-weight: 600;
+  color: var(--mdx-strong, #112424);
+}
+
+.emSpan {
+  font-style: italic;
+}
+
+.inlineCode {
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 13.5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--mdx-inline-bg, #EDEDEA);
+  border: 1px solid var(--mdx-inline-border, #DADBD8);
+  color: var(--mdx-inline-ink, #112424);
+}
+
+
+
+.linkText {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--mdx-accent, #06736A);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.linkText:hover {
+  color: var(--mdx-accent-hover, #005750);
+}
+
+.listBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-left: 8px;
+  max-width: 65ch;
+}
+
+.listRow {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.bulletGlyph {
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mdx-accent, #06736A);
+  min-width: 18px;
+  flex-shrink: 0;
+}
+
+.listBody {
+  flex: 1;
+  min-width: 0;
+  color: var(--mdx-ink, #112424);
+  line-height: 1.6;
+}
+
+.codeCard {
+  contain: layout style;
+  display: flex;
+  flex-direction: column;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--mdx-code-bg, #00181B);
+  border: 1px solid var(--mdx-code-border, #293634);
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+
+.codeHead {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: var(--mdx-code-head, #112424);
+  border-bottom: 1px solid var(--mdx-code-border, #293634);
+}
+
+.codeMeta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.langBadge {
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #032723;
+  color: #54D5CA;
+}
+
+.codeTitle {
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+  color: #BDBEBC;
+}
+
+.copyBtn {
+  padding: 4px 12px;
+  border-radius: 5px;
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #DADBD8;
+  background: rgba(225, 245, 242, 0.06);
+  border: 1px solid #293634;
+}
+
+.copyBtn:hover {
+  background: rgba(225, 245, 242, 0.12);
+  color: #E1F5F2;
+}
+
+.copyBtn[data-copied="true"] {
+  color: #54D5CA;
+  border-color: #01948A;
+  background: #032723;
+}
+
+.codePre {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  padding: 16px;
+  overflow-x: auto;
+  background: var(--mdx-code-bg, #00181B);
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: #EDEDEA;
+}
+
+.codePre:focus-visible {
+  outline: 2px solid #54D5CA;
+  outline-offset: -2px;
+}
+
+.codeLine {
+  white-space: pre;
+  min-height: 21px;
+}
+
+/* Official Lakeport Lean syntax highlighting (`brand/tokens/lakeport.css`) */
+.tokPlain { color: #EDEDEA; }
+.tokKeyword { color: var(--lp-syn-keyword, #91C1FE); font-weight: 500; }
+.tokTactic { color: var(--lp-syn-tactic, #77D59A); }
+.tokType { color: var(--lp-syn-type, #54D5CA); }
+.tokDecl { color: var(--lp-syn-keyword, #91C1FE); font-weight: 600; }
+.tokString { color: var(--lp-syn-string, #F0B054); }
+.tokComment { color: var(--lp-syn-comment, #9D9F9D); font-style: italic; }
+.tokTag { color: var(--lp-syn-type, #54D5CA); }
+.tokAttr { color: #BDBEBC; }
+.tokNumber { color: var(--lp-syn-number, #C3AFFE); }
+
+.callout {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 6px;
+  border-left: 2px solid var(--mdx-accent, #06736A);
+  background: var(--mdx-callout-bg, rgba(6, 115, 106, 0.06));
+  max-width: 65ch;
+}
+
+.callout[data-kind="tip"] {
+  border-left-color: var(--mdx-accent, #06736A);
+  background: var(--mdx-callout-tip, rgba(6, 115, 106, 0.06));
+}
+
+.callout[data-kind="important"] {
+  border-left-color: var(--mdx-rule-strong, #5F6562);
+  background: var(--mdx-callout-imp, rgba(95, 101, 98, 0.08));
+}
+
+.callout[data-kind="warning"] {
+  border-left-color: var(--mdx-rule-strong, #444D4A);
+  background: var(--mdx-callout-warn, rgba(68, 77, 74, 0.08));
+}
+
+.calloutHead {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mdx-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--mdx-strong, #112424);
+}
+
+.calloutBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--mdx-ink, #112424);
+}
+
+.quote {
+  padding: 6px 0 6px 16px;
+  border-left: 2px solid var(--mdx-rule-strong, #9D9F9D);
+  color: var(--mdx-muted, #5F6562);
+  max-width: 65ch;
+}
+
+.tableWrap {
+  contain: layout style;
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--mdx-rule, #DADBD8);
+}
+
+.tableGrid {
+  display: flex;
+  flex-direction: column;
+  min-width: 520px;
+}
+
+.tableHeaderRow {
+  display: flex;
+  flex-direction: row;
+  background: var(--mdx-table-head, #EDEDEA);
+  border-bottom: 1px solid var(--mdx-rule, #DADBD8);
+}
+
+.tableRow {
+  display: flex;
+  flex-direction: row;
+  border-bottom: 1px solid var(--mdx-rule, #DADBD8);
+}
+
+.tableHeaderCell {
+  flex: 1;
+  min-width: 110px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--mdx-strong, #112424);
+}
+
+.tableCell {
+  flex: 1;
+  min-width: 110px;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--mdx-ink, #112424);
+}
+
+.divider {
+  height: 1px;
+  background: var(--mdx-rule, #DADBD8);
+  margin: 12px 0;
+}
+
+.widgetSlot {
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
