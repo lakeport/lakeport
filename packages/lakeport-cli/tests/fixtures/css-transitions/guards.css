@@ -1,0 +1,8 @@
+.direct { opacity: .1; }
+.negative { opacity: .2; }
+.invalid { opacity: .3; }
+.variable { opacity: .4; }
+@supports (transition: opacity 100ms) { .direct { opacity: .9; } }
+@supports not (transition: opacity 100ms) { .negative { opacity: .9; } }
+@supports not (transition-duration: -1ms) { .invalid { opacity: .7; } }
+@supports not (transition-duration: var(--missing)) { .variable { opacity: .9; } }

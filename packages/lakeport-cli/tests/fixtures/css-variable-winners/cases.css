@@ -1,0 +1,55 @@
+/* Frozen independent variable-winner controls. */
+@layer lower, upper;
+.parent{width:320px;font-size:20px;font-weight:600;line-height:30px;color:#123456}
+.width-control{width:10px}
+.width-missing{width:10px;width:var(--missing)}
+.width-cycle{--a:var(--b);--b:var(--a);width:10px;width:var(--a)}
+.width-wrong{--bad:red;width:10px;width:var(--bad)}
+.width-literal{width:10px;width:not-a-length}
+.width-fallback{width:var(--missing,12px)}
+.width-nested{width:var(--missing,var(--also-missing,13px))}
+.width-mixedcase{--size:14px;width:VAr(--size)}
+.width-important-invalid{width:10px;width:var(--missing)!important;width:22px}
+.width-important-control{width:10px!important;width:var(--missing)}
+.opacity-missing{opacity:.25;opacity:var(--missing)}
+.opacity-cycle{--a:var(--a);opacity:.25;opacity:var(--a)}
+.opacity-wrong{--bad:20px;opacity:.25;opacity:var(--bad)}
+.opacity-literal{opacity:.25;opacity:not-a-number}
+.opacity-fallback{opacity:var(--missing,.375)}
+.opacity-mixedcase{--alpha:.625;opacity:VaR(--alpha)}
+.font-size-missing{font-size:32px;font-size:var(--missing)}
+.font-size-cycle{--a:var(--a);font-size:32px;font-size:var(--a)}
+.font-size-wrong{--bad:red;font-size:32px;font-size:var(--bad)}
+.font-size-literal{font-size:32px;font-size:not-a-size}
+.font-weight-missing{font-weight:400;font-weight:var(--missing)}
+.font-weight-wrong{--bad:20px;font-weight:400;font-weight:var(--bad)}
+.color-missing{color:blue;color:var(--missing)}
+.color-cycle{--a:var(--b);--b:var(--a);color:blue;color:var(--a)}
+.color-wrong{--bad:20px;color:blue;color:var(--bad)}
+.color-literal{color:blue;color:not-a-color}
+.color-fallback{color:var(--missing,red)}
+.margin-missing{margin:9px;margin:var(--missing)}
+.margin-cycle{--a:var(--a);margin:9px;margin:var(--a)}
+.margin-wrong{--bad:red;margin:9px;margin:var(--bad)}
+.margin-longhand-after{margin:var(--missing);margin-left:7px}
+.margin-shorthand-after{margin-left:7px;margin:var(--missing)}
+.margin-fallback{margin:var(--missing,1px 2px 3px 4px)}
+.padding-missing{padding:9px;padding:var(--missing)}
+.padding-wrong{--bad:red;padding:9px;padding:var(--bad)}
+.padding-literal{padding:9px;padding:not-a-length}
+.border-missing{border:4px solid red;border:var(--missing)}
+.border-wrong{--bad:potato;border:4px solid red;border:var(--bad)}
+.border-longhand-after{border:var(--missing);border-left:2px solid blue}
+.font-shorthand-missing{font:italic 700 32px/2 serif;font:var(--missing)}
+.font-shorthand-wrong{--bad:potato;font:italic 700 32px/2 serif;font:var(--bad)}
+.font-longhand-before{font-size:32px;font:var(--missing)}
+.font-longhand-after{font:var(--missing);font-size:28px}
+.quoted-content{content:'var(--missing)'}
+.quoted-custom-content{--text:'var(--missing)';content:var(--text)}
+.case-sensitive-custom{--A:11px;--a:12px;width:var(--A)}
+.cycle-fallback{--a:var(--a);width:var(--a,17px)}
+.empty-fallback{width:10px;width:var(--missing,)}
+.nested-fallback-wrong{--bad:red;width:10px;width:var(--missing,var(--bad,12px))}
+.margin-important{margin:9px!important;margin:var(--missing)!important}
+@layer lower{.layer-winner{width:10px}.layer-important{width:var(--missing)!important}}
+@layer upper{.layer-winner{width:var(--missing)}.layer-important{width:22px!important}}

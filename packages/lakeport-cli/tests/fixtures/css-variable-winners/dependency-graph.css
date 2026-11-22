@@ -1,0 +1,21 @@
+.parent { --base: 13px; --a: 14px }
+.invalid-reference { --a: var(--b, 21px); --b: var(--missing); width: var(--a) }
+.invalid-reference-reordered { --b: var(--missing); --a: var(--b, 21px); width: var(--a) }
+.initial-reference { --b: initial; --a: var(--b, 22px); width: var(--a) }
+.initial-shadows-inherited { --base: initial; --a: var(--base, 23px); width: var(--a) }
+.inherit-reference { --base: inherit; --a: var(--base); width: var(--a) }
+.unset-reference { --base: unset; --a: var(--base); width: var(--a) }
+.unused-self-fallback { --a: var(--b, var(--a)); --b: 24px; width: var(--a, 25px) }
+.unrelated-cycle { --a: var(--b); --b: 26px; --unused: var(--unused); width: var(--a) }
+.cycle-reference-fallback { --a: var(--b, 28px); --b: var(--b); width: var(--a) }
+.bridge-cycle { --a: var(--b, var(--c)); --b: var(--a); --c: var(--b, 99px); width: var(--c, 29px) }
+.plain-cycle { --a: var(--b); --b: var(--a); width: var(--a, 31px) }
+.nested-fallback { --a: var(--absent, var(--b, 32px)); --b: var(--missing); width: var(--a) }
+.comment-reference { --a: /* var(--a) */ 33px; width: var(--a) }
+.quoted-reference { --a: "var(--a)"; content: var(--a) }
+.boundary { --n: 2; --a: var(--n)px; width: var(--a, 34px) }
+.case-sensitive { --A: 35px; --a: var(--A); width: var(--a) }
+.empty-valid { --b: ; --a: var(--b, 36px); width: var(--a, 37px) }
+.inherited-computed { width: var(--base) }
+.inherited-dependency { --base: 38px; width: var(--a) }
+.parent { --a: var(--base) }

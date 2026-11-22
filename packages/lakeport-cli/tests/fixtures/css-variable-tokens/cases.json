@@ -1,0 +1,306 @@
+{
+  "schema": "lakeport.variable-token-cases.v1",
+  "cases": [
+    {
+      "name": "number-ident",
+      "declarations": "--n:10;width:var(--n)px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "adjacent-number-unit",
+      "declarations": "--n:10;--u:px;width:var(--n)var(--u)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "ident-ident",
+      "declarations": "--a:r;--b:ed;color:var(--a)var(--b)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "ident-suffix",
+      "declarations": "--a:re;color:var(--a)d",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "ident-prefix",
+      "declarations": "--b:ed;color:r/**/var(--b)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "hash-ident",
+      "declarations": "--h:#f;--tail:ff;color:var(--h)var(--tail)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "hash-delim-ident",
+      "declarations": "--h:#;--tail:fff;color:var(--h)var(--tail)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "hash-literal-suffix",
+      "declarations": "--h:#f;color:var(--h)ff",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "number-percent",
+      "declarations": "--n:50;width:var(--n)%",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "adjacent-number-percent",
+      "declarations": "--n:50;--p:%;width:var(--n)var(--p)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "exponent-ident",
+      "declarations": "--n:1;--e:e2px;width:var(--n)var(--e)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "exponent-suffix",
+      "declarations": "--n:1;opacity:var(--n)e-1",
+      "assertField": "opacity",
+      "expectedNative": 1,
+      "category": "token-boundary"
+    },
+    {
+      "name": "number-number",
+      "declarations": "--a:1;--b:2;opacity:var(--a)var(--b)",
+      "assertField": "opacity",
+      "expectedNative": 1,
+      "category": "token-boundary"
+    },
+    {
+      "name": "dot-number",
+      "declarations": "--dot:.;--n:5;opacity:var(--dot)var(--n)",
+      "assertField": "opacity",
+      "expectedNative": 1,
+      "category": "token-boundary"
+    },
+    {
+      "name": "minus-number",
+      "declarations": "--minus:-;--n:5;width:var(--minus)var(--n)px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "ident-function",
+      "declarations": "--fn:rgb;color:var(--fn)(255,0,0)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "ident-calc",
+      "declarations": "--fn:calc;width:var(--fn)(10px + 2px)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "empty-between-ident",
+      "declarations": "--e:;--r:r;color:var(--r)var(--e)ed",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "empty-between-num-unit",
+      "declarations": "--e:;--n:10;width:var(--n)var(--e)px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "nested-chain",
+      "declarations": "--n:10;--x:var(--n);width:var(--x)px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "fallback-unit",
+      "declarations": "width:var(--missing,10)px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "nested-fallback-unit",
+      "declarations": "width:var(--missing,var(--missing2,10))px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "mixedcase-unit",
+      "declarations": "--n:10;width:VaR(--n)px",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "token-boundary"
+    },
+    {
+      "name": "escaped-ident-tail",
+      "declarations": "--a:r;--b:\\65 d;color:var(--a)var(--b)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "utf8-ident",
+      "declarations": "--a:r;--b:éd;color:var(--a)var(--b)",
+      "assertField": "color",
+      "expectedNative": "#123456",
+      "category": "token-boundary"
+    },
+    {
+      "name": "calc-number-unit-control",
+      "declarations": "--n:10;width:calc(var(--n) * 1px)",
+      "assertField": "width",
+      "expectedNative": 10,
+      "category": "positive-control"
+    },
+    {
+      "name": "dimension-control",
+      "declarations": "--n:10px;width:var(--n)",
+      "assertField": "width",
+      "expectedNative": 10,
+      "category": "positive-control"
+    },
+    {
+      "name": "percentage-control",
+      "declarations": "--n:50%;width:var(--n)",
+      "assertField": "widthPercent",
+      "expectedNative": 50,
+      "category": "positive-control"
+    },
+    {
+      "name": "signed-number-control",
+      "declarations": "--n:-2;opacity:calc(var(--n) * -.25)",
+      "assertField": "opacity",
+      "expectedNative": 0.5,
+      "category": "positive-control"
+    },
+    {
+      "name": "plus-number-control",
+      "declarations": "--n:+2;width:calc(var(--n) * 3px)",
+      "assertField": "width",
+      "expectedNative": 6,
+      "category": "positive-control"
+    },
+    {
+      "name": "color-control",
+      "declarations": "--c:red;color:var(--c)",
+      "assertField": "color",
+      "expectedNative": "#ff0000",
+      "category": "positive-control"
+    },
+    {
+      "name": "quoted-literal",
+      "declarations": "content:'var(--missing)px'",
+      "assertField": "content",
+      "expectedNative": "var(--missing)px",
+      "category": "token-boundary"
+    },
+    {
+      "name": "quoted-custom",
+      "declarations": "--s:'var(--missing)px';content:var(--s)",
+      "assertField": "content",
+      "expectedNative": "var(--missing)px",
+      "category": "token-boundary"
+    },
+    {
+      "name": "text-concat-control",
+      "declarations": "--a:'a';--b:'b';content:var(--a) var(--b)",
+      "assertField": "content",
+      "expectedNative": "ab",
+      "category": "positive-control"
+    },
+    {
+      "name": "empty-fallback-control",
+      "declarations": "--n:10px;width:var(--n,var(--missing,))",
+      "assertField": "width",
+      "expectedNative": 10,
+      "category": "positive-control"
+    },
+    {
+      "name": "tw-spacing-calc",
+      "declarations": "--spacing:.25rem;width:calc(var(--spacing) * 4)",
+      "assertField": "width",
+      "expectedNative": 16,
+      "category": "positive-control"
+    },
+    {
+      "name": "tw-gradient",
+      "declarations": "--from:red;--to:blue;background-image:linear-gradient(to right,var(--from),var(--to))",
+      "assertField": "gradient",
+      "expectedNative": true,
+      "category": "positive-control"
+    },
+    {
+      "name": "tw-shadow",
+      "declarations": "--shadow:0 1px 2px 0 #0003;box-shadow:var(--shadow)",
+      "assertField": "shadowCount",
+      "expectedNative": 1,
+      "category": "positive-control"
+    },
+    {
+      "name": "tw-opacity-calc",
+      "declarations": "--alpha:50;opacity:calc(var(--alpha) / 100)",
+      "assertField": "opacity",
+      "expectedNative": 0.5,
+      "category": "positive-control"
+    },
+    {
+      "name": "math-no-space-plus",
+      "declarations": "--n:10px;width:calc(var(--n)+ 2px)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "math-whitespace-inventory"
+    },
+    {
+      "name": "math-no-space-minus",
+      "declarations": "--n:10px;width:calc(var(--n)- 2px)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "math-whitespace-inventory"
+    },
+    {
+      "name": "math-compact-plus",
+      "declarations": "--n:10px;width:calc(var(--n)+2px)",
+      "assertField": "width",
+      "expectedNative": "auto",
+      "category": "math-whitespace-inventory"
+    },
+    {
+      "name": "math-space-control",
+      "declarations": "--n:10px;width:calc(var(--n) + 2px)",
+      "assertField": "width",
+      "expectedNative": 12,
+      "category": "positive-control"
+    }
+  ]
+}

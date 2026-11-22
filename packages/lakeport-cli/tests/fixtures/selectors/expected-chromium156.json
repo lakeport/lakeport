@@ -1,0 +1,752 @@
+{
+  "schema": "lakeport.selector-browser-reference/1",
+  "scope": "Element.matches plus computed CSS custom properties and pseudo styles; not glyph or application parity",
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+  "devicePixelRatio": 2,
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "queries": [
+    {
+      "selector": ".outer > .card:is(.scope .card)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".scope > .outer > .card:is(.group, .later:not(.off))",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":is(.outer .choice, .peer > .deep)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "child",
+        "peer-child"
+      ],
+      "error": null
+    },
+    {
+      "selector": "div:not(.group, .peer)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root",
+        "outer",
+        "later",
+        "foreign"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":not(.scope .card)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root",
+        "outer",
+        "child",
+        "tail",
+        "peer",
+        "peer-child",
+        "later-child",
+        "enabled",
+        "disabled",
+        "foreign",
+        "outside-leaf"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":where(.card > .choice, .peer > .deep)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "child",
+        "peer-child"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":is(.group, .later):not([data-open=\"false\"])",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(> .choice[data-open=true])",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(.choice + .last)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(+ .peer)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(~ .later > .deep)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(+ .peer > .deep)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(+ .peer + .later)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".peer:has(~ .later > .deep)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "peer"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:not(:has(> .off))",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(> :not(.off))",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:not(:has(> .choice))",
+      "cssSupportsSelector": true,
+      "matches": [
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:is(:has(.choice), .later)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":is(:not(.off), .off)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root",
+        "outer",
+        "anchor",
+        "child",
+        "tail",
+        "peer",
+        "peer-child",
+        "later",
+        "later-child",
+        "enabled",
+        "disabled",
+        "foreign",
+        "outside-leaf"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".probe:not(:disabled)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "enabled"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".probe:not([disabled])",
+      "cssSupportsSelector": true,
+      "matches": [
+        "enabled"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".probe[disabled]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "disabled"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":disabled",
+      "cssSupportsSelector": true,
+      "matches": [
+        "disabled"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":is()",
+      "cssSupportsSelector": false,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": ":where()",
+      "cssSupportsSelector": false,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": ":is(.group, > .bad)",
+      "cssSupportsSelector": false,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":where(.peer, ??bad)",
+      "cssSupportsSelector": false,
+      "matches": [
+        "peer"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":not(.group, > .bad)",
+      "cssSupportsSelector": false,
+      "matches": null,
+      "error": {
+        "name": "SyntaxError",
+        "message": "Failed to execute 'matches' on 'Element': ':not(.group, > .bad)' is not a valid selector."
+      }
+    },
+    {
+      "selector": ":has()",
+      "cssSupportsSelector": false,
+      "matches": null,
+      "error": {
+        "name": "SyntaxError",
+        "message": "Failed to execute 'matches' on 'Element': ':has()' is not a valid selector."
+      }
+    },
+    {
+      "selector": ":has(> .choice,)",
+      "cssSupportsSelector": false,
+      "matches": null,
+      "error": {
+        "name": "SyntaxError",
+        "message": "Failed to execute 'matches' on 'Element': ':has(> .choice,)' is not a valid selector."
+      }
+    },
+    {
+      "selector": ".peer:has(+ .later:has(> .deep))",
+      "cssSupportsSelector": false,
+      "matches": null,
+      "error": {
+        "name": "SyntaxError",
+        "message": "Failed to execute 'matches' on 'Element': '.peer:has(+ .later:has(> .deep))' is not a valid selector."
+      }
+    },
+    {
+      "selector": "[data-label=\"abc\" i]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-label=\"abc\"]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-label=\"AbC\" s]",
+      "cssSupportsSelector": false,
+      "matches": null,
+      "error": {
+        "name": "SyntaxError",
+        "message": "Failed to execute 'matches' on 'Element': '[data-label=\"AbC\" s]' is not a valid selector."
+      }
+    },
+    {
+      "selector": "[DATA-LABEL=\"abc\" i]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-words~=beta]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-values~=\"BETA\"]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-values~=\"alpha BETA\"]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-values~=\"\"]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-vt~=alpha]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-nbsp~=alpha]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-mode|=dark]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-mode^=dark]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-mode$=mode]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-mode*=ark-mo]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-mode^=\"\"]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-mode$=\"\"]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-mode*=\"\"]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-empty|=\"\"]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "tail"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-dash|=\"\"]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "tail"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-word=\"é\" i]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-word=\"É\" i]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-É]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[data-é]",
+      "cssSupportsSelector": true,
+      "matches": [],
+      "error": null
+    },
+    {
+      "selector": "[data-data-x=\"double\"]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "#anchor",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[aria-expanded=true]",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": "[hidden]:not([hidden=until-found])",
+      "cssSupportsSelector": true,
+      "matches": [
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":not([hidden=until-found])",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root",
+        "outer",
+        "child",
+        "tail",
+        "peer",
+        "peer-child",
+        "later",
+        "later-child",
+        "enabled",
+        "disabled",
+        "foreign",
+        "outside-leaf"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":is([data-theme=dark], [data-theme=dark] *)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "root",
+        "outer",
+        "anchor",
+        "child",
+        "tail",
+        "peer",
+        "peer-child",
+        "later",
+        "later-child",
+        "enabled",
+        "disabled",
+        "foreign",
+        "outside-leaf"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".outer > .probe:where([data-theme=dark], [data-theme=dark] *)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "enabled",
+        "disabled"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".outer > .probe:not(.scope > .outer > .disabled)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "enabled"
+      ],
+      "error": null
+    },
+    {
+      "selector": ":is(.choice:first-child, .last:last-child)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "child",
+        "tail",
+        "outside-leaf"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(> .choice):not(:last-child)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor"
+      ],
+      "error": null
+    },
+    {
+      "selector": ".card:has(~ .disabled)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "anchor",
+        "later"
+      ],
+      "error": null
+    },
+    {
+      "selector": "div:has(+ button)",
+      "cssSupportsSelector": true,
+      "matches": [
+        "later"
+      ],
+      "error": null
+    }
+  ],
+  "computed": [
+    {
+      "node": "root",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "outer",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "anchor",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": "function"
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "child",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": "function"
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "tail",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": "function"
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "peer",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "peer-child",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "later",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "later-child",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "enabled",
+      "properties": {
+        "--where-specificity": "class",
+        "--is-specificity": "function",
+        "--not-specificity": "function",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "\"M\"",
+        "color": "rgb(0, 170, 0)"
+      }
+    },
+    {
+      "node": "disabled",
+      "properties": {
+        "--where-specificity": "class",
+        "--is-specificity": "function",
+        "--not-specificity": "function",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "\"M\"",
+        "color": "rgb(170, 0, 0)"
+      }
+    },
+    {
+      "node": "foreign",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    },
+    {
+      "node": "outside-leaf",
+      "properties": {
+        "--where-specificity": "",
+        "--is-specificity": "",
+        "--not-specificity": "",
+        "--has-specificity": ""
+      },
+      "before": {
+        "content": "none",
+        "color": "rgb(0, 0, 0)"
+      }
+    }
+  ]
+}

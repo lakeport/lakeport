@@ -1,0 +1,9 @@
+@property --hint { syntax: "*"; inherits: false; initial-value: oklch(0.7 0.15 180); }
+:root { --palette: oklch(0.623 0.214 259.815); }
+input { color: #111111; font-size: 16px; }
+input::placeholder { color: var(--palette); opacity: .75; font-style: italic; }
+.hint::placeholder { color: var(--hint); font-weight: 600; }
+.parent > .hint:focus::placeholder { color: color-mix(in oklab, red, blue); }
+.hint:first-child::placeholder { letter-spacing: 1px; }
+@media print { .hint::placeholder { color: #123456; } }
+textarea::placeholder { color: #abcdef; opacity: .5; }

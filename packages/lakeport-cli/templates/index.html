@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{TITLE}}</title>
+  <meta name="description" content="{{DESCRIPTION}}">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="{{THEME_COLOR}}">
+  <link rel="preload" href="/wasm/app_lp2.wasm" as="fetch" type="application/wasm" crossorigin>
+  <link rel="modulepreload" href="/runtime/boot.mjs">
+  <link rel="modulepreload" href="/runtime/hydration-scheduler.mjs">
+  <link rel="modulepreload" href="/wasm/app_lp2.js">
+  <link rel="stylesheet" href="/bundle.css" data-lakeport-css>
+  <script type="application/json" id="lakeport-config" data-manual-mount>{{CONFIG}}</script>
+  <script type="module">
+    import { mount } from '/runtime/boot.mjs';
+    mount({ hmr: location.protocol.startsWith('http') });
+  </script>
+</head>
+<body>
+  <div id="lakeport-root"></div>
+  <div id="lakeport-status" class="lakeport-status" role="status" aria-live="polite">{{LOADING}}</div>
+  <noscript><p class="lakeport-status">This app needs JavaScript and WebAssembly.</p></noscript>
+</body>
+</html>

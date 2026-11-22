@@ -1,0 +1,1 @@
+:root {--unit:3px} .item {width:calc(var(--unit)*2);color:oklch(70% .15 160)}

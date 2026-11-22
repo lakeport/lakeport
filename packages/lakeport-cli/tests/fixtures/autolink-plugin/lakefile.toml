@@ -1,0 +1,9 @@
+name = "autolink-plugin"
+
+[lakeport.plugin]
+id = "dev.test.autolink"
+webModule = "native/web/probe.mjs"
+macosSwift = ["native/Probe.swift"]
+macosRegisterExprs = ["AutolinkProbe.register()"]
+linuxC = ["native/probe.c"]
+linuxInitSymbols = ["autolink_probe_register"]

@@ -1,0 +1,1504 @@
+import { elementNodeFields, elementAllowsChildren, semanticMountKey, SVG_ATTRIBUTE_NAMES, svgAttributeName } from './element.mjs';
+/** Trusted DOM adapter for canonical schema3 semantic operations.
+ * Browser CSS/layout is platform-owned. C owns acceptance and semantic state;
+ * DOM capability refusal or hook exceptions can leave physical state partial.
+ */
+const CONTAINER_TAGS = new Set([
+  'div', 'span', 'header', 'section', 'main', 'aside', 'footer', 'nav',
+  'h1', 'h2', 'h3', 'p',
+  'article', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+  'h4', 'h5', 'h6', 'code', 'pre', 'fieldset', 'legend'
+]);
+const NATIVE_INTERACTIVE_TAGS = new Set(['button', 'a', 'input', 'textarea', 'select', 'option', 'form', 'dialog']);
+const RESERVED_DATA = new Set(['node', 'dragging', 'drag-over', 'lp-native-mounted', 'focus-visible']);
+export const DRAG_MIME = 'application/x-lakeport-drag';
+export const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SSG_ROUTE_ATTR = 'data-lp-ssg-route';
+export const HYDRATED_ATTR = 'data-lp-hydrated';
+export const DEFAULT_VIEWBOX = '0 0 24 24';
+export const SVG_CONTAINER_SHAPES = Object.freeze(['g', 'defs', 'linearGradient', 'radialGradient', 'clipPath']);
+export const SVG_LEAF_SHAPES = Object.freeze(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'stop']);
+export const SVG_SHAPES = Object.freeze([...SVG_CONTAINER_SHAPES, ...SVG_LEAF_SHAPES]);
+const SHAPE_SET = new Set(SVG_SHAPES);
+const isSvgTag = t => t === 'svg' || SHAPE_SET.has(t);
+const CREATE_KIND = Object.freeze({ createElement: 'element', createText: 'text' });
+const LONG_PRESS_MS = 280;
+const MOVE_SLOP_PX = 10;
+export const DRAG_SLOP_PX = 5;
+
+export class NativeViewRegistry {
+  #views = new Map();
+
+  register(viewType, viewDef) {
+    const key = String(viewType ?? '');
+    if (!key || typeof viewDef?.mount !== 'function') {
+      throw new TypeError('NativeViewRegistry.register expects (viewType, { mount(el, props), update?, dispose? (or legacy unmount?) })');
+    }
+    for (const hook of ['update', 'dispose', 'unmount']) {
+      if (viewDef[hook] != null && typeof viewDef[hook] !== 'function') {
+        throw new TypeError(`NativeViewRegistry ${hook} must be a function`);
+      }
+    }
+    this.#views.set(key, viewDef);
+    return () => {
+      if (this.#views.get(key) === viewDef) this.#views.delete(key);
+    };
+  }
+
+  unregister(viewType) {
+    return this.#views.delete(String(viewType ?? ''));
+  }
+
+  get(viewType) {
+    return this.#views.get(String(viewType ?? '')) ?? null;
+  }
+
+  has(viewType) {
+    return this.#views.has(String(viewType ?? ''));
+  }
+
+  clear() {
+    this.#views.clear();
+  }
+
+  entries() {
+    return this.#views.entries();
+  }
+}
+
+export function createNativeViewRegistry() {
+  return new NativeViewRegistry();
+}
+
+export const globalNativeViewRegistry = (globalThis.__LAKEPORT_NATIVE_VIEWS__ instanceof NativeViewRegistry)
+  ? globalThis.__LAKEPORT_NATIVE_VIEWS__
+  : (globalThis.__LAKEPORT_NATIVE_VIEWS__ = new NativeViewRegistry());
+
+export function registerNativeView(viewType, viewDef) {
+  return globalNativeViewRegistry.register(viewType, viewDef);
+}
+
+export function unregisterNativeView(viewType) {
+  return globalNativeViewRegistry.unregister(viewType);
+}
+
+export function resolveImgSrc(raw) {
+  const s = String(raw ?? '');
+  if (!s) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s) || s.startsWith('/') || s.startsWith('./') || s.startsWith('../')) {
+    return s;
+  }
+  return s.startsWith('assets/') ? '/' + s : '/assets/' + s;
+}
+
+function initOf(op) {
+  switch (op.type) {
+    case 'createElement': return {...elementNodeFields(op.props), ...(op.physicalValue === undefined ? {} : {value:op.physicalValue})};
+    case 'createText': return { value: op.value };
+    default: throw new Error('unsupported creation operation');
+  }
+}
+
+export class DomRenderer {
+  #rootListeners = [];
+  #lastModality = 'pointer';
+  #pendingFocus = [];
+  #pendingDialogs = [];
+  #pendingSelects = [];
+  constructor(container, { document = container?.ownerDocument ?? globalThis.document, onPress = () => {},
+    onInput = () => {}, onDrop = () => {}, onElementEvent = null, onCompositionEnd = null, onWarning = () => {}, nativeViews = null, ssgMode = false } = {}) {
+    if (!container) throw new TypeError('DomRenderer needs a container element');
+    this.container = container;
+    this.document = document;
+    this.window = document.defaultView ?? globalThis;
+    this.onPress = onPress;
+    this.onInput = onInput;
+    this.onElementEvent = onElementEvent;
+    this.onCompositionEnd = onCompositionEnd;
+    this.onDrop = onDrop;
+    this.onWarning = onWarning;
+    this.nativeViews = nativeViews;
+    this.ssgMode = Boolean(ssgMode);
+    this.nodes = new Map();
+    this.byDomId = new Map();
+    this.identities = new WeakMap();
+    this.flipNodes = new Map();
+    this.drag = null;
+    this.gesture = null;
+    this.over = null;
+    this.suppressClickUntil = 0;
+    this.lastHydration = null;
+    this.stats = { commits: 0, created: 0, removed: 0, styled: 0, retagged: 0, moved: 0, hydrated: 0, hydratedEmptyTextAnchors: 0, staleRemoved: 0,
+      drops: 0, pointerDrags: 0 };
+    this.#listen();
+  }
+
+  reset() {
+    this.#cancelGesture();
+    this.#endDrag();
+    for (const n of this.nodes.values()) {
+      this.#disposeNativeInstance(n);
+      n.el.remove();
+    }
+    this.nodes.clear();
+    this.byDomId.clear();
+    this.flipNodes.clear();
+    this.#pendingFocus.length = 0;
+    this.#pendingDialogs.length = 0;
+    this.#pendingSelects.length = 0;
+  }
+
+  #unlisten() {
+    for (const [target,type,listener] of this.#rootListeners) target.removeEventListener(type,listener);
+    this.#rootListeners.length=0;
+  }
+
+  /** Bind a privately built tree to its final container before publication.
+   * No native view is reconstructed here; its captured ownership moves intact. */
+  rebindContainer(container) {
+    this.#unlisten(); this.container=container; this.#listen();
+  }
+
+  dispose() { this.#unlisten(); this.reset(); }
+
+  /** Programmatically focus an element by its `a11y.id` / DOM `id`. */
+  focus(id) {
+    if (typeof id !== 'string' || !id) return false;
+    const node = this.byDomId.get(id);
+    const el = node?.el ?? this.document?.getElementById?.(id) ?? null;
+    if (!el || typeof el.focus !== 'function') return false;
+    try { el.focus(); return true; } catch { return false; }
+  }
+
+  /** Programmatically blur an element by its `a11y.id` / DOM `id`. */
+  blur(id) {
+    if (typeof id !== 'string' || !id) return false;
+    const node = this.byDomId.get(id);
+    const el = node?.el ?? this.document?.getElementById?.(id) ?? null;
+    if (!el || typeof el.blur !== 'function') return false;
+    try { el.blur(); return true; } catch { return false; }
+  }
+
+  #flushPostCommit() {
+    const selects = this.#pendingSelects.splice(0);
+    for (const n of selects) {
+      if (this.nodes.get(n.id) === n && n.props?.content.kind === 'select') {
+        if (n.el.value !== n.props.content.value) n.el.value = n.props.content.value;
+      }
+    }
+    const dialogs = this.#pendingDialogs.splice(0);
+    for (const n of dialogs) {
+      if (this.nodes.get(n.id) === n && n.props?.content.kind === 'dialog') {
+        this.#syncDialog(n);
+      }
+    }
+    const cmds = this.#pendingFocus.splice(0);
+    if (!this.ssgMode) {
+      for (const cmd of cmds) {
+        if (cmd.kind === 'focus') this.focus(cmd.targetId);
+        else if (cmd.kind === 'blur') this.blur(cmd.targetId);
+      }
+    }
+  }
+
+  // These are physical control observations, not application decisions. A full
+  // code-generation tree replacement needs an explicit input-state handoff;
+  // keep the live tree while composition or an unreported edit is outstanding.
+  hasUnmigratedInputState() {
+    for (const node of this.nodes.values()) {
+      if (this.#contentKind(node) === 'input' &&
+          (node.composing || String(node.el.value ?? '') !== node.value)) return true;
+    }
+    return false;
+  }
+
+  isComposing() {
+    for (const node of this.nodes.values()) {
+      if (this.#contentKind(node) === 'input' && node.composing) return true;
+    }
+    return false;
+  }
+
+  #nodeStableKey(node) {
+    const el = node?.el;
+    if (!el || typeof el.getAttribute !== 'function') return null;
+    for (const attr of ['id', 'data-key', 'name', 'aria-label']) {
+      const v = el.getAttribute(attr);
+      if (typeof v === 'string' && v.length > 0) return `${attr}:${v}`;
+    }
+    return null;
+  }
+
+  /** Capture focus, text selection/caret, and keyed scroll container offsets prior to an HMR swap. */
+  captureInteractiveState() {
+    const active = this.document?.activeElement ?? null;
+    let focus = null;
+    const scrolls = [];
+    for (const node of this.nodes.values()) {
+      const el = node.el;
+      if (!el) continue;
+      const key = this.#nodeStableKey(node);
+      if (active && el === active) {
+        let selectionStart = null;
+        let selectionEnd = null;
+        let selectionDirection = 'none';
+        try {
+          if (typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
+            selectionStart = el.selectionStart;
+            selectionEnd = el.selectionEnd;
+            selectionDirection = typeof el.selectionDirection === 'string' ? el.selectionDirection : 'none';
+          }
+        } catch { /* input types like checkbox/radio throw on selectionStart */ }
+        focus = {
+          id: node.id,
+          key,
+          tag: String(el.tagName ?? '').toLowerCase(),
+          kind: this.#contentKind(node),
+          selectionStart,
+          selectionEnd,
+          selectionDirection,
+        };
+      }
+      const sx = Number(el.scrollLeft ?? 0);
+      const sy = Number(el.scrollTop ?? 0);
+      if ((Number.isFinite(sx) && sx !== 0) || (Number.isFinite(sy) && sy !== 0)) {
+        scrolls.push({
+          id: node.id,
+          key,
+          tag: String(el.tagName ?? '').toLowerCase(),
+          scrollLeft: Number.isFinite(sx) ? sx : 0,
+          scrollTop: Number.isFinite(sy) ? sy : 0,
+        });
+      }
+    }
+    const containerScroll = {
+      scrollLeft: Number.isFinite(Number(this.container?.scrollLeft)) ? Number(this.container.scrollLeft) : 0,
+      scrollTop: Number.isFinite(Number(this.container?.scrollTop)) ? Number(this.container.scrollTop) : 0,
+    };
+    return { focus, scrolls, containerScroll };
+  }
+
+  /** Restore focus, caret/selection range, and scroll offsets after an HMR swap. */
+  restoreInteractiveState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const byKey = new Map();
+    for (const node of this.nodes.values()) {
+      const key = this.#nodeStableKey(node);
+      if (key && !byKey.has(key)) byKey.set(key, node);
+    }
+    const resolve = entry => {
+      if (!entry) return null;
+      if (entry.key && byKey.has(entry.key)) {
+        const matched = byKey.get(entry.key);
+        if (!entry.tag || String(matched.el?.tagName ?? '').toLowerCase() === entry.tag) return matched;
+      }
+      const sameId = this.nodes.get(entry.id);
+      if (sameId && (!entry.tag || String(sameId.el?.tagName ?? '').toLowerCase() === entry.tag)) return sameId;
+      return null;
+    };
+    if (Array.isArray(snapshot.scrolls)) {
+      for (const s of snapshot.scrolls) {
+        const target = resolve(s);
+        if (!target?.el) continue;
+        try { target.el.scrollLeft = s.scrollLeft; } catch {}
+        try { target.el.scrollTop = s.scrollTop; } catch {}
+      }
+    }
+    if (snapshot.containerScroll && this.container) {
+      if (snapshot.containerScroll.scrollLeft) {
+        try { this.container.scrollLeft = snapshot.containerScroll.scrollLeft; } catch {}
+      }
+      if (snapshot.containerScroll.scrollTop) {
+        try { this.container.scrollTop = snapshot.containerScroll.scrollTop; } catch {}
+      }
+    }
+    if (snapshot.focus) {
+      const target = resolve(snapshot.focus);
+      const el = target?.el;
+      if (el && !el.disabled && typeof el.focus === 'function') {
+        try { el.focus({ preventScroll: true }); }
+        catch { try { el.focus(); } catch {} }
+        if (typeof snapshot.focus.selectionStart === 'number' &&
+            typeof snapshot.focus.selectionEnd === 'number' &&
+            typeof el.setSelectionRange === 'function') {
+          const len = String(el.value ?? '').length;
+          const start = Math.max(0, Math.min(len, snapshot.focus.selectionStart));
+          const end = Math.max(0, Math.min(len, snapshot.focus.selectionEnd));
+          try { el.setSelectionRange(start, end, snapshot.focus.selectionDirection || 'none'); } catch {}
+        }
+      }
+    }
+  }
+
+  node(id) { return this.nodes.get(id) ?? null; }
+  element(id) { return this.nodes.get(id)?.el ?? null; }
+
+  /** The SSG route the container was pre-rendered for, while it still awaits hydration. */
+  ssgRoute() {
+    const c = this.container;
+    if (typeof c.hasAttribute !== 'function' || !c.hasAttribute(SSG_ROUTE_ATTR)) return null;
+    return c.getAttribute(SSG_ROUTE_ATTR) ?? '';
+  }
+
+  preflight(applied) {
+    const staged=new Map();
+    for(const {op} of applied) {
+      if(op.type==='remove') { staged.delete(op.id); continue; }
+      if(!op.props) continue;
+      const p=op.props;
+      if(p.flip && !Number.isSafeInteger(p.flip.durationMs)) throw new Error('animation duration exceeds platform range');
+      for(const [key] of p.presentation.attrs) {
+        if(RESERVED_DATA.has(key) || !/^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(key)) throw new Error(`unsupported data attribute: ${key}`);
+      }
+      if(op.type==='setElement') {
+        const n=staged.get(op.id)??this.#need(op.id);
+        if(semanticMountKey(n.props)!==semanticMountKey(p)) throw new Error('semantic mount change requires remount');
+        if(!op.valueWrite || ![0,1].includes(op.valueWrite[0])) throw new Error('missing value write policy');
+        if(op.valueWrite[0]===1 && (p.content.kind!=='input'||op.valueWrite[1]!==p.content.value)) throw new Error('invalid value write witness');
+      }
+      staged.set(op.id,{props:p});
+    }
+  }
+  commit(applied) {
+    this.preflight(applied);
+    if(this.stats.commits===0 && this.ssgRoute()!==null) return this.hydrate(applied);
+    const before=this.#snapshotFlip();
+    this.#pendingFocus.length = 0;
+    this.#pendingDialogs.length = 0;
+    this.#pendingSelects.length = 0;
+    for(const {op} of applied) {
+      if(op.type==='remove') this.#removeSubtree(this.#subtree(op.id));
+      else this.#apply(op,new Map());
+    }
+    this.#flushPostCommit();
+    this.#playFlip(before); this.stats.commits++; return null;
+  }
+  #subtree(id) {
+    const out=[],stack=[id]; while(stack.length){const n=this.nodes.get(stack.pop()); if(n){out.push(n); stack.push(...n.lpChildren);}} return out;
+  }
+
+  /**
+   * Commit 0 over pre-rendered markup. Adopts `[data-node="<id>"]` elements whose tag and namespace match
+   * the node the frame creates; everything else follows the normal path (create / place / style), and
+   * pre-rendered elements nobody adopted are removed afterwards. Raw Text nodes
+   * require exact typed SSG boundaries and canonical parent/order/value. Empty
+   * boundaries reuse their existing comment as an empty-content anchor, since
+   * HTML parsers cannot produce an empty Text object. No node is allocated. Returns
+   * `{ route, hydrated, created, removed, preHydrationEdits: [{ id, value }] }`.
+   */
+  hydrate(applied) {
+    const route = this.ssgRoute() ?? '';
+    const doc = this.document;
+    const active = doc.activeElement ?? null;
+    let sel = null;
+    try {
+      if (active && typeof active.selectionStart === 'number')
+        sel = [active.selectionStart, active.selectionEnd, active.selectionDirection ?? 'none'];
+    } catch { sel = null; }
+    const all = Array.from(this.container.querySelectorAll?.('[data-node]') ?? []);
+    const existing = new Map();
+    for (const el of all) {
+      const raw = el.getAttribute('data-node');
+      const id = /^\d+$/.test(raw ?? '') ? Number(raw) : NaN;
+      if (Number.isSafeInteger(id) && !existing.has(id)) existing.set(id, el);
+    }
+    const texts = this.#textCandidates(applied, existing);
+    const before = { created: this.stats.created, removed: this.stats.removed, hydrated: this.stats.hydrated };
+    const adopted = new Set();
+    const edits = [];
+    const pending = new Map();
+    this.#pendingFocus.length = 0;
+    this.#pendingDialogs.length = 0;
+    this.#pendingSelects.length = 0;
+
+    for (const { op, removed } of applied) {
+      if (op.type === 'remove') this.#removeSubtree(removed ?? []);
+      else if (CREATE_KIND[op.type] && this.#adopt(op, pending, op.type === 'createText' ? texts : existing, adopted, edits)) { /* adopted in place */ }
+      else this.#apply(op, pending);
+    }
+    let stale = 0;
+    for (const el of all) {
+      if (adopted.has(el)) continue;
+      const id = Number(el.getAttribute('data-node'));
+      if (this.nodes.get(id)?.el === el) continue;
+      el.remove();
+      stale++;
+    }
+    // Reconcile every framework-owned child list, preserving adopted raw text
+    // identities and leaving mounted native views in control of their children.
+    for (const host of [this.container, ...[...this.nodes.values()].filter(n =>
+      !n.nativeMounted && (n.kind === 'element' && elementAllowsChildren(n.props))).map(n => n.el)]) {
+      for (const c of Array.from(host.childNodes ?? [])) if (c.nodeType === 3 && !this.identities.has(c)) c.remove();
+    }
+    this.#flushPostCommit();
+    this.stats.staleRemoved += stale;
+    this.container.removeAttribute(SSG_ROUTE_ATTR);
+    this.container.setAttribute(HYDRATED_ATTR, route);
+    if (active && active !== doc.activeElement && active.isConnected && typeof active.focus === 'function') {
+      try { active.focus({ preventScroll: true }); } catch { /* not focusable */ }
+      if (sel) { try { active.setSelectionRange(sel[0], sel[1], sel[2]); } catch { /* not a text control */ } }
+    }
+    this.stats.commits++;
+    const result = Object.freeze({ route, hydrated: this.stats.hydrated - before.hydrated,
+      created: this.stats.created - before.created, removed: this.stats.removed - before.removed + stale,
+      preHydrationEdits: Object.freeze(edits) });
+    this.lastHydration = result;
+    return result;
+  }
+
+  /** Read-only serializer access; DOM identity remains renderer-owned. */
+  textIdentity(node) {
+    const n = this.identities.get(node);
+    return n?.kind === 'text' ? n.id : null;
+  }
+
+  // Markers are hints, never authority: require the canonical create/place and
+  // exact physical parent/order/value. Remove boundaries before any placement.
+  #textCandidates(applied, existing) {
+    const creates = new Map(), places = new Map(), candidates = new Map(), duplicates = new Set(), markers = [];
+    for (const {op} of applied) {
+      if (CREATE_KIND[op.type]) creates.set(op.id, op);
+      if (op.type === 'place') places.set(op.id, op);
+    }
+    const walk = host => {
+      const children = Array.from(host.childNodes ?? []), logical = [];
+      for (let i = 0; i < children.length; i++) {
+        const c = children[i];
+        if (c.nodeType === 8 && c.data.startsWith('lp-text:')) {
+          markers.push(c);
+          const m = /^lp-text:(0|[1-9][0-9]*):start$/.exec(c.data);
+          if (m) {
+            const id = Number(m[1]), next = children[i+1];
+            const text = next?.nodeType === 3 ? next : null;
+            const end = children[i + (text ? 2 : 1)];
+            if (end?.nodeType === 8 && end.data === `lp-text:${id}:end`) {
+              const candidate = {host, text, anchor:c, index:logical.length};
+              if (candidates.has(id)) duplicates.add(id);
+              candidates.set(id, candidate);
+              logical.push(text ?? c);
+              markers.push(end);
+              i += text ? 2 : 1;
+            }
+          }
+        } else {
+          logical.push(c);
+          if (c.nodeType === 1) walk(c);
+        }
+      }
+    };
+    walk(this.container);
+    const result = new Map(), retained = new Set();
+    for (const [id, c] of candidates) {
+      const op = creates.get(id), place = places.get(id);
+      if (duplicates.has(id) || op?.type !== 'createText' || !place ||
+          c.host !== (place.parent === null ? this.container : existing.get(place.parent)) ||
+          c.index !== place.index || (c.text?.data ?? '') !== op.value) continue;
+      // An existing inert boundary can represent empty content exactly. Reuse
+      // its identity rather than hiding an allocation from hydration accounting.
+      const el = c.text ?? c.anchor;
+      if (!c.text) {
+        el.data = '';
+        retained.add(el);
+        this.stats.hydratedEmptyTextAnchors++;
+      }
+      result.set(id, el);
+    }
+    for (const c of markers) if (!retained.has(c)) c.remove();
+    return result;
+  }
+
+  #adopt(op, pending, existing, adopted, edits) {
+    const el = existing.get(op.id);
+    if (!el || this.nodes.has(op.id)) return false;
+    const kind = CREATE_KIND[op.type];
+    const style = pending.get(op.id);
+    const tag = this.#tagFor(kind, style, op.props);
+    const local = String(el.localName ?? el.tagName ?? '').toLowerCase();
+    if (kind === 'text' ? !(el.nodeType === 3 || (el.nodeType === 8 && op.value === '' && el.data === '')) :
+        (local !== tag.toLowerCase() || (el.namespaceURI === SVG_NS) !== isSvgTag(tag))) return false;
+    existing.delete(op.id);
+    adopted.add(el);
+    const ownedAttrs = new Set();
+    const ownedSvg = new Set();
+    const ownedImgAttrs = new Set();
+    const ownedImgStyles = new Set();
+    const svgNames = new Set(isSvgTag(tag) ? SVG_ATTRIBUTE_NAMES.map(svgAttributeName) : []);
+    const imgAttrNames = new Set(['src', 'alt', 'width', 'height', 'loading', 'decoding']);
+    for (const a of Array.from(el.attributes ?? [])) {
+      if (a.name.startsWith('data-') && !RESERVED_DATA.has(a.name.slice(5))) ownedAttrs.add(a.name.slice(5));
+      if (svgNames.has(a.name)) ownedSvg.add(a.name);
+      if (tag === 'img' && imgAttrNames.has(a.name)) ownedImgAttrs.add(a.name);
+    }
+    const ownedVars = new Set();
+    const st = el.style;
+    if (st && typeof st.length === 'number') {
+      for (let i = 0; i < st.length; i++) {
+        const k = typeof st.item === 'function' ? st.item(i) : st[i];
+        if (typeof k === 'string') {
+          if (k.startsWith('--')) ownedVars.add(k);
+          else if (tag === 'img' && (k === 'object-fit' || k === 'width' || k === 'height')) ownedImgStyles.add(k);
+        }
+      }
+    }
+    const n = { id: op.id, kind, el, tag, style: null, ownedAttrs, ownedVars, ownedSvg,
+      ownedImgAttrs, ownedImgStyles, ownedControlAttrs: new Set(), ownedA11y: new Set(), domId: null,
+      lpChildren: [], parentId: undefined, nativeMounted: null,
+      dragPayload: null, dropZone: null, composing: false, _closingProgrammatically: false, ...initOf(op) };
+    if (kind === 'element' && op.props.content.kind === 'input') {
+      const cur = el.value;
+      const def = typeof el.defaultValue === 'string' ? el.defaultValue : (el.getAttribute('value') ?? n.value);
+      if (typeof cur === 'string' && cur !== def && cur !== n.value) {
+        n.keepDomValue = true; // the user typed before hydration: keep it and replay it into Lean
+        edits.push(Object.freeze({ id: n.id, value: cur }));
+      }
+    }
+    this.nodes.set(n.id, n);
+    this.identities.set(n.el,n);
+    if (n.props?.flip) this.flipNodes.set(n.id, n);
+    this.#paint(n);
+    delete n.keepDomValue;
+    if (kind !== 'text') this.#wire(n);
+    if(n.props) this.#style(n,n.props.presentation);
+    if (n.props?.a11y?.focusCommand) this.#pendingFocus.push(n.props.a11y.focusCommand);
+    this.stats.hydrated++;
+    return true;
+  }
+
+  #prefersReducedMotion() {
+    try {
+      return this.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+    } catch { return false; }
+  }
+
+  #snapshotFlip() {
+    if (this.stats.commits === 0 || this.flipNodes.size === 0) return null;
+    if (this.#prefersReducedMotion()) return null;
+    const map = new Map();
+    for (const n of this.flipNodes.values()) {
+      if (typeof n.el.getBoundingClientRect !== 'function') continue;
+      const r = n.el.getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) map.set(n.props.flip.identity, r);
+    }
+    return map.size ? map : null;
+  }
+
+  #playFlip(before) {
+    if (!before || this.#prefersReducedMotion()) return;
+    const easing = { linear: 'linear', ease: 'ease', easeIn: 'ease-in', easeOut: 'ease-out', easeInOut: 'ease-in-out' };
+    for (const n of this.flipNodes.values()) {
+      const prev = before.get(n.props.flip.identity);
+      if (!prev || typeof n.el.getBoundingClientRect !== 'function' || typeof n.el.animate !== 'function') continue;
+      const next = n.el.getBoundingClientRect();
+      const dx = prev.left - next.left, dy = prev.top - next.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      n.el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }],
+        { duration: n.props.flip.durationMs, easing: easing[n.props.flip.easing] });
+    }
+  }
+
+  #tagFor(kind, style, props = null) {
+    if (kind === 'element') {
+      switch (props.content.kind) {
+        case 'button': return 'button';
+        case 'input': return props.content.mode === 1 ? 'textarea' : 'input';
+        case 'container': case 'text': return props.content.tag;
+        case 'image': return 'img';
+        case 'svg': return props.content.tag;
+        case 'link': return 'a';
+        case 'select': return 'select';
+        case 'option': return 'option';
+        case 'optgroup': return 'optgroup';
+        case 'label': return 'label';
+        case 'form': return 'form';
+        case 'dialog': return 'dialog';
+        case 'hr': return 'hr';
+        default: return 'div';
+      }
+    }
+    if (kind === 'text') return 'span';
+    throw new Error('unsupported DOM node kind');
+  }
+
+  #contentKind(n) { return n.kind === 'element' ? n.props.content.kind : n.kind; }
+
+  #makeEl(tag) {
+    if (!isSvgTag(tag)) return this.document.createElement(tag);
+    if (typeof this.document.createElementNS !== 'function') throw new Error('document.createElementNS is required for SVG nodes');
+    return this.document.createElementNS(SVG_NS, tag);
+  }
+
+  #create(id, kind, init, style) {
+    if (this.nodes.has(id)) throw new Error(`create of live DOM node ${id}`);
+    const tag = this.#tagFor(kind, style, init.props);
+    const el = kind === 'text' ? this.document.createTextNode(init.value) : this.#makeEl(tag);
+    if(kind !== 'text') el.setAttribute('data-node', String(id));
+    const n = { id, kind, el, tag, style: null, ownedAttrs: new Set(), ownedVars: new Set(), ownedSvg: new Set(),
+      ownedImgAttrs: new Set(), ownedImgStyles: new Set(), ownedControlAttrs: new Set(), ownedA11y: new Set(), domId: null,
+      lpChildren: [], parentId: undefined, nativeMounted: null,
+      dragPayload: null, dropZone: null, composing: false, _closingProgrammatically: false, ...init };
+    this.nodes.set(id, n);
+    this.identities.set(n.el,n);
+    if (n.props?.flip) this.flipNodes.set(id, n);
+    this.#paint(n);
+    if(n.kind !== 'text') this.#wire(n);
+    if(n.props) this.#style(n,n.props.presentation);
+    if (n.props?.a11y?.focusCommand) this.#pendingFocus.push(n.props.a11y.focusCommand);
+    this.container.appendChild(el); // provisional until placed
+    this.stats.created++;
+    return n;
+  }
+
+  #setText(n, value) {
+    if (isSvgTag(n.tag)) return; // SVG geometry comes from attributes; text content is ignored
+    if (n.el.nodeType === 8) {
+      if (value === '') return;
+      // Empty hydration anchors become Text only when a later semantic update
+      // introduces visible content. Count that physical creation normally.
+      const old = n.el, el = this.document.createTextNode(value);
+      if (old.parentNode) old.parentNode.insertBefore(el, old);
+      old.remove(); this.identities.delete(old);
+      n.el = el; this.identities.set(el, n); this.stats.created++;
+      return;
+    }
+    if (n.el.textContent !== value) n.el.textContent = value;
+  }
+
+  #syncDialog(n) {
+    const el = n.el, c = n.props.content;
+    if (c.isOpen) {
+      if (!el.hasAttribute('open')) {
+        if (!this.ssgMode && c.modal && typeof el.showModal === 'function' && el.isConnected) {
+          try { el.showModal(); } catch { el.setAttribute('open', ''); }
+        } else {
+          el.setAttribute('open', '');
+          if ('open' in el) { try { el.open = true; } catch { /* readonly */ } }
+        }
+      }
+    } else if (el.hasAttribute('open')) {
+      if (!this.ssgMode && typeof el.close === 'function') {
+        n._closingProgrammatically = true;
+        try { el.close(); } catch { el.removeAttribute('open'); }
+        finally { n._closingProgrammatically = false; }
+      } else {
+        el.removeAttribute('open');
+        if ('open' in el) { try { el.open = false; } catch { /* readonly */ } }
+      }
+    }
+  }
+
+  #paint(n) {
+    const el = n.el;
+    if (n.kind === 'element') this.#semanticProperties(n);
+    if(n.props?.content.kind==='text') this.#setText(n,n.props.content.value);
+    if (n.kind === 'text') this.#setText(n, n.value);
+    else if (this.#contentKind(n) === 'button') {
+      if (el.getAttribute('type') !== 'button') el.setAttribute('type', 'button');
+      el.disabled = !n.enabled;
+    } else if (this.#contentKind(n) === 'input') {
+      const c = n.props.content;
+      const itype = c.inputType ?? 'text';
+      if (n.tag === 'input' && el.getAttribute('type') !== itype) el.setAttribute('type', itype);
+      if (n.tag === 'input' && (itype === 'checkbox' || itype === 'radio')) {
+        el.checked = Boolean(c.checked);
+        if (c.checked) el.setAttribute('checked', ''); else el.removeAttribute('checked');
+        if (itype === 'checkbox') el.indeterminate = Boolean(c.indeterminate);
+        if (c.value && el.value !== c.value) el.value = c.value;
+      } else if (n.tag === 'input' && itype === 'file') {
+        // Browsers forbid setting non-empty value on file inputs.
+      } else {
+        if (!n.keepDomValue && (n.forceValueWrite || el.value !== n.value)) el.value = n.value;
+      }
+      el.disabled = !n.enabled;
+      this.#inputMeta(n);
+    } else if (this.#contentKind(n) === 'select') {
+      el.disabled = !n.enabled;
+      if (el.value !== n.props.content.value) el.value = n.props.content.value;
+      this.#pendingSelects.push(n);
+    } else if (this.#contentKind(n) === 'option') {
+      const c = n.props.content;
+      if (el.getAttribute('value') !== c.value) el.setAttribute('value', c.value);
+      el.value = c.value;
+      el.selected = Boolean(c.selected);
+      if (c.selected) el.setAttribute('selected', ''); else el.removeAttribute('selected');
+      el.disabled = Boolean(c.disabled || !n.enabled);
+    } else if (this.#contentKind(n) === 'optgroup') {
+      const c = n.props.content;
+      if (el.getAttribute('label') !== c.label) el.setAttribute('label', c.label);
+      el.disabled = Boolean(c.disabled || !n.enabled);
+    } else if (this.#contentKind(n) === 'dialog') {
+      if (this.ssgMode) {
+        if (n.props.content.isOpen) el.setAttribute('open', ''); else el.removeAttribute('open');
+      } else {
+        this.#pendingDialogs.push(n);
+      }
+    }
+  }
+
+  #inputMeta(n) {
+    const el = n.el;
+    const explicitAriaLabel = n.props?.a11y?.ariaLabel ?? null;
+    const effectiveLabel = explicitAriaLabel !== null ? explicitAriaLabel : n.label;
+    if (effectiveLabel !== null && effectiveLabel !== undefined && (effectiveLabel !== '' || !n.props?.a11y?.ariaLabelledBy)) {
+      if (el.getAttribute('aria-label') !== effectiveLabel) el.setAttribute('aria-label', effectiveLabel);
+    }
+    if (n.error) { if (el.getAttribute('aria-invalid') !== 'true') el.setAttribute('aria-invalid', 'true'); }
+    else el.removeAttribute('aria-invalid');
+  }
+
+  #wire(n) {
+    const el = n.el;
+    if (n.kind === 'element') this.#wireElement(n);
+    const kind = this.#contentKind(n);
+    if (kind === 'input') {
+      el.addEventListener('compositionstart', () => { n.composing = true; });
+      el.addEventListener('compositionend', () => {
+        n.composing = false;
+        if (this.nodes.get(n.id) === n && !el.disabled) this.onInput(n.id, el.value);
+        this.onCompositionEnd?.(n.id);
+      });
+      el.addEventListener('input', e => {
+        if (!n.composing && !e.isComposing && this.nodes.get(n.id) === n && !el.disabled) {
+          const itype = n.props.content.inputType ?? 'text';
+          if (itype !== 'checkbox' && itype !== 'radio') this.onInput(n.id, el.value);
+        }
+      });
+      el.addEventListener('change', () => {
+        if (this.nodes.get(n.id) !== n || el.disabled) return;
+        const itype = n.props.content.inputType ?? 'text';
+        const val = (itype === 'checkbox' || itype === 'radio') ? String(Boolean(el.checked)) : String(el.value ?? '');
+        this.#emitElement(n, 'change', val);
+      });
+    } else if (kind === 'select') {
+      el.addEventListener('change', () => {
+        if (this.nodes.get(n.id) !== n || el.disabled) return;
+        this.#emitElement(n, 'change', String(el.value ?? ''));
+      });
+    } else if (kind === 'form') {
+      el.addEventListener('submit', e => {
+        if (this.nodes.get(n.id) !== n) return;
+        if (n.props.events.includes('submit')) {
+          e.preventDefault();
+          this.#emitElement(n, 'submit', null);
+        }
+      });
+    } else if (kind === 'dialog') {
+      el.addEventListener('cancel', e => {
+        if (this.nodes.get(n.id) !== n) return;
+        e.preventDefault();
+        this.#emitElement(n, 'close', null);
+      });
+      el.addEventListener('close', () => {
+        if (this.nodes.get(n.id) !== n || n._closingProgrammatically) return;
+        this.#emitElement(n, 'close', null);
+      });
+      el.addEventListener('keydown', e => {
+        if (this.nodes.get(n.id) !== n || e.defaultPrevented || e.isComposing) return;
+        if (e.key === 'Escape' && n.props.content.isOpen && n.props.events.includes('close')) {
+          e.preventDefault();
+          this.#emitElement(n, 'close', null);
+        }
+      });
+    }
+  }
+
+  #isSameOriginRouteLink(href) {
+    if (typeof href !== 'string' || !href) return false;
+    const base = this.window?.location?.href ?? this.document?.baseURI ?? 'http://lakeport.invalid/';
+    try {
+      const baseUrl = new URL(base);
+      const targetUrl = new URL(href, baseUrl);
+      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') return false;
+      return targetUrl.origin === baseUrl.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  #emitElement(n, kind, data) {
+    if (this.nodes.get(n.id) !== n || !n.props.enabled || !n.props.events.includes(kind)) return false;
+    if (typeof this.onElementEvent !== 'function') throw new Error(`typed element event ${kind} has no host transport`);
+    this.onElementEvent(n.id, kind, data);
+    return true;
+  }
+
+  #wireElement(n) {
+    const el = n.el;
+    const fixed = value => {
+      const n = Math.round(Number(value) * 1000);
+      if (!Number.isSafeInteger(n)) throw new RangeError('element event coordinate exceeds host integer range');
+      return String(n);
+    };
+    const modifiers = e => ({ shift: Boolean(e.shiftKey), control: Boolean(e.ctrlKey), alt: Boolean(e.altKey), meta: Boolean(e.metaKey) });
+    const pointer = (e, source = e) => ({ pointerId: String(source.pointerId ?? source.identifier ?? 0),
+      x: fixed(source.clientX ?? 0), y: fixed(source.clientY ?? 0), buttons: String(source.buttons ?? e.buttons ?? 0),
+      pressure: fixed(source.pressure ?? source.force ?? 0), modifiers: modifiers(e) });
+    el.addEventListener('click', e => {
+      if (this.window.performance?.now?.() < this.suppressClickUntil) { e.preventDefault(); return; }
+      if (n.props.content.kind === 'link') {
+        if (!n.props.enabled) {
+          e.preventDefault();
+          return;
+        }
+        const c = n.props.content;
+        const unmodifiedPrimary = !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) &&
+          (e.button === undefined || e.button === 0) && !e.defaultPrevented;
+        const eligibleSpa = unmodifiedPrimary && c.target === '_self' &&
+          n.props.events.includes('click') && this.#isSameOriginRouteLink(c.href);
+        if (eligibleSpa) {
+          e.preventDefault();
+          this.#emitElement(n, 'click', null);
+        }
+        // Otherwise retain native browser anchor behavior (Ctrl/Cmd, middle click, target=_blank, external URL, unbound link).
+        return;
+      }
+      this.#emitElement(n, 'click', null);
+    });
+    el.addEventListener('keydown', e => {
+      if (!e.isComposing && ['Enter', ' '].includes(e.key) && !NATIVE_INTERACTIVE_TAGS.has(n.tag) && n.props.events.includes('click')) {
+        if (this.#emitElement(n, 'click', null)) e.preventDefault();
+      }
+    });
+    for (const [dom, kind] of [['keydown', 'keyDown'], ['keyup', 'keyUp']]) el.addEventListener(dom, e => {
+      this.#emitElement(n, kind, { key: String(e.key ?? ''), code: String(e.code ?? ''), repeat: Boolean(e.repeat), modifiers: modifiers(e) });
+    });
+    el.addEventListener('focus', () => {
+      if (this.#lastModality === 'keyboard') el.setAttribute('data-focus-visible', 'true');
+      else el.removeAttribute('data-focus-visible');
+      this.#emitElement(n, 'focus', null);
+    });
+    el.addEventListener('blur', () => {
+      el.removeAttribute('data-focus-visible');
+      this.#emitElement(n, 'blur', null);
+    });
+    let previousScroll = [el.scrollLeft ?? 0, el.scrollTop ?? 0];
+    el.addEventListener('scroll', () => {
+      const x = el.scrollLeft ?? 0, y = el.scrollTop ?? 0;
+      this.#emitElement(n, 'scroll', { x: fixed(x), y: fixed(y), deltaX: fixed(x - previousScroll[0]), deltaY: fixed(y - previousScroll[1]) });
+      previousScroll = [x, y];
+    });
+    const points = new Map(); let pinchDistance = null;
+    for (const [dom, kind] of [['pointerdown', 'pointerDown'], ['pointermove', 'pointerMove'], ['pointerup', 'pointerUp'], ['pointercancel', 'pointerCancel']]) el.addEventListener(dom, e => {
+      this.#emitElement(n, kind, pointer(e));
+      if (!n.props.events.some(k => ['pan', 'pinch', 'swipe'].includes(k)) || !n.props.enabled) return;
+      const id = e.pointerId ?? 0;
+      if (dom === 'pointerdown') points.set(id, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
+      const p = points.get(id);
+      if (!p) return;
+      p.x = e.clientX; p.y = e.clientY;
+      const gesture = { x: fixed(p.x), y: fixed(p.y), deltaX: fixed(p.x - p.startX), deltaY: fixed(p.y - p.startY), scale: '1000' };
+      if (dom === 'pointermove') {
+        this.#emitElement(n, 'pan', gesture);
+        if (points.size === 2) {
+          const [a, b] = points.values(); const distance = Math.hypot(a.x - b.x, a.y - b.y);
+          if (pinchDistance === null) pinchDistance = Math.hypot(a.startX - b.startX, a.startY - b.startY);
+          if (pinchDistance > 0) this.#emitElement(n, 'pinch', { ...gesture, scale: fixed(distance / pinchDistance) });
+        }
+      }
+      if (dom === 'pointerup') {
+        if (Math.hypot(p.x - p.startX, p.y - p.startY) >= MOVE_SLOP_PX) this.#emitElement(n, 'swipe', gesture);
+        points.delete(id); pinchDistance = null;
+      }
+      if (dom === 'pointercancel') { points.clear(); pinchDistance = null; }
+    });
+    for (const [dom, kind] of [['touchstart', 'touchStart'], ['touchmove', 'touchMove'], ['touchend', 'touchEnd'], ['touchcancel', 'touchCancel']]) el.addEventListener(dom, e => {
+      this.#emitElement(n, kind, Array.from(e.changedTouches ?? [], touch => pointer(e, touch)));
+    });
+    for (const [dom, kind] of [['pointerenter', 'pointerEnter'], ['pointerleave', 'pointerLeave'], ['dblclick', 'doubleClick'], ['lakeport:longpress', 'longPress']]) el.addEventListener(dom, e => {
+      this.#emitElement(n, kind, pointer(e));
+    });
+    el.addEventListener('contextmenu', e => {
+      if (this.#emitElement(n, 'contextMenu', pointer(e))) e.preventDefault?.();
+    });
+    el.addEventListener('wheel', e => {
+      this.#emitElement(n, 'wheel', {
+        x: fixed(e.clientX),
+        y: fixed(e.clientY),
+        deltaX: fixed(e.deltaX),
+        deltaY: fixed(e.deltaY),
+        deltaZ: fixed(e.deltaZ),
+        deltaMode: String(Math.max(0, Math.trunc(e.deltaMode ?? 0))),
+        modifiers: modifiers(e),
+      });
+    });
+    el.addEventListener('beforeinput', e => {
+      const it = String(e.inputType ?? '');
+      const biKind = it === 'insertText' ? 'insertText'
+        : it === 'insertFromPaste' ? 'insertFromPaste'
+        : it === 'deleteContentBackward' ? 'deleteBackward'
+        : it === 'deleteContentForward' ? 'deleteForward'
+        : it === 'historyUndo' ? 'historyUndo'
+        : it === 'historyRedo' ? 'historyRedo'
+        : it === 'insertCompositionText' ? 'insertCompositionText'
+        : 'other';
+      const detail = e.detail ?? {};
+      const selStart = typeof detail.selectionStart === 'number' ? String(Math.max(0, Math.trunc(detail.selectionStart)))
+        : (typeof el.selectionStart === 'number' ? String(el.selectionStart) : null);
+      const selEnd = typeof detail.selectionEnd === 'number' ? String(Math.max(0, Math.trunc(detail.selectionEnd)))
+        : (typeof el.selectionEnd === 'number' ? String(el.selectionEnd) : null);
+      this.#emitElement(n, 'beforeInput', {
+        kind: biKind,
+        data: String(e.data ?? detail.data ?? ''),
+        selectionStart: selStart,
+        selectionEnd: selEnd,
+        composition: null,
+        isComposing: Boolean(e.isComposing),
+      });
+    });
+  }
+
+
+  #apply(op, pending) {
+    switch (op.type) {
+      case 'setElement': {
+        const n = this.#need(op.id);
+        if (n.kind !== 'element') throw new Error('setElement on non-element');
+        const physical=n.value;
+        Object.assign(n, elementNodeFields(op.props));
+        if (op.props.content.kind === 'input') {
+          n.keepDomValue=op.valueWrite[0]===0;
+          n.forceValueWrite=op.valueWrite[0]===1;
+          if(n.keepDomValue) n.value=physical; else n.value=op.valueWrite[1];
+        }
+        if (op.props.flip) this.flipNodes.set(n.id, n); else this.flipNodes.delete(n.id);
+        this.#style(n, n.props.presentation);
+        this.#paint(n);
+        if (n.props?.a11y?.focusCommand) this.#pendingFocus.push(n.props.a11y.focusCommand);
+        delete n.keepDomValue; delete n.forceValueWrite;
+        break;
+      }
+      case 'createElement': case 'createText':
+        this.#create(op.id, CREATE_KIND[op.type], initOf(op), pending.get(op.id));
+        break;
+      case 'setText': {
+        const n = this.#need(op.id);
+        n.value = op.value;
+        this.#setText(n, op.value);
+        break;
+      }
+      case 'place': {
+        const n = this.#need(op.id);
+        if (n.parentId !== undefined && n.parentId !== null && n.parentId !== op.parent) {
+          const prevParent = this.nodes.get(n.parentId);
+          if (prevParent) {
+            const prevIdx = prevParent.lpChildren.indexOf(n.id);
+            if (prevIdx >= 0) prevParent.lpChildren.splice(prevIdx, 1);
+          }
+        }
+        n.parentId = op.parent;
+        if (op.parent === null) {
+          const parent = this.container;
+          if (parent.childNodes[op.index] !== n.el) { // moving a node already in place would blur a focused input
+            n.el.remove();
+            parent.insertBefore(n.el, parent.childNodes[op.index] ?? null);
+            this.stats.moved++;
+          }
+        } else {
+          const pNode = this.#need(op.parent);
+          const curIdx = pNode.lpChildren.indexOf(n.id);
+          if (curIdx >= 0) pNode.lpChildren.splice(curIdx, 1);
+          const insertIdx = Math.min(Math.max(0, op.index), pNode.lpChildren.length);
+          pNode.lpChildren.splice(insertIdx, 0, n.id);
+          if (pNode.nativeMounted || pNode.tag === 'img' || pNode.tag === 'hr') {
+            if (n.el.parentNode) n.el.remove();
+          } else {
+            const parent = pNode.el;
+            if (parent.childNodes[op.index] !== n.el) { // moving a node already in place would blur a focused input
+              n.el.remove();
+              parent.insertBefore(n.el, parent.childNodes[op.index] ?? null);
+              this.stats.moved++;
+            }
+          }
+        }
+        break;
+      }
+      default: throw new Error(`unknown op ${op.type}`);
+    }
+  }
+
+  #need(id) {
+    const n = this.nodes.get(id);
+    if (!n) throw new Error(`DOM node ${id} missing`);
+    return n;
+  }
+
+  #removeSubtree(removed) {
+    for (const r of removed) {
+      const n = this.nodes.get(r.id);
+      if (!n) continue;
+      if (this.gesture && this.gesture.node === n) this.#cancelGesture();
+      if (this.drag && this.drag.node === n) this.#endDrag();
+      if (this.over === n) this.over = null;
+      this.#disposeNativeInstance(n);
+      this.flipNodes.delete(n.id);
+      if (n.domId && this.byDomId.get(n.domId) === n) this.byDomId.delete(n.domId);
+      if (n.parentId !== undefined && n.parentId !== null) {
+        const pNode = this.nodes.get(n.parentId);
+        if (pNode) {
+          const idx = pNode.lpChildren.indexOf(n.id);
+          if (idx >= 0) pNode.lpChildren.splice(idx, 1);
+        }
+      }
+      n.el.remove();
+      this.nodes.delete(r.id);
+      this.stats.removed++;
+    }
+  }
+
+  /* ----------------------------------------------------------------------------------- styles */
+
+  #style(n, s) {
+    const el = n.el;
+    const cls = s?.className ?? '';
+    if ((el.getAttribute('class') ?? '') !== cls) {
+      if (cls) el.setAttribute('class', cls); else el.removeAttribute('class');
+    }
+    if (this.#contentKind(n) === 'input') {
+      const ph = n.props?.content.placeholder ?? '';
+      if ((el.getAttribute('placeholder') ?? '') !== ph) {
+        if (ph) el.setAttribute('placeholder', ph); else el.removeAttribute('placeholder');
+      }
+    }
+    const vars = new Map(s?.vars ?? []);
+    for (const k of n.ownedVars) if (!vars.has(k)) el.style.removeProperty(k);
+    for (const [k, v] of vars) if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);
+    n.ownedVars = new Set(vars.keys());
+    const attrs = new Map();
+    for (const [k, v] of s?.attrs ?? []) {
+      if (RESERVED_DATA.has(k)) throw new Error(`reserved data attribute: ${k}`);
+      attrs.set(k, v);
+    }
+    for (const k of n.ownedAttrs) if (!attrs.has(k)) el.removeAttribute('data-' + k);
+    for (const [k, v] of attrs) if (el.getAttribute('data-' + k) !== v) el.setAttribute('data-' + k, v);
+    n.ownedAttrs = new Set(attrs.keys());
+    this.#semanticProperties(n);
+    n.dragPayload = n.props?.draggable ?? null;
+    n.dropZone = n.props?.dropZone ?? null;
+    if (n.dragPayload !== null) { if (el.getAttribute('draggable') !== 'true') el.setAttribute('draggable', 'true'); }
+    else el.removeAttribute('draggable');
+    n.style = s;
+    this.stats.styled++;
+  }
+
+  #semanticProperties(n) {
+    if (n.kind !== 'element') return;
+    const p = n.props, c = p.content, el = n.el, a11y = p.a11y ?? null;
+
+    // 1. Control-specific HTML attributes (tracked in ownedControlAttrs for clean updates)
+    const ctrlAttrs = new Map();
+    if (c.kind === 'link') {
+      ctrlAttrs.set('href', c.href);
+      if (c.target && c.target !== '_self') ctrlAttrs.set('target', c.target);
+      if (c.rel !== null && c.rel !== undefined) ctrlAttrs.set('rel', c.rel);
+    } else if (c.kind === 'input') {
+      if (c.min !== null && c.min !== undefined) ctrlAttrs.set('min', c.min);
+      if (c.max !== null && c.max !== undefined) ctrlAttrs.set('max', c.max);
+      if (c.step !== null && c.step !== undefined) ctrlAttrs.set('step', c.step);
+      if (c.required) ctrlAttrs.set('required', '');
+      if (c.readOnly) ctrlAttrs.set('readonly', '');
+      if (c.autoComplete !== null && c.autoComplete !== undefined) ctrlAttrs.set('autocomplete', c.autoComplete);
+      if (c.name !== null && c.name !== undefined) ctrlAttrs.set('name', c.name);
+      if (c.form !== null && c.form !== undefined) ctrlAttrs.set('form', c.form);
+    } else if (c.kind === 'select') {
+      if (c.name !== null && c.name !== undefined) ctrlAttrs.set('name', c.name);
+      if (c.multiple) ctrlAttrs.set('multiple', '');
+      if (c.required) ctrlAttrs.set('required', '');
+      if (c.form !== null && c.form !== undefined) ctrlAttrs.set('form', c.form);
+      if (c.error !== null && c.error !== undefined) ctrlAttrs.set('aria-invalid', 'true');
+    } else if (c.kind === 'label') {
+      if (c.htmlFor !== null && c.htmlFor !== undefined) ctrlAttrs.set('for', c.htmlFor);
+    } else if (c.kind === 'form') {
+      if (c.noValidate) ctrlAttrs.set('novalidate', '');
+      if (c.valid !== null && c.valid !== undefined) {
+        ctrlAttrs.set('data-valid', c.valid ? 'true' : 'false');
+        if (!c.valid) ctrlAttrs.set('aria-invalid', 'true');
+      }
+    }
+    for (const key of n.ownedControlAttrs) if (!ctrlAttrs.has(key)) el.removeAttribute(key);
+    for (const [key, value] of ctrlAttrs) if (el.getAttribute(key) !== value) el.setAttribute(key, value);
+    n.ownedControlAttrs = new Set(ctrlAttrs.keys());
+
+    // 2. Accessibility & ARIA attributes (explicit a11y takes precedence over inferred defaults)
+    const effectiveAriaLabel = (a11y && a11y.ariaLabel !== null) ? a11y.ariaLabel : (p.label || null);
+    if (effectiveAriaLabel !== null) el.setAttribute('aria-label', effectiveAriaLabel);
+    else if (c.kind !== 'input') el.removeAttribute('aria-label');
+
+    if ('disabled' in el && c.kind !== 'option' && c.kind !== 'optgroup') el.disabled = !p.enabled;
+    const effectiveAriaDisabled = (a11y && a11y.ariaDisabled !== null)
+      ? (a11y.ariaDisabled ? 'true' : 'false')
+      : (p.enabled ? 'false' : 'true');
+    el.setAttribute('aria-disabled', effectiveAriaDisabled);
+
+    // Role & tabIndex: explicit a11y overrides inferred defaults; native controls keep native semantics.
+    const explicitRole = a11y?.role ?? null;
+    const explicitTabIndex = a11y && a11y.tabIndex !== null ? String(a11y.tabIndex) : null;
+    if (explicitRole !== null) {
+      el.setAttribute('role', explicitRole);
+    } else if (!NATIVE_INTERACTIVE_TAGS.has(n.tag)) {
+      const clickable = p.events.includes('click');
+      if (clickable) el.setAttribute('role', 'button'); else el.removeAttribute('role');
+    } else {
+      el.removeAttribute('role');
+    }
+
+    if (explicitTabIndex !== null) {
+      el.setAttribute('tabindex', explicitTabIndex);
+    } else if (c.kind === 'link') {
+      if (!p.enabled) el.setAttribute('tabindex', '-1'); else el.removeAttribute('tabindex');
+    } else if (!NATIVE_INTERACTIVE_TAGS.has(n.tag)) {
+      const clickable = p.events.includes('click');
+      const focusable = clickable || p.events.some(kind => ['keyDown', 'keyUp', 'focus', 'blur'].includes(kind));
+      if (focusable) el.setAttribute('tabindex', p.enabled ? '0' : '-1'); else el.removeAttribute('tabindex');
+    } else {
+      el.removeAttribute('tabindex');
+    }
+
+    // Tracked ARIA + DOM id attributes from A11yProps
+    const a11yAttrs = new Map();
+    const nextDomId = a11y?.id ?? null;
+    if (n.domId !== nextDomId) {
+      if (n.domId && this.byDomId.get(n.domId) === n) this.byDomId.delete(n.domId);
+      n.domId = nextDomId;
+      if (nextDomId) this.byDomId.set(nextDomId, n);
+    }
+    if (a11y) {
+      if (a11y.id !== null) a11yAttrs.set('id', a11y.id);
+      if (a11y.ariaLabelledBy !== null) a11yAttrs.set('aria-labelledby', a11y.ariaLabelledBy);
+      if (a11y.ariaDescribedBy !== null) a11yAttrs.set('aria-describedby', a11y.ariaDescribedBy);
+      if (a11y.ariaExpanded !== null) a11yAttrs.set('aria-expanded', a11y.ariaExpanded ? 'true' : 'false');
+      if (a11y.ariaSelected !== null) a11yAttrs.set('aria-selected', a11y.ariaSelected ? 'true' : 'false');
+      if (a11y.ariaChecked !== null) a11yAttrs.set('aria-checked', a11y.ariaChecked);
+      if (a11y.ariaPressed !== null) a11yAttrs.set('aria-pressed', a11y.ariaPressed);
+      if (a11y.ariaHidden !== null) a11yAttrs.set('aria-hidden', a11y.ariaHidden ? 'true' : 'false');
+      if (a11y.ariaLive !== null) a11yAttrs.set('aria-live', a11y.ariaLive);
+      if (a11y.ariaModal !== null) a11yAttrs.set('aria-modal', a11y.ariaModal ? 'true' : 'false');
+      if (a11y.ariaControls !== null) a11yAttrs.set('aria-controls', a11y.ariaControls);
+      if (a11y.ariaCurrent !== null) a11yAttrs.set('aria-current', a11y.ariaCurrent);
+    }
+    for (const key of n.ownedA11y) if (!a11yAttrs.has(key)) el.removeAttribute(key);
+    for (const [key, value] of a11yAttrs) if (el.getAttribute(key) !== value) el.setAttribute(key, value);
+    n.ownedA11y = new Set(a11yAttrs.keys());
+
+    // 3. SVG & Image & NativeView attributes
+    const attrs = new Map(c.kind === 'svg' ? c.attributes.map(([key, value]) => [svgAttributeName(key), value]) : []);
+    for (const key of n.ownedSvg) if (!attrs.has(key)) el.removeAttribute(key);
+    for (const [key, value] of attrs) el.setAttribute(key, value);
+    n.ownedSvg = new Set(attrs.keys());
+    const imageAttrs = new Map();
+    if (c.kind === 'image') {
+      imageAttrs.set('src', resolveImgSrc(c.src)); imageAttrs.set('alt', c.alt);
+      imageAttrs.set('loading', c.loading); imageAttrs.set('decoding', c.decoding);
+      el.style.setProperty('object-fit', c.fit === 'scaleDown' ? 'scale-down' : c.fit);
+      for (const key of ['width', 'height']) { if (c[key] !== null) el.style.setProperty(key, c[key]); else el.style.removeProperty(key); }
+    }
+    for (const key of n.ownedImgAttrs) if (!imageAttrs.has(key)) el.removeAttribute(key);
+    for (const [key, value] of imageAttrs) el.setAttribute(key, value);
+    n.ownedImgAttrs = new Set(imageAttrs.keys());
+    this.#nativeViewAttrs(n);
+  }
+
+  #resolveNativeView(viewType) {
+    if (this.ssgMode || !viewType) return null;
+    if (this.nativeViews) {
+      const local = typeof this.nativeViews.get === 'function'
+        ? this.nativeViews.get(viewType)
+        : this.nativeViews[viewType];
+      if (local && typeof local.mount === 'function') return local;
+    }
+    return globalNativeViewRegistry.get(viewType);
+  }
+
+  #disposeNativeInstance(n) {
+    const mounted = n.nativeMounted;
+    if (!mounted) return false;
+    // Retire before calling trusted code: cleanup may reenter reset/unmount.
+    n.nativeMounted = null;
+    n.el.removeAttribute('data-lp-native-mounted');
+    try { mounted.cleanup?.call(mounted.def, n.el); }
+    catch (error) {
+      try { this.onWarning(`native-view cleanup failed: ${error?.message ?? error}`); } catch { /* diagnostics cannot block cleanup */ }
+    }
+    return true;
+  }
+
+  /** Release native instances across a code-generation change, retaining DOM/input identity. */
+  releaseNativeViews() {
+    for (const n of Array.from(this.nodes.values())) {
+      if (n.nativeMounted) this.#unmountNativeView(n, true);
+    }
+  }
+
+  #unmountNativeView(n, restoreChildren) {
+    if (!this.#disposeNativeInstance(n)) return;
+    n.el.removeAttribute('data-lp-native-mounted');
+    while (n.el.firstChild) n.el.firstChild.remove();
+    if (restoreChildren && n.kind === 'element' && n.tag !== 'img') {
+      for (const cid of n.lpChildren) {
+        const ch = this.nodes.get(cid);
+        if (ch) n.el.appendChild(ch.el);
+      }
+    }
+  }
+
+  #nativeViewAttrs(n) {
+    if (n.props?.content.kind !== 'nativeView') {
+      if (n.nativeMounted) this.#unmountNativeView(n, false);
+      return;
+    }
+    const viewType = n.props.content.viewType;
+    const viewDef = viewType ? this.#resolveNativeView(viewType) : null;
+    if (!viewDef) {
+      if (n.nativeMounted) this.#unmountNativeView(n, true);
+      else if (n.el.hasAttribute('data-lp-native-mounted')) n.el.removeAttribute('data-lp-native-mounted');
+      return;
+    }
+    const rawProps = n.props.wire;
+    const props = n.props.content.properties;
+    if (n.nativeMounted && (n.nativeMounted.viewType !== viewType || n.nativeMounted.def !== viewDef)) {
+      this.#unmountNativeView(n, false);
+    }
+    if (this.nodes.get(n.id) !== n) return; // A reentrant cleanup may have removed this node.
+    for (const cid of n.lpChildren) {
+      const ch = this.nodes.get(cid);
+      if (ch && ch.el.parentNode === n.el) ch.el.remove();
+    }
+    if (!n.nativeMounted) {
+      while (n.el.firstChild) n.el.firstChild.remove();
+      n.el.setAttribute('data-lp-native-mounted', '1');
+      n.nativeMounted = { viewType, def: viewDef, rawProps, cleanup: viewDef.dispose ?? viewDef.unmount ?? null };
+      viewDef.mount(n.el, props);
+    } else {
+      if (n.el.getAttribute('data-lp-native-mounted') !== '1') n.el.setAttribute('data-lp-native-mounted', '1');
+      if (n.nativeMounted.rawProps !== rawProps) {
+        n.nativeMounted.rawProps = rawProps;
+        viewDef.update?.(n.el, props);
+      }
+    }
+  }
+
+  /* ----------------------------------------------------------------------------------- events */
+
+  #nodeOf(target) {
+    let el = target?.nodeType === 1 ? target : target?.parentElement;
+    while (el && el !== this.container) {
+      const n=this.identities.get(el);
+      if(n && this.nodes.get(n.id)===n) return n;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  #ancestor(target, pred) {
+    let n = this.#nodeOf(target);
+    while (n) {
+      if (pred(n)) return n;
+      n = this.#nodeOf(n.el.parentElement);
+    }
+    return null;
+  }
+
+  #setOver(n) {
+    if (this.over === n) return;
+    if (this.over) this.over.el.removeAttribute('data-drag-over');
+    this.over = n;
+    if (n) n.el.setAttribute('data-drag-over', 'true');
+  }
+
+  #endDrag() {
+    const d = this.drag;
+    this.drag = null;
+    this.#setOver(null);
+    if (!d) return;
+    d.node.el.removeAttribute('data-dragging');
+    if (d.ghost) d.ghost.remove();
+    if (d.cleanup) d.cleanup();
+  }
+
+  /** Report one drop for one gesture; the HTML5 and pointer paths both end here. */
+  #deliverDrop(payload, zone) {
+    if (!Number.isSafeInteger(payload) || zone === null || zone === undefined) return;
+    this.stats.drops++;
+    this.onDrop(payload, zone);
+  }
+
+  #listen() {
+    const c = this.container;
+    const listen=(target,type,listener)=>{
+      target.addEventListener(type,listener);this.#rootListeners.push([target,type,listener]);
+    };
+    listen(c,'dragstart', e => {
+      const n = this.#ancestor(e.target, x => x.dragPayload !== null);
+      if (!n) return;
+      if (this.drag?.mode === 'pointer') { e.preventDefault(); return; } // the pointer drag already won
+      this.#cancelGesture(); // HTML5 wins: the pending pointer gesture never activates
+      this.#endDrag();
+      this.drag = { node: n, payload: n.dragPayload, mode: 'html5' };
+      try {
+        e.dataTransfer.setData(DRAG_MIME, String(n.dragPayload));
+        e.dataTransfer.setData('text/plain', String(n.dragPayload));
+        e.dataTransfer.effectAllowed = 'move';
+      } catch { /* synthetic event without a data store */ }
+      n.el.setAttribute('data-dragging', 'true');
+    });
+    listen(c,'dragover', e => {
+      if (this.drag?.mode === 'pointer') return;
+      if (!this.drag && !Array.from(e.dataTransfer?.types ?? []).includes(DRAG_MIME)) return;
+      const t = this.#ancestor(e.target, x => x.dropZone !== null);
+      if (!t) { this.#setOver(null); return; }
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'move'; } catch { /* read-only in some engines */ }
+      this.#setOver(t);
+    });
+    listen(c,'dragleave', e => {
+      if (this.drag?.mode === 'pointer') return;
+      if (this.over && !this.over.el.contains(e.relatedTarget)) this.#setOver(null);
+    });
+    listen(c,'drop', e => {
+      if (this.drag?.mode === 'pointer') return;
+      const t = this.#ancestor(e.target, x => x.dropZone !== null);
+      if (!t) return;
+      e.preventDefault();
+      let payload = this.drag?.payload;
+      if (payload === undefined || payload === null) {
+        const raw = e.dataTransfer?.getData(DRAG_MIME);
+        payload = raw ? Number(raw) : null;
+      }
+      const zone = t.dropZone;
+      this.#endDrag();
+      this.#deliverDrop(payload, zone);
+    });
+    listen(c,'dragend', () => { if (this.drag?.mode !== 'pointer') this.#endDrag(); });
+    listen(c,'pointerdown', e => { this.#lastModality = 'pointer'; this.#pointerDown(e); });
+    listen(this.document,'pointerdown', () => { this.#lastModality = 'pointer'; });
+    listen(this.document,'mousedown', () => { this.#lastModality = 'pointer'; });
+    listen(this.document,'touchstart', () => { this.#lastModality = 'pointer'; });
+    listen(this.document,'keydown', e => {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) this.#lastModality = 'keyboard';
+      if (e.isComposing || e.defaultPrevented) return;
+      if (e.key === 'Escape' && (this.drag || this.gesture)) { this.#cancelGesture(); this.#endDrag(); return; }
+    });
+  }
+
+  #cancelGesture() {
+    const g = this.gesture;
+    if (!g) return;
+    this.gesture = null;
+    g.finish();
+  }
+
+  #touchActionNone(el) {
+    try {
+      const cs = this.window.getComputedStyle?.(el);
+      return cs?.touchAction === 'none' || cs?.getPropertyValue?.('touch-action') === 'none';
+    } catch { return false; }
+  }
+
+  #makeGhost(el, rect) {
+    const body = this.document.body;
+    if (!body || typeof el.cloneNode !== 'function') return null;
+    const ghost = el.cloneNode(true);
+    const strip = x => {
+      for (const a of ['data-node', 'id', 'draggable', 'data-dragging', 'data-drag-over']) x.removeAttribute?.(a);
+    };
+    strip(ghost);
+    for (const x of ghost.querySelectorAll?.('[data-node], [id], [draggable]') ?? []) strip(x);
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.setAttribute('data-lp-drag-ghost', 'true');
+    Object.assign(ghost.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px',
+      height: rect.height + 'px', margin: '0', boxSizing: 'border-box', pointerEvents: 'none', zIndex: '2147483647',
+      opacity: '0.9', transform: 'translate(0px, 0px)', willChange: 'transform' });
+    body.appendChild(ghost);
+    return ghost;
+  }
+
+  /**
+   * Pointer drag (mouse, pen and touch). Mouse/pen arm at once and activate after DRAG_SLOP_PX of movement;
+   * touch arms after LONG_PRESS_MS without moving MOVE_SLOP_PX (a move before that is a scroll), or at once
+   * when the card has `touch-action: none`. An HTML5 `dragstart` before activation cancels the gesture; a
+   * `dragstart` after activation is prevented, so exactly one path reports the drop.
+   */
+  #pointerDown(e) {
+    if (e.isPrimary === false) return;
+    if (e.pointerType === 'mouse' && e.button !== undefined && e.button !== 0) return;
+    const tgt = e.target;
+    const tname = String(tgt?.localName ?? tgt?.tagName ?? '').toLowerCase();
+    if (tname === 'input' || tname === 'textarea' || tgt?.isContentEditable) return; // text editing, not dragging
+    const n = this.#ancestor(tgt, x => x.dragPayload !== null);
+    if (!n) return;
+    this.#cancelGesture();
+    const win = this.window;
+    const doc = this.document;
+    const touch = e.pointerType === 'touch';
+    const g = { node: n, x: e.clientX, y: e.clientY, pointerId: e.pointerId, touch, armed: !touch || this.#touchActionNone(n.el),
+      active: false, timer: null, done: false };
+    const finish = () => {
+      if (g.done) return;
+      g.done = true;
+      if (g.timer !== null) clearTimeout(g.timer);
+      win.removeEventListener('pointermove', move);
+      win.removeEventListener('pointerup', up);
+      win.removeEventListener('pointercancel', cancel);
+      doc.removeEventListener('touchmove', touchMove);
+      doc.removeEventListener('contextmenu', contextMenu);
+      if (this.gesture === g) this.gesture = null;
+    };
+    g.finish = finish;
+    const activate = (cx, cy) => {
+      if (this.nodes.get(n.id) !== n || !n.el.isConnected) { finish(); return; }
+      g.active = true;
+      this.#endDrag();
+      const r = typeof n.el.getBoundingClientRect === 'function' ? n.el.getBoundingClientRect() : null;
+      const rect = r ?? { left: g.x, top: g.y, width: 0, height: 0 };
+      const ghost = this.#makeGhost(n.el, rect);
+      this.drag = { node: n, payload: n.dragPayload, mode: 'pointer', ghost, cleanup: finish, pointerId: g.pointerId };
+      n.el.setAttribute('data-dragging', 'true');
+      this.stats.pointerDrags++;
+      track(cx, cy);
+    };
+    const track = (cx, cy) => {
+      const d = this.drag;
+      if (d?.ghost) d.ghost.style.transform = `translate(${cx - g.x}px, ${cy - g.y}px)`;
+      const hit = typeof doc.elementFromPoint === 'function' ? doc.elementFromPoint(cx, cy) : null;
+      this.#setOver(hit ? this.#ancestor(hit, x => x.dropZone !== null) : null);
+    };
+    const touchMove = ev => { if (g.active) ev.preventDefault(); };
+    const contextMenu = ev => { if (g.touch) ev.preventDefault(); };
+    const move = ev => {
+      if (ev.pointerId !== g.pointerId) return;
+      const dist = Math.hypot(ev.clientX - g.x, ev.clientY - g.y);
+      if (!g.active) {
+        if (g.armed) { if (dist > DRAG_SLOP_PX) { ev.preventDefault?.(); activate(ev.clientX, ev.clientY); } }
+        else if (dist > MOVE_SLOP_PX) finish(); // a scroll, not a drag
+        return;
+      }
+      ev.preventDefault?.();
+      track(ev.clientX, ev.clientY);
+    };
+    const up = ev => {
+      if (ev.pointerId !== g.pointerId) return;
+      const wasActive = g.active;
+      finish();
+      if (!wasActive) return;
+      track(ev.clientX, ev.clientY);
+      const t = this.over;
+      const payload = this.drag?.payload;
+      this.#endDrag();
+      this.suppressClickUntil = (win.performance?.now?.() ?? 0) + 400;
+      if (t) this.#deliverDrop(payload, t.dropZone);
+    };
+    const cancel = ev => {
+      if (ev.pointerId !== g.pointerId) return;
+      const wasActive = g.active;
+      finish();
+      if (wasActive) this.#endDrag();
+    };
+    if (touch && !g.armed) {
+      g.timer = setTimeout(() => { g.timer = null; if (!g.done) activate(g.x, g.y); }, LONG_PRESS_MS);
+    }
+    this.gesture = g;
+    win.addEventListener('pointermove', move, { passive: false });
+    win.addEventListener('pointerup', up);
+    win.addEventListener('pointercancel', cancel);
+    doc.addEventListener('touchmove', touchMove, { passive: false });
+    doc.addEventListener('contextmenu', contextMenu);
+  }
+}

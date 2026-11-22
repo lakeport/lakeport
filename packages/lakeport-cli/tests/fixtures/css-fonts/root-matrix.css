@@ -1,0 +1,33 @@
+.parent { font-family: Parent Face, serif; font-size: 20px; font-weight: 500; font-style: italic; line-height: 1.5; }
+.ordinary { font: 14px/18px "Matrix Face", serif; }
+.percent { font: italic 650 150%/1.25 MatrixFace; }
+.reset { font-style: italic; font-weight: 900; line-height: 3; font: 16px MatrixFace; }
+.reverse { font: 700 italic 18px/normal MatrixFace; }
+.inherit { font: inherit; }
+.unset { font: unset; }
+.initial { font: initial; }
+.variable { --font: normal bold 1.25em/2 "Runtime Face",sans-serif; font: var(--font); }
+.override { font: italic 600 14px/18px MatrixFace; font-weight: 450; }
+.before { font-weight: 450; font: italic 600 14px/18px MatrixFace; }
+.important { font-weight: 450 !important; font: italic 600 14px/18px MatrixFace; }
+.important-font { font: italic 600 14px/18px MatrixFace !important; font-size: 22px; }
+.invalid { font: 18px Target; font: italic bogus; }
+.bad-variable { --bad: italic bogus; font: 18px Target; font: var(--bad); }
+.unknown { font: 18px Target; font: small-caps 12px Other; }
+.unknown-override { font: 18px Target; font: small-caps 12px Other; font-size: 25px; }
+.fully-overridden { font: small-caps 12px Other; font-family: FinalFace; font-size: 22px; font-weight: 650; font-style: normal; line-height: 30px; }
+.system { font: 18px Target; font: caption; }
+.fraction { font-weight: 800; font-weight: 450.5; }
+.low { font-weight: 1; }
+.high { font-weight: 1000; }
+.exponent { font-weight: 1e3; }
+.out-of-range { font-weight: 600; font-weight: 1001; }
+.bolder { font-weight: bolder; }
+.lighter { font-weight: lighter; }
+.weight-parent { font-weight: var(--parent-weight); }
+@layer first, second;
+@layer second { .layer { font: 20px One; } }
+@layer first { .layer { font: 12px Two; } }
+@supports (font: italic 14px MatrixFace) { .guard { font: 21px GuardFace; } }
+.guard-unknown { font: 17px KnownFace; }
+@supports not (font: small-caps 14px MatrixFace) { .guard-unknown { font: 27px WrongFace; } }

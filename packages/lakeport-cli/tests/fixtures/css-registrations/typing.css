@@ -1,0 +1,108 @@
+@property --n { syntax:"<number>"; inherits:false;initial-value:.25;}
+@property --ni { syntax:"<number>"; inherits:true;initial-value:.5;}
+@property --i { syntax:"<integer>"; inherits:false;initial-value:2;}
+@property --l { syntax:"<length>"; inherits:false;initial-value:3px;}
+@property --li { syntax:"<length>"; inherits:true;initial-value:4px;}
+@property --lp { syntax:"<length-percentage>"; inherits:false;initial-value:5px;}
+@property --p { syntax:"<percentage>"; inherits:false;initial-value:25%;}
+@property --a { syntax:"<angle>"; inherits:false;initial-value:90deg;}
+@property --t { syntax:"<time>"; inherits:false;initial-value:1s;}
+@property --r { syntax:"<resolution>"; inherits:false;initial-value:2dppx;}
+@property --c { syntax:"<color>"; inherits:false;initial-value:red;}
+@property --ci { syntax:"<color>"; inherits:true;initial-value:blue;}
+@property --id { syntax:"<custom-ident>"; inherits:false;initial-value:base;}
+@property --lit { syntax:"small | medium | large"; inherits:false;initial-value:medium;}
+@property --nums { syntax:"<number>+"; inherits:false;initial-value:1 2;}
+@property --colors { syntax:"<color>#"; inherits:false;initial-value:red, blue;}
+@property --union { syntax:"<number> | <length>"; inherits:false;initial-value:3;}
+@property --wild { syntax:"*"; inherits:false;initial-value:5px;}
+@property --wildi { syntax:"*"; inherits:true;initial-value:7px;}
+@property --wildempty { syntax:"*"; inherits:false;}
+.parent {width:200px;font-size:20px;font-family:RegistrationParent;color:#123456;--ni:.75;--li:2em;--ci:currentColor;--wild:17px;--wildi:19px}
+.number-good {--n:calc(1 / 2);width:calc(var(--n) * 100px);}
+.number-invalid {--n:red;width:calc(var(--n) * 100px);}
+.number-missing {--n:var(--absent);width:calc(var(--n) * 100px);}
+.number-cycle {--n:var(--n);width:calc(var(--n) * 100px);}
+.number-empty {--n:;width:calc(var(--n) * 100px);}
+.number-inherit-invalid {--ni:red;width:calc(var(--ni) * 100px);}
+.number-inherit-missing {--ni:var(--absent);width:calc(var(--ni) * 100px);}
+.number-inherit-cycle {--ni:var(--ni);width:calc(var(--ni) * 100px);}
+.integer-good {--i:3;margin-left:calc(var(--i) * 1px);width:200px;}
+.integer-fraction {--i:2.5;margin-left:calc(var(--i) * 1px);width:200px;}
+.integer-rounded {--i:calc(2.5);margin-left:calc(var(--i) * 1px);width:200px;}
+.integer-negative-rounded {--i:calc(-2.5);margin-left:calc(var(--i) * 1px);width:200px;}
+.length-absolute {--l:2in;width:var(--l);}
+.length-invalid {--l:red;width:var(--l);}
+.length-percentage-invalid {--l:50%;width:var(--l);}
+.length-zero {--l:0;width:var(--l);}
+.length-math {--l:calc(1in + 16px);width:var(--l);}
+.length-em {--l:2em;width:var(--l);}
+.length-em-own-font {--l:2em;width:var(--l);font-size:30px}
+.length-inherited-invalid {--li:red;width:var(--li);}
+.length-inherited-missing {--li:var(--absent);width:var(--li);}
+.length-inherited-cycle {--li:var(--li);width:var(--li);}
+.length-inherit-explicit {--l:inherit;width:var(--l);}
+.length-unset {--l:unset;width:var(--l);}
+.length-initial {--l:initial;width:var(--l);}
+.length-percentage {--lp:25%;width:var(--lp);}
+.length-percentage-math {--lp:calc(10% + 5px);width:var(--lp);}
+.percentage-good {--p:50%;width:var(--p);}
+.percentage-invalid {--p:0;width:var(--p);}
+.a-0 {--a:1turn;width:200px;}
+.a-1 {--a:0;width:200px;}
+.a-2 {--a:red;width:200px;}
+.a-3 {--a:calc(45deg + 45deg);width:200px;}
+.t-0 {--t:250ms;width:200px;}
+.t-1 {--t:0;width:200px;}
+.t-2 {--t:red;width:200px;}
+.t-3 {--t:calc(1s / 2);width:200px;}
+.r-0 {--r:96dpi;width:200px;}
+.r-1 {--r:2x;width:200px;}
+.r-2 {--r:0;width:200px;}
+.r-3 {--r:red;width:200px;}
+.id-0 {--id:custom;width:200px;}
+.id-1 {--id:none;width:200px;}
+.id-2 {--id:default;width:200px;}
+.id-3 {--id:42;width:200px;}
+.lit-0 {--lit:small;width:200px;}
+.lit-1 {--lit:large;width:200px;}
+.lit-2 {--lit:red;width:200px;}
+.nums-0 {--nums:1 2 3;width:200px;}
+.nums-1 {--nums:calc(1 + 2) 4;width:200px;}
+.nums-2 {--nums:red;width:200px;}
+.nums-3 {--nums:1,2;width:200px;}
+.colors-0 {--colors:red, #00ff00;width:200px;}
+.colors-1 {--colors:red blue;width:200px;}
+.colors-2 {--colors:red,42;width:200px;}
+.union-0 {--union:2in;width:200px;}
+.union-1 {--union:calc(1 + 2);width:200px;}
+.union-2 {--union:red;width:200px;}
+.color-hex {--c:#123456;width:200px;background-color:var(--c);}
+.color-invalid {--c:42px;width:200px;background-color:var(--c);}
+.color-missing {--c:var(--absent);width:200px;background-color:var(--c);}
+.color-cycle {--c:var(--c);width:200px;background-color:var(--c);}
+.color-current {--c:currentColor;width:200px;background-color:var(--c);}
+.color-inherited-invalid {--ci:42px;width:200px;background-color:var(--ci);}
+.color-oklch {--c:oklch(.5 .1 180);width:200px;background-color:var(--c);}
+.color-mix {--c:color-mix(in oklab, red, blue);width:200px;background-color:var(--c);}
+.color-as-family {--c:red;width:200px;font-family:var(--c);}
+.wild-0 {--wild:var(--absent);width:var(--wild,73px);}
+.wild-1 {--wild:var(--wild);width:var(--wild,73px);}
+.wild-2 {--wild:initial;width:var(--wild,73px);}
+.wild-3 {--wild:inherit;width:var(--wild,73px);}
+.wild-4 {--wild:unset;width:var(--wild,73px);}
+.wild-5 {--wild:;width:var(--wild,73px);}
+.wildi-0 {--wildi:var(--absent);width:var(--wildi,73px);}
+.wildi-1 {--wildi:var(--wildi);width:var(--wildi,73px);}
+.wildi-2 {--wildi:initial;width:var(--wildi,73px);}
+.wildi-3 {--wildi:inherit;width:var(--wildi,73px);}
+.wildi-4 {--wildi:unset;width:var(--wildi,73px);}
+.wildi-5 {--wildi:;width:var(--wildi,73px);}
+.wildempty-0 {--wildempty:var(--absent);width:var(--wildempty,73px);}
+.wildempty-1 {--wildempty:var(--wildempty);width:var(--wildempty,73px);}
+.wildempty-2 {--wildempty:initial;width:var(--wildempty,73px);}
+.wildempty-3 {--wildempty:inherit;width:var(--wildempty,73px);}
+.wildempty-4 {--wildempty:unset;width:var(--wildempty,73px);}
+.wildempty-5 {--wildempty:;width:var(--wildempty,73px);}
+.length-inherited-metric {font-size:30px;width:var(--li)}
+.color-inherited-current {color:blue;width:200px;background-color:var(--ci)}

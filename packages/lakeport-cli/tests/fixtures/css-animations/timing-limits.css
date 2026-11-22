@@ -1,0 +1,30 @@
+.safe { font-family: Ahem, monospace; --marker: retained; animation: fade 1s steps(4, end); }
+.limit { animation: fade 1s steps(2147483647, end); }
+.plus { animation: fade 1s steps(+0004, jump-both); }
+.huge { animation-name: fade; animation-duration: 1s; animation-timing-function: steps(2147483648, end); }
+.huge-plus { animation-name: fade; animation-duration: 1s; animation-timing-function: steps(+0002147483648, end); }
+.huge-long { animation-name: fade; animation-duration: 1s; animation-timing-function: steps(999999999999999999999999999999999999999999, end); }
+.huge-var { --timing: steps(2147483648, end); animation-name: fade; animation-duration: 1s; animation-timing-function: var(--timing); }
+.huge-shorthand { animation: fade 1s steps(2147483648, end); }
+.huge-shorthand-var { --timing: steps(999999999999999999999999999999999999999999, end); animation: fade 1s var(--timing); }
+.fraction { animation-timing-function: steps(3, end); animation-timing-function: steps(3.5, end); }
+.exponent { animation-timing-function: steps(3, end); animation-timing-function: steps(3e0, end); }
+.junk { animation-timing-function: steps(3, end); animation-timing-function: steps(3junk, end); }
+.zero { animation-timing-function: steps(3, end); animation-timing-function: steps(0, end); }
+.negative { animation-timing-function: steps(3, end); animation-timing-function: steps(-999999999999999999999999999999, end); }
+.none-one { animation-timing-function: steps(3, end); animation-timing-function: steps(1, jump-none); }
+.bad-substitution { --timing: steps(3.5, end); animation-timing-function: steps(3, end); animation-timing-function: var(--timing); }
+.keyframe-huge { animation: huge-stop 1s linear; }
+.keyframe-var { --timing: steps(2147483648, end); animation: variable-stop 1s linear; }
+.keyframe-limit { animation: limit-stop 1s linear; }
+.transition-huge { transition: opacity 1s steps(2147483648, end); }
+.transition-limit { transition: opacity 1s steps(2147483647, end); }
+.unmodeled-linear { animation-timing-function: linear(0, 1); }
+.unmodeled-step-math { animation-timing-function: steps(calc(2 + 2), end); }
+.unmodeled-cubic-math { animation-timing-function: steps(3, end); animation-timing-function: cubic-bezier(calc(.1 + .1), .3, .7, .8); }
+.keyframe-unmodeled { animation: unmodeled-stop 1s linear; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes huge-stop { from { opacity: 0; animation-timing-function: steps(2147483648, end); } to { opacity: 1; } }
+@keyframes variable-stop { from { opacity: 0; animation-timing-function: var(--timing); } to { opacity: 1; } }
+@keyframes limit-stop { from { opacity: 0; animation-timing-function: steps(2147483647, end); } to { opacity: 1; } }
+@keyframes unmodeled-stop { from { opacity: 0; animation-timing-function: linear(0, 1); } to { opacity: 1; } }

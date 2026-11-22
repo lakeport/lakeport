@@ -1,0 +1,774 @@
+import Lean.Data.Json
+import LakeportCli.Ffi
+import LakeportCli.Types
+
+namespace LakeportCli.Toolchain
+
+/-! ## Pinned Paths & Governance Constants -/
+
+/-- Local deployment configuration is data, never a compiled workstation path. -/
+private partial def findRepo (p : System.FilePath) : IO (Option System.FilePath) := do
+  if ← (p / "packages/lakeport-cli/src").pathExists then return some p
+  match p.parent with
+  | some q => if q == p then return none else findRepo q
+  | none => return none
+
+initialize userHome : System.FilePath ← do
+  if let some home := ((← IO.getEnv "HOME").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk home
+  IO.currentDir
+
+initialize cacheHome : System.FilePath ← do
+  if let some cache := ((← IO.getEnv "XDG_CACHE_HOME").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk cache
+  pure (userHome / ".cache")
+
+initialize lakeportHome : System.FilePath ← do
+  if let some lpHome := ((← IO.getEnv "LAKEPORT_HOME").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk lpHome
+  pure (cacheHome / "lakeport")
+
+def toolchainsDir : System.FilePath := lakeportHome / "toolchains"
+
+initialize repoDir : System.FilePath ← do
+  if let some p := ((← IO.getEnv "LAKEPORT_REPO").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk p
+  if let some p ← findRepo ((← IO.appPath).parent.getD ".") then return p
+  if let some p ← findRepo (← IO.currentDir) then return p
+  let cachedRepo := toolchainsDir / "repo"
+  if ← (cachedRepo / "packages/lakeport-cli/src").pathExists then
+    return cachedRepo
+  return lakeportHome / "unconfigured-repo"
+
+def hasDiscoveredRepo : IO Bool :=
+  (repoDir / "packages/lakeport-cli/src").pathExists
+
+structure Config where
+  resources : Lean.Json
+  deriving Inhabited
+
+def resolveToolchainConfigPath : IO System.FilePath := do
+  if let some p := ((← IO.getEnv "LAKEPORT_TOOLCHAIN_CONFIG").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk p
+  let repoCfg := repoDir / ".lakeport/toolchain.json"
+  if ← repoCfg.pathExists then
+    return repoCfg
+  -- If running inside a git worktree, check the main worktree's `.lakeport/toolchain.json`
+  let gitDot := repoDir / ".git"
+  if (← gitDot.pathExists) && !(← gitDot.isDir) then
+    try
+      let r ← IO.Process.output { cmd := "git", args := #["-C", repoDir.toString, "rev-parse", "--git-common-dir"] }
+      if r.exitCode == 0 then
+        let commonRaw := strTrim r.stdout
+        if !commonRaw.isEmpty then
+          let commonDir :=
+            if commonRaw.startsWith "/" then System.FilePath.mk commonRaw
+            else repoDir / commonRaw
+          if let some mainRoot := commonDir.parent then
+            let mainCfg := mainRoot / ".lakeport/toolchain.json"
+            if ← mainCfg.pathExists then
+              return mainCfg
+    catch _ => pure ()
+  let managedCfg := toolchainsDir / "toolchain.json"
+  if ← managedCfg.pathExists then
+    return managedCfg
+  return repoCfg
+
+initialize config : Config ← do
+  let path ← resolveToolchainConfigPath
+  if !(← path.pathExists) then return ⟨Lean.Json.mkObj []⟩
+  let raw ← IO.FS.readFile path
+  match Lean.Json.parse raw with
+  | .ok j => return ⟨j⟩
+  | .error e => throw <| IO.userError s!"Invalid toolchain config {path}: {e}"
+
+def configuredPath (key env : String) : IO System.FilePath := do
+  if let some p ← IO.getEnv env then return System.FilePath.mk p
+  if let .ok p := config.resources.getObjValAs? String key then return System.FilePath.mk p
+  return repoDir / ".lakeport/missing-resource-configure" / key
+
+initialize leanTcDir : System.FilePath ← do
+  if let some p := ((← IO.getEnv "LAKEPORT_LEAN_TC").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk p
+  if let .ok p := config.resources.getObjValAs? String "leanTcDir" then return System.FilePath.mk p
+  let managedLean := toolchainsDir / "lean-4.35.0"
+  if ← (managedLean / "bin/lean").pathExists then
+    return managedLean
+  try
+    let r ← IO.Process.output {cmd := "lean", args := #["--print-prefix"]}
+    if r.exitCode == 0 then
+      let out := r.stdout.trimAscii.toString
+      if !out.isEmpty then
+        return System.FilePath.mk out
+  catch _ => pure ()
+  return toolchainsDir / "missing-lean-4.35.0"
+
+
+def wire2PureDir : System.FilePath := repoDir / "packages/lakeport-web/wire2-pure"
+def s3Dir : System.FilePath := wire2PureDir / "lp2-stage3-wasm-v1"
+def s3bDir : System.FilePath := wire2PureDir / "lp2-stage3b-wasm-v2"
+def s2Dir : System.FilePath := wire2PureDir / "lp2-stage2-native-v1"
+def s1Dir : System.FilePath := wire2PureDir / "lp2-stage1-static-v1"
+def webPkgDir : System.FilePath := repoDir / "packages/lakeport-web"
+def hostDir : System.FilePath := webPkgDir / "host"
+def browser2Dir : System.FilePath := webPkgDir / "browser2"
+def tests2Dir : System.FilePath := webPkgDir / "tests2"
+def demo2Dir : System.FilePath := webPkgDir / "demo2"
+def demoWasmDir : System.FilePath := demo2Dir / "wasm"
+def ce2Dir : System.FilePath := repoDir / "experiments/component-view-producer/entry2-root"
+def cvpDir : System.FilePath := repoDir / "experiments/component-view-producer"
+def parentS3Verification : System.FilePath := repoDir / "experiments/wire2-design-parent/lp2-stage3-5-wasm-verification-v1.json"
+def currentGatesFile : System.FilePath := repoDir / "experiments/demo-integration-parent/CURRENT-GATES.md"
+def retirementManifestPath : System.FilePath := repoDir / "docs/implementation/140-python-retirement-manifest.json"
+
+initialize cliDir : System.FilePath ← do
+  if let some p := ((← IO.getEnv "LAKEPORT_CLI_DIR").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk p
+  if let some binDir := (← IO.appPath).parent then
+    if let some parentDir := binDir.parent then
+      if ← (parentDir / "web-runtime/boot.mjs").pathExists then
+        return parentDir
+  return repoDir / "packages/lakeport-cli"
+def webRuntimeDir : System.FilePath := cliDir / "web-runtime"
+def shimPath : System.FilePath := hostDir / "lakeport_runtime.c"
+def lp2HeaderPath : System.FilePath := hostDir / "lakeport.h"
+
+def sdkPackages : Array System.FilePath := #[
+  repoDir / "packages/lakeport-style",
+  repoDir / "packages/lakeport-router",
+  repoDir / "packages/lakeport-effects",
+  repoDir / "packages/lakeport-json",
+  repoDir / "packages/lakeport-xml"
+]
+
+initialize s3TaskCache : System.FilePath ← configuredPath "s3TaskCache" "LAKEPORT_S3_TASK_CACHE"
+initialize s3bTaskCache : System.FilePath ← configuredPath "s3bTaskCache" "LAKEPORT_S3B_TASK_CACHE"
+initialize stage2AttemptDir : System.FilePath ← configuredPath "stage2AttemptDir" "LAKEPORT_STAGE2_ATTEMPT_DIR"
+initialize emCacheSource : System.FilePath ← configuredPath "emCacheSource" "LAKEPORT_EM_CACHE_SOURCE"
+initialize oleanBaseSource : System.FilePath ← configuredPath "oleanBaseSource" "LAKEPORT_OLEAN_BASE_SOURCE"
+
+def defaultTaskDir : System.FilePath := cacheHome / "lakeport/tasks/lean-cli-v1"
+
+def getTaskDir : IO System.FilePath := do
+  let p ← match (← IO.getEnv "LAKEPORT_TASK_DIR") with
+    | some v => pure (if (strTrim v).isEmpty then defaultTaskDir else System.FilePath.mk v)
+    | none => pure defaultTaskDir
+  if p.toString.startsWith "/dev/shm" then
+    throw <| IO.userError s!"LAKEPORT_TASK_DIR ({p}) must be disk-backed, never /dev/shm"
+  pure p
+
+
+def leanBin : System.FilePath := leanTcDir / "bin/lean"
+def leancBin : System.FilePath := leanTcDir / "bin/leanc"
+def libLeanDir : System.FilePath := leanTcDir / "lib/lean"
+
+initialize emsdkDir : System.FilePath ← do
+  if let some p ← IO.getEnv "EMSDK" then return System.FilePath.mk p
+  if let some p ← IO.getEnv "LAKEPORT_EMSDK_DIR" then return System.FilePath.mk p
+  if let .ok p := config.resources.getObjValAs? String "emsdkDir" then return System.FilePath.mk p
+  let r ← IO.Process.output {cmd := "sh", args := #["-c", "command -v emcc"]}
+  if r.exitCode == 0 then
+    let executable ← IO.FS.realPath (System.FilePath.mk r.stdout.trimAscii.toString)
+    return ((executable.parent.getD ".").parent.getD ".").parent.getD "."
+  return repoDir / ".lakeport/missing-resource-configure/emsdkDir"
+def emccBin : System.FilePath := emsdkDir / "upstream/emscripten/emcc"
+def emxxBin : System.FilePath := emsdkDir / "upstream/emscripten/em++"
+def emarBin : System.FilePath := emsdkDir / "upstream/emscripten/emar"
+def llvmNmBin : System.FilePath := emsdkDir / "upstream/bin/llvm-nm"
+initialize webrtDir : System.FilePath ← configuredPath "webrtDir" "LAKEPORT_WEBRT_DIR"
+
+/-- Versioned closure release; preserve the accepted Stage 3b archive and receipt. -/
+initialize closureReleaseDir : System.FilePath ← configuredPath "closureReleaseDir" "LAKEPORT_CLOSURE_RELEASE_DIR"
+initialize closureArchive : System.FilePath ← configuredPath "closureArchive" "LAKEPORT_CLOSURE_ARCHIVE"
+initialize stdArchive : System.FilePath ← configuredPath "stdArchive" "LAKEPORT_STD_ARCHIVE"
+def e2bArchive : System.FilePath := s3bTaskCache / "lib/libEntry2BringupClosure.a"
+
+
+/-- Expected hashes are deployment inputs; source hashes belong in build receipts. -/
+def resourcePins : Array (String × String) :=
+  match config.resources.getObjVal? "sha256" with
+  | .ok (.obj xs) => xs.toArray.filterMap fun (p, v) => v.getStr?.toOption.map (p, ·)
+  | _ => #[]
+
+def validateResource (path : System.FilePath) : IO Unit := do
+  let some (_, expected) := resourcePins.find? (fun (p, _) => p == path.toString)
+    | throw <| IO.userError s!"Configure sha256 manifest entry for {path} in LAKEPORT_TOOLCHAIN_CONFIG"
+  if expected.length != 64 || (← Ffi.sha256File path.toString) != expected then
+    throw <| IO.userError s!"Toolchain resource SHA256 mismatch: {path}"
+
+def baseLibs : Array System.FilePath := #[
+  closureArchive,
+  stdArchive,
+  webrtDir / "build/init/libInit.a",
+  webrtDir / "build/leanrt/libleanrt.a",
+  webrtDir / "build/libuv/libuv.a"
+]
+
+def locks : Array String := #[
+  (cacheHome / "lakeport/locks/pure-compile.lock").toString,
+  (cacheHome / "lakeport/locks/lean-build.lock").toString
+]
+
+def toolchainPins : Array (String × String) := #[
+  ((leanBin).toString, "bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38"),
+  ((libLeanDir / "libleanshared.so").toString, "efef27df56f2197139afe12f1a2b63913a05f1aba81ce88824c44100431ed8c4"),
+  ((libLeanDir / "libleanshared_1.so").toString, "691bf49d9e542a15808fad9d1f8c5df45860166f77efa57961b5335e65a3a0ed"),
+  ((libLeanDir / "libleanshared_2.so").toString, "141cbfdb3bc2016cd68e0bebc2e5494818213b462ed985afa6d975d4872fb8ec"),
+  ((libLeanDir / "libInit_shared.so").toString, "7831b707e868cee76c353d26649fbd8981b2f4d7e0329af55bbf4fa9e0c69350")
+]
+
+def webrtPins : Array (String × String) := #[
+  ((webrtDir / "build/init/libInit.a").toString, "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258"),
+  ((webrtDir / "build/leanrt/libleanrt.a").toString,
+    ((resourcePins.find? (fun (p, _) => p == (webrtDir / "build/leanrt/libleanrt.a").toString)).map (·.2)).getD
+      "7e64eb493758454fe14b00fb2681574f24890d3b9c965a8a3995160ca6fb0093"),
+  ((webrtDir / "build/libuv/libuv.a").toString, "4f6dded4f1a9e4ad84bd8a8890da3b2b5ab3e24377315da2c5097dda053f3a00"),
+  ((webrtDir / "build/init/cflags.txt").toString, "d903c08dabbdd7fcb913bbd16c315ab6b121972ad0564ea950220b8956b81094")
+]
+
+def historicalStage3bPins : Array (String × String) := #[
+  ((hostDir / "lp2.h").toString, "6033d2db2af52c9db3ef46d9330ef7f3027194b12791836c0fde5e5fd205aa6d"),
+  ((hostDir / "lp2_shim.c").toString, "149b64fa32d19fd26eb0b47c68cfb5ab73eb0803198d06d15679888061194e7c"),
+  ((hostDir / "renderer_host.c").toString, "af7c2ce6588e9e1e6496149cd5d4fbb99658fa380f971a37b6e2917ae6f0363d"),
+  ((wire2PureDir / "entry2-c-layout-preparation-v1/status-table-v2.json").toString, "ab8b308f56c169006472a4d066367f541d7f3fd26ef00f0e808c182a1f215e82"),
+  ((ce2Dir / "ComponentEntry2Root.lean").toString, "13b0cce5e6ae27f012c28d6fb7f9412498d925b7b3d1e51d5be3d00eff9c8a1a"),
+  ((ce2Dir / "interactive-demo-vectors-v1.json").toString, "b297e75b1c1f586eb27949eb8abd38bc0ee433769732e670451b8657dd941d1f"),
+  ((ce2Dir / "entry2-root-receipt-v1.json").toString, "d12a40e03985ee402c29ba1c8dc3e6d9738a9bb867dfc1c70309b11ef06eb22f"),
+  ((s2Dir / "stage2-native-receipt-v1.json").toString, "5def7dafdfb21223d675a41bebc42fd6c8f0fe91dd92ecd27de1cad8726c1f6c"),
+  ((repoDir / "docs/implementation/128-lp2-abi-v4-and-production-root-disposition.md").toString, "76dd4d26ed46c60ddfadc78bac010ceef57ba75155481e21ce34adffb55ade24"),
+  ((repoDir / "docs/implementation/129-lp2-stage1-verification-and-stage2-3-release.md").toString, "73da92943781874ed77df1bf55c813847ed6409c7c05750fba2256b9de4ac9b9"),
+  ((repoDir / "docs/implementation/130-lp2-stage2-verification-and-stage3-5-wasm-release.md").toString, "a302ac6a6c8f0e0862f9750b6f0549a52e9d06da57452daa281b0d32e238ba6b"),
+  ((repoDir / "docs/implementation/131-supervisor-driver-model-acceptance-with-qualifications.md").toString, "154891bcfa434b4d61b5d853430829f9b27534d5d9086a964699c3c7671e9f47"),
+  ((repoDir / "docs/implementation/132-lp2-stage3-verification-natlit-wasm32-fix-and-stage4-live-release.md").toString, "4ef4e197b0fc3944a016437f65a0cc65d4c2d92331111c8bb4a3969df501ebd0"),
+  (parentS3Verification.toString, "fbbdd41e5163ef3a50720ca632e6c499a9d02ccf0f2eade0063ceb6b3c13a71f"),
+  ((browser2Dir / "host2-prep-receipt-v1.json").toString, "81cffcc6a08b4348b7eb0c37929ebbacbb175d55b984ff46c7df9fbc4f4896b8"),
+  ((s3Dir / "stage3-5-wasm-receipt-v1.json").toString, "73d44645573af833120ef1e4b8ffc1c60d03c958f122f2a9901ae5a603a6a27c"),
+  ((s3Dir / "STAGE3-5-WASM-REPORT.md").toString, "454a20d6f1eb1763229911fb840fc8526a7a36bd59ceb862645e6f9c2a269a61"),
+  ((s3Dir / "verify-stage3.py").toString, "c118c29ceb9efadfc5e6a1abeb4e14aae2dde04fc2370b42cf8191c3eb197e3d")
+]
+
+def runtimeExports : Array String := #[
+  "lp_open", "lp_reserve", "lp_release",
+  "lp_glue_abi", "lp_wire_schema", "lp_ptr_bytes", "lp_in_cap", "lp_public_cap", "lp_held_cap",
+  "lp_min_public_cap", "lp_in_buf", "lp_lifecycle", "lp_call_token", "lp_init", "lp_dispose",
+  "lp_dispatch", "lp_output_status", "lp_public_len", "lp_held_len", "lp_public_buf", "lp_held_buf"
+]
+
+def runtimeMethods : Array String := #["HEAPU8", "wasmMemory", "stackSave", "stackRestore", "stackAlloc"]
+
+/-- Browser host interpretation uses the same C decoder/mirror as native hosts. -/
+def webHostExports : Array String := #[
+  "lp_web_accept", "lp_web_project", "lp_web_json_ptr", "lp_web_json_len", "lp_web_observe_input", "lp_codec_reset", "lp_codec_code", "lp_codec_term", "lp_codec_handle", "lp_codec_data", "lp_codec_frame", "lp_codec_record", "lp_codec_number", "lp_codec_text", "lp_codec_raw", "lp_codec_decode", "lp_codec_get", "lp_codec_span", "lp_codec_ptr", "lp_codec_len"
+]
+
+def wasmRuntimeExports : Array String := runtimeExports ++ webHostExports ++ #["lp_hmr_save", "lp_hmr_restore"]
+
+def ldflagsWasm : Array String := #[
+  "-O3", "-fwasm-exceptions", "--no-entry", "-sMODULARIZE=1", "-sEXPORT_ES6=1",
+  "-sEXPORT_NAME=createLakeportRuntime", "-sENVIRONMENT=web,node", "-sALLOW_MEMORY_GROWTH=1",
+  "-sINITIAL_MEMORY=33554432", "-sSTACK_SIZE=1048576", "-sDYNAMIC_EXECUTION=0",
+  "-sERROR_ON_UNDEFINED_SYMBOLS=1", "-Wl,--gc-sections", "--emit-symbol-map",
+  "-sEXPORTED_RUNTIME_METHODS=" ++ ",".intercalate runtimeMethods.toList
+]
+
+def wasmOptBin : System.FilePath := emsdkDir / "upstream/bin/wasm-opt"
+def wasmSplitBin : System.FilePath := emsdkDir / "upstream/bin/wasm-split"
+
+/-- Target triple folded into the content-addressed object cache key for web objects. -/
+def wasmTargetTriple : String := "wasm32-unknown-emscripten"
+
+/-- `--release` link flags: `-O3` → `-Oz` with `-Wl,--gc-sections`. When `lto = true`, app + shim `.o`
+    inputs are LLVM IR bitcode (`-flto`), so `wasm-ld` performs LTO codegen across them automatically;
+    omitting `-flto` on the `em++` driver keeps sysroot `libc.a` as native Wasm objects so prebuilt
+    non-LTO `libuv.a` rescanning `ntohs.o` does not fail with `attempt to add bitcode file after LTO`. -/
+def ldflagsWasmRelease (_lto : Bool) : Array String :=
+  ldflagsWasm.map (fun f => if f == "-O3" then "-Oz" else f)
+
+/-- Post-link `wasm-opt` feature set: Lean C uses wasm EH (`-fwasm-exceptions`); emcc 3.1.44
+    output also uses sign-ext and mutable-globals (enabled by default in its emitted modules). -/
+def wasmOptFeatureFlags : Array String :=
+  #["--enable-exception-handling", "--enable-sign-ext", "--enable-mutable-globals"]
+
+def p21Symbols : Array String := #[
+  "l_Float_ofScientific",
+  "l_UInt32_instUpwardEnumerable___lam__1",
+  "l_UInt32_instHasSize__2___lam__0"
+]
+
+def p21Strings : Array String := #["9007199254740992"]
+
+/-! ## File, JSON, Hash, and Byte-Order Helpers -/
+
+def byteLt (a b : String) : Bool :=
+  let ba := a.toUTF8
+  let bb := b.toUTF8
+  let n := min ba.size bb.size
+  let rec go (i : Nat) : Bool :=
+    if i >= n then ba.size < bb.size
+    else
+      let x := ba.get! i
+      let y := bb.get! i
+      if x == y then go (i + 1) else x < y
+  go 0
+
+def sortByteOrder (xs : Array String) : Array String :=
+  xs.qsort byteLt
+
+def saveJson (p : System.FilePath) (j : Lean.Json) : IO Unit := do
+  if let some par := p.parent then
+    IO.FS.createDirAll par
+  let tmp : System.FilePath := p.toString ++ ".tmp"
+  IO.FS.writeFile tmp (j.pretty 2 ++ "\n")
+  IO.FS.rename tmp p
+
+def loadJson (p : System.FilePath) : IO Lean.Json := do
+  let raw ← IO.FS.readFile p
+  match Lean.Json.parse raw with
+  | .ok j => pure j
+  | .error e => throw <| IO.userError s!"JSON parse error in {p}: {e}"
+
+def copyFileVerified (src dst : System.FilePath) : IO Unit := do
+  if let some par := dst.parent then
+    IO.FS.createDirAll par
+  let bytes ← IO.FS.readBinFile src
+  IO.FS.writeBinFile dst bytes
+  let h1 ← Ffi.sha256File src.toString
+  let h2 ← Ffi.sha256File dst.toString
+  if h1 != h2 then
+    throw <| IO.userError s!"copy mismatch {dst}"
+
+/-- Load optional retired-Python SHA-256 map from `docs/implementation/140-python-retirement-manifest.json`
+    (and `packages/lakeport-cli/retired-python-sha256.json`) so retired `.py` pins verify cleanly! -/
+def loadRetiredPythonHashes : IO (Array (String × String)) := do
+  let repoPfx := repoDir.toString ++ "/"
+  let normKey (k : String) : String :=
+    if k.startsWith repoPfx then strDrop k repoPfx.length else k
+  let mut acc : Array (String × String) := #[]
+  for cand in #[retirementManifestPath, cliDir / "retired-python-sha256.json"] do
+    if ← cand.pathExists then
+      try
+        let j ← loadJson cand
+        let extractMap (obj : Lean.Json) : Array (String × String) :=
+          match obj with
+          | .obj _ =>
+            (jsonObjToArray obj).foldl (init := #[]) fun arr (k, v) =>
+              match v with
+              | .str s => arr.push (normKey k, s)
+              | .obj _ =>
+                match v.getObjValAs? String "sha256" with
+                | .ok s => arr.push (normKey k, s)
+                | .error _ => arr
+              | _ => arr
+          | .arr items =>
+            items.foldl (init := #[]) fun arr item =>
+              match item.getObjValAs? String "path", item.getObjValAs? String "sha256" with
+              | .ok p, .ok s => arr.push (normKey p, s)
+              | _, _ => arr
+          | _ => #[]
+        acc := acc ++ extractMap j
+        if let .ok sub := j.getObjVal? "entries" then acc := acc ++ extractMap sub
+        if let .ok sub := j.getObjVal? "files" then acc := acc ++ extractMap sub
+        if let .ok sub := j.getObjVal? "retired" then acc := acc ++ extractMap sub
+        if let .ok sub := j.getObjVal? "retired_files" then acc := acc ++ extractMap sub
+      catch _ => pure ()
+  pure (acc.qsort (fun a b => byteLt a.1 b.1))
+
+def lookupRetiredHash (retired : Array (String × String)) (fullPath : String) : Option String := Id.run do
+  if retired.isEmpty then return none
+  let repoPfx := repoDir.toString ++ "/"
+  let rel := if fullPath.startsWith repoPfx then strDrop fullPath repoPfx.length else fullPath
+  let mut lo : Nat := 0
+  let mut hi : Nat := retired.size
+  while lo < hi do
+    let mid := (lo + hi) / 2
+    let (k, v) := retired[mid]!
+    if k == rel then return some v
+    else if byteLt k rel then lo := mid + 1
+    else hi := mid
+  for (k, v) in retired do
+    if k == fullPath then return some v
+  return none
+
+/-- Verify a pin map `[(path, expectedSha256)]`; if `allowRetiredPy` is true and a `.py` file has been
+    retired, accept its recorded SHA-256 in the retirement manifest. -/
+def checkPins (pins : Array (String × String)) (what : String) (allowRetiredPy : Bool := false) :
+    IO (Array (String × String)) := do
+  let retired ← if allowRetiredPy then loadRetiredPythonHashes else pure #[]
+  let mut got : Array (String × String) := #[]
+  let mut bad : Array String := #[]
+  for (p, want) in pins do
+    let fp := System.FilePath.mk p
+    let actualOpt : Option String ←
+      if ← fp.pathExists then
+        some <$> Ffi.sha256File p
+      else if allowRetiredPy && p.endsWith ".py" then
+        pure (lookupRetiredHash retired p)
+      else
+        pure none
+    match actualOpt with
+    | some h =>
+      got := got.push (p, h)
+      if h != want then
+        bad := bad.push s!"{p}: got {h}, expected {want}"
+    | none =>
+      bad := bad.push s!"{p}: missing (expected {want})"
+  if !bad.isEmpty then
+    throw <| IO.userError (s!"{what} pin mismatch:\n" ++ "\n".intercalate bad.toList)
+  pure got
+
+/-- Walk a directory recursively in C-locale byte order, returning `(relPath, sha256 | "symlink:<target>")`. -/
+partial def walkTree (root : System.FilePath) (excludeDirs : Array String := #[]) :
+    IO (Array (String × String)) := do
+  let rootStr := root.toString
+  let rec visit (dir : System.FilePath) (acc : Array (String × String)) : IO (Array (String × String)) := do
+    if !(← dir.pathExists) then return acc
+    let entries ← dir.readDir
+    let mut cur := acc
+    for e in entries do
+      let name := e.fileName
+      let p := e.path
+      let pStr := p.toString
+      let sym ← Ffi.isSymlink pStr
+      if sym then
+        let target ← Ffi.readLink pStr
+        let rel := if pStr.startsWith (rootStr ++ "/") then strDrop pStr (rootStr.length + 1) else name
+        cur := cur.push (rel, "symlink:" ++ target)
+      else if ← p.isDir then
+        if !excludeDirs.contains name then
+          cur ← visit p cur
+      else
+        let h ← Ffi.sha256File pStr
+        let rel := if pStr.startsWith (rootStr ++ "/") then strDrop pStr (rootStr.length + 1) else name
+        cur := cur.push (rel, h)
+    return cur
+  let raw ← visit root #[]
+  return raw.qsort fun a b => byteLt a.1 b.1
+
+/-! ## Toolchain Environment, Dual `flock`, and Subprocess Runners -/
+
+def cflagsWasm : IO (Array String) := do
+  let raw ← IO.FS.readFile (webrtDir / "build/init/cflags.txt")
+  let replaced := (strTrim raw).replace "/dev/shm/lakeport-web-runtime" webrtDir.toString
+  pure <| (replaced.splitOn " ").filter (fun s => !s.isEmpty) |>.toArray
+
+/-- `--release` object flags: the pinned runtime cflags with `-O3` → `-Oz`, plus `-flto` when `lto`
+    (`-ffunction-sections -fdata-sections` are already part of the pinned cflags). -/
+def cflagsWasmRelease (lto : Bool) : IO (Array String) := do
+  let fl := (← cflagsWasm).map (fun f => if f == "-O3" then "-Oz" else f)
+  let fl := if fl.contains "-ffunction-sections" then fl else fl.push "-ffunction-sections"
+  let fl := if fl.contains "-fdata-sections" then fl else fl.push "-fdata-sections"
+  pure (if lto then fl.push "-flto" else fl)
+
+def strictShimFlags : IO (Array String) := do
+  let fl ← cflagsWasm
+  pure <| (fl.filter (· != "-w")) ++ #["-std=c11", "-Wall", "-Wextra", "-Werror"]
+
+def ensureDirs : IO (System.FilePath × System.FilePath × System.FilePath × System.FilePath) := do
+  let task ← getTaskDir
+  let tmp := task / "tmp"
+  let emCache := task / "em-cache"
+  IO.FS.createDirAll task
+  IO.FS.createDirAll tmp
+  IO.FS.createDirAll (cacheHome / "lakeport/locks")
+  pure (task, tmp, emCache, oleanBaseSource)
+
+def ensureInputs : IO System.FilePath := do
+  let (_, _, emCache, oleanBase) ← ensureDirs
+  if !(← oleanBase.pathExists) then
+    throw <| IO.userError s!"Runtime module directory does not exist: {oleanBase}"
+  for (name, src, dst) in #[("em-cache", emCacheSource, emCache)] do
+    if !(← dst.pathExists) then
+      let before ← walkTree src
+      let out ← IO.Process.output { cmd := "cp", args := #["-a", src.toString, dst.toString] }
+      if out.exitCode != 0 then
+        throw <| IO.userError s!"copy {name} failed: {out.stderr}"
+      let afterDst ← walkTree dst
+      let afterSrc ← walkTree src
+      if afterDst != before || afterSrc != before then
+        throw <| IO.userError s!"{name} copy differs from its source"
+  pure oleanBase
+
+def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (String × Option String)) := do
+  let (_, tmp, emCache, _) ← ensureDirs
+  let curPath := (← IO.getEnv "PATH").getD "/usr/local/bin:/usr/bin:/bin"
+  let newPath := s!"{emsdkDir / "upstream/emscripten"}:{emsdkDir / "upstream/bin"}:{curPath}"
+  let tmpStr := tmp.toString
+  let base : Array (String × Option String) := #[
+    ("TMPDIR", some tmpStr),
+    ("TEMP", some tmpStr),
+    ("TMP", some tmpStr),
+    ("EM_TMPDIR", some tmpStr),
+    ("EM_CACHE", some emCache.toString),
+    ("EM_CONFIG", some (emsdkDir / ".emscripten").toString),
+    ("EMSDK", some emsdkDir.toString),
+    ("JOBS", some "1"),
+    ("EMCC_CORES", some "1"),
+    ("MAKEFLAGS", some "-j1"),
+    ("CMAKE_BUILD_PARALLEL_LEVEL", some "1"),
+    ("LC_ALL", some "C"),
+    ("PATH", some newPath),
+    ("LD_PRELOAD", none),
+    ("LD_AUDIT", none),
+    ("LEAN_SYSROOT", none)
+  ]
+  pure (base ++ extra)
+
+def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900) : String × Array String :=
+  ("/usr/bin/flock", #[locks[0]!, "/usr/bin/flock", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
+
+structure RunLeanResult where
+  exitCode : UInt32
+  output : String
+  seconds : Float
+  argv : Array String
+  deriving Repr
+
+/-- Run pinned `lean -j1` under both coordination locks with toolchain pins verified before and after. -/
+def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
+    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
+  let _ ← ensureDirs
+  let before ← checkPins toolchainPins "toolchain"
+  let (cmd, fullArgs) := lockedArgv leanBin.toString (#["-j1"] ++ args) timeoutSec
+  let lp := ":".intercalate (leanPath.map (·.toString)).toList
+  let envVars ← buildEnv #[("LEAN_PATH", some lp)]
+  let t0 ← Ffi.nowMs
+  let res ← IO.Process.output {
+    cmd := cmd
+    args := fullArgs
+    cwd := some cwd
+    env := envVars
+  }
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  let after ← checkPins toolchainPins "toolchain (after)"
+  if before != after then
+    throw <| IO.userError "toolchain pins changed during a Lean invocation"
+  let combined := res.stdout ++ res.stderr
+  if let some lf := logFile then
+    if let some par := lf.parent then IO.FS.createDirAll par
+    IO.FS.writeFile lf combined
+  pure {
+    exitCode := res.exitCode
+    output := combined
+    seconds := dt
+    argv := #[cmd] ++ fullArgs
+  }
+
+/-- Run Lean inside an existing compile lock scope. Caller checks toolchain pins. -/
+def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
+    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
+  let _ ← ensureDirs
+  let cmd := "/usr/bin/timeout"
+  let fullArgs := #[toString timeoutSec, leanBin.toString, "-j1"] ++ args
+  let lp := ":".intercalate (leanPath.map (·.toString)).toList
+  let envVars ← buildEnv #[("LEAN_PATH", some lp)]
+  let t0 ← Ffi.nowMs
+  let res ← IO.Process.output {
+    cmd := cmd
+    args := fullArgs
+    cwd := some cwd
+    env := envVars
+  }
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  let combined := res.stdout ++ res.stderr
+  if let some lf := logFile then
+    if let some par := lf.parent then IO.FS.createDirAll par
+    IO.FS.writeFile lf combined
+  pure {
+    exitCode := res.exitCode
+    output := combined
+    seconds := dt
+    argv := #[cmd] ++ fullArgs
+  }
+
+structure RunEmResult where
+  exitCode : UInt32
+  stdout : String
+  stderr : String
+  seconds : Float
+  argv : Array String
+  deriving Repr
+
+/-- Run `emcc` / `em++` under both coordination locks with `EMCC_CORES=1`. -/
+def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
+    (timeoutSec : Nat := 3600) : IO RunEmResult := do
+  let _ ← ensureDirs
+  let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
+  let envVars ← buildEnv
+  let t0 ← Ffi.nowMs
+  let res ← IO.Process.output {
+    cmd := cmd
+    args := fullArgs
+    cwd := cwd
+    env := envVars
+  }
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  pure {
+    exitCode := res.exitCode
+    stdout := res.stdout
+    stderr := res.stderr
+    seconds := dt
+    argv := #[cmd] ++ fullArgs
+  }
+
+/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
+    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
+    critical section. The holder is `flock A flock B timeout N sh -c 'echo …; read _'`; it releases
+    when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
+    locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
+def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
+  IO.FS.createDirAll (cacheHome / "lakeport/locks")
+  let hasFlock ← (System.FilePath.mk "/usr/bin/flock").pathExists
+  let hasTimeout ← (System.FilePath.mk "/usr/bin/timeout").pathExists
+  if !hasFlock || !hasTimeout then
+    return ← act
+  let child ← IO.Process.spawn {
+    cmd := "/usr/bin/flock"
+    args := #[locks[0]!, "/usr/bin/flock", locks[1]!, "/usr/bin/timeout", toString timeoutSec,
+              "/bin/sh", "-c", "echo LAKEPORT_LOCKS_HELD; read _lakeport_release || true"]
+    stdin := .piped
+    stdout := .piped
+    stderr := .inherit
+  }
+  let line ← child.stdout.getLine
+  if strTrim line != "LAKEPORT_LOCKS_HELD" then
+    let _ ← child.wait
+    throw <| IO.userError s!"could not acquire compile locks {locks}"
+  let release : IO Unit := do
+    try
+      child.stdin.putStrLn "release"
+      child.stdin.flush
+    catch _ => pure ()
+    let _ ← child.wait
+  try
+    let r ← act
+    release
+    pure r
+  catch e =>
+    release
+    throw e
+
+/-- Run `emcc`/`em++` WITHOUT taking the locks; only valid inside `withCompileLocks`. -/
+def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
+    (timeoutSec : Nat := 3600) : IO RunEmResult := do
+  let envVars ← buildEnv
+  let t0 ← Ffi.nowMs
+  let res ← IO.Process.output {
+    cmd := "/usr/bin/timeout"
+    args := #[toString timeoutSec, tool.toString] ++ args
+    cwd := cwd
+    env := envVars
+  }
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  pure {
+    exitCode := res.exitCode
+    stdout := res.stdout
+    stderr := res.stderr
+    seconds := dt
+    argv := #[tool.toString] ++ args
+  }
+
+/-! ## Minimal WebAssembly Binary Reader (export section) -/
+
+/-- Decode an unsigned LEB128 at `i`, returning `(value, nextIndex)`. -/
+def readUleb (b : ByteArray) (i : Nat) : Option (Nat × Nat) := Id.run do
+  let mut j := i
+  let mut shift := 0
+  let mut acc := 0
+  while j < b.size && shift < 64 do
+    let byte := (b.get! j).toNat
+    acc := acc + ((byte % 128) <<< shift)
+    j := j + 1
+    if byte < 128 then
+      return some (acc, j)
+    shift := shift + 7
+  return none
+
+/-- Parse the export section of a wasm module: `(name, kind)` with kind 0=func 1=table 2=mem 3=global 4=tag. -/
+def wasmExports (b : ByteArray) : Except String (Array (String × Nat)) := do
+  if b.size < 8 || b.get! 0 != 0x00 || b.get! 1 != 0x61 || b.get! 2 != 0x73 || b.get! 3 != 0x6d then
+    throw "not a wasm module (bad magic)"
+  let mut i := 8
+  let mut out : Array (String × Nat) := #[]
+  while i < b.size do
+    let sid := (b.get! i).toNat
+    let some (sz, j) := readUleb b (i + 1) | throw s!"bad section size at {i}"
+    let stop := j + sz
+    if stop > b.size then throw s!"truncated section {sid} at {i}"
+    if sid == 7 then
+      let some (cnt, k0) := readUleb b j | throw "bad export count"
+      let mut k := k0
+      for _ in [0:cnt] do
+        let some (nlen, k1) := readUleb b k | throw "bad export name length"
+        if k1 + nlen >= stop then throw "truncated export entry"
+        let name := (String.fromUTF8? (b.extract k1 (k1 + nlen))).getD "<invalid-utf8>"
+        let kind := (b.get! (k1 + nlen)).toNat
+        let some (_, k2) := readUleb b (k1 + nlen + 1) | throw "bad export index"
+        out := out.push (name, kind)
+        k := k2
+      return out
+    i := stop
+  return out
+
+/-! ## GNU/SysV/BSD `.a` Archive Reader (for Stage 3b verification & provenance) -/
+
+private def sliceAscii (ba : ByteArray) (start stop : Nat) : String :=
+  String.fromUTF8! (ba.extract start stop)
+
+private def trimRightSpaces (s : String) : String :=
+  strDropRightWhile s (fun c => c == ' ' || c == '\n' || c == '\r' || c == '\x00')
+
+private def findByteFrom (ba : ByteArray) (b : UInt8) (start : Nat) : Option Nat := Id.run do
+  let mut i := start
+  while i < ba.size do
+    if ba.get! i == b then return some i
+    i := i + 1
+  return none
+
+/-- Parse a GNU/SysV/BSD `ar` archive into `(memberName, memberBytes)`, skipping `/` and `//` tables. -/
+def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
+  let data ← IO.FS.readBinFile path
+  if data.size < 8 || sliceAscii data 0 8 != "!<arch>\n" then
+    throw <| IO.userError s!"not an ar archive: {path}"
+  let mut i : Nat := 8
+  let mut longnames := ByteArray.empty
+  let mut out : Array (String × ByteArray) := #[]
+  while i + 60 <= data.size do
+    if data.get! (i + 58) != 0x60 || data.get! (i + 59) != 0x0a then
+      throw <| IO.userError s!"bad ar header at {i} in {path}"
+    let rawName := trimRightSpaces (sliceAscii data i (i + 16))
+    let sizeStr := strTrim (sliceAscii data (i + 48) (i + 58))
+    let sz ← match sizeStr.toNat? with
+      | some n => pure n
+      | none => throw <| IO.userError s!"bad ar member size '{sizeStr}' in {path}"
+    let bodyStart := i + 60
+    let bodyEnd := bodyStart + sz
+    if bodyEnd > data.size then
+      throw <| IO.userError s!"truncated ar member at {i} in {path}"
+    let body := data.extract bodyStart bodyEnd
+    i := bodyEnd + (sz % 2)
+    if rawName == "/" || rawName == "/SYM64/" then
+      continue
+    if rawName == "//" then
+      longnames := body
+      continue
+    if rawName.startsWith "#1/" then
+      if let some n := (strDrop rawName 3).toNat? then
+        let mname := trimRightSpaces (sliceAscii body 0 n)
+        out := out.push (mname, body.extract n body.size)
+      continue
+    let afterSlash := strDrop rawName 1
+    if rawName.startsWith "/" && !afterSlash.isEmpty && afterSlash.all Char.isDigit then
+      if let some off := afterSlash.toNat? then
+        let endIdx := (findByteFrom longnames 0x0a off).getD longnames.size
+        let mname := strDropRightWhile (sliceAscii longnames off endIdx) (· == '/')
+        out := out.push (mname, body)
+      continue
+    let cleanName := strDropRightWhile rawName (· == '/')
+    out := out.push (cleanName, body)
+  pure out
+
+end LakeportCli.Toolchain

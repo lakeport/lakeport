@@ -1,0 +1,32 @@
+.in { width: 1in }
+.cm { width: 2.54cm }
+.mm { width: 25.4mm }
+.q { width: 101.6Q }
+.pc { width: 6pc }
+.pt { width: 72pt }
+.px { width: 96px }
+.upper-in { width: 1IN }
+.upper-cm { width: 2.54CM }
+.upper-mm { width: 25.4MM }
+.upper-q { width: 101.6q }
+.upper-pc { width: 6PC }
+.upper-pt { width: 72PT }
+.upper-px { width: 96PX }
+.sum { width: calc(1in - 2pc) }
+.minimum { width: min(1in, 3cm) }
+.maximum { width: max(25.4mm, 100px) }
+.clamped { width: clamp(2pc, 4cm, 1in) }
+.percentage { width: calc(1in + 10%) }
+.variable { --unit: 2.54cm; width: calc(var(--unit) / 2) }
+.consumers { margin-left: -1pc; padding-top: 1cm; font: italic 700 1pc/150% serif }
+.overflow-in { width: 1e38in }
+.overflow-cm { width: 1e38cm }
+.overflow-pc { width: 1e38pc }
+.overflow-font { font-size: 1e38in }
+.negative { width: 70px; width: -1e38in }
+.keep { font-family: "Owned Length Destination"; width: 37px }
+@supports (width: 1in) { .cap-in { width: 91px } }
+@supports (width: 1cm) { .cap-cm { width: 92px } }
+@supports (width: 1mm) { .cap-mm { width: 93px } }
+@supports (width: 1Q) { .cap-q { width: 94px } }
+@supports (width: 1pc) { .cap-pc { width: 95px } }

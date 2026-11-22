@@ -1,0 +1,301 @@
+import Std.Data.HashMap
+import Lean.Data.Json
+import LakeportCli.Ffi
+import LakeportCli.Types
+import LakeportCli.Toolchain
+import LakeportCli.Project
+import LakeportCli.Config
+import LakeportCli.Pipeline
+
+namespace LakeportCli.Build
+
+def rootModuleName : String := "LakeportAppRoot"
+
+def runtimeFiles : Array String := #[
+  "runtime-abi.mjs", "canonical-codec.mjs", "wire2.mjs", "element.mjs", "view-mirror.mjs", "messages.mjs", "dom-renderer.mjs", "hydration-scheduler.mjs", "boot.mjs", "legacy-websockets.mjs"
+]
+
+def containsSubstr (s sub : String) : Bool :=
+  (s.splitOn sub).length > 1
+
+def countSubstrStr (s sub : String) : Nat :=
+  if sub.isEmpty then 0 else (s.splitOn sub).length - 1
+
+def countSubBytes (hay needle : ByteArray) : Nat := Id.run do
+  let n := hay.size
+  let m := needle.size
+  if m == 0 || m > n then return 0
+  let limit := n - m
+  let b0 := needle.get! 0
+  let mut hits : Nat := 0
+  let mut i : Nat := 0
+  while i <= limit do
+    if hay.get! i == b0 then
+      let mut eq := true
+      let mut j : Nat := 1
+      while j < m do
+        if hay.get! (i + j) != needle.get! j then
+          eq := false
+          break
+        j := j + 1
+      if eq then
+        hits := hits + 1
+        i := i + m
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return hits
+
+def htmlEscape (s : String) : String :=
+  (((s.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;").replace "\"" "&quot;"
+
+def jsonFloat (x : Float) : Lean.Json :=
+  match Lean.JsonNumber.fromFloat? x with
+  | .inr n => .num n
+  | .inl _ => .num 0
+
+def jsonNat (n : Nat) : Lean.Json :=
+  .num n
+
+/-- Resolve a path for human-readable diagnostic display relative to `cwd` when inside `cwd`. -/
+def relDisplay (path : System.FilePath) : IO String := do
+  let cwd ← IO.currentDir
+  let realCwd ← try IO.FS.realPath cwd catch _ => pure cwd
+  let realPath ← try IO.FS.realPath path catch _ =>
+    if path.isAbsolute then pure path else pure (realCwd / path)
+  let cwdPfx := if realCwd.toString.endsWith "/" then realCwd.toString else realCwd.toString ++ "/"
+  let pStr := realPath.toString
+  if pStr.startsWith cwdPfx then
+    pure (strDrop pStr cwdPfx.length)
+  else
+    pure pStr
+
+partial def removeDirRecursiveIfExists (dir : System.FilePath) : IO Unit := do
+  if ← dir.pathExists then
+    let sym ← Ffi.isSymlink dir.toString
+    if sym then
+      IO.FS.removeFile dir
+    else if ← dir.isDir then
+      for e in (← dir.readDir) do
+        removeDirRecursiveIfExists e.path
+      IO.FS.removeDir dir
+    else
+      IO.FS.removeFile dir
+
+partial def listFilesRelSorted (root : System.FilePath) : IO (Array String) := do
+  let rootPfx := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
+  let rec walk (d : System.FilePath) (acc : Array String) : IO (Array String) := do
+    if !(← d.pathExists) then return acc
+    let mut cur := acc
+    for e in (← d.readDir) do
+      if ← e.path.isDir then
+        cur ← walk e.path cur
+      else
+        let pStr := e.path.toString
+        let rel := if pStr.startsWith rootPfx then strDrop pStr rootPfx.length else e.fileName
+        cur := cur.push rel
+    return cur
+  let files ← walk root #[]
+  pure (Toolchain.sortByteOrder files)
+
+structure BuildResult where
+  app : Package
+  packages : Array Package
+  target : String
+  order : Array String
+  linkModules : Array String
+  diags : Array Diag
+  cssOutDir : System.FilePath
+  bundleCssSha256 : String
+  bundleLpcssSha256 : String
+  distDir : System.FilePath
+  wasmPath : Option System.FilePath := none
+  wasmBytes : Nat := 0
+  wasmSha256 : String := ""
+  wasmGzipBytes : Nat := 0
+  release : Bool := false
+  objCacheHits : Nat := 0
+  objCacheMisses : Nat := 0
+  ssgRoutes : Nat := 0
+  apkPath : Option System.FilePath := none
+  apkBytes : Nat := 0
+  appBundlePath : Option System.FilePath := none
+  linuxBinPath : Option System.FilePath := none
+  windowsExePath : Option System.FilePath := none
+  windowsExeBytes : Nat := 0
+  nativeDir : Option System.FilePath := none
+  nativeSourcesCount : Nat := 0
+  tailwindActive : Bool := false
+  phaseTimings : Array Pipeline.PhaseTiming := #[]
+  config : Option Config.ResolvedConfig := none
+  reportJson : Lean.Json
+  deriving Inhabited
+
+structure PipelineState where
+  app : Package
+  packages : Array Package
+  target : String
+  precheck : Bool
+  requireEntry : Bool
+  quiet : Bool
+  command : String := "build"
+  release : Bool := false
+  config : Config.ResolvedConfig
+  pipeline : Pipeline.PipelineInstance
+  dotDir : System.FilePath
+  genDir : System.FilePath
+  buildDir : System.FilePath
+  oleanDir : System.FilePath
+  cDir : System.FilePath
+  diags : Array Diag := #[]
+  base : Array String := #[]
+  modules : Std.HashMap String Module := {}
+  moduleNames : Array String := #[]
+  globalSheets : Array Sheet := #[]
+  globalSet : Array String := #[]
+  themeColors : Array String := #[]
+  tailwindActive : Bool := false
+  tailwindMeta : Option Lean.Json := none
+  cssDependencies : Array System.FilePath := #[]
+  discoveredFonts : Array Assets.FontRecord := #[]
+  cssCache : Std.HashMap String (Option Sheet) := {}
+  localSheets : Array Sheet := #[]
+  lpResults : Std.HashMap String LpResult := {}
+  cssOutDir : System.FilePath := ""
+  bundleCssSha256 : String := ""
+  bundleLpcssSha256 : String := ""
+  nativeRulesCount : Nat := 0
+  nativeKeyframesCount : Nat := 0
+  nativeSkippedCount : Nat := 0
+  cssReportJson : Lean.Json := Lean.Json.mkObj []
+  rootMod : Option Module := none
+  allModules : Std.HashMap String Module := {}
+  deps : Std.HashMap String (Array String) := {}
+  order : Array String := #[]
+  phases : Array (String × Lean.Json) := #[]
+
+def logLine (st : PipelineState) (msg : String) : IO Unit := do
+  if !st.quiet then
+    IO.println msg
+
+def pushErr (st : PipelineState) (file : String) (line col : Nat) (msg : String) (code : String := "lakeport") : PipelineState :=
+  { st with diags := st.diags.push { file, line, col, message := msg, code, severity := "error" } }
+
+def failIfErrors (st : PipelineState) (phase : String) : Except CliError Unit :=
+  if st.diags.any (·.severity == "error") then
+    .error (.buildFailed st.diags phase)
+  else
+    .ok ()
+
+def setPhase (st : PipelineState) (k : String) (v : Lean.Json) : PipelineState :=
+  let filtered := st.phases.filter (fun (ek, _) => ek != k)
+  { st with phases := filtered.push (k, v) }
+
+def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Option (Nat × Package × String) := Id.run do
+  let fStr := realFile.toString
+  let mut best : Option (Nat × Package × String) := none
+  for i in [0:packages.size] do
+    let pkg := packages[i]!
+    let srcPfx := if pkg.srcDir.toString.endsWith "/" then pkg.srcDir.toString else pkg.srcDir.toString ++ "/"
+    if fStr.startsWith srcPfx then
+      let rel := strDrop fStr srcPfx.length
+      match best with
+      | none => best := some (i, pkg, rel)
+      | some (_, prevPkg, _) =>
+        if pkg.srcDir.toString.length > prevPkg.srcDir.toString.length then
+          best := some (i, pkg, rel)
+  return best
+
+def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bool) (requireEntry : Bool)
+    (quiet : Bool := false) (command : String := "build") (release : Bool := false)
+    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) :
+    IO (Except CliError PipelineState) := do
+  match ← Project.loadPackage projectDir with
+  | .error e => return .error e
+  | .ok app =>
+    let baseCfg ← match ← Config.loadResolvedConfig app command target release with
+      | .ok c => pure c
+      | .error e => return .error e
+    let pipeInst ← match ← Pipeline.PipelineInstance.create baseCfg extraPlugins with
+      | .ok p => pure p
+      | .error e => return .error e
+    let packages := Project.allPackages app
+    let dot := app.root / ".lakeport"
+    let genDir := dot / (if target == "web" then "gen" else s!"gen-{target}")
+    let buildDir := dot / "build" / target
+    return .ok {
+      app
+      packages
+      target
+      precheck
+      requireEntry
+      quiet
+      command
+      release
+      config := pipeInst.config
+      pipeline := pipeInst
+      dotDir := dot
+      genDir
+      buildDir
+      oleanDir := buildDir / "olean"
+      cDir := buildDir / "c"
+    }
+
+
+def tailStr (s : String) (n : Nat) : String :=
+  if s.length > n then strDrop s (s.length - n) else s
+
+def headStr (s : String) (n : Nat) : String :=
+  if s.length > n then strTake s n else s
+
+/-- Keep leading `error:` diagnostics before long linker command echoes. -/
+def summarizeStderr (s : String) (maxChars : Nat) : String :=
+  let errLines := (s.splitOn "\n").filter fun l =>
+    (l.splitOn "error:").length > 1 || (l.splitOn "Error:").length > 1
+  if errLines.isEmpty then headStr (strTrim s) maxChars
+  else headStr ("\n".intercalate errLines) maxChars
+
+/-- Binaryen `-Oz` (`merge-similar-functions`) prefixes merged helper symbols in `--emit-symbol-map`
+    with `byn$<pass>$<origSymbol>` (e.g. `byn$mgfn-shared$_init_l_Lean_Parser_...`). Strip only that
+    `byn$<pass>$` wrapper when preparing the symbol-audit input so `VerifyStage3b.auditBundleSymbols`
+    attributes merged functions to their true `llvm-nm` definer in `.a`/`.o` without masking any
+    forbidden symbol name. -/
+def normalizeBinaryenSymbolMap (symText : String) : String :=
+  let lines := (symText.splitOn "\n").map fun line =>
+    let parts := line.splitOn ":"
+    if parts.length < 2 then line
+    else
+      let idx := parts[0]!
+      let name := ":".intercalate (parts.drop 1)
+      let norm :=
+        if name.startsWith "byn$" then
+          let ds := (strDrop name 4).splitOn "$"
+          if ds.length >= 2 && !ds[0]!.isEmpty then "$".intercalate (ds.drop 1) else name
+        else name
+      idx ++ ":" ++ norm
+  "\n".intercalate lines
+
+def setTop (j : Lean.Json) (k : String) (v : Lean.Json) : Lean.Json :=
+  match j with
+  | .obj _ => j.setObjVal! k v
+  | _ => Lean.Json.mkObj [(k, v)]
+
+
+def fileSize (p : System.FilePath) : IO Nat := do
+  return (← p.metadata).byteSize.toNat
+
+/-- `gzip -9 -n -k -f <p>` (keeps the original, deterministic header); returns `(rawBytes, gzBytes)`. -/
+def gzipKeep (p : System.FilePath) : IO (Except String (Nat × Nat)) := do
+  let r ← IO.Process.output { cmd := "gzip", args := #["-9", "-n", "-k", "-f", p.toString] }
+  if r.exitCode != 0 then
+    return .error s!"gzip -9 -k -f {p} failed (exit {r.exitCode}): {r.stderr}"
+  let gz : System.FilePath := p.toString ++ ".gz"
+  return .ok ((← fileSize p), (← fileSize gz))
+
+
+def isSafeRelFile (f : String) : Bool :=
+  !f.isEmpty && !f.startsWith "/" && (f.splitOn "..").length == 1 && (f.splitOn "\\").length == 1
+
+
+end LakeportCli.Build

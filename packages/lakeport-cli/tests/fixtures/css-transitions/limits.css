@@ -1,0 +1,5 @@
+.five { transition: opacity 100ms linear 10ms, background-color 200ms ease-in -20ms, transform 300ms ease-out, color 400ms ease-in-out, border-color 500ms steps(3, jump-end); }
+.huge-steps { transition-property: opacity; transition-timing-function: steps(2147483648, end); }
+.huge-duration { transition: opacity 1e100s; }
+.huge-delay { transition: opacity 100ms linear -1e100s; }
+.negative-huge-duration { transition: opacity 150ms linear; transition-duration: -1e100s; }

@@ -1,0 +1,147 @@
+[
+  {
+    "id": "enabled-not-disabled",
+    "candidate": "not-disabled:opacity-100",
+    "target": "enabled",
+    "property": "opacity"
+  },
+  {
+    "id": "disabled-not-disabled",
+    "candidate": "not-disabled:opacity-100",
+    "target": "disabled",
+    "property": "opacity"
+  },
+  {
+    "id": "has-child-yes",
+    "candidate": "has-[>_.choice]:bg-teal-600",
+    "target": "anchor",
+    "property": "background-color"
+  },
+  {
+    "id": "has-child-no",
+    "candidate": "has-[>_.choice]:bg-teal-600",
+    "target": "later",
+    "property": "background-color"
+  },
+  {
+    "id": "has-next-yes",
+    "candidate": "has-[+_.peer]:border-2",
+    "target": "anchor",
+    "property": "border-top-width"
+  },
+  {
+    "id": "has-next-no",
+    "candidate": "has-[+_.peer]:border-2",
+    "target": "later",
+    "property": "border-top-width"
+  },
+  {
+    "id": "group-has-yes",
+    "candidate": "group-has-[>_.choice]:opacity-50",
+    "target": "child",
+    "property": "opacity"
+  },
+  {
+    "id": "group-has-no",
+    "candidate": "group-has-[>_.choice]:opacity-50",
+    "target": "outside-leaf",
+    "property": "opacity"
+  },
+  {
+    "id": "peer-has-yes",
+    "candidate": "peer-has-[>_.deep]:opacity-75",
+    "target": "enabled",
+    "property": "opacity"
+  },
+  {
+    "id": "peer-has-no",
+    "candidate": "peer-has-[>_.deep]:opacity-75",
+    "target": "child",
+    "property": "opacity"
+  },
+  {
+    "id": "data-label-i-yes",
+    "candidate": "data-[label=abc_i]:bg-teal-600",
+    "target": "anchor",
+    "property": "background-color"
+  },
+  {
+    "id": "data-label-i-no",
+    "candidate": "data-[label=abc_i]:bg-teal-600",
+    "target": "peer",
+    "property": "background-color"
+  },
+  {
+    "id": "dark-ancestor-yes",
+    "candidate": "dark:bg-teal-600",
+    "target": "peer",
+    "property": "background-color"
+  },
+  {
+    "id": "dark-ancestor-no",
+    "candidate": "dark:bg-teal-600",
+    "target": "peer",
+    "property": "background-color",
+    "rootTheme": "light"
+  },
+  {
+    "id": "data-not-absent",
+    "candidate": "not-data-[state=busy]:bg-teal-50",
+    "target": "child",
+    "property": "background-color"
+  },
+  {
+    "id": "data-not-busy",
+    "candidate": "not-data-[state=busy]:bg-teal-50",
+    "target": "child",
+    "property": "background-color",
+    "targetData": {
+      "state": "busy"
+    }
+  },
+  {
+    "id": "not-off-yes",
+    "candidate": "not-[.off]:font-bold",
+    "target": "enabled",
+    "property": "font-weight"
+  },
+  {
+    "id": "not-off-no",
+    "candidate": "not-[.off]:font-bold",
+    "target": "enabled",
+    "property": "font-weight",
+    "addClasses": [
+      "off"
+    ]
+  },
+  {
+    "id": "data-word-token",
+    "candidate": "data-[words~=beta]:font-bold",
+    "target": "root",
+    "property": "font-weight"
+  },
+  {
+    "id": "data-dash-prefix",
+    "candidate": "data-[mode|=dark]:text-teal-700",
+    "target": "root",
+    "property": "color"
+  },
+  {
+    "id": "data-prefix",
+    "candidate": "data-[mode^=dark]:opacity-75",
+    "target": "root",
+    "property": "opacity"
+  },
+  {
+    "id": "data-suffix",
+    "candidate": "data-[mode$=mode]:border-2",
+    "target": "root",
+    "property": "border-top-width"
+  },
+  {
+    "id": "data-substring",
+    "candidate": "data-[mode*=ark]:bg-teal-50",
+    "target": "root",
+    "property": "background-color"
+  }
+]

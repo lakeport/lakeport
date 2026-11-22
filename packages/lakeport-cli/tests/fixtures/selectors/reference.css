@@ -1,0 +1,150 @@
+@layer base, cases;
+@property --oracle-paint { syntax: "*"; inherits: false; initial-value: #00aa00; }
+@property --case-0 { syntax: "*"; inherits: false; }
+@property --case-1 { syntax: "*"; inherits: false; }
+@property --case-2 { syntax: "*"; inherits: false; }
+@property --case-3 { syntax: "*"; inherits: false; }
+@property --case-4 { syntax: "*"; inherits: false; }
+@property --case-5 { syntax: "*"; inherits: false; }
+@property --case-6 { syntax: "*"; inherits: false; }
+@property --case-7 { syntax: "*"; inherits: false; }
+@property --case-8 { syntax: "*"; inherits: false; }
+@property --case-9 { syntax: "*"; inherits: false; }
+@property --case-10 { syntax: "*"; inherits: false; }
+@property --case-11 { syntax: "*"; inherits: false; }
+@property --case-12 { syntax: "*"; inherits: false; }
+@property --case-13 { syntax: "*"; inherits: false; }
+@property --case-14 { syntax: "*"; inherits: false; }
+@property --case-15 { syntax: "*"; inherits: false; }
+@property --case-16 { syntax: "*"; inherits: false; }
+@property --case-17 { syntax: "*"; inherits: false; }
+@property --case-18 { syntax: "*"; inherits: false; }
+@property --case-19 { syntax: "*"; inherits: false; }
+@property --case-20 { syntax: "*"; inherits: false; }
+@property --case-21 { syntax: "*"; inherits: false; }
+@property --case-22 { syntax: "*"; inherits: false; }
+@property --case-23 { syntax: "*"; inherits: false; }
+@property --case-24 { syntax: "*"; inherits: false; }
+@property --case-25 { syntax: "*"; inherits: false; }
+@property --case-26 { syntax: "*"; inherits: false; }
+@property --case-27 { syntax: "*"; inherits: false; }
+@property --case-28 { syntax: "*"; inherits: false; }
+@property --case-29 { syntax: "*"; inherits: false; }
+@property --case-30 { syntax: "*"; inherits: false; }
+@property --case-31 { syntax: "*"; inherits: false; }
+@property --case-32 { syntax: "*"; inherits: false; }
+@property --case-33 { syntax: "*"; inherits: false; }
+@property --case-34 { syntax: "*"; inherits: false; }
+@property --case-35 { syntax: "*"; inherits: false; }
+@property --case-36 { syntax: "*"; inherits: false; }
+@property --case-37 { syntax: "*"; inherits: false; }
+@property --case-38 { syntax: "*"; inherits: false; }
+@property --case-39 { syntax: "*"; inherits: false; }
+@property --case-40 { syntax: "*"; inherits: false; }
+@property --case-41 { syntax: "*"; inherits: false; }
+@property --case-42 { syntax: "*"; inherits: false; }
+@property --case-43 { syntax: "*"; inherits: false; }
+@property --case-44 { syntax: "*"; inherits: false; }
+@property --case-45 { syntax: "*"; inherits: false; }
+@property --case-46 { syntax: "*"; inherits: false; }
+@property --case-47 { syntax: "*"; inherits: false; }
+@property --case-48 { syntax: "*"; inherits: false; }
+@property --case-49 { syntax: "*"; inherits: false; }
+@property --case-50 { syntax: "*"; inherits: false; }
+@property --case-51 { syntax: "*"; inherits: false; }
+@property --case-52 { syntax: "*"; inherits: false; }
+@property --case-53 { syntax: "*"; inherits: false; }
+@property --case-54 { syntax: "*"; inherits: false; }
+@property --case-55 { syntax: "*"; inherits: false; }
+@property --case-56 { syntax: "*"; inherits: false; }
+@property --case-57 { syntax: "*"; inherits: false; }
+@property --case-58 { syntax: "*"; inherits: false; }
+@property --case-59 { syntax: "*"; inherits: false; }
+@property --case-60 { syntax: "*"; inherits: false; }
+@property --case-61 { syntax: "*"; inherits: false; }
+@property --case-62 { syntax: "*"; inherits: false; }
+@property --case-63 { syntax: "*"; inherits: false; }
+@property --case-64 { syntax: "*"; inherits: false; }
+@property --case-65 { syntax: "*"; inherits: false; }
+@layer cases {
+.outer > .card:is(.scope .card) { --case-0: yes; }
+.scope > .outer > .card:is(.group, .later:not(.off)) { --case-1: yes; }
+:is(.outer .choice, .peer > .deep) { --case-2: yes; }
+div:not(.group, .peer) { --case-3: yes; }
+:not(.scope .card) { --case-4: yes; }
+:where(.card > .choice, .peer > .deep) { --case-5: yes; }
+:is(.group, .later):not([data-open="false"]) { --case-6: yes; }
+.card:has(> .choice[data-open=true]) { --case-7: yes; }
+.card:has(.choice + .last) { --case-8: yes; }
+.card:has(+ .peer) { --case-9: yes; }
+.card:has(~ .later > .deep) { --case-10: yes; }
+.card:has(+ .peer > .deep) { --case-11: yes; }
+.card:has(+ .peer + .later) { --case-12: yes; }
+.peer:has(~ .later > .deep) { --case-13: yes; }
+.card:not(:has(> .off)) { --case-14: yes; }
+.card:has(> :not(.off)) { --case-15: yes; }
+.card:not(:has(> .choice)) { --case-16: yes; }
+.card:is(:has(.choice), .later) { --case-17: yes; }
+:is(:not(.off), .off) { --case-18: yes; }
+.probe:not(:disabled) { --case-19: yes; }
+.probe:not([disabled]) { --case-20: yes; }
+.probe[disabled] { --case-21: yes; }
+:disabled { --case-22: yes; }
+:is() { --case-23: yes; }
+:where() { --case-24: yes; }
+:is(.group, > .bad) { --case-25: yes; }
+:where(.peer, ??bad) { --case-26: yes; }
+:not(.group, > .bad) { --case-27: yes; }
+:has() { --case-28: yes; }
+:has(> .choice,) { --case-29: yes; }
+.peer:has(+ .later:has(> .deep)) { --case-30: yes; }
+[data-label="abc" i] { --case-31: yes; }
+[data-label="abc"] { --case-32: yes; }
+[data-label="AbC" s] { --case-33: yes; }
+[DATA-LABEL="abc" i] { --case-34: yes; }
+[data-words~=beta] { --case-35: yes; }
+[data-values~="BETA"] { --case-36: yes; }
+[data-values~="alpha BETA"] { --case-37: yes; }
+[data-values~=""] { --case-38: yes; }
+[data-vt~=alpha] { --case-39: yes; }
+[data-nbsp~=alpha] { --case-40: yes; }
+[data-mode|=dark] { --case-41: yes; }
+[data-mode^=dark] { --case-42: yes; }
+[data-mode$=mode] { --case-43: yes; }
+[data-mode*=ark-mo] { --case-44: yes; }
+[data-mode^=""] { --case-45: yes; }
+[data-mode$=""] { --case-46: yes; }
+[data-mode*=""] { --case-47: yes; }
+[data-empty|=""] { --case-48: yes; }
+[data-dash|=""] { --case-49: yes; }
+[data-word="é" i] { --case-50: yes; }
+[data-word="É" i] { --case-51: yes; }
+[data-É] { --case-52: yes; }
+[data-é] { --case-53: yes; }
+[data-data-x="double"] { --case-54: yes; }
+#anchor { --case-55: yes; }
+[aria-expanded=true] { --case-56: yes; }
+[hidden]:not([hidden=until-found]) { --case-57: yes; }
+:not([hidden=until-found]) { --case-58: yes; }
+:is([data-theme=dark], [data-theme=dark] *) { --case-59: yes; }
+.outer > .probe:where([data-theme=dark], [data-theme=dark] *) { --case-60: yes; }
+.outer > .probe:not(.scope > .outer > .disabled) { --case-61: yes; }
+:is(.choice:first-child, .last:last-child) { --case-62: yes; }
+.card:has(> .choice):not(:last-child) { --case-63: yes; }
+.card:has(~ .disabled) { --case-64: yes; }
+div:has(+ button) { --case-65: yes; }
+}
+
+.probe { --where-specificity: class; color: rgb(17,34,51); }
+:where(.probe) { --where-specificity: zero; }
+#enabled { --is-specificity: id; }
+.probe:is(.enabled, #disabled) { --is-specificity: function; }
+.probe:not(.missing, #never) { --not-specificity: function; }
+#enabled { --not-specificity: id-later; }
+.card:has(> .choice, #no-such) { --has-specificity: function; }
+#anchor { --has-specificity: id-later; }
+.probe:not(:disabled)::before { content: "M"; color: rgb(0,170,0); }
+.probe:is(.disabled)::before { content: "M"; color: rgb(170,0,0); }
+
+@supports (color: red) { @media (hover: hover) { .absent:first-child:not(.off)::placeholder { color: var(--oracle-paint); } } }
+

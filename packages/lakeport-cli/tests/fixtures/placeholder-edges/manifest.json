@@ -1,0 +1,14 @@
+{
+  "schema": "lakeport.placeholder-edge-browser-fixture.v1",
+  "specification": "https://www.w3.org/TR/css-variables-1/#invalid-variables",
+  "nativeOriginalFixture": "packages/lakeport-cli/tests/fixtures/css/placeholder.css",
+  "nativeOriginalSha256": "589ee1a620f37f02c0c6e21acbea6b15089917d6afd73ad88149e8577c551962",
+  "files": {
+    "edge.css": "49e3b127a0059f6e09d277bbc1b22cf61a641039deff969717d9329d88d31130",
+    "native-fixture.css": "589ee1a620f37f02c0c6e21acbea6b15089917d6afd73ad88149e8577c551962",
+    "reference.js": "8c2121719849695f5d1bf23f1e6e9a849c106e7532c1290306643aedfbfe3795",
+    "edge-expected-chromium156-srgb.json": "740f833ce32ddc683fa546106e6b37e385fe8d490fb87078e9d8db544be280a0",
+    "native-expected-chromium156-srgb.json": "fc94b59a60a9a405d461f04aa8a70f86db78c7b59021a7e49e5142e4885ad7cf"
+  },
+  "scope": "Independent browser computed colour/opacity/registration values and sRGB Canvas conversion; no native glyph painting receipt"
+}

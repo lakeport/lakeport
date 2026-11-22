@@ -1,0 +1,32 @@
+{
+  "schema": "lakeport.placeholder-browser-expected-fixture.v1",
+  "candidateCount": 291,
+  "rowCount": 582,
+  "inputCssHashes": {
+    "nested": "3daf91c77449be44a1300744ac3bc181920068f3d4195c017e75dcb14abdfa1e",
+    "optimized": "66eaaade7a8b86316b40551047d5a177717788ab7338d364f6c83062e869992a"
+  },
+  "browserUserAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+  "devicePixelRatio": 2,
+  "gamut": {
+    "srgb": true,
+    "p3": false,
+    "rec2020": false
+  },
+  "canvasContextAttributes": {
+    "alpha": true,
+    "colorSpace": "srgb",
+    "colorType": "unorm8",
+    "desynchronized": false,
+    "toneMapping": {
+      "mode": "standard"
+    },
+    "willReadFrequently": true
+  },
+  "fixtureManifestSha256": "3a54c011f1de4fda1fc5894e215f82d10dbb5014b6f87d283905c48bd34d5ccd",
+  "expectedFileSha256": "377d547b4b4dfcd3b72f7c32ef411fee122981565c9c22450d92e4036298aec7",
+  "candidateFileSha256": "6495fc53f94ce665df9eec2f3e3834c1c9d42a9272b5ebdf14ce30dc07ee489a",
+  "scope": "Computed placeholder colour and 1px Canvas2D sRGB conversion, not glyph/native rendered parity.",
+  "capture": "T3 preview, owned tab opened and closed; no fallback browser",
+  "browserBinaryIdentity": "Managed preview browser userAgent only; executable hash unavailable"
+}

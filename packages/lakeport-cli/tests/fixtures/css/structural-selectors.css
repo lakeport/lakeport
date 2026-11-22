@@ -1,0 +1,20 @@
+@property --registered { syntax: "*"; inherits: false; initial-value: retained; }
+.item { color: #010203; }
+.item:first-child { --first: yes; }
+.item:last-child { --last: yes; }
+.item:only-child { --only: yes; }
+.item:nth-child(odd) { --odd: yes; }
+.item:nth-child(even) { --even: yes; }
+.item:nth-child(-n + 3) { --first-three: yes; }
+.item:nth-last-child(2n + 1) { --reverse-odd: yes; }
+.item:first-of-type { --first-type: yes; }
+.item:last-of-type { --last-type: yes; }
+.item:only-of-type { --only-type: yes; }
+.item:nth-of-type(2) { --second-type: yes; }
+.item:nth-last-of-type(2) { --reverse-second-type: yes; }
+.item:not(:last-child) { --not-last: yes; }
+.item:not(:first-child,:last-child) { --middle: yes; }
+:where(.parent > :not(:last-child)) { --space: yes; }
+.before + .item { --adjacent: yes; }
+.before ~ .item { --general: yes; }
+@media print { .item:nth-child(2) { --printed-second: yes; } }

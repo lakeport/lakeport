@@ -1,0 +1,15 @@
+/* Keep the no-author case free of any author ::placeholder rule. */
+input, textarea { color: #123456; }
+.inherit::placeholder { color: inherit; }
+.current::placeholder { color: currentColor; }
+.missing::placeholder { color: var(--absent); }
+.wrong { --bad: 20px; }
+.wrong::placeholder { color: var(--bad); }
+.prior-missing::placeholder { color: blue; color: var(--absent); }
+.prior-wrong { --bad: 20px; }
+.prior-wrong::placeholder { color: blue; color: var(--bad); }
+.prior-literal::placeholder { color: blue; color: not-a-color; }
+.literal-only::placeholder { color: not-a-color; }
+.missing-fallback::placeholder { color: var(--absent, blue); }
+.wrong-fallback { --bad: 20px; }
+.wrong-fallback::placeholder { color: var(--bad, blue); }

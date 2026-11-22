@@ -1,0 +1,1 @@
+@property --len{syntax:"<length>";inherits:false;initial-value:3px}html{--len:2rem;font-size:var(--len)}body{font-size:30px}html,body,#lakeport-root{width:var(--len,2rem);height:2em}

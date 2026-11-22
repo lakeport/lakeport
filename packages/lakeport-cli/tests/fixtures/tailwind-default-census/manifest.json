@@ -1,0 +1,25 @@
+{
+  "schema": "lakeport.tailwind-default-base-fixture.v1",
+  "version": "4.3.5",
+  "candidateCount": 23286,
+  "candidateFile": "default-base-4.3.5.txt",
+  "candidateSha256": "3cb9b7b736a03bf0a240301d3ef98a98d2d758e35047a245091c3f93037f35e1",
+  "inventorySha256": "df26c563c00fda3ec8f8c244a748884aec7d61d2494626f80d3ccf207d9c22a6",
+  "enumerationApi": "@tailwindcss/node.__unstable__loadDesignSystem + DesignSystem.getClassList/getVariants/parseCandidate",
+  "packageVersions": {
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/node": "4.3.5",
+    "@tailwindcss/cli": "4.3.5",
+    "@tailwindcss/oxide": "4.3.5",
+    "@tailwindcss/oxide-linux-x64-gnu": "4.3.5",
+    "@tailwindcss/oxide-wasm32-wasi": "4.3.5"
+  },
+  "variantDefinitionCount": 88,
+  "finiteModifierMetadataPairs": 312799,
+  "exclusions": [
+    "finite modifier expansion",
+    "variant combinations",
+    "infinite arbitrary and unrestricted numeric values"
+  ],
+  "evidence": "Enumeration fixture, not native support or renderer conformance"
+}

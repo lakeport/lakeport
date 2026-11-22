@@ -1,0 +1,18 @@
+{
+  "format": "lakeport-retired-python-sha256/1",
+  "package": "packages/lakeport-cli",
+  "replacement": "packages/lakeport-cli/bin/lakeport (Lean 4.35.0 standalone ELF binary)",
+  "files": {
+    "packages/lakeport-cli/bin/lakeport": "91c7aa6eab0d0c01fede50379012ab1698777fc64d8a58f917b9a5dc1d7ac7ee",
+    "packages/lakeport-cli/lakeport_cli/__init__.py": "05eded55ac5bff2fe517c33b90d810778aabcf7ece155bbf0d32d9c95f3116da",
+    "packages/lakeport-cli/lakeport_cli/build.py": "acc23545f13e03a0123cd6b4a39f20e618b3d6dd33e30aacbfb08f32127aaa65",
+    "packages/lakeport-cli/lakeport_cli/cli.py": "66d71133aab757ac1494a4f33ce293b9aa87fcf04de01063d8384d59846b0bef",
+    "packages/lakeport-cli/lakeport_cli/lp_css.py": "b2fa97cd10d3fcdd1da5f97d8ae99b6614dfa9828c15e33f476241e10b966cec",
+    "packages/lakeport-cli/lakeport_cli/lp_tsx.py": "a5d28bb910ffc7cce91a61abf91122889f86064b26e251fecc5acf395ed73cc0",
+    "packages/lakeport-cli/lakeport_cli/lpcss.py": "6c070fc168cc5e00e59934ea221b22dff2252e1f419b65d57adc04406ea78480",
+    "packages/lakeport-cli/lakeport_cli/project.py": "3702cf03c17e10726117af0859fa5e1783347413e03a0b4d630a1de7a44e317e",
+    "packages/lakeport-cli/lakeport_cli/toolchain.py": "b12382dd81f87fb784575d1c52e4ff62c099589064618945a83008e6d858c7ff",
+    "packages/lakeport-cli/lakeport_cli/utilities.py": "e98cec265093812e6e277bc0679d70e44d0c79208601b40a568a5b91fabcd38c",
+    "packages/lakeport-cli/tests/test_compiler.py": "376ac29e4f42fc55fad93994f9dc30d69515adfbefbcc6a7ea609e769bb0f785"
+  }
+}

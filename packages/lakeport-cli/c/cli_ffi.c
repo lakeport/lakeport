@@ -1,0 +1,2131 @@
+/*
+ * Lakeport CLI native C11 FFI (host compiler/bundler/dev-server).
+ *
+ * Self-contained C11 + POSIX + zlib (<zlib.h>):
+ *   1. FIPS 180-4 SHA-256 (zero OpenSSL dependency): lp_sha256_bytes, lp_sha256_file
+ *   2. Exact IEEE-754 little-endian f32 operations: lp_f32_round, lp_f32_to_bits, lp_bits_to_f32
+ *   3. Filesystem & clock helpers: lp_file_mtime_ns, lp_is_symlink, lp_readlink, lp_disk_free_bytes, lp_utc_iso8601
+ *   4. ZIP / APK reader, verifier & builder via zlib (-lz): lp_zip_read_entries, lp_zip_extract_entry, lp_zip_build_apk
+ *   5. POSIX TCP IPv4 HTTP/1.1 static + SPA server with SSE HMR (/ __lakeport_hmr) & 250ms Lean poll loop
+ */
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
+
+#include <lean/lean.h>
+#include <zlib.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+#define strncasecmp _strnicmp
+#define strcasecmp _stricmp
+#else
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+#endif
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+static lean_obj_res mk_io_err(const char *msg) {
+    return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string(msg)));
+}
+
+static lean_obj_res mk_io_err_fmt(const char *prefix, const char *detail) {
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s: %s", prefix, detail);
+    return mk_io_err(buf);
+}
+
+/* POSIX paths and HTTP control fields cannot represent embedded NUL. Lean
+ * strings can; reject them rather than operating on a shortened C prefix.
+ * Bodies and byte spans deliberately retain their length-aware paths. */
+static bool text_has_nul(b_lean_obj_arg text) {
+    size_t n = lean_string_size(text);
+    return n > 0 && memchr(lean_string_cstr(text), 0, n - 1) != NULL;
+}
+
+/* =========================================================================
+ * 1. Self-contained FIPS 180-4 SHA-256
+ * ========================================================================= */
+
+typedef struct {
+    uint32_t state[8];
+    uint64_t bitlen;
+    uint8_t data[64];
+    size_t datalen;
+} lp_sha256_ctx;
+
+static const uint32_t LP_SHA256_K[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
+
+static inline uint32_t rotr32(uint32_t x, uint32_t n) {
+    return (x >> n) | (x << (32u - n));
+}
+
+static void lp_sha256_transform(lp_sha256_ctx *ctx, const uint8_t data[64]) {
+    uint32_t m[64];
+    for (int i = 0; i < 16; i++) {
+        m[i] = ((uint32_t)data[i * 4] << 24) | ((uint32_t)data[i * 4 + 1] << 16) |
+               ((uint32_t)data[i * 4 + 2] << 8) | ((uint32_t)data[i * 4 + 3]);
+    }
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = rotr32(m[i - 15], 7) ^ rotr32(m[i - 15], 18) ^ (m[i - 15] >> 3);
+        uint32_t s1 = rotr32(m[i - 2], 17) ^ rotr32(m[i - 2], 19) ^ (m[i - 2] >> 10);
+        m[i] = m[i - 16] + s0 + m[i - 7] + s1;
+    }
+    uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
+    uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t temp1 = h + S1 + ch + LP_SHA256_K[i] + m[i];
+        uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t temp2 = S0 + maj;
+        h = g; g = f; f = e; e = d + temp1;
+        d = c; c = b; b = a; a = temp1 + temp2;
+    }
+    ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
+    ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
+}
+
+static void lp_sha256_init(lp_sha256_ctx *ctx) {
+    ctx->datalen = 0;
+    ctx->bitlen = 0;
+    ctx->state[0] = 0x6a09e667u; ctx->state[1] = 0xbb67ae85u;
+    ctx->state[2] = 0x3c6ef372u; ctx->state[3] = 0xa54ff53au;
+    ctx->state[4] = 0x510e527fu; ctx->state[5] = 0x9b05688cu;
+    ctx->state[6] = 0x1f83d9abu; ctx->state[7] = 0x5be0cd19u;
+}
+
+static void lp_sha256_update(lp_sha256_ctx *ctx, const uint8_t *data, size_t len) {
+    size_t i = 0;
+    if (ctx->datalen > 0) {
+        while (i < len && ctx->datalen < 64) {
+            ctx->data[ctx->datalen++] = data[i++];
+        }
+        if (ctx->datalen == 64) {
+            lp_sha256_transform(ctx, ctx->data);
+            ctx->bitlen += 512;
+            ctx->datalen = 0;
+        }
+    }
+    while (i + 64 <= len) {
+        lp_sha256_transform(ctx, data + i);
+        ctx->bitlen += 512;
+        i += 64;
+    }
+    while (i < len) {
+        ctx->data[ctx->datalen++] = data[i++];
+    }
+}
+
+static void lp_sha256_final_hex(lp_sha256_ctx *ctx, char hex_out[65]) {
+    size_t i = ctx->datalen;
+    ctx->bitlen += (uint64_t)ctx->datalen * 8u;
+    if (ctx->datalen < 56) {
+        ctx->data[i++] = 0x80u;
+        while (i < 56) ctx->data[i++] = 0x00u;
+    } else {
+        ctx->data[i++] = 0x80u;
+        while (i < 64) ctx->data[i++] = 0x00u;
+        lp_sha256_transform(ctx, ctx->data);
+        memset(ctx->data, 0, 56);
+    }
+    for (int k = 0; k < 8; k++) {
+        ctx->data[63 - k] = (uint8_t)((ctx->bitlen >> (k * 8)) & 0xffu);
+    }
+    lp_sha256_transform(ctx, ctx->data);
+    static const char HEX[] = "0123456789abcdef";
+    for (int w = 0; w < 8; w++) {
+        uint32_t v = ctx->state[w];
+        for (int b = 0; b < 4; b++) {
+            uint8_t byte = (uint8_t)((v >> (24 - b * 8)) & 0xffu);
+            hex_out[w * 8 + b * 2] = HEX[byte >> 4];
+            hex_out[w * 8 + b * 2 + 1] = HEX[byte & 0x0fu];
+        }
+    }
+    hex_out[64] = '\0';
+}
+
+LEAN_EXPORT lean_obj_res lp_sha256_bytes(b_lean_obj_arg ba) {
+    lp_sha256_ctx ctx;
+    lp_sha256_init(&ctx);
+    lp_sha256_update(&ctx, lean_sarray_cptr((lean_object *)ba), lean_sarray_size(ba));
+    char hex[65];
+    lp_sha256_final_hex(&ctx, hex);
+    return lean_mk_string_unchecked(hex, 64, 64);
+}
+
+LEAN_EXPORT lean_obj_res lp_sha256_file(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_sha256_file: embedded NUL in path/control text");
+    }
+    const char *path = lean_string_cstr(path_obj);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return mk_io_err_fmt("sha256File open failed", path);
+    }
+    lp_sha256_ctx ctx;
+    lp_sha256_init(&ctx);
+    uint8_t *buf = (uint8_t *)malloc(65536);
+    if (!buf) {
+        fclose(f);
+        return mk_io_err("sha256File out of memory");
+    }
+    while (1) {
+        size_t n = fread(buf, 1, 65536, f);
+        if (n > 0) lp_sha256_update(&ctx, buf, n);
+        if (n < 65536) {
+            if (ferror(f)) {
+                free(buf);
+                fclose(f);
+                return mk_io_err_fmt("sha256File read failed", path);
+            }
+            break;
+        }
+    }
+    free(buf);
+    fclose(f);
+    char hex[65];
+    lp_sha256_final_hex(&ctx, hex);
+    return lean_io_result_mk_ok(lean_mk_string_unchecked(hex, 64, 64));
+}
+
+/* =========================================================================
+ * 2. IEEE-754 little-endian f32 operations
+ * ========================================================================= */
+
+LEAN_EXPORT double lp_f32_round(double x) {
+    float fv = (float)x;
+    return (double)fv;
+}
+
+LEAN_EXPORT uint32_t lp_f32_to_bits(double x) {
+    float fv = (float)x;
+    uint32_t bits = 0;
+    memcpy(&bits, &fv, sizeof(uint32_t));
+    return bits;
+}
+
+LEAN_EXPORT double lp_bits_to_f32(uint32_t bits) {
+    float fv = 0.0f;
+    memcpy(&fv, &bits, sizeof(float));
+    return (double)fv;
+}
+
+/* =========================================================================
+ * 3. Filesystem & UTC clock helpers
+ * ========================================================================= */
+
+LEAN_EXPORT lean_obj_res lp_file_mtime_ns(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_file_mtime_ns: embedded NUL in path/control text");
+    }
+#ifdef _WIN32
+    struct _stat64 st;
+    if (_stat64(lean_string_cstr(path_obj), &st) != 0) {
+        return lean_io_result_mk_ok(lean_box_uint64(0));
+    }
+    uint64_t ns = (uint64_t)st.st_mtime * 1000000000ULL;
+    return lean_io_result_mk_ok(lean_box_uint64(ns));
+#else
+    struct stat st;
+    if (stat(lean_string_cstr(path_obj), &st) != 0) {
+        return lean_io_result_mk_ok(lean_box_uint64(0));
+    }
+#ifdef __APPLE__
+    uint64_t ns = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ULL + (uint64_t)st.st_mtimespec.tv_nsec;
+#else
+    uint64_t ns = (uint64_t)st.st_mtim.tv_sec * 1000000000ULL + (uint64_t)st.st_mtim.tv_nsec;
+#endif
+    return lean_io_result_mk_ok(lean_box_uint64(ns));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_is_symlink(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_is_symlink: embedded NUL in path/control text");
+    }
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(lean_string_cstr(path_obj));
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return lean_io_result_mk_ok(lean_box(0));
+    }
+    return lean_io_result_mk_ok(lean_box((attrs & FILE_ATTRIBUTE_REPARSE_POINT) ? 1 : 0));
+#else
+    struct stat st;
+    if (lstat(lean_string_cstr(path_obj), &st) != 0) {
+        return lean_io_result_mk_ok(lean_box(0));
+    }
+    return lean_io_result_mk_ok(lean_box(S_ISLNK(st.st_mode) ? 1 : 0));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_readlink(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_readlink: embedded NUL in path/control text");
+    }
+#ifdef _WIN32
+    return mk_io_err("readlink unsupported on Windows");
+#else
+    size_t cap = 256;
+    for (;;) {
+        char *buf = malloc(cap + 1);
+        if (!buf) return mk_io_err("readlink out of memory");
+        ssize_t n = readlink(lean_string_cstr(path_obj), buf, cap);
+        if (n < 0) { free(buf); return mk_io_err("readlink failed"); }
+        if ((size_t)n < cap) {
+            buf[n] = 0;
+            lean_object *res = lean_io_result_mk_ok(lean_mk_string(buf));
+            free(buf); return res;
+        }
+        free(buf);
+        if (cap > (SIZE_MAX - 1) / 2 || cap > (size_t)SSIZE_MAX / 2)
+            return mk_io_err("readlink target too large");
+        cap *= 2;
+    }
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_disk_free_bytes(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_disk_free_bytes: embedded NUL in path/control text");
+    }
+#ifdef _WIN32
+    ULARGE_INTEGER avail;
+    if (!GetDiskFreeSpaceExA(lean_string_cstr(path_obj), &avail, NULL, NULL)) {
+        return mk_io_err_fmt("GetDiskFreeSpaceExA failed", lean_string_cstr(path_obj));
+    }
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)avail.QuadPart));
+#else
+    struct statvfs vfs;
+    if (statvfs(lean_string_cstr(path_obj), &vfs) != 0) {
+        return mk_io_err_fmt("statvfs failed", lean_string_cstr(path_obj));
+    }
+    uint64_t free_b = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
+    return lean_io_result_mk_ok(lean_box_uint64(free_b));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_utc_iso8601(lean_obj_arg world) {
+    (void)world;
+#ifdef _WIN32
+    SYSTEMTIME st;
+    GetSystemTime(&st);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%04u-%02u-%02uT%02u:%02u:%02u.%03u000+00:00",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    return lean_io_result_mk_ok(lean_mk_string(buf));
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm gmt;
+    gmtime_r(&ts.tv_sec, &gmt);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d.%06ld+00:00",
+             gmt.tm_year + 1900, gmt.tm_mon + 1, gmt.tm_mday,
+             gmt.tm_hour, gmt.tm_min, gmt.tm_sec, ts.tv_nsec / 1000L);
+    return lean_io_result_mk_ok(lean_mk_string(buf));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_now_ms(lean_obj_arg world) {
+    (void)world;
+#ifdef _WIN32
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)GetTickCount64()));
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t ms = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+    return lean_io_result_mk_ok(lean_box_uint64(ms));
+#endif
+}
+
+/* =========================================================================
+ * 4. ZIP / APK inspection, extraction & building via zlib (-lz)
+ * ========================================================================= */
+
+static inline uint16_t rd16(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static inline uint32_t rd32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline void wr16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+}
+
+static inline void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu);
+    p[3] = (uint8_t)((v >> 24) & 0xffu);
+}
+
+static uint8_t *slurp_file(const char *path, size_t *out_len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long sz = ftell(f);
+    if (sz < 0 || (uintmax_t)sz >= SIZE_MAX) { fclose(f); return NULL; }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return NULL; }
+    if (sz > 0 && fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    buf[sz] = 0;
+    *out_len = (size_t)sz;
+    return buf;
+}
+
+static bool find_eocd(const uint8_t *buf, size_t len, uint16_t *out_count, uint32_t *out_cd_off, uint32_t *out_cd_sz) {
+    if (len < 22) return false;
+    size_t min_pos = len > 65557 ? (len - 65557) : 0;
+    for (size_t pos = len - 22; ; pos--) {
+        if (rd32(buf + pos) == 0x06054b50u) {
+            uint16_t comm_len = rd16(buf + pos + 20);
+            if (pos + 22 + comm_len == len) {
+                *out_count = rd16(buf + pos + 10);
+                *out_cd_sz = rd32(buf + pos + 12);
+                *out_cd_off = rd32(buf + pos + 16);
+                if (rd16(buf + pos + 4) || rd16(buf + pos + 6) ||
+                    rd16(buf + pos + 8) != *out_count || *out_count == UINT16_MAX ||
+                    *out_cd_sz == UINT32_MAX || *out_cd_off == UINT32_MAX) return false;
+                size_t p = *out_cd_off, end = p + (size_t)*out_cd_sz;
+                if (end < p || end > pos) return false;
+                for (size_t i = 0; i < *out_count; i++) {
+                    if (p > end || end - p < 46 || rd32(buf + p) != 0x02014b50u) return false;
+                    size_t nl = rd16(buf + p + 28), el = rd16(buf + p + 30), cl = rd16(buf + p + 32);
+                    size_t off = rd32(buf + p + 42), cs = rd32(buf + p + 20);
+                    if (46 + nl + el + cl > end - p || rd16(buf + p + 34) ||
+                        cs == UINT32_MAX || rd32(buf + p + 24) == UINT32_MAX ||
+                        off > *out_cd_off || *out_cd_off - off < 30 ||
+                        rd32(buf + off) != 0x04034b50u) return false;
+                    size_t ln = rd16(buf + off + 26), le = rd16(buf + off + 28);
+                    size_t head = 30 + ln + le;
+                    if (head > *out_cd_off - off || cs > *out_cd_off - off - head ||
+                        ln != nl || memcmp(buf + off + 30, buf + p + 46, nl) ||
+                        rd16(buf + off + 8) != rd16(buf + p + 10) ||
+                        rd16(buf + off + 6) != rd16(buf + p + 8) ||
+                        (rd16(buf + p + 8) & 1) || memchr(buf + p + 46, 0, nl)) return false;
+                    p += 46 + nl + el + cl;
+                }
+                return p == end;
+            }
+        }
+        if (pos == min_pos) break;
+    }
+    return false;
+}
+
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+    bool failed;
+} str_buf;
+
+static void sb_append(str_buf *sb, const char *s, size_t n) {
+    if (sb->failed) return;
+    if (n > SIZE_MAX - sb->len - 1) { sb->failed = true; return; }
+    size_t need = sb->len + n + 1;
+    if (need > sb->cap) {
+        size_t nc = sb->cap ? sb->cap : 4096;
+        while (nc < need) { if (nc > SIZE_MAX / 2) { nc = need; break; } nc *= 2; }
+        char *p = realloc(sb->data, nc);
+        if (!p) { sb->failed = true; return; }
+        sb->data = p; sb->cap = nc;
+    }
+    if (n) memcpy(sb->data + sb->len, s, n);
+    sb->len += n;
+    sb->data[sb->len] = 0;
+}
+
+static void sb_append_json_str(str_buf *sb, const char *s, size_t n) {
+    sb_append(sb, "\"", 1);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"') sb_append(sb, "\\\"", 2);
+        else if (c == '\\') sb_append(sb, "\\\\", 2);
+        else if (c < 0x20) {
+            char esc[8];
+            snprintf(esc, sizeof(esc), "\\u%04x", c);
+            sb_append(sb, esc, 6);
+        } else {
+            sb_append(sb, (const char *)&c, 1);
+        }
+    }
+    sb_append(sb, "\"", 1);
+}
+
+LEAN_EXPORT lean_obj_res lp_zip_read_entries(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_zip_read_entries: embedded NUL in path/control text");
+    }
+    const char *path = lean_string_cstr(path_obj);
+    size_t len = 0;
+    uint8_t *buf = slurp_file(path, &len);
+    if (!buf) return mk_io_err_fmt("zipReadEntries cannot read", path);
+    uint16_t count = 0;
+    uint32_t cd_off = 0, cd_sz = 0;
+    if (!find_eocd(buf, len, &count, &cd_off, &cd_sz)) {
+        free(buf);
+        return mk_io_err_fmt("zipReadEntries bad EOCD", path);
+    }
+    str_buf sb = {0};
+    sb_append(&sb, "[", 1);
+    size_t p = cd_off;
+    for (uint16_t i = 0; i < count; i++) {
+        if (p + 46 > (size_t)cd_off + cd_sz || rd32(buf + p) != 0x02014b50u) {
+            free(sb.data);
+            free(buf);
+            return mk_io_err("zipReadEntries corrupt central directory");
+        }
+        uint16_t method = rd16(buf + p + 10);
+        uint32_t crc = rd32(buf + p + 16);
+        uint32_t comp_sz = rd32(buf + p + 20);
+        uint32_t uncomp_sz = rd32(buf + p + 24);
+        uint16_t name_len = rd16(buf + p + 28);
+        uint16_t extra_len = rd16(buf + p + 30);
+        uint16_t comm_len = rd16(buf + p + 32);
+        uint32_t lh_off = rd32(buf + p + 42);
+        if (p + 46 + name_len + extra_len + comm_len > (size_t)cd_off + cd_sz ||
+            (size_t)lh_off + 30 > len || rd32(buf + lh_off) != 0x04034b50u) {
+            free(sb.data);
+            free(buf);
+            return mk_io_err("zipReadEntries corrupt local file header");
+        }
+        uint16_t lh_name_len = rd16(buf + lh_off + 26);
+        uint16_t lh_extra_len = rd16(buf + lh_off + 28);
+        size_t data_off = (size_t)lh_off + 30u + (uint32_t)lh_name_len + (uint32_t)lh_extra_len;
+        if (i > 0) sb_append(&sb, ",", 1);
+        sb_append(&sb, "{\"name\":", 8);
+        sb_append_json_str(&sb, (const char *)(buf + p + 46), name_len);
+        char meta[256];
+        int mn = snprintf(meta, sizeof(meta),
+                          ",\"compressType\":%u,\"compSize\":%u,\"uncompSize\":%u,\"crc32\":%u,\"headerOffset\":%u,\"dataOffset\":%zu}",
+                          method, comp_sz, uncomp_sz, crc, lh_off, data_off);
+        sb_append(&sb, meta, (size_t)mn);
+        p += 46u + name_len + extra_len + comm_len;
+    }
+    sb_append(&sb, "]", 1);
+    free(buf);
+    if (sb.failed) { free(sb.data); return mk_io_err("ZIP JSON allocation failed"); }
+    lean_obj_res s = lean_mk_string(sb.data ? sb.data : "[]");
+    free(sb.data);
+    return lean_io_result_mk_ok(s);
+}
+
+LEAN_EXPORT lean_obj_res lp_zip_extract_entry(b_lean_obj_arg path_obj, b_lean_obj_arg entry_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj) || text_has_nul(entry_obj)) {
+        return mk_io_err("lp_zip_extract_entry: embedded NUL in path/control text");
+    }
+    const char *path = lean_string_cstr(path_obj);
+    const char *want = lean_string_cstr(entry_obj);
+    size_t want_len = strlen(want);
+    size_t len = 0;
+    uint8_t *buf = slurp_file(path, &len);
+    if (!buf) return mk_io_err_fmt("zipExtractEntry cannot read", path);
+    uint16_t count = 0;
+    uint32_t cd_off = 0, cd_sz = 0;
+    if (!find_eocd(buf, len, &count, &cd_off, &cd_sz)) {
+        free(buf);
+        return mk_io_err_fmt("zipExtractEntry bad EOCD", path);
+    }
+    size_t p = cd_off;
+    for (uint16_t i = 0; i < count; i++) {
+        if (p + 46 > (size_t)cd_off + cd_sz || rd32(buf + p) != 0x02014b50u) break;
+        uint16_t method = rd16(buf + p + 10);
+        uint32_t crc = rd32(buf + p + 16);
+        uint32_t comp_sz = rd32(buf + p + 20);
+        uint32_t uncomp_sz = rd32(buf + p + 24);
+        uint16_t name_len = rd16(buf + p + 28);
+        uint16_t extra_len = rd16(buf + p + 30);
+        uint16_t comm_len = rd16(buf + p + 32);
+        uint32_t lh_off = rd32(buf + p + 42);
+        if (name_len == want_len && memcmp(buf + p + 46, want, want_len) == 0) {
+            if ((size_t)lh_off + 30 > len || rd32(buf + lh_off) != 0x04034b50u) {
+                free(buf);
+                return mk_io_err("zipExtractEntry bad local header");
+            }
+            size_t data_off = (size_t)lh_off + 30u + rd16(buf + lh_off + 26) + rd16(buf + lh_off + 28);
+            if ((size_t)data_off + (size_t)comp_sz > len) {
+                free(buf);
+                return mk_io_err("zipExtractEntry truncated entry data");
+            }
+            lean_obj_res out_arr = lean_alloc_sarray(1, uncomp_sz, uncomp_sz);
+            uint8_t *dst = lean_sarray_cptr(out_arr);
+            if (method == 0) {
+                if (comp_sz != uncomp_sz) {
+                    lean_dec_ref(out_arr);
+                    free(buf);
+                    return mk_io_err("zipExtractEntry STORED size mismatch");
+                }
+                if (uncomp_sz > 0) memcpy(dst, buf + data_off, uncomp_sz);
+            } else if (method == 8) {
+                {
+                    uint8_t empty_sink;
+                    z_stream zs;
+                    memset(&zs, 0, sizeof(zs));
+                    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
+                        lean_dec_ref(out_arr);
+                        free(buf);
+                        return mk_io_err("zipExtractEntry inflateInit2 failed");
+                    }
+                    zs.next_in = buf + data_off;
+                    zs.avail_in = comp_sz;
+                    zs.next_out = uncomp_sz ? dst : &empty_sink;
+                    zs.avail_out = uncomp_sz ? uncomp_sz : 1;
+                    int zr = inflate(&zs, Z_FINISH);
+                    inflateEnd(&zs);
+                    if (zr != Z_STREAM_END || zs.total_out != uncomp_sz || zs.total_in != comp_sz) {
+                        lean_dec_ref(out_arr);
+                        free(buf);
+                        return mk_io_err("zipExtractEntry inflate failed");
+                    }
+                }
+            } else {
+                lean_dec_ref(out_arr);
+                free(buf);
+                return mk_io_err("zipExtractEntry unsupported compression method");
+            }
+            uint32_t got_crc = (uint32_t)crc32(0L, dst, uncomp_sz);
+            free(buf);
+            if (got_crc != crc) {
+                lean_dec_ref(out_arr);
+                return mk_io_err_fmt("zipExtractEntry CRC32 mismatch", want);
+            }
+            return lean_io_result_mk_ok(out_arr);
+        }
+        p += 46u + name_len + extra_len + comm_len;
+    }
+    free(buf);
+    return mk_io_err_fmt("zipExtractEntry entry not found", want);
+}
+
+typedef struct {
+    char *name;
+    uint16_t ver_made;
+    uint16_t ver_need;
+    uint16_t gp_flags;
+    uint16_t method;
+    uint16_t mod_time;
+    uint16_t mod_date;
+    uint32_t crc;
+    uint32_t comp_sz;
+    uint32_t uncomp_sz;
+    uint32_t ext_attr;
+    uint32_t lh_off;
+} zip_cd_rec;
+
+typedef struct {
+    char *mode;
+    char *entry_name;
+    char *disk_path;
+} extra_spec_item;
+
+/* extra_spec: newline-separated "<STORE|DEFLATE>\t<entry_name>\t<disk_path>" */
+LEAN_EXPORT lean_obj_res lp_zip_build_apk(b_lean_obj_arg base_path_obj, b_lean_obj_arg out_path_obj,
+                                          b_lean_obj_arg extra_spec_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(base_path_obj) || text_has_nul(out_path_obj) || text_has_nul(extra_spec_obj)) {
+        return mk_io_err("lp_zip_build_apk: embedded NUL in path/control text");
+    }
+    const char *base_path = lean_string_cstr(base_path_obj);
+    const char *out_path = lean_string_cstr(out_path_obj);
+    const char *spec_str = lean_string_cstr(extra_spec_obj);
+
+    /* Parse extra_spec */
+    char *spec_copy = strdup(spec_str);
+    if (!spec_copy) return mk_io_err("ZIP allocation failed");
+    extra_spec_item *extras = NULL;
+    size_t n_extras = 0;
+    char *saveptr = NULL;
+    for (char *line = strtok_r(spec_copy, "\n", &saveptr); line != NULL; line = strtok_r(NULL, "\n", &saveptr)) {
+        if (*line == '\0') continue;
+        char *t1 = strchr(line, '\t');
+        if (!t1) { free(extras); free(spec_copy); return mk_io_err("Malformed ZIP extra spec"); }
+        *t1 = '\0';
+        char *t2 = strchr(t1 + 1, '\t');
+        if (!t2) { free(extras); free(spec_copy); return mk_io_err("Malformed ZIP extra spec"); }
+        *t2 = '\0';
+        if (n_extras >= UINT16_MAX - 1 || strlen(t1 + 1) > UINT16_MAX || !*(t1 + 1) ||
+            (strcmp(line, "STORE") && strcmp(line, "DEFLATE"))) {
+            free(extras); free(spec_copy); return mk_io_err("ZIP extra exceeds classic ZIP bounds or invalid mode");
+        }
+        extra_spec_item *next = realloc(extras, (n_extras + 1) * sizeof(extra_spec_item));
+        if (!next) { free(extras); free(spec_copy); return mk_io_err("ZIP allocation failed"); }
+        extras = next;
+        extras[n_extras].mode = line;
+        extras[n_extras].entry_name = t1 + 1;
+        extras[n_extras].disk_path = t2 + 1;
+        n_extras++;
+    }
+
+    size_t base_len = 0;
+    uint8_t *base_buf = slurp_file(base_path, &base_len);
+    if (!base_buf) {
+        free(extras);
+        free(spec_copy);
+        return mk_io_err_fmt("zipBuildApk cannot read base APK", base_path);
+    }
+    uint16_t base_count = 0;
+    uint32_t cd_off = 0, cd_sz = 0;
+    if (!find_eocd(base_buf, base_len, &base_count, &cd_off, &cd_sz)) {
+        free(base_buf);
+        free(extras);
+        free(spec_copy);
+        return mk_io_err_fmt("zipBuildApk bad EOCD in base APK", base_path);
+    }
+
+    if ((size_t)base_count + n_extras >= UINT16_MAX || !strcmp(base_path, out_path)) {
+        free(base_buf); free(extras); free(spec_copy); return mk_io_err("ZIP count bounds or output aliases base");
+    }
+    FILE *out = fopen(out_path, "wb");
+    if (!out) {
+        free(base_buf);
+        free(extras);
+        free(spec_copy);
+        return mk_io_err_fmt("zipBuildApk cannot open output", out_path);
+    }
+
+    zip_cd_rec *recs = (zip_cd_rec *)calloc((size_t)base_count + n_extras + 1, sizeof(zip_cd_rec));
+    size_t n_recs = 0;
+    uint64_t cur_off = 0;
+    if (!recs) goto zip_fail;
+
+    /* 1. Copy non-overridden entries from base.apk */
+    size_t p = cd_off;
+    for (uint16_t i = 0; i < base_count; i++) {
+        if (p + 46 > (size_t)cd_off + cd_sz || rd32(base_buf + p) != 0x02014b50u) {
+            fclose(out); free(base_buf); free(extras); free(spec_copy); free(recs);
+            return mk_io_err("zipBuildApk corrupt base CD");
+        }
+        uint16_t ver_made = rd16(base_buf + p + 4);
+        uint16_t ver_need = rd16(base_buf + p + 6);
+        uint16_t gp_flags = (uint16_t)(rd16(base_buf + p + 8) & ~0x0008u);
+        uint16_t method = rd16(base_buf + p + 10);
+        uint16_t mod_time = rd16(base_buf + p + 12);
+        uint16_t mod_date = rd16(base_buf + p + 14);
+        uint32_t crc = rd32(base_buf + p + 16);
+        uint32_t comp_sz = rd32(base_buf + p + 20);
+        uint32_t uncomp_sz = rd32(base_buf + p + 24);
+        uint16_t name_len = rd16(base_buf + p + 28);
+        uint16_t extra_len = rd16(base_buf + p + 30);
+        uint16_t comm_len = rd16(base_buf + p + 32);
+        uint32_t ext_attr = rd32(base_buf + p + 38);
+        uint32_t lh_off = rd32(base_buf + p + 42);
+        const char *ename = (const char *)(base_buf + p + 46);
+        p += 46u + name_len + extra_len + comm_len;
+
+        bool overridden = false;
+        for (size_t k = 0; k < n_extras; k++) {
+            if (strlen(extras[k].entry_name) == name_len && memcmp(extras[k].entry_name, ename, name_len) == 0) {
+                overridden = true;
+                break;
+            }
+        }
+        if (overridden) continue;
+
+        size_t data_off = (size_t)lh_off + 30u + rd16(base_buf + lh_off + 26) + rd16(base_buf + lh_off + 28);
+        uint8_t lh[30];
+        wr32(lh + 0, 0x04034b50u);
+        wr16(lh + 4, ver_need);
+        wr16(lh + 6, gp_flags);
+        wr16(lh + 8, method);
+        wr16(lh + 10, mod_time);
+        wr16(lh + 12, mod_date);
+        wr32(lh + 14, crc);
+        wr32(lh + 18, comp_sz);
+        wr32(lh + 22, uncomp_sz);
+        wr16(lh + 26, name_len);
+        wr16(lh + 28, 0);
+
+        if (cur_off + 30u + name_len + (uint64_t)comp_sz >= UINT32_MAX) goto zip_fail;
+        uint32_t new_lh = (uint32_t)cur_off;
+        if (fwrite(lh, 1, 30, out) != 30) goto zip_fail;
+        if (fwrite(ename, 1, name_len, out) != name_len) goto zip_fail;
+        if (comp_sz > 0) if (fwrite(base_buf + data_off, 1, comp_sz, out) != comp_sz) goto zip_fail;
+        cur_off += 30u + name_len + (uint64_t)comp_sz;
+
+        char *ncopy = (char *)malloc((size_t)name_len + 1);
+        if (!ncopy) goto zip_fail;
+        memcpy(ncopy, ename, name_len);
+        ncopy[name_len] = '\0';
+        recs[n_recs++] = (zip_cd_rec){
+            .name = ncopy, .ver_made = ver_made, .ver_need = ver_need, .gp_flags = gp_flags,
+            .method = method, .mod_time = mod_time, .mod_date = mod_date, .crc = crc,
+            .comp_sz = comp_sz, .uncomp_sz = uncomp_sz, .ext_attr = ext_attr, .lh_off = new_lh
+        };
+    }
+
+    /* 2. Add extra entries (classes.dex DEFLATE, lib/<abi>/liblakeport_lp2.so STORE, etc.) */
+    for (size_t k = 0; k < n_extras; k++) {
+        size_t raw_len = 0;
+        uint8_t *raw = slurp_file(extras[k].disk_path, &raw_len);
+        if (!raw) {
+            for (size_t j = 0; j < n_recs; j++) free(recs[j].name);
+            free(recs); fclose(out); free(base_buf);
+            lean_obj_res err = mk_io_err_fmt("zipBuildApk cannot read input file", extras[k].disk_path);
+            free(extras); free(spec_copy);
+            return err;
+        }
+        if (raw_len >= UINT32_MAX) { free(raw); goto zip_fail; }
+        uint32_t uncomp_sz = (uint32_t)raw_len;
+        uint32_t crc = (uint32_t)crc32(0L, raw, uncomp_sz);
+        uint16_t method = 0;
+        uint8_t *comp_buf = raw;
+        uint32_t comp_sz = uncomp_sz;
+        bool free_comp = false;
+        if (strcmp(extras[k].mode, "DEFLATE") == 0) {
+            method = 8;
+            z_stream zs;
+            memset(&zs, 0, sizeof(zs));
+            if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+                free(raw);
+                for (size_t j = 0; j < n_recs; j++) free(recs[j].name);
+                free(recs); fclose(out); free(base_buf); free(extras); free(spec_copy);
+                return mk_io_err("zipBuildApk deflateInit2 failed");
+            }
+            uLong bound = deflateBound(&zs, uncomp_sz);
+            if (bound > UINT_MAX) { deflateEnd(&zs); free(raw); goto zip_fail; }
+            comp_buf = (uint8_t *)malloc(bound);
+            if (!comp_buf) { deflateEnd(&zs); free(raw); goto zip_fail; }
+            free_comp = true;
+            zs.next_in = raw;
+            zs.avail_in = uncomp_sz;
+            zs.next_out = comp_buf;
+            zs.avail_out = (uInt)bound;
+            int zr = deflate(&zs, Z_FINISH);
+            comp_sz = (uint32_t)zs.total_out;
+            deflateEnd(&zs);
+            if (zr != Z_STREAM_END) {
+                free(comp_buf); free(raw);
+                for (size_t j = 0; j < n_recs; j++) free(recs[j].name);
+                free(recs); fclose(out); free(base_buf); free(extras); free(spec_copy);
+                return mk_io_err("zipBuildApk deflate failed");
+            }
+        }
+        uint16_t name_len = (uint16_t)strlen(extras[k].entry_name);
+        uint8_t lh[30];
+        wr32(lh + 0, 0x04034b50u);
+        wr16(lh + 4, 20);
+        wr16(lh + 6, 0);
+        wr16(lh + 8, method);
+        wr16(lh + 10, 0);
+        wr16(lh + 12, 0x0021u);
+        wr32(lh + 14, crc);
+        wr32(lh + 18, comp_sz);
+        wr32(lh + 22, uncomp_sz);
+        wr16(lh + 26, name_len);
+        wr16(lh + 28, 0);
+
+        if (cur_off + 30u + name_len + (uint64_t)comp_sz >= UINT32_MAX) {
+            if (free_comp) free(comp_buf);
+            free(raw); goto zip_fail;
+        }
+        uint32_t new_lh = (uint32_t)cur_off;
+        if (fwrite(lh, 1, 30, out) != 30) { if (free_comp) free(comp_buf); free(raw); goto zip_fail; }
+        if (fwrite(extras[k].entry_name, 1, name_len, out) != name_len) { if (free_comp) free(comp_buf); free(raw); goto zip_fail; }
+        if (comp_sz > 0) if (fwrite(comp_buf, 1, comp_sz, out) != comp_sz) { if (free_comp) free(comp_buf); free(raw); goto zip_fail; }
+        cur_off += 30u + name_len + (uint64_t)comp_sz;
+
+        if (free_comp) free(comp_buf);
+        free(raw);
+
+        recs[n_recs++] = (zip_cd_rec){
+            .name = strdup(extras[k].entry_name), .ver_made = 0x0314u, .ver_need = 20, .gp_flags = 0,
+            .method = method, .mod_time = 0, .mod_date = 0x0021u, .crc = crc,
+            .comp_sz = comp_sz, .uncomp_sz = uncomp_sz, .ext_attr = (0100644u << 16), .lh_off = new_lh
+        };
+    }
+
+    /* 3. Write Central Directory + EOCD */
+    for (size_t i = 0; i < n_recs; i++) if (!recs[i].name) goto zip_fail;
+    uint32_t new_cd_off = (uint32_t)cur_off;
+    for (size_t i = 0; i < n_recs; i++) {
+        uint16_t name_len = (uint16_t)strlen(recs[i].name);
+        uint8_t cd[46];
+        memset(cd, 0, sizeof(cd));
+        wr32(cd + 0, 0x02014b50u);
+        wr16(cd + 4, recs[i].ver_made);
+        wr16(cd + 6, recs[i].ver_need);
+        wr16(cd + 8, recs[i].gp_flags);
+        wr16(cd + 10, recs[i].method);
+        wr16(cd + 12, recs[i].mod_time);
+        wr16(cd + 14, recs[i].mod_date);
+        wr32(cd + 16, recs[i].crc);
+        wr32(cd + 20, recs[i].comp_sz);
+        wr32(cd + 24, recs[i].uncomp_sz);
+        wr16(cd + 28, name_len);
+        wr16(cd + 30, 0);
+        wr16(cd + 32, 0);
+        wr16(cd + 34, 0);
+        wr16(cd + 36, 0);
+        wr32(cd + 38, recs[i].ext_attr);
+        wr32(cd + 42, recs[i].lh_off);
+        if (fwrite(cd, 1, 46, out) != 46) goto zip_fail;
+        if (fwrite(recs[i].name, 1, name_len, out) != name_len) goto zip_fail;
+        cur_off += 46u + name_len;
+        if (cur_off >= UINT32_MAX) goto zip_fail;
+    }
+    uint32_t new_cd_sz = (uint32_t)(cur_off - new_cd_off);
+    uint8_t eocd[22];
+    memset(eocd, 0, sizeof(eocd));
+    wr32(eocd + 0, 0x06054b50u);
+    wr16(eocd + 8, (uint16_t)n_recs);
+    wr16(eocd + 10, (uint16_t)n_recs);
+    wr32(eocd + 12, new_cd_sz);
+    wr32(eocd + 16, new_cd_off);
+    if (fwrite(eocd, 1, 22, out) != 22) goto zip_fail;
+
+    bool write_failed = ferror(out) != 0;
+    for (size_t i = 0; i < n_recs; i++) free(recs[i].name);
+    free(recs);
+    free(base_buf);
+    free(extras);
+    free(spec_copy);
+    if (fclose(out) != 0 || write_failed) {
+        return mk_io_err("zipBuildApk fclose failed");
+    }
+    return lean_io_result_mk_ok(lean_box(0));
+zip_fail:
+    if (recs) for (size_t i = 0; i < n_recs; i++) free(recs[i].name);
+    free(recs); fclose(out); free(base_buf); free(extras); free(spec_copy);
+    return mk_io_err("ZIP allocation or classic ZIP size bounds exceeded");
+}
+
+/* =========================================================================
+ * 5. POSIX TCP IPv4 HTTP/1.1 Static + SPA + SSE HMR Server
+ * ========================================================================= */
+
+#ifndef _WIN32
+
+static volatile sig_atomic_t g_lp_stop_server = 0;
+
+static void lp_sig_handler(int sig) {
+    (void)sig;
+    g_lp_stop_server = 1;
+}
+
+static bool send_all(int fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = send(fd, p + sent, len - sent, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        sent += (size_t)n;
+    }
+    return true;
+}
+
+static const char *mime_for_path(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return "application/octet-stream";
+    if (strcmp(dot, ".html") == 0 || strcmp(dot, ".htm") == 0) return "text/html; charset=utf-8";
+    if (strcmp(dot, ".mjs") == 0 || strcmp(dot, ".js") == 0) return "text/javascript; charset=utf-8";
+    if (strcmp(dot, ".wasm") == 0) return "application/wasm";
+    if (strcmp(dot, ".css") == 0) return "text/css; charset=utf-8";
+    if (strcmp(dot, ".lpcss") == 0) return "application/octet-stream";
+    if (strcmp(dot, ".ttf") == 0) return "font/ttf";
+    if (strcmp(dot, ".otf") == 0) return "font/otf";
+    if (strcmp(dot, ".woff") == 0) return "font/woff";
+    if (strcmp(dot, ".woff2") == 0) return "font/woff2";
+    if (strcmp(dot, ".apk") == 0) return "application/vnd.android.package-archive";
+    if (strcmp(dot, ".json") == 0 || strcmp(dot, ".map") == 0) return "application/json; charset=utf-8";
+    if (strcmp(dot, ".toml") == 0) return "application/toml; charset=utf-8";
+    if (strcmp(dot, ".xml") == 0) return "application/xml; charset=utf-8";
+    if (strcmp(dot, ".png") == 0) return "image/png";
+    if (strcmp(dot, ".jpg") == 0 || strcmp(dot, ".jpeg") == 0) return "image/jpeg";
+    if (strcmp(dot, ".webp") == 0) return "image/webp";
+    if (strcmp(dot, ".avif") == 0) return "image/avif";
+    if (strcmp(dot, ".gif") == 0) return "image/gif";
+    if (strcmp(dot, ".svg") == 0) return "image/svg+xml";
+    if (strcmp(dot, ".ico") == 0) return "image/x-icon";
+    if (strcmp(dot, ".txt") == 0) return "text/plain; charset=utf-8";
+    return "application/octet-stream";
+}
+
+static int hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool sanitize_url_path(const char *raw, char *out, size_t out_cap) {
+    size_t w = 0;
+    for (size_t i = 0; raw[i] != '\0' && raw[i] != '?' && raw[i] != '#'; i++) {
+        if (w + 2 >= out_cap) return false;
+        if (raw[i] == '%' && raw[i + 1] && raw[i + 2]) {
+            int hi = hex_val(raw[i + 1]), lo = hex_val(raw[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                char decoded = (char)((hi << 4) | lo);
+                if (decoded == '\0') return false;
+                out[w++] = decoded;
+                i += 2;
+                continue;
+            }
+        }
+        out[w++] = raw[i];
+    }
+    out[w] = '\0';
+    if (out[0] != '/') return false;
+    if (strstr(out, "..") != NULL) return false;
+    return true;
+}
+
+static void send_simple_resp(int fd, int status, const char *status_txt, const char *ctype, const char *body) {
+    size_t blen = body ? strlen(body) : 0;
+    char hdr[640];
+    int hn = snprintf(hdr, sizeof(hdr),
+                      "HTTP/1.1 %d %s\r\n"
+                      "Content-Type: %s\r\n"
+                      "Content-Length: %zu\r\n"
+                      "Cache-Control: no-store\r\n"
+                      "Access-Control-Allow-Origin: *\r\n"
+                      "Access-Control-Allow-Methods: GET, POST, DELETE, HEAD, OPTIONS\r\n"
+                      "Access-Control-Allow-Headers: *\r\n"
+                      "Access-Control-Expose-Headers: Mcp-Session-Id\r\n"
+                      "Connection: close\r\n\r\n",
+                      status, status_txt, ctype, blen);
+    send_all(fd, hdr, (size_t)hn);
+    if (blen > 0) send_all(fd, body, blen);
+}
+
+static const char *http_reason_phrase(int status) {
+    switch (status) {
+        case 200: return "OK";
+        case 201: return "Created";
+        case 202: return "Accepted";
+        case 204: return "No Content";
+        case 400: return "Bad Request";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 406: return "Not Acceptable";
+        case 413: return "Payload Too Large";
+        case 415: return "Unsupported Media Type";
+        case 500: return "Internal Server Error";
+        case 502: return "Bad Gateway";
+        case 503: return "Service Unavailable";
+        case 504: return "Gateway Timeout";
+        default: return "OK";
+    }
+}
+
+/* This transport accepts Content-Length or close framing; transfer encodings
+ * require a decoder and are explicitly refused. Duplicate lengths are ambiguous. */
+static bool http_content_length(const char *buf, size_t n, size_t limit, bool *has, size_t *value) {
+    *has = false; *value = 0;
+    if (memchr(buf, 0, n)) return false;
+    const char *p = strstr(buf, "\r\n"), *end = buf + n;
+    if (!p || p > end) return false;
+    p += 2;
+    while (p < end) {
+        const char *e = strstr(p, "\r\n");
+        if (!e || e > end) e = end;
+        const char *colon = memchr(p, ':', (size_t)(e - p));
+        if (!colon || colon == p) return false;
+        size_t key = (size_t)(colon - p);
+        if (key == 17 && !strncasecmp(p, "Transfer-Encoding", key)) return false;
+        if (key == 14 && !strncasecmp(p, "Content-Length", key)) {
+            if (*has) return false;
+            const char *v = colon + 1;
+            while (v < e && (*v == ' ' || *v == '\t')) v++;
+            if (v == e || !isdigit((unsigned char)*v)) return false;
+            size_t x = 0;
+            while (v < e && isdigit((unsigned char)*v)) {
+                unsigned d = (unsigned)(*v++ - '0');
+                if (x > limit / 10 || (x == limit / 10 && d > limit % 10)) return false;
+                x = x * 10 + d;
+            }
+            while (v < e && (*v == ' ' || *v == '\t')) v++;
+            if (v != e) return false;
+            *has = true; *value = x;
+        }
+        p = e + 2;
+    }
+    return true;
+}
+
+/* Read full HTTP/1.1 request headers + Content-Length body (up to 4 MiB). */
+static char *read_full_http_request(int cfd, size_t *out_total_len, size_t *out_hdr_end) {
+    size_t cap = 16384;
+    size_t len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return NULL;
+
+    size_t hdr_end = 0;
+    bool found_hdr = false;
+    while (!found_hdr && len < 65536) {
+        if (len + 4096 + 1 > cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) { free(buf); return NULL; }
+            buf = nb;
+        }
+        ssize_t rn = recv(cfd, buf + len, cap - len - 1, 0);
+        if (rn <= 0) {
+            if (rn < 0 && errno == EINTR) continue;
+            break;
+        }
+        len += (size_t)rn;
+        buf[len] = '\0';
+        char *sep = strstr(buf, "\r\n\r\n");
+        if (sep) {
+            found_hdr = true;
+            hdr_end = (size_t)(sep - buf);
+        }
+    }
+    if (!found_hdr) {
+        free(buf);
+        return NULL;
+    }
+
+    size_t content_len = 0;
+    bool has_length;
+    if (hdr_end > 65536 || !http_content_length(buf, hdr_end, 4u * 1024u * 1024u, &has_length, &content_len)) {
+        free(buf); return NULL;
+    }
+
+    size_t body_start = hdr_end + 4;
+    size_t want_total = body_start + content_len;
+    if (want_total + 1 > cap) {
+        cap = want_total + 1;
+        char *nb = (char *)realloc(buf, cap);
+        if (!nb) { free(buf); return NULL; }
+        buf = nb;
+    }
+    while (len < want_total) {
+        ssize_t rn = recv(cfd, buf + len, want_total - len, 0);
+        if (rn <= 0) {
+            if (rn < 0 && errno == EINTR) continue;
+            break;
+        }
+        len += (size_t)rn;
+    }
+    if (len < want_total) { free(buf); return NULL; }
+    /* One request per connection; pipelined trailing bytes are not this body. */
+    len = want_total;
+    buf[len] = '\0';
+    *out_total_len = len;
+    *out_hdr_end = hdr_end;
+    return buf;
+}
+
+#define MAX_SSE_CLIENTS 64
+
+static void push_sse_fd(int cfd, int *fds, size_t *n_fds) {
+    int fl = fcntl(cfd, F_GETFL, 0);
+    if (fl >= 0) fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
+    int one = 1;
+    setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    if (*n_fds < MAX_SSE_CLIENTS) {
+        fds[(*n_fds)++] = cfd;
+    } else {
+        close(fds[0]);
+        memmove(&fds[0], &fds[1], (MAX_SSE_CLIENTS - 1) * sizeof(int));
+        fds[MAX_SSE_CLIENTS - 1] = cfd;
+    }
+}
+
+static void handle_http_client(int cfd, const char *root_dir, bool enable_hmr,
+                               int *sse_fds, size_t *n_sse,
+                               int *mcp_sse_fds, size_t *n_mcp_sse,
+                               lean_object *on_http) {
+    struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    size_t req_len = 0, hdr_end = 0;
+    char *req = read_full_http_request(cfd, &req_len, &hdr_end);
+    if (!req) {
+        close(cfd);
+        return;
+    }
+    char method[16] = {0}, raw_target[2048] = {0};
+    const char *sp1 = strchr(req, ' ');
+    const char *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+    const char *rlend = strstr(req, "\r\n");
+    if (!sp1 || !sp2 || !rlend || sp2 >= rlend ||
+        sp1 == req || (size_t)(sp1 - req) >= sizeof(method) ||
+        sp2 == sp1 + 1 || (size_t)(sp2 - sp1 - 1) >= sizeof(raw_target) ||
+        !((rlend - sp2 == 9) && (memcmp(sp2 + 1, "HTTP/1.1", 8) == 0 || memcmp(sp2 + 1, "HTTP/1.0", 8) == 0))) {
+        free(req);
+        send_simple_resp(cfd, 400, "Bad Request", "text/plain; charset=utf-8", "Bad Request\n");
+        close(cfd);
+        return;
+    }
+    memcpy(method, req, (size_t)(sp1 - req));
+    memcpy(raw_target, sp1 + 1, (size_t)(sp2 - sp1 - 1));
+    if (strcmp(method, "OPTIONS") == 0) {
+        free(req);
+        send_simple_resp(cfd, 204, "No Content", "text/plain; charset=utf-8", "");
+        close(cfd);
+        return;
+    }
+    char clean_path[2048];
+    if (!sanitize_url_path(raw_target, clean_path, sizeof(clean_path))) {
+        free(req);
+        send_simple_resp(cfd, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden\n");
+        close(cfd);
+        return;
+    }
+
+    /* Route /_lakeport/*, plugin middleware, and dev.proxy requests into the Lean HTTP callback when present.
+     * Returning sentinel status `000\n\n` falls through cleanly to static/SPA serving. */
+    if (on_http != NULL && !(enable_hmr && strcmp(clean_path, "/__lakeport_hmr") == 0)) {
+        const char *line_end = strstr(req, "\r\n");
+        const char *hdr_start = (line_end && (size_t)(line_end - req) < hdr_end) ? (line_end + 2) : (req + hdr_end);
+        size_t hdr_len = (hdr_start <= req + hdr_end) ? (size_t)((req + hdr_end) - hdr_start) : 0;
+        const char *body_ptr = req + hdr_end + 4;
+        size_t body_len = (req_len >= hdr_end + 4) ? (req_len - (hdr_end + 4)) : 0;
+
+        str_buf jreq = {0};
+        sb_append(&jreq, "{\"method\":", 10);
+        sb_append_json_str(&jreq, method, strlen(method));
+        sb_append(&jreq, ",\"target\":", 10);
+        sb_append_json_str(&jreq, raw_target, strlen(raw_target));
+        sb_append(&jreq, ",\"path\":", 8);
+        sb_append_json_str(&jreq, clean_path, strlen(clean_path));
+        sb_append(&jreq, ",\"headers\":", 11);
+        sb_append_json_str(&jreq, hdr_start, hdr_len);
+        sb_append(&jreq, ",\"body\":", 8);
+        sb_append_json_str(&jreq, body_ptr, body_len);
+        char sse_meta[64];
+        int smn = snprintf(sse_meta, sizeof(sse_meta), ",\"sseClients\":%zu}", *n_sse);
+        sb_append(&jreq, sse_meta, (size_t)smn);
+        free(req);
+        req = NULL;
+
+        if (jreq.failed) { free(jreq.data); close(cfd); return; }
+        lean_object *jreq_obj = lean_mk_string_from_bytes(jreq.data ? jreq.data : "{}", jreq.len);
+        free(jreq.data);
+        lean_inc(on_http);
+        lean_object *hres = lean_apply_2(on_http, jreq_obj, lean_io_mk_world());
+        if (!lean_io_result_is_ok(hres)) {
+            lean_dec_ref(hres);
+            send_simple_resp(cfd, 500, "Internal Server Error", "application/json; charset=utf-8",
+                             "{\"error\":\"internal handler error\"}\n");
+            close(cfd);
+            return;
+        }
+        lean_object *val = lean_io_result_get_value(hres);
+        const char *resp_cstr = lean_string_cstr(val);
+        size_t resp_total_bytes = lean_string_size(val) > 0 ? (lean_string_size(val) - 1) : 0;
+        const char *nl1 = strchr(resp_cstr, '\n');
+        const char *nl2 = nl1 ? strchr(nl1 + 1, '\n') : NULL;
+        if (!nl1 || !nl2) {
+            lean_dec_ref(hres);
+            send_simple_resp(cfd, 500, "Internal Server Error", "text/plain; charset=utf-8", "Malformed response\n");
+            close(cfd);
+            return;
+        }
+        int status_code = 0;
+        if (nl1 - resp_cstr == 3 && isdigit((unsigned char)resp_cstr[0]) &&
+            isdigit((unsigned char)resp_cstr[1]) && isdigit((unsigned char)resp_cstr[2]))
+            status_code = (resp_cstr[0]-'0')*100 + (resp_cstr[1]-'0')*10 + resp_cstr[2]-'0';
+        if (nl1 - resp_cstr == 3 && status_code == 0) {
+            /* Middleware declined the request; fall through to static/SPA file serving. */
+            lean_dec_ref(hres);
+        } else {
+            size_t ct_len = (size_t)(nl2 - (nl1 + 1));
+            if (memchr(nl1 + 1, '\r', ct_len) ||
+                nl1 - resp_cstr != 3 || status_code < 100 || status_code > 599) {
+                lean_dec_ref(hres);
+                send_simple_resp(cfd, 500, "Internal Server Error", "text/plain", "Invalid callback response\n");
+                close(cfd); return;
+            }
+            char *ctype = strndup(nl1 + 1, ct_len);
+            if (!ctype) { lean_dec_ref(hres); close(cfd); return; }
+            const char *rbody = nl2 + 1;
+            size_t rbody_off = (size_t)(rbody - resp_cstr);
+            size_t rbody_len = resp_total_bytes >= rbody_off ? (resp_total_bytes - rbody_off) : 0;
+
+            if (status_code == 299 && mcp_sse_fds != NULL && n_mcp_sse != NULL) {
+                free(ctype);
+                const char *sse_hdr =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: text/event-stream; charset=utf-8\r\n"
+                    "Cache-Control: no-store\r\n"
+                    "Connection: keep-alive\r\n"
+                    "Access-Control-Allow-Origin: *\r\n\r\n";
+                bool ok_hdr = send_all(cfd, sse_hdr, strlen(sse_hdr));
+                bool ok_bdy = ok_hdr && (rbody_len == 0 || send_all(cfd, rbody, rbody_len));
+                lean_dec_ref(hres);
+                if (!ok_bdy) {
+                    close(cfd);
+                    return;
+                }
+                push_sse_fd(cfd, mcp_sse_fds, n_mcp_sse);
+                return;
+            }
+
+            bool is_head_req = (strcmp(method, "HEAD") == 0);
+            if (ct_len > INT_MAX - 640) { free(ctype); lean_dec_ref(hres); close(cfd); return; }
+            size_t hdr_cap = ct_len + 640;
+            char *hdr = malloc(hdr_cap);
+            if (!hdr) { free(ctype); lean_dec_ref(hres); close(cfd); return; }
+            int hn = snprintf(hdr, hdr_cap,
+                              "HTTP/1.1 %d %s\r\n"
+                              "Content-Type: %s\r\n"
+                              "Content-Length: %zu\r\n"
+                              "Cache-Control: no-store\r\n"
+                              "Access-Control-Allow-Origin: *\r\n"
+                              "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS\r\n"
+                              "Access-Control-Allow-Headers: *\r\n"
+                              "Access-Control-Expose-Headers: Mcp-Session-Id\r\n"
+                              "Connection: close\r\n\r\n",
+                              status_code, http_reason_phrase(status_code), ctype, rbody_len);
+            free(ctype);
+            if (hn < 0 || (size_t)hn >= hdr_cap) { free(hdr); lean_dec_ref(hres); close(cfd); return; }
+            send_all(cfd, hdr, (size_t)hn);
+            free(hdr);
+            if (!is_head_req && rbody_len > 0) send_all(cfd, rbody, rbody_len);
+            lean_dec_ref(hres);
+            close(cfd);
+            return;
+        }
+    }
+
+    bool is_head = (strcmp(method, "HEAD") == 0);
+    bool is_get = (strcmp(method, "GET") == 0);
+    free(req);
+    if (!is_head && !is_get) {
+        send_simple_resp(cfd, 405, "Method Not Allowed", "text/plain; charset=utf-8", "Method Not Allowed\n");
+        close(cfd);
+        return;
+    }
+    if (enable_hmr && strcmp(clean_path, "/__lakeport_hmr") == 0) {
+        const char *sse_hdr =
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: text/event-stream; charset=utf-8\r\n"
+            "Cache-Control: no-store\r\n"
+            "Connection: keep-alive\r\n"
+            "Access-Control-Allow-Origin: *\r\n\r\n"
+            ": connected\n\n";
+        if (!send_all(cfd, sse_hdr, strlen(sse_hdr))) {
+            close(cfd);
+            return;
+        }
+        push_sse_fd(cfd, sse_fds, n_sse);
+        return;
+    }
+
+    char full_path[4096];
+    if (strlen(root_dir) > sizeof(full_path) - 12 ||
+        strlen(clean_path) > sizeof(full_path) - 1 - strlen(root_dir)) {
+        send_simple_resp(cfd, 400, "Bad Request", "text/plain", "Path too long\n");
+        close(cfd); return;
+    }
+    if (strcmp(clean_path, "/") == 0) {
+        snprintf(full_path, sizeof(full_path), "%s/index.html", root_dir);
+    } else {
+        snprintf(full_path, sizeof(full_path), "%s%s", root_dir, clean_path);
+    }
+    struct stat st;
+    if (stat(full_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        size_t flen = strlen(full_path);
+        if (flen + 12 >= sizeof(full_path)) { close(cfd); return; }
+        {
+            if (full_path[flen - 1] != '/') strcat(full_path, "/");
+            strcat(full_path, "index.html");
+        }
+    }
+    if (stat(full_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        /* SPA fallback for extensionless routes */
+        const char *slash = strrchr(clean_path, '/');
+        const char *base = slash ? (slash + 1) : clean_path;
+        if (strchr(base, '.') == NULL && strncmp(clean_path, "/_lakeport/", 11) != 0 &&
+            strncmp(clean_path, "/__lakeport_", 12) != 0) {
+            snprintf(full_path, sizeof(full_path), "%s/index.html", root_dir);
+        }
+    }
+    if (stat(full_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        send_simple_resp(cfd, 404, "Not Found", "text/plain; charset=utf-8", "Not Found\n");
+        close(cfd);
+        return;
+    }
+
+    size_t fsize = 0;
+    uint8_t *fdata = slurp_file(full_path, &fsize);
+    if (!fdata) {
+        send_simple_resp(cfd, 500, "Internal Server Error", "text/plain; charset=utf-8", "Read Error\n");
+        close(cfd);
+        return;
+    }
+    const char *mime = mime_for_path(full_path);
+    char hdr[512];
+    int hn = snprintf(hdr, sizeof(hdr),
+                      "HTTP/1.1 200 OK\r\n"
+                      "Content-Type: %s\r\n"
+                      "Content-Length: %zu\r\n"
+                      "Cache-Control: no-store\r\n"
+                      "Access-Control-Allow-Origin: *\r\n"
+                      "Connection: close\r\n\r\n",
+                      mime, fsize);
+    send_all(cfd, hdr, (size_t)hn);
+    if (!is_head && fsize > 0) send_all(cfd, fdata, fsize);
+    free(fdata);
+    close(cfd);
+}
+
+static uint64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static void broadcast_sse_lines(int *sse_fds, size_t *n_sse, const char *payload_lines) {
+    if (*n_sse == 0 || !payload_lines || !*payload_lines) return;
+    char *copy = strdup(payload_lines);
+    if (!copy) return;
+    char *save = NULL;
+    for (char *line = strtok_r(copy, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
+        if (*line == '\0') continue;
+        size_t l = strlen(line);
+        if (l > SIZE_MAX - 16 || l > INT_MAX - 16) break;
+        char *frame = (char *)malloc(l + 16);
+        if (!frame) break;
+        int fn = snprintf(frame, l + 16, "data: %s\n\n", line);
+        size_t write_idx = 0;
+        for (size_t i = 0; i < *n_sse; i++) {
+            ssize_t sn = send(sse_fds[i], frame, (size_t)fn, MSG_NOSIGNAL);
+            if (sn == (ssize_t)fn) {
+                sse_fds[write_idx++] = sse_fds[i];
+            } else {
+                close(sse_fds[i]);
+            }
+        }
+        *n_sse = write_idx;
+        free(frame);
+    }
+    free(copy);
+}
+
+static void prune_sse_array(struct pollfd *pfds_base, int *fds, size_t *n_fds) {
+    size_t keep = 0;
+    for (size_t i = 0; i < *n_fds; i++) {
+        short rev = pfds_base[i].revents;
+        bool dead = (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0;
+        if (!dead && (rev & POLLIN)) {
+            char tmp[64];
+            ssize_t rn = recv(fds[i], tmp, sizeof(tmp), 0);
+            if (rn == 0 || (rn < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) dead = true;
+        }
+        if (dead) close(fds[i]);
+        else fds[keep++] = fds[i];
+    }
+    *n_fds = keep;
+}
+
+static lean_obj_res dev_serve_loop_impl(const char *root_dir, const char *host_str,
+                                        uint32_t port, uint8_t enable_hmr, uint8_t mcp_banner,
+                                        uint32_t poll_ms, const char *ready_file,
+                                        lean_object *on_bound, lean_object *on_poll,
+                                        bool poll_takes_str, lean_object *on_http) {
+    if (port > 65535u) {
+        if (on_bound) lean_dec(on_bound);
+        if (on_poll) lean_dec(on_poll);
+        if (on_http) lean_dec(on_http);
+        return mk_io_err("devServe: port must be in 0..65535");
+    }
+    signal(SIGPIPE, SIG_IGN);
+    g_lp_stop_server = 0;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = lp_sig_handler;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) {
+        if (on_bound) lean_dec(on_bound);
+        if (on_poll) lean_dec(on_poll);
+        if (on_http) lean_dec(on_http);
+        return mk_io_err("hmrDevServe socket() failed");
+    }
+    int one = 1;
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (!host_str || !*host_str || strcmp(host_str, "0.0.0.0") == 0) {
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    } else if (inet_pton(AF_INET, host_str, &addr.sin_addr) != 1) {
+        close(lfd);
+        if (on_bound) lean_dec(on_bound);
+        if (on_poll) lean_dec(on_poll);
+        if (on_http) lean_dec(on_http);
+        return mk_io_err_fmt("hmrDevServe invalid IPv4 address", host_str);
+    }
+
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        char ebuf[256];
+        snprintf(ebuf, sizeof(ebuf), "hmrDevServe bind(%s:%u) failed: %s", host_str, port, strerror(errno));
+        close(lfd);
+        if (on_bound) lean_dec(on_bound);
+        if (on_poll) lean_dec(on_poll);
+        if (on_http) lean_dec(on_http);
+        return mk_io_err(ebuf);
+    }
+    if (listen(lfd, 64) != 0) {
+        close(lfd);
+        if (on_bound) lean_dec(on_bound);
+        if (on_poll) lean_dec(on_poll);
+        if (on_http) lean_dec(on_http);
+        return mk_io_err("hmrDevServe listen() failed");
+    }
+    int fl = fcntl(lfd, F_GETFL, 0);
+    if (fl >= 0) fcntl(lfd, F_SETFL, fl | O_NONBLOCK);
+
+    struct sockaddr_in bound_addr;
+    socklen_t blen = sizeof(bound_addr);
+    uint16_t actual_port = (uint16_t)port;
+    if (getsockname(lfd, (struct sockaddr *)&bound_addr, &blen) == 0) {
+        actual_port = ntohs(bound_addr.sin_port);
+    }
+    if (on_bound != NULL) {
+        char pbuf[32];
+        snprintf(pbuf, sizeof(pbuf), "%u", (unsigned)actual_port);
+        lean_object *bres = lean_apply_2(on_bound, lean_mk_string(pbuf), lean_io_mk_world());
+        lean_dec_ref(bres);
+    }
+    if (ready_file && *ready_file) {
+        FILE *rf = fopen(ready_file, "w");
+        if (rf) {
+            fprintf(rf, "%u\n", (unsigned)actual_port);
+            fclose(rf);
+        }
+    }
+    printf("lakeport %s: http://%s:%u/ -> %s%s%s\n",
+           enable_hmr ? "dev" : "serve",
+           (host_str && *host_str) ? host_str : "0.0.0.0",
+           (unsigned)actual_port,
+           root_dir,
+           enable_hmr ? " (HMR active at /__lakeport_hmr)" : "",
+           mcp_banner ? " [MCP /_lakeport/mcp]" : "");
+    fflush(stdout);
+
+    int sse_fds[MAX_SSE_CLIENTS];
+    size_t n_sse = 0;
+    int mcp_sse_fds[MAX_SSE_CLIENTS];
+    size_t n_mcp_sse = 0;
+    uint32_t interval = poll_ms > 0 ? poll_ms : 250;
+    uint64_t next_poll = monotonic_ms() + interval;
+
+    while (!g_lp_stop_server) {
+        uint64_t now = monotonic_ms();
+        int timeout = (now >= next_poll) ? 0 : (int)(next_poll - now);
+        struct pollfd pfds[1 + 2 * MAX_SSE_CLIENTS];
+        pfds[0].fd = lfd;
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+        for (size_t i = 0; i < n_sse; i++) {
+            pfds[1 + i].fd = sse_fds[i];
+            pfds[1 + i].events = POLLIN;
+            pfds[1 + i].revents = 0;
+        }
+        for (size_t i = 0; i < n_mcp_sse; i++) {
+            pfds[1 + n_sse + i].fd = mcp_sse_fds[i];
+            pfds[1 + n_sse + i].events = POLLIN;
+            pfds[1 + n_sse + i].revents = 0;
+        }
+        int pr = poll(pfds, (nfds_t)(1 + n_sse + n_mcp_sse), timeout);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        size_t prev_n_sse = n_sse;
+        prune_sse_array(&pfds[1], sse_fds, &n_sse);
+        prune_sse_array(&pfds[1 + prev_n_sse], mcp_sse_fds, &n_mcp_sse);
+
+        if (pfds[0].revents & POLLIN) {
+            while (1) {
+                int cfd = accept(lfd, NULL, NULL);
+                if (cfd < 0) break;
+                handle_http_client(cfd, root_dir, enable_hmr != 0, sse_fds, &n_sse,
+                                   mcp_sse_fds, &n_mcp_sse, on_http);
+            }
+        }
+
+        now = monotonic_ms();
+        if (now >= next_poll && on_poll != NULL) {
+            next_poll = now + interval;
+            lean_inc(on_poll);
+            lean_object *arg = lean_box(0);
+            if (poll_takes_str) {
+                char cbuf[32];
+                snprintf(cbuf, sizeof(cbuf), "%zu", n_sse);
+                arg = lean_mk_string(cbuf);
+            }
+            lean_object *res = lean_apply_2(on_poll, arg, lean_io_mk_world());
+            if (lean_io_result_is_ok(res)) {
+                lean_object *val = lean_io_result_get_value(res);
+                const char *msg = lean_string_cstr(val);
+                if (strcmp(msg, "__STOP__") == 0) {
+                    lean_dec_ref(res);
+                    break;
+                }
+                if (enable_hmr && msg[0] != '\0') {
+                    broadcast_sse_lines(sse_fds, &n_sse, msg);
+                }
+                lean_dec_ref(res);
+            } else {
+                lean_dec_ref(res);
+            }
+        }
+    }
+
+    for (size_t i = 0; i < n_sse; i++) close(sse_fds[i]);
+    for (size_t i = 0; i < n_mcp_sse; i++) close(mcp_sse_fds[i]);
+    close(lfd);
+    if (on_poll) lean_dec(on_poll);
+    if (on_http) lean_dec(on_http);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_hmr_dev_serve(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
+                                          uint32_t port, uint8_t enable_hmr, uint32_t poll_ms,
+                                          b_lean_obj_arg ready_port_file_obj,
+                                          lean_obj_arg on_poll, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(root_dir_obj) || text_has_nul(host_obj) || text_has_nul(ready_port_file_obj)) {
+        if (on_poll) lean_dec(on_poll);
+        return mk_io_err("lp_hmr_dev_serve: embedded NUL in path/control text");
+    }
+    return dev_serve_loop_impl(lean_string_cstr(root_dir_obj), lean_string_cstr(host_obj),
+                               port, enable_hmr, 0, poll_ms, lean_string_cstr(ready_port_file_obj),
+                               NULL, on_poll, false, NULL);
+}
+
+LEAN_EXPORT lean_obj_res lp_dev_serve_ext(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
+                                          uint32_t port, uint8_t enable_hmr, uint8_t enable_mcp,
+                                          uint32_t poll_ms, b_lean_obj_arg ready_port_file_obj,
+                                          lean_obj_arg on_bound, lean_obj_arg on_poll,
+                                          lean_obj_arg on_http, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(root_dir_obj) || text_has_nul(host_obj) || text_has_nul(ready_port_file_obj)) {
+        if (on_bound) lean_dec(on_bound);
+        if (on_poll) lean_dec(on_poll);
+        if (on_http) lean_dec(on_http);
+        return mk_io_err("lp_dev_serve_ext: embedded NUL in path/control text");
+    }
+    return dev_serve_loop_impl(lean_string_cstr(root_dir_obj), lean_string_cstr(host_obj),
+                               port, enable_hmr, enable_mcp, poll_ms,
+                               lean_string_cstr(ready_port_file_obj),
+                               on_bound, on_poll, true, on_http);
+}
+
+/* =========================================================================
+ * 6. Process Liveness & Local HTTP/1.1 Client (for MCP Discovery & Gateway)
+ * ========================================================================= */
+
+LEAN_EXPORT lean_obj_res lp_pid_alive(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) {
+        return lean_io_result_mk_ok(lean_box(0));
+    }
+    int r = kill((pid_t)pid, 0);
+    bool alive = (r == 0) || (errno == EPERM);
+    return lean_io_result_mk_ok(lean_box(alive ? 1 : 0));
+}
+
+LEAN_EXPORT lean_obj_res lp_http_request_raw(b_lean_obj_arg host_obj, uint32_t port,
+                                             b_lean_obj_arg method_obj, b_lean_obj_arg path_obj,
+                                             b_lean_obj_arg extra_hdrs_obj, b_lean_obj_arg body_obj,
+                                             uint32_t timeout_ms, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(host_obj) || text_has_nul(method_obj) || text_has_nul(path_obj) || text_has_nul(extra_hdrs_obj)) {
+        return mk_io_err("lp_http_request_raw: embedded NUL in path/control text");
+    }
+    if (port > 65535u) return mk_io_err("httpRequest: port must be in 0..65535");
+    const char *host = lean_string_cstr(host_obj);
+    const char *method = lean_string_cstr(method_obj);
+    const char *path = lean_string_cstr(path_obj);
+    const char *extra_hdrs = lean_string_cstr(extra_hdrs_obj);
+    const char *body = lean_string_cstr(body_obj);
+    size_t body_len = lean_string_size(body_obj) > 0 ? (lean_string_size(body_obj) - 1) : 0;
+
+    if (strcmp(host, "10.77.0.1") == 0 || strcmp(host, "ovh-host") == 0 || strcmp(host, "baremetal") == 0) {
+        return mk_io_err("httpRequest: bare-metal host access is forbidden by project policy");
+    }
+    const char *ip_str = (strcmp(host, "localhost") == 0 || strcmp(host, "0.0.0.0") == 0) ? "127.0.0.1" : host;
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip_str, &addr.sin_addr) != 1) {
+        return mk_io_err_fmt("httpRequest invalid IPv4 host", host);
+    }
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return mk_io_err("httpRequest socket() failed");
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+
+    uint64_t deadline = monotonic_ms() + (timeout_ms > 0 ? timeout_ms : 5000);
+    int cr = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+    if (cr < 0 && errno != EINPROGRESS) {
+        int e = errno;
+        close(fd);
+        return mk_io_err_fmt("httpRequest connect failed", strerror(e));
+    }
+    if (cr < 0) {
+        uint64_t now = monotonic_ms();
+        int wait_ms = (now >= deadline) ? 0 : (int)(deadline - now);
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+        int pr = poll(&pfd, 1, wait_ms);
+        if (pr <= 0) {
+            close(fd);
+            return mk_io_err("httpRequest connect timed out");
+        }
+        int so_err = 0;
+        socklen_t slen = sizeof(so_err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0 || so_err != 0) {
+            close(fd);
+            return mk_io_err_fmt("httpRequest connect failed", strerror(so_err ? so_err : ECONNREFUSED));
+        }
+    }
+
+    str_buf req = {0};
+    sb_append(&req, method, strlen(method));
+    sb_append(&req, " ", 1);
+    sb_append(&req, *path ? path : "/", *path ? strlen(path) : 1);
+    sb_append(&req, " HTTP/1.1\r\nHost: ", 17);
+    sb_append(&req, host, strlen(host));
+    char numbers[160];
+    int nn = snprintf(numbers, sizeof(numbers), ":%u\r\nContent-Length: %zu\r\nConnection: close\r\n", port, body_len);
+    sb_append(&req, numbers, (size_t)nn);
+    if (extra_hdrs && *extra_hdrs) {
+        sb_append(&req, extra_hdrs, strlen(extra_hdrs));
+        size_t el = strlen(extra_hdrs);
+        if (el < 2 || extra_hdrs[el - 2] != '\r' || extra_hdrs[el - 1] != '\n') {
+            sb_append(&req, "\r\n", 2);
+        }
+    }
+    sb_append(&req, "\r\n", 2);
+    if (body_len > 0) sb_append(&req, body, body_len);
+
+    if (req.failed) { free(req.data); close(fd); return mk_io_err("HTTP request allocation failed"); }
+    size_t sent = 0;
+    while (sent < req.len) {
+        uint64_t now = monotonic_ms();
+        if (now >= deadline) {
+            free(req.data);
+            close(fd);
+            return mk_io_err("httpRequest send timed out");
+        }
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+        int pr = poll(&pfd, 1, (int)(deadline - now));
+        if (pr <= 0) {
+            if (pr < 0 && errno == EINTR) continue;
+            free(req.data);
+            close(fd);
+            return mk_io_err("httpRequest send poll failed");
+        }
+        ssize_t wn = send(fd, req.data + sent, req.len - sent, MSG_NOSIGNAL);
+        if (wn < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            free(req.data);
+            close(fd);
+            return mk_io_err("httpRequest send failed");
+        }
+        sent += (size_t)wn;
+    }
+    free(req.data);
+
+    str_buf resp = {0};
+    bool have_hdr = false;
+    size_t hdr_end = 0;
+    bool has_cl = false;
+    size_t cl_val = 0;
+
+    while (1) {
+        uint64_t now = monotonic_ms();
+        if (now >= deadline) {
+            free(resp.data);
+            close(fd);
+            return mk_io_err("httpRequest recv timed out");
+        }
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, (int)(deadline - now));
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            free(resp.data);
+            close(fd);
+            return mk_io_err("httpRequest recv poll failed");
+        }
+        if (pr == 0) {
+            free(resp.data);
+            close(fd);
+            return mk_io_err("httpRequest recv timed out");
+        }
+        char chunk[8192];
+        ssize_t rn = recv(fd, chunk, sizeof(chunk), 0);
+        if (rn < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            free(resp.data);
+            close(fd);
+            return mk_io_err("httpRequest recv failed");
+        }
+        if (rn == 0) break;
+        sb_append(&resp, chunk, (size_t)rn);
+        if (resp.failed) { free(resp.data); close(fd); return mk_io_err("HTTP response allocation failed"); }
+        if (!have_hdr && resp.data) {
+            char *sep = strstr(resp.data, "\r\n\r\n");
+            if (sep) {
+                have_hdr = true;
+                hdr_end = (size_t)(sep - resp.data);
+                if (!http_content_length(resp.data, hdr_end, 16u * 1024u * 1024u, &has_cl, &cl_val)) {
+                    free(resp.data); close(fd); return mk_io_err("httpRequest unsupported or malformed response framing");
+                }
+            }
+        }
+        if (resp.len > 16u * 1024u * 1024u) { free(resp.data); close(fd); return mk_io_err("HTTP response exceeds 16 MiB"); }
+        if (have_hdr && ((!strcmp(method, "HEAD")) || (has_cl && resp.len >= hdr_end + 4 + cl_val))) {
+            break;
+        }
+    }
+    close(fd);
+
+    if (!have_hdr || !resp.data) {
+        free(resp.data);
+        return mk_io_err("httpRequest incomplete HTTP response");
+    }
+
+    int status_code = 0;
+    if (hdr_end < 12 || (memcmp(resp.data, "HTTP/1.1 ", 9) && memcmp(resp.data, "HTTP/1.0 ", 9)) ||
+        resp.data[9] < '1' || resp.data[9] > '5' ||
+        !isdigit((unsigned char)resp.data[10]) || !isdigit((unsigned char)resp.data[11]) ||
+        (resp.data[12] != ' ' && resp.data[12] != '\r')) {
+        free(resp.data);
+        return mk_io_err("httpRequest malformed HTTP status line");
+    }
+    status_code = (resp.data[9]-'0')*100 + (resp.data[10]-'0')*10 + resp.data[11]-'0';
+    const char *line_end = strstr(resp.data, "\r\n");
+    const char *hdr_start = (line_end && (size_t)(line_end - resp.data) < hdr_end) ? (line_end + 2) : (resp.data + hdr_end);
+    size_t hdr_len = (hdr_start <= resp.data + hdr_end) ? (size_t)((resp.data + hdr_end) - hdr_start) : 0;
+    const char *rbody = resp.data + hdr_end + 4;
+    size_t rbody_len = (resp.len >= hdr_end + 4) ? (resp.len - (hdr_end + 4)) : 0;
+    if (has_cl && rbody_len < cl_val && strcmp(method, "HEAD") && status_code != 204 && status_code != 304) {
+        free(resp.data); return mk_io_err("httpRequest incomplete response body");
+    }
+    if (!strcmp(method, "HEAD") || status_code == 204 || status_code == 304) rbody_len = 0;
+    else if (has_cl && rbody_len > cl_val) rbody_len = cl_val;
+
+    str_buf out = {0};
+    char spfx[64];
+    int sn = snprintf(spfx, sizeof(spfx), "{\"status\":%d,\"headers\":", status_code);
+    sb_append(&out, spfx, (size_t)sn);
+    sb_append_json_str(&out, hdr_start, hdr_len);
+    sb_append(&out, ",\"body\":", 8);
+    sb_append_json_str(&out, rbody, rbody_len);
+    sb_append(&out, "}", 1);
+    free(resp.data);
+
+    if (out.failed) { free(out.data); return mk_io_err("HTTP JSON allocation failed"); }
+    lean_obj_res res_str = lean_mk_string_from_bytes(out.data ? out.data : "{}", out.len);
+    free(out.data);
+    return lean_io_result_mk_ok(res_str);
+}
+
+LEAN_EXPORT lean_obj_res lp_http_serve(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
+                                       uint32_t port, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(root_dir_obj) || text_has_nul(host_obj)) {
+        return mk_io_err("lp_http_serve: embedded NUL in path/control text");
+    }
+    if (port > 65535u) return mk_io_err("httpServe: port must be in 0..65535");
+    /* Serve statically until SIGINT/SIGTERM without HMR */
+    signal(SIGPIPE, SIG_IGN);
+    g_lp_stop_server = 0;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = lp_sig_handler;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    const char *root_dir = lean_string_cstr(root_dir_obj);
+    const char *host_str = lean_string_cstr(host_obj);
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) return mk_io_err("httpServe socket() failed");
+    int one = 1;
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (!host_str || !*host_str || strcmp(host_str, "0.0.0.0") == 0) {
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    } else if (inet_pton(AF_INET, host_str, &addr.sin_addr) != 1) {
+        close(lfd);
+        return mk_io_err_fmt("httpServe invalid IPv4 address", host_str);
+    }
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 64) != 0) {
+        close(lfd);
+        return mk_io_err("httpServe bind/listen failed");
+    }
+    int fl = fcntl(lfd, F_GETFL, 0);
+    if (fl >= 0) fcntl(lfd, F_SETFL, fl | O_NONBLOCK);
+    struct sockaddr_in bound_addr;
+    socklen_t blen = sizeof(bound_addr);
+    uint16_t actual_port = (uint16_t)port;
+    if (getsockname(lfd, (struct sockaddr *)&bound_addr, &blen) == 0) {
+        actual_port = ntohs(bound_addr.sin_port);
+    }
+    printf("lakeport serve: http://%s:%u/ -> %s\n",
+           (host_str && *host_str) ? host_str : "0.0.0.0",
+           (unsigned)actual_port, root_dir);
+    fflush(stdout);
+
+    int dummy_sse[1];
+    size_t n_sse = 0;
+    while (!g_lp_stop_server) {
+        struct pollfd pfd = { .fd = lfd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, 500);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pfd.revents & POLLIN) {
+            while (1) {
+                int cfd = accept(lfd, NULL, NULL);
+                if (cfd < 0) break;
+                handle_http_client(cfd, root_dir, false, dummy_sse, &n_sse, NULL, NULL, NULL);
+            }
+        }
+    }
+    close(lfd);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+#else /* _WIN32 */
+
+static void lp_wsa_init(void) {
+    static bool inited = false;
+    if (!inited) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) inited = true;
+    }
+}
+
+LEAN_EXPORT lean_obj_res lp_pid_alive(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) return lean_io_result_mk_ok(lean_box(0));
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!h) {
+        bool alive = (GetLastError() == ERROR_ACCESS_DENIED);
+        return lean_io_result_mk_ok(lean_box(alive ? 1 : 0));
+    }
+    DWORD code = 0;
+    bool alive = GetExitCodeProcess(h, &code) && (code == STILL_ACTIVE);
+    CloseHandle(h);
+    return lean_io_result_mk_ok(lean_box(alive ? 1 : 0));
+}
+
+LEAN_EXPORT lean_obj_res lp_hmr_dev_serve(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
+                                          uint32_t port, uint8_t enable_hmr, uint32_t poll_ms,
+                                          b_lean_obj_arg ready_port_file_obj,
+                                          lean_obj_arg on_poll, lean_obj_arg world) {
+    (void)root_dir_obj; (void)host_obj; (void)port; (void)enable_hmr;
+    (void)poll_ms; (void)ready_port_file_obj; (void)world;
+    if (on_poll) lean_dec(on_poll);
+    return mk_io_err("lp_hmr_dev_serve: Windows dev server requires POSIX socket loop; use WSL2 or Node static preview");
+}
+
+LEAN_EXPORT lean_obj_res lp_dev_serve_ext(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
+                                          uint32_t port, uint8_t enable_hmr, uint8_t enable_mcp,
+                                          uint32_t poll_ms, b_lean_obj_arg ready_port_file_obj,
+                                          lean_obj_arg on_bound, lean_obj_arg on_poll,
+                                          lean_obj_arg on_http, lean_obj_arg world) {
+    (void)root_dir_obj; (void)host_obj; (void)port; (void)enable_hmr; (void)enable_mcp;
+    (void)poll_ms; (void)ready_port_file_obj; (void)world;
+    if (on_bound) lean_dec(on_bound);
+    if (on_poll) lean_dec(on_poll);
+    if (on_http) lean_dec(on_http);
+    return mk_io_err("lp_dev_serve_ext: Windows dev server requires POSIX socket loop; use WSL2 or Node static preview");
+}
+
+LEAN_EXPORT lean_obj_res lp_http_request_raw(b_lean_obj_arg host_obj, uint32_t port,
+                                             b_lean_obj_arg method_obj, b_lean_obj_arg path_obj,
+                                             b_lean_obj_arg extra_hdrs_obj, b_lean_obj_arg body_obj,
+                                             uint32_t timeout_ms, lean_obj_arg world) {
+    (void)world;
+    lp_wsa_init();
+    if (text_has_nul(host_obj) || text_has_nul(method_obj) || text_has_nul(path_obj) || text_has_nul(extra_hdrs_obj)) {
+        return mk_io_err("lp_http_request_raw: embedded NUL in path/control text");
+    }
+    if (port > 65535u) return mk_io_err("httpRequest: port must be in 0..65535");
+    const char *host = lean_string_cstr(host_obj);
+    const char *method = lean_string_cstr(method_obj);
+    const char *path = lean_string_cstr(path_obj);
+    const char *extra_hdrs = lean_string_cstr(extra_hdrs_obj);
+    const char *body = lean_string_cstr(body_obj);
+    size_t body_len = lean_string_size(body_obj) > 0 ? (lean_string_size(body_obj) - 1) : 0;
+    const char *ip_str = (strcmp(host, "localhost") == 0 || strcmp(host, "0.0.0.0") == 0) ? "127.0.0.1" : host;
+
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return mk_io_err("httpRequest Winsock socket() failed");
+    DWORD tv = (DWORD)(timeout_ms > 0 ? timeout_ms : 5000u);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip_str, &addr.sin_addr) != 1) {
+        closesocket(s);
+        return mk_io_err_fmt("httpRequest invalid IPv4 host", host);
+    }
+    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        closesocket(s);
+        return mk_io_err("httpRequest connect() failed");
+    }
+
+    size_t req_cap = strlen(method) + strlen(path) + strlen(host) + strlen(extra_hdrs) + body_len + 256;
+    char *req = (char *)malloc(req_cap);
+    if (!req) { closesocket(s); return mk_io_err("httpRequest OOM"); }
+    int hn = snprintf(req, req_cap,
+                      "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nContent-Length: %zu\r\n%s\r\n",
+                      method, path, ip_str, (unsigned)port, body_len, extra_hdrs);
+    if (body_len > 0) memcpy(req + hn, body, body_len);
+    size_t total = (size_t)hn + body_len;
+    size_t sent = 0;
+    while (sent < total) {
+        int n = send(s, req + sent, (int)(total - sent), 0);
+        if (n <= 0) { free(req); closesocket(s); return mk_io_err("httpRequest send() failed"); }
+        sent += (size_t)n;
+    }
+    free(req);
+
+    size_t cap = 8192, len = 0;
+    char *resp = (char *)malloc(cap);
+    if (!resp) { closesocket(s); return mk_io_err("httpRequest OOM"); }
+    for (;;) {
+        if (len + 4096 >= cap) {
+            if (cap >= 16 * 1024 * 1024) { free(resp); closesocket(s); return mk_io_err("httpRequest response too large"); }
+            cap *= 2;
+            char *nr = (char *)realloc(resp, cap);
+            if (!nr) { free(resp); closesocket(s); return mk_io_err("httpRequest OOM"); }
+            resp = nr;
+        }
+        int r = recv(s, resp + len, 4096, 0);
+        if (r <= 0) break;
+        len += (size_t)r;
+    }
+    closesocket(s);
+    resp[len] = '\0';
+
+    int status = 0;
+    const char *sp = strchr(resp, ' ');
+    if (sp) status = atoi(sp + 1);
+    const char *sep = strstr(resp, "\r\n\r\n");
+    const char *hdr_s = resp;
+    size_t hdr_l = sep ? (size_t)(sep - resp) : len;
+    const char *bdy_s = sep ? sep + 4 : "";
+    size_t bdy_l = sep ? (len - (size_t)((sep + 4) - resp)) : 0;
+
+    size_t jcap = (hdr_l + bdy_l) * 2 + 128;
+    char *jbuf = (char *)malloc(jcap);
+    if (!jbuf) { free(resp); return mk_io_err("httpRequest OOM"); }
+    size_t pos = (size_t)snprintf(jbuf, jcap, "{\"status\":%d,\"headers\":\"", status);
+    for (size_t i = 0; i < hdr_l && pos + 8 < jcap; i++) {
+        unsigned char c = (unsigned char)hdr_s[i];
+        if (c == '"' || c == '\\') { jbuf[pos++] = '\\'; jbuf[pos++] = (char)c; }
+        else if (c == '\r') { jbuf[pos++] = '\\'; jbuf[pos++] = 'r'; }
+        else if (c == '\n') { jbuf[pos++] = '\\'; jbuf[pos++] = 'n'; }
+        else if (c >= 0x20) { jbuf[pos++] = (char)c; }
+    }
+    pos += (size_t)snprintf(jbuf + pos, jcap - pos, "\",\"body\":\"");
+    for (size_t i = 0; i < bdy_l && pos + 8 < jcap; i++) {
+        unsigned char c = (unsigned char)bdy_s[i];
+        if (c == '"' || c == '\\') { jbuf[pos++] = '\\'; jbuf[pos++] = (char)c; }
+        else if (c == '\r') { jbuf[pos++] = '\\'; jbuf[pos++] = 'r'; }
+        else if (c == '\n') { jbuf[pos++] = '\\'; jbuf[pos++] = 'n'; }
+        else if (c == '\t') { jbuf[pos++] = '\\'; jbuf[pos++] = 't'; }
+        else if (c >= 0x20) { jbuf[pos++] = (char)c; }
+    }
+    pos += (size_t)snprintf(jbuf + pos, jcap - pos, "\"}");
+    lean_obj_res out = lean_io_result_mk_ok(lean_mk_string(jbuf));
+    free(jbuf);
+    free(resp);
+    return out;
+}
+
+LEAN_EXPORT lean_obj_res lp_http_serve(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
+                                       uint32_t port, lean_obj_arg world) {
+    (void)root_dir_obj; (void)host_obj; (void)port; (void)world;
+    return mk_io_err("lp_http_serve: Windows static server requires POSIX socket loop");
+}
+
+#endif /* _WIN32 */
+

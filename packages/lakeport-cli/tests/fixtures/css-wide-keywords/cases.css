@@ -1,0 +1,258 @@
+/* Independent explicit-defaulting cases. See CSS Cascade 5 section 7.3. */
+.parent {
+  width: 100px;
+  height: 80px;
+  min-width: 31px;
+  max-width: 200px;
+  margin-left: 11px;
+  padding-right: 13px;
+  border-width: 7px;
+  border-style: solid;
+  border-color: rgb(255 0 0);
+  border-top-left-radius: 9px;
+  top: 17px;
+  z-index: 19;
+  display: grid;
+  position: relative;
+  box-sizing: border-box;
+  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  flex-grow: 3;
+  flex-shrink: 4;
+  flex-basis: 41px;
+  order: 5;
+  row-gap: 23px;
+  column-gap: 29px;
+  overflow-x: hidden;
+  opacity: .25;
+  visibility: hidden;
+  pointer-events: none;
+  background-color: rgb(0 0 255);
+  color: rgb(0 128 0);
+  font-size: 20px;
+  font-weight: 700;
+  font-style: italic;
+  font-family: serif;
+  line-height: 2;
+  letter-spacing: 3px;
+  word-spacing: 5px;
+  text-align: right;
+  text-transform: uppercase;
+  white-space: pre;
+}
+.inherit {
+  width: inherit;
+  height: inherit;
+  min-width: inherit;
+  max-width: inherit;
+  margin-left: inherit;
+  padding-right: inherit;
+  border-width: inherit;
+  border-style: inherit;
+  border-color: inherit;
+  border-top-left-radius: inherit;
+  top: inherit;
+  z-index: inherit;
+  display: inherit;
+  position: inherit;
+  box-sizing: inherit;
+  flex-direction: inherit;
+  flex-wrap: inherit;
+  justify-content: inherit;
+  align-items: inherit;
+  flex-grow: inherit;
+  flex-shrink: inherit;
+  flex-basis: inherit;
+  order: inherit;
+  row-gap: inherit;
+  column-gap: inherit;
+  overflow-x: inherit;
+  opacity: inherit;
+  visibility: inherit;
+  pointer-events: inherit;
+  background-color: inherit;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+  font-family: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+  white-space: inherit;
+}
+.initial {
+  width: initial;
+  height: initial;
+  min-width: initial;
+  max-width: initial;
+  margin-left: initial;
+  padding-right: initial;
+  border-width: initial;
+  border-style: initial;
+  border-color: initial;
+  border-top-left-radius: initial;
+  top: initial;
+  z-index: initial;
+  display: initial;
+  position: initial;
+  box-sizing: initial;
+  flex-direction: initial;
+  flex-wrap: initial;
+  justify-content: initial;
+  align-items: initial;
+  flex-grow: initial;
+  flex-shrink: initial;
+  flex-basis: initial;
+  order: initial;
+  row-gap: initial;
+  column-gap: initial;
+  overflow-x: initial;
+  opacity: initial;
+  visibility: initial;
+  pointer-events: initial;
+  background-color: initial;
+  color: initial;
+  font-size: initial;
+  font-weight: initial;
+  font-style: initial;
+  font-family: initial;
+  line-height: initial;
+  letter-spacing: initial;
+  word-spacing: initial;
+  text-align: initial;
+  text-transform: initial;
+  white-space: initial;
+}
+.unset {
+  width: unset;
+  height: unset;
+  min-width: unset;
+  max-width: unset;
+  margin-left: unset;
+  padding-right: unset;
+  border-width: unset;
+  border-style: unset;
+  border-color: unset;
+  border-top-left-radius: unset;
+  top: unset;
+  z-index: unset;
+  display: unset;
+  position: unset;
+  box-sizing: unset;
+  flex-direction: unset;
+  flex-wrap: unset;
+  justify-content: unset;
+  align-items: unset;
+  flex-grow: unset;
+  flex-shrink: unset;
+  flex-basis: unset;
+  order: unset;
+  row-gap: unset;
+  column-gap: unset;
+  overflow-x: unset;
+  opacity: unset;
+  visibility: unset;
+  pointer-events: unset;
+  background-color: unset;
+  color: unset;
+  font-size: unset;
+  font-weight: unset;
+  font-style: unset;
+  font-family: unset;
+  line-height: unset;
+  letter-spacing: unset;
+  word-spacing: unset;
+  text-align: unset;
+  text-transform: unset;
+  white-space: unset;
+}
+
+.border-parent-none { border-width: 7px; border-style: none; }
+.border-none-child { border-width: inherit; border-style: solid; }
+.border-default-solid { border-style: solid; }
+.owned-parent {
+  font-family: "Audit Serif", serif;
+  content: "owned content";
+  animation-name: audit-animation-name-that-is-long-enough-to-exercise-exact-owned-strings-and-has-no-keyframes;
+  animation-duration: 1200ms;
+  animation-delay: 30ms;
+  animation-iteration-count: 3;
+  animation-direction: alternate;
+  animation-fill-mode: backwards;
+  grid-template-columns: 30px 40px;
+  grid-template-rows: 50px 60px;
+  grid-template-areas: "main main" "side side";
+  grid-area: main;
+  background-image: linear-gradient(red, blue);
+  box-shadow: 2px 3px 4px black;
+  transform: translateX(10px) rotate(20deg);
+  translate: 3px 4px;
+  rotate: 5deg;
+  scale: 2;
+  transform-origin: 25% 75%;
+}
+.owned-inherit {
+  font-family: inherit;
+  content: inherit;
+  animation-name: inherit;
+  animation-duration: inherit;
+  animation-delay: inherit;
+  animation-iteration-count: inherit;
+  animation-direction: inherit;
+  animation-fill-mode: inherit;
+  grid-template-columns: inherit;
+  grid-template-rows: inherit;
+  grid-template-areas: inherit;
+  grid-area: inherit;
+  background-image: inherit;
+  box-shadow: inherit;
+  transform: inherit;
+  translate: none;
+  rotate: none;
+  scale: none;
+  transform-origin: inherit;
+}
+.owned-inherit-all {
+  transform: inherit;
+  translate: inherit;
+  rotate: inherit;
+  scale: inherit;
+}
+.owned-initial {
+  font-family: initial;
+  content: initial;
+  animation-name: initial;
+  animation-duration: initial;
+  animation-delay: initial;
+  animation-iteration-count: initial;
+  animation-direction: initial;
+  animation-fill-mode: initial;
+  grid-template-columns: initial;
+  grid-template-rows: initial;
+  grid-template-areas: initial;
+  grid-area: initial;
+  background-image: initial;
+  box-shadow: initial;
+  transform: initial;
+  translate: initial;
+  rotate: initial;
+  scale: initial;
+  transform-origin: initial;
+}
+
+.wrap-parent { overflow-wrap: anywhere; word-break: normal; }
+.wrap-child { overflow-wrap: inherit; word-break: initial; }
+.break-parent { overflow-wrap: normal; word-break: break-all; }
+.break-child { overflow-wrap: initial; word-break: inherit; }
+.wrap-clear { overflow-wrap: normal; word-break: normal; }
+.alias-standard-last { word-wrap: normal; overflow-wrap: anywhere; word-break: normal; }
+.alias-legacy-last { overflow-wrap: normal; word-wrap: anywhere; word-break: normal; }
+.alias-standard-important { overflow-wrap: anywhere !important; word-wrap: normal; word-break: normal; }
+.alias-legacy-important { word-wrap: anywhere !important; overflow-wrap: normal; word-break: normal; }
+.alias-keyword-early { word-wrap: initial; overflow-wrap: anywhere; word-break: normal; }
+.alias-keyword-late { overflow-wrap: anywhere; word-wrap: initial; word-break: normal; }

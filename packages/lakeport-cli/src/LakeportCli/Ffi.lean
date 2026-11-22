@@ -1,0 +1,165 @@
+import Lean.Data.Json
+
+namespace LakeportCli.Ffi
+
+/-- Self-contained FIPS 180-4 SHA-256 of a `ByteArray` (64 lowercase hex chars). -/
+@[extern "lp_sha256_bytes"]
+opaque sha256Bytes (b : @& ByteArray) : String
+
+/-- Self-contained FIPS 180-4 SHA-256 of a file on disk (64 lowercase hex chars). -/
+@[extern "lp_sha256_file"]
+opaque sha256File (path : @& String) : IO String
+
+/-- Convenience SHA-256 of UTF-8 string bytes. -/
+def sha256Str (s : String) : String :=
+  sha256Bytes s.toUTF8
+
+/-- Exact IEEE-754 single-precision `f32` round-trip (`double -> float -> double`),
+    matching Python `struct.unpack('<f', struct.pack('<f', x))[0]`. -/
+@[extern "lp_f32_round"]
+opaque f32Round (x : Float) : Float
+
+/-- Exact IEEE-754 little-endian 32-bit pattern of `(float)x`. -/
+@[extern "lp_f32_to_bits"]
+opaque f32ToBits (x : Float) : UInt32
+
+/-- Decode IEEE-754 little-endian 32-bit pattern to `Float`. -/
+@[extern "lp_bits_to_f32"]
+opaque bitsToF32 (bits : UInt32) : Float
+
+/-- Modification time in nanoseconds (`st_mtim`), or `0` if file does not exist. -/
+@[extern "lp_file_mtime_ns"]
+opaque fileMtimeNs (path : @& String) : IO UInt64
+
+/-- `true` iff `lstat(path)` is a symbolic link (`S_ISLNK`). -/
+@[extern "lp_is_symlink"]
+opaque isSymlink (path : @& String) : IO Bool
+
+/-- Target string of symbolic link `readlink(path)`. -/
+@[extern "lp_readlink"]
+opaque readLink (path : @& String) : IO String
+
+/-- Free disk bytes (`f_bavail * f_frsize`) for filesystem containing `path`. -/
+@[extern "lp_disk_free_bytes"]
+opaque diskFreeBytes (path : @& String) : IO UInt64
+
+/-- Current UTC timestamp in ISO-8601 format (`YYYY-MM-DDTHH:MM:SS.ffffff+00:00`). -/
+@[extern "lp_utc_iso8601"]
+opaque utcIso8601 : IO String
+
+/-- Monotonic clock milliseconds (`CLOCK_MONOTONIC`). -/
+@[extern "lp_now_ms"]
+opaque nowMs : IO UInt64
+
+/-- Inspect a ZIP/APK central directory + local headers; returns JSON array of
+    `{name, compressType, compSize, uncompSize, crc32, headerOffset, dataOffset}`. -/
+@[extern "lp_zip_read_entries"]
+opaque zipReadEntriesJson (apkPath : @& String) : IO String
+
+/-- Extract and CRC32-verify a single entry from a ZIP/APK (`STORED` or `DEFLATED`). -/
+@[extern "lp_zip_extract_entry"]
+opaque zipExtractEntry (apkPath : @& String) (entryName : @& String) : IO ByteArray
+
+/-- Build an APK/ZIP by copying `baseApkPath` entries and adding/overriding `extraSpec`
+    (newline-separated `"<STORE|DEFLATE>\t<entryName>\t<diskPath>"`). -/
+@[extern "lp_zip_build_apk"]
+opaque zipBuildApkRaw (baseApkPath : @& String) (outApkPath : @& String) (extraSpec : @& String) : IO Unit
+
+structure ZipEntryInfo where
+  name : String
+  compressType : Nat   -- 0 = ZIP_STORED, 8 = ZIP_DEFLATED
+  compSize : Nat
+  uncompSize : Nat
+  crc32 : Nat
+  headerOffset : Nat
+  dataOffset : Nat
+  deriving Repr, Inhabited, BEq
+
+/-- Build an APK from `baseApk` plus `(entryName, diskFilePath, deflate?)` additions. -/
+def zipBuildApk (baseApk : System.FilePath) (outApk : System.FilePath)
+    (extras : Array (String × System.FilePath × Bool)) : IO Unit := do
+  let lines := extras.map fun (ename, fpath, deflate) =>
+    let mode := if deflate then "DEFLATE" else "STORE"
+    s!"{mode}\t{ename}\t{fpath}"
+  let spec := "\n".intercalate lines.toList
+  zipBuildApkRaw baseApk.toString outApk.toString spec
+
+/-- Parse `zipReadEntriesJson` into structured `ZipEntryInfo` records. -/
+def zipReadEntries (apkPath : System.FilePath) : IO (Array ZipEntryInfo) := do
+  let raw ← zipReadEntriesJson apkPath.toString
+  match Lean.Json.parse raw with
+  | .error e => throw <| IO.userError s!"zipReadEntries JSON parse error: {e}"
+  | .ok (.arr items) =>
+    let mut out := #[]
+    for j in items do
+      let getNat (k : String) : IO Nat :=
+        match j.getObjValAs? Nat k with
+        | .ok n => pure n
+        | .error e => throw <| IO.userError s!"zipReadEntries field {k}: {e}"
+      let getStr (k : String) : IO String :=
+        match j.getObjValAs? String k with
+        | .ok s => pure s
+        | .error e => throw <| IO.userError s!"zipReadEntries field {k}: {e}"
+      out := out.push {
+        name := (← getStr "name")
+        compressType := (← getNat "compressType")
+        compSize := (← getNat "compSize")
+        uncompSize := (← getNat "uncompSize")
+        crc32 := (← getNat "crc32")
+        headerOffset := (← getNat "headerOffset")
+        dataOffset := (← getNat "dataOffset")
+      }
+    pure out
+  | .ok _ => throw <| IO.userError "zipReadEntries expected JSON array"
+
+/-- POSIX TCP IPv4 HTTP/1.1 static + SPA server with optional `/__lakeport_hmr` SSE endpoint.
+    Calls `onPoll ()` every `pollMs` milliseconds; if `onPoll` returns `"__STOP__"`, exits cleanly;
+    if `onPoll` returns non-empty newline-delimited JSON strings, broadcasts each as `data: <line>\n\n`. -/
+@[extern "lp_hmr_dev_serve"]
+opaque hmrDevServe (rootDir : @& String) (bindHost : @& String) (port : UInt32)
+    (enableHmr : UInt8) (pollMs : UInt32) (readyPortFile : @& String)
+    (onPoll : Unit → IO String) : IO Unit
+
+/-- Extended POSIX TCP IPv4 HTTP/1.1 dev server with `/__lakeport_hmr` SSE, bound-port callback,
+    active SSE client count passed to `onPoll`, and `/_lakeport/*` HTTP handler callback (`onHttp`). -/
+@[extern "lp_dev_serve_ext"]
+opaque devServeExt (rootDir : @& String) (bindHost : @& String) (port : UInt32)
+    (enableHmr : UInt8) (enableMcp : UInt8) (pollMs : UInt32) (readyPortFile : @& String)
+    (onBound : String → IO Unit)
+    (onPoll : String → IO String)
+    (onHttp : String → IO String) : IO Unit
+
+/-- `true` iff POSIX process `pid` currently exists (`kill(pid, 0) == 0 || errno == EPERM`). -/
+@[extern "lp_pid_alive"]
+opaque pidAlive (pid : UInt32) : IO Bool
+
+/-- Low-level non-blocking IPv4 HTTP/1.1 client returning JSON `{status, headers, body}`. -/
+@[extern "lp_http_request_raw"]
+opaque httpRequestRaw (host : @& String) (port : UInt32) (method : @& String)
+    (path : @& String) (extraHeaders : @& String) (body : @& String) (timeoutMs : UInt32) : IO String
+
+structure HttpResponse where
+  status : Nat
+  headers : String
+  body : String
+  deriving Repr, Inhabited
+
+/-- Perform an HTTP/1.1 request to a local IPv4 server with `timeoutMs` deadline. -/
+def httpRequest (host : String) (port : UInt32) (method : String) (path : String)
+    (extraHeaders : String := "") (body : String := "") (timeoutMs : UInt32 := 5000) : IO HttpResponse := do
+  let raw ← httpRequestRaw host port method path extraHeaders body timeoutMs
+  match Lean.Json.parse raw with
+  | .error e => throw <| IO.userError s!"httpRequest JSON decode failed: {e}"
+  | .ok j =>
+    let st ← match j.getObjValAs? Nat "status" with
+      | .ok n => pure n
+      | .error e => throw <| IO.userError s!"httpRequest status decode failed: {e}"
+    let hdrs := (j.getObjValAs? String "headers").toOption.getD ""
+    let bdy := (j.getObjValAs? String "body").toOption.getD ""
+    pure { status := st, headers := hdrs, body := bdy }
+
+/-- POSIX TCP IPv4 HTTP/1.1 static + SPA server without HMR. -/
+@[extern "lp_http_serve"]
+opaque httpServe (rootDir : @& String) (bindHost : @& String) (port : UInt32) : IO Unit
+
+end LakeportCli.Ffi

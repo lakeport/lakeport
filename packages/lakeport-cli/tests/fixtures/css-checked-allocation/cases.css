@@ -1,0 +1,31 @@
+/* Independent checked-compute allocation matrix. Values are analytic controls;
+   the fixture is compiled before the checked allocator implementation is sealed. */
+@property --fixed { syntax: '<length>'; inherits: false; initial-value: 3px; }
+.root { font-size: 18px; --root-step: 2; }
+.parent { font-size: 20px; font-weight: 500; color: #123456; --step: 7px; --fixed: 99px; }
+.sentinel { font-family: Sentinel; content: 'keep-λ'; --owned: retained;
+  grid-template-columns: 11px 1fr; grid-template-rows: 13px;
+  grid-template-areas: 'keep keep'; grid-area: keep;
+  background-image: linear-gradient(to right in srgb, #123456, #abcdef);
+  animation-name: sentinel-name; opacity: .625; }
+.fonts { font-family: 'Allocation Test'; font-size: 1.5em; font-weight: 600;
+  line-height: 1.25; width: calc(var(--step) * 2); height: 2rem;
+  padding-left: var(--fixed); }
+.grid { display: grid; grid-template-columns: repeat(2, 10px 1fr);
+  grid-template-rows: 20px 30px; grid-template-areas: 'a a' 'b c'; grid-area: b; }
+.content { content: 'λ東京🙂'; aspect-ratio: 16 / 9; }
+.paint { color: color-mix(in srgb, red 50%, blue); background-color: #123456;
+  background-image: linear-gradient(to right in srgb, currentColor, white);
+  box-shadow: 1px 2px 3px 4px #123456, inset 2px 3px 4px 5px #abcdef; }
+.transform { translate: 7px 9px; rotate: 30deg; scale: 2 3;
+  transform: translate(11px,13px) rotate(15deg) scale(1.5,2); }
+@keyframes checked-fade { from { opacity: .2; } to { opacity: .75; } }
+.animation { animation: checked-fade 1s linear -2s 1 forwards; }
+.inherit { background-image: inherit; }
+.rem { width: 2rem; margin-left: calc(var(--root-step) * 1rem); }
+.query[data-label='ABC' i] { width: 31px; }
+@supports (color: color-mix(in lab, red, red)) { .query { height: 37px; } }
+.unimplemented { width: 65ch; }
+.invalid { width: var(--absent); color: var(--absent); }
+.callback { filter: blur(2px); width: 17px; }
+.resource-limit { width: var(--huge); }

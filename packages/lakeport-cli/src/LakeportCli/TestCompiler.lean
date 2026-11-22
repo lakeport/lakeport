@@ -1,0 +1,2157 @@
+import LakeportCli.TestNativeInputs
+import Lean.Data.Json
+import LakeportCli.Ffi
+import LakeportCli.Types
+import LakeportCli.Toolchain
+import LakeportCli.CssParser
+import LakeportCli.LpCss
+import LakeportCli.Utilities
+import LakeportCli.Toml
+import LakeportCli.Project
+import LakeportCli.LpTsx
+import LakeportCli.WasmNatLit
+import LakeportCli.WasmSplit
+import LakeportCli.Build
+import LakeportCli.VerifyStage3b
+import LakeportCli.TestMcp
+import LakeportCli.TestPipeline
+
+namespace LakeportCli.TestCompiler
+
+private def assertCond (cond : Bool) (msg : String) : IO Unit := do
+  if !cond then
+    throw <| IO.userError s!"ASSERTION FAILED: {msg}"
+
+private def assertEq [BEq α] [Repr α] (got want : α) (label : String := "") : IO Unit := do
+  if !(got == want) then
+    throw <| IO.userError s!"ASSERT_EQ FAILED ({label}):\n  got:  {reprStr got}\n  want: {reprStr want}"
+
+private def containsSub (s sub : String) : Bool :=
+  (s.splitOn sub).length > 1
+
+private def indexOfSub? (s sub : String) : Option Nat :=
+  let parts := s.splitOn sub
+  if parts.length <= 1 then none else some parts[0]!.length
+
+private def pushU8 (b : ByteArray) (v : UInt8) : ByteArray := b.push v
+private def pushU16LE (b : ByteArray) (v : UInt16) : ByteArray :=
+  (b.push v.toUInt8).push (v >>> 8).toUInt8
+private def pushU32LE (b : ByteArray) (v : UInt32) : ByteArray :=
+  (((b.push v.toUInt8).push (v >>> 8).toUInt8).push (v >>> 16).toUInt8).push (v >>> 24).toUInt8
+private def pushF32LE (b : ByteArray) (v : Float) : ByteArray :=
+  pushU32LE b (Ffi.f32ToBits v)
+
+private partial def removeDirIfExists (dir : System.FilePath) : IO Unit := do
+  if ← dir.pathExists then
+    if ← Ffi.isSymlink dir.toString then
+      IO.FS.removeFile dir
+    else if ← dir.isDir then
+      for e in (← dir.readDir) do
+        removeDirIfExists e.path
+      IO.FS.removeDir dir
+    else
+      IO.FS.removeFile dir
+
+private partial def copyExampleTree (src dst : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll dst
+  for e in (← src.readDir) do
+    let fn := e.fileName
+    if fn == ".lakeport" || fn == "dist" || fn == "node_modules" || fn == "tests" then
+      continue
+    if ← e.path.isDir then
+      copyExampleTree e.path (dst / fn)
+    else
+      let bytes ← IO.FS.readBinFile e.path
+      IO.FS.writeBinFile (dst / fn) bytes
+
+private def makeTestProject (workRoot : System.FilePath) (caseName : String) : IO System.FilePath := do
+  let root := workRoot / caseName
+  removeDirIfExists root
+  for name in #["workspace-board", "ui-kit"] do
+    copyExampleTree (Toolchain.repoDir / "examples" / name) (root / name)
+  pure (root / "workspace-board")
+
+private def editOnce (path : System.FilePath) (oldStr newStr : String) : IO (Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  let parts := text.splitOn oldStr
+  assertCond (parts.length == 2) s!"expected exactly 1 occurrence of '{oldStr}' in {path}, got {parts.length - 1}"
+  let before := parts[0]!
+  IO.FS.writeFile path (before ++ newStr ++ parts[1]!)
+  let linesBefore := before.splitOn "\n"
+  let line1 := linesBefore.length
+  let lastLine := linesBefore.getLast!
+  let col1 := lastLine.toList.length + 1
+  pure (line1, col1)
+
+/-! ## 1. CSS & `.lpcss` Unit Tests -/
+
+private def testSpecificityW3c : IO Unit := do
+  let cases : Array (String × (Nat × Nat × Nat)) := #[
+    ("*", (0, 0, 0)),
+    ("li", (0, 0, 1)),
+    ("ul li", (0, 0, 2)),
+    ("ul ol+li", (0, 0, 3)),
+    ("h1 + *[rel=up]", (0, 1, 1)),
+    ("ul ol li.red", (0, 1, 3)),
+    ("li.red.level", (0, 2, 1)),
+    ("#x34y", (1, 0, 0)),
+    (":root", (0, 1, 0)),
+    (".card[data-priority=\"high\"]:hover", (0, 3, 0)),
+    (":where(.a) .b", (0, 1, 0)),
+    (":is(#a, .b) p", (1, 0, 1)),
+    ("div::before", (0, 0, 2)),
+    (".a > .b .c", (0, 3, 0))
+  ]
+  for (sel, want) in cases do
+    assertEq (CssParser.specificity sel) want s!"specificity({sel})"
+  assertEq (CssParser.packSpecificity 1 2 3) (((1 : UInt32) <<< 16) ||| ((2 : UInt32) <<< 8) ||| (3 : UInt32)) "packSpecificity"
+
+private def testLayersCascade5 : IO Unit := do
+  let css := "@layer theme, base, components, utilities;\n" ++
+    ".u { color: red; }\n" ++
+    "@layer components { .c { color: blue; } @layer inner { .i { color: green; } } }\n" ++
+    "@layer base { .b { color: black; } }\n" ++
+    "@layer utilities { .x { color: white; } }\n" ++
+    "@layer { .anon { color: gray; } }"
+  let sh ← match CssParser.parseGlobal css "t.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  let findLo (cls : String) : IO UInt16 := do
+    match flat.rules.find? (fun r => r.chain[0]!.classes[0]? == some cls) with
+    | some r => pure r.layerOrder
+    | none => throw <| IO.userError s!"missing rule .{cls}"
+  let uLo ← findLo "u"
+  let bLo ← findLo "b"
+  let iLo ← findLo "i"
+  let cLo ← findLo "c"
+  let xLo ← findLo "x"
+  let aLo ← findLo "anon"
+  assertEq uLo (0xFFFF : UInt16) "unlayered == 0xFFFF"
+  assertCond (bLo < iLo) "base < components.inner"
+  assertCond (iLo < cLo) "components.inner < components"
+  assertCond (cLo < xLo) "components < utilities"
+  assertCond (xLo < aLo) "utilities < anonymous"
+  for idx in [0:flat.rules.size] do
+    assertEq flat.rules[idx]!.sourceOrder (UInt32.ofNat idx) "sourceOrder"
+
+private def testMedia : IO Unit := do
+  assertEq (CssParser.parseMediaAlts "(min-width: 768px)") #[some { min := some 768.0 }] "min-width"
+  assertEq (CssParser.parseMediaAlts "screen and (max-width: 639.98px) and (prefers-color-scheme: dark)")
+    #[some { max := some 639.98, dark := true, requirements := MediaRequirements.screen }] "screen max+dark"
+  assertEq (CssParser.parseMediaAlts "(width >= 48rem)") #[some { min := some 768.0 }] "range >= 48rem"
+  assertEq (CssParser.parseMediaAlts "print") #[some { requirements := MediaRequirements.print }] "print"
+  assertEq (CssParser.parseMediaAlts "(hover: hover)") #[some { hover := true }] "hover"
+  let two := CssParser.parseMediaAlts "(max-width: 100px), (min-width: 900px)"
+  assertEq (two.map (fun o => o.bind (·.max))) #[some 100.0, none] "comma media alts"
+
+private def testLocalScopingAndHash : IO Unit := do
+  let css := ".card { color: red; } .card .title:hover { color: blue; } :global(.dark) .card { color: white; }"
+  let sh ← match CssParser.parseLocal css "TaskCard.css" "Components/TaskCard.css" "" "workspace-board" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let h6 := strTake (Ffi.sha256Str "workspace-board/Components/TaskCard.css") 6
+  assertEq sh.exports #[("card", s!"Components_TaskCard_card_{h6}"), ("title", s!"Components_TaskCard_title_{h6}")] "exports"
+  match sh.nodes[2]! with
+  | .style sel _ _ _ => assertEq sel s!".dark .Components_TaskCard_card_{h6}" "global(.dark) scoping"
+  | _ => throw <| IO.userError "expected style node at index 2"
+  let again ← match CssParser.parseLocal css "TaskCard.css" "Components/TaskCard.css" "" "workspace-board" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  assertEq again.exports sh.exports "deterministic local hash"
+  let other ← match CssParser.parseLocal ".card{color:red}" "Card.css" "Components/TaskCard.css" "" "ui-kit" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  assertCond (other.exports != sh.exports) "package-qualified canonical path differs"
+
+private def testNativeChain : IO Unit := do
+  let c ← match CssParser.nativeChain "section.column[data-drag-over] > .card:hover .title" with
+    | some ch => pure ch
+    | none => throw <| IO.userError "expected valid nativeChain"
+  assertEq (c.map (·.combinator)) #[0, 1, 2] "combinators"
+  assertEq c[0]!.classes #["title"] "subject class"
+  assertEq c[1]!.pseudo 1 "hover pseudo flag"
+  assertEq c[2]!.tag 3 "section tag index"
+  assertEq c[2]!.attrs #[{ name := "drag-over", op := 0, val := none }] "data-drag-over attr"
+  assertEq ((CssParser.nativeChain ":root").get!)[0]!.tag CssParser.tagRoot ":root"
+  assertEq ((CssParser.nativeChain "*").get!)[0]!.tag CssParser.tagAny "*"
+  assertEq ((CssParser.nativeChain ".a::before").get!)[0]!.pseudo 0x10 "::before"
+  assertEq ((CssParser.nativeChain ".a:hover::after").get!)[0]!.pseudo (0x20 ||| 1) ":hover::after"
+  assertEq ((CssParser.nativeChain ".a::marker").get!)[0]!.pseudo 0x30 "::marker"
+  assertEq ((CssParser.nativeChain ".a::first-line").get!)[0]!.pseudo 0x70 "::first-line escape"
+  assertEq ((CssParser.nativeChain ".a::first-line").get!)[0]!.extPseudo 1 "::first-line ext code"
+  assertEq ((CssParser.nativeChain "input::file-selector-button").get!)[0]!.pseudo 0x70 "::file-selector-button escape"
+  assertEq ((CssParser.nativeChain "input::file-selector-button").get!)[0]!.extPseudo 3 "::file-selector-button ext code"
+  assertEq ((CssParser.nativeChain ".f:hover::file-selector-button").get!)[0]!.pseudo (0x70 ||| 1) ":hover::file-selector-button"
+  assertEq ((CssParser.nativeChain ".f:hover::file-selector-button").get!)[0]!.extPseudo 3 ":hover::file-selector-button ext code"
+  for bad in #["a:hover", ".a::part(x)", ".a::before .b", ".a:nth-child(2 of .b)", ".a:file-selector-button"] do
+    assertCond (CssParser.nativeChain bad).isNone s!"expected none for {bad}"
+
+private def testImportantAndCustomProps : IO Unit := do
+  let sh ← match CssParser.parseGlobal ":root { --Brand-X: #fff; } .a { COLOR: var(--Brand-X, red) !important; }" "t.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.rules[0]!.decls #[{ prop := "--Brand-X", value := "#fff", important := false }] "custom prop case"
+  assertEq flat.rules[1]!.decls #[{ prop := "color", value := "var(--Brand-X, red)", important := true }] "!important"
+
+private def testDeclarationCommentTrivia : IO Unit := do
+  let cases : Array (String × String) := #[
+    ("calc(10px/*a*/ + /*b*/2px)", "calc(10px/**/ + /**/2px)"),
+    ("calc(10px/*a*/+ 2px)", "calc(10px/**/+ 2px)"),
+    ("calc(10px +/*a*/2px)", "calc(10px +/**/2px)"),
+    ("calc(10px /*a*/+/*b*/ 2px)", "calc(10px /**/+/**/ 2px)"),
+    ("calc(2/*a*/ * /*b*/5px)", "calc(2/**/ * /**/5px)"),
+    ("10/*a*/px", "10/**/px"),
+    ("calc(.2/*a*/ + /*b*/.3)", "calc(.2/**/ + /**/.3)"),
+    (".5/*a*/ .5", ".5/**/ .5"),
+    ("  foo\t \nbar  ", "foo bar"),
+    ("'/* keep */  var(--missing)'", "'/* keep */  var(--missing)'"),
+    ("foo\\\"bar", "foo\\\"bar"),
+    ("foo\\!important", "foo\\!important"),
+    ("foo\\/*not-comment*/", "foo\\/*not-comment*/"),
+    ("\\31  0", "\\31  0"),
+    ("\\31\r\n 0", "\\31\r\n 0"),
+    ("foo\\  bar", "foo\\  bar"),
+    ("/*empty*/", "/**/")]
+  for (raw, want) in cases do
+    let sh ← match CssParser.parseGlobal (".x { --tokens: " ++ raw ++ "; }") "trivia.css" with
+      | .ok s => pure s
+      | .error e => throw <| IO.userError e.toString
+    let flat := CssParser.flattenAll #[sh]
+    assertEq flat.rules[0]!.decls[0]!.value want s!"value token trivia {reprStr raw}"
+    assertEq flat.rules[0]!.decls[0]!.important false "escaped bang is not priority"
+    let blob ← match LpCss.encode flat.rules with
+      | .ok b => pure b
+      | .error e => throw <| IO.userError e.toString
+    let decoded ← match LpCss.decode blob with
+      | .ok s => pure s
+      | .error e => throw <| IO.userError e.toString
+    assertEq decoded.rules[0]!.decls[0]!.value want "LPCS preserves comment/escape trivia"
+  for (raw, want) in #[("red !/**/IMPORTANT/**/", "red"),
+      ("red/*value*/!important/*tail*/", "red/**/"),
+      ("foo\\ !important", "foo\\ ")] do
+    let sh ← match CssParser.parseGlobal (".x { --tokens: " ++ raw ++ "; }") "priority.css" with
+      | .ok s => pure s
+      | .error e => throw <| IO.userError e.toString
+    let decl := (CssParser.flattenAll #[sh]).rules[0]!.decls[0]!
+    assertEq (decl.value, decl.important) (want, true) "important surrounding trivia"
+  match CssParser.parseGlobal ".x { color:red !im/**/portant; }" "priority.css" with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "comment cannot synthesize important identifier"
+  let metadata ← match CssParser.parseGlobal
+      "@property --distance { syntax: \"<length>\"/*a*/; inherits: false/*b*/; initial-value: calc(10px/*c*/ + /*d*/2px); } @keyframes pulse { to { width: 10/*e*/px; } }"
+      "metadata.css" with
+    | .ok sh => pure (CssParser.flattenAll #[sh])
+    | .error e => throw <| IO.userError e.toString
+  assertEq metadata.registrations.size 1 "property scalar descriptor trivia remains accepted"
+  assertEq metadata.registrations[0]!.initialValue (some "calc(10px/**/ + /**/2px)") "registered initial-value token trivia"
+  assertEq metadata.keyframes[0]!.stops[0]!.decls[0]!.value "10/**/px" "keyframe value token trivia"
+  let bytes ← match LpCss.encode metadata.rules metadata.keyframes metadata.registrations with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.decode bytes with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq decoded.registrations metadata.registrations "registered initial-value LPCS trivia roundtrip"
+  assertEq (decoded.keyframes.map fun k => (k.name, k.stops)) (metadata.keyframes.map fun k => (k.name, k.stops)) "keyframe LPCS trivia roundtrip (origin remains sidecar-only)"
+
+private def testParseErrorsHavePositions : IO Unit := do
+  match CssParser.parseCss ".a { color: red; }\n.b { broken; }" "bad.css" with
+  | .ok _ => throw <| IO.userError "expected CssError"
+  | .error (.cssError _ l c _) => assertEq (l, c) (2, 6) "css error line/col"
+  | .error e => throw <| IO.userError s!"unexpected error variant: {e}"
+
+private def testTailwindNestingAndRegistrations : IO Unit := do
+  let css := r##"@property --tw-x { syntax: "*"; inherits: false; initial-value: 0; } .a, .b:hover { color: red; & > .child { width: calc(var(--spacing) * 4); } color: blue; @media (hover: hover) { &:hover { color: green; } } } .escaped\:content-\[\"x\"\] { color: red; } .zero:where(.one, .two) { opacity: 0.5; }"##
+  let sh ← match CssParser.parseGlobal css "tailwind.css" with
+    | .ok sh => pure sh
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.registrations.size 1 "registered custom property"
+  assertEq flat.registrations[0]!.inherits false "noninheriting registration"
+  assertEq flat.registrations[0]!.initialValue (some "0") "registration initial value"
+  assertEq flat.rules.size 8 "nested and logical selectors retained without expansion"
+  assertEq flat.rules[0]!.decls[0]!.value "red" "declarations before nesting"
+  assertEq flat.rules[3]!.decls[0]!.value "blue" "declarations after nesting"
+  assertEq flat.rules[2]!.specificity (CssParser.packSpecificity 0 3 0) "max parent specificity"
+  assertCond (flat.rules.any (·.media.hover)) "nested hover capability"
+  let zeroRules := flat.rules.filter (fun r => r.chain[0]!.classes.contains "zero")
+  assertEq zeroRules.size 1 "where remains one guarded selector"
+  assertEq zeroRules[0]!.chain[0]!.predicates[0]!.branches.size 2 "where alternatives retained"
+  assertCond (zeroRules.all (·.specificity == 256)) "where zero specificity"
+  assertCond ((CssParser.globalClasses #[sh]).any (fun (name, _) => name == "one")) "functional class inventory"
+  assertCond ((CssParser.globalClasses #[sh]).any (fun (name, _) => name == "escaped:content-[\"x\"]")) "escaped quote inventory"
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.verify blob flat.rules flat.keyframes flat.registrations with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq decoded.flags 161 "registration and selector predicate flags"
+  assertEq decoded.registrations flat.registrations "registration round trip"
+  for malformed in #[blob.extract 0 (blob.size - 1), blob.set! 6 2, blob.set! 20 255] do
+    assertCond (match LpCss.decode malformed with | .error _ => true | .ok _ => false) "registration corruption rejected"
+
+private def testMediaEnvironmentVector : IO Unit := do
+  let css := "@property --tone { syntax: '*'; inherits: false; initial-value: red; } " ++
+    "@media screen and (prefers-reduced-motion: reduce) { .a { animation: none; } } " ++
+    "@media print { .a { display: none; } } " ++
+    "@media (pointer: coarse) and (any-pointer: fine) and (hover: none) { .a { padding: 2px; } } " ++
+    "@media not (prefers-reduced-motion: reduce) { .a { opacity: 1; } } " ++
+    "@media (prefers-reduced-motion: reduce) { @media (prefers-reduced-motion: no-preference) { .a { color: red; } } }"
+  let sh ← match CssParser.parseGlobal css "media.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.skipped.size 0 "all media environment rules retained"
+  assertEq flat.rules.size 5 "including contradictory media conjunction"
+  let masks := flat.rules.map (·.media.requirements)
+  assertEq masks #[5, 2, 8352, 8, 12] "screen/motion/print/hybrid/negation/conjunction masks"
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.verify blob flat.rules flat.keyframes flat.registrations with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq decoded.flags 131 "both optional tables present"
+  assertEq (decoded.rules.map (·.media.requirements)) masks "media vector follows registrations"
+  let noRegs ← match LpCss.encode flat.rules with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let plain ← match LpCss.decode noRegs with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq plain.flags 2 "media vector without registrations"
+  for malformed in #[blob.extract 0 (blob.size - 1), blob.set! (blob.size - 1) 128, blob.set! 6 1, blob.set! 6 16] do
+    assertCond (match LpCss.decode malformed with | .error _ => true | .ok _ => false) "media vector corruption rejected"
+  let unknownRule := { flat.rules[0]! with media := { requirements := 0x80000000 } }
+  assertCond (match LpCss.encode #[unknownRule] with | .error _ => true | .ok _ => false) "encoder rejects unknown requirement bits"
+  assertEq (CssParser.parseMediaAlts "not (hover: hover)") #[some { requirements := MediaRequirements.noHover }] "negated hover"
+  assertEq (CssParser.parseMediaAlts "not (pointer: fine)") #[none] "three-state negation must not be weakened"
+
+private def testOptimizedMediaQueryNegation : IO Unit := do
+  let noHover : MediaCond := { requirements := MediaRequirements.noHover }
+  for query in #["not (hover: hover)", "not all and (hover: hover)",
+      "NOT\nALL\tAND (HOVER: HOVER)", "not/**/all and/**/(hover: hover)"] do
+    assertEq (CssParser.parseMedia query) (some noHover) s!"exact unary media complement: {query}"
+  assertEq (CssParser.parseMedia "not all and (hover: none)") (some {hover:=true}) "inverse no-hover"
+  assertEq (CssParser.parseMedia "not all and (prefers-reduced-motion: reduce)")
+    (some {requirements:=MediaRequirements.normalMotion}) "motion binary complement"
+  assertEq (CssParser.parseMedia "not all and (any-hover: hover)")
+    (some {requirements:=MediaRequirements.noAnyHover}) "any-hover binary complement"
+  assertEq (CssParser.parseMedia "(hover: hover)and (min-width:640px)") (some {hover:=true,min:=some 640.0}) "closing parenthesis provides keyword token boundary"
+  let outer : MediaCond := {min:=some 640.0,max:=some 1200.0,requirements:=MediaRequirements.screen}
+  let joined := {outer with requirements:=MediaRequirements.screen ||| MediaRequirements.noHover}
+  assertEq (CssParser.parseMedia "not all and (hover: hover)" outer) (some joined) "query negation combines with outer width and screen context"
+  -- Independent environment truth witnesses: the complement's requirement is
+  -- true exactly when the primary input cannot hover; outer guards remain AND.
+  let environmentMatches := fun (c : MediaCond) (hover print : Bool) (width : Float) =>
+    (!c.hover || hover) &&
+    ((c.requirements &&& MediaRequirements.noHover) == 0 || !hover) &&
+    ((c.requirements &&& MediaRequirements.screen) == 0 || !print) &&
+    (c.min.isNone || width >= c.min.getD 0) && (c.max.isNone || width <= c.max.getD 0)
+  for hover in #[false,true] do
+    assertEq (environmentMatches noHover hover false 800) (!hover) "hover environment complement"
+    assertEq (environmentMatches joined hover false 800) (!hover) "nested width environment complement"
+    assertEq (environmentMatches joined hover false 500) false "outer minimum width retained"
+    assertEq (environmentMatches joined hover false 1300) false "outer maximum width retained"
+    assertEq (environmentMatches joined hover true 800) false "outer screen guard retained"
+  for query in #["not all and (hover: hover) and (width >= 640px)",
+      "not screen and (hover: hover)", "not ((hover: hover) and (prefers-reduced-motion: reduce))",
+      "not all and (pointer: fine)", "not all and (any-pointer: fine)",
+      "not all and (hover: maybe)", "not all and (unknown-feature: yes)",
+      "not all and (hover: hover) or (hover: none)", "not all and screen", "not(hover: hover)", "not all and(hover: hover)", "screen and(hover: hover)"] do
+    assertCond (CssParser.parseMedia query).isNone s!"unrepresentable/unknown/invalid negation stays gated: {query}"
+  let css := "@media screen and (min-width:640px) and (max-width:1200px) { " ++
+    "@media not all and (hover:hover) { .touch {color:red;} } " ++
+    "@media (hover:hover) { @media not all and (hover:hover) { .never {color:blue;} } } } " ++
+    "@media not all and (pointer:fine) { .unknown {color:green;} }"
+  let sheet ← match CssParser.parseGlobal css "optimized-media.css" with
+    | .ok sh => pure sh | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sheet]
+  assertEq flat.rules.size 2 "valid and known-false media rules retained"
+  assertEq flat.rules[0]!.media joined "flatten preserves complete outer context"
+  assertCond (flat.rules[1]!.media.hover && (flat.rules[1]!.media.requirements &&& MediaRequirements.noHover) != 0) "contradictory known query remains false, not unknown"
+  assertCond (flat.skipped.any (fun d => containsSub d.what "pointer")) "three-state negation remains an explicit source diagnostic"
+
+private def testStructuralSelectors : IO Unit := do
+  let css := "@property --x {syntax:'*';inherits:false;initial-value:0;} " ++
+    ".a:first-child {color:red;} .a:last-child {color:blue;} .a:nth-child(odd) {color:green;} " ++
+    ":where(.space > :not(:last-child)) {margin-right:1rem;} " ++
+    ".a + .b ~ .c {opacity:.5;} " ++
+    "@media print { .a:nth-last-of-type(-n + 3):not(:only-child) {color:black;} }"
+  let sh ← match CssParser.parseGlobal css "structural.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.skipped.size 0 "structural and sibling rules retained"
+  assertEq flat.rules.size 6 "structural rule count"
+  assertEq flat.rules[0]!.chain[0]!.tests #[{kind:=1,a:=0,b:=1}] "first-child"
+  assertEq flat.rules[1]!.chain[0]!.tests #[{kind:=2,a:=0,b:=1}] "last-child"
+  assertEq flat.rules[2]!.chain[0]!.tests #[{kind:=1,a:=2,b:=1}] "odd-child"
+  assertEq flat.rules[3]!.specificity 0 "where structural specificity is zero"
+  let logicalWhere := flat.rules[3]!.chain[0]!.predicates[0]!
+  assertEq logicalWhere.kind 2 "where predicate retained"
+  let logicalNot := logicalWhere.branches[0]!.chain[0]!.predicates[0]!
+  assertEq logicalNot.kind 3 "not predicate retained independently"
+  assertEq logicalNot.branches[0]!.chain[0]!.tests #[{kind:=2,a:=0,b:=1}] "last-child argument"
+  assertEq (flat.rules[4]!.chain.map (·.combinator)) #[0,4,3] "general and adjacent sibling order"
+  assertEq flat.rules[5]!.chain[0]!.tests #[{kind:=5,a:= -1,b:=3}] "signed coefficients"
+  assertEq flat.rules[5]!.chain[0]!.predicates[0]!.branches[0]!.chain[0]!.tests #[{kind:=3}] "not only-child argument"
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.verify blob flat.rules flat.keyframes flat.registrations with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq decoded.flags 167 "structural, logical, media and registration flags"
+  for sel in #[".x:nth-child(2 n)", ".x:nth-child(n 2)", ".x:nth-child(2n+-1)", ".x:nth-child(1.5n)",
+      ".x:nth-child(2147483648n)", ".x:nth-child(2n of .a)"] do
+    assertCond ((CssParser.nativeChain sel).isNone) s!"unsupported selector not weakened: {sel}"
+  for sel in #[".x:nth-child(-2147483648n+2147483647)", ".x:nth-child(+n - 2)", ".x:nth-child(-n+3)",
+      ".x:nth-child(even)", ".x:not(:first-child,:last-child)", ".x:not(:not(:last-child))", ".x:not(:first-child:last-child)", ".x:not(:not(:first-child,:last-child))"] do
+    assertCond ((CssParser.nativeChain sel).isSome) s!"supported structural syntax: {sel}"
+  let bad := { flat.rules[0]!.chain[0]! with tests := #[{kind:=3,a:=1}] }
+  let badRule := {flat.rules[0]! with chain := #[bad]}
+  assertCond (match LpCss.encode #[badRule] with | .error _ => true | .ok _ => false) "encoder rejects noncanonical only-child coefficients"
+  for malformed in #[blob.extract 0 (blob.size-1), blob.set! 6 16, blob.set! 6 3] do
+    assertCond (match LpCss.decode malformed with | .error _ => true | .ok _ => false) "structural extension corruption rejected"
+  let tinyCompound : ChainCompound := { combinator:=0,tag:=0xFF,pseudo:=0,classes:=#[],attrs:=#[],tests:=#[{kind:=3}] }
+  let tinyRule := { flat.rules[0]! with sourceOrder:=0,media:={},chain:=#[tinyCompound],decls:=#[] }
+  let tiny ← match LpCss.encode #[tinyRule] with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  assertEq tiny.size 62 "byte-exact empty-table structural fixture size"
+  for malformed in #[tiny.set! 50 7, tiny.set! 51 2, tiny.set! 52 1, tiny.set! 49 255, tiny.set! 44 3] do
+    assertCond (match LpCss.decode malformed with | .error _ => true | .ok _ => false) "structural field validation"
+  let boundaryCompound := { tinyCompound with tests:=#[{kind:=1,a:= -2147483648,b:=2147483647}] }
+  let boundaryRule := {tinyRule with chain:=#[boundaryCompound]}
+  let boundary ← match LpCss.encode #[boundaryRule] with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  assertCond (match LpCss.verify boundary #[boundaryRule] with | .ok _ => true | .error _ => false) "signed i32 boundaries round trip"
+
+private def testPlaceholderSelectors : IO Unit := do
+  let css := "@property --hint {syntax:'*';inherits:false;initial-value:red;} " ++
+    "input::placeholder {color:var(--hint);opacity:.75;} " ++
+    ".parent > .hint:focus::placeholder {color:oklch(.7 .15 180);} " ++
+    "@media print {.hint:first-child::placeholder {font-weight:600;}}"
+  let sh ← match CssParser.parseGlobal css "placeholder.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.skipped.size 0 "placeholder rules retained"
+  assertEq flat.rules.size 3 "placeholder fixture count"
+  assertEq flat.rules[0]!.chain[0]!.pseudo (0x40 : UInt8) "placeholder pseudo bit"
+  assertEq flat.rules[1]!.chain[0]!.pseudo (0x42 : UInt8) "placeholder focus state composition"
+  assertEq flat.rules[1]!.specificity (CssParser.packSpecificity 0 3 1) "placeholder specificity"
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.verify blob flat.rules flat.keyframes flat.registrations with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq decoded.flags 143 "all independent extensions compose"
+  let compound : ChainCompound := {combinator:=0,tag:=0xFF,pseudo:=0x40,classes:=#[],attrs:=#[]}
+  let rule := {flat.rules[0]! with sourceOrder:=0,chain:=#[compound],media:={},decls:=#[]}
+  let tiny ← match LpCss.encode #[rule] with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  assertEq tiny.size 51 "placeholder flag does not add compound bytes"
+  for malformed in #[tiny.set! 6 0, tiny.set! 46 0x50, tiny.set! 46 0x60, tiny.set! 46 0x80, tiny.set! 6 16] do
+    assertCond (match LpCss.decode malformed with | .error _ => true | .ok _ => false) "placeholder pseudo capability and one-hot validation"
+  for invalid in #[{rule with chain:=#[{compound with pseudo:=0x70, extPseudo:=0}]},
+                   {rule with chain:=#[{compound with pseudo:=0x70, extPseudo:=9}]}] do
+    assertCond (match LpCss.encode #[invalid] with | .error _ => true | .ok _ => false) "encoder rejects invalid extended pseudo-element code"
+  for sel in #[".a::placeholder .b", ".a::before::placeholder"] do
+    assertCond ((CssParser.nativeChain sel).isNone) "placeholder cannot be ancestor or second pseudo element"
+
+private def testSupportsGrammarAndConditionalMetadata : IO Unit := do
+  let cases : Array (String × Array NativeSupportsOp) := #[
+    ("(display: flex)", #[.declaration "display" "flex"]),
+    ("not (color: red)", #[.declaration "color" "red", .negate]),
+    ("(color:red) AND (width:85px)", #[.declaration "color" "red", .declaration "width" "85px", .conjunction]),
+    ("(color:red) or ((display:flex) and (width:calc(1px + 2px)))", #[.declaration "color" "red", .declaration "display" "flex", .declaration "width" "calc(1px + 2px)", .conjunction, .disjunction]),
+    (r##"(content: "a);:and")"##, #[.declaration "content" "\"a);:and\""]),
+    ("(--empty:)", #[.declaration "--empty" ""]),
+    ("(DISPLAY:flex !IMPORTANT)", #[.declaration "display" "flex"]),
+    ("selector(.a)", #[.opaque "selector(.a)"]),
+    ("not future-feature(foo)", #[.generalEnclosed "future-feature(foo)", .negate]),
+    ("(future syntax)", #[.generalEnclosed "(future syntax)"])
+  ]
+  for (query, expected) in cases do
+    match CssParser.parseSupports query with
+    | .ok ops => assertEq ops expected s!"supports program: {query}"
+    | .error why => throw <| IO.userError s!"unexpected supports grammar rejection {query}: {why}"
+  for query in #["(color:red) and (width:1px) or (display:flex)", "not (color:red) and (width:1px)",
+      "(color:red) and", "(color:red))", "(color:red;)", "(color:red !bogus)", "selector(.a]", "not future(\"a\nb\")", "", "color:red"] do
+    assertCond (match CssParser.parseSupports query with | .error _ => true | _ => false) s!"invalid supports grammar: {query}"
+  let css := r##"@layer established;
+@supports (color:red) {
+ :root { --conditional: red; }
+ .a { color:blue; @supports (width:85px) { width:85px; } }
+ @layer future { .must-not-hoist { color:red; } }
+ @layer established { .existing { color:green; } }
+ @property --conditional { syntax:"*"; inherits:false; initial-value:red; }
+ @keyframes conditional { from { opacity:0; } to { opacity:1; } }
+ @font-face { font-family:x; src:url(x); }
+}
+@supports selector(.a) { .opaque { color:red; } }
+@supports (color:red) and (width:1px) or (display:flex) { .invalid { color:red; } }
+"##
+  let sh ← match CssParser.parseGlobal css "supports.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.registrations.size 0 "conditional registration not hoisted"
+  assertEq flat.keyframes.size 0 "conditional keyframes not hoisted"
+  assertEq flat.theme.size 0 "guarded root tokens not hoisted"
+  assertEq flat.layers #["established"] "conditional new layer not established"
+  assertCond (flat.rules.all (fun r => !r.supports.isEmpty)) "all retained styles preserve guards"
+  assertCond (!flat.rules.any (fun r => r.chain.any (fun c => c.classes.contains "must-not-hoist" || c.classes.contains "invalid"))) "new-layer and invalid condition blocks omitted"
+  assertCond (flat.rules.any (fun r => r.supports == #[.declaration "color" "red", .declaration "width" "85px", .conjunction])) "nested guards AND"
+  assertCond (flat.rules.any (fun r => r.chain.any (fun c => c.classes.contains "existing"))) "established layer guarded style retained"
+  assertCond (flat.skipped.any (fun d => containsSub d.reason "unknown")) "opaque query explicit gate"
+  assertCond (flat.skipped.any (fun d => containsSub d.reason "conditional")) "conditional metadata explicit gate"
+
+/-- Independent minimal LPCS subject: no encoder-produced bytes form this fixture. -/
+private def supportsWireFixture (count : UInt16) (program : ByteArray)
+    (strings : Array String := #["color", "red"]) : ByteArray := Id.run do
+  let mut b := ByteArray.empty
+  b := pushU32LE b 0x5343504C
+  b := pushU16LE b 1
+  b := pushU16LE b 16
+  b := pushU32LE b (UInt32.ofNat strings.size)
+  b := pushU32LE b 1
+  b := pushU32LE b 0
+  b := pushU32LE b 0
+  for str in strings do
+    b := (pushU16LE b (UInt16.ofNat str.toUTF8.size)) ++ str.toUTF8
+  b := pushU16LE b 0xFFFF
+  b := pushU32LE b 0
+  b := pushU32LE b 0
+  b := pushU8 b 0
+  b := pushU32LE b 0
+  b := pushU32LE b 0
+  b := b ++ ByteArray.mk #[1, 0, 255, 0, 0, 0] -- chain count, comb/tag/pseudo/classes/attrs
+  b := pushU16LE b 0
+  return (pushU16LE b count) ++ program
+
+private def testContainerQueries : IO Unit := do
+  let css := r##".x { container: card / inline-size; }
+@container card (min-width: 300px) { .a { color: red; } }
+@container (400px < width <= 50em) { .b { color: red; } }
+@container not (width < 10px) { .c { color: red; } }
+@container (aspect-ratio > 16/9) and (orientation: landscape) { .d { color: red; } }
+@container a (width > 1px) { @container b (block-size > 2rem) { .e { color: red; } } }
+.n { @container (width >= 40rem) { &:hover { color: blue; } } }
+@container (width > 1px) or (height > 2px) { .x1 { color: red; } }
+@container a (width > 1px), b (width > 2px) { .x6 { color: red; } }
+@container not (200px <= width <= 400px) { .x7 { color: red; } }
+@container card (((width > 100px) and (width < 400px)) or (width >= 30ch)) { .x8 { color: red; } }
+@container (min-width: 20rch) { .x9 { color: red; } }
+@container style(--x: 1) { .s1 { color: red; } }
+@container card style(--flag) { .s2 { color: red; } }
+@container not style(--theme: dark) { .s3 { color: red; } }
+@container (min-width: 200px) and style((--a: 1) or (not (--b: "x and y"))) { .s4 { color: red; } }
+@container style(--empty: ) { .s5 { color: red; } }
+@container scroll-state(stuck: top) { .ss1 { color: red; } }
+@container hdr scroll-state(scrollable: block-end) { .ss2 { color: red; } }
+@container not scroll-state(snapped: none) { .ss3 { color: red; } }
+@container (width >= 200px) and scroll-state((stuck: top) or (scrollable: bottom)) { .ss4 { color: red; } }
+@container scroll-state(stuck) { .ss5 { color: red; } }
+@container scroll-state(stuck: x) { .u0 { color: red; } }
+@container scroll-state(snapped: top) { .u0b { color: red; } }
+@container style(color: red) { .u1 { color: red; } }
+@container (width > 1vw) { .x3 { color: red; } }
+@container none (width > 1px) { .x4 { color: red; } }
+@container card { .x5 { color: red; } }
+@container (width > 1px) and (width < 2px) or (width > 3px) { .x10 { color: red; } }
+@container (width > 1px) { @keyframes k { from { opacity: 0; } } }
+"##
+  let sh ← match CssParser.parseGlobal css "container.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.rules.size 22 "twenty-two native rules (1 unconditional, 6 flag-512, 5 flag-2048, 5 flag-16384, 5 scroll-state)"
+  assertEq (flat.skipped.filter (fun k => (k.reason.splitOn "container query not modeled natively").length > 1)).size 7 "seven unsupported container preludes diagnosed"
+  assertEq (flat.skipped.filter (fun k => k.reason == "conditional keyframes not modeled (kept for web)")).size 1 "container-conditioned keyframes diagnosed"
+  let q := fun (i : Nat) => flat.rules[i]!.containers
+  let eq := fun (i : Nat) => flat.rules[i]!.extContainers
+  assertEq (q 0) #[] "unconditional rule"
+  assertEq (q 1) #[{ name := some "card", atoms := #[{ axis := 0, op := 0, unit := 0, value := 300 }] }] "named min-width"
+  assertEq (q 2) #[{ name := none, atoms := #[{ axis := 0, op := 1, value := 400 }, { axis := 0, op := 2, unit := 2, value := 50 }] }] "double range keeps em"
+  assertEq (q 3) #[{ name := none, atoms := #[{ axis := 0, op := 0, value := 10 }] }] "negated single atom stays flag-512"
+  assertEq ((q 4)[0]!.atoms.map (·.axis)) #[2, 3] "aspect and orientation"
+  assertEq ((q 5).map (·.name)) #[some "a", some "b"] "nested containers conjoin per query"
+  assertEq ((q 5)[1]!.atoms) #[{ axis := 1, op := 1, unit := 1, value := 2 }] "block-size keeps rem"
+  assertEq ((q 6)[0]!.atoms) #[{ axis := 0, op := 0, unit := 1, value := 40 }] "nested-in-rule container lowered"
+  assertEq (eq 7).size 1 "OR query lowered to extContainers"
+  assertEq (eq 8)[0]!.branches.size 2 "comma query list has two named branches"
+  assertEq ((eq 8)[0]!.branches.map (·.name)) #[some "a", some "b"] "comma branches keep per-branch names"
+  assertEq (eq 9)[0]!.branches[0]!.ops.size 4 "compound negated range has 2 atoms + AND + NOT"
+  assertEq (eq 10)[0]!.branches[0]!.name (some "card") "nested boolean query keeps container name"
+  assertEq (eq 11)[0]!.branches[0]!.ops #[.atom { axis := 0, op := 0, unit := 4, value := 20 }] "rch unit encoded as unit 4"
+  assertEq (eq 12)[0]!.branches[0]!.ops #[.styleAtom "--x" (some "1")] "style(--x: 1) lowered to styleAtom"
+  assertEq (eq 13)[0]!.branches[0]!.name (some "card") "named style() preserves container name"
+  assertEq (eq 13)[0]!.branches[0]!.ops #[.styleAtom "--flag" none] "boolean style(--flag) encodes none value"
+  assertEq (eq 14)[0]!.branches[0]!.ops #[.styleAtom "--theme" (some "dark"), .negate] "not style() encodes negate"
+  assertEq (eq 15)[0]!.branches[0]!.ops.size 6 "mixed size + compound inner style() encodes 6 ops"
+  assertEq (eq 16)[0]!.branches[0]!.ops #[.styleAtom "--empty" (some "")] "empty style(--empty: ) encodes empty string"
+  assertEq (eq 17)[0]!.branches[0]!.ops #[.scrollStateAtom 1 2] "scroll-state(stuck: top) lowered to scrollStateAtom 1 2"
+  assertEq (eq 18)[0]!.branches[0]!.name (some "hdr") "named scroll-state() preserves container name"
+  assertEq (eq 18)[0]!.branches[0]!.ops #[.scrollStateAtom 3 8] "scroll-state(scrollable: block-end) encodes 3 8"
+  assertEq (eq 19)[0]!.branches[0]!.ops #[.scrollStateAtom 2 1, .negate] "not scroll-state(snapped: none) encodes negate"
+  assertEq (eq 20)[0]!.branches[0]!.ops.size 5 "mixed size + compound scroll-state() encodes 5 ops"
+  assertEq (eq 21)[0]!.branches[0]!.ops #[.scrollStateAtom 1 0] "boolean scroll-state(stuck) encodes value 0"
+  -- Simple-only subset sets ONLY flag 512 (not flag 2048, 16384, or 32768) for byte-stability.
+  let simpleBlob ← match LpCss.encode (flat.rules.extract 0 7) #[] #[] with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq ((simpleBlob.get! 7) &&& 2) (2 : UInt8) "simple subset sets flag 512"
+  assertEq ((simpleBlob.get! 7) &&& 200) (0 : UInt8) "simple subset does not set flags 2048, 16384, or 32768"
+  -- Size-only extended subset sets flag 2048 but NOT flag 16384 or 32768.
+  let sizeExtBlob ← match LpCss.encode (flat.rules.extract 0 12) #[] #[] with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq ((sizeExtBlob.get! 7) &&& 8) (8 : UInt8) "size-only ext subset sets flag 2048"
+  assertEq ((sizeExtBlob.get! 7) &&& 192) (0 : UInt8) "size-only ext subset does not set flag 16384 or 32768"
+  -- Style-only subset sets flag 16384 but NOT flag 32768.
+  let styleOnlyBlob ← match LpCss.encode (flat.rules.extract 0 17) #[] #[] with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq ((styleOnlyBlob.get! 7) &&& 64) (64 : UInt8) "style subset sets flag 16384"
+  assertEq ((styleOnlyBlob.get! 7) &&& 128) (0 : UInt8) "style subset does not set flag 32768"
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq ((blob.get! 7) &&& 2) (2 : UInt8) "header advertises container extension (flag 512)"
+  assertEq ((blob.get! 7) &&& 8) (8 : UInt8) "header advertises extended container extension (flag 2048)"
+  assertEq ((blob.get! 7) &&& 64) (64 : UInt8) "header advertises style container extension (flag 16384)"
+  assertEq ((blob.get! 7) &&& 128) (128 : UInt8) "header advertises extensible trailer (flag 32768) for scroll-state()"
+  match LpCss.verify blob flat.rules flat.keyframes flat.registrations with
+  | .ok _ => pure ()
+  | .error e => throw <| IO.userError s!"container round trip: {e}"
+  -- Legacy stylesheets stay byte-identical: no container flag without container rules.
+  let legacy ← match LpCss.encode #[flat.rules[0]!] #[] #[] with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq ((legacy.get! 7) &&& 202) (0 : UInt8) "no container flags without container rules"
+  for cut in [1:32] do
+    assertCond (match LpCss.decode (blob.extract 0 (blob.size - cut)) with | .error _ => true | _ => false) "truncated container body rejected"
+  assertCond (match LpCss.decode (blob.set! 7 ((blob.get! 7) ||| 16)) with | .error _ => true | _ => false) "unknown header flag 4096 rejected"
+  assertCond (match LpCss.decode (blob.set! 7 ((blob.get! 7) &&& 0xFD)) with | .error _ => true | _ => false) "container body without flag 512 rejected"
+  assertCond (match LpCss.decode (blob.set! 7 ((blob.get! 7) &&& 0xF7)) with | .error _ => true | _ => false) "extended container body without flag 2048 rejected"
+  assertCond (match LpCss.decode (blob.set! 7 ((blob.get! 7) &&& 0xBF)) with | .error _ => true | _ => false) "style container opcode without flag 16384 rejected"
+  assertCond (match LpCss.decode (blob.set! 7 ((blob.get! 7) &&& 0x7F)) with | .error _ => true | _ => false) "scroll-state container opcode without flag 32768 rejected"
+  -- Clearing extFlagScrollState bit in trailer while opcode 6 is present must fail closed.
+  let badTrailer := blob.set! (blob.size - 4) 0
+  assertCond (match LpCss.decode badTrailer with | .error _ => true | _ => false) "scroll-state opcode with zero extFlags rejected"
+
+private def testSupportsBinary : IO Unit := do
+  let decl := ByteArray.mk #[1, 0, 0, 0, 0, 1, 0, 0, 0]
+  let good := supportsWireFixture 1 decl
+  match LpCss.decode good with
+  | .ok d => assertEq d.rules[0]!.supports #[.declaration "color" "red"] "independent supports bytes"
+  | .error e => throw <| IO.userError e.toString
+  assertCond (match LpCss.decode (supportsWireFixture 0 ByteArray.empty) with | .ok _ => true | _ => false) "empty per-rule supports program is true"
+  let emptyValue := supportsWireFixture 1 (ByteArray.mk #[1, 0, 0, 0, 0, 2, 0, 0, 0]) #["color", "red", ""]
+  assertCond (match LpCss.decode emptyValue with | .ok _ => true | _ => false) "empty declaration value is valid wire data"
+  let mut atLimit := decl
+  for _ in [0:255] do atLimit := atLimit.push 2
+  assertCond (match LpCss.decode (supportsWireFixture 256 atLimit) with | .ok _ => true | _ => false) "256 instruction boundary accepted"
+  let mut maxStack := ByteArray.empty
+  for _ in [0:64] do maxStack := maxStack ++ decl
+  for _ in [0:63] do maxStack := maxStack.push 3
+  assertCond (match LpCss.decode (supportsWireFixture 127 maxStack) with | .ok _ => true | _ => false) "64 result stack boundary accepted"
+  let mut tooDeep := ByteArray.empty
+  for _ in [0:65] do tooDeep := tooDeep ++ decl
+  for _ in [0:64] do tooDeep := tooDeep.push 3
+  for bad in #[supportsWireFixture 1 (ByteArray.mk #[2]), supportsWireFixture 1 (ByteArray.mk #[3]),
+      supportsWireFixture 1 (ByteArray.mk #[7]), supportsWireFixture 257 ByteArray.empty,
+      supportsWireFixture 2 (decl ++ decl), supportsWireFixture 129 tooDeep,
+      supportsWireFixture 1 (ByteArray.mk #[1, 2, 0, 0, 0, 1, 0, 0, 0]),
+      supportsWireFixture 1 (ByteArray.mk #[5, 2, 0, 0, 0]),
+      supportsWireFixture 1 (ByteArray.mk #[1, 2, 0, 0, 0, 1, 0, 0, 0]) #["color", "red", ""],
+      supportsWireFixture 1 (ByteArray.mk #[5, 2, 0, 0, 0]) #["color", "red", ""],
+      supportsWireFixture 1 (ByteArray.mk #[6, 2, 0, 0, 0]) #["color", "red", ""], good.extract 0 (good.size - 1),
+      good.set! 6 0, good.set! 6 32, good.push 0] do
+    assertCond (match LpCss.decode bad with | .error _ => true | _ => false) "malformed supports byte program rejected"
+  let css := r##"@property --x { syntax:"*"; inherits:false; initial-value:red; }
+@supports (color:red) { @media print { .a:first-child::placeholder { color:red; } } }
+@supports not future-feature(foo) { .b { color:blue; } }
+@supports not selector(.a) { .c { color:green; } }
+"##
+  let sh ← match CssParser.parseGlobal css "all-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq (blob.get! 6) (159 : UInt8) "all extensions compose"
+  match LpCss.verify blob flat.rules flat.keyframes flat.registrations with
+  | .ok _ => pure () | .error e => throw <| IO.userError e.toString
+  let invalid := { flat.rules[0]! with supports := #[.conjunction] }
+  assertCond (match LpCss.encode #[invalid] with | .error _ => true | _ => false) "encoder independently rejects supports underflow"
+
+private def testLogicalSelectorsAndAttributes : IO Unit := do
+  let chain ← match CssParser.nativeChainResult ".outer > .card:is(.scope .card)" with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq chain.size 2 "outer path remains independent"
+  assertEq ((CssParser.nativeChain ".a\x0c.b").get!).size 2 "CSS form-feed separates compounds"
+  assertEq chain[1]!.classes #["outer"] "outer parent path"
+  let pred := chain[0]!.predicates[0]!
+  assertEq pred.kind 1 "IS kind"
+  assertEq pred.branches[0]!.chain.size 2 "independent inner ancestor path"
+  assertEq pred.branches[0]!.chain[1]!.classes #["scope"] "inner ancestor identity"
+  let has ← match CssParser.nativeChainResult ".card:has(+ .peer > .deep)" with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq has[0]!.predicates[0]!.kind 4 "HAS kind"
+  assertEq has[0]!.predicates[0]!.branches[0]!.leadingCombinator 3 "HAS anchor following sibling edge"
+  assertEq (has[0]!.predicates[0]!.branches[0]!.chain.map (·.combinator)) #[0,2] "relative branch RTL path"
+  for sel in #[":is()", ":where()"] do
+    let c ← match CssParser.nativeChainResult sel with
+      | .ok c => pure c | .error e => throw <| IO.userError e
+    assertEq c[0]!.predicates[0]!.branches.size 0 "empty forgiving list matches nothing"
+  for sel in #[":not(:is())", ":not(:where())"] do
+    let c ← match CssParser.nativeChainResult sel with
+      | .ok c => pure c | .error e => throw <| IO.userError e
+    let inverse := c[0]!.predicates[0]!
+    assertEq inverse.kind 3 "NOT of empty forgiving predicate is valid"
+    assertEq inverse.branches[0]!.chain[0]!.predicates[0]!.branches.size 0 "false inner predicate retained, never unknown"
+  for sel in #[":is(.a, > .broken)", ":where(.a, ??broken)", ":is(::before,.a)"] do
+    let c ← match CssParser.nativeChainResult sel with
+      | .ok c => pure c | .error e => throw <| IO.userError e
+    assertEq c[0]!.predicates[0]!.branches.size 1 "certainly invalid forgiving arm discarded"
+  let manyInvalid := ":is(.a," ++ ",".intercalate (List.replicate 65 "??") ++ ")"
+  assertCond ((CssParser.nativeChain manyInvalid).isSome) "forgiving discarded arms do not exhaust retained branch budget"
+  for sel in #[":is(.a,:indeterminate)", ":is(.a,svg|rect)", ":not(.a, > .bad)", ":not()", ":has()",
+      ":has(> .a,)", ":has(:is(:has(.a)))", ":has(::before)", ":not(::after)", ":is(.a,:nth-child(2 of .b))"] do
+    assertCond ((CssParser.nativeChain sel).isNone) s!"unsupported/invalid argument never weakened: {sel}"
+  let attrs ← match CssParser.nativeChainResult r##"[DATA-LABEL="abc" i][data-data-x="double"][aria-expanded=true][data-É][data-é]"## with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq attrs[0]!.attrs[0]!.name "label" "ASCII attribute-name folding"
+  assertEq attrs[0]!.attrs[0]!.flags 1 "ASCII i flag"
+  assertEq attrs[0]!.attrs[1]!.name "data-x" "data prefix stripped exactly once"
+  assertEq attrs[0]!.attrs[2]!.namespaceId 1 "standard metadata separate from data"
+  assertEq attrs[0]!.attrs[3]!.name "É" "non-ASCII attribute name preserved"
+  assertEq attrs[0]!.attrs[4]!.name "é" "distinct non-ASCII attribute name preserved"
+  for (selector, opcode) in #[("[data-x]",0), ("[data-x=a]",1), ("[data-x~=a]",2), ("[data-x|=a]",3),
+      ("[data-x^=a]",4), ("[data-x$=a]",5), ("[data-x*=a]",6)] do
+    assertEq ((CssParser.nativeChain selector).get!)[0]!.attrs[0]!.op (UInt8.ofNat opcode) "attribute operator"
+  assertEq ((CssParser.nativeChain "#anchor").get!)[0]!.attrs #[{name:="id",op:=1,val:=some "anchor",namespaceId:=1}] "ID standard equality lowering"
+  assertEq (CssParser.specificity ".x:where(#a,.b)") (0,1,0) "WHERE zero specificity"
+  assertEq (CssParser.specificity ".x:is(.b,#a)") (1,1,0) "IS maximum specificity"
+  assertEq (CssParser.specificity ".x:not(.b,#a)") (1,1,0) "NOT maximum specificity"
+  assertEq (CssParser.specificity ".x:has(> #a,.b)") (1,1,0) "relative HAS maximum specificity"
+  assertEq (CssParser.specificity ":is(#bad::before,.a)") (0,1,0) "invalid forgiving arm contributes no specificity"
+  let sheet ← match CssParser.parseGlobal "#anchor, [aria-expanded=true] { color:red; } .a:is(.b,.c) { color:blue; }" "logical.css" with
+    | .ok sh => pure sh | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sheet]
+  assertEq flat.rules.size 3 "one rule per original selector, no branch multiplication"
+  assertCond (flat.skipped.any (fun d => containsSub d.reason "host query context")) "standard context gate explicit while retaining rule"
+  let encoded ← match LpCss.encode flat.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertCond (match LpCss.verify encoded flat.rules with | .ok _ => true | _ => false) "standard ID/attribute namespaces and predicates round trip"
+
+private def selectorWireNode (kind leading : UInt8) (child : ByteArray) : ByteArray :=
+  (ByteArray.mk #[0,255,0,0,0,1,kind,1,leading,1]) ++ child
+
+/-- Hand-authored rule bytes; no production encoder constructs the fixture. -/
+private def selectorWireFixture (compound : ByteArray) (strings : Array String := #[])
+    (flags : UInt16 := 32) : ByteArray := Id.run do
+  let mut b := pushU32LE ByteArray.empty 0x5343504C
+  b := pushU16LE b 1
+  b := pushU16LE b flags
+  b := pushU32LE b (UInt32.ofNat strings.size)
+  b := pushU32LE b 1
+  b := pushU32LE b 0
+  b := pushU32LE b 0
+  for str in strings do b := (pushU16LE b (UInt16.ofNat str.toUTF8.size)) ++ str.toUTF8
+  b := pushU16LE b 0xFFFF
+  b := pushU32LE b 0
+  b := pushU32LE b 0
+  b := pushU8 b 0
+  b := pushU32LE b 0
+  b := pushU32LE b 0
+  b := pushU8 b 1
+  return (b ++ compound) ++ ByteArray.mk #[0,0]
+
+private def testSelectorPredicateBinary : IO Unit := do
+  let leaf := ByteArray.mk #[0,255,0,0,0,0]
+  let good := selectorWireFixture (selectorWireNode 1 0 leaf)
+  let decoded ← match LpCss.decode good with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded.rules[0]!.chain[0]!.predicates[0]!.kind 1 "independent IS wire"
+  assertEq good.size 62 "independent recursive fixture byte count"
+  assertCond (match LpCss.verify good decoded.rules with | .ok _ => true | _ => false) "independent recursive bytes round trip"
+  for kind in #[(1:UInt8),2] do
+    assertCond (match LpCss.decode (selectorWireFixture (ByteArray.mk #[0,255,0,0,0,1,kind,0])) with | .ok _ => true | _ => false) "empty IS/WHERE branches admitted"
+  let inverseEmpty := selectorWireFixture (selectorWireNode 3 0 (ByteArray.mk #[0,255,0,0,0,1,1,0]))
+  assertCond (match LpCss.decode inverseEmpty with | .ok _ => true | _ => false) "NOT of empty IS wire admitted without inventing unknown"
+  let mut depth := leaf
+  for _ in [0:16] do depth := selectorWireNode 1 0 depth
+  assertCond (match LpCss.decode (selectorWireFixture depth) with | .ok _ => true | _ => false) "16 predicate depth boundary"
+  let mut count32 := ByteArray.mk #[0,255,0,0,0,32]
+  for _ in [0:32] do count32 := count32 ++ ByteArray.mk #[1,0]
+  assertCond (match LpCss.decode (selectorWireFixture count32) with | .ok _ => true | _ => false) "32 predicates admitted"
+  let budgetBody := fun last : Nat => Id.run do
+    let mut bytes := ByteArray.mk #[0,255,0,0,0,1,1,64]
+    for branch in [0:64] do
+      let len := if branch == 63 then last else 64
+      bytes := bytes.push 0 |>.push (UInt8.ofNat len)
+      for node in [0:len] do
+        bytes := bytes ++ ByteArray.mk #[if node == 0 then 0 else 1,255,0,0,0,0]
+    return bytes
+  assertCond (match LpCss.decode (selectorWireFixture (budgetBody 63)) with | .ok _ => true | _ => false) "4096 total compounds admitted"
+  for bytes in #[selectorWireFixture (selectorWireNode 0 0 leaf), selectorWireFixture (selectorWireNode 5 0 leaf),
+      selectorWireFixture (ByteArray.mk #[0,255,0,0,0,1,3,0]), selectorWireFixture (ByteArray.mk #[0,255,0,0,0,1,4,0]),
+      selectorWireFixture (selectorWireNode 1 1 leaf), selectorWireFixture (selectorWireNode 4 0 leaf),
+      selectorWireFixture (ByteArray.mk #[0,255,0,0,0,1,1,1,0,0]),
+      selectorWireFixture (selectorWireNode 1 0 (leaf.set! 0 1)),
+      selectorWireFixture (selectorWireNode 1 0 (leaf.set! 2 16)),
+      selectorWireFixture (selectorWireNode 4 1 (selectorWireNode 1 0 (selectorWireNode 4 1 leaf))),
+      selectorWireFixture (selectorWireNode 1 0 depth), selectorWireFixture (count32.set! 5 33),
+      selectorWireFixture (ByteArray.mk #[0,255,0,0,0,1,1,65]), selectorWireFixture (budgetBody 64),
+      good.extract 0 (good.size-1), good.set! 6 0, good.set! 6 64] do
+    assertCond (match LpCss.decode bytes with | .error _ => true | _ => false) "invalid recursive selector wire rejected"
+  let attrBytes := fun op flags ns (name value : UInt32) => Id.run do
+    let mut bytes := ByteArray.mk #[0,255,0,0,1]
+    bytes := pushU32LE bytes name
+    bytes := bytes.push op
+    bytes := pushU32LE bytes value
+    return bytes ++ ByteArray.mk #[flags,ns,0]
+  for op in [0:7] do
+    let bytes := selectorWireFixture (attrBytes (UInt8.ofNat op) 0 0 0 (if op == 0 then 0 else 1)) #["x","AbC",""]
+    assertCond (match LpCss.decode bytes with | .ok _ => true | _ => false) "all attribute operators admitted"
+  assertCond (match LpCss.decode (selectorWireFixture (attrBytes 1 2 1 0 2) #["id","AbC",""]) with | .ok _ => true | _ => false) "explicit-sensitive standard namespace with empty equality value"
+  for bad in #[attrBytes 7 0 0 0 1, attrBytes 1 3 0 0 1, attrBytes 1 0 2 0 1,
+      attrBytes 0 1 0 0 0, attrBytes 0 0 0 0 1, attrBytes 1 0 0 3 1, attrBytes 1 0 0 0 3,
+      attrBytes 1 0 0 2 1] do
+    assertCond (match LpCss.decode (selectorWireFixture bad #["x","AbC",""]) with | .error _ => true | _ => false) "invalid attribute field rejected"
+  let typed : ChainCompound := {combinator:=0,tag:=255,pseudo:=0,classes:=#[],attrs:=#[]}
+  let rule := {decoded.rules[0]! with chain:=#[typed]}
+  let invalid := {typed with predicates:=#[{kind:=3,branches:=#[]}]}
+  assertCond (match LpCss.encode #[{rule with chain:=#[invalid]}] with | .error _ => true | _ => false) "writer rejects empty NOT"
+  let tooLong := {typed with predicates:=#[{kind:=1,branches:=#[{leadingCombinator:=0,chain:=Array.replicate 256 typed}]}]}
+  assertCond (match LpCss.encode #[{rule with chain:=#[tooLong]}] with | .error _ => true | _ => false) "writer rejects overlong argument chain"
+  let css := r##"@property --x {syntax:'*';inherits:false;initial-value:0;}
+@supports (color:red) { @media print { .a:first-child:is(.a,[data-x^="" i])::placeholder {color:red;} } }"##
+  let sheet ← match CssParser.parseGlobal css "flags63.css" with
+    | .ok sh => pure sh | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sheet]
+  let bytes ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  assertEq (bytes.get! 6) (191:UInt8) "all six capabilities compose recursively"
+  assertCond (match LpCss.verify bytes flat.rules flat.keyframes flat.registrations with | .ok _ => true | _ => false) "all capabilities round trip"
+
+private def testByteExactTiny : IO Unit := do
+  let css := "@layer base; @layer base { @media (min-width: 900px) { div.card > .x[data-a=\"b\"]:hover { grid-template-columns: repeat(3, minmax(0, 1fr)); } } }"
+  let sh ← match CssParser.parseGlobal css "t.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  let blob ← match LpCss.encode flat.rules with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+
+  let strings := #["x", "a", "b", "card", "grid-template-columns", "repeat(3, minmax(0, 1fr))"]
+  let mut table := ByteArray.empty
+  for s in strings do
+    let sb := s.toUTF8
+    table := (pushU16LE table (UInt16.ofNat sb.size)) ++ sb
+
+  let mut rule := ByteArray.empty
+  rule := pushU16LE rule 0
+  rule := pushU32LE rule 0
+  rule := pushU32LE rule (((0 : UInt32) <<< 16) ||| ((4 : UInt32) <<< 8) ||| (1 : UInt32))
+  rule := pushU8 rule 1
+  rule := pushF32LE rule 900.0
+  rule := pushF32LE rule 0.0
+  rule := pushU8 rule 2
+  -- compound 0
+  rule := (((pushU8 rule 0 |> (pushU8 · 0xFF)) |> (pushU8 · 1)) |> (pushU8 · 1))
+  rule := pushU32LE rule 0
+  rule := pushU8 rule 1
+  rule := pushU32LE rule 1
+  rule := pushU8 rule 1
+  rule := pushU32LE rule 2
+  -- compound 1
+  rule := (((pushU8 rule 2 |> (pushU8 · 0)) |> (pushU8 · 0)) |> (pushU8 · 1))
+  rule := pushU32LE rule 3
+  rule := pushU8 rule 0
+  -- decls
+  rule := pushU16LE rule 1
+  rule := pushU32LE rule 4
+  rule := pushU32LE rule 5
+  rule := pushU8 rule 0
+
+  let mut hdr := ByteArray.empty
+  hdr := pushU32LE hdr 0x5343504C
+  hdr := pushU16LE hdr 1
+  hdr := pushU16LE hdr 0
+  hdr := pushU32LE hdr (UInt32.ofNat strings.size)
+  hdr := pushU32LE hdr 1
+  hdr := pushU32LE hdr 0
+  hdr := pushU32LE hdr 0
+  let want := hdr ++ table ++ rule
+
+  assertEq (blob.extract 0 4).data "LPCS".toUTF8.data "LPCS magic"
+  assertEq blob.data want.data "byte-exact tiny .lpcss"
+  match LpCss.verify blob flat.rules with
+  | .ok _ => pure ()
+  | .error e => throw <| IO.userError s!"verify failed: {e}"
+
+private def testKeyframesAndCalcRoundTrip : IO Unit := do
+  let css := "@keyframes pulse { 0%, 100% { opacity: 0.4; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }\n" ++
+    "@keyframes slide { from { transform: translateX(-16px); } 33.3% { opacity: 0.5; } to { transform: translateX(0); } }\n" ++
+    ".card::before { content: \"\"; position: absolute; left: 0; top: 10px; width: calc(100% - 2rem); padding: clamp(8px, 2vw, 24px); }"
+  let sh ← match CssParser.parseGlobal css "m.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.skipped.size 0 "zero skipped items"
+  assertEq flat.keyframes.size 2 "2 keyframes blocks"
+  assertEq (flat.keyframes[0]!.stops.map (·.offset)) #[0.0, 0.5, 1.0] "pulse offsets"
+  let blob ← match LpCss.encode flat.rules flat.keyframes with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let ver ← match LpCss.verify blob flat.rules flat.keyframes with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertEq ver.keyframes.size 2 "verified 2 keyframes"
+  match LpCss.inspectBytes blob with
+  | .ok j =>
+    let kfc := (j.getObjValAs? Nat "keyframes_count").toOption.getD 0
+    assertEq kfc 2 "inspectBytes keyframes_count"
+  | .error e => throw <| IO.userError e.toString
+
+private def testRegistrationDescriptors : IO Unit := do
+  let css := "@property --x {syntax:'<length>';inherits:false;initial-value:2px;} " ++
+    "@property --x {syntax:'<bogus>';inherits:false;initial-value:3px;} " ++
+    "@property --y {syntax:'<number>';syntax:'<length>';inherits:false;initial-value:5px;initial-value:6px;} .a{width:var(--x);}"
+  let nodes ← match CssParser.parseCss css "descriptors.css" with
+    | .ok ns => pure ns
+    | .error error => throw <| IO.userError (reprStr error)
+  let flat := CssParser.flattenAll #[{path := "descriptors.css",kind := "global",nodes,canonical := "descriptors"}]
+  assertEq flat.registrations.size 3 "preserve earlier registrations until native admission"
+  assertEq (flat.registrations.map (·.name)) #["--x","--x","--y"] "duplicate stylesheet order"
+  let some descriptors := flat.registrations[2]!.descriptors | throw <| IO.userError "missing descriptor records"
+  assertEq (descriptors.map (·.value)) #["'<number>'","'<length>'","false","5px","6px"] "all descriptor candidates retained"
+  let metadataOnly : NativeRegistration := {name := "--legacy",«syntax» := "<length>",inherits := false,initialValue := some "1px"}
+  let registrations := flat.registrations.push metadataOnly
+  let bytes ← match LpCss.encode flat.rules #[] registrations with
+    | .ok b => pure b
+    | .error error => throw <| IO.userError (reprStr error)
+  let decoded ← match LpCss.verify bytes flat.rules #[] registrations with
+    | .ok d => pure d
+    | .error error => throw <| IO.userError (reprStr error)
+  assertEq decoded.flags 129 "ordered descriptor capability requires registration table"
+  assertEq decoded.registrations registrations "raw descriptors and metadata-only sentinel roundtrip"
+  for length in [:bytes.size] do
+    assertCond (match LpCss.decode (bytes.extract 0 length) with | .error _ => true | .ok _ => false) "every proper descriptor prefix refuses"
+  for malformed in #[bytes.set! 6 1, bytes.set! 7 16, bytes.set! (bytes.size-3) 2] do
+    assertCond (match LpCss.decode malformed with | .error _ => true | .ok _ => false) "descriptor flag, unknown bit4096 and truncated sentinel corruption refuse"
+
+private def testRootIdentities : IO Unit := do
+  let css := "html{font-size:20px}body{font-size:30px}body:root{font-size:90px}" ++
+    "html:not(:root){color:red}.x:is(body){width:2rem}:root:first-child{height:1px}"
+  let sheet ← match CssParser.parseGlobal css "root-identities.css" with
+    | .ok value => pure value
+    | .error error => throw <| IO.userError (reprStr error)
+  let flat := CssParser.flattenAll #[sheet]
+  assertCond flat.skipped.isEmpty "root selectors are retained"
+  assertEq flat.rules.size 6 "all root rules retained"
+  assertEq flat.rules[0]!.chain[0]!.tag (0xFD : UInt8) "HTML identity"
+  assertEq flat.rules[1]!.chain[0]!.tag (0xFC : UInt8) "BODY identity"
+  let impossible := flat.rules[2]!.chain[0]!
+  assertEq impossible.tag (0xFC : UInt8) "body:root retains type"
+  assertEq impossible.predicates[0]!.branches[0]!.chain[0]!.tag (0xFE : UInt8) "body:root retains pseudo constraint"
+  assertEq flat.rules[5]!.chain[0]!.tests.size 1 "root structural condition retained"
+  let bytes ← match LpCss.encode flat.rules with
+    | .ok value => pure value
+    | .error error => throw <| IO.userError (reprStr error)
+  let decoded ← match LpCss.verify bytes flat.rules with
+    | .ok value => pure value
+    | .error error => throw <| IO.userError (reprStr error)
+  assertCond (decoded.flags &&& 256 != 0) "root identity feature flag"
+  for n in [:bytes.size] do
+    assertCond (match LpCss.decode (bytes.extract 0 n) with | .error _ => true | .ok _ => false) "all root prefixes refuse"
+  assertCond (match LpCss.decode (bytes.set! 7 0) with | .error _ => true | .ok _ => false) "new types require flag256"
+  assertCond (match LpCss.decode (bytes.set! 7 16) with | .error _ => true | .ok _ => false) "unknown4096 refuses"
+  let nested ← match LpCss.encode #[flat.rules[4]!] with
+    | .ok value => pure value
+    | .error error => throw <| IO.userError (reprStr error)
+  assertCond ((nested.get! 7).toNat == 1) "nested-only root type sets flag256"
+
+private def testCheckedAndDirSelectors : IO Unit := do
+  -- :checked and :dir(...) parse, specificity, Tailwind patterns, and forgiving invalid arms
+  let peerChecked ← match CssParser.nativeChainResult ".peer-checked\\:block:is(:where(.peer):checked ~ *)" with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq peerChecked[0]!.predicates[0]!.kind 1 "peer-checked outer :is"
+  let innerPeer := peerChecked[0]!.predicates[0]!.branches[0]!.chain[1]!
+  assertEq (innerPeer.pseudo &&& 0x80) (0x80 : UInt8) "nested :checked bit preserved"
+  let twRtl ← match CssParser.nativeChainResult ".rtl\\:ps-6:where(:dir(rtl), [dir=\"rtl\"], [dir=\"rtl\"] *)" with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq twRtl[0]!.predicates[0]!.branches.size 3 "Tailwind rtl: preserves all 3 :where branches"
+  assertEq twRtl[0]!.predicates[0]!.branches[0]!.chain[0]!.predicates[0]!.kind 6 ":dir(rtl) -> kind 6"
+  let dirLtr ← match CssParser.nativeChainResult ":dir(LTR)" with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq dirLtr[0]!.predicates[0]!.kind 5 ":dir(LTR) case-insensitive -> kind 5"
+  let dirOther ← match CssParser.nativeChainResult ":dir(foo)" with
+    | .ok c => pure c | .error e => throw <| IO.userError e
+  assertEq dirOther[0]!.predicates[0]!.kind 7 ":dir(foo) valid ident -> kind 7 (always false)"
+  assertEq (CssParser.specificity ":dir(rtl)") (0, 1, 0) ":dir(rtl) specificity is (0,1,0)"
+  assertEq (CssParser.specificity ":checked") (0, 1, 0) ":checked specificity is (0,1,0)"
+  -- Invalid :dir() syntax fails standalone and is forgiven inside :is()/:where()
+  for bad in #[":dir", ":dir()", ":dir(\"rtl\")", ":dir(ltr rtl)", ":dir(123)"] do
+    assertCond ((CssParser.nativeChain bad).isNone) s!"invalid :dir() rejected: {bad}"
+    let forg ← match CssParser.nativeChainResult s!":is(.ok, {bad})" with
+      | .ok c => pure c | .error e => throw <| IO.userError s!"forgiving :is rejected {bad}: {e}"
+    assertEq forg[0]!.predicates[0]!.branches.size 1 s!"forgiving :is discards invalid {bad}"
+  -- Wire flag 1024 round-trip and gating
+  let css := "input:checked { opacity: 1; }\n.a:dir(rtl) { padding-inline-start: 24px; }\n.b:not(:dir(foo)) { color: green; }\n"
+  let sheet ← match CssParser.parseGlobal css "checked-dir.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sheet]
+  assertCond flat.skipped.isEmpty "checked/dir CSS has zero skips"
+  let bytes ← match LpCss.encode flat.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.verify bytes flat.rules with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertCond ((decoded.flags &&& 1024) != 0) "flag 1024 set for :checked and :dir()"
+  assertCond ((decoded.flags &&& 32) != 0) "flag 32 set alongside flag 1024 for :dir()"
+  -- Clearing flag 1024 must reject both :checked and :dir() wire bytes
+  assertCond (match LpCss.decode (bytes.set! 7 ((bytes.get! 7) &&& 0xFB)) with | .error _ => true | .ok _ => false) "clearing flag 1024 rejects :checked/:dir()"
+  -- Standalone :checked sets flag 1024 without needing flag 32
+  let onlyChecked ← match LpCss.encode #[flat.rules[0]!] with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decChecked ← match LpCss.verify onlyChecked #[flat.rules[0]!] with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decChecked.flags 1024 ":checked alone sets only flag 1024"
+  assertCond (match LpCss.decode (onlyChecked.set! 7 0) with | .error _ => true | .ok _ => false) ":checked without flag 1024 rejected"
+  -- :dir() predicate with non-zero branch count must be rejected
+  assertCond (match LpCss.decode (selectorWireFixture (selectorWireNode 5 0 (ByteArray.mk #[0,255,0,0,0,0])) #[] 1056) with | .error _ => true | .ok _ => false) ":dir() with branches rejected"
+  assertCond (match LpCss.decode (selectorWireFixture (ByteArray.mk #[0,255,0,0,0,1,6,0]) #[] 32) with | .error _ => true | .ok _ => false) ":dir() without flag 1024 rejected"
+
+private def testAllElevenFlagsCompose : IO Unit := do
+  let css := r##"@property --tone { syntax: '<color>'; inherits: true; initial-value: red; }
+html { background: white; }
+body { margin: 0; }
+@supports (color: red) {
+  @media screen and (min-height: 200px) {
+    @container card (min-width: 320px) {
+      .item:first-child:checked:dir(rtl):is(.a, [data-k^="v" i])::placeholder { color: var(--tone); }
+    }
+  }
+}"##
+  let sheet ← match CssParser.parseGlobal css "all-11-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sheet]
+  assertCond flat.skipped.isEmpty "all 11 flags CSS has zero skips"
+  let bytes ← match LpCss.encode flat.rules flat.keyframes flat.registrations with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded ← match LpCss.verify bytes flat.rules flat.keyframes flat.registrations with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded.flags 2047 "all 11 extension flags compose cleanly (0x07FF)"
+  assertCond (LpCss.nativeReaderAccepts decoded.flags) "nativeReaderAccepts admits 0x07FF"
+  -- Adding an extended @container query composes all 12 extension flags (0x0FFF = 4095).
+  let css12 := css ++ "\n@container card (width > 300px) or (width < 100px) { .ext { opacity: 0.5; } }\n"
+  let sheet12 ← match CssParser.parseGlobal css12 "all-12-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat12 := CssParser.flattenAll #[sheet12]
+  assertCond flat12.skipped.isEmpty "all 12 flags CSS has zero skips"
+  let bytes12 ← match LpCss.encode flat12.rules flat12.keyframes flat12.registrations with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded12 ← match LpCss.verify bytes12 flat12.rules flat12.keyframes flat12.registrations with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded12.flags 4095 "all 12 extension flags compose cleanly (0x0FFF)"
+  assertCond (LpCss.nativeReaderAccepts decoded12.flags) "nativeReaderAccepts admits 0x0FFF"
+  -- Adding @font-face composes all 13 extension flags (0x1FFF = 8191).
+  let bigB64 := String.ofList (List.replicate 70000 'A')
+  let css13 := css12 ++
+    "\n@font-face { font-family: 'CustomWeb'; src: url(\"data:font/ttf;base64," ++ bigB64 ++ "\") format('truetype'); font-weight: 100 900; font-style: oblique 10deg 20deg; font-stretch: 75% 125%; unicode-range: U+0020-007E, U+00A0-00FF; size-adjust: 115%; ascent-override: 90%; descent-override: 20%; line-gap-override: 0%; font-display: swap; font-weight: 700 !important; }\n" ++
+    "@media (prefers-color-scheme: dark) { @supports (display: grid) { @font-face { font-family: 'DarkFont'; src: local('DejaVu Sans'); } } }\n"
+  let sheet13 ← match CssParser.parseGlobal css13 "all-13-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat13 := CssParser.flattenAll #[sheet13]
+  assertCond flat13.skipped.isEmpty "all 13 flags CSS (with @font-face) has zero skips"
+  assertEq flat13.fontFaces.size 2 "two @font-face blocks flattened"
+  -- !important descriptor must be dropped per CSS Fonts Level 4 §4.1.
+  assertCond (!flat13.fontFaces[0]!.descriptors.any (fun d => d.important || d.value == "700")) "!important @font-face descriptor dropped"
+  assertCond flat13.fontFaces[1]!.media.dark "conditional @media preserved on @font-face"
+  assertEq flat13.fontFaces[1]!.supports.size 1 "conditional @supports preserved on @font-face"
+  let bytes13 ← match LpCss.encode flat13.rules flat13.keyframes flat13.registrations flat13.fontFaces with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded13 ← match LpCss.verify bytes13 flat13.rules flat13.keyframes flat13.registrations flat13.fontFaces with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded13.flags 8191 "all 13 extension flags compose cleanly (0x1FFF)"
+  assertEq decoded13.fontFaces.size 2 "decoded 2 @font-face blocks including >65KB data URI"
+  assertCond (LpCss.nativeReaderAccepts decoded13.flags) "nativeReaderAccepts admits 0x1FFF"
+  -- Truncated @font-face payload must fail closed.
+  match LpCss.decode (bytes13.extract 0 (bytes13.size - 1)) with
+  | .ok _ => throw <| IO.userError "truncated @font-face .lpcss unexpectedly decoded"
+  | .error _ => pure ()
+  -- Adding extended pseudo-elements composes all 14 extension flags (0x3FFF = 16383).
+  let css14 := css13 ++
+    "\n.m ::marker { color: crimson; font-weight: 700; content: \"-> \"; }\n" ++
+    ".m::marker { font-size: 20px; }\n" ++
+    ".s ::selection, .s::selection { background-color: #fde047; color: #0f172a; }\n" ++
+    "div::backdrop { background-color: rgba(0, 0, 0, 0.5); }\n" ++
+    "p::first-line, p:first-line { text-transform: uppercase; }\n" ++
+    "p::first-letter, p:first-letter { font-size: 32px; }\n"
+  let sheet14 ← match CssParser.parseGlobal css14 "all-14-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat14 := CssParser.flattenAll #[sheet14]
+  assertCond flat14.skipped.isEmpty "all 14 flags CSS (with extended pseudo-elements) has zero skips"
+  let bytes14 ← match LpCss.encode flat14.rules flat14.keyframes flat14.registrations flat14.fontFaces with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded14 ← match LpCss.verify bytes14 flat14.rules flat14.keyframes flat14.registrations flat14.fontFaces with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded14.flags 16383 "all 14 extension flags compose cleanly (0x3FFF)"
+  assertCond (LpCss.nativeReaderAccepts decoded14.flags) "nativeReaderAccepts admits 0x3FFF"
+  -- Adding @container style() composes all 15 extension flags (0x7FFF = 32767).
+  let css15 := css14 ++
+    "\n@container style(--theme: dark) { .st { color: white; } }\n"
+  let sheet15 ← match CssParser.parseGlobal css15 "all-15-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat15 := CssParser.flattenAll #[sheet15]
+  assertCond flat15.skipped.isEmpty "all 15 flags CSS (with @container style()) has zero skips"
+  let bytes15 ← match LpCss.encode flat15.rules flat15.keyframes flat15.registrations flat15.fontFaces with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded15 ← match LpCss.verify bytes15 flat15.rules flat15.keyframes flat15.registrations flat15.fontFaces with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded15.flags 32767 "all 15 extension flags compose cleanly (0x7FFF)"
+  assertCond (LpCss.nativeReaderAccepts decoded15.flags) "nativeReaderAccepts admits 0x7FFF"
+  assertCond (LpCss.nativeReaderAccepts 32768) "nativeReaderAccepts admits 0x8000 extensible trailer"
+  assertCond (!LpCss.nativeReaderAccepts 65536) "nativeReaderAccepts rejects out-of-u16 flags"
+  -- Adding @scope + :scope composes all 16 header flags (0xFFFF = 65535) with extFlagScope=1.
+  let css16 := css15 ++
+    "\n@scope (.sc-root) to (.sc-stop) {\n" ++
+    "  color: #112233;\n" ++
+    "  .sc-leaf { color: #223344; }\n" ++
+    "  > .sc-direct { color: #334455; }\n" ++
+    "  &.sc-self { color: #445566; }\n" ++
+    "  :scope { color: #556677; }\n" ++
+    "  @scope (.sc-inner) to (:scope > .sc-lim) {\n" ++
+    "    .sc-deep { color: #667788; }\n" ++
+    "  }\n" ++
+    "}\n"
+  let sheet16 ← match CssParser.parseGlobal css16 "all-16-flags.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flat16 := CssParser.flattenAll #[sheet16]
+  assertCond flat16.skipped.isEmpty "all 16 flags CSS (with @scope) has zero skips"
+  let bytes16 ← match LpCss.encode flat16.rules flat16.keyframes flat16.registrations flat16.fontFaces with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decoded16 ← match LpCss.verify bytes16 flat16.rules flat16.keyframes flat16.registrations flat16.fontFaces with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded16.flags 65535 "all 16 extension flags compose cleanly (0xFFFF)"
+  assertCond (LpCss.nativeReaderAccepts decoded16.flags) "nativeReaderAccepts admits 0xFFFF"
+  -- Verify specificity of direct decls (0,0,0), &.sc-self (0,1,0), :scope (0,1,0), and nested scope depth 2.
+  let n16 := decoded16.rules.size
+  assertEq decoded16.rules[n16 - 6]!.specificity 0 "direct @scope decls have (0,0,0) specificity"
+  assertEq decoded16.rules[n16 - 5]!.specificity 256 "scoped .sc-leaf has (0,1,0) specificity"
+  assertEq decoded16.rules[n16 - 4]!.specificity 256 "scoped > .sc-direct has (0,1,0) specificity"
+  assertEq decoded16.rules[n16 - 3]!.specificity 256 "scoped &.sc-self has (0,1,0) specificity"
+  assertEq decoded16.rules[n16 - 2]!.specificity 256 "scoped :scope has (0,1,0) specificity"
+  assertEq decoded16.rules[n16 - 1]!.scopes.size 2 "nested @scope carries 2 scope levels"
+  -- Clearing flag 0x8000 (byte 7 bit 7 = 0x80) must reject :scope / @scope wire bytes.
+  let cleared32768 := bytes16.set! 7 ((bytes16.get! 7) &&& 0x7F)
+  assertCond (match LpCss.decode cleared32768 with | .error _ => true | .ok _ => false) "clearing flag 0x8000 rejects @scope / :scope wire bytes"
+  -- Invalid @scope prelude selector list is unforgiving (entire @scope skipped, 0 rules emitted).
+  let badScopeSheet ← match CssParser.parseGlobal "@scope (.ok, :unknown-pseudo-xyz) { .x { color: red; } }" "bad-scope.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatBadScope := CssParser.flattenAll #[badScopeSheet]
+  assertEq flatBadScope.rules.size 0 "unforgiving invalid @scope drops all inner rules"
+  assertCond (!flatBadScope.skipped.isEmpty) "unforgiving invalid @scope records skip diagnostic"
+  -- Standalone :scope outside @scope sets only flags 32 | 0x8000 = 32800 and round-trips cleanly.
+  let onlyScopePseudo ← match CssParser.parseGlobal ":scope { color: navy; }" "scope-pseudo.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatScopePseudo := CssParser.flattenAll #[onlyScopePseudo]
+  let bytesScopePseudo ← match LpCss.encode flatScopePseudo.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decScopePseudo ← match LpCss.verify bytesScopePseudo flatScopePseudo.rules with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decScopePseudo.flags 32800 "standalone :scope sets flags 32 | 0x8000"
+  -- M8l: @starting-style (top-level, nested in style rule, inside @layer, combined with @scope, invalid prelude dropped)
+  let ssSrc :=
+    ".box { opacity: 1; @starting-style { opacity: 0; } } " ++
+    "@layer utilities { @starting-style { .u { opacity: 0.2; } } } " ++
+    "@starting-style (min-width: 1px) { .bad { opacity: 0; } }"
+  let ssSheet ← match CssParser.parseGlobal ssSrc "starting-style.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatSs := CssParser.flattenAll #[ssSheet]
+  assertEq flatSs.rules.size 3 "@starting-style emits regular, nested starting, and layered starting rules (bad prelude dropped)"
+  assertCond (!flatSs.rules[0]!.isStartingStyle) "outer .box rule is not starting-style"
+  assertCond flatSs.rules[1]!.isStartingStyle "nested @starting-style rule is marked starting-style"
+  assertCond flatSs.rules[2]!.isStartingStyle "layered @starting-style rule is marked starting-style"
+  assertCond (!flatSs.skipped.isEmpty) "invalid non-empty @starting-style prelude recorded as skipped"
+  let bytesSs ← match LpCss.encode flatSs.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decSs ← match LpCss.verify bytesSs flatSs.rules with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decSs.flags 32768 "@starting-style sets only header flag 0x8000"
+  let clearedSs := bytesSs.set! 7 ((bytesSs.get! 7) &&& 0x7F)
+  assertCond (match LpCss.decode clearedSs with | .error _ => true | .ok _ => false) "clearing 0x8000 rejects @starting-style trailer"
+  -- Combined @scope + @starting-style (extFlags = 3)
+  let ssScopeSrc := "@scope (.card) { .item { opacity: 1; @starting-style { opacity: 0; } } }"
+  let ssScopeSheet ← match CssParser.parseGlobal ssScopeSrc "scope-ss.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatSsScope := CssParser.flattenAll #[ssScopeSheet]
+  let bytesSsScope ← match LpCss.encode flatSsScope.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decSsScope ← match LpCss.verify bytesSsScope flatSsScope.rules with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decSsScope.rules.size 2 "@scope + @starting-style emits 2 rules"
+  assertCond (!decSsScope.rules[0]!.isStartingStyle && decSsScope.rules[1]!.isStartingStyle) "@scope + @starting-style preserves per-rule flag"
+  assertEq decSsScope.rules[1]!.scopes.size 1 "@scope + @starting-style preserves scope stack"
+  -- Clearing flag 16384 (byte 7 bit 6 = 0x40) must reject style() wire bytes.
+  let cleared16384 := bytes15.set! 7 ((bytes15.get! 7) &&& 0xBF)
+  assertCond (match LpCss.decode cleared16384 with | .error _ => true | .ok _ => false) "clearing flag 16384 rejects container style() opcode"
+  -- Clearing flag 8192 (byte 7 bit 5 = 0x20) must reject extended pseudo-element wire bytes.
+  let cleared8192 := bytes14.set! 7 ((bytes14.get! 7) &&& 0xDF)
+  assertCond (match LpCss.decode cleared8192 with | .error _ => true | .ok _ => false) "clearing flag 8192 rejects extended pseudo-elements"
+  -- Standalone ::marker sets ONLY flag 8192 (and does NOT set placeholder flag 8!).
+  let onlyMarkerSheet ← match CssParser.parseGlobal ".m::marker { color: red; }" "marker-only.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatMarker := CssParser.flattenAll #[onlyMarkerSheet]
+  let bytesMarker ← match LpCss.encode flatMarker.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decMarker ← match LpCss.verify bytesMarker flatMarker.rules with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decMarker.flags 8192 "::marker alone sets only flag 8192 (not placeholder flag 8)"
+  assertEq (decMarker.rules[0]!.chain[0]!.pseudo &&& 0x70) (0x30 : UInt8) "::marker encoded as 0x30"
+  -- Standalone ::selection sets ONLY flag 8192 (and does NOT set placeholder flag 8!).
+  let onlySelSheet ← match CssParser.parseGlobal ".s::selection { background-color: gold; }" "sel-only.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatSel := CssParser.flattenAll #[onlySelSheet]
+  let bytesSel ← match LpCss.encode flatSel.rules with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decSel ← match LpCss.verify bytesSel flatSel.rules with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decSel.flags 8192 "::selection alone sets only flag 8192 (not placeholder flag 8)"
+  assertEq (decSel.rules[0]!.chain[0]!.pseudo &&& 0x70) (0x50 : UInt8) "::selection encoded as 0x50"
+  -- Single-colon :marker / :selection, functional ::marker(x), and ancestor/unforgiving-argument ::marker must reject.
+  for bad in #[":marker", ":selection", ":backdrop", "div::marker(foo)", "div::marker span", ":not(div::marker)", ":has(::selection)"] do
+    assertCond ((CssParser.nativeChain bad).isNone) s!"invalid extended pseudo-element rejected: {bad}"
+  -- Forgiving :is(div::marker) drops the invalid pseudo-element arm per CSS Selectors 4, yielding 0 branches.
+  let forgivingChain := (CssParser.nativeChain ":is(div::marker)").get!
+  assertEq forgivingChain[0]!.predicates[0]!.branches.size 0 "forgiving :is(div::marker) drops pseudo-element arm"
+  -- M8w: @counter-style parsing, layer ordering, forbidden names, !important stripping, media/supports, and extFlagCounterStyle (8) wire round-trip
+  let csSrc :=
+    "@layer base, theme;\n" ++
+    "@counter-style unlayered-cs { system: cyclic; symbols: \"*\" \"+\"; suffix: \" \" !important; prefix: \"[\"; }\n" ++
+    "@layer base { @counter-style layered-cs { system: fixed 2; symbols: \"A\" \"B\"; } }\n" ++
+    "@counter-style disc { system: cyclic; symbols: \"BAD\"; }\n" ++
+    "@counter-style none { system: cyclic; symbols: \"BAD\"; }\n" ++
+    "@counter-style Upper-Roman { system: cyclic; symbols: \"R\"; }\n" ++
+    "@media (prefers-color-scheme: dark) { @supports (list-style-type: foo) { @counter-style CaseTest { system: numeric; symbols: \"0\" \"1\"; } } }\n" ++
+    ".x { list-style-type: unlayered-cs; }"
+  let csSheet ← match CssParser.parseGlobal csSrc "counter-style.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatCs := CssParser.flattenAll #[csSheet]
+  assertEq flatCs.counterStyles.size 4 "4 valid @counter-style blocks (disc/none dropped)"
+  assertEq flatCs.counterStyles[0]!.name "layered-cs" "layered @counter-style ordered before unlayered"
+  assertEq flatCs.counterStyles[1]!.name "unlayered-cs" "unlayered @counter-style after layered"
+  assertEq flatCs.counterStyles[2]!.name "upper-roman" "predefined Upper-Roman lowercased"
+  assertEq flatCs.counterStyles[3]!.name "CaseTest" "custom counter-style preserves case"
+  assertCond (!flatCs.counterStyles[1]!.descriptors.any (fun d => d.prop == "suffix")) "!important @counter-style descriptor dropped"
+  assertCond flatCs.counterStyles[3]!.media.dark "@media dark preserved on @counter-style"
+  assertEq flatCs.counterStyles[3]!.supports.size 1 "@supports preserved on @counter-style"
+  let bytesCs ← match LpCss.encode flatCs.rules flatCs.keyframes flatCs.registrations flatCs.fontFaces flatCs.counterStyles with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decCs ← match LpCss.verify bytesCs flatCs.rules flatCs.keyframes flatCs.registrations flatCs.fontFaces flatCs.counterStyles with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decCs.flags 32768 "@counter-style sets header flag 0x8000"
+  assertEq decCs.counterStyles.size 4 "decoded 4 @counter-style blocks"
+  let clearedCs := bytesCs.set! 7 ((bytesCs.get! 7) &&& 0x7F)
+  assertCond (match LpCss.decode clearedCs with | .error _ => true | .ok _ => false) "clearing 0x8000 rejects @counter-style trailer"
+  -- M8x: @position-try parsing, dashed-ident validation, §5.1 property whitelist, !important stripping, layer/media/supports, and extFlagPositionTry (16) wire round-trip
+  let ptSrc :=
+    "@layer base, over;\n" ++
+    "@position-try --Unlayered { top: anchor(bottom); background-color: red; height: 99px !important; --custom: 1px; box-sizing: border-box; width: 80px; }\n" ++
+    "@layer over { @position-try --layered { top: 60px; position-area: bottom; } }\n" ++
+    "@layer base { @position-try --layered { top: 20px; } }\n" ++
+    "@position-try bad-not-dashed { top: 10px; }\n" ++
+    "@position-try -- { top: 10px; }\n" ++
+    "@media (prefers-color-scheme: dark) { @supports (position-try-fallbacks: --Unlayered) { @position-try --CaseCheck { position-anchor: --alt; inset-block-start: anchor(end); } } }\n" ++
+    ".tip { position-try-fallbacks: --Unlayered flip-inline, --layered; }"
+  let ptSheet ← match CssParser.parseGlobal ptSrc "position-try.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatPt := CssParser.flattenAll #[ptSheet]
+  assertEq flatPt.positionTries.size 4 "4 valid @position-try blocks (non-dashed and bare -- dropped)"
+  assertEq flatPt.positionTries[0]!.name "--layered" "layer base @position-try comes first"
+  assertEq flatPt.positionTries[0]!.descriptors[0]!.value "20px" "layer base value preserved"
+  assertEq flatPt.positionTries[1]!.name "--layered" "layer over @position-try comes second"
+  assertEq flatPt.positionTries[1]!.descriptors[0]!.value "60px" "layer over value preserved"
+  assertEq flatPt.positionTries[2]!.name "--Unlayered" "unlayered @position-try comes after layers and preserves case"
+  assertEq flatPt.positionTries[2]!.descriptors.size 2 "disallowed props (background-color, --custom, box-sizing) and !important height dropped"
+  assertEq flatPt.positionTries[3]!.name "--CaseCheck" "dark+@supports @position-try preserves case"
+  assertCond flatPt.positionTries[3]!.media.dark "@media dark preserved on @position-try"
+  assertEq flatPt.positionTries[3]!.supports.size 1 "@supports preserved on @position-try"
+  let bytesPt ← match LpCss.encode flatPt.rules flatPt.keyframes flatPt.registrations flatPt.fontFaces flatPt.counterStyles flatPt.positionTries with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decPt ← match LpCss.verify bytesPt flatPt.rules flatPt.keyframes flatPt.registrations flatPt.fontFaces flatPt.counterStyles flatPt.positionTries with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decPt.flags 32768 "@position-try sets header flag 0x8000"
+  assertEq decPt.positionTries.size 4 "decoded 4 @position-try blocks"
+  let clearedPt := bytesPt.set! 7 ((bytesPt.get! 7) &&& 0x7F)
+  assertCond (match LpCss.decode clearedPt with | .error _ => true | .ok _ => false) "clearing 0x8000 rejects @position-try trailer"
+  -- M9c: @font-feature-values + @font-palette-values parsing, case-sensitivity, validation, layer/media/supports, and extFlagFontFeatureValues (32) + extFlagFontPaletteValues (64) wire round-trip
+  let m9cSrc :=
+    "@layer base, over;\n" ++
+    "@font-feature-values \"M9cTest\", 'Alt Font' {\n" ++
+    "  @stylistic { AltA: 1; badTwo: 1 2; badNeg: -1; badImp: 2 !important; }\n" ++
+    "  @styleset { SharpSet: 1 2; SingleSet: 3; }\n" ++
+    "  @character-variant { CvOne: 1; CvTwo: 2 3; badThree: 1 2 3; }\n" ++
+    "  @swash { Flourish: 1; }\n" ++
+    "  @ornaments { Leaf: 2; }\n" ++
+    "  @annotation { Circled: 1; }\n" ++
+    "}\n" ++
+    "@layer over { @font-palette-values --LayeredPal { font-family: M9cTest; base-palette: dark; override-colors: 0 #ff0044; } }\n" ++
+    "@layer base { @font-palette-values --LayeredPal { font-family: M9cTest; base-palette: 0; override-colors: 0 #0088ff; } }\n" ++
+    "@font-palette-values --UnlayeredPal { font-family: M9cTest; base-palette: 1; override-colors: 0 rgb(10 20 30), 1 #abcdef; color: red; base-palette: 2 !important; }\n" ++
+    "@font-palette-values bad-not-dashed { font-family: M9cTest; base-palette: 0; }\n" ++
+    "@media (prefers-color-scheme: dark) { @supports (font-palette: --UnlayeredPal) { @font-palette-values --DarkPal { font-family: M9cTest; base-palette: dark; } } }\n" ++
+    ".f { font-variant-alternates: styleset(SharpSet) historical-forms; font-palette: --UnlayeredPal; }"
+  let m9cSheet ← match CssParser.parseGlobal m9cSrc "fonts4.css" with
+    | .ok v => pure v | .error e => throw <| IO.userError e.toString
+  let flatM9c := CssParser.flattenAll #[m9cSheet]
+  assertEq flatM9c.fontFeatureValues.size 1 "1 @font-feature-values rule"
+  assertEq flatM9c.fontFeatureValues[0]!.entries.size 8 "8 valid @font-feature-values entries (invalid arities/negatives/!important dropped)"
+  assertEq flatM9c.fontFeatureValues[0]!.entries[0]!.name "AltA" "case preserved for <feature-value-name>"
+  assertEq flatM9c.fontFeatureValues[0]!.entries[1]!.value "1 2" "@styleset multi-int preserved"
+  assertEq flatM9c.fontPaletteValues.size 4 "4 valid @font-palette-values rules (non-dashed dropped)"
+  assertEq flatM9c.fontPaletteValues[0]!.name "--LayeredPal" "layer base @font-palette-values first"
+  assertEq flatM9c.fontPaletteValues[0]!.descriptors[1]!.value "0" "layer base base-palette preserved"
+  assertEq flatM9c.fontPaletteValues[1]!.descriptors[1]!.value "dark" "layer over base-palette second"
+  assertEq flatM9c.fontPaletteValues[2]!.name "--UnlayeredPal" "unlayered @font-palette-values third"
+  assertEq flatM9c.fontPaletteValues[2]!.descriptors.size 3 "disallowed descriptor color and !important base-palette dropped"
+  assertCond flatM9c.fontPaletteValues[3]!.media.dark "@media dark preserved on @font-palette-values"
+  assertEq flatM9c.fontPaletteValues[3]!.supports.size 1 "@supports preserved on @font-palette-values"
+  let bytesM9c ← match LpCss.encode flatM9c.rules flatM9c.keyframes flatM9c.registrations flatM9c.fontFaces flatM9c.counterStyles flatM9c.positionTries flatM9c.fontFeatureValues flatM9c.fontPaletteValues with
+    | .ok b => pure b | .error e => throw <| IO.userError e.toString
+  let decM9c ← match LpCss.verify bytesM9c flatM9c.rules flatM9c.keyframes flatM9c.registrations flatM9c.fontFaces flatM9c.counterStyles flatM9c.positionTries flatM9c.fontFeatureValues flatM9c.fontPaletteValues with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decM9c.flags 32768 "M9c sets header flag 0x8000"
+  assertEq decM9c.fontFeatureValues.size 1 "decoded 1 @font-feature-values"
+  assertEq decM9c.fontPaletteValues.size 4 "decoded 4 @font-palette-values"
+  let clearedM9c := bytesM9c.set! 7 ((bytesM9c.get! 7) &&& 0x7F)
+  assertCond (match LpCss.decode clearedM9c with | .error _ => true | .ok _ => false) "clearing 0x8000 rejects M9c trailer"
+
+private def testReaderRejectsCorruption : IO Unit := do
+  let sh ← match CssParser.parseGlobal ".a { color: red; } .b:focus { color: blue; }" "t.css" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  let blob ← match LpCss.encode flat.rules with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError e.toString
+  let truncated := blob.extract 0 (blob.size - 1)
+  let badMagic := "XPCS".toUTF8 ++ blob.extract 4 blob.size
+  let trailing := blob.push 0
+  for bad in #[truncated, badMagic, trailing] do
+    match LpCss.decode bad with
+    | .ok _ => throw <| IO.userError "corrupted .lpcss unexpectedly decoded"
+    | .error _ => pure ()
+
+/-- Independent extension fixture, without using the writer under test. -/
+private def mediaWireFixture (mask : UInt32) (hn hx an ax : Float) (widthFlag : UInt8 := 1) : ByteArray := Id.run do
+  let mut bytes := ByteArray.empty
+  bytes := pushU32LE bytes 0x5343504C
+  bytes := pushU16LE bytes 1
+  bytes := pushU16LE bytes 64
+  for value in #[(0 : UInt32),1,0,0] do bytes := pushU32LE bytes value
+  bytes := pushU16LE bytes 0
+  bytes := pushU32LE bytes 0
+  bytes := pushU32LE bytes 0
+  bytes := pushU8 bytes widthFlag
+  bytes := pushF32LE bytes (if widthFlag == 0 then 0 else 100)
+  bytes := pushF32LE bytes 0
+  bytes := pushU8 bytes 1
+  bytes := bytes ++ ByteArray.mk #[0,255,0,0,0]
+  bytes := pushU16LE bytes 0
+  bytes := pushU32LE bytes mask
+  for value in #[hn,hx,an,ax] do bytes := pushF32LE bytes value
+  return bytes
+
+private def testExtendedMedia : IO Unit := do
+  for (query,want) in #[
+      ("(height > -2px)", ({minHeight:=some (-2.0),minHeightStrict:=true}:MediaCond)),
+      ("(20px <= height < 40px)", {minHeight:=some 20,maxHeight:=some 40,maxHeightStrict:=true}),
+      ("(height: 40px)", {minHeight:=some 40,maxHeight:=some 40}),
+      ("(width = 100px)", {min:=some 100,max:=some 100}),
+      ("(width: 0)", {min:=some 0,max:=some 0}),
+      ("(height > -0)", {minHeight:=some 0,minHeightStrict:=true}),
+      ("(4/3 < aspect-ratio <= 16/9)", {minAspect:=some (4/3),maxAspect:=some (16/9),minAspectStrict:=true}),
+      ("(aspect-ratio: 0)", {minAspect:=some 0,maxAspect:=some 0}),
+      ("not (orientation: portrait)", {landscape:=true}),
+      ("not (height > -2px)", {maxHeight:=some (-2),maxHeightStrict:=false}),
+      ("not all and (width >= 640px)", {max:=some 640,maxStrict:=true}),
+      ("not (aspect-ratio < 1/2)", {minAspect:=some 0.5})] do
+    assertEq (CssParser.parseMedia query) (some want) s!"extended media {query}"
+  for query in #["(aspect-ratio: 1/0)","(aspect-ratio: -1/2)","(height > calc(2px))", "not (height: 2px)",
+      "not all and (height>2px) and (width>2px)","(2px < height > 1px)","(height > 1vh)",
+      "(width:12)","(height>12)","(height:12 px)","(width:12/**/px)"] do
+    assertCond (CssParser.parseMedia query).isNone s!"unsupported/invalid media gate {query}"
+  let a : MediaCond := {minHeight:=some 20,minHeightStrict:=true,maxAspect:=some 2}
+  let b : MediaCond := {minHeight:=some 20,maxAspect:=some 2,maxAspectStrict:=true}
+  let joined := CssParser.mediaAnd a b
+  assertCond (joined.minHeightStrict && joined.maxAspectStrict) "equal-bound conjunction ORs strictness"
+  assertCond (CssParser.mediaAnd {min:=some 600.000001,minStrict:=true} {min:=some 600.000002}).minStrict "f32 equal bounds retain strictness"
+  let valid := mediaWireFixture (1+256+64) (-2) 0 0 0
+  let decoded ← match LpCss.decode valid with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  assertEq decoded.flags 64 "flag64 decoded"
+  assertEq decoded.rules[0]!.media.minHeight (some (-2)) "negative height retained"
+  assertCond (decoded.rules[0]!.media.minStrict && decoded.rules[0]!.media.minHeightStrict) "strict bits decoded"
+  assertCond (match LpCss.verify valid decoded.rules with | .ok _ => true | _ => false) "extended bounds roundtrip"
+  for bytes in #[mediaWireFixture 0x1000 0 0 0 0,mediaWireFixture 256 0 0 0 0,
+      mediaWireFixture 64 0 0 0 0 0,mediaWireFixture 0 1 0 0 0,mediaWireFixture 16 0 0 (-1) 0,
+      valid.extract 0 (valid.size-1),valid.push 0] do
+    assertCond (match LpCss.decode bytes with | .error _ => true | _ => false) "malformed extended media rejected"
+  let nonfinite := mediaWireFixture 1 (Ffi.bitsToF32 0x7F800000) 0 0 0
+  assertCond (match LpCss.decode nonfinite with | .error _ => true | _ => false) "infinite bounds refused"
+  let noTable := (mediaWireFixture 0 0 0 0 0).extract 0 (valid.size-20)
+  let noTable := noTable.set! 6 0
+  let legacy ← match LpCss.decode noTable with
+    | .ok d => pure d | .error e => throw <| IO.userError e.toString
+  let legacyBytes ← match LpCss.encode legacy.rules with
+    | .ok bytes => pure bytes | .error e => throw <| IO.userError e.toString
+  assertCond (legacyBytes == noTable) "legacy rule byte layout unchanged"
+  let badRule := {decoded.rules[0]! with media := {minHeightStrict:=true}}
+  assertCond (match LpCss.encode #[badRule] with | .error _ => true | _ => false) "writer rejects missing strict presence"
+  let css := "@media (height>10px) { @media (height>=10px) { .a {color:red} } } @media (orientation:portrait), (aspect-ratio=1/1) { .b {color:blue} }"
+  let sheet ← match CssParser.parseGlobal css "extended.css" with
+    | .ok sh => pure sh | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sheet]
+  assertEq flat.rules.size 3 "nested conjunction and alternatives retained"
+  assertCond flat.rules[0]!.media.minHeightStrict "nested equal inclusive bound cannot weaken strict"
+
+/-! ## 2. Utilities Unit Tests -/
+
+private def testUtilitiesResolveAndExpanded : IO Unit := do
+  let u := (Utilities.resolve "md:grid-cols-3").get!
+  assertEq (u.screen, u.decls) (some "md", #[("grid-template-columns", "repeat(3, minmax(0, 1fr))")]) "md:grid-cols-3"
+  assertEq ((Utilities.resolve "p-4").get!).decls #[("padding", "1rem")] "p-4"
+  assertEq ((Utilities.resolve "px-2.5").get!).decls #[("padding-left", "0.625rem"), ("padding-right", "0.625rem")] "px-2.5"
+  assertEq ((Utilities.resolve "hover:bg-slate-100").get!).decls #[("background-color", "#f1f5f9")] "hover:bg-slate-100"
+  assertEq ((Utilities.resolve "bg-surface" #["surface"]).get!).decls #[("background-color", "var(--color-surface)")] "bg-surface"
+
+  -- Expanded utilities
+  assertCond (Utilities.resolve "aspect-video").isSome "aspect-video"
+  assertCond (Utilities.resolve "aspect-[16/10]").isSome "aspect-[16/10]"
+  assertCond (Utilities.resolve "appearance-none").isSome "appearance-none"
+  assertCond (Utilities.resolve "grid-flow-row-dense").isSome "grid-flow-row-dense"
+  assertCond (Utilities.resolve "row-span-2").isSome "row-span-2"
+  assertCond (Utilities.resolve "place-content-between").isSome "place-content-between"
+  assertCond (Utilities.resolve "justify-items-center").isSome "justify-items-center"
+  assertCond (Utilities.resolve "justify-self-end").isSome "justify-self-end"
+  assertCond (Utilities.resolve "outline-none").isSome "outline-none"
+  assertEq ((Utilities.resolve "w-[calc(100%-2rem)]").get!).decls #[("width", "calc(100% - 2rem)")] "w-[calc(100%-2rem)]"
+  assertCond (Utilities.resolve "p-[clamp(8px,2vw,24px)]").isSome "p-[clamp(8px,2vw,24px)]"
+
+  for bad in #["typo-nonexistent-class", "grid-cols-13", "p-[foo]", "nope:flex", "text-blurple-500"] do
+    assertCond (Utilities.resolve bad).isNone s!"expected none for {bad}"
+
+private def testUtilitiesOrderAndMedia : IO Unit := do
+  let (text, _) := Utilities.css #["md:grid-cols-3", "grid-cols-1", "px-2", "p-4"]
+  let i1 := (indexOfSub? text ".grid-cols-1").get!
+  let i2 := (indexOfSub? text "@media (min-width: 768px)").get!
+  assertCond (i1 < i2) ".grid-cols-1 before @media"
+  let ip4 := (indexOfSub? text ".p-4").get!
+  let ipx2 := (indexOfSub? text ".px-2").get!
+  assertCond (ip4 < ipx2) ".p-4 before .px-2"
+  let sh ← match CssParser.parseGlobal text "<u>" "" (0, "") "utilities" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError e.toString
+  let flat := CssParser.flattenAll #[sh]
+  let mdRules := flat.rules.filter (fun r => r.media.min == some 768.0)
+  assertCond (!mdRules.isEmpty) "expected md rule"
+  assertEq mdRules[0]!.chain[0]!.classes #["md:grid-cols-3"] "md:grid-cols-3 class"
+
+/-! ## 3. `.lp` TSX & Source Map Unit Tests -/
+
+private def mockSheet : Sheet := {
+  path := "S.css"
+  kind := "local"
+  nodes := #[]
+  exports := #[("card", "M_card_abc123"), ("card-title", "M_card-title_abc123"), ("notes", "M_notes_abc123")]
+}
+
+private def lowerMock (text : String) (precheck : Bool := true) : IO LpResult :=
+  let globals := #["flex", "gap-2", "btn", "grid"]
+  LpTsx.lower text "T.lp" (fun _ _ => pure (.ok mockSheet)) (some globals) precheck none "T"
+
+private def testTsxLoweringAndSourceMaps : IO Unit := do
+  let staticSrc := "import X\nimport Y\n/-! Module docs. -/\ndef a := <div />\ndef b := <div />\n"
+  let staticRes ← lowerMock staticSrc
+  assertEq staticRes.diagnostics.size 0 "empty semantic containers lower without diagnostics"
+  assertEq ((staticRes.lean.splitOn "content := (.container ViewApi.ContainerTag.div)").length - 1) 2 "both semantic containers retained"
+  assertCond (!(containsSub staticRes.lean "_lp_ns_")) "no separately hoisted NodeStyle authority"
+  assertCond (containsSub staticRes.lean "import Y import LakeportStyle") "framework import follows source imports"
+  let mappedStatic ← lowerMock "import X\nimport Y\n/-! Docs. -/\ndef a := <div class=\"flex\" />\n"
+  let mappedLine := (mappedStatic.lean.splitOn "\n")[3]!
+  let mappedCol := (indexOfSub? mappedLine "AppCss.«flex»").get!
+  assertEq (LpTsx.mapPosition0 mappedStatic.segments 4 mappedCol) (4, 22) "inline semantic presentation source mapping"
+  -- JSX text whitespace & entity handling
+  let rTxt ← lowerMock "import X\ndef a := <p>\n   Hello\n   world  \n  </p>\ndef b := <p>Tom &amp; Jerry</p>\n"
+  assertCond (containsSub rTxt.lean "\"Hello world\"") "JSX collapsed whitespace"
+  assertCond (containsSub rTxt.lean "\"Tom & Jerry\"") "JSX &amp; entity"
+
+  -- Lowering shapes & exact line count preservation
+  let src := "import X\nimport_css S from \"./S.css\"\nnamespace T\n" ++
+    "def v (xs : List Nat) (e : Nat) : StyledView Nat Unit :=\n" ++
+    "  <div class=\"flex gap-2\"\n       data-x={e}>\n" ++
+    "    {xs.map fun n => <span key={n} class={S.cardTitle}>{n}</span>}\n" ++
+    "    <button class=\"btn\" onClick={e} disabled={e > 3}>Go →</button>\n" ++
+    "    <input label=\"Name\" value={\"\"} field={()} placeholder=\"Your name…\" />\n" ++
+    "  </div>\nend T\n"
+  let r ← lowerMock src
+  assertEq r.diagnostics.size 0 "zero diagnostics on valid TSX"
+  let beforeFooter := (r.lean.splitOn "\n/- Generated")[0]!
+  assertEq ((beforeFooter.splitOn "\n").length) ((src.splitOn "\n").length) "preserved line count"
+  for frag in #[
+    "LakeportStyle.element", "AppCss.«flex»", "AppCss.«gap-2»",
+    "LakeportStyle.keyed (n)", "content := .button", "enabled := !((e > 3))",
+    "placeholder := \"Your name…\"", "dataAttrs := LakeportStyle.attrList [(\"x\", LakeportStyle.ToAttr.toAttr (e))]",
+    "private def S.«cardTitle»", "private def AppCss.«btn»", "import LakeportStyle"
+  ] do
+    assertCond (containsSub r.lean frag) s!"missing fragment: {frag}"
+  assertEq (r.globalClasses.map (·.1)) #["flex", "gap-2", "btn"] "globalClasses order"
+
+  -- Source map exact columns
+  let smSrc := "import X\ndef f : StyledView Nat Unit :=\n  <div class=\"flex grid\" data-test={foo}>{ foo }</div>\n"
+  let smRes ← lowerMock smSrc
+  let genLine3 := (smRes.lean.splitOn "\n")[2]!
+  let srcLine3 := (smSrc.splitOn "\n")[2]!
+  let colGrid0 := (indexOfSub? genLine3 "AppCss.«grid»").get!
+  let wantGrid1 := (indexOfSub? srcLine3 "grid").get! + 1
+  assertEq (LpTsx.mapPosition0 smRes.segments 3 colGrid0) (3, wantGrid1) "source map AppCss.«grid»"
+  let colFoo0 := (indexOfSub? genLine3 "foo").get!
+  let wantFoo1 := (indexOfSub? srcLine3 "foo").get! + 1
+  assertEq (LpTsx.mapPosition0 smRes.segments 3 colFoo0) (3, wantFoo1) "source map foo"
+
+  -- Precheck positions & --no-precheck Lean fallback
+  let preSrc := "import X\nimport_css S from \"./S.css\"\ndef f : StyledView Nat Unit :=\n  <div class=\"flex typo-x\">{S.doesNotExist}</div>\n"
+  let preRes ← lowerMock preSrc true
+  let preLine4 := (preSrc.splitOn "\n")[3]!
+  let wantTypoCol := (indexOfSub? preLine4 "typo-x").get! + 1
+  let wantLocalCol := (indexOfSub? preLine4 "S.doesNotExist").get! + 1
+  assertCond (preRes.diagnostics.any (fun d => d.line == 4 && d.col == wantTypoCol && d.code == "css-global")) "css-global pos"
+  assertCond (preRes.diagnostics.any (fun d => d.line == 4 && d.col == wantLocalCol && d.code == "css-local")) "css-local pos"
+
+  let noPre ← lowerMock preSrc false
+  assertEq noPre.diagnostics.size 0 "--no-precheck zero tsx diags"
+  assertCond (containsSub noPre.lean "AppCss.«typo-x»") "emits AppCss.«typo-x»"
+  assertCond (!(containsSub noPre.lean "private def AppCss.«typo-x»")) "omits private def AppCss.«typo-x»"
+
+  -- cx, tw, comparisons, and component errors
+  let cxRes ← lowerMock "import X\ndef c := cx [S.card, \"flex gap-2\"]\ndef d := tw \"btn\"\ndef e := [\"flex\"]\n"
+  assertCond (containsSub cxRes.lean "cx [S.card, (LakeportStyle.cx [AppCss.«flex», AppCss.«gap-2»])]") "cx lowering"
+  assertCond (containsSub cxRes.lean "def d := (LakeportStyle.cx [AppCss.«btn»])") "tw lowering"
+  assertCond (containsSub cxRes.lean "def e := [\"flex\"]") "ordinary string untouched"
+
+  let cmpRes ← lowerMock "import X\ndef a (x y : Nat) := x < y && x<y && (x) < y\ndef b (x y : Nat) := decide (x <y)\n"
+  assertEq cmpRes.diagnostics.size 0 "comparisons are not tsx"
+  assertCond (containsSub cmpRes.lean "x < y && x<y && (x) < y") "comparison preserved"
+  assertCond (containsSub cmpRes.lean "decide (x <y)") "x <y preserved"
+
+  let compRes ← lowerMock "import X\ndef f := <Badge key={1} label=\"x\" tone={t}><span>a</span></Badge>\n"
+  assertCond (containsSub compRes.lean "(LakeportStyle.keyed (1) (Badge (label := \"x\") (tone := (t)) (children := LakeportStyle.Slots.mk [") "Component lowering"
+
+  let goodId ← lowerMock "import X\ndef f := <div onClick={e} id=\"x\">a</div>\n"
+  assertCond (!(goodId.diagnostics.any (fun d => containsSub d.message "onClick"))) "onClick on containers is supported"
+  assertCond (containsSub goodId.lean "bindings := .ofList [⟨.click, (e)⟩]") "container event binding"
+  assertCond (containsSub goodId.lean "id := some \"x\"") "id lowers into a11y"
+  let nestedButton ← lowerMock "import X\ndef f := <button onClick={e}><span>Save</span><svg><path d=\"M0 0\"/></svg></button>\n"
+  assertCond nestedButton.diagnostics.isEmpty "buttons accept element children"
+  let events ← lowerMock "import X\ndef f := <div onPointerDown={p} onKeyDown={k} onFocus={f} onScroll={s}/>\n"
+  assertCond events.diagnostics.isEmpty "typed pointer/key/focus/scroll bindings on containers"
+  for kind in #["pointerDown", "keyDown", "focus", "scroll"] do
+    assertCond (containsSub events.lean ("⟨." ++ kind ++ ",")) s!"missing event binding: {kind}"
+  let badAttr ← lowerMock "import X\ndef f := <div bogusAttr=\"x\">a</div>\n"
+  assertCond (badAttr.diagnostics.any (fun d => containsSub d.message "unsupported attribute bogusAttr")) "unsupported attribute error"
+
+  let badTag ← lowerMock "import X\ndef f := <marquee/>\n"
+  assertCond (!badTag.diagnostics.isEmpty) "<marquee/> rejected"
+
+private def testDesktopVariantNormalization : IO Unit := do
+  assertEq (Project.normalizeVariantTarget "macos") "desktop" "macos -> desktop"
+  assertEq (Project.normalizeVariantTarget "linux") "desktop" "linux -> desktop"
+  assertEq (Project.normalizeVariantTarget "ios") "ios" "ios -> ios"
+
+/-! Plugin manifests are package dependencies, so exercise parsing and the actual loader,
+including diamond reuse, scoped resolution and duplicate registrations from distinct roots. -/
+private def testPluginManifestAndDiscovery (workRoot : System.FilePath) : IO Unit := do
+  let cfgPath : System.FilePath := "/fixture/lakefile.toml"
+  let parsePlugin (fields : List (String × Lean.Json)) :=
+    Project.parseLakeportConfig cfgPath <| Lean.Json.mkObj [
+      ("lakeport", Lean.Json.mkObj [("plugin", Lean.Json.mkObj (("id", .str "dev.test.plugin") :: fields))])
+    ]
+  for path in #["../escape.swift", "/escape.swift", "a/../escape.swift", "C:/escape.swift", "a\\escape.swift", ""] do
+    match parsePlugin [("iosSwift", .arr #[.str path])] with
+    | .error _ => pure ()
+    | .ok _ => throw <| IO.userError s!"unsafe plugin source path accepted: {path}"
+  match parsePlugin [("webModule", .str "native/web/plugin..v2.mjs")] with
+  | .ok cfg => assertEq (cfg.plugin.bind (·.webModule)) (some "native/web/plugin..v2.mjs") "dotted filename is relative"
+  | .error e => throw <| IO.userError e.toString
+  for cls in #["", ".Missing", "x..Missing", "x/Bad", "x.1Bad", "x.\"Bad"] do
+    match parsePlugin [("androidApplicationClass", .str cls)] with
+    | .error _ => pure ()
+    | .ok _ => throw <| IO.userError s!"invalid Application class accepted: {cls}"
+  match parsePlugin [("androidClasses", .arr #[.num 1])] with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "non-string plugin class accepted"
+
+  let fixture := workRoot / "plugin-discovery"
+  let writePkg (dir name tail : String) : IO Unit := do
+    IO.FS.createDirAll (fixture / dir)
+    IO.FS.writeFile (fixture / dir / "lakefile.toml") s!"name = \"{name}\"\n{tail}"
+  let requirePkg (name path : String) := s!"[[require]]\nname = \"{name}\"\npath = \"{path}\"\n"
+  writePkg "plugin" "fixture-plugin" "[lakeport.plugin]\nid = \"dev.test.fixture\"\nandroidJava = [\"native/Plugin.java\"]\nandroidClasses = [\"dev.test.Plugin\"]\nandroidPermissions = [\"android.permission.CAMERA\"]\niosSwift = [\"native/Plugin.swift\"]\niosRegisterExprs = [\"Plugin.register()\"]\niosFrameworks = [\"weak:FoundationModels\"]\nlinuxC = [\"native/plugin.c\"]\nlinuxInitSymbols = [\"plugin_register\"]\nwindowsCpp = [\"native/plugin.cpp\"]\nwindowsLibs = [\"-lfoo\"]\n"
+  writePkg "left" "left" (requirePkg "fixture-plugin" "../plugin")
+  writePkg "right" "right" (requirePkg "fixture-plugin" "../plugin/.")
+  writePkg "unconsumed" "unconsumed" "[lakeport.plugin]\nid = \"dev.test.unconsumed\"\n"
+  writePkg "app" "app" (requirePkg "left" "../left" ++ requirePkg "right" "../right")
+  let loadOk (root : System.FilePath) : IO Package := do
+    match ← Project.loadPackage root with
+    | .ok pkg => pure pkg
+    | .error e => throw <| IO.userError e.toString
+  let pkg ← loadOk (fixture / "app")
+  let plugins := Project.discoverPlugins pkg
+  assertEq (plugins.map (·.id)) #["dev.test.fixture"] "diamond plugin registered exactly once; unused sibling excluded"
+  let pl := plugins[0]!
+  assertEq pl.pkgRoot (← Project.resolvePath (fixture / "plugin")) "plugin source root"
+  assertEq pl.androidClasses #["dev.test.Plugin"] "Android reflective registration"
+  assertEq pl.androidPermissions #["android.permission.CAMERA"] "Android permissions"
+  assertEq pl.iosRegisterExprs #["Plugin.register()"] "Swift registration"
+  assertEq pl.iosFrameworks #["weak:FoundationModels"] "weak Apple framework"
+  assertEq pl.linuxInitSymbols #["plugin_register"] "Linux registration"
+  assertEq pl.windowsLibs #["-lfoo"] "Windows linkage"
+
+  writePkg "duplicate" "duplicate" "[lakeport.plugin]\nid = \"dev.test.fixture\"\n"
+  writePkg "app" "app" (requirePkg "left" "../left" ++ requirePkg "duplicate" "../duplicate")
+  match ← Project.loadPackage (fixture / "app") with
+  | .ok _ => throw <| IO.userError "duplicate plugin ID was silently accepted"
+  | .error e =>
+    assertCond (containsSub e.toString "duplicate plugin id 'dev.test.fixture'") "duplicate ID diagnostic"
+    assertCond (containsSub e.toString "/plugin/lakefile.toml" && containsSub e.toString "/duplicate/lakefile.toml") "both conflicting manifest paths"
+
+  -- A local scoped installation takes precedence over the bundled package directory.
+  writePkg "scoped/lakeport_modules/@lakeport/fixture" "lakeport-plugin-fixture" "[lakeport.plugin]\nid = \"dev.test.scoped\"\n"
+  writePkg "scoped" "scoped" "[[require]]\nname = \"@lakeport/fixture\"\n"
+  assertEq ((Project.discoverPlugins (← loadOk (fixture / "scoped"))).map (·.id)) #["dev.test.scoped"] "offline scoped dependency resolution"
+
+private def testPluginWebStaging (workRoot : System.FilePath) : IO Unit := do
+  let root := workRoot / "plugin-web"
+  let source := root / "package/native/web"
+  let dist := root / "dist"
+  IO.FS.createDirAll (source / "nested")
+  IO.FS.writeFile (source / "plugin.mjs")
+    "import { answer } from './nested/helper.mjs'; export default { id: 'dev.test.web', answer, asset: new URL('./asset.txt', import.meta.url) };\n"
+  IO.FS.writeFile (source / "nested/helper.mjs") "export const answer = 42;\n"
+  IO.FS.writeFile (source / "asset.txt") "plugin asset"
+  let pl : PluginConfig := { id := "dev.test.web", pkgRoot := root / "package", webModule := some "native/web/plugin.mjs" }
+  let modules ← Project.stageWebPlugins #[pl] dist
+  let moduleRel ← match modules[0]!.getObjValAs? String "module" with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError e
+  assertCond (moduleRel.startsWith "/plugins/") "plugin public URL is rooted at the deployment, including on nested routes"
+  let res ← IO.Process.output {
+    cmd := "node", args := #["--input-type=module", "-e",
+      "import { pathToFileURL } from 'node:url'; import { readFile } from 'node:fs/promises'; const p = (await import(pathToFileURL(process.argv[1]))).default; if(p.answer !== 42 || await readFile(p.asset, 'utf8') !== 'plugin asset') process.exit(1);",
+      (dist / strDrop moduleRel 1).toString]
+  }
+  assertCond (res.exitCode == 0) s!"staged relative imports/assets failed: {res.stderr}"
+  let noModules ← Project.stageWebPlugins #[] dist
+  assertCond (noModules.isEmpty && !(← (dist / "plugins").pathExists)) "removed dependency leaves no stale public plugin resources"
+  let link ← IO.Process.output { cmd := "ln", args := #["-s", "/etc/hostname", (source / "outside.txt").toString] }
+  assertCond (link.exitCode == 0) "create web symlink fixture"
+  let rejected ← try
+      let _ ← Project.stageWebPlugins #[pl] dist
+      pure false
+    catch e => pure (containsSub e.toString "symlink is unsupported")
+  assertCond rejected "web staging must not publish symlink targets"
+
+private def testTransportsMediaPluginsNodeSuite : IO Unit := do
+  let testFile := Toolchain.cliDir / "tests/transports_media_plugins.test.mjs"
+  let res ← IO.Process.output {
+    cmd := "bash"
+    args := #[(Toolchain.cliDir / "tests/run_web_fixture_units.sh").toString, testFile.toString]
+    cwd := some Toolchain.repoDir
+    env := ← Toolchain.buildEnv
+  }
+  assertCond (res.exitCode == 0) s!"transports_media_plugins.test.mjs failed:\n{res.stdout}\n{res.stderr}"
+
+/-! ## 4. HMR Replay, Host Effects, and Current Runtime Boundary Tests -/
+
+private def testHmrAndEffectsNodeSuite : IO Unit := do
+  let hmrTest := Toolchain.cliDir / "tests/hmr_effects.test.mjs"
+  assertCond (← hmrTest.pathExists) s!"missing {hmrTest}"
+  let envVars ← Toolchain.buildEnv
+  let res ← IO.Process.output {
+    cmd := "bash"
+    args := #[(Toolchain.cliDir / "tests/run_web_fixture_units.sh").toString,
+      hmrTest.toString, (Toolchain.cliDir / "tests/typed_elements.test.mjs").toString]
+    cwd := some Toolchain.repoDir
+    env := envVars
+  }
+  assertCond (res.exitCode == 0) s!"hmr_effects.test.mjs failed:\n{res.stdout}\n{res.stderr}"
+
+/-- Doc 145: SSG pre-render (multi-entry slices, manifest, determinism), in-place hydration with
+pre-hydration edit replay, zero-JS static-only pages, SVG namespace rendering and the pointer drag ghost.
+Real-Wasm cases build a current task-local Workspace SPA distribution unless
+LAKEPORT_SSG_REAL_DIST explicitly selects one. Build failure is never skipped. -/
+private def testSsgSvgReleaseNodeSuite : IO Unit := do
+  let ssgTest := Toolchain.cliDir / "tests/ssg_svg_release.test.mjs"
+  assertCond (← ssgTest.pathExists) s!"missing {ssgTest}"
+  let mut envVars ← Toolchain.buildEnv
+  if (← IO.getEnv "LAKEPORT_SSG_REAL_DIST").isNone then
+    let owner ← IO.Process.getPID
+    let now ← Ffi.nowMs
+    let fresh := (← Toolchain.getTaskDir) / "tests" / s!"ssg-spa-{owner}-{now}"
+    let project ← makeTestProject fresh "source"
+    let distribution := fresh / "web"
+    match ← Build.buildWeb project (some distribution) true false (some "spa") with
+    | .ok _ => pure ()
+    | .error error => throw <| IO.userError s!"current real SSG fixture build failed: {error}"
+    envVars := envVars.push ("LAKEPORT_SSG_REAL_DIST", some distribution.toString)
+  let res ← IO.Process.output {
+    cmd := "bash"
+    args := #[(Toolchain.cliDir / "tests/run_web_fixture_units.sh").toString, ssgTest.toString]
+    cwd := some Toolchain.repoDir
+    env := envVars
+  }
+  assertCond (res.exitCode == 0) s!"ssg_svg_release.test.mjs failed:\n{res.stdout}\n{res.stderr}"
+
+private def testRuntimeBoundary : IO Unit := do
+  let script := Toolchain.webPkgDir / "tests-instance/run.sh"
+  let res ← IO.Process.output {
+    cmd := "bash"
+    args := #[script.toString]
+    cwd := some Toolchain.repoDir
+    env := ← Toolchain.buildEnv #[("LAKEPORT_LEAN_TC", some Toolchain.leanTcDir.toString)]
+  }
+  assertCond (res.exitCode == 0) s!"current native runtime boundary failed:\n{res.stdout}\n{res.stderr}"
+
+/-- Execute the actual C filesystem/HTTP/ZIP boundary with plain and sanitizer
+    runners. Keep its artifacts outside temporary test-project cleanup. -/
+private def testCliIOBoundary (evidenceDir : System.FilePath) : IO Unit := do
+  let attempt ← Ffi.nowMs
+  let output := evidenceDir / s!"cli-io-bounds-{attempt}"
+  let script := Toolchain.repoDir / "tests/cli-io-bounds/run.sh"
+  let res ← IO.Process.output {
+    cmd := "bash"
+    args := #[script.toString]
+    cwd := some Toolchain.repoDir
+    env := ← Toolchain.buildEnv #[
+      ("LAKEPORT_LEAN_TC", some Toolchain.leanTcDir.toString),
+      ("LAKEPORT_CLI_IO_TASK", some output.toString)]
+  }
+  assertCond (res.exitCode == 0) s!"CLI I/O boundary failed:\n{res.stdout}\n{res.stderr}"
+
+/-! ## 5. Full Compiler Integration Tests (`examples/workspace-board` + `ui-kit`) -/
+
+private def testExternalPackageAndNegatives (workRoot : System.FilePath) : IO Unit := do
+  -- 1. External package `../ui-kit`
+  let proj ← makeTestProject workRoot "external"
+  let chk ← match ← Build.checkProject proj "web" true true with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"external package check failed: {e}"
+  let bdir := proj / ".lakeport/build/web"
+  for rel in #["olean/UiKit/Badge.olean", "c/UiKit.Badge.c", "olean/Components/TaskCard.olean"] do
+    assertCond (← (bdir / rel).pathExists) s!"expected {rel}"
+  let h6 := strTake (Ffi.sha256Str "ui-kit/UiKit/Badge.css") 6
+  let flatCls := s!"UiKit_Badge_badge_{h6}"
+  let bcss ← IO.FS.readFile (bdir / "css/bundle.css")
+  assertCond (containsSub bcss ("." ++ flatCls ++ " {")) "scoped UiKit class in bundle.css"
+  let dec ← match ← LpCss.read (bdir / "css/bundle.lpcss") with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError e.toString
+  assertCond (dec.strings.contains flatCls) "scoped UiKit class in bundle.lpcss strings"
+  assertCond (dec.rules.any (fun r => r.chain.any (fun c => c.classes.contains flatCls))) "scoped UiKit class in bundle.lpcss rules"
+  let ctext ← IO.FS.readFile (bdir / "c/UiKit.Badge.c")
+  assertCond (containsSub ctext flatCls) "scoped UiKit class in UiKit.Badge.c"
+  let _ := chk
+
+  -- Helper for negative cases (both precheck and --no-precheck Lean-only!) reusing warm SDK/dep oleans
+  let runNegCase (caseName relFile oldS newS expectPre expectLean : String) (colOff : Nat := 0) : IO Unit := do
+    let targetFile := proj / relFile
+    let origText ← IO.FS.readFile targetFile
+    for (mode, pre) in #[("precheck", true), ("lean-only", false)] do
+      IO.FS.writeFile targetFile origText
+      let (ln, c0) ← editOnce targetFile oldS newS
+      let wantCol := c0 + colOff
+      let res ← Build.checkProject proj "web" pre true
+      IO.FS.writeFile targetFile origText
+      match res with
+      | .ok _ => throw <| IO.userError s!"{caseName} ({mode}) unexpectedly succeeded"
+      | .error (.buildFailed diags _) =>
+        let expectMsg := if pre then expectPre else expectLean
+        let matchedPos := diags.any fun d =>
+          d.file.endsWith relFile && d.line == ln && d.col == wantCol && containsSub d.message expectMsg
+        if !matchedPos then
+          let formatted := "\n".intercalate (diags.toList.map Diag.format)
+          throw <| IO.userError s!"{caseName} ({mode}) expected {relFile}:{ln}:{wantCol} containing '{expectMsg}', got:\n{formatted}"
+      | .error e =>
+        throw <| IO.userError s!"{caseName} ({mode}) unexpected error: {e}"
+
+  -- 2. Negative global class
+  runNegCase "neg-global" "src/Components/TaskCard.lp"
+    "<div class={TaskCardCss.top}>"
+    "<div class=\"flex typo-nonexistent-class\">"
+    "unknown CSS class \"typo-nonexistent-class\""
+    "Unknown identifier `AppCss.«typo-nonexistent-class»`"
+    ("<div class=\"flex ".length)
+
+  -- 3. Negative local class
+  runNegCase "neg-local" "src/Components/TaskCard.lp"
+    "<p class={TaskCardCss.notes}>"
+    "<p class={TaskCardCss.doesNotExist}>"
+    "unknown local CSS class TaskCardCss.doesNotExist"
+    "Unknown identifier `TaskCardCss.doesNotExist`"
+    ("<p class={".length)
+
+  -- 4. Negative missing `key=` on mapped list (restore TaskCard.olean first via 1s re-check, then mutate App.lp)
+  let _ ← Build.checkProject proj "web" true true
+  let appFile := proj / "src/App.lp"
+  let origApp ← IO.FS.readFile appFile
+  let (kLine, kCol) ← editOnce appFile
+    "{cards.map fun t => <TaskCard key={t.id} task={t}"
+    "{cards.map fun t => <TaskCard task={t}"
+  let keyRes ← Build.checkProject proj "web" true true
+  IO.FS.writeFile appFile origApp
+  match keyRes with
+  | .ok _ => throw <| IO.userError "neg-key unexpectedly succeeded"
+  | .error (.buildFailed diags _) =>
+    let okKey := diags.any fun d =>
+      d.file.endsWith "src/App.lp" && d.line == kLine && d.col == kCol &&
+      containsSub d.message "a mapped list of elements needs key={…}"
+    if !okKey then
+      let formatted := "\n".intercalate (diags.toList.map Diag.format)
+      throw <| IO.userError s!"neg-key expected src/App.lp:{kLine}:{kCol} with key hint, got:\n{formatted}"
+  | .error e => throw <| IO.userError s!"neg-key unexpected error: {e}"
+
+/-- Missing application code must fail before toolchain probing or artifact publication. -/
+private def testNativePackagingRequiresApp (workRoot : System.FilePath) : IO Unit := do
+  let outApk := workRoot / "must-not-exist.apk"
+  let outApp := workRoot / "must-not-exist.app"
+  for (label, action) in #[
+    ("Android", ApkPackager.packageApk {
+      appName := "missing", applicationId := "dev.test.missing", title := "Missing",
+      lpcss := workRoot / "absent.lpcss", outApk }),
+    ("iOS", IosPackager.packageIosSimApp {
+      appName := "missing", bundleId := "dev.test.missing", title := "Missing",
+      lpcss := workRoot / "absent.lpcss", outApp })] do
+    let error ← try
+      let _ ← action
+      pure ""
+    catch e => pure e.toString
+    assertCond (containsSub error "application packaging requires generatedCDir")
+      s!"{label} must reject missing application code before inspecting SDKs: {error}"
+  assertCond (!(← outApk.pathExists) && !(← outApp.pathExists))
+    "missing application code must not publish a fixture artifact"
+
+/-- Header edits must invalidate object reuse; a corrupted cached object must never link. -/
+private def testObjectCacheInputs (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "object-cache-inputs"
+  let cache := dir / "objects"
+  IO.FS.createDirAll dir
+  let source := dir / "probe.c"
+  let header := dir / "value.h"
+  IO.FS.writeFile source "#include \"value.h\"\nint probe(void) { return LAKEPORT_PROBE; }\n"
+  IO.FS.writeFile header "#define LAKEPORT_PROBE 7\n"
+  let _ ← Toolchain.ensureInputs
+  let flags ← Toolchain.strictShimFlags
+  let jobs : Array Build.ObjJob := #[{ name := "probe", src := source, flags }]
+  let compile := fun _ : Unit => Build.compileObjectsCached cache "cache-input-test" jobs (fun _ => pure ())
+  let first ← match ← compile () with
+    | .ok result => pure result
+    | .error error => throw <| IO.userError (reprStr error)
+  assertEq first.misses 1 "initial cache miss"
+  let second ← match ← compile () with
+    | .ok result => pure result
+    | .error error => throw <| IO.userError (reprStr error)
+  assertEq second.hits 1 "unchanged preprocessed input hits"
+  let sourceHash ← Ffi.sha256File source.toString
+  IO.FS.writeFile header "#define LAKEPORT_PROBE 9\n"
+  let changed ← match ← compile () with
+    | .ok result => pure result
+    | .error error => throw <| IO.userError (reprStr error)
+  assertEq (← Ffi.sha256File source.toString) sourceHash "outer C file stayed identical"
+  assertEq changed.misses 1 "included header invalidates key"
+  assertCond (first.objects[0]! != changed.objects[0]!) "header changes select a new object"
+  let wasm := dir / "probe.wasm"
+  let linked ← Toolchain.runEm Toolchain.emccBin #[changed.objects[0]!.toString,
+    "-sSTANDALONE_WASM=1", "--no-entry", "-Wl,--export=probe", "-o", wasm.toString]
+  assertEq linked.exitCode 0 ("link changed-header specimen: " ++ linked.stderr)
+  let script := dir / "probe.cjs"
+  IO.FS.writeFile script "const fs=require('fs'); WebAssembly.instantiate(fs.readFileSync(process.argv[2]), {wasi_snapshot_preview1:{proc_exit(c){throw new Error(String(c));}}}).then(({instance})=>{if(instance.exports.probe()!==9)throw new Error('stale header result');}).catch(e=>{console.error(e);process.exitCode=1;});\n"
+  let executed ← IO.Process.output { cmd := "node", args := #[script.toString, wasm.toString] }
+  assertEq executed.exitCode 0 ("execute changed-header Wasm: " ++ executed.stderr)
+  IO.FS.writeBinFile changed.objects[0]! (ByteArray.mk #[0, 1, 2, 3])
+  match ← compile () with
+  | .ok _ => throw <| IO.userError "corrupted cached object was accepted"
+  | .error (.buildFailed diagnostics _) =>
+    assertCond (diagnostics.any (fun d => d.code == "object-tamper")) "tamper gets an explicit diagnostic"
+  | .error error => throw <| IO.userError ("wrong tamper refusal: " ++ reprStr error)
+
+private def testViewTransitionSelectorsAndAtRule : IO Unit := do
+  let css :=
+    "@layer base { @view-transition { navigation: auto; types: base-slide; } }\n" ++
+    "@view-transition { navigation: auto; types: forward, hero-zoom; unknown-desc: foo; }\n" ++
+    "@media (min-width: 800px) { @supports (view-transition-name: hero) { @view-transition { navigation: none; } } }\n" ++
+    "@view-transition bad-prelude { navigation: auto; }\n" ++
+    "::view-transition { background: #000000; }\n" ++
+    "::view-transition-group(*) { animation-duration: 300ms; }\n" ++
+    "::view-transition-group(hero) { animation-duration: 400ms; }\n" ++
+    "::view-transition-image-pair(.card) { isolation: isolate; }\n" ++
+    "::view-transition-old(hero.card.elevated) { opacity: 0.5; }\n" ++
+    "::view-transition-new(*.card) { opacity: 1; }\n" ++
+    "html:active-view-transition { color: #112233; }\n" ++
+    ":root:active-view-transition-type(slide-left, back) .panel { opacity: 0.8; }\n" ++
+    "::view-transition-group(hero .card) { opacity: 0; }\n" ++
+    "::view-transition-group(initial) { opacity: 0; }\n" ++
+    ":active-view-transition-type(none) { opacity: 0; }\n" ++
+    ":active-view-transition-type() { opacity: 0; }\n"
+  let sh ← match CssParser.parseGlobal css "vt.css" "" (0, "vt.css") "app" with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError s!"parseGlobal failed: {e}"
+  let flat := CssParser.flattenAll #[sh]
+  assertEq flat.viewTransitionRules.size 3 "3 valid @view-transition rules"
+  assertEq flat.viewTransitionRules[0]!.descriptors.size 2 "layer base @view-transition first"
+  assertEq flat.viewTransitionRules[1]!.descriptors.size 2 "unlayered @view-transition filters unknown-desc"
+  assertEq flat.viewTransitionRules[2]!.media.min (some 800.0) "media-gated @view-transition"
+  assertEq flat.rules.size 8 "8 valid view-transition rules (4 invalid skipped)"
+  assertEq flat.rules[0]!.chain[0]!.extPseudo 4 "::view-transition extPseudo"
+  assertEq flat.rules[0]!.specificity 0x000001 "::view-transition specificity (0,0,1)"
+  assertEq flat.rules[1]!.chain[0]!.extPseudo 5 "::view-transition-group(*) extPseudo"
+  assertEq flat.rules[1]!.chain[0]!.vtName none "::view-transition-group(*) vtName"
+  assertEq flat.rules[1]!.specificity 0x000000 "::view-transition-group(*) specificity (0,0,0)"
+  assertEq flat.rules[2]!.chain[0]!.vtName (some "hero") "::view-transition-group(hero) vtName"
+  assertEq flat.rules[2]!.specificity 0x000001 "::view-transition-group(hero) specificity (0,0,1)"
+  assertEq flat.rules[3]!.chain[0]!.extPseudo 6 "::view-transition-image-pair(.card) extPseudo"
+  assertEq flat.rules[3]!.chain[0]!.vtName none "::view-transition-image-pair(.card) vtName"
+  assertEq flat.rules[3]!.chain[0]!.vtClasses #["card"] "::view-transition-image-pair(.card) vtClasses"
+  assertEq flat.rules[3]!.specificity 0x000001 "::view-transition-image-pair(.card) specificity (0,0,1)"
+  assertEq flat.rules[4]!.chain[0]!.extPseudo 7 "::view-transition-old(hero.card.elevated) extPseudo"
+  assertEq flat.rules[4]!.chain[0]!.vtName (some "hero") "vt old name"
+  assertEq flat.rules[4]!.chain[0]!.vtClasses #["card", "elevated"] "vt old classes"
+  assertEq flat.rules[4]!.specificity 0x000003 "::view-transition-old(hero.card.elevated) specificity (0,0,3)"
+  assertEq flat.rules[5]!.chain[0]!.extPseudo 8 "::view-transition-new(*.card) extPseudo"
+  assertEq flat.rules[5]!.chain[0]!.vtName none "vt new * name"
+  assertEq flat.rules[5]!.chain[0]!.vtClasses #["card"] "vt new * classes"
+  assertEq flat.rules[5]!.specificity 0x000001 "::view-transition-new(*.card) specificity (0,0,1)"
+  assertEq flat.rules[6]!.chain[0]!.predicates[0]!.kind 9 ":active-view-transition pred kind"
+  assertEq flat.rules[6]!.specificity 0x000101 "html:active-view-transition specificity (0,1,1)"
+  assertEq flat.rules[7]!.chain[1]!.predicates[0]!.kind 10 ":active-view-transition-type pred kind"
+  assertEq flat.rules[7]!.chain[1]!.predicates[0]!.vtTypes #["slide-left", "back"] ":active-view-transition-type args"
+  let blob ← match LpCss.encode flat.rules flat.keyframes flat.registrations flat.fontFaces flat.counterStyles flat.positionTries flat.fontFeatureValues flat.fontPaletteValues flat.viewTransitionRules with
+    | .ok b => pure b
+    | .error e => throw <| IO.userError s!"encode failed: {e}"
+  let dec ← match LpCss.verify blob flat.rules flat.keyframes flat.registrations flat.fontFaces flat.counterStyles flat.positionTries flat.fontFeatureValues flat.fontPaletteValues flat.viewTransitionRules with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError s!"verify failed: {e}"
+  assertCond ((dec.flags &&& 0x8000) != 0) "ext flag 0x8000 set"
+  assertEq dec.viewTransitionRules.size 3 "decoded 3 @view-transition rules"
+  let insp ← match LpCss.inspectBytes blob with
+    | .ok j => pure j
+    | .error e => throw <| IO.userError s!"inspectBytes failed: {e}"
+  assertCond (containsSub insp.compress "\"view_transition_rules_count\":3") "inspectBytes reports view_transition_rules_count"
+
+private def testStarter : IO Unit := do
+  let result ← IO.Process.output {
+    cmd := "node"
+    args := #[(Toolchain.cliDir / "tests/starter.test.mjs").toString]
+    env := ← Toolchain.buildEnv
+  }
+  assertCond (result.exitCode == 0) s!"starter failed:\n{result.stdout}\n{result.stderr}"
+
+/-- Verify real Binaryen `wasm-split` multi-chunk emission (`core.wasm` + `chunk-deferred.wasm`),
+    `hydration-manifest.json` metadata/SHA-256/gzip sizes, Node `WebAssembly.compile` validation,
+    and `--no-split` fallback to `eager-core`. -/
+private def testWasmSplitMultiChunk (workRoot : System.FilePath) : IO Unit := do
+  let splitBin := Toolchain.wasmSplitBin
+  let wasmAsBin := splitBin.parent.getD (System.FilePath.mk ".") / "wasm-as"
+  assertCond (← splitBin.pathExists) s!"Binaryen wasm-split must exist at {splitBin}"
+  assertCond (← wasmAsBin.pathExists) s!"Binaryen wasm-as must exist at {wasmAsBin}"
+
+  let dir := workRoot / "wasm-split-test"
+  removeDirIfExists dir
+  let webDir := dir / "web"
+  let wasmDir := webDir / "wasm"
+  IO.FS.createDirAll wasmDir
+
+  let watPath := dir / "app_lp2.wat"
+  let watSrc :=
+    "(module\n" ++
+    "  (memory (export \"memory\") 1)\n" ++
+    "  (func $l_App_Main_render (export \"render\") (param i32) (result i32)\n" ++
+    "    (call $l_App_Settings_view (local.get 0)))\n" ++
+    "  (func $l_App_Settings_view (param i32) (result i32)\n" ++
+    "    (i32.add (local.get 0) (call $l_App_Settings_helper (i32.const 7))))\n" ++
+    "  (func $l_App_Settings_helper (param i32) (result i32)\n" ++
+    "    (i32.mul (local.get 0) (i32.const 3)))\n" ++
+    ")\n"
+  IO.FS.writeFile watPath watSrc
+  let appWasm := wasmDir / "app_lp2.wasm"
+  let appJs := wasmDir / "app_lp2.js"
+  IO.FS.writeFile appJs "export default {};\n"
+  let asRes ← IO.Process.output { cmd := wasmAsBin.toString, args := #["-g", watPath.toString, "-o", appWasm.toString] }
+  assertCond (asRes.exitCode == 0) s!"wasm-as failed: {asRes.stderr}"
+
+  let modOrder : Array String := #["App.Main", "App.Settings"]
+  let mut modDeps : Std.HashMap String (Array String) := {}
+  modDeps := modDeps.insert "App.Main" #["App.Settings"]
+  modDeps := modDeps.insert "App.Settings" #[]
+  let routes : Array WasmSplit.RouteHydrationEntry := #[
+    { route := "/", htmlFile := "index.html", staticOnly := false, strategy := "eager" },
+    { route := "/settings", htmlFile := "settings/index.html", staticOnly := false, strategy := "interaction" }
+  ]
+
+  -- 1. Real multi-chunk split + Node WebAssembly.compile verification
+  let (manifestPath, manifest) ← match ← WasmSplit.emitHydrationManifest
+      webDir "split-demo" "web-ssg" true modOrder modDeps routes none
+      { splitOverride := some true, deferredModules := #["App.Settings"], deferredRoutes := #["/settings"], verifyWithNode := true } with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"emitHydrationManifest failed: {e}"
+  assertCond (← manifestPath.pathExists) "hydration-manifest.json written"
+  assertEq ((manifest.getObjValAs? String "splitting_mode").toOption.getD "") "wasm-split-deferred" "splitting_mode"
+  let caps := (manifest.getObjVal? "toolchain_capabilities").toOption.getD (.mkObj [])
+  assertEq ((caps.getObjValAs? String "secondary_module_split_status").toOption.getD "") "split-active" "secondary_module_split_status"
+  let defArr := match manifest.getObjVal? "deferred_chunks" with
+    | .ok (.arr xs) => xs
+    | _ => #[]
+  assertEq defArr.size 1 "deferred_chunks count"
+  let defChunk := defArr[0]!
+  assertEq ((defChunk.getObjValAs? String "id").toOption.getD "") "deferred" "deferred chunk id"
+  assertEq ((defChunk.getObjValAs? String "wasm").toOption.getD "") "/wasm/chunk-deferred.wasm" "deferred wasm url"
+  assertCond (((defChunk.getObjValAs? String "wasm_sha256").toOption.getD "").length == 64) "deferred sha256"
+  assertCond (((defChunk.getObjValAs? Nat "wasm_raw_bytes").toOption.getD 0) > 0) "deferred raw bytes > 0"
+  assertCond (((defChunk.getObjValAs? Nat "wasm_gzip_bytes").toOption.getD 0) > 0) "deferred gzip bytes > 0"
+  assertCond (((defChunk.getObjValAs? Nat "split_function_count").toOption.getD 0) >= 2) "split_function_count >= 2"
+  assertEq ((defChunk.getObjValAs? Bool "node_wasm_validated").toOption.getD false) true "node_wasm_validated"
+  assertCond (← (wasmDir / "core.wasm").pathExists) "core.wasm exists"
+  assertCond (← (wasmDir / "core.wasm.gz").pathExists) "core.wasm.gz exists"
+  assertCond (← (wasmDir / "chunk-deferred.wasm").pathExists) "chunk-deferred.wasm exists"
+  assertCond (← (wasmDir / "chunk-deferred.wasm.gz").pathExists) "chunk-deferred.wasm.gz exists"
+  assertCond (← (wasmDir / "core.wasm.placeholders").pathExists) "core.wasm.placeholders exists"
+
+  -- 2. Explicit --no-split falls back cleanly to eager-core
+  let (_, eagerManifest) ← match ← WasmSplit.emitHydrationManifest
+      webDir "split-demo" "web-ssg" true modOrder modDeps routes none
+      { splitOverride := some false } with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"emitHydrationManifest (--no-split) failed: {e}"
+  assertEq ((eagerManifest.getObjValAs? String "splitting_mode").toOption.getD "") "eager-core" "no-split mode"
+  let eagerCaps := (eagerManifest.getObjVal? "toolchain_capabilities").toOption.getD (.mkObj [])
+  assertEq ((eagerCaps.getObjValAs? String "secondary_module_split_status").toOption.getD "") "disabled-by-flag" "no-split status"
+  let eagerDef := match eagerManifest.getObjVal? "deferred_chunks" with
+    | .ok (.arr xs) => xs
+    | _ => #[]
+  assertEq eagerDef.size 0 "no-split deferred_chunks empty"
+
+/-- Run the complete pure-Lean `lakeport test` suite. -/
+def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
+  let taskDir ← Toolchain.getTaskDir
+  let workRoot := taskDir / "tests"
+  let evidenceDir := taskDir / "evidence"
+  IO.FS.createDirAll workRoot
+  IO.FS.createDirAll evidenceDir
+
+  let unitOnly := ((← IO.getEnv "LAKEPORT_UNIT_ONLY").getD "").length > 0
+
+  let mut suite : Array (String × IO Unit) := #[
+    ("integration.starter", testStarter),
+    ("css.specificity_w3c", testSpecificityW3c),
+    ("css.layers_cascade5", testLayersCascade5),
+    ("css.media", testMedia),
+    ("css.extended_media", testExtendedMedia),
+    ("css.optimized_media_query_negation", testOptimizedMediaQueryNegation),
+    ("css.local_scoping_and_hash", testLocalScopingAndHash),
+    ("css.native_chain", testNativeChain),
+    ("css.logical_selectors_and_attributes", testLogicalSelectorsAndAttributes),
+    ("lpcss.selector_predicate_binary", testSelectorPredicateBinary),
+    ("css.important_and_custom_props", testImportantAndCustomProps),
+    ("css.declaration_comment_trivia", testDeclarationCommentTrivia),
+    ("css.parse_errors_have_positions", testParseErrorsHavePositions),
+    ("css.tailwind_nesting_and_registrations", testTailwindNestingAndRegistrations),
+    ("css.media_environment_vector", testMediaEnvironmentVector),
+    ("css.structural_selectors", testStructuralSelectors),
+    ("css.placeholder_selectors", testPlaceholderSelectors),
+    ("css.supports_grammar_and_metadata", testSupportsGrammarAndConditionalMetadata),
+    ("lpcss.supports_binary", testSupportsBinary),
+    ("css.container_queries", testContainerQueries),
+    ("lpcss.byte_exact_tiny", testByteExactTiny),
+    ("lpcss.keyframes_and_calc_round_trip", testKeyframesAndCalcRoundTrip),
+    ("lpcss.reader_rejects_corruption", testReaderRejectsCorruption),
+    ("lpcss.registration_descriptors", testRegistrationDescriptors),
+    ("lpcss.root_identities", testRootIdentities),
+    ("css.checked_and_dir_selectors", testCheckedAndDirSelectors),
+    ("lpcss.all_eleven_flags_compose", testAllElevenFlagsCompose),
+    ("css.view_transitions_and_lpcss", testViewTransitionSelectorsAndAtRule),
+    ("utilities.resolve_and_expanded", testUtilitiesResolveAndExpanded),
+    ("utilities.order_and_media", testUtilitiesOrderAndMedia),
+    ("tsx.lowering_and_source_maps", testTsxLoweringAndSourceMaps),
+    ("tsx.svg_lowering_and_diagnostics", do
+      match ← LpTsx.verifySvgFixtures with
+      | .ok _ => pure ()
+      | .error e => throw <| IO.userError e),
+    ("wasm.split_multi_chunk_binaryen", testWasmSplitMultiChunk workRoot),
+    ("project.desktop_variant_normalization", testDesktopVariantNormalization),
+    ("project.plugin_manifest_and_discovery", testPluginManifestAndDiscovery workRoot),
+    ("project.native_inputs", TestNativeInputs.test workRoot),
+    ("project.native_packaging_requires_app", testNativePackagingRequiresApp workRoot),
+    ("project.plugin_web_staging", testPluginWebStaging workRoot),
+    ("build.object_cache_inputs_and_tamper", testObjectCacheInputs workRoot),
+    ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
+    ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
+    ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),
+    ("runtime.native_boundary", testRuntimeBoundary),
+    ("runtime.cli_io_boundary", testCliIOBoundary evidenceDir),
+    ("mcp.protocol_docs_and_registry_unit", TestMcp.testMcpUnitAndOffline workRoot),
+    ("pipeline.vite_hooks_assets_env_tailwind_unit", TestPipeline.testPipelineUnit workRoot)
+  ]
+  if !unitOnly then
+    suite := suite.push ("integration.external_package_and_negatives", testExternalPackageAndNegatives workRoot)
+    suite := suite.push ("integration.tailwind_v4_pipeline_and_dev_hmr_e2e", TestPipeline.testTailwindAndDevPipelineE2E workRoot)
+    suite := suite.push ("mcp.stdio_gateway_and_live_http_e2e", TestMcp.testMcpEndToEnd workRoot)
+
+  let mut passed : Nat := 0
+  let mut failed : Nat := 0
+  let mut resultsJson : Array (String × Lean.Json) := #[]
+
+  for (name, action) in suite do
+    if let some pat := filterOpt then
+      if !(containsSub name pat) then
+        continue
+    let t0 ← Ffi.nowMs
+    try
+      action
+      let t1 ← Ffi.nowMs
+      let ms := (t1 - t0).toNat
+      IO.println s!"PASS  {name} ({ms} ms)"
+      passed := passed + 1
+      resultsJson := resultsJson.push (name, Lean.Json.mkObj [("ok", .bool true), ("ms", .num ms)])
+    catch e =>
+      let t1 ← Ffi.nowMs
+      let ms := (t1 - t0).toNat
+      IO.eprintln s!"FAIL  {name} ({ms} ms): {e}"
+      failed := failed + 1
+      resultsJson := resultsJson.push (name, Lean.Json.mkObj [("ok", .bool false), ("ms", .num ms), ("error", .str e.toString)])
+
+  -- Clean temporary test project copies to conserve disk space
+  removeDirIfExists workRoot
+
+  let utc ← Ffi.utcIso8601
+  let summary := Lean.Json.mkObj [
+    ("utc", .str utc),
+    ("runner", .str "LakeportCli.TestCompiler (pure Lean 4.35)"),
+    ("tests_run", .num (passed + failed)),
+    ("passed", .num passed),
+    ("failures", .num failed),
+    ("ok", .bool (failed == 0 && passed > 0)),
+    ("results", Lean.Json.mkObj resultsJson.toList)
+  ]
+  Toolchain.saveJson (evidenceDir / "test_compiler.json") summary
+  IO.println s!"\nlakeport test: {passed}/{passed + failed} passed, {failed} failed"
+  if passed + failed == 0 then
+    IO.eprintln "NO_TESTS_MATCHED: no verification was executed"
+    return 2
+  pure (if failed == 0 then 0 else 1)
+
+end LakeportCli.TestCompiler

@@ -1,0 +1,48 @@
+/* Independent computed transition cases; no clock/interpolation oracle. */
+.default { opacity: 1; }
+.none { transition: none; }
+.five { transition: opacity 100ms linear 10ms, background-color .2s ease-in -20ms, transform 300ms ease-out, color .4s ease-in-out, border-color 500ms steps(3, jump-end); }
+.last-match { transition-property: all, border-color, border-left-color, opacity; transition-duration: 100ms, 200ms, 300ms, 400ms; transition-timing-function: linear; }
+.last-all { transition-property: opacity, all; transition-duration: 100ms, 200ms; }
+.zero-last { transition-property: all, opacity; transition-duration: 100ms, 0ms; }
+.long { transition-property: opacity, color, transform, background-color, border-top-color, border-right-color, border-bottom-color, border-left-color, opacity, color, transform, background-color; transition-duration: 10ms, 20ms, 30ms; transition-delay: -1ms, 2ms; transition-timing-function: linear, ease-in; }
+.list-parent { transition-property: opacity; transition-duration: 100ms, 200ms; transition-delay: 0ms, -50ms, 30ms; transition-timing-function: linear, ease-in, ease-out, ease; }
+.list-child { transition-property: opacity, transform, color, border-left-color; transition-duration: inherit; transition-delay: inherit; transition-timing-function: inherit; }
+.inherit-all { transition: inherit; }
+.initial { transition: initial; }
+.unset { transition: unset; }
+.unknown { transition-property: width, opacity; transition-duration: 100ms, 200ms; }
+.variables { --duration: 125ms; --timing: cubic-bezier(.2, .3, .4, .5); transition: opacity var(--duration) var(--timing) -25ms; }
+.shorthand-first { transition: opacity 100ms linear, color 200ms; transition-duration: 300ms; }
+.longhand-first { transition-duration: 300ms; transition: opacity 100ms linear, color 200ms; }
+.important { transition: opacity 300ms linear !important; transition-duration: 10ms; }
+.invalid-duration { transition: opacity 150ms linear; transition-duration: -1ms; }
+.invalid-unitless { transition: opacity 150ms linear; transition-duration: 0; }
+.invalid-shorthand { transition: opacity 150ms linear; transition: opacity -10ms linear; }
+.invalid-none-list { transition: opacity 150ms linear; transition-property: none, color; }
+.invalid-none-shorthand { transition: opacity 150ms linear; transition: none 100ms, color 200ms; }
+.invalid-timing { transition: opacity 150ms linear; transition-timing-function: cubic-bezier(2, 0, 0, 1); }
+.invalid-steps { transition: opacity 150ms linear; transition-timing-function: steps(0, end); }
+.badvar-duration { --bad-time: -10ms; transition: opacity 150ms linear; transition-duration: var(--bad-time); }
+.badvar-shorthand { --bad-transition: opacity -10ms linear; transition: opacity 150ms linear; transition: var(--bad-transition); }
+.missingvar { transition: opacity 150ms linear; transition: var(--missing); }
+.gate-timing { transition: opacity 100ms linear(0, 1); }
+.gate-time { transition-property: opacity; transition-duration: calc(1s + 1s); }
+.gate-behavior { transition: opacity 100ms allow-discrete; }
+.gate-reset { transition: opacity 100ms linear(0, 1); transition-timing-function: initial; }
+.gate-reset-other { transition: opacity 100ms linear(0, 1); transition-duration: initial; }
+.huge-steps { transition-property: opacity; transition-timing-function: steps(2147483648, end); }
+.gate-inherit { transition-property: opacity; transition-duration: 200ms; transition-timing-function: inherit; }
+.behavior-reset { transition: opacity 100ms allow-discrete; transition-behavior: normal; }
+.behavior-inherit { transition: opacity 200ms; transition-behavior: inherit; }
+.aliases { transition-property: background, border, border-left-color, translate, rotate, scale; transition-duration: 10ms, 20ms, 30ms, 40ms, 50ms, 60ms; }
+@layer trans-base, trans-higher;
+@layer trans-base {
+ .layered, .revert-property, .revert-shorthand { transition: opacity 100ms linear; }
+}
+@layer trans-higher {
+ .layered { transition: color 200ms linear; }
+ .revert-property { transition: color 200ms linear; transition-property: revert-layer; }
+ .revert-shorthand { transition: color 200ms linear; transition: revert-layer; }
+}
+.long-name { transition-property: future-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; transition-duration: 123ms; }

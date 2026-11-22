@@ -1,0 +1,3 @@
+@keyframes wide-half { from { transform: translateX(0px); } to { transform: translateX(100px); } }
+.animated-parent { animation: wide-half 1s linear 1.5 forwards; }
+.animated-child { transform: inherit; }

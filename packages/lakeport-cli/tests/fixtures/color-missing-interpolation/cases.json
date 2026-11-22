@@ -1,0 +1,224 @@
+{
+  "schema": "lakeport.color-missing-interpolation/1",
+  "scope": "Frozen cross-space analogous-set and missing-alpha interpolation browser paint; not full CSS acceptance",
+  "sources": [
+    "https://www.w3.org/TR/css-color-4/#interpolation",
+    "https://www.w3.org/TR/css-images-4/#coloring-gradient-line",
+    "https://www.w3.org/TR/css-images-3/#color-stop-fixup"
+  ],
+  "dprs": [
+    1,
+    2
+  ],
+  "frame": {
+    "columns": 1,
+    "cellWidth": 320,
+    "cellHeight": 160,
+    "boxX": 32,
+    "boxY": 48
+  },
+  "tolerances": {
+    "maxAbsoluteRGBAChannelDelta": 1,
+    "scalarAbsoluteDelta": 1e-06,
+    "allCasesAndProbesRequired": true,
+    "noExclusionsOrReferenceFitting": true
+  },
+  "probes": [
+    {
+      "id": "x-0",
+      "x": 0.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-1",
+      "x": 16.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-2",
+      "x": 32.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-3",
+      "x": 48.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-4",
+      "x": 64.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-5",
+      "x": 80.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-6",
+      "x": 96.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-7",
+      "x": 112.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-8",
+      "x": 128.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-9",
+      "x": 144.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-10",
+      "x": 160.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-11",
+      "x": 176.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-12",
+      "x": 192.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-13",
+      "x": 208.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-14",
+      "x": 224.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-15",
+      "x": 240.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-16",
+      "x": 255.5,
+      "y": 32.5
+    }
+  ],
+  "cases": [
+    {
+      "id": "lab-ab-to-lch",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch,lab(50 none none),lch(50 20 80))"
+    },
+    {
+      "id": "oklab-ab-to-oklch",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch,oklab(.65 none none),oklch(.65 .05 80))"
+    },
+    {
+      "id": "lch-ch-to-lab",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lab,lch(50 none none),lab(50 10 20))"
+    },
+    {
+      "id": "oklch-ch-to-oklab",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklab,oklch(.65 none none),oklab(.65 .02 .04))"
+    },
+    {
+      "id": "rgb-all-to-oklab",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklab,rgb(none none none),oklab(.65 .02 .04))"
+    },
+    {
+      "id": "rgb-all-to-lch",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch,rgb(none none none),lch(65 20 80))"
+    },
+    {
+      "id": "rgb-partial-control",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklab,rgb(20 80 none),oklab(.65 .02 .04))"
+    },
+    {
+      "id": "lightness-missing",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch,lab(none 10 20),lch(65 20 80))"
+    },
+    {
+      "id": "missing-alpha-mix",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklab,color-mix(in oklab,oklab(.4 .1 .2 / none),oklab(.8 .3 .4 / none)),oklab(.6 .1 .2))"
+    },
+    {
+      "id": "missing-alpha-nested",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklab,color-mix(in oklab,color-mix(in oklab,oklab(.4 .1 .2 / none),oklab(.8 .3 .4 / none)),oklab(.2 0 0)),oklab(.6 .1 .2))"
+    },
+    {
+      "id": "single-axis-control",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch,lab(50 none 20),lch(50 20 80))"
+    },
+    {
+      "id": "rgb-all-alpha",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklab,rgb(none none none / .5),oklab(.65 .02 .04 / .5))"
+    }
+  ],
+  "declarationQueries": []
+}

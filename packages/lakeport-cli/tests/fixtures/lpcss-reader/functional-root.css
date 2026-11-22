@@ -1,0 +1,1 @@
+html:is(:root){font-size:20px}body:where(:not(:root)){font-size:30px}html,body,#lakeport-root{width:var(--len,2rem);height:2em}

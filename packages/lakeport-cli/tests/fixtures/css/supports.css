@@ -1,0 +1,66 @@
+@layer base, utilities;
+@property --registered {
+  syntax: "*";
+  inherits: false;
+  initial-value: oklch(62.3% .214 259.815);
+}
+@layer base {
+  .probe { color: #123456; --baseline: yes; }
+}
+@layer utilities {
+  @supports (color: oklch(62.3% .214 259.815)) {
+    .probe { --oklch: yes; }
+  }
+  @supports (color: color-mix(in lab, red, blue)) {
+    .probe { --lab: yes; background-color: color-mix(in lab, red, blue); }
+  }
+  @supports (display: flex) and (width: 85px) {
+    .probe { --and: yes; width: 85px; }
+  }
+  @supports not (unknown-property: 1) {
+    .probe { --not: yes; }
+  }
+  @supports (unknown-property: 1) or (color: red) {
+    .probe { --or: yes; }
+  }
+  @supports (color: red) {
+    @supports (display: flex) {
+      .probe { --nested: yes; }
+    }
+  }
+  @supports (color: not-a-color) {
+    .probe { --invalid-color: must-not-apply; color: lime; }
+  }
+  @supports (width: 20zz) {
+    .probe { --invalid-width: must-not-apply; }
+  }
+  @supports (--empty:) {
+    .probe { --empty-custom: yes; }
+  }
+  @supports future-feature(foo) {
+    .probe { --future: must-not-apply; }
+  }
+  @supports not future-feature(foo) {
+    .probe { --not-future: yes; }
+  }
+  @supports selector(.probe) {
+    .probe { --opaque: unknown-gate; }
+  }
+  @supports not selector(.probe) {
+    .probe { --not-opaque: must-not-apply-through-unknown; }
+  }
+  @supports (unknown-property: 1) and selector(.probe) {
+    .probe { --false-and-opaque: must-not-apply; }
+  }
+  @supports (color: red) or selector(.probe) {
+    .probe { --true-or-opaque: yes; }
+  }
+  @supports (color: red) {
+    @media print {
+      .probe { --print: yes; }
+    }
+    @media (hover: hover) {
+      .probe:first-child:hover::placeholder { color: var(--registered); }
+    }
+  }
+}

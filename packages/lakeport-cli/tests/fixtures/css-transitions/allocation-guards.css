@@ -1,0 +1,5 @@
+/* A real metadata query remains UNKNOWN until runtime transition adoption. */
+.guard-allocation { transition: opacity 120ms linear; }
+@supports (transition: opacity 1s linear) {
+  .guard-allocation { transition: color 999ms linear; }
+}

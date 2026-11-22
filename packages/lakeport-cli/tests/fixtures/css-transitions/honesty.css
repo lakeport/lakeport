@@ -1,0 +1,8 @@
+.explicit-all { transition: all 100ms; }
+.implicit-all { transition-duration: 100ms; }
+.delay-all { transition-delay: 100ms; }
+.zero-all { transition: all 0s; }
+.negative-delay-only { transition-delay: -100ms; }
+.none-active { transition: none 100ms; }
+.origin-revert { transition: opacity 100ms linear; transition: revert; }
+.origin-longhand { transition: opacity 100ms linear; transition-duration: revert; }

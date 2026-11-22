@@ -1,0 +1,18 @@
+@property --registered { syntax: "*"; inherits: false; initial-value: 0; }
+@layer low, high;
+@keyframes audit-motion { from { opacity: 0; filter: blur(1px); } to { opacity: 1; } }
+@media (min-width: 9999px) { .inactive-media { filter: blur(9px); } }
+@supports (display: banana) { .inactive-supports { mask-image: linear-gradient(black, transparent); } }
+.filter-winner { filter: blur(1px); filter: blur(2px); }
+.mask-winner { mask-image: linear-gradient(black, transparent); }
+.value-unresolved { width: 65ch; }
+.missing-var { width: 10px; width: var(--missing) !important; width: 22px; }
+.short-vars { --size: 65ch; margin: var(--size); }
+.short-missing { margin-left: 7px; margin: var(--missing); }
+@layer low { .layered { width: 65ch; } }
+@layer high { .layered { width: revert-layer; } }
+.important { width: 65ch !important; width: 20px; }
+.losing-value { width: 65ch; width: 20px; }
+.font-lowering { font: italic 700 32px/2 serif; }
+.invalid-literal { width: 10px; width: not-a-length; }
+.clean { width: 20px; opacity: .5; }

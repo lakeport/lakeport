@@ -1,0 +1,966 @@
+{
+  "schema": "lakeport.box-shadow-reference-cases/1",
+  "scope": "Independent same-colour solid nonuniform border-ring geometry/composition references",
+  "specification": "https://www.w3.org/TR/css-backgrounds-3/#shadow-blur",
+  "dprs": [
+    1,
+    2
+  ],
+  "frame": {
+    "columns": 3,
+    "cellWidth": 360,
+    "cellHeight": 240,
+    "boxX": 104,
+    "boxY": 80,
+    "pageColor": [
+      255,
+      255,
+      255,
+      1
+    ]
+  },
+  "tolerances": {
+    "browserSampleMaxAbsoluteChannelDelta": 1,
+    "scalarAbsoluteDelta": 1e-06,
+    "allCasesAndProbesRequired": true,
+    "imageDiagnostics": "Full-image differences reported separately; raster/AA differences do not change the frozen sample tolerance.",
+    "gaussianReference": "Spec Gaussian sigma=CSS blur/2; exact algorithm not prescribed; independent numerical core checks will use this reference."
+  },
+  "probes": [
+    {
+      "id": "centre",
+      "x": 64.5,
+      "y": 36.5
+    },
+    {
+      "id": "left-1",
+      "x": -0.5,
+      "y": 36.5
+    },
+    {
+      "id": "right-1",
+      "x": 129.5,
+      "y": 36.5
+    },
+    {
+      "id": "top-1",
+      "x": 64.5,
+      "y": -0.5
+    },
+    {
+      "id": "bottom-1",
+      "x": 64.5,
+      "y": 73.5
+    },
+    {
+      "id": "left-3",
+      "x": -2.5,
+      "y": 36.5
+    },
+    {
+      "id": "right-3",
+      "x": 131.5,
+      "y": 36.5
+    },
+    {
+      "id": "top-3",
+      "x": 64.5,
+      "y": -2.5
+    },
+    {
+      "id": "bottom-3",
+      "x": 64.5,
+      "y": 75.5
+    },
+    {
+      "id": "left-6",
+      "x": -5.5,
+      "y": 36.5
+    },
+    {
+      "id": "right-6",
+      "x": 134.5,
+      "y": 36.5
+    },
+    {
+      "id": "top-6",
+      "x": 64.5,
+      "y": -5.5
+    },
+    {
+      "id": "bottom-6",
+      "x": 64.5,
+      "y": 78.5
+    },
+    {
+      "id": "left-12",
+      "x": -11.5,
+      "y": 36.5
+    },
+    {
+      "id": "right-12",
+      "x": 140.5,
+      "y": 36.5
+    },
+    {
+      "id": "top-12",
+      "x": 64.5,
+      "y": -11.5
+    },
+    {
+      "id": "bottom-12",
+      "x": 64.5,
+      "y": 84.5
+    },
+    {
+      "id": "left-20",
+      "x": -19.5,
+      "y": 36.5
+    },
+    {
+      "id": "right-20",
+      "x": 148.5,
+      "y": 36.5
+    },
+    {
+      "id": "top-20",
+      "x": 64.5,
+      "y": -19.5
+    },
+    {
+      "id": "bottom-20",
+      "x": 64.5,
+      "y": 92.5
+    },
+    {
+      "id": "left-32",
+      "x": -31.5,
+      "y": 36.5
+    },
+    {
+      "id": "right-32",
+      "x": 160.5,
+      "y": 36.5
+    },
+    {
+      "id": "top-32",
+      "x": 64.5,
+      "y": -31.5
+    },
+    {
+      "id": "bottom-32",
+      "x": 64.5,
+      "y": 104.5
+    },
+    {
+      "id": "tl-0",
+      "x": 0.5,
+      "y": 0.5
+    },
+    {
+      "id": "tr-0",
+      "x": 128.5,
+      "y": 0.5
+    },
+    {
+      "id": "br-0",
+      "x": 128.5,
+      "y": 72.5
+    },
+    {
+      "id": "bl-0",
+      "x": 0.5,
+      "y": 72.5
+    },
+    {
+      "id": "tl-3",
+      "x": -2.5,
+      "y": -2.5
+    },
+    {
+      "id": "tr-3",
+      "x": 131.5,
+      "y": -2.5
+    },
+    {
+      "id": "br-3",
+      "x": 131.5,
+      "y": 75.5
+    },
+    {
+      "id": "bl-3",
+      "x": -2.5,
+      "y": 75.5
+    },
+    {
+      "id": "tl-8",
+      "x": -7.5,
+      "y": -7.5
+    },
+    {
+      "id": "tr-8",
+      "x": 136.5,
+      "y": -7.5
+    },
+    {
+      "id": "br-8",
+      "x": 136.5,
+      "y": 80.5
+    },
+    {
+      "id": "bl-8",
+      "x": -7.5,
+      "y": 80.5
+    },
+    {
+      "id": "tl-16",
+      "x": -15.5,
+      "y": -15.5
+    },
+    {
+      "id": "tr-16",
+      "x": 144.5,
+      "y": -15.5
+    },
+    {
+      "id": "br-16",
+      "x": 144.5,
+      "y": 88.5
+    },
+    {
+      "id": "bl-16",
+      "x": -15.5,
+      "y": 88.5
+    },
+    {
+      "id": "inside-left-1",
+      "x": 1.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-right-1",
+      "x": 126.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-top-1",
+      "x": 64.5,
+      "y": 1.5
+    },
+    {
+      "id": "inside-bottom-1",
+      "x": 64.5,
+      "y": 70.5
+    },
+    {
+      "id": "inside-left-4",
+      "x": 4.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-right-4",
+      "x": 123.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-top-4",
+      "x": 64.5,
+      "y": 4.5
+    },
+    {
+      "id": "inside-bottom-4",
+      "x": 64.5,
+      "y": 67.5
+    },
+    {
+      "id": "inside-left-8",
+      "x": 8.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-right-8",
+      "x": 119.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-top-8",
+      "x": 64.5,
+      "y": 8.5
+    },
+    {
+      "id": "inside-bottom-8",
+      "x": 64.5,
+      "y": 63.5
+    },
+    {
+      "id": "inside-left-16",
+      "x": 16.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-right-16",
+      "x": 111.5,
+      "y": 36.5
+    },
+    {
+      "id": "inside-top-16",
+      "x": 64.5,
+      "y": 16.5
+    },
+    {
+      "id": "inside-bottom-16",
+      "x": 64.5,
+      "y": 55.5
+    }
+  ],
+  "cases": [
+    {
+      "id": "narrow-corner",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "radiusY": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "border": [
+        2,
+        6,
+        10,
+        3
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "rounded",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        2,
+        6,
+        10,
+        3
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "asymmetric",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        40,
+        10,
+        20,
+        4
+      ],
+      "radiusY": [
+        40,
+        10,
+        20,
+        4
+      ],
+      "border": [
+        3,
+        12,
+        1,
+        6
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "overlap",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        99,
+        99,
+        99,
+        99
+      ],
+      "radiusY": [
+        99,
+        99,
+        99,
+        99
+      ],
+      "border": [
+        3,
+        12,
+        1,
+        6
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "fractional-width",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        0.5,
+        1.5,
+        4,
+        2
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "fractional-origin",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        2,
+        6,
+        10,
+        3
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0.25,
+        0.25
+      ]
+    },
+    {
+      "id": "translucent",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        2,
+        6,
+        10,
+        3
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        0.5
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "translucent-asymmetric",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        40,
+        10,
+        20,
+        4
+      ],
+      "radiusY": [
+        40,
+        10,
+        20,
+        4
+      ],
+      "border": [
+        3,
+        12,
+        1,
+        6
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        0.5
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "left-only",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        0,
+        0,
+        0,
+        6
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "opposite-sides",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        0,
+        8,
+        0,
+        3
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "uniform-control",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "collapsed-padding",
+      "width": 128,
+      "height": 72,
+      "radiusX": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "radiusY": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "border": [
+        40,
+        80,
+        40,
+        80
+      ],
+      "borderColor": [
+        51,
+        65,
+        85,
+        1
+      ],
+      "background": [
+        240,
+        253,
+        250,
+        0.7
+      ],
+      "shadows": [
+        {
+          "x": 0,
+          "y": 0,
+          "blur": 0,
+          "spread": 0,
+          "color": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "inset": false
+        }
+      ],
+      "originFraction": [
+        0,
+        0
+      ]
+    }
+  ]
+}

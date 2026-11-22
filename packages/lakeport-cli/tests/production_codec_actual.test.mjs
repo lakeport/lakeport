@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {W, M, actualCodec} from './fixtures/actual-codec.mjs';
+import * as reference from './reference/wire2-original.mjs';
+import {createWireCodec} from '../web-runtime/wire2.mjs';
+import {createMessages} from '../web-runtime/messages.mjs';
+const oracle=createMessages(reference);
+for(const [name,args] of [ ['encodeNavigate',['/a?q=1&q=2#尾']], ['encodeBack',[]], ['encodeDragDrop',[2n**100n,2n**110n]], ['encodeEffectRequest',[12,2n**100n, M.packPair('POST','https://example.invalid'),M.packPair(M.encodeHeaders([['x','a\0b']]),'\0尾')]], ['encodeEffectResponse',[15,2n**100n,2n**100n,'\0ÿ']] ]) assert.deepEqual(M[name](...args),oracle[name](...args),name);
+const request={epoch:{owner:0xffffffff,lifetime:1,reload:2},transportSeq:0xffffffff,payload:{type:'named',messageId:3,bytes:M.encodeNavigate('/?q=尾#hash')}};
+assert.deepEqual(W.encodeRequest2(request),reference.encodeRequest2(request));
+assert.deepEqual(W.decodeRequest2(W.encodeRequest2(request)),request);
+const other=createWireCodec(actualCodec());assert.deepEqual(other.decodeRawFrame(W.encodeRequest2(request)),W.decodeRawFrame(W.encodeRequest2(request)));
+assert.throws(()=>createWireCodec());assert.throws(()=>createMessages({}));
+console.log('PASS actual C production bindings: exact request u32, large magnitudes, NUL, router query/hash, effects, independent instances');

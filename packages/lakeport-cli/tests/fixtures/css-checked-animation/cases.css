@@ -1,0 +1,20 @@
+/* Analytic checked sampling controls. Compiled independently of native sampler. */
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.fade { animation: fade 1s linear 0s 1 both; }
+.delay { animation: fade 1s linear 200ms 1 none; }
+.undo { opacity: .3; background-color: #123456; transform: translate(7px,9px); animation: fade 1s linear 200ms 1 forwards; }
+@keyframes move { from { transform: translate(0%,0%); } to { transform: translate(100%,50%); } }
+.percent { animation: move 1s linear 0s 1 both; }
+@keyframes colours { from { background-color: currentColor; } to { background-color: color-mix(in srgb, var(--target) 50%, blue); } }
+.colors { color: #123456; --target: red; animation: colours 1s linear 0s 1 both; }
+@keyframes alpha { from { background-color: rgb(255 0 0 / 0); } to { background-color: blue; } }
+.alpha { animation: alpha 1s linear 0s 1 both; }
+@keyframes multi { 25% { opacity: .2; } 50% { opacity: .8; } 50% { opacity: .6; } 75% { opacity: .4; } }
+.multi { opacity: .4; animation: multi 1s linear 0s 1 both; }
+@keyframes easing { from { opacity: 0; animation-timing-function: steps(2,end); } to { opacity: 1; } }
+.easing { animation: easing 1s linear 0s 1 both; }
+.reverse { animation: fade 1s linear 0s 2 alternate both; }
+@keyframes same_animation_prefix_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_one { from { opacity: .1; } to { opacity: .3; } }
+.long-one { animation: same_animation_prefix_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_one 1s linear 0s 1 both; }
+@keyframes same_animation_prefix_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_two { from { opacity: .7; } to { opacity: .9; } }
+.long-two { animation: same_animation_prefix_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_two 1s linear 0s 1 both; }

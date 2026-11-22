@@ -1,0 +1,214 @@
+{
+  "schema": "lakeport.browser-placeholder-edges.v1",
+  "mode": "native-fixture",
+  "scope": "Computed placeholder values and 1px Canvas sRGB conversion only; not glyph/native painter parity.",
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+  "devicePixelRatio": 2,
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "printMedia": false,
+  "colorScheme": "light",
+  "gamut": {
+    "srgb": true,
+    "p3": false
+  },
+  "canvas": {
+    "alpha": true,
+    "colorSpace": "srgb",
+    "colorType": "unorm8",
+    "desynchronized": false,
+    "toneMapping": {
+      "mode": "standard"
+    },
+    "willReadFrequently": true
+  },
+  "rootPalette": "oklch(0.623 0.214 259.815)",
+  "rows": [
+    {
+      "name": "hint-unfocused",
+      "tag": "input",
+      "className": "hint",
+      "focused": false,
+      "placeholder": "Search",
+      "value": "",
+      "computedColor": "oklch(0.7 0.15 180)",
+      "pseudoOpacity": "0.75",
+      "ownerColor": "rgb(17, 17, 17)",
+      "pseudoHint": "oklch(0.7 0.15 180)",
+      "ownerHint": "oklch(0.7 0.15 180)",
+      "pseudoBad": "",
+      "fontWeight": "600",
+      "fontStyle": "italic",
+      "letterSpacing": "1px",
+      "rgba": [
+        0,
+        188,
+        162,
+        255
+      ],
+      "effectiveRgba": [
+        0,
+        188,
+        162,
+        191
+      ]
+    },
+    {
+      "name": "hint-focused",
+      "tag": "input",
+      "className": "hint",
+      "focused": true,
+      "placeholder": "Search",
+      "value": "",
+      "computedColor": "oklab(0.539974 0.0962086 -0.0928316)",
+      "pseudoOpacity": "0.75",
+      "ownerColor": "rgb(17, 17, 17)",
+      "pseudoHint": "oklch(0.7 0.15 180)",
+      "ownerHint": "oklch(0.7 0.15 180)",
+      "pseudoBad": "",
+      "fontWeight": "600",
+      "fontStyle": "italic",
+      "letterSpacing": "1px",
+      "rgba": [
+        140,
+        83,
+        162,
+        255
+      ],
+      "effectiveRgba": [
+        140,
+        83,
+        162,
+        191
+      ]
+    },
+    {
+      "name": "hint-inline-noninheriting",
+      "tag": "input",
+      "className": "hint",
+      "focused": false,
+      "placeholder": "Search",
+      "value": "",
+      "computedColor": "oklch(0.7 0.15 180)",
+      "pseudoOpacity": "0.75",
+      "ownerColor": "rgb(17, 17, 17)",
+      "pseudoHint": "oklch(0.7 0.15 180)",
+      "ownerHint": "red",
+      "pseudoBad": "",
+      "fontWeight": "600",
+      "fontStyle": "italic",
+      "letterSpacing": "1px",
+      "rgba": [
+        0,
+        188,
+        162,
+        255
+      ],
+      "effectiveRgba": [
+        0,
+        188,
+        162,
+        191
+      ]
+    },
+    {
+      "name": "hint-inline-focused",
+      "tag": "input",
+      "className": "hint",
+      "focused": true,
+      "placeholder": "Search",
+      "value": "",
+      "computedColor": "oklab(0.539974 0.0962086 -0.0928316)",
+      "pseudoOpacity": "0.75",
+      "ownerColor": "rgb(17, 17, 17)",
+      "pseudoHint": "oklch(0.7 0.15 180)",
+      "ownerHint": "red",
+      "pseudoBad": "",
+      "fontWeight": "600",
+      "fontStyle": "italic",
+      "letterSpacing": "1px",
+      "rgba": [
+        140,
+        83,
+        162,
+        255
+      ],
+      "effectiveRgba": [
+        140,
+        83,
+        162,
+        191
+      ]
+    },
+    {
+      "name": "plain-input",
+      "tag": "input",
+      "className": "",
+      "focused": false,
+      "placeholder": "Plain",
+      "value": "",
+      "computedColor": "oklch(0.623 0.214 259.815)",
+      "pseudoOpacity": "0.75",
+      "ownerColor": "rgb(17, 17, 17)",
+      "pseudoHint": "oklch(0.7 0.15 180)",
+      "ownerHint": "oklch(0.7 0.15 180)",
+      "pseudoBad": "",
+      "fontWeight": "400",
+      "fontStyle": "italic",
+      "letterSpacing": "normal",
+      "rgba": [
+        43,
+        127,
+        255,
+        255
+      ],
+      "effectiveRgba": [
+        43,
+        127,
+        255,
+        191
+      ]
+    },
+    {
+      "name": "textarea",
+      "tag": "textarea",
+      "className": "",
+      "focused": false,
+      "placeholder": "Textarea",
+      "value": "",
+      "computedColor": "rgb(171, 205, 239)",
+      "pseudoOpacity": "0.5",
+      "ownerColor": "rgb(0, 0, 0)",
+      "pseudoHint": "oklch(0.7 0.15 180)",
+      "ownerHint": "oklch(0.7 0.15 180)",
+      "pseudoBad": "",
+      "fontWeight": "400",
+      "fontStyle": "normal",
+      "letterSpacing": "normal",
+      "rgba": [
+        171,
+        205,
+        239,
+        255
+      ],
+      "effectiveRgba": [
+        171,
+        205,
+        239,
+        128
+      ]
+    }
+  ],
+  "fixtureManifestSha256": "687c89e56cb02fa1b19a6919c97ea6c35225a4b7340c75d1a81c86e624ae38c9",
+  "captureTool": "T3 managed preview; owned tab closed and server stopped",
+  "browserBinaryIdentity": "Managed userAgent identity; executable hash unavailable",
+  "fixtureFiles": {
+    "edge.css": "49e3b127a0059f6e09d277bbc1b22cf61a641039deff969717d9329d88d31130",
+    "reference.js": "8c2121719849695f5d1bf23f1e6e9a849c106e7532c1290306643aedfbfe3795",
+    "native-fixture.css": "589ee1a620f37f02c0c6e21acbea6b15089917d6afd73ad88149e8577c551962",
+    "edge.html": "64de2544d96d40406f04ee36595270169751c703018b904398009326482a188a",
+    "native.html": "27665a13ebb441798480101a38c58b733d452e1da4f34ce667f3f7f9bcfec2d1"
+  }
+}

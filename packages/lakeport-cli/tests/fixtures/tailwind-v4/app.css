@@ -1,0 +1,4 @@
+@import "tailwindcss" source(none);
+@source "./utilities.html";
+@theme { --color-brand: oklch(0.7 0.15 180); }
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));

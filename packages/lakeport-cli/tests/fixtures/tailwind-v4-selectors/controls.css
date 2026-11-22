@@ -1,0 +1,4 @@
+@layer base {
+  .comparison-target { color: #123456; background-color: #112233; opacity: .2; font-weight: 400; border-width: 0px; }
+}
+

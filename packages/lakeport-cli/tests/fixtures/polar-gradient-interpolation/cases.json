@@ -1,0 +1,306 @@
+{
+  "schema": "lakeport.polar-gradient-interpolation-cases/1",
+  "scope": "Frozen polar hue-path, missing/powerless, alpha, grammar, radial and variable actual browser paint; not full CSS conformance",
+  "sources": [
+    "https://www.w3.org/TR/css-color-4/#interpolation",
+    "https://www.w3.org/TR/css-images-4/#coloring-gradient-line",
+    "https://www.w3.org/TR/css-images-3/#color-stop-fixup"
+  ],
+  "dprs": [
+    1,
+    2
+  ],
+  "frame": {
+    "columns": 1,
+    "cellWidth": 320,
+    "cellHeight": 160,
+    "boxX": 32,
+    "boxY": 48
+  },
+  "tolerances": {
+    "maxAbsoluteRGBAChannelDelta": 1,
+    "scalarAbsoluteDelta": 1e-06,
+    "allCasesAndProbesRequired": true,
+    "noExclusionsOrReferenceFitting": true
+  },
+  "probes": [
+    {
+      "id": "x-0",
+      "x": 0.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-1",
+      "x": 16.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-2",
+      "x": 32.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-3",
+      "x": 48.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-4",
+      "x": 64.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-5",
+      "x": 80.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-6",
+      "x": 96.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-7",
+      "x": 112.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-8",
+      "x": 128.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-9",
+      "x": 144.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-10",
+      "x": 160.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-11",
+      "x": 176.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-12",
+      "x": 192.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-13",
+      "x": 208.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-14",
+      "x": 224.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-15",
+      "x": 240.5,
+      "y": 32.5
+    },
+    {
+      "id": "x-16",
+      "x": 255.5,
+      "y": 32.5
+    }
+  ],
+  "cases": [
+    {
+      "id": "oklch-shorter",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch shorter hue, oklch(.65 .05 30), oklch(.65 .05 120))"
+    },
+    {
+      "id": "oklch-longer",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch longer hue, oklch(.65 .05 30), oklch(.65 .05 120))"
+    },
+    {
+      "id": "oklch-increasing",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch increasing hue, oklch(.65 .05 30), oklch(.65 .05 120))"
+    },
+    {
+      "id": "oklch-decreasing",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch decreasing hue, oklch(.65 .05 30), oklch(.65 .05 120))"
+    },
+    {
+      "id": "lch-shorter",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch shorter hue, lch(65 20 20), lch(65 20 140))"
+    },
+    {
+      "id": "lch-longer",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch longer hue, lch(65 20 20), lch(65 20 140))"
+    },
+    {
+      "id": "lch-increasing",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch increasing hue, lch(65 20 20), lch(65 20 140))"
+    },
+    {
+      "id": "lch-decreasing",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch decreasing hue, lch(65 20 20), lch(65 20 140))"
+    },
+    {
+      "id": "oklch-wrap-shorter",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch, oklch(.65 .05 350), oklch(.65 .05 10))"
+    },
+    {
+      "id": "oklch-wrap-longer",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch longer hue, oklch(.65 .05 350), oklch(.65 .05 10))"
+    },
+    {
+      "id": "oklch-equal-longer",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch longer hue, oklch(.65 .05 30), oklch(.65 .05 30))"
+    },
+    {
+      "id": "oklch-alpha",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch, oklch(.4 .05 30 / .2), oklch(.8 .05 120 / .8))"
+    },
+    {
+      "id": "oklch-missing-hue",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch, oklch(.65 .05 none), oklch(.65 .05 120))"
+    },
+    {
+      "id": "oklch-powerless",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in oklch, oklch(.65 .000003 30), oklch(.65 .05 120))"
+    },
+    {
+      "id": "lch-powerless",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(to right in lch, lch(65 .001 20), lch(65 20 140))"
+    },
+    {
+      "id": "radial-oklch",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "radial-gradient(ellipse closest-side in oklch longer hue, oklch(.65 .05 30), oklch(.65 .05 120))"
+    },
+    {
+      "id": "method-before-direction",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "#123456",
+      "variables": {},
+      "gradient": "linear-gradient(in oklch increasing hue to right, oklch(.65 .05 30), oklch(.65 .05 120))",
+      "originFraction": [
+        0.25,
+        0.25
+      ]
+    },
+    {
+      "id": "variables-currentcolor",
+      "width": 256,
+      "height": 64,
+      "background": "rgb(255 255 255)",
+      "ownerColor": "oklch(.65 .05 30)",
+      "variables": {
+        "--g": "to right in oklch decreasing hue",
+        "--end": "lch(65 20 140)"
+      },
+      "gradient": "linear-gradient(var(--g), currentColor, var(--end))"
+    }
+  ],
+  "declarationQueries": [
+    {
+      "id": "rectangular-hue-invalid",
+      "value": "linear-gradient(in srgb longer hue,red,blue)"
+    },
+    {
+      "id": "missing-hue-keyword-invalid",
+      "value": "linear-gradient(in oklch longer,red,blue)"
+    },
+    {
+      "id": "invented-hue-invalid",
+      "value": "linear-gradient(in oklch sideways hue,red,blue)"
+    },
+    {
+      "id": "duplicate-hue-invalid",
+      "value": "linear-gradient(in oklch shorter hue longer hue,red,blue)"
+    },
+    {
+      "id": "conic-held",
+      "value": "conic-gradient(in oklch,red,blue)"
+    }
+  ]
+}

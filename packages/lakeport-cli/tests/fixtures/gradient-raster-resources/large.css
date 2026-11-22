@@ -1,0 +1,3 @@
+/* Analytical paint controls, not browser-derived expected pixels. */
+.fullhd { background-image: linear-gradient(to right, #123456, #123456); }
+.dpr2 { background-image: linear-gradient(to right, red, blue); }

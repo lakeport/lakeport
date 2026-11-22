@@ -1,0 +1,95 @@
+{
+  "scope": "Retained compiled root/descriptor fixtures, current legacy producer fixture. Reader tests only; native execution is separate.",
+  "sources": [
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/body-inherit.lpcss",
+      "fixture": "body-inherit.lpcss",
+      "sha256": "3dbde11146ba3e254bfae3aa5ecf033cb2cb85a1b5dc1945556c10ba811d370e"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/body-root-impossible.lpcss",
+      "fixture": "body-root-impossible.lpcss",
+      "sha256": "9fd20b918f76902391d17b4398e59e0dcf9dfb891e77ee3bb4fe17fe88e4c393"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/functional-root.lpcss",
+      "fixture": "functional-root.lpcss",
+      "sha256": "c977c56b769ca66b30a46377fa49984dbdec51ee43cb4ccdb379d4946bad5dc7"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/html-not-root.lpcss",
+      "fixture": "html-not-root.lpcss",
+      "sha256": "db4fa2bf9d9732467eb56841a400f7021c56e7da6af642a4248a5cd8dc0d1a67"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/html-root-conjunction.lpcss",
+      "fixture": "html-root-conjunction.lpcss",
+      "sha256": "7e7f0e3f6944f17ad5ca54ba8f1a09361aaf8f10c602ae6667356c2a410d75d8"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/registered-inherited-em.lpcss",
+      "fixture": "registered-inherited-em.lpcss",
+      "sha256": "4e7fb74c53bf0d78151cfcdc5bc68240343a8a584e26d8def1bad05c7e232e05"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/registered-own-em.lpcss",
+      "fixture": "registered-own-em.lpcss",
+      "sha256": "e00680b76c732940c2effbdfc7670b691c4a2c77cda0f1eeb64c2f3c81936900"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/registered-root-em-cycle.lpcss",
+      "fixture": "registered-root-em-cycle.lpcss",
+      "sha256": "94f2e8b48ae8399dfc593a48f750a1352410c340807c569e20371bb0557c69a0"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/registered-root-rem-cycle.lpcss",
+      "fixture": "registered-root-rem-cycle.lpcss",
+      "sha256": "938609c1486e8c8caf2af4fa40d867ffe122a050a5da1942e4cb4691561ae3e3"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/registered-root-rem.lpcss",
+      "fixture": "registered-root-rem.lpcss",
+      "sha256": "46edcd78e5b7ed19084cd3d1abd29dc7ab6a952ae78523ea21c92b0d5e40f50b"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/root-cascade.lpcss",
+      "fixture": "root-cascade.lpcss",
+      "sha256": "6ae594fcaebdf6a0ea0f01ffece6a5fcaddcbe2ad19de0007e29abe0daac672c"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/root-em.lpcss",
+      "fixture": "root-em.lpcss",
+      "sha256": "be9979394b61628ebe8f83fe241a0d6f645ad8e28b107850c67c879e1def3375"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/root-initial.lpcss",
+      "fixture": "root-initial.lpcss",
+      "sha256": "fdb214f8c89987e07d2892df3955910d7a20f26939c9748998d47bb0f905f22b"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/root-rem.lpcss",
+      "fixture": "root-rem.lpcss",
+      "sha256": "e107e0266b34d7ccd6dece2e508b864cbc7de3e6f7d351e98b475d7ebb1b8133"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/root-unset.lpcss",
+      "fixture": "root-unset.lpcss",
+      "sha256": "dc797530f4597ea2a59b8d830fae4bcdda7561dfa6f580a4761ce325c37bdc25"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-units-v3/pipeline/separate-fonts.lpcss",
+      "fixture": "separate-fonts.lpcss",
+      "sha256": "95f244cefecb643b3d0966f6b3b7b37c51e4c10b5286ab4c1bf3733761815139"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/root-context-v5/legacy-roots.lpcss",
+      "fixture": "legacy-roots.lpcss",
+      "sha256": "50ad6b9d812c9e012bbed5079d92b330f927bbc017b5dc5892e41e16af672eea"
+    },
+    {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/css-registration-grammar/reader-adoption-v1/legacy.lpcss",
+      "fixture": "legacy.lpcss",
+      "sha256": "23bf85c283c1d96d2b5af27bda5165e1ea35783a4fce7646c90049af91da8122"
+    }
+  ]
+}
