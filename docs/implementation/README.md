@@ -12,6 +12,14 @@ with the [project README](../../README.md),
 below apply to the snapshots they name. Physical-device and release gates
 require their own evidence. No platform family has a production release gate pass.
 
+## Follow-up audit branch evidence (2026-11-22)
+
+These records describe the revisions and artifacts named in each receipt. Their
+presence in this index does not establish promotion to `main` or production readiness.
+
+- [Apple hybrid input conformance](apple-hybrid-input-conformance.md): the independent review records 68 unit checks, 51 AppKit checks, and live iOS Simulator input checks. The host executables were rebuilt against hash-verified retained Lean C and closure archives. Styled validation-error overlap remains unresolved; physical ARM64 iOS, hardware CJK IME, and interactive VoiceOver usability remain unrun.
+- [Keyed placement optimization](265-keyed-placement-optimization.md) and [runtime/renderer integration validation](266-runtime-renderer-integration-validation.md): proved admission and reference fallback cover the executed Lean placement path; native and compiled-Wasm/browser receipts have their own scopes. The planner itself is not universally proved optimal. Browser composition behavior and other OS hosts require separate evidence.
+
 ## Current baseline summary (`850eee95`, 2026-11-22)
 
 - **Pinned source audit baseline:** `850eee9506a25189d43d5612b544fc4492fbc21b` (observed at audit snapshot on 2026-11-22; moving `main` / `origin/main` may advance independently).
