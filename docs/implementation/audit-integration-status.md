@@ -18,7 +18,7 @@ has been performed by this follow-up.
 | Startup failure settlement and CI foundation, promoted through `main` `81f92169` | [Independent startup/CI review](review-startup-and-ci-gates.md) records executable loader failures, cancellation, real Chromium checks, and local workflow-script checks. [CI docs hygiene](ci-docs-hygiene-gate.md) adds negative link/fragment/baseline fixtures. | Hosted runner execution and publication behavior must be checked on each promoted revision. Local shell evaluation is not GitHub Actions runtime parity. Firefox/Safari are separate gates. |
 | Runtime atomics, codec pinning, retirement — audit branch | [Runtime repair](264-runtime-codec-thread-safety-evidence.md) and [integration challenge](266-runtime-renderer-integration-validation.md) cover Linux sanitizer/thread tests, Windows console tests at their named revision, and fresh compiled-Lean Wasm codec execution. | Call-duration pinning does not lease returned raw pointers. Callers must serialize mutation/disposal while using borrowed buffers. Later C repairs need corresponding Windows/Apple/Android consumer verification. |
 | Keyed placement — audit branch | [Optimization](265-keyed-placement-optimization.md) and [integration validation](266-runtime-renderer-integration-validation.md) bind actual Lean placement definitions, validator/refinement theorems, native benchmarks, and a freshly linked Wasm browser fixture. | The planner is not universally proved optimal; the executed validator admits a correct candidate or uses the proved Lean reference path. DOM/OS behavior is outside the logical forest theorem. [Web acceptance](web-publication-ssg-browser-acceptance.md) adds anchored fallback moves, fresh workspace-board/SSG and Chromium/Firefox checks. Unsupported composition moves terminate the session; runtime host exceptions can leave partial DOM. Independent publication review and Safari/physical IME remain gates. |
-| Compiler scheduling — audit branch, independent acceptance pending | The scheduling tranche records pure budget/DAG theorems, a rebuilt CLI, failure/slow-sibling settling and lock checks, native/web build checks, and transitive-cache HMR checks. | Independent review is checking actual subprocess consumers, proof admission, cache-hit policy, adaptive MCP timeout, and a source-bound observed build receipt. The CLI evidence filename is now [unnumbered](cli-scheduling-integration.md); strict docs links, fragments and duplicate-prefix checks pass without expanding the historical baseline. |
+| Compiler scheduling — audit branch, independent acceptance pending | The scheduling tranche records pure budget/DAG theorems, a rebuilt CLI, failure/slow-sibling settling and lock checks, native/web build checks, and transitive-cache HMR checks. | The [CLI repair](cli-scheduling-integration.md) now records compiled-environment proof admission before stamps/cache/linking, unsafe-proof refusals and subprocess isolation of imported Lean regions. A further independent review is checking private companion/cache boundaries and producing the observed integrated build receipt. The CLI evidence filename is now [unnumbered](cli-scheduling-integration.md); strict docs links, fragments and duplicate-prefix checks pass without expanding the historical baseline. |
 | Apple hybrid host — audit branch | [Independent Apple review](apple-hybrid-input-conformance.md) records 68 unit checks, 51 AppKit checks, and live iOS Simulator input checks. Fresh Swift/C host outputs use hash-verified retained Lean C and archives; seven app transition proofs retain their stated logical scope. | Styled validation-error text still overlaps the following field. Shared layout repair is in progress. Physical ARM64, hardware CJK IME, provisioning, and interactive VoiceOver speech/gestures remain unrun. AX node presence is not screen-reader usability. |
 | Windows host — unaccepted audit branch | [Windows review](windows-native-conformance.md) rejects promotion of the original uncompiled tranche and records repairs to compile/staging, UIA, HMR, password and provenance defects. Local Python/Bash negative checks passed. | Host compilation, all 11 authored Lean fixture theorems and native execution remain unrun. A fresh execution lane is checking abandoned-probe ownership, restoring source-bound generated C and rebuilding the actual COFF archive under the 3 GiB Windows guard. Process counts do not prove attribution to a particular monitor. |
 | Android input/effects/HMR — audit branch | [Android lifecycle evidence](android-hmr-lifecycle-evidence.md) records 2,024 host checks, eight widget checks, a 120-swap synthetic JNI soak and a live compiled-Lean Counter module/style reload in one emulator PID. | Live Lean behavior change and incompatible restore refusal were deferred by the memory guard. Independent review is checking these and the newer C runtime binding. Native-view adoption remains an explicit refusal. Physical IME, hardware plugins and TalkBack usability remain unrun. A separately reported gradient widget failure prevents a blanket all-tests claim. |
@@ -50,9 +50,9 @@ initialization still contains expensive forest scans. Compilation and HMR have
 their own critical paths and correctness gates; neither inherits the placement
 benchmark's speedup.
 
-## Storage compatibility finding pending repair
+## Storage compatibility finding and repair under review
 
-The web SQLite adapter currently loses integer precision in both directions.
+At audit revision `223a8068`, the web SQLite adapter lost integer precision in both directions.
 `packages/lakeport-plugin-storage/src/LakeportStorage/Sqlite.lean:23` exposes a
 Lean `Int`, while `native/web/storage.mjs:235` converts returned `bigint` values
 with `Number(v)` and the request handlers parse JSON numbers. A parent protocol
@@ -69,6 +69,16 @@ WAL from the presence of `navigator.storage.getDirectory`, and declares
 An open-only canary driver plus an OPFS accessor that throws was reported as a
 persistent WAL backend. Those declarations require conservative admission and
 real provider tests; the absence of a bundled provider remains a separate gap.
+
+Commit `7660a342` (audit integration `eef40976`) adds checked Lean codecs and
+admission, a V2 signed-64-bit decimal format, host guards and conservative
+capability reporting. Parent replay of the original protocol canary now refuses
+unsafe V1 input before any driver query, and carries `9007199254740993` exactly
+as a V2 BigInt parameter and decimal-string response. This is actual adapter code
+with a synthetic contract driver, not real browser SQLite execution. The tranche
+also records package-local kernel/axiom checks and a real Linux SQLite roundtrip.
+Independent review remains required for native compilation, durable committed
+regression runners and the compatibility cost of narrowing existing V1 domains.
 
 ## Resource and trust boundary
 
