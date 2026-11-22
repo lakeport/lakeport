@@ -23,10 +23,47 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertBoundedJobs, assertDiskBackedPath } from './resources.mjs';
 import {
   CACHE_POLICIES,
-  CLI_RECEIPT_SCHEMA_VERSION,
   EVIDENCE_CLASSES,
+  SOURCE_BINDING_MODES,
   TRUST_BOUNDARY_KINDS,
 } from './schema.mjs';
+import {
+  buildTrustBoundary,
+  captureCliBuild,
+  computeSourceInputsSnapshot,
+  createCliBuildReceipt,
+  createImmutableBoundCliCopy,
+  hashInputClosure,
+  importBuildLog,
+  inspectBinarySnapshot,
+  inspectGitState,
+  probeCompilerExecutable,
+  probeToolchainCompilers,
+  sha256Buffer,
+  sha256File,
+  sha256String,
+  validateCliBuildReceipt,
+  verifyBoundCliIntegrity,
+} from './provenance.mjs';
+
+export {
+  buildTrustBoundary,
+  captureCliBuild,
+  computeSourceInputsSnapshot,
+  createCliBuildReceipt,
+  createImmutableBoundCliCopy,
+  hashInputClosure,
+  importBuildLog,
+  inspectBinarySnapshot,
+  inspectGitState,
+  probeCompilerExecutable,
+  probeToolchainCompilers,
+  sha256Buffer,
+  sha256File,
+  sha256String,
+  validateCliBuildReceipt,
+  verifyBoundCliIntegrity,
+};
 
 const EXCLUDED_DIRS = new Set(['.git', '.lake', '.lakeport', 'dist', 'node_modules']);
 
@@ -46,18 +83,6 @@ export const SANITIZED_CACHE_ENV_KEYS = Object.freeze([
   'LAKEPORT_JOBS',
   'LAKEPORT_BENCH_POLL_MS',
 ]);
-
-const SHA256_RE = /^[0-9a-f]{64}$/;
-
-export function sha256File(filePath) {
-  const hash = createHash('sha256');
-  hash.update(readFileSync(filePath));
-  return hash.digest('hex');
-}
-
-export function sha256String(text) {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
 
 /**
  * Resolves a path to its canonical real path even when leaf directories do not
@@ -231,167 +256,10 @@ export function createDisposableProjectCopy({ projectDir, taskDir, label }) {
 }
 
 /**
- * Creates a replayable local build receipt binding a compiled CLI binary digest
- * to its source commit/tree, toolchain/compiler, and build command/output.
- * Explicitly declares `cryptographicallySigned: false`.
- */
-export function createCliBuildReceipt({
-  cliPath,
-  sourceSha,
-  sourceTreeSha256 = null,
-  sourceTreeDirty = false,
-  toolchain = {},
-  buildCommand,
-  buildOutput = {},
-  builtAtIso = new Date().toISOString(),
-}) {
-  const absCli = resolve(cliPath);
-  if (!existsSync(absCli)) {
-    throw new Error(`Cannot record build receipt: CLI binary not found at ${absCli}`);
-  }
-  const st = statSync(absCli);
-  if (!st.isFile()) {
-    throw new Error(`Cannot record build receipt: CLI path is not a regular file (${absCli})`);
-  }
-  const cliSha256 = sha256File(absCli);
-  let versionOutput = '';
-  try {
-    versionOutput = execFileSync(absCli, ['--version'], {
-      encoding: 'utf8',
-      timeout: 10000,
-    }).trim();
-  } catch (err) {
-    throw new Error(`Failed running '${absCli} --version' while recording receipt: ${err.message}`);
-  }
-
-  return {
-    schemaVersion: CLI_RECEIPT_SCHEMA_VERSION,
-    builtAtIso,
-    cliPath: absCli,
-    cliSha256,
-    cliSizeBytes: st.size,
-    versionOutput,
-    sourceSha: String(sourceSha || '').trim(),
-    sourceTreeSha256: sourceTreeSha256 ? String(sourceTreeSha256).trim() : null,
-    sourceTreeDirty: Boolean(sourceTreeDirty),
-    toolchain: {
-      compiler: toolchain.compiler || versionOutput || 'unknown',
-      leanVersion: toolchain.leanVersion || null,
-      manifestPath: toolchain.manifestPath ? resolve(toolchain.manifestPath) : null,
-      manifestSha256: toolchain.manifestSha256 || null,
-    },
-    buildCommand: Array.isArray(buildCommand) ? [...buildCommand] : String(buildCommand || '').trim(),
-    buildOutput: {
-      exitCode: Number(buildOutput.exitCode ?? 0),
-      stdoutSha256: buildOutput.stdoutSha256 || null,
-      stderrSha256: buildOutput.stderrSha256 || null,
-      logPath: buildOutput.logPath || null,
-      summary: buildOutput.summary || '',
-    },
-    trustBoundary: {
-      kind: TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT,
-      cryptographicallySigned: false,
-      verifiesBinaryDigestMatchesReceipt: true,
-      verifiesSourceShaMatchesReceipt: true,
-      limitation:
-        'Unsigned local replayable build receipt linking CLI binary SHA-256, source commit/tree, toolchain, and build command/output. Not a cryptographically signed provenance attestation (e.g. SLSA/Sigstore).',
-    },
-  };
-}
-
-/**
- * Validates a replayable CLI build receipt against the live CLI binary on disk,
- * requested --source-sha, and optional --toolchain-manifest.
- */
-export function validateCliBuildReceipt(
-  receipt,
-  {
-    expectedCliSha256,
-    expectedCliSizeBytes = null,
-    expectedSourceSha,
-    expectedToolchainManifestSha256 = null,
-  }
-) {
-  const errors = [];
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
-    return { ok: false, errors: ['cli_receipt: receipt must be a JSON object'] };
-  }
-  if (receipt.schemaVersion !== CLI_RECEIPT_SCHEMA_VERSION) {
-    errors.push(
-      `cli_receipt: schemaVersion must be '${CLI_RECEIPT_SCHEMA_VERSION}' (got '${receipt.schemaVersion}')`
-    );
-  }
-  if (typeof receipt.cliSha256 !== 'string' || !SHA256_RE.test(receipt.cliSha256)) {
-    errors.push(`cli_receipt: invalid cliSha256 (${receipt.cliSha256})`);
-  } else if (expectedCliSha256 && receipt.cliSha256 !== expectedCliSha256) {
-    errors.push(
-      `cli_receipt: binary digest mismatch — live --cli SHA-256 (${expectedCliSha256}) != receipt.cliSha256 (${receipt.cliSha256}); refusing modified or stale binary`
-    );
-  }
-  if (expectedCliSizeBytes !== null) {
-    if (!Number.isInteger(receipt.cliSizeBytes) || receipt.cliSizeBytes !== expectedCliSizeBytes) {
-      errors.push(
-        `cli_receipt: binary size mismatch — live --cli size (${expectedCliSizeBytes}) != receipt.cliSizeBytes (${receipt.cliSizeBytes})`
-      );
-    }
-  }
-  if (typeof receipt.sourceSha !== 'string' || receipt.sourceSha.trim().length < 7) {
-    errors.push(`cli_receipt: missing or invalid sourceSha (${receipt.sourceSha})`);
-  } else if (expectedSourceSha && receipt.sourceSha.trim() !== expectedSourceSha.trim()) {
-    errors.push(
-      `cli_receipt: source SHA mismatch — receipt.sourceSha (${receipt.sourceSha}) != --source-sha (${expectedSourceSha})`
-    );
-  }
-  if (typeof receipt.sourceTreeDirty !== 'boolean') {
-    errors.push('cli_receipt: sourceTreeDirty must be an explicit boolean');
-  }
-  if (!receipt.toolchain || typeof receipt.toolchain !== 'object' || !receipt.toolchain.compiler) {
-    errors.push('cli_receipt: missing toolchain.compiler metadata');
-  } else if (
-    expectedToolchainManifestSha256 &&
-    receipt.toolchain.manifestSha256 &&
-    receipt.toolchain.manifestSha256 !== expectedToolchainManifestSha256
-  ) {
-    errors.push(
-      `cli_receipt: toolchain manifest SHA-256 mismatch — receipt (${receipt.toolchain.manifestSha256}) != --toolchain-manifest (${expectedToolchainManifestSha256})`
-    );
-  }
-  const hasBuildCmd =
-    (typeof receipt.buildCommand === 'string' && receipt.buildCommand.trim().length > 0) ||
-    (Array.isArray(receipt.buildCommand) && receipt.buildCommand.length > 0);
-  if (!hasBuildCmd) {
-    errors.push('cli_receipt: missing non-empty buildCommand for replayability');
-  }
-  if (!receipt.buildOutput || typeof receipt.buildOutput !== 'object') {
-    errors.push('cli_receipt: missing buildOutput object');
-  } else {
-    if (receipt.buildOutput.exitCode !== 0) {
-      errors.push(`cli_receipt: buildOutput.exitCode must be 0 (got ${receipt.buildOutput.exitCode})`);
-    }
-    const hasOutputEvidence =
-      (typeof receipt.buildOutput.stdoutSha256 === 'string' && SHA256_RE.test(receipt.buildOutput.stdoutSha256)) ||
-      (typeof receipt.buildOutput.stderrSha256 === 'string' && SHA256_RE.test(receipt.buildOutput.stderrSha256)) ||
-      (typeof receipt.buildOutput.summary === 'string' && receipt.buildOutput.summary.trim().length > 0);
-    if (!hasOutputEvidence) {
-      errors.push('cli_receipt: buildOutput must include stdoutSha256/stderrSha256 or non-empty summary');
-    }
-  }
-  if (typeof receipt.builtAtIso !== 'string' || Number.isNaN(Date.parse(receipt.builtAtIso))) {
-    errors.push(`cli_receipt: invalid builtAtIso (${receipt.builtAtIso})`);
-  }
-  if (receipt.trustBoundary?.cryptographicallySigned === true) {
-    errors.push(
-      'cli_receipt: falsely claims cryptographicallySigned=true; harness only supports unsigned replayable local build receipts'
-    );
-  }
-
-  return { ok: errors.length === 0, errors };
-}
-
-/**
  * Inspects and validates the explicit `--cli PATH` binary, its SHA-256, version,
- * and replayable build receipt binding. Refuses to treat an unbound, modified,
- * or mismatched CLI binary as a valid current-source Lakeport measurement.
+ * live build logs, optional live repo input closure, and v2 build receipt binding.
+ * Refuses to treat an unbound, modified, stale, or mismatched CLI binary as a
+ * valid current-source Lakeport measurement.
  */
 export function verifyCliBinding({
   cliPath,
@@ -399,6 +267,12 @@ export function verifyCliBinding({
   cliReceiptPath = null,
   cliSourceSha = null,
   toolchainManifest = null,
+  toolchainManifestSha256 = null,
+  repoDir = null,
+  allowInputClosureReuse = false,
+  requireObservedCapture = false,
+  requireFinal = false,
+  verifyLogFiles = true,
   nonLakeportFixture = false,
 }) {
   if (!cliPath) {
@@ -440,15 +314,19 @@ export function verifyCliBinding({
     throw new Error('--source-sha must be provided (git commit SHA or fixture revision id)');
   }
 
+  const expectedTcSha = toolchainManifest?.sha256 || toolchainManifestSha256 || null;
+
   let receipt = null;
   let receiptPath = null;
   let receiptSha256 = null;
   let trustBoundary;
+  let sourceBindingMode = SOURCE_BINDING_MODES.PROTOCOL_FIXTURE;
+  let liveSourceInputs = null;
 
   if (!isFixtureCli) {
     if (!cliReceiptPath) {
       throw new Error(
-        `Refusing unbound Lakeport CLI '${absCli}': --cli-receipt PATH is required (a bare --cli-source-sha operator string is insufficient). Generate one with 'node tools/benchmarks/run-benchmark.mjs record-receipt ...' linking CLI binary SHA-256, source commit/tree, toolchain, and build command/output.`
+        `Refusing unbound Lakeport CLI '${absCli}': --cli-receipt PATH is required (a bare --cli-source-sha operator string is insufficient). Generate an observed build receipt with 'node tools/benchmarks/run-benchmark.mjs capture-build --recipe lakeport-cli-sh --toolchain-manifest .lakeport/toolchain.json --out <receipt.json>'.`
       );
     }
     receiptPath = resolve(cliReceiptPath);
@@ -462,37 +340,76 @@ export function verifyCliBinding({
     }
     receiptSha256 = sha256File(receiptPath);
 
+    let expectedInputClosureSha256 = null;
+    let expectedInputClosurePaths = null;
+    if (repoDir && receipt?.sourceInputs?.includedPaths?.length > 0) {
+      liveSourceInputs = computeSourceInputsSnapshot({
+        sourceRoot: repoDir,
+        includedPaths: receipt.sourceInputs.includedPaths,
+        closureKind: receipt.sourceInputs.closureKind || 'custom-paths',
+      });
+      if (liveSourceInputs.gitHead !== sourceSha.trim()) {
+        throw new Error(
+          `Source revision mismatch: --source-sha (${sourceSha.trim()}) != actual git HEAD (${liveSourceInputs.gitHead}) at --repo-dir ${liveSourceInputs.sourceRoot}`
+        );
+      }
+      if (liveSourceInputs.closureDirty) {
+        throw new Error(
+          `Live CLI input closure at --repo-dir (${liveSourceInputs.sourceRoot}) has uncommitted dirty files (${liveSourceInputs.dirtyFilesInClosure.join(', ')}); rebuild or clean before binding`
+        );
+      }
+      expectedInputClosureSha256 = liveSourceInputs.inputTreeSha256;
+      expectedInputClosurePaths = liveSourceInputs.includedPaths;
+    }
+
     const check = validateCliBuildReceipt(receipt, {
       expectedCliSha256: cliSha256,
       expectedCliSizeBytes: st.size,
       expectedSourceSha: sourceSha.trim(),
-      expectedToolchainManifestSha256: toolchainManifest?.sha256 || null,
+      expectedToolchainManifestSha256: expectedTcSha,
+      expectedInputClosureSha256,
+      expectedInputClosurePaths,
+      allowInputClosureReuse,
+      requireObservedCapture,
+      requireFinal,
+      verifyLogFiles,
     });
     if (!check.ok) {
       throw new Error(`CLI build receipt verification failed:\n  - ${check.errors.join('\n  - ')}`);
     }
 
-    if (cliSourceSha && cliSourceSha.trim() !== sourceSha.trim()) {
+    sourceBindingMode = check.sourceBindingMode;
+
+    if (cliSourceSha && cliSourceSha.trim() !== receipt.sourceSha.trim()) {
       throw new Error(
-        `CLI source binding mismatch: --cli-source-sha (${cliSourceSha}) != --source-sha (${sourceSha})`
+        `CLI source binding mismatch: --cli-source-sha (${cliSourceSha}) != receipt.sourceSha (${receipt.sourceSha})`
       );
     }
 
-    trustBoundary = {
-      kind: TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT,
-      cryptographicallySigned: false,
-      verifiesBinaryDigestMatchesReceipt: true,
-      verifiesSourceShaMatchesReceipt: true,
+    trustBoundary = buildTrustBoundary({
+      captureMode: receipt.captureMode,
       sourceTreeDirty: receipt.sourceTreeDirty,
-      limitation:
-        'Unsigned local replayable build receipt verified live against CLI binary SHA-256/size and --source-sha. Not a cryptographically signed provenance attestation.',
-    };
+      closureDirty: receipt.sourceInputs?.before?.closureDirty ?? receipt.sourceTreeDirty,
+      sourceBindingMode,
+      liveBinaryDigestVerified: true,
+      liveLogFilesVerified: Boolean(verifyLogFiles && receipt.buildOutput?.logPath),
+    });
   } else {
     trustBoundary = {
       kind: TRUST_BOUNDARY_KINDS.PROTOCOL_FIXTURE,
+      captureMode: 'protocol-fixture',
       cryptographicallySigned: false,
-      verifiesBinaryDigestMatchesReceipt: false,
-      verifiesSourceShaMatchesReceipt: false,
+      eligibleForFinal: false,
+      sourceBindingMode: SOURCE_BINDING_MODES.PROTOCOL_FIXTURE,
+      verifies: {
+        binaryDigestMatchesReceipt: false,
+        liveBinaryDigestVerified: false,
+        liveLogFilesVerified: false,
+        sourceHeadMatchesCapturedRepo: false,
+        inputClosureUnchangedDuringBuild: false,
+        buildCommandObservedExitZero: false,
+        compilerExecutablesHashed: false,
+      },
       limitation: 'Protocol fixture CLI (NOT Lakeport timings); exercises harness plumbing only.',
     };
   }
@@ -505,6 +422,8 @@ export function verifyCliBinding({
     versionOutput,
     sourceSha: sourceSha.trim(),
     cliSourceSha: receipt ? receipt.sourceSha.trim() : (cliSourceSha || sourceSha).trim(),
+    sourceBindingMode,
+    liveSourceInputs,
     receiptPath,
     receiptSha256,
     receipt,

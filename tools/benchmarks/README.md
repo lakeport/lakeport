@@ -16,31 +16,60 @@ Durable, resumable, zero-dependency (Node 22 + max ONE headless Chromium via CDP
 
 > **Important Epistemic & Trust-Boundary Status:**
 > - Harness completion is **not** Lakeport measurement completion.
+> - `examples/benchmark-conformance` has **not** yet been compiled or kernel-replayed by the current pinned toolchain (`lean 4.35.0` + `emcc 3.1.44`); do **not** label kernel proof replay or Lakeport benchmark measurements complete until the CLI acceptance build compiles and runs it.
 > - Runs executed against `tools/benchmarks/fixtures/mock-lakeport-cli.mjs` are explicitly stamped `evidenceClass: "protocol-fixture-NOT-lakeport-timings"` (`isLakeportTiming: false`) and are **NOT Lakeport timings**.
-> - Real Lakeport runs **require** a replayable CLI build receipt (`--cli-receipt`) generated via `record-receipt` linking live binary SHA-256 + byte size, source commit SHA, toolchain/compiler, and build command/output. Its trust boundary is explicitly declared `kind: "replayable-local-build-receipt"`, `cryptographicallySigned: false` (it is **not** a cryptographically signed provenance attestation such as SLSA/Sigstore).
+> - Real Lakeport runs **require** a v2 CLI build receipt (`schemaVersion: "lakeport-cli-build-receipt/2"`) via `--cli-receipt`.
+> - **`--require-final` admits ONLY observed build capture receipts** (`captureMode: "observed-build-capture"`, `trustBoundary.kind: "observed-local-build-receipt"`, `eligibleForFinal: true`) produced by `capture-build`, which actually executes structured `argv` (`shell: false`), hashes declared CLI source inputs before & after, hashes compiler executables + toolchain manifest, captures stdout/stderr/combined logs, and hashes the declared output binary.
+> - Post-hoc manual receipts created via `record-receipt` are explicitly stamped `captureMode: "operator-asserted-manual"` (`trustBoundary.kind: "operator-asserted-local-receipt"`, `eligibleForFinal: false`) and are **always rejected** by `--require-final` (and by `--require-observed-receipt`). An unsigned operator statement is never silently promoted to observed build provenance.
+> - Legacy `lakeport-cli-build-receipt/1` receipts fail closed with an actionable migration diagnostic instructing operators to re-capture via `capture-build`.
+> - **Explicit local trust boundary (`cryptographicallySigned: false`):** Local unsigned JSON receipts verify accidental-drift guards (live binary SHA-256/size match, observed exit 0, log digests, repo HEAD & input closure stability, toolchain manifest & compiler executable hashes, and mid-run binary immutability). They explicitly rely on trusted local OS/kernel/filesystem, trusted build recipe & input-closure completeness, trusted compilers/linkers, and an honest local host operator. They are **not** cryptographically signed attestations (e.g. SLSA/Sigstore), cannot prevent a host operator with write access from forging unsigned JSON, and source SHA identity does **not** prove compiler semantics, bit-for-bit reproducibility, or Lean formal verification of the CLI executable.
 > - Native targets (`linux`, `macos`, `windows`, `android`, `ios`) fail closed if browser edit-to-render/lifecycle classes are requested; the harness never silently falls back to web.
 
 ## Layout
 
-- `run-benchmark.mjs` — CLI entrypoint (`record-receipt`, `run`, `validate`, `summarize`).
-- `lib/schema.mjs` — schema `lakeport-benchmark-run/2`, receipt schema `lakeport-cli-build-receipt/1`, canonical 11 phases (`save`, `detect`, `analyze`, `check`, `compile`, `link`, `transfer`, `instantiate`, `migrate`, `publish`, `frame`), cache policies, reload classifications, presentation semantics, synthetic IME semantics, and trust-boundary enums.
+- `run-benchmark.mjs` — CLI entrypoint (`capture-build`, `record-receipt`, `run`, `validate`, `summarize`).
+- `lib/schema.mjs` — schema `lakeport-benchmark-run/2`, receipt schema `lakeport-cli-build-receipt/2` (plus legacy v1 migration list), `RECEIPT_CAPTURE_MODES`, `SOURCE_BINDING_MODES`, `KNOWN_CLI_BUILD_RECIPES` (`lakeport-cli-sh`, `lakeport-cli-ps1`), canonical 11 phases (`save`, `detect`, `analyze`, `check`, `compile`, `link`, `transfer`, `instantiate`, `migrate`, `publish`, `frame`), cache policies, reload classifications, presentation semantics, synthetic IME semantics, and trust-boundary enums.
+- `lib/provenance.mjs` — observed structured-`argv` build runner (`captureCliBuild`, `shell: false`, zero shell interpolation), sanitized git inspection (`inspectGitState`), symlink-safe CLI input-closure hashing (`hashInputClosure`, `computeSourceInputsSnapshot`), compiler executable probing (`probeToolchainCompilers`), fail-closed build log importer (`importBuildLog`), explicit trust-boundary builder (`buildTrustBoundary`), manual post-hoc receipt creator (`createCliBuildReceipt`, requiring explicit integer `exitCode` & boolean `sourceTreeDirty`), strict v2 validator (`validateCliBuildReceipt`), and read-only (`0o555`) immutable bound CLI snapshot & mid-run revalidation (`createImmutableBoundCliCopy`, `verifyBoundCliIntegrity`).
 - `lib/resources.mjs` — disk-backed path enforcement (rejects `/dev/shm`), host `/proc/meminfo` + cgroup v2 headroom probe (`>= 16 GiB`), `df` disk check, bounded jobs cap (`1..4`), process-tree peak RSS (`/proc/<pid>/status`), process-tree teardown (`killProcessTree`), and artifact/disk byte counters.
 - `lib/cdp.mjs` — Node 22 built-in `WebSocket` CDP client launching at most ONE headless Chromium instance (`detached: true`, process-tree cleanup on startup error/close) with disk-backed `--user-data-dir`, short disk-backed `TMPDIR` (avoiding Linux 108-byte `AF_UNIX` `SingletonSocket` truncation), `--disable-dev-shm-usage`, 9-ping monotonic clock calibration, MutationObserver DOM marker tracking, and double-`requestAnimationFrame` compositor-commit observation.
 - `lib/edits.mjs` — config-aware file discovery (`lakefile.toml` / `lakeport.json`), class-mixed deterministic `mulberry32` seeded edit mutators with guaranteed non-empty distinct mutations, and durable `fsync` writes.
-- `lib/workspace.mjs` — disjoint path-overlap guard (`assertDisjointWorkspacePaths`), symlink-safe source-tree hashing & disposable copying (fails closed on escaping symlinks), replayable CLI build receipt creator/validator (`createCliBuildReceipt`, `validateCliBuildReceipt`, `verifyCliBinding`), toolchain manifest hashing, and env-sanitized cache-policy builder (`buildChildEnv` strips inherited `LAKEPORT_*` cache overrides).
+- `lib/workspace.mjs` — disjoint path-overlap guard (`assertDisjointWorkspacePaths`), symlink-safe source-tree hashing & disposable copying (fails closed on escaping symlinks), CLI receipt & live-repo binding verification (`verifyCliBinding`, supporting exact-commit and verified `exact-input-closure-reuse`), toolchain manifest hashing, and env-sanitized cache-policy builder (`buildChildEnv` strips inherited `LAKEPORT_*` cache overrides).
 - `lib/stats.mjs` — exact R-7 linear and nearest-rank percentile computation (`p50`, `p95`, `p99`, `min`, `max`, `mean`, `n`, `rawSamplesMs`).
-- `lib/validator.mjs` — validates CLI build receipts & trust boundaries, clock calibration/uncertainty ceiling (`<= 50ms`) & phase-sum sanity, all 11 canonical phases, honest presentation & synthetic IME semantics, non-vacuous `retentionEvidence` (rejects `BODY`, null selection, `scrollTop === 0`, missing evidence), reload classification, cold-cache violations, censored/hidden failed samples, summary-vs-raw consistency, synthetic backfill rejection, native target fail-closed, and final `n >= 100` completeness.
-- `lib/runner.mjs` — durable JSONL matrix runner with `SIGINT`/`SIGTERM` process-tree cleanup, real CLI `build-manifest.json` parser (`phase_timings`, `pruned_obsolete_artifacts`, `phases.object_cache` object), real `window.__LAKEPORT__` + MCP `get_errors` support, strict `--resume` identity lock, and summary builder.
+- `lib/validator.mjs` — validates v2 CLI build receipts, observed-capture `--require-final` admission, `exact-input-closure-reuse` consistency, `manifest.cliIntegrity` (rejecting mid-run CLI binary replacement), trust boundaries, legacy v1 migration diagnostics, clock calibration/uncertainty ceiling (`<= 50ms`) & phase-sum sanity, all 11 canonical phases, honest presentation & synthetic IME semantics, non-vacuous `retentionEvidence` (rejects `BODY`, null selection, `scrollTop === 0`, missing evidence), reload classification, cold-cache violations, censored/hidden failed samples, summary-vs-raw consistency, synthetic backfill rejection, native target fail-closed, and final `n >= 100` completeness.
+- `lib/runner.mjs` — durable JSONL matrix runner with `SIGINT`/`SIGTERM` process-tree cleanup, read-only (`0o555`) immutable bound CLI snapshot (`LAKEPORT_CLI_DIR` forwarding) + repeated mid-run & post-run CLI integrity revalidation, real CLI `build-manifest.json` parser (`phase_timings`, `pruned_obsolete_artifacts`, `phases.object_cache` object), real `window.__LAKEPORT__` + MCP `get_errors` support, strict `--resume` identity lock, and summary builder.
 - `fixtures/` — bounded self-contained protocol fixture (`mock-lakeport-cli.mjs`, `fixture-browser-runtime.mjs`, `sample-app/`, `toolchain-manifest.json`, `protocol-smoke-output/`), stamped `PROTOCOL_FIXTURE_NOT_LAKEPORT`.
-- `tests/` — unit/negative validator checks (`validator_negative.test.mjs`) and real single headless Chromium loopback E2E + cache-policy + resume + process-tree cleanup checks (`harness_protocol_e2e.test.mjs`).
+- `tests/` — unit/negative validator checks (`validator_negative.test.mjs`), observed provenance capture & admission tests (`provenance_capture.test.mjs`), and real single headless Chromium loopback E2E + cache-policy + resume + process-tree cleanup checks (`harness_protocol_e2e.test.mjs`).
 
 ## Running Harness Tests
+
+Lightweight pure-Node protocol & provenance checks (zero Lean/emcc/Chromium):
 
 ```bash
 node --test --test-concurrency=1 \
   tools/benchmarks/tests/validator_negative.test.mjs \
+  tools/benchmarks/tests/provenance_capture.test.mjs
+```
+
+Full harness suite including headless Chromium protocol E2E (still protocol fixture only — NOT Lakeport timings):
+
+```bash
+node --test --test-concurrency=1 \
+  tools/benchmarks/tests/validator_negative.test.mjs \
+  tools/benchmarks/tests/provenance_capture.test.mjs \
   tools/benchmarks/tests/harness_protocol_e2e.test.mjs
 ```
+
+## Observed Build Capture vs Manual Receipts & Input-Closure Reuse
+
+- **Observed build capture (`capture-build`):** Launches a structured `argv` (`shell: false`, via `--recipe lakeport-cli-sh|lakeport-cli-ps1`, `--build-argv '[...]'`, or `-- <cmd> [args...]`; shell-string `--build-cmd` is rejected). Records:
+  - actual `sourceRoot`, git `HEAD`, dirty files, and declared CLI input closure SHA-256 **before and after** the build (`changedDuringBuild` must be `false`),
+  - start/end timestamps, duration, exact exit code, signal/timeout/spawn errors, and SHA-256 digests of `stdout.log`, `stderr.log`, and `combined.log`,
+  - output binary snapshot before and after (`outputBefore` / `outputAfter`), plus `--version` probe,
+  - `--toolchain-manifest` SHA-256 (mandatory when expected or in final mode — `manifestSha256: null` fails closed) and hashed compiler executable identities (`toolchain.compilerExecutables` via `--compiler-bin role=/path` or manifest executable paths).
+- **Incremental builds supported:** An exit-0 incremental build that returns an identical binary digest (`outputDigestChanged: false`) is accepted when declared inputs and toolchain are unchanged; timestamp freshness or a changed binary digest is **not** treated as universal proof of build correctness.
+- **Exact CLI input-closure reuse (`--repo-dir . --allow-input-closure-reuse`):** Distinguishes the CLI implementation input closure (`packages/lakeport-cli/build.sh`, `packages/lakeport-cli/c`, `packages/lakeport-cli/src`) from unrelated docs/fixture commits. When an observed receipt was captured cleanly at commit `A`, and commit `B` modifies only files outside the CLI input closure, passing `--repo-dir . --allow-input-closure-reuse` verifies that live `HEAD === B`, the live CLI closure is clean, and its SHA-256 matches `receipt.sourceInputs.before.inputTreeSha256` identically. The run records `sourceBindingMode: "exact-input-closure-reuse"`, `sourceSha: B`, and preserves `cliSourceSha: A` (`receipt.sourceSha` is never relabeled). Any edit inside the CLI input closure fails closed.
+- **Immutable bound CLI copy & mid-run integrity:** During `run`, real Lakeport runs copy `--cli` to a read-only (`0o555`) snapshot inside `--task-dir/bound-cli/...` (preserving `LAKEPORT_CLI_DIR` when sibling `web-runtime/boot.mjs` exists) and revalidate both the snapshot and original `--cli` path before execution, before each build/warmup repeat, before `dev` launch, and post-run. Any mid-run replacement fails closed (`mid_run_cli_replacement`) and is rejected by `validate`.
+- **Manual post-hoc receipts (`record-receipt`):** Retained only for non-final local diagnostics/smoke binding. Requires explicit `--exit-code <int>` (no implicit `0`), structured `argv` (no `--build-cmd` shell string), real git `HEAD` matching `--source-sha` at `--repo-dir`, explicit `--input-path` or `--recipe`, and verified existing `--build-log` (or explicit `--build-output`, never a fabricated default). Always stamped `captureMode: "operator-asserted-manual"` and rejected by `--require-final`.
 
 ## Cache Policies (Sanitized Child Env; Never Clears Shared Caches)
 
@@ -60,34 +89,51 @@ node --test --test-concurrency=1 \
 - `composition_defer_supersede` dispatches synthetic DOM `CompositionEvent`/`InputEvent` over CDP and is stamped `imeInputMethod: "synthetic-cdp-dom-composition-events"`, `isPhysicalOsIme: false`.
 - Real `lakeport dev` (`DevServer.lean:721`) currently hardcodes `250ms` file-watcher polling and ignores `LAKEPORT_BENCH_POLL_MS`; real CLI runs enforce `--poll-ms 250` so reported poll granularity matches reality.
 
-## Exact Next Invocations for Real Lakeport Measurement Owner
+## Exact Next Invocations for CLI Acceptance Owner & Measurement Owner
 
-Do **not** point `--cli` at an older installed binary (e.g., `/home/ubuntu/.local/bin/lakeport` from an earlier commit). Once the current CLI binary is built cleanly from `HEAD`:
+Preserve the current pinned stable toolchain (**Lean `4.35.0` + `emcc 3.1.44`**; do not auto-upgrade). Do **not** point `--cli` at an older installed binary from an earlier commit without a verified v2 observed build receipt.
+
+### A. CLI Acceptance Owner — Observed Build Capture
+
+Run `capture-build` directly around the real CLI build recipe (`packages/lakeport-cli/build.sh` on Linux/macOS or `lakeport-cli-ps1` on Windows) so the harness observes execution and writes a `--require-final`-eligible v2 receipt:
 
 ```bash
 SRC_SHA="$(git rev-parse HEAD)"
-CLI_BIN="/path/to/freshly-built/lakeport"
 RECEIPT="/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/${SRC_SHA}-cli-receipt.json"
+CAPTURE_TASK_DIR="/home/ubuntu/.cache/lakeport/tasks/lakeport-cli-build-capture"
+
+node tools/benchmarks/run-benchmark.mjs capture-build \
+  --repo-dir . \
+  --recipe lakeport-cli-sh \
+  --source-sha "$SRC_SHA" \
+  --toolchain-manifest .lakeport/toolchain.json \
+  --compiler-bin "lean=$(command -v lean)" \
+  --compiler-bin "leanc=$(command -v leanc)" \
+  --compiler-bin "emcc=$(command -v emcc)" \
+  --compiler "lean 4.35.0 + emcc 3.1.44" \
+  --task-dir "$CAPTURE_TASK_DIR" \
+  --out "$RECEIPT"
+```
+
+### B. Real Lakeport Measurement Owner — Conformance Gate & Matrix Runs
+
+```bash
+SRC_SHA="$(git rev-parse HEAD)"
+CLI_BIN="packages/lakeport-cli/bin/lakeport"
+RECEIPT="/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/<captured-sha>-cli-receipt.json"
 TASK_DIR="/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-work"
 
-# 0. Compile & verify the real conformance fixture first (unrun gate from review lane)
+# 0. Compile & verify the real conformance fixture first (still UNCOMPILED / unrun gate)
 "$CLI_BIN" check examples/benchmark-conformance
 "$CLI_BIN" build web examples/benchmark-conformance
 
-# 1. Record replayable local CLI build receipt (unsigned; explicit trust boundary)
-node tools/benchmarks/run-benchmark.mjs record-receipt \
-  --cli "$CLI_BIN" \
-  --source-sha "$SRC_SHA" \
-  --toolchain-manifest .lakeport/toolchain.json \
-  --compiler "lean 4.35.0 + emcc 3.1.44" \
-  --build-cmd "<exact command used to build $CLI_BIN>" \
-  --build-log /path/to/cli-build.log \
-  --out "$RECEIPT"
-
-# 2. Full cold-project + edit-to-render p50/p95 matrix on examples/benchmark-conformance (n=100)
+# 1. Full cold-project + edit-to-render p50/p95 matrix on examples/benchmark-conformance (n=100)
+#    Add --allow-input-closure-reuse ONLY if HEAD has unrelated docs/fixture commits and identical CLI inputs.
 node tools/benchmarks/run-benchmark.mjs run \
   --cli "$CLI_BIN" \
   --cli-receipt "$RECEIPT" \
+  --repo-dir . \
+  --require-observed-receipt \
   --project examples/benchmark-conformance \
   --source-sha "$SRC_SHA" \
   --toolchain-manifest .lakeport/toolchain.json \
@@ -103,10 +149,12 @@ node tools/benchmarks/run-benchmark.mjs run \
   --task-dir "$TASK_DIR" \
   --out "/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/${SRC_SHA}-cold-project"
 
-# 3. Resume if interrupted (strictly checks CLI/receipt/project/seed/policy identity; zero synthetic backfill)
+# 2. Resume if interrupted (strictly checks CLI/receipt/project/seed/policy identity; zero synthetic backfill)
 node tools/benchmarks/run-benchmark.mjs run \
   --cli "$CLI_BIN" \
   --cli-receipt "$RECEIPT" \
+  --repo-dir . \
+  --require-observed-receipt \
   --project examples/benchmark-conformance \
   --source-sha "$SRC_SHA" \
   --toolchain-manifest .lakeport/toolchain.json \
@@ -123,7 +171,7 @@ node tools/benchmarks/run-benchmark.mjs run \
   --task-dir "$TASK_DIR" \
   --out "/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/${SRC_SHA}-cold-project"
 
-# 4. Separate build-only cache-policy sweeps (cold-all-isolated, warm-shared, warm-project)
+# 3. Separate build-only cache-policy sweeps (cold-all-isolated, warm-shared, warm-project)
 for POLICY in cold-all-isolated warm-shared warm-project; do
   CLS="cold_build,warm_build"
   [ "$POLICY" = "warm-shared" ] && CLS="warm_build"
@@ -131,6 +179,8 @@ for POLICY in cold-all-isolated warm-shared warm-project; do
   node tools/benchmarks/run-benchmark.mjs run \
     --cli "$CLI_BIN" \
     --cli-receipt "$RECEIPT" \
+    --repo-dir . \
+    --require-observed-receipt \
     --project examples/benchmark-conformance \
     --source-sha "$SRC_SHA" \
     --toolchain-manifest .lakeport/toolchain.json \
@@ -143,7 +193,7 @@ for POLICY in cold-all-isolated warm-shared warm-project; do
     --out "/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/${SRC_SHA}-${POLICY}"
 done
 
-# 5. Enforce final completeness, non-vacuous retention, receipt & provenance gate
+# 4. Enforce final completeness, non-vacuous retention, observed v2 receipt & CLI integrity gate
 node tools/benchmarks/run-benchmark.mjs validate \
   "/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/${SRC_SHA}-cold-project" \
   --require-final

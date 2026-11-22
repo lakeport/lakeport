@@ -4,7 +4,62 @@
  */
 
 export const HARNESS_SCHEMA_VERSION = 'lakeport-benchmark-run/2';
-export const CLI_RECEIPT_SCHEMA_VERSION = 'lakeport-cli-build-receipt/1';
+export const CLI_RECEIPT_SCHEMA_VERSION = 'lakeport-cli-build-receipt/2';
+export const LEGACY_CLI_RECEIPT_SCHEMA_VERSIONS = Object.freeze([
+  'lakeport-cli-build-receipt/1',
+]);
+
+export const RECEIPT_CAPTURE_MODES = Object.freeze({
+  OBSERVED_BUILD_CAPTURE: 'observed-build-capture',
+  OPERATOR_ASSERTED_MANUAL: 'operator-asserted-manual',
+});
+
+export const SOURCE_BINDING_MODES = Object.freeze({
+  EXACT_COMMIT: 'exact-commit',
+  EXACT_INPUT_CLOSURE_REUSE: 'exact-input-closure-reuse',
+  PROTOCOL_FIXTURE: 'protocol-fixture',
+});
+
+export const KNOWN_CLI_BUILD_RECIPES = Object.freeze({
+  'lakeport-cli-sh': Object.freeze({
+    id: 'lakeport-cli-sh',
+    description: 'Native Linux/macOS Lakeport CLI build via packages/lakeport-cli/build.sh',
+    argv: Object.freeze(['bash', 'packages/lakeport-cli/build.sh']),
+    declaredOutputRelPath: 'packages/lakeport-cli/bin/lakeport',
+    closureKind: 'lakeport-cli-recipe-v1',
+    inputPaths: Object.freeze([
+      'packages/lakeport-cli/build.sh',
+      'packages/lakeport-cli/c',
+      'packages/lakeport-cli/src',
+    ]),
+  }),
+  'lakeport-cli-ps1': Object.freeze({
+    id: 'lakeport-cli-ps1',
+    description: 'Native Windows Lakeport CLI build via packages/lakeport-cli/build.ps1',
+    argv: Object.freeze([
+      'pwsh',
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      'packages/lakeport-cli/build.ps1',
+    ]),
+    declaredOutputRelPath: 'packages/lakeport-cli/bin/lakeport.exe',
+    closureKind: 'lakeport-cli-recipe-v1',
+    inputPaths: Object.freeze([
+      'packages/lakeport-cli/build.ps1',
+      'packages/lakeport-cli/c',
+      'packages/lakeport-cli/src',
+    ]),
+  }),
+});
+
+export const DEFAULT_CLI_INPUT_CLOSURE_PATHS = Object.freeze([
+  'packages/lakeport-cli/build.sh',
+  'packages/lakeport-cli/build.ps1',
+  'packages/lakeport-cli/c',
+  'packages/lakeport-cli/src',
+]);
 
 export const CANONICAL_PHASES = Object.freeze([
   'save',
@@ -111,7 +166,9 @@ export const EVIDENCE_CLASSES = Object.freeze({
 });
 
 export const TRUST_BOUNDARY_KINDS = Object.freeze({
-  LOCAL_BUILD_RECEIPT: 'replayable-local-build-receipt',
+  OBSERVED_LOCAL_BUILD_RECEIPT: 'observed-local-build-receipt',
+  OPERATOR_ASSERTED_LOCAL_RECEIPT: 'operator-asserted-local-receipt',
+  LEGACY_LOCAL_BUILD_RECEIPT: 'replayable-local-build-receipt',
   PROTOCOL_FIXTURE: 'protocol-fixture-non-lakeport',
 });
 

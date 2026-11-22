@@ -15,8 +15,10 @@ import {
   EVIDENCE_CLASSES,
   IME_INPUT_SEMANTICS,
   LIFECYCLE_SCENARIO_CLASSES,
+  RECEIPT_CAPTURE_MODES,
   RELOAD_CLASSIFICATIONS,
   REQUIRED_ASSERTION_KEYS,
+  SOURCE_BINDING_MODES,
   TRUST_BOUNDARY_KINDS,
 } from './schema.mjs';
 import { summarizeDistribution } from './stats.mjs';
@@ -452,14 +454,38 @@ export function validateRunData({
     if (manifest.cli.evidenceClass !== EVIDENCE_CLASSES.LAKEPORT_MEASURED) {
       errors.push('provenance: isLakeportTiming=true requires evidenceClass=lakeport-measured-artifact-bound');
     }
-    if (manifest.cli.cliSourceSha !== manifest.cli.sourceSha) {
+
+    const bindingMode = manifest.cli.sourceBindingMode || SOURCE_BINDING_MODES.EXACT_COMMIT;
+    const allowInputClosureReuse = bindingMode === SOURCE_BINDING_MODES.EXACT_INPUT_CLOSURE_REUSE;
+
+    if (allowInputClosureReuse) {
+      const liveInputs = manifest.cli.liveSourceInputs;
+      if (!liveInputs || typeof liveInputs !== 'object') {
+        errors.push(
+          'provenance: sourceBindingMode=exact-input-closure-reuse requires manifest.cli.liveSourceInputs snapshot'
+        );
+      } else if (liveInputs.gitHead !== manifest.cli.sourceSha) {
+        errors.push(
+          `provenance: liveSourceInputs.gitHead (${liveInputs.gitHead}) != cli.sourceSha (${manifest.cli.sourceSha})`
+        );
+      }
+      if (manifest.cli.receipt && manifest.cli.cliSourceSha !== manifest.cli.receipt.sourceSha) {
+        errors.push(
+          `provenance: input-closure reuse must preserve receipt.sourceSha (${manifest.cli.receipt.sourceSha}) in cliSourceSha rather than relabeling (${manifest.cli.cliSourceSha})`
+        );
+      }
+    } else if (manifest.cli.cliSourceSha !== manifest.cli.sourceSha) {
       errors.push(
         `provenance: stale/mismatched CLI binding (cliSourceSha=${manifest.cli.cliSourceSha} != sourceSha=${manifest.cli.sourceSha})`
       );
     }
-    if (!manifest.cli.receipt || !manifest.cli.receiptSha256) {
+
+    if (!manifest.cli.receiptSha256) {
+      errors.push('provenance: real Lakeport run missing CLI build receipt digest (cli.receiptSha256)');
+    }
+    if (!manifest.cli.receipt) {
       errors.push(
-        'provenance: real Lakeport run missing replayable CLI build receipt (cli.receipt / cli.receiptSha256)'
+        'provenance: real Lakeport run missing CLI build receipt object (cli.receipt)'
       );
     } else {
       const rc = validateCliBuildReceipt(manifest.cli.receipt, {
@@ -467,17 +493,70 @@ export function validateRunData({
         expectedCliSizeBytes: manifest.cli.cliSizeBytes ?? null,
         expectedSourceSha: manifest.cli.sourceSha,
         expectedToolchainManifestSha256: manifest.toolchainManifest?.sha256 || null,
+        expectedInputClosureSha256: allowInputClosureReuse
+          ? manifest.cli.liveSourceInputs?.inputTreeSha256 || null
+          : null,
+        expectedInputClosurePaths: allowInputClosureReuse
+          ? manifest.cli.liveSourceInputs?.includedPaths || null
+          : null,
+        allowInputClosureReuse,
+        requireObservedCapture: requireFinal,
+        requireFinal,
+        verifyLogFiles: false,
       });
       if (!rc.ok) {
         for (const e of rc.errors) errors.push(`provenance: ${e}`);
       }
-      if (requireFinal && manifest.cli.receipt.sourceTreeDirty === true) {
-        errors.push('provenance: --require-final rejects CLI built from a dirty source tree (sourceTreeDirty=true)');
+      if (manifest.cli.receipt.captureMode === RECEIPT_CAPTURE_MODES.OPERATOR_ASSERTED_MANUAL) {
+        warnings.push(
+          'PROVENANCE_WARNING: CLI build receipt is operator-asserted-manual (not observed build capture) and is ineligible for --require-final.'
+        );
       }
     }
-    if (manifest.cli.trustBoundary?.kind !== TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT) {
+
+    const tbKind = manifest.cli.trustBoundary?.kind;
+    if (tbKind === TRUST_BOUNDARY_KINDS.LEGACY_LOCAL_BUILD_RECEIPT) {
       errors.push(
-        `provenance: real Lakeport run must declare trustBoundary.kind='${TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT}'`
+        `provenance: legacy trustBoundary.kind='${tbKind}' is superseded; re-capture CLI build with 'capture-build' to obtain '${TRUST_BOUNDARY_KINDS.OBSERVED_LOCAL_BUILD_RECEIPT}'`
+      );
+    } else if (requireFinal) {
+      if (tbKind !== TRUST_BOUNDARY_KINDS.OBSERVED_LOCAL_BUILD_RECEIPT) {
+        errors.push(
+          `provenance: --require-final requires trustBoundary.kind='${TRUST_BOUNDARY_KINDS.OBSERVED_LOCAL_BUILD_RECEIPT}' (got '${tbKind}')`
+        );
+      }
+      if (manifest.cli.trustBoundary?.eligibleForFinal !== true) {
+        errors.push('provenance: --require-final requires trustBoundary.eligibleForFinal=true');
+      }
+    } else if (
+      tbKind !== TRUST_BOUNDARY_KINDS.OBSERVED_LOCAL_BUILD_RECEIPT &&
+      tbKind !== TRUST_BOUNDARY_KINDS.OPERATOR_ASSERTED_LOCAL_RECEIPT
+    ) {
+      errors.push(
+        `provenance: real Lakeport run must declare trustBoundary.kind='${TRUST_BOUNDARY_KINDS.OBSERVED_LOCAL_BUILD_RECEIPT}' or '${TRUST_BOUNDARY_KINDS.OPERATOR_ASSERTED_LOCAL_RECEIPT}' (got '${tbKind}')`
+      );
+    }
+
+    // Mid-run CLI binary replacement / immutable snapshot integrity check
+    const ci = manifest.cliIntegrity;
+    if (ci && typeof ci === 'object') {
+      if (ci.midRunReplacementDetected === true) {
+        errors.push('provenance: mid_run_cli_replacement detected during benchmark execution');
+      }
+      if (ci.cliUnmodifiedDuringRun !== true) {
+        errors.push(
+          `provenance: cliIntegrity.cliUnmodifiedDuringRun is not true (${ci.cliUnmodifiedDuringRun})`
+        );
+      }
+      if (ci.sha256Before && ci.sha256Before !== manifest.cli.cliSha256) {
+        errors.push('provenance: cliIntegrity.sha256Before disagrees with manifest.cli.cliSha256');
+      }
+      if (ci.sha256After && ci.sha256After !== manifest.cli.cliSha256) {
+        errors.push('provenance: cliIntegrity.sha256After disagrees with manifest.cli.cliSha256');
+      }
+    } else if (requireFinal) {
+      errors.push(
+        'provenance: --require-final requires manifest.cliIntegrity confirming no mid-run CLI binary replacement'
       );
     }
   } else if (requireFinal) {

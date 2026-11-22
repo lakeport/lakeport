@@ -56,6 +56,7 @@ import {
   LIFECYCLE_SCENARIO_CLASSES,
   PRESENTATION_SEMANTICS,
   REAL_CLI_DEV_POLL_MS,
+  RECEIPT_CAPTURE_MODES,
   SUPPORTED_TARGETS,
   emptyCacheStats,
   makePhaseEntry,
@@ -66,9 +67,11 @@ import {
   assertDisjointWorkspacePaths,
   buildChildEnv,
   createDisposableProjectCopy,
+  createImmutableBoundCliCopy,
   getIsolatedCacheDir,
   hashSourceTree,
   loadToolchainManifest,
+  verifyBoundCliIntegrity,
   verifyCliBinding,
 } from './workspace.mjs';
 
@@ -287,6 +290,9 @@ async function runBuildClass({
   completedSet,
   samplesPath,
   cliBinding,
+  executionCliPath = null,
+  cliExtraEnv = {},
+  revalidateCli = null,
   projectDir,
   taskDir,
   target,
@@ -295,6 +301,7 @@ async function runBuildClass({
   maxJobs,
   cleanupRegistry = null,
 }) {
+  const effectiveCliPath = executionCliPath || cliBinding.cliPath;
   const isWarm = className === 'warm_build';
   const policyDef = CACHE_POLICIES[cachePolicy];
 
@@ -332,6 +339,7 @@ async function runBuildClass({
         maxJobs,
         runLabel,
         isolatedCacheDir: warmClassIsolatedCacheDir,
+        extraEnv: cliExtraEnv,
       });
     }
     if (warmDisablesShared) {
@@ -340,6 +348,7 @@ async function runBuildClass({
         taskDir,
         maxJobs,
         runLabel,
+        extraEnv: cliExtraEnv,
       });
     }
     return buildChildEnv({
@@ -347,6 +356,7 @@ async function runBuildClass({
       taskDir,
       maxJobs,
       runLabel,
+      extraEnv: cliExtraEnv,
     });
   };
 
@@ -365,11 +375,12 @@ async function runBuildClass({
         });
         cleanupRegistry?.trackDir(warmupCopyDir);
         try {
+          revalidateCli?.(`${className}:shared-warmup`);
           const warmEnv = buildWarmEnv(`${className}-shared-warmup`);
           const warmArgs = ['build', target, warmupCopyDir];
           if (profile === 'release') warmArgs.push('--release');
           const warmRes = await runSubprocess({
-            cmd: cliBinding.cliPath,
+            cmd: effectiveCliPath,
             args: warmArgs,
             cwd: warmupCopyDir,
             env: warmEnv,
@@ -390,11 +401,12 @@ async function runBuildClass({
           label: `${className}-persistent-copy`,
         });
         cleanupRegistry?.trackDir(warmCopyDir);
+        revalidateCli?.(`${className}:warmup`);
         const warmEnv = buildWarmEnv(`${className}-warmup`);
         const warmArgs = ['build', target, warmCopyDir];
         if (profile === 'release') warmArgs.push('--release');
         const warmRes = await runSubprocess({
-          cmd: cliBinding.cliPath,
+          cmd: effectiveCliPath,
           args: warmArgs,
           cwd: warmCopyDir,
           env: warmEnv,
@@ -429,6 +441,7 @@ async function runBuildClass({
       }
 
       try {
+        revalidateCli?.(`${className}:rep-${i}`);
         const env = isWarm
           ? buildWarmEnv(`${className}-rep-${i}`)
           : buildChildEnv({
@@ -437,12 +450,13 @@ async function runBuildClass({
               maxJobs,
               runLabel: `${className}-rep-${i}`,
               isolatedCacheDir: repeatIsolatedCacheDir,
+              extraEnv: cliExtraEnv,
             });
 
         const args = ['build', target, appDir];
         if (profile === 'release') args.push('--release');
         const res = await runSubprocess({
-          cmd: cliBinding.cliPath,
+          cmd: effectiveCliPath,
           args,
           cwd: appDir,
           env,
@@ -1952,19 +1966,29 @@ export function buildSummaryFromRunDir(runDir) {
     minBuildRepeats: Math.max(1, manifest.buildRepeats ?? 1),
   });
 
+  const isOperatorAssertedReceipt =
+    manifest.cli?.isLakeportTiming === true &&
+    manifest.cli?.receipt?.captureMode === RECEIPT_CAPTURE_MODES.OPERATOR_ASSERTED_MANUAL;
+  const warningBanner = !manifest.cli?.isLakeportTiming
+    ? 'NOT Lakeport timings — generated against a bounded self-contained protocol fixture to validate harness correctness.'
+    : isOperatorAssertedReceipt
+      ? 'OPERATOR_ASSERTED_RECEIPT_WARNING — CLI receipt was recorded manually without observed build execution and is NOT eligible for --require-final.'
+      : null;
+
   const summary = {
     schemaVersion: HARNESS_SCHEMA_VERSION,
     generatedAtIso: new Date().toISOString(),
     evidenceClass: manifest.cli?.evidenceClass,
     isLakeportTiming: manifest.cli?.isLakeportTiming,
     trustBoundary: manifest.cli?.trustBoundary || null,
-    warningBanner: manifest.cli?.isLakeportTiming
-      ? null
-      : 'NOT Lakeport timings — generated against a bounded self-contained protocol fixture to validate harness correctness.',
+    warningBanner,
     sourceSha: manifest.cli?.sourceSha,
     cliSourceSha: manifest.cli?.cliSourceSha,
+    sourceBindingMode: manifest.cli?.sourceBindingMode || null,
+    cliCaptureMode: manifest.cli?.receipt?.captureMode || null,
     cliSha256: manifest.cli?.cliSha256,
     cliReceiptSha256: manifest.cli?.receiptSha256 || null,
+    cliIntegrity: manifest.cliIntegrity || null,
     cachePolicy: manifest.cachePolicy,
     coldDefinition: manifest.coldDefinition,
     pollGranularityMs: manifest.pollGranularityMs,
@@ -1988,9 +2012,14 @@ export function buildSummaryFromRunDir(runDir) {
     `# Lakeport Benchmark Run Summary`,
     ``,
     `- **Evidence Class:** \`${summary.evidenceClass}\` (\`isLakeportTiming=${summary.isLakeportTiming}\`)`,
-    `- **Trust Boundary:** \`${summary.trustBoundary?.kind || 'unknown'}\` (\`cryptographicallySigned=${Boolean(summary.trustBoundary?.cryptographicallySigned)}\`)`,
+    `- **Trust Boundary:** \`${summary.trustBoundary?.kind || 'unknown'}\` (\`captureMode=${summary.cliCaptureMode || 'protocol-fixture'}\`, \`eligibleForFinal=${Boolean(summary.trustBoundary?.eligibleForFinal)}\`, \`cryptographicallySigned=${Boolean(summary.trustBoundary?.cryptographicallySigned)}\`)`,
     ...(summary.warningBanner ? [`- **WARNING:** **${summary.warningBanner}**`] : []),
-    `- **Source SHA:** \`${summary.sourceSha}\` (CLI binding: \`${summary.cliSourceSha}\`, CLI SHA-256: \`${summary.cliSha256?.slice(0, 16)}...\`, Receipt SHA-256: \`${summary.cliReceiptSha256 ? summary.cliReceiptSha256.slice(0, 16) + '...' : 'none (fixture)'}\`)`,
+    `- **Source SHA:** \`${summary.sourceSha}\` (CLI commit: \`${summary.cliSourceSha}\`, binding: \`${summary.sourceBindingMode || 'unknown'}\`, CLI SHA-256: \`${summary.cliSha256?.slice(0, 16)}...\`, Receipt SHA-256: \`${summary.cliReceiptSha256 ? summary.cliReceiptSha256.slice(0, 16) + '...' : 'none (fixture)'}\`)`,
+    ...(summary.cliIntegrity
+      ? [
+          `- **Bound CLI Integrity:** \`snapshotUsed=${Boolean(summary.cliIntegrity.snapshotUsed)}\`, \`cliUnmodifiedDuringRun=${Boolean(summary.cliIntegrity.cliUnmodifiedDuringRun)}\`, \`revalidationChecks=${summary.cliIntegrity.revalidationChecks}\``,
+        ]
+      : []),
     `- **Cache Policy:** \`${summary.cachePolicy}\` — ${summary.coldDefinition}`,
     `- **Poll Granularity:** \`${summary.pollGranularityMs} ms\``,
     `- **Presentation Semantics:** \`${PRESENTATION_SEMANTICS.method}\` (physical display scanout: \`false\`)`,
@@ -2024,7 +2053,15 @@ function assertResumeIdentityMatches(existingManifest, candidate) {
   const checks = [
     ['cli.cliSha256', existingManifest.cli?.cliSha256, candidate.cliBinding.cliSha256],
     ['cli.sourceSha', existingManifest.cli?.sourceSha, candidate.cliBinding.sourceSha],
+    ['cli.cliSourceSha', existingManifest.cli?.cliSourceSha, candidate.cliBinding.cliSourceSha],
+    ['cli.sourceBindingMode', existingManifest.cli?.sourceBindingMode || null, candidate.cliBinding.sourceBindingMode || null],
     ['cli.receiptSha256', existingManifest.cli?.receiptSha256 || null, candidate.cliBinding.receiptSha256 || null],
+    ['cli.receipt.captureMode', existingManifest.cli?.receipt?.captureMode || null, candidate.cliBinding.receipt?.captureMode || null],
+    [
+      'cli.receipt.inputTreeSha256',
+      existingManifest.cli?.receipt?.sourceInputs?.before?.inputTreeSha256 || null,
+      candidate.cliBinding.receipt?.sourceInputs?.before?.inputTreeSha256 || null,
+    ],
     ['cli.isLakeportTiming', Boolean(existingManifest.cli?.isLakeportTiming), Boolean(candidate.cliBinding.isLakeportTiming)],
     ['projectDir', existingManifest.projectDir, candidate.absProject],
     ['sourceTreeBefore.treeSha256', existingManifest.sourceTreeBefore?.treeSha256, candidate.sourceBefore.treeSha256],
@@ -2055,6 +2092,10 @@ export async function runBenchmarkMatrix(opts) {
     cliReceiptPath = null,
     cliSourceSha = null,
     toolchainManifestPath = null,
+    repoDir = null,
+    allowInputClosureReuse = false,
+    requireObservedCapture = false,
+    useImmutableCliCopy = null,
     cachePolicy = 'cold-project',
     taskDir,
     outDir,
@@ -2120,7 +2161,11 @@ export async function runBenchmarkMatrix(opts) {
     sourceSha,
     cliReceiptPath,
     cliSourceSha,
-    toolchainManifestSha256: toolchainManifest.sha256,
+    toolchainManifest,
+    repoDir,
+    allowInputClosureReuse,
+    requireObservedCapture,
+    verifyLogFiles: true,
     nonLakeportFixture,
   });
 
@@ -2168,6 +2213,7 @@ export async function runBenchmarkMatrix(opts) {
       startedAtIso: new Date().toISOString(),
       finishedAtIso: null,
       cli: cliBinding,
+      cliIntegrity: null,
       projectDir: absProject,
       sourceTreeBefore: sourceBefore,
       sourceTreeAfter: null,
@@ -2223,7 +2269,64 @@ export async function runBenchmarkMatrix(opts) {
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
 
+  // Create read-only immutable bound CLI snapshot for real Lakeport runs (or when explicitly enabled)
+  // to shield executed subprocesses from mid-run replacement of --cli on disk.
+  const shouldSnapshotCli =
+    typeof useImmutableCliCopy === 'boolean' ? useImmutableCliCopy : cliBinding.isLakeportTiming;
+  let boundCliCopy = null;
+  if (shouldSnapshotCli) {
+    boundCliCopy = createImmutableBoundCliCopy({
+      cliPath: cliBinding.cliPath,
+      expectedCliSha256: cliBinding.cliSha256,
+      expectedCliSizeBytes: cliBinding.cliSizeBytes,
+      taskDir: safeTaskDir,
+      runLabel: 'bound-cli',
+    });
+    cleanupRegistry.addHook(() => {
+      boundCliCopy?.cleanup();
+    });
+  }
+
+  const executionCliPath = boundCliCopy ? boundCliCopy.snapshotPath : cliBinding.cliPath;
+  const cliExtraEnv = boundCliCopy?.cliDirEnv ? { LAKEPORT_CLI_DIR: boundCliCopy.cliDirEnv } : {};
+
+  const cliIntegrity = {
+    snapshotUsed: Boolean(boundCliCopy),
+    snapshotPath: boundCliCopy ? boundCliCopy.snapshotPath : null,
+    originalCliPath: cliBinding.cliPath,
+    sha256Before: cliBinding.cliSha256,
+    sha256After: null,
+    snapshotSha256After: null,
+    revalidationChecks: 0,
+    midRunReplacementDetected: false,
+    cliUnmodifiedDuringRun: null,
+  };
+  manifest.cliIntegrity = cliIntegrity;
+  writeJsonDurable(manifestPath, manifest);
+
+  const revalidateCli = (stage) => {
+    const check = verifyBoundCliIntegrity({
+      originalCliPath: cliBinding.cliPath,
+      executionCliPath,
+      expectedCliSha256: cliBinding.cliSha256,
+      expectedCliSizeBytes: cliBinding.cliSizeBytes,
+    });
+    cliIntegrity.revalidationChecks++;
+    cliIntegrity.sha256After = check.originalSha256;
+    cliIntegrity.snapshotSha256After = boundCliCopy ? check.executionSha256 : null;
+    if (!check.ok) {
+      cliIntegrity.midRunReplacementDetected = true;
+      cliIntegrity.cliUnmodifiedDuringRun = false;
+      manifest.cliIntegrity = cliIntegrity;
+      manifest.finishedAtIso = new Date().toISOString();
+      writeJsonDurable(manifestPath, manifest);
+      throw new Error(`Bound CLI revalidation failed at '${stage}':\n  - ${check.errors.join('\n  - ')}`);
+    }
+  };
+
   try {
+    revalidateCli('pre-run');
+
     // 1. Run requested build classes
     for (const cls of classes.filter((c) => BUILD_CLASSES.includes(c))) {
       await runBuildClass({
@@ -2232,6 +2335,9 @@ export async function runBenchmarkMatrix(opts) {
         completedSet,
         samplesPath,
         cliBinding,
+        executionCliPath,
+        cliExtraEnv,
+        revalidateCli,
         projectDir: absProject,
         taskDir: safeTaskDir,
         target,
@@ -2252,6 +2358,7 @@ export async function runBenchmarkMatrix(opts) {
     });
 
     if (needsInteractiveWork) {
+      revalidateCli('pre-dev-server');
       const devCopyDir = createDisposableProjectCopy({
         projectDir: absProject,
         taskDir: safeTaskDir,
@@ -2271,9 +2378,12 @@ export async function runBenchmarkMatrix(opts) {
         maxJobs: budgets.maxJobs,
         runLabel: 'dev-hmr',
         isolatedCacheDir: devIsolatedCacheDir,
-        extraEnv: cliBinding.isLakeportTiming
-          ? {}
-          : { LAKEPORT_BENCH_POLL_MS: String(pollGranularityMs) },
+        extraEnv: {
+          ...cliExtraEnv,
+          ...(cliBinding.isLakeportTiming
+            ? {}
+            : { LAKEPORT_BENCH_POLL_MS: String(pollGranularityMs) }),
+        },
       });
 
       let dev = null;
@@ -2296,7 +2406,7 @@ export async function runBenchmarkMatrix(opts) {
 
       try {
         dev = await startDevServer({
-          cliPath: cliBinding.cliPath,
+          cliPath: executionCliPath,
           appDir: devCopyDir,
           target,
           taskDir: safeTaskDir,
@@ -2377,6 +2487,10 @@ export async function runBenchmarkMatrix(opts) {
         removeDirSafe(devIsolatedCacheDir, cleanupRegistry);
       }
     }
+
+    revalidateCli('post-run');
+    cliIntegrity.cliUnmodifiedDuringRun = true;
+    cliIntegrity.midRunReplacementDetected = false;
   } finally {
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);
@@ -2387,6 +2501,7 @@ export async function runBenchmarkMatrix(opts) {
   const sourceAfter = hashSourceTree(absProject);
   manifest.sourceTreeAfter = sourceAfter;
   manifest.sourceTreeUnmodified = sourceAfter.treeSha256 === sourceBefore.treeSha256;
+  manifest.cliIntegrity = cliIntegrity;
   manifest.finishedAtIso = new Date().toISOString();
   writeJsonDurable(manifestPath, manifest);
 

@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -362,13 +363,26 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.ok(res.errors.some((e) => e.includes('--require-final rejects non-Lakeport protocol fixture')));
   });
 
-  test('NEGATIVE: replayable CLI build receipt required, rejects modified binary, mismatched SHA, or false signed claim', () => {
+  test('NEGATIVE: replayable CLI build receipt required, rejects modified binary, mismatched SHA, legacy v1, or false signed claim', () => {
     const workDir = join(DEFAULT_TASK_ROOT, `bench-receipt-test-${process.pid}`);
-    mkdirSync(workDir, { recursive: true });
+    const repoDir = join(workDir, 'repo');
+    mkdirSync(join(repoDir, 'packages/lakeport-cli/src'), { recursive: true });
+    const gitEnv = { ...process.env };
+    delete gitEnv.GIT_DIR;
+    delete gitEnv.GIT_WORK_TREE;
+    delete gitEnv.GIT_INDEX_FILE;
+    const runGit = (...args) =>
+      execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', env: gitEnv }).trim();
     try {
+      writeFileSync(join(repoDir, 'packages/lakeport-cli/src/Main.lean'), '-- cli stub\n', 'utf8');
+      runGit('init');
+      runGit('add', '.');
+      runGit('-c', 'user.name=Bench Test', '-c', 'user.email=bench@example.invalid', 'commit', '-m', 'init');
+      const headSha = runGit('rev-parse', 'HEAD');
+
       // Fixture CLI without --non-lakeport-fixture must fail
       assert.throws(
-        () => verifyCliBinding({ cliPath: MOCK_CLI, sourceSha: '549b9516', nonLakeportFixture: false }),
+        () => verifyCliBinding({ cliPath: MOCK_CLI, sourceSha: headSha, nonLakeportFixture: false }),
         /PROTOCOL_FIXTURE_NOT_LAKEPORT/
       );
 
@@ -376,24 +390,49 @@ describe('benchmark harness validator & negative fixture checks', () => {
       const fakeBin = join(workDir, 'fake-lakeport');
       writeFileSync(fakeBin, '#!/bin/sh\necho "lakeport 0.1.0"\n', { mode: 0o755 });
       assert.throws(
-        () => verifyCliBinding({ cliPath: fakeBin, sourceSha: 'deadbeef1234', nonLakeportFixture: false }),
+        () => verifyCliBinding({ cliPath: fakeBin, sourceSha: headSha, nonLakeportFixture: false }),
         /--cli-receipt PATH is required/
       );
 
-      // Valid receipt created via createCliBuildReceipt succeeds with explicit unsigned trust boundary
+      // Legacy v1 receipt must fail with actionable migration diagnostic
+      const legacyPath = join(workDir, 'legacy-v1-receipt.json');
+      writeFileSync(
+        legacyPath,
+        JSON.stringify({
+          schemaVersion: 'lakeport-cli-build-receipt/1',
+          cliPath: fakeBin,
+          sourceSha: headSha,
+        }),
+        'utf8'
+      );
+      assert.throws(
+        () =>
+          verifyCliBinding({
+            cliPath: fakeBin,
+            sourceSha: headSha,
+            cliReceiptPath: legacyPath,
+            nonLakeportFixture: false,
+          }),
+        /legacy schemaVersion 'lakeport-cli-build-receipt\/1'.*capture-build/
+      );
+
+      // Valid manual v2 receipt created via createCliBuildReceipt succeeds for non-final smoke
+      // with explicit operator-asserted-manual unsigned trust boundary (rejected by --require-final)
       const receipt = createCliBuildReceipt({
         cliPath: fakeBin,
-        sourceSha: 'deadbeef1234',
+        sourceRoot: repoDir,
+        sourceSha: headSha,
         sourceTreeDirty: false,
+        inputPaths: ['packages/lakeport-cli/src'],
         toolchain: {
-          compiler: 'lean 4.35.0-rc2 + emcc',
+          compiler: 'lean 4.35.0 + emcc 3.1.44',
           manifestPath: join(FIXTURE_DIR, 'toolchain-manifest.json'),
           manifestSha256: 'c'.repeat(64),
         },
-        buildCommand: 'lake build lakeport',
+        buildCommand: ['bash', 'packages/lakeport-cli/build.sh'],
         buildOutput: {
           exitCode: 0,
-          summary: `Built ${fakeBin}`,
+          summary: `Manual smoke build of ${fakeBin}`,
         },
       });
       const receiptPath = join(workDir, 'cli-receipt.json');
@@ -401,14 +440,15 @@ describe('benchmark harness validator & negative fixture checks', () => {
 
       const binding = verifyCliBinding({
         cliPath: fakeBin,
-        sourceSha: 'deadbeef1234',
+        sourceSha: headSha,
         cliReceiptPath: receiptPath,
         toolchainManifestSha256: receipt.toolchain.manifestSha256,
         nonLakeportFixture: false,
       });
       assert.equal(binding.isLakeportTiming, true);
-      assert.equal(binding.trustBoundary.kind, TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT);
+      assert.equal(binding.trustBoundary.kind, TRUST_BOUNDARY_KINDS.OPERATOR_ASSERTED_LOCAL_RECEIPT);
       assert.equal(binding.trustBoundary.cryptographicallySigned, false);
+      assert.equal(binding.trustBoundary.eligibleForFinal, false);
 
       // Mismatched sourceSha fails
       assert.throws(
@@ -417,6 +457,7 @@ describe('benchmark harness validator & negative fixture checks', () => {
             cliPath: fakeBin,
             sourceSha: 'different9999',
             cliReceiptPath: receiptPath,
+            toolchainManifestSha256: receipt.toolchain.manifestSha256,
             nonLakeportFixture: false,
           }),
         /source SHA mismatch/
@@ -428,8 +469,9 @@ describe('benchmark harness validator & negative fixture checks', () => {
         () =>
           verifyCliBinding({
             cliPath: fakeBin,
-            sourceSha: 'deadbeef1234',
+            sourceSha: headSha,
             cliReceiptPath: receiptPath,
+            toolchainManifestSha256: receipt.toolchain.manifestSha256,
             nonLakeportFixture: false,
           }),
         /binary digest mismatch/
