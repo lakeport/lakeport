@@ -72,6 +72,7 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml
           fi
           python3 tests/workflows/verify_workflows.py
+          python3 tests/workflows/test_verify_workflows.py
 
   c-sanitizers:
     name: Native Motion ASan/UBSan Tests & C FFI Compile Check
@@ -264,3 +265,128 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File packages/lakeport-cli/build.ps1
           & packages/lakeport-cli/bin/lakeport.exe --version
+
+  installer-unix-tests:
+    name: Installer Unix Fixture Tests (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-24.04
+          - target: darwin-arm64
+            os: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate scripts/install.sh syntax (POSIX sh & bash)
+        id: installer_sh_syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n scripts/install.sh
+          bash -n scripts/install.sh
+          if command -v dash >/dev/null 2>&1; then
+            dash -n scripts/install.sh
+          fi
+
+      - name: Run Unix installer fixture suite (test_install_sh.py; synthetic + C loader fixtures)
+        id: installer_sh_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_TEMP:-}" ]; then
+            echo "RUNNER_TEMP must be set to a disk-backed scratch directory" >&2
+            exit 1
+          fi
+          case "$RUNNER_TEMP" in
+            /dev/shm|/dev/shm/*)
+              echo "Refusing /dev/shm RUNNER_TEMP: $RUNNER_TEMP" >&2
+              exit 1
+              ;;
+          esac
+          command -v cc >/dev/null
+          scratch_dir="$RUNNER_TEMP/lakeport-installer-sh-tests"
+          tmp_dir="$RUNNER_TEMP/lakeport-installer-sh-tmp"
+          mkdir -p "$scratch_dir" "$tmp_dir"
+          trap 'rm -rf "$scratch_dir" "$tmp_dir"' EXIT
+          LAKEPORT_TEST_SCRATCH="$scratch_dir" TMPDIR="$tmp_dir" python3 tests/installers/test_install_sh.py
+
+  installer-windows-tests:
+    name: Installer Windows Fixture Tests (WinPS 5.1 & pwsh 7; System32 PE fixtures)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run install.ps1 fixture suite under Windows PowerShell 5.1 (System32 PE fixtures)
+        id: installer_ps1_winps51
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($PSVersionTable.PSEdition -ne "Desktop" -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -lt 1) {
+            throw "Expected Windows PowerShell 5.1 (Desktop), got $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
+          }
+          if (-not $env:RUNNER_TEMP) {
+            throw "RUNNER_TEMP must be set to a disk-backed scratch directory"
+          }
+          $psExe = Join-Path $PSHOME "powershell.exe"
+          if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
+            throw "Expected Windows PowerShell 5.1 executable not found: $psExe"
+          }
+          $scratch = Join-Path $env:RUNNER_TEMP "lakeport-installer-ps1-winps51"
+          $tmp = Join-Path $env:RUNNER_TEMP "lakeport-installer-ps1-winps51-tmp"
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+          $env:TEMP = $tmp
+          $env:TMP = $tmp
+          $rc = 1
+          try {
+            & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/installers/test_install_ps1.ps1 -ScriptPath scripts/install.ps1 -ScratchBase $scratch
+            if ($null -ne $LASTEXITCODE) { $rc = $LASTEXITCODE }
+          } finally {
+            foreach ($dir in @($scratch, $tmp)) {
+              if (Test-Path -LiteralPath $dir) {
+                Remove-Item -LiteralPath $dir -Recurse -Force
+              }
+            }
+          }
+          if ($rc -ne 0) { exit $rc }
+
+      - name: Run install.ps1 fixture suite under PowerShell 7 (System32 PE fixtures)
+        id: installer_ps1_pwsh7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($PSVersionTable.PSEdition -ne "Core" -or $PSVersionTable.PSVersion.Major -lt 7) {
+            throw "Expected PowerShell 7+ (Core), got $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
+          }
+          if (-not $env:RUNNER_TEMP) {
+            throw "RUNNER_TEMP must be set to a disk-backed scratch directory"
+          }
+          $psExe = Join-Path $PSHOME "pwsh.exe"
+          if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
+            throw "Expected PowerShell 7 executable not found: $psExe"
+          }
+          $scratch = Join-Path $env:RUNNER_TEMP "lakeport-installer-ps1-pwsh7"
+          $tmp = Join-Path $env:RUNNER_TEMP "lakeport-installer-ps1-pwsh7-tmp"
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+          $env:TEMP = $tmp
+          $env:TMP = $tmp
+          $rc = 1
+          try {
+            & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/installers/test_install_ps1.ps1 -ScriptPath scripts/install.ps1 -ScratchBase $scratch
+            if ($null -ne $LASTEXITCODE) { $rc = $LASTEXITCODE }
+          } finally {
+            foreach ($dir in @($scratch, $tmp)) {
+              if (Test-Path -LiteralPath $dir) {
+                Remove-Item -LiteralPath $dir -Recurse -Force
+              }
+            }
+          }
+          if ($rc -ne 0) { exit $rc }
