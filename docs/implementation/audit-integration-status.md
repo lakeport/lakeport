@@ -50,6 +50,26 @@ initialization still contains expensive forest scans. Compilation and HMR have
 their own critical paths and correctness gates; neither inherits the placement
 benchmark's speedup.
 
+## Storage compatibility finding pending repair
+
+The web SQLite adapter currently loses integer precision in both directions.
+`packages/lakeport-plugin-storage/src/LakeportStorage/Sqlite.lean:23` exposes a
+Lean `Int`, while `native/web/storage.mjs:235` converts returned `bigint` values
+with `Number(v)` and the request handlers parse JSON numbers. A parent protocol
+canary passed decimal `9007199254740993` into the actual query handler and returned
+that same value as a driver `bigint`; both directions produced `9007199254740992`.
+This is adapter-conversion evidence with an injected driver, not a real SQLite
+execution or Lean proof. Repair requires a shared exact integer wire contract,
+explicit SQLite integer bounds, all-consumer compatibility checks and refusal of
+unsupported values before execution.
+
+At `native/web/storage.mjs:269`, capability reporting also infers persistence and
+WAL from the presence of `navigator.storage.getDirectory`, and declares
+`asyncWorker: true` without checking the injected driver's execution strategy.
+An open-only canary driver plus an OPFS accessor that throws was reported as a
+persistent WAL backend. Those declarations require conservative admission and
+real provider tests; the absence of a bundled provider remains a separate gap.
+
 ## Resource and trust boundary
 
 Local heavy jobs require both host `MemAvailable` and cgroup headroom of at least
