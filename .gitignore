@@ -1,0 +1,143 @@
+# Lakeport repository ignore rules.
+# Only source belongs here. Build outputs, caches, evidence, logs and other
+# regenerable artifacts stay on disk (and in task directories), never in git.
+
+# Machine-local configuration
+/.lakeport/toolchain.json
+/.lakeport/missing-resource-configure/
+.mcp.local.json
+
+# Lean / Lake build outputs
+.lake/
+*.olean
+*.olean.private
+*.olean.server
+*.ilean
+*.ir
+*.c.o.export
+*.trace
+*.hash
+
+# Lakeport CLI caches and outputs (per app and package)
+.lakeport/
+!/.lakeport/
+dist/
+node_modules/
+
+# Native / Wasm / JVM / Android / Apple build outputs
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.wasm
+*.class
+*.dex
+*.apk
+*.aab
+*.idsig
+*.i
+*.d
+*.symbols
+*.symbols.audit
+*.nm
+*link.map
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+.gradle/
+
+# Signing material (development keystores are generated per machine)
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+
+# Archives, logs and captured process output
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.zip
+*.log
+*.stdout
+*.stderr
+
+# Evidence, receipts and review/attempt captures are artifacts
+evidence/
+*-evidence/
+receipts/
+
+# Editors / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+__pycache__/
+*.pyc
+
+# Built CLI binary (packages/lakeport-cli/build.sh regenerates it)
+/packages/lakeport-cli/bin/
+
+# Proof/review campaign captures: attempts, controls, histories and copies
+attempts/
+*-attempts/
+attempt-*/
+history/
+historical/
+logs/
+controls/
+variants/
+objects/
+accepted*/
+preserved*/
+snapshot/
+snapshots/
+*.map.json
+*receipt*.json
+*-receipt.json
+# Campaign/run output records (inputs such as fixtures and required-*.json stay)
+result.json
+results.json
+execution.json
+executions.json
+execution.v*.json
+artifacts.json
+dependencies.json
+scratch-retired.json
+verification.json
+absent-parts.json
+bindings.json
+edits-and-omissions.json
+terminal.json
+closures.json
+
+# Research/proof-campaign trees keep their source (Lean, Markdown, C, scripts,
+# patches) but not generated records.
+experiments/**/*.json
+experiments/**/*.jsonl
+experiments/**/*.txt
+experiments/**/*.map
+packages/lakeport-web/wire2-pure/**/*.json
+packages/lakeport-web/wire2-pure/**/*.txt
+packages/lakeport-web/session2-pure/**/*.json
+packages/lakeport-web/session2-pure/**/*.txt
+!**/lake-manifest.json
+!**/package.json
+!experiments/wire2-design-parent/lp2-stage3-5-wasm-verification-v1.json
+
+# Compiled tool binaries (rebuilt from their Lean sources)
+/tools/lean-verify/bin/
+/examples/css-conformance-gallery/oracle/bin/
+/experiments/context-display-parent/context-activation
+/experiments/context-display-parent/historical/
+/experiments/view-authoring-parent/legacy-entry-control/with-syntax
+.wrangler/
+build/
+
