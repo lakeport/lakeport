@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Independent pure-Python analyzer for `lean4export` 3.1.0 NDJSON proof exports.
+"""Independent pure-Python policy, axiom-closure, and statement-digest analyzer for
+`lean4export` 3.1.0 NDJSON proof exports.
+
+NOTE: This module is a policy/closure/statement-binding analyzer, NOT an independent
+type-checking proof kernel. Type/proof soundness checking is performed by the 6 external
+Lean 4.35.0 kernel binaries (`leanchecker`, `leanchecker-paranoid`, `lean4lean`,
+`nanoda_bin`, `con-leche`, `con-ron`).
 
 Reads exported NDJSON directly (zero Lean runtime or `.olean` execution) to:
-1. Validate metadata (`lean4export` 3.1.0, Lean 4.35.0 git hash).
+1. Validate export structure & metadata (`lean4export` 3.1.0, Lean 4.35.0, no corrupt JSON,
+   no duplicate declarations, no dangling name/level/expr IDs or constant references).
 2. Enumerate every axiom, quotient, theorem, definition, opaque, and inductive declaration.
 3. Compute exact transitive axiom closures by traversing actual exported type/value terms
    (independent of Lean's `exportedAxiomsExt` cache).
-4. Compute canonical SHA-256 digests of each theorem's exact elaborated type expression
-   (binding theorem identity to its logical statement, not merely its name).
+4. Compute canonical alpha-invariant SHA-256 digests of each theorem's exact elaborated type
+   expression (`type_sha256` de Bruijn term-alpha, plus `type_alpha_u_sha256` also normalizing
+   universe parameter names positionally).
 5. Enforce strict permitted-axiom policy (default: `propext`, `Quot.sound`, `Classical.choice`)
    and detect any `sorryAx`, custom axioms, `isUnsafe: true` declarations, or non-safe defs.
 """
@@ -21,6 +29,29 @@ import sys
 from typing import Any
 
 STANDARD_PERMITTED_AXIOMS = frozenset({"propext", "Quot.sound", "Classical.choice"})
+EXPECTED_EXPORTER_NAME = "lean4export"
+EXPECTED_FORMAT_VERSION = "3.1.0"
+EXPECTED_LEAN_VERSION = "4.35.0"
+EXPECTED_LEAN_GITHASH = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+
+
+class MalformedExportError(ValueError):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+def _req_key(obj: dict[str, Any], key: str, line_no: int) -> Any:
+    if key not in obj:
+        raise MalformedExportError("MALFORMED_EXPORT_RECORD", f"line {line_no}: missing key {key!r}")
+    return obj[key]
+
+
+def _req_lookup(table: dict[int, Any], idx: Any, kind: str, line_no: int) -> Any:
+    if not isinstance(idx, int) or idx not in table:
+        raise MalformedExportError("DANGLING_EXPORT_ID", f"line {line_no}: unknown {kind} id {idx!r}")
+    return table[idx]
 
 
 def _parse_ndjson(path: pathlib.Path) -> dict[str, Any]:
@@ -38,157 +69,271 @@ def _parse_ndjson(path: pathlib.Path) -> dict[str, Any]:
     ctors: dict[str, dict[str, Any]] = {}
     recs: dict[str, dict[str, Any]] = {}
     unsafe_decls: list[str] = []
+    seen_decl_names: set[str] = set()
+
+    def register_decl(nm: str, line_no: int) -> None:
+        if nm in seen_decl_names:
+            raise MalformedExportError(
+                "DUPLICATE_EXPORT_DECL",
+                f"line {line_no}: duplicate declaration {nm!r}",
+            )
+        seen_decl_names.add(nm)
 
     # Direct constant references per declaration name
     decl_root_exprs: dict[str, list[int]] = {}
     decl_direct_consts: dict[str, set[str]] = {}
     decl_count = 0
+    non_empty_lines = 0
 
     with path.open("r", encoding="utf-8") as f:
         for line_no, raw in enumerate(f, 1):
             raw = raw.strip()
             if not raw:
                 continue
-            obj = json.loads(raw)
+            non_empty_lines += 1
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError as e:
+                raise MalformedExportError("CORRUPT_EXPORT_JSON", f"line {line_no}: {e}") from e
+            if not isinstance(obj, dict):
+                raise MalformedExportError("CORRUPT_EXPORT_JSON", f"line {line_no}: record is not a JSON object")
+
             if "meta" in obj:
+                if meta is not None:
+                    raise MalformedExportError("INVALID_EXPORT_META", f"line {line_no}: duplicate meta record")
                 meta = obj["meta"]
             elif "in" in obj:
                 nid = obj["in"]
                 if "str" in obj:
-                    pre = names[obj["str"]["pre"]]
-                    s = obj["str"]["str"]
+                    st = obj["str"]
+                    pre = _req_lookup(names, _req_key(st, "pre", line_no), "name", line_no)
+                    s = _req_key(st, "str", line_no)
                     names[nid] = f"{pre}.{s}" if pre else s
                 elif "num" in obj:
-                    pre = names[obj["num"]["pre"]]
-                    i = obj["num"]["i"]
+                    nm_obj = obj["num"]
+                    pre = _req_lookup(names, _req_key(nm_obj, "pre", line_no), "name", line_no)
+                    i = _req_key(nm_obj, "i", line_no)
                     names[nid] = f"{pre}.{i}" if pre else str(i)
                 else:
-                    raise ValueError(f"Unknown name record at line {line_no}: {obj}")
+                    raise MalformedExportError("MALFORMED_EXPORT_RECORD", f"line {line_no}: unknown name record")
             elif "il" in obj:
                 lid = obj["il"]
                 if "param" in obj:
-                    levels[lid] = ("param", names[obj["param"]])
+                    levels[lid] = ("param", _req_lookup(names, obj["param"], "name", line_no))
                 elif "succ" in obj:
+                    _req_lookup(levels, obj["succ"], "level", line_no)
                     levels[lid] = ("succ", obj["succ"])
                 elif "max" in obj:
-                    levels[lid] = ("max", obj["max"][0], obj["max"][1])
+                    pair = obj["max"]
+                    if not isinstance(pair, list) or len(pair) != 2:
+                        raise MalformedExportError("MALFORMED_EXPORT_RECORD", f"line {line_no}: invalid max level")
+                    _req_lookup(levels, pair[0], "level", line_no)
+                    _req_lookup(levels, pair[1], "level", line_no)
+                    levels[lid] = ("max", pair[0], pair[1])
                 elif "imax" in obj:
-                    levels[lid] = ("imax", obj["imax"][0], obj["imax"][1])
+                    pair = obj["imax"]
+                    if not isinstance(pair, list) or len(pair) != 2:
+                        raise MalformedExportError("MALFORMED_EXPORT_RECORD", f"line {line_no}: invalid imax level")
+                    _req_lookup(levels, pair[0], "level", line_no)
+                    _req_lookup(levels, pair[1], "level", line_no)
+                    levels[lid] = ("imax", pair[0], pair[1])
                 else:
-                    raise ValueError(f"Unknown level record at line {line_no}: {obj}")
+                    raise MalformedExportError("MALFORMED_EXPORT_RECORD", f"line {line_no}: unknown level record")
             elif "ie" in obj:
                 eid = obj["ie"]
                 if "bvar" in obj:
                     exprs[eid] = ("bvar", obj["bvar"])
                 elif "sort" in obj:
+                    _req_lookup(levels, obj["sort"], "level", line_no)
                     exprs[eid] = ("sort", obj["sort"])
                 elif "const" in obj:
                     c = obj["const"]
-                    exprs[eid] = ("const", names[c["name"]], tuple(c["us"]))
+                    cname = _req_lookup(names, _req_key(c, "name", line_no), "name", line_no)
+                    us = _req_key(c, "us", line_no)
+                    for u in us:
+                        _req_lookup(levels, u, "level", line_no)
+                    exprs[eid] = ("const", cname, tuple(us))
                 elif "app" in obj:
                     a = obj["app"]
-                    exprs[eid] = ("app", a["fn"], a["arg"])
+                    fn = _req_key(a, "fn", line_no)
+                    arg = _req_key(a, "arg", line_no)
+                    _req_lookup(exprs, fn, "expr", line_no)
+                    _req_lookup(exprs, arg, "expr", line_no)
+                    exprs[eid] = ("app", fn, arg)
                 elif "lam" in obj:
                     l = obj["lam"]
-                    exprs[eid] = ("lam", l["binderInfo"], l["type"], l["body"])
+                    tp = _req_key(l, "type", line_no)
+                    bd = _req_key(l, "body", line_no)
+                    _req_lookup(exprs, tp, "expr", line_no)
+                    _req_lookup(exprs, bd, "expr", line_no)
+                    exprs[eid] = ("lam", _req_key(l, "binderInfo", line_no), tp, bd)
                 elif "forallE" in obj:
                     p = obj["forallE"]
-                    exprs[eid] = ("forallE", p["binderInfo"], p["type"], p["body"])
+                    tp = _req_key(p, "type", line_no)
+                    bd = _req_key(p, "body", line_no)
+                    _req_lookup(exprs, tp, "expr", line_no)
+                    _req_lookup(exprs, bd, "expr", line_no)
+                    exprs[eid] = ("forallE", _req_key(p, "binderInfo", line_no), tp, bd)
                 elif "letE" in obj:
                     lt = obj["letE"]
-                    exprs[eid] = ("letE", bool(lt.get("nondep", False)), lt["type"], lt["value"], lt["body"])
+                    tp = _req_key(lt, "type", line_no)
+                    val = _req_key(lt, "value", line_no)
+                    bd = _req_key(lt, "body", line_no)
+                    _req_lookup(exprs, tp, "expr", line_no)
+                    _req_lookup(exprs, val, "expr", line_no)
+                    _req_lookup(exprs, bd, "expr", line_no)
+                    exprs[eid] = ("letE", bool(lt.get("nondep", False)), tp, val, bd)
                 elif "proj" in obj:
                     pr = obj["proj"]
-                    exprs[eid] = ("proj", names[pr["typeName"]], pr["idx"], pr["struct"])
+                    tn = _req_lookup(names, _req_key(pr, "typeName", line_no), "name", line_no)
+                    st = _req_key(pr, "struct", line_no)
+                    _req_lookup(exprs, st, "expr", line_no)
+                    exprs[eid] = ("proj", tn, _req_key(pr, "idx", line_no), st)
                 elif "natVal" in obj:
                     exprs[eid] = ("natVal", str(obj["natVal"]))
                 elif "strVal" in obj:
                     exprs[eid] = ("strVal", str(obj["strVal"]))
                 elif "mdata" in obj:
                     md = obj["mdata"]
-                    exprs[eid] = ("mdata", md["expr"])
+                    inner = _req_key(md, "expr", line_no)
+                    _req_lookup(exprs, inner, "expr", line_no)
+                    exprs[eid] = ("mdata", inner)
                 else:
-                    raise ValueError(f"Unknown expr record at line {line_no}: {obj}")
+                    raise MalformedExportError("MALFORMED_EXPORT_RECORD", f"line {line_no}: unknown expr record")
             elif "axiom" in obj:
                 a = obj["axiom"]
-                nm = names[a["name"]]
+                nm = _req_lookup(names, _req_key(a, "name", line_no), "name", line_no)
+                tp = _req_key(a, "type", line_no)
+                _req_lookup(exprs, tp, "expr", line_no)
+                register_decl(nm, line_no)
                 axioms[nm] = {
-                    "type": a["type"],
-                    "levelParams": [names[lp] for lp in a.get("levelParams", [])],
+                    "type": tp,
+                    "levelParams": [_req_lookup(names, lp, "name", line_no) for lp in a.get("levelParams", [])],
                     "isUnsafe": bool(a.get("isUnsafe", False)),
                 }
                 if a.get("isUnsafe"):
                     unsafe_decls.append(nm)
-                decl_root_exprs[nm] = [a["type"]]
+                decl_root_exprs[nm] = [tp]
                 decl_count += 1
             elif "thm" in obj:
                 t = obj["thm"]
-                nm = names[t["name"]]
+                nm = _req_lookup(names, _req_key(t, "name", line_no), "name", line_no)
+                tp = _req_key(t, "type", line_no)
+                val = _req_key(t, "value", line_no)
+                _req_lookup(exprs, tp, "expr", line_no)
+                _req_lookup(exprs, val, "expr", line_no)
+                register_decl(nm, line_no)
                 theorems[nm] = {
-                    "type": t["type"],
-                    "value": t["value"],
-                    "levelParams": [names[lp] for lp in t.get("levelParams", [])],
+                    "type": tp,
+                    "value": val,
+                    "levelParams": [_req_lookup(names, lp, "name", line_no) for lp in t.get("levelParams", [])],
                 }
-                decl_root_exprs[nm] = [t["type"], t["value"]]
+                decl_root_exprs[nm] = [tp, val]
                 decl_count += 1
             elif "def" in obj:
                 d = obj["def"]
-                nm = names[d["name"]]
+                nm = _req_lookup(names, _req_key(d, "name", line_no), "name", line_no)
+                tp = _req_key(d, "type", line_no)
+                val = _req_key(d, "value", line_no)
+                _req_lookup(exprs, tp, "expr", line_no)
+                _req_lookup(exprs, val, "expr", line_no)
+                register_decl(nm, line_no)
                 safety = d.get("safety", "safe")
                 defs[nm] = {
-                    "type": d["type"],
-                    "value": d["value"],
+                    "type": tp,
+                    "value": val,
                     "safety": safety,
-                    "levelParams": [names[lp] for lp in d.get("levelParams", [])],
+                    "levelParams": [_req_lookup(names, lp, "name", line_no) for lp in d.get("levelParams", [])],
                 }
                 if safety != "safe":
                     unsafe_decls.append(f"{nm} (safety={safety})")
-                decl_root_exprs[nm] = [d["type"], d["value"]]
+                decl_root_exprs[nm] = [tp, val]
                 decl_count += 1
             elif "opaque" in obj:
                 op = obj["opaque"]
-                nm = names[op["name"]]
+                nm = _req_lookup(names, _req_key(op, "name", line_no), "name", line_no)
+                tp = _req_key(op, "type", line_no)
+                val = _req_key(op, "value", line_no)
+                _req_lookup(exprs, tp, "expr", line_no)
+                _req_lookup(exprs, val, "expr", line_no)
+                register_decl(nm, line_no)
                 opaques[nm] = {
-                    "type": op["type"],
-                    "value": op["value"],
+                    "type": tp,
+                    "value": val,
                     "isUnsafe": bool(op.get("isUnsafe", False)),
-                    "levelParams": [names[lp] for lp in op.get("levelParams", [])],
+                    "levelParams": [_req_lookup(names, lp, "name", line_no) for lp in op.get("levelParams", [])],
                 }
                 if op.get("isUnsafe"):
                     unsafe_decls.append(nm)
-                decl_root_exprs[nm] = [op["type"], op["value"]]
+                decl_root_exprs[nm] = [tp, val]
                 decl_count += 1
             elif "quot" in obj:
                 q = obj["quot"]
-                nm = names[q["name"]]
-                quots[nm] = {"kind": q["kind"], "type": q["type"]}
-                decl_root_exprs[nm] = [q["type"]]
+                nm = _req_lookup(names, _req_key(q, "name", line_no), "name", line_no)
+                tp = _req_key(q, "type", line_no)
+                _req_lookup(exprs, tp, "expr", line_no)
+                register_decl(nm, line_no)
+                quots[nm] = {"kind": _req_key(q, "kind", line_no), "type": tp}
+                decl_root_exprs[nm] = [tp]
                 decl_count += 1
             elif "inductive" in obj:
                 ind = obj["inductive"]
                 decl_count += 1
                 for t in ind.get("types", []):
-                    nm = names[t["name"]]
-                    inductives[nm] = {"type": t["type"], "ctors": [names[c] for c in t.get("ctors", [])]}
+                    nm = _req_lookup(names, _req_key(t, "name", line_no), "name", line_no)
+                    tp = _req_key(t, "type", line_no)
+                    _req_lookup(exprs, tp, "expr", line_no)
+                    register_decl(nm, line_no)
+                    ctor_names = [_req_lookup(names, c, "name", line_no) for c in t.get("ctors", [])]
+                    inductives[nm] = {"type": tp, "ctors": ctor_names}
                     if t.get("isUnsafe"):
                         unsafe_decls.append(nm)
-                    decl_root_exprs[nm] = [t["type"]]
-                    decl_direct_consts.setdefault(nm, set()).update(inductives[nm]["ctors"])
+                    decl_root_exprs[nm] = [tp]
+                    decl_direct_consts.setdefault(nm, set()).update(ctor_names)
                 for c in ind.get("ctors", []):
-                    nm = names[c["name"]]
-                    ctors[nm] = {"type": c["type"], "induct": names[c["induct"]]}
+                    nm = _req_lookup(names, _req_key(c, "name", line_no), "name", line_no)
+                    tp = _req_key(c, "type", line_no)
+                    _req_lookup(exprs, tp, "expr", line_no)
+                    register_decl(nm, line_no)
+                    ctors[nm] = {"type": tp, "induct": _req_lookup(names, _req_key(c, "induct", line_no), "name", line_no)}
                     if c.get("isUnsafe"):
                         unsafe_decls.append(nm)
-                    decl_root_exprs[nm] = [c["type"]]
+                    decl_root_exprs[nm] = [tp]
                 for r in ind.get("recs", []):
-                    nm = names[r["name"]]
+                    nm = _req_lookup(names, _req_key(r, "name", line_no), "name", line_no)
+                    tp = _req_key(r, "type", line_no)
+                    _req_lookup(exprs, tp, "expr", line_no)
+                    register_decl(nm, line_no)
                     rule_exprs = [rule["rhs"] for rule in r.get("rules", []) if "rhs" in rule]
-                    recs[nm] = {"type": r["type"], "rules": len(rule_exprs)}
+                    for reid in rule_exprs:
+                        _req_lookup(exprs, reid, "expr", line_no)
+                    recs[nm] = {"type": tp, "rules": len(rule_exprs)}
                     if r.get("isUnsafe"):
                         unsafe_decls.append(nm)
-                    decl_root_exprs[nm] = [r["type"]] + rule_exprs
+                    decl_root_exprs[nm] = [tp] + rule_exprs
             else:
-                raise ValueError(f"Unknown top-level record at line {line_no}: {list(obj.keys())}")
+                raise MalformedExportError(
+                    "MALFORMED_EXPORT_RECORD",
+                    f"line {line_no}: unknown top-level record keys {list(obj.keys())}",
+                )
+
+    if non_empty_lines == 0:
+        raise MalformedExportError("EMPTY_EXPORT", f"{path} is empty")
+    if not isinstance(meta, dict):
+        raise MalformedExportError("INVALID_EXPORT_META", "export is missing top-level meta record")
+    exp_meta = meta.get("exporter") or {}
+    fmt_meta = meta.get("format") or {}
+    lean_meta = meta.get("lean") or {}
+    if (
+        exp_meta.get("name") != EXPECTED_EXPORTER_NAME
+        or fmt_meta.get("version") != EXPECTED_FORMAT_VERSION
+        or lean_meta.get("version") != EXPECTED_LEAN_VERSION
+        or lean_meta.get("githash") != EXPECTED_LEAN_GITHASH
+    ):
+        raise MalformedExportError(
+            "INVALID_EXPORT_META",
+            f"unexpected export meta: {meta!r}",
+        )
 
     return {
         "meta": meta,
@@ -203,6 +348,7 @@ def _parse_ndjson(path: pathlib.Path) -> dict[str, Any]:
         "inductives": inductives,
         "ctors": ctors,
         "recs": recs,
+        "all_decl_names": seen_decl_names,
         "unsafe_decls": unsafe_decls,
         "decl_root_exprs": decl_root_exprs,
         "decl_direct_consts": decl_direct_consts,
@@ -242,7 +388,12 @@ def _collect_expr_consts(exprs: dict[int, tuple[Any, ...]], root_ids: list[int])
     return out
 
 
-def _canonical_level_digest(levels: dict[int, tuple[Any, ...]], lid: int, cache: dict[int, str]) -> str:
+def _canonical_level_digest(
+    levels: dict[int, tuple[Any, ...]],
+    lid: int,
+    cache: dict[int, str],
+    param_map: dict[str, int] | None = None,
+) -> str:
     if lid in cache:
         return cache[lid]
     # Iterative post-order
@@ -256,7 +407,10 @@ def _canonical_level_digest(levels: dict[int, tuple[Any, ...]], lid: int, cache:
         if tag == "zero":
             cache[cur] = "L0"
         elif tag == "param":
-            cache[cur] = f"LP({node[1]})"
+            if param_map is not None and node[1] in param_map:
+                cache[cur] = f"LPI({param_map[node[1]]})"
+            else:
+                cache[cur] = f"LP({node[1]})"
         elif tag == "succ":
             if not expanded:
                 stack.append((cur, True))
@@ -281,6 +435,7 @@ def _canonical_expr_digest(
     eid: int,
     ecache: dict[int, str],
     lcache: dict[int, str],
+    param_map: dict[str, int] | None = None,
 ) -> str:
     """Alpha-invariant structural Merkle SHA-256 digest of a Lean kernel expression
     (de Bruijn indices; binder names omitted so renaming bound variables does not alter the logical statement)."""
@@ -297,10 +452,10 @@ def _canonical_expr_digest(
             raw = f"bvar:{node[1]}"
             ecache[cur] = hashlib.sha256(raw.encode()).hexdigest()
         elif tag == "sort":
-            ld = _canonical_level_digest(levels, node[1], lcache)
+            ld = _canonical_level_digest(levels, node[1], lcache, param_map=param_map)
             ecache[cur] = hashlib.sha256(f"sort:{ld}".encode()).hexdigest()
         elif tag == "const":
-            us = ",".join(_canonical_level_digest(levels, u, lcache) for u in node[2])
+            us = ",".join(_canonical_level_digest(levels, u, lcache, param_map=param_map) for u in node[2])
             ecache[cur] = hashlib.sha256(f"const:{node[1]}[{us}]".encode()).hexdigest()
         elif tag == "natVal":
             ecache[cur] = hashlib.sha256(f"nat:{node[1]}".encode()).hexdigest()
@@ -360,6 +515,7 @@ def analyze_export(
     exprs = parsed["exprs"]
     levels = parsed["levels"]
     axioms_set = set(parsed["axioms"].keys())
+    all_decl_names: set[str] = parsed["all_decl_names"]
     decl_root_exprs = parsed["decl_root_exprs"]
     decl_direct_consts = parsed["decl_direct_consts"]
 
@@ -388,6 +544,7 @@ def analyze_export(
     subject_results: dict[str, dict[str, Any]] = {}
     missing_subjects: list[str] = []
     forbidden_axiom_subjects: dict[str, list[str]] = {}
+    dangling_const_refs: set[str] = set()
     union_axioms: set[str] = set()
 
     # Memoize per-constant reachable axioms via DFS with cycle handling
@@ -402,6 +559,8 @@ def analyze_export(
         used_opaques: set[str] = set()
         while queue:
             cur = queue.pop()
+            if cur not in all_decl_names:
+                dangling_const_refs.add(cur)
             if cur in axioms_set:
                 used_axioms.add(cur)
             if cur in parsed["opaques"]:
@@ -417,17 +576,26 @@ def analyze_export(
             forbidden_axiom_subjects[subj] = extra
         thm_info = parsed["theorems"][subj]
         type_digest = _canonical_expr_digest(exprs, levels, thm_info["type"], ecache, lcache)
+        lparams = thm_info["levelParams"]
+        if lparams:
+            pmap = {lp: idx for idx, lp in enumerate(lparams)}
+            u_body = _canonical_expr_digest(exprs, levels, thm_info["type"], {}, {}, param_map=pmap)
+            type_alpha_u = hashlib.sha256(f"u{len(lparams)}:{u_body}".encode()).hexdigest()
+        else:
+            type_alpha_u = hashlib.sha256(f"u0:{type_digest}".encode()).hexdigest()
         subject_results[subj] = {
             "axioms": sorted_ax,
             "extra_axioms": extra,
             "type_sha256": type_digest,
-            "level_params": thm_info["levelParams"],
+            "type_alpha_u_sha256": type_alpha_u,
+            "level_params": lparams,
             "transitive_decls": len(visited),
             "used_opaques": sorted(used_opaques),
         }
 
     all_exported_axioms = sorted(axioms_set)
     extra_exported_axioms = sorted(axioms_set - permitted_axioms)
+    dangling_sorted = sorted(dangling_const_refs)
 
     return {
         "export_path": str(ndjson_path),
@@ -446,6 +614,7 @@ def analyze_export(
         "all_axioms_in_export": all_exported_axioms,
         "extra_axioms_in_export": extra_exported_axioms,
         "unsafe_decls_in_export": sorted(parsed["unsafe_decls"]),
+        "dangling_const_refs": dangling_sorted,
         "subjects_requested": len(subjects),
         "subjects_verified": len(subject_results),
         "missing_subjects": missing_subjects,
@@ -456,6 +625,7 @@ def analyze_export(
             and len(forbidden_axiom_subjects) == 0
             and len(extra_exported_axioms) == 0
             and len(parsed["unsafe_decls"]) == 0
+            and len(dangling_sorted) == 0
         ),
         "subjects": subject_results,
     }

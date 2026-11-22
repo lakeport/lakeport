@@ -32,6 +32,41 @@ private def isHelperDecl (n : Name) : Bool :=
   s.endsWith ".elim" || hasSubstr s "._sunfold" ||
   hasSubstr s "._unary" || hasSubstr s ".induct"
 
+private def isStructPropProj (env : Environment) (cName : Name) (val : Expr) : Bool :=
+  match cName with
+  | .str parent _ =>
+    match env.find? parent with
+    | some (.inductInfo ind) =>
+      if ind.ctors.length != 1 then
+        false
+      else
+        let rec stripLams : Expr → Expr
+          | .lam _ _ b _ => stripLams b
+          | e => e
+        match stripLams val with
+        | .proj sName _ _ => sName == ind.name
+        | e =>
+          match e.getAppFn with
+          | .const fn _ => fn == ind.name ++ `casesOn || fn == ind.name ++ `rec
+          | _ => false
+    | _ => false
+  | _ => false
+
+private def classifyTheorem (env : Environment) (cName : Name) (val : Expr) : String :=
+  if isHelperDecl cName then
+    "compiler_helper"
+  else if cName.toString.endsWith ".inj" then
+    match cName with
+    | .str parent _ =>
+      match env.find? parent with
+      | some (.ctorInfo _) => "ctor_inj"
+      | _ => "user_theorem"
+    | _ => "user_theorem"
+  else if isStructPropProj env cName val then
+    "struct_prop_proj"
+  else
+    "user_theorem"
+
 /-- Collect axioms by directly walking kernel constant bodies with a shared memo table.
     Always uses `loadExts := false` (zero module initializers executed). -/
 private partial def collectAxiomsRec (env : Environment) (c : Name) :
@@ -80,6 +115,7 @@ def main (args : List String) : IO UInt32 := do
   let modNames := args.toArray.map fun s => s.splitOn "." |>.foldl Name.str .anonymous
   let imports := modNames.map fun m => { module := m : Import }
   -- Strictly loadExts := false: NEVER executes module environment extension initializers
+  -- level := OLeanLevel.private (default) loads private proof bodies without running initializers
   let env ← Lean.importModules imports {} (trustLevel := 0) (loadExts := false)
   let env := env.setExporting false
   IO.println "{"
@@ -98,9 +134,10 @@ def main (args : List String) : IO UInt32 := do
     let mut thmEntries : Array String := #[]
     for cName in modData.constNames do
       match env.find? cName with
-      | some (.thmInfo _) =>
+      | some (.thmInfo v) =>
         let isPriv := isPrivateName cName
         let isHelper := isHelperDecl cName
+        let helperKind := classifyTheorem env cName v.value
         let (axsRaw, nextCache) := (collectAxiomsRec env cName).run axCache
         axCache := nextCache
         let axs := axsRaw.map Name.toString
@@ -111,6 +148,7 @@ def main (args : List String) : IO UInt32 := do
           "\"name\":" ++ jsonStr cStr ++ "," ++
           "\"private\":" ++ (if isPriv then "true" else "false") ++ "," ++
           "\"helper\":" ++ (if isHelper then "true" else "false") ++ "," ++
+          "\"helper_kind\":" ++ jsonStr helperKind ++ "," ++
           "\"axioms\":" ++ jsonStrArray axs ++
           "}"
         thmEntries := thmEntries.push entry

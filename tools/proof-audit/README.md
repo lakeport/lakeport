@@ -2,18 +2,21 @@
 
 Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-closure inventory, exact kernel axiom closure audit, independent multi-kernel NDJSON replay, offline receipt verification, and rejecting canary suite.
 
-> **Scope & Trust Boundary:** Independent logical kernel replay checks Lean proof terms and exact transitive axiom closures (`["propext", "Quot.sound", "Classical.choice"]`) against exported `lean4export 3.1.0` NDJSON files. It does **not** prove C/Wasm runtime conformance, native/iOS/Android/Web runtime behavior, or the soundness of `@[extern]` / `@[implemented_by]` / `unsafe` / `partial` runtime code. Those remain separate verification gates.
+> **Scope & Trust Boundary:** Independent logical kernel replay checks Lean proof terms and exact transitive axiom closures (`["propext", "Quot.sound", "Classical.choice"]`) against exported `lean4export 3.1.0` NDJSON files. It does **not** prove C/Wasm runtime conformance, native/iOS/Android/Web runtime behavior, or the soundness of `@[extern]` / `@[implemented_by]` / `unsafe` / `partial` runtime code. Those remain separate verification gates. `ndjson_axioms.py` is a pure-Python policy, closure, and statement-digest analyzer — **not** an independent type-checking kernel.
 
 ## Scripts
 
-1. [`inventory.py`](inventory.py) — Pre-check static inventory and classification of all 30 Lean packages under `packages/` (including the 28 historical packages from Doc 263 plus `lakeport-cli` and `lakeport-shadcn`), M7 initializer/metaprogram/FFI scan, pinned toolchain & `bwrap` probe, and full `SHA-256` source manifest (`evidence/inventory.json`, `evidence/source-manifest.json`).
+1. [`inventory.py`](inventory.py) — Pre-check static inventory and classification of all 30 Lean packages under `packages/` (including the 28 historical packages from Doc 263 plus `lakeport-cli` and `lakeport-shadcn`), M7 initializer/metaprogram/FFI scan, pinned toolchain & `bwrap` probe, and full `SHA-256` source manifest (`inventory.json`, `source-manifest.json`). Supports `--out-dir` so continuation runs preserve historical `549b9516` evidence untouched.
    - Classification of public/runtime/proof targets vs deliberate negative/canary fixtures is locked **before** running any compiler or checker; failing current proofs are never reclassified as archived.
-2. [`inspect_module.lean`](inspect_module.lean) — Lean 4.35.0 module inspector using `Lean.importModules ... (trustLevel := 0) (loadExts := false)` (does not execute module environment extension initializers) to enumerate every elaborated `thmInfo`, local `axiom`/`opaque`/non-safe def, and exact body-walked transitive axiom closure per module.
-3. [`ndjson_axioms.py`](ndjson_axioms.py) — Pure-Python independent parser for `lean4export 3.1.0` NDJSON exports (zero Lean runtime or `.olean` execution). Recomputes exact transitive axiom closures directly from exported proof/type expressions, computes alpha-invariant Merkle `type_sha256` digests for every theorem statement, and enforces the strict permitted-axiom policy.
-4. [`audit.py`](audit.py) — Sequential, lock-respecting, resource-guarded runner:
-   - Acquires `/home/ubuntu/.cache/lakeport/locks/pure-compile.lock` then `/home/ubuntu/.cache/lakeport/locks/lean-build.lock` in exact protocol order for every `lean -j1` compilation.
-   - Runs strictly **one** Lean compiler or external checker process at a time (`lean -j1`, `con-leche --verified --jobs=1`, `con-ron --verified --jobs=1`, `nanoda_bin` with `num_threads: 1` and `unpermitted_axiom_hard_error: true`).
-   - Enforces host `MemAvailable >= 16 GiB`, cgroup headroom `>= 16 GiB`, unchanged cgroup `oom_kill`, and disk free `>= 10 GiB` before every step. All caches/oleans/exports/`TMPDIR` live disk-backed under `/home/ubuntu/.cache/lakeport/tasks/proof-audit` (never `/dev/shm`).
+2. [`inspect_module.lean`](inspect_module.lean) — Lean 4.35.0 module inspector using `Lean.importModules ... (trustLevel := 0) (loadExts := false)` (never calls `enableInitializersExecution` and does not load environment extensions) to enumerate every elaborated `thmInfo`, classify pure-kernel `helper_kind` (`user_theorem`, `ctor_inj`, `struct_prop_proj`, `compiler_helper`), list local `axiom`/`opaque`/non-safe defs, and compute exact body-walked transitive axiom closures per module.
+3. [`ndjson_axioms.py`](ndjson_axioms.py) — Pure-Python policy & statement-digest analyzer for `lean4export 3.1.0` NDJSON exports (zero Lean runtime or `.olean` execution; **not** an independent kernel). Strictly rejects malformed/corrupt NDJSON (`MalformedExportError`), detects dangling constant references, recomputes exact transitive axiom closures directly from exported proof/type expressions, computes alpha-invariant `type_sha256` and universe-alpha `type_alpha_u_sha256` digests for every theorem statement, and enforces the strict permitted-axiom policy.
+4. [`audit.py`](audit.py) — Sequential, lock-respecting, resource-guarded runner emitting schema `/2` receipts:
+   - Acquires `/home/ubuntu/.cache/lakeport/locks/pure-compile.lock` then `/home/ubuntu/.cache/lakeport/locks/lean-build.lock` in exact protocol order via **non-blocking** `flock(2)` (`LOCK_EX | LOCK_NB` per bundle/package/harness unit, releasing cleanly between units; fallback `/usr/bin/flock -E 75 -n`). Contention exits cleanly with code `3` (`LOCK_BUSY_REFUSAL`, zero wait/poll loops).
+   - Runs strictly **one** Lean compiler, inspector, exporter, or external checker process at a time (`lean -j1`, `con-leche --verified --jobs=1`, `con-ron --verified --jobs=1`, `nanoda_bin` with `num_threads: 1` and `unpermitted_axiom_hard_error: true`).
+   - Enforces BOTH host `MemAvailable >= 16 GiB` AND raw cgroup `memory.max - memory.current >= 16 GiB`, unchanged cgroup `oom_kill`, and disk free `>= 10 GiB` before every heavy launch (fail-closed `ResourceGuardHalt`, exit code `2`, zero polling loops).
+   - Enforces a **process-group** RSS watchdog (`--rss-limit-mb`, default `4096 MiB`, summing `VmRSS` across child processes under `flock`) and walltime timeout; records `budget_refused` explicitly and never claims PASS on refusal, timeout, or upstream checker crash.
+   - All caches/oleans/exports/logs/`TMPDIR` live disk-backed under `/home/ubuntu/.cache/lakeport/tasks/...` (never `/dev/shm`). Supports `--borrow-olean-dir` for hash-verified read-only borrowing from a prior cache without mutating it.
+   - Emits `transitive_source_files`, `toolchain.checker_binaries`, per-kernel `binary_sha256`/`cmd`/`status`/`log_path`, and explicit package `coverage_scope` (`complete_library`, `complete_library_excl_example_bound`, `selected_proof_module_only`, `no_library_modules_test_only`).
    - Replays exported NDJSON sequentially through all 6 bundled Lean 4.35.0 independent kernels:
      1. `leanchecker --silent --from-export <export.ndjson>`
      2. `leanchecker-paranoid --silent --from-export <export.ndjson>`
@@ -22,31 +25,45 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
      5. `con-leche --verified --jobs=1 <export.ndjson>`
      6. `con-ron --verified --jobs=1 <export.ndjson>`
    - `--require-sandbox` fails closed if `bwrap` user/net namespace isolation is unavailable on the host (never silently downgrades).
-5. [`verify_receipt.py`](verify_receipt.py) — Offline verifier that re-hashes toolchain binaries, `.lean` source files, and `.ndjson` exports, re-parses the NDJSON to check every subject's `type_sha256` and exact axiom closure, checks kernel outcomes, and fails closed on `--require-sandbox`.
-6. [`run_canaries.py`](run_canaries.py) — Runs 6 rejecting canaries (`stale_export`, `wrong_subject`, `tampered_manifest`, `forbidden_axiom_sorry`, `forbidden_axiom_custom`, `sandbox_fail_closed`) in an isolated scratch directory and records structured evidence in `evidence/canaries.json`.
-7. [`summarize.py`](summarize.py) — Aggregates all receipts into `evidence/audit-summary.json` with a complete `SHA-256` receipt index.
+5. [`verify_receipt.py`](verify_receipt.py) — Offline verifier supporting both historical `/1` and hardened `/2` receipts. Re-hashes toolchain & checker binaries, direct `.lean` sources, transitive import sources (`STALE_TRANSITIVE_SOURCE_SHA256`), and `.ndjson` exports; catches malformed/corrupt exports cleanly; re-verifies every subject's `type_sha256`, `type_alpha_u_sha256`, and axiom closure; checks kernel outcomes; never reports `verified: true` when the export file is missing/pruned; and fails closed on `--require-sandbox`.
+6. [`run_canaries.py`](run_canaries.py) — Runs 10 rejecting canaries (`stale_export`, `wrong_subject`, `tampered_manifest`, `forbidden_axiom_sorry`, `forbidden_axiom_custom`, `sandbox_fail_closed`, `transitive_import_stale`, `malformed_corrupt_export`, `pruned_export_not_pass`, `initializer_load_exts_boundary`) in an isolated scratch directory and records structured evidence in `canaries.json`.
+7. [`summarize.py`](summarize.py) — Aggregates receipts into `<evidence-dir>/audit-summary.json` with a complete `SHA-256` receipt index, explicit `coverage_scope` and `checker_limits` accounting, and optional `--historical-dir` reconciliation that tags unchanged historical receipts without ever renaming them as current.
 
 ## Usage
 
 ```bash
-# 1. Pre-check inventory & source hash manifest
-python3 tools/proof-audit/inventory.py
+# 1. Pre-check inventory & source hash manifest for a continuation revision
+python3 tools/proof-audit/inventory.py --out-dir tools/proof-audit/evidence/continuation-7639fbb7
 
-# 2. Priority Tier 1 bundles + test harnesses + core/host/cli packages (6 independent kernels)
-python3 tools/proof-audit/audit.py --priority-bundles --test-harnesses --packages lakeport-cli,lakeport-core,lakeport-host
+# 2. Priority bundles + test harnesses + packages (6 independent kernels, 4 GiB RSS cap, read-only borrow)
+python3 tools/proof-audit/audit.py \
+  --cache-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit-cont \
+  --borrow-olean-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit/olean \
+  --evidence-dir tools/proof-audit/evidence/continuation-7639fbb7 \
+  --rss-limit-mb 4096 \
+  --priority-bundles --packages lakeport-cli
 
 # 3. Audit remaining packages sequentially (one compiler/checker at a time)
-python3 tools/proof-audit/audit.py --packages lakeport-codec,lakeport-signals,lakeport-data-codec,lakeport-memo,lakeport-app,lakeport-app-memo,lakeport-producer,lakeport-command-bytes
+python3 tools/proof-audit/audit.py \
+  --cache-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit-cont \
+  --borrow-olean-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit/olean \
+  --evidence-dir tools/proof-audit/evidence/continuation-7639fbb7 \
+  --rss-limit-mb 4096 \
+  --packages lakeport-router,lakeport-effects,lakeport-virtual,lakeport-primitives,lakeport-shadcn
 
 # 4. Run rejecting canary suite
-python3 tools/proof-audit/run_canaries.py
+python3 tools/proof-audit/run_canaries.py --evidence-dir tools/proof-audit/evidence/continuation-7639fbb7
 
-# 5. Offline verify a kept bundle receipt
-python3 tools/proof-audit/verify_receipt.py tools/proof-audit/evidence/bundles/scheduler.json
-python3 tools/proof-audit/verify_receipt.py tools/proof-audit/evidence/bundles/renderer_fast_placement.json
+# 5. Offline verify kept bundle receipts (enforce transitive source closure on v2)
+python3 tools/proof-audit/verify_receipt.py --require-transitive-sources \
+  tools/proof-audit/evidence/continuation-7639fbb7/bundles/scheduler.json
+python3 tools/proof-audit/verify_receipt.py --require-transitive-sources \
+  tools/proof-audit/evidence/continuation-7639fbb7/bundles/renderer_fast_placement.json
 
-# 6. Aggregate summary & receipt SHA-256 index
-python3 tools/proof-audit/summarize.py
+# 6. Aggregate summary & receipt SHA-256 index (preserving historical provenance)
+python3 tools/proof-audit/summarize.py \
+  --evidence-dir tools/proof-audit/evidence/continuation-7639fbb7 \
+  --historical-dir tools/proof-audit/evidence
 ```
 
 ## Sandbox Status (`bwrap`)

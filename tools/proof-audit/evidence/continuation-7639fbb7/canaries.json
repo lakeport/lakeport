@@ -1,0 +1,124 @@
+{
+  "schema": "lakeport.proof-audit.canaries/2",
+  "generated_at_utc": "2026-11-22T23:12:27.790010+00:00",
+  "mode": "offline_pure_python_only",
+  "resources_at_start": {
+    "mem_available_gib": 44.33,
+    "cgroup_headroom_gib": 18.72,
+    "cgroup_effective_headroom_gib": 38.11,
+    "cgroup_anon_gib": 6.82,
+    "cgroup_oom_kill": 11,
+    "disk_free_gib": 46.02
+  },
+  "all_canaries_rejected_as_expected": true,
+  "canaries": {
+    "baseline_clean_control": {
+      "passed": true,
+      "receipt": "tools/proof-audit/evidence/continuation-7639fbb7/bundles/renderer_fast_placement.json"
+    },
+    "stale_export": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "STALE_SOURCE_SHA256"
+      ],
+      "errors": [
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit-cont/canaries/stale_export/FastPlacement.lean: receipt=e68ac3f9ed323c914fa1b1699635bddf72db849b22c34a259a4627b5c84e99b8, disk=eb113d1252ae7ea0cead4c50513560d826b45ec03812726104346e76fdc11455"
+        }
+      ]
+    },
+    "wrong_subject": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "MISSING_SUBJECT",
+        "WRONG_SUBJECT_TYPE_DIGEST"
+      ],
+      "errors": [
+        {
+          "code": "MISSING_SUBJECT",
+          "detail": [
+            "LakeportCanary.nonexistent_subject"
+          ]
+        },
+        {
+          "code": "WRONG_SUBJECT_TYPE_DIGEST",
+          "detail": "Lakeport.Host.Renderer.Complete.SemanticBaseline_observedNode: expected=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, got=926e13bd7f5219e4feadca7c14e3a57e5b7174f224db3abe26b8db768ffd2ee2"
+        }
+      ]
+    },
+    "tampered_manifest": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "MANIFEST_DIGEST_MISMATCH"
+      ],
+      "errors": [
+        {
+          "code": "MANIFEST_DIGEST_MISMATCH",
+          "detail": "export_sha256 mismatch: receipt=08385198705efe25426401323d49c173a0bd1e4207f2bb6d53b3fa4e9bb53422, disk=f8385198705efe25426401323d49c173a0bd1e4207f2bb6d53b3fa4e9bb53422"
+        }
+      ]
+    },
+    "forbidden_axiom_sorry": {
+      "rejected_as_expected": true,
+      "ndjson_policy_ok": false,
+      "ndjson_extra_axioms": [
+        "sorryAx"
+      ],
+      "ndjson_forbidden_subjects": {
+        "canary_sorry": [
+          "sorryAx"
+        ]
+      },
+      "nanoda": "unrun_offline_mode"
+    },
+    "forbidden_axiom_custom": {
+      "rejected_as_expected": true,
+      "ndjson_policy_ok": false,
+      "ndjson_extra_axioms": [
+        "LakeportCanary.bogus"
+      ],
+      "ndjson_forbidden_subjects": {
+        "canary_custom": [
+          "LakeportCanary.bogus"
+        ]
+      },
+      "nanoda": "unrun_offline_mode"
+    },
+    "sandbox_fail_closed": {
+      "rejected_as_expected": true,
+      "audit_rc": 1,
+      "audit_err": "Traceback (most recent call last):\n  File \"/home/ubuntu/.t3/worktrees/lakeport/t3-0d12d2c5/tools/proof-audit/audit.py\", line 1754, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/home/ubuntu/.t3/worktrees/lakeport/t3-0d12d2c5/tools/proof-audit/audit.py\", line 1694, in main\n    auditor = ProofAuditor(\n              ^^^^^^^^^^^^^\n  File \"/home/ubuntu/.t3/worktrees/lakep",
+      "verify_receipt_error_codes": [
+        "FAIL_CLOSED_SANDBOX_REQUIRED"
+      ]
+    },
+    "transitive_import_stale": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "STALE_TRANSITIVE_SOURCE_SHA256"
+      ]
+    },
+    "malformed_corrupt_export": {
+      "rejected_as_expected": true,
+      "bad_json_error_codes": [
+        "CORRUPT_EXPORT_JSON"
+      ],
+      "dangling_ref_error_codes": [
+        "DANGLING_CONST_REF",
+        "WRONG_SUBJECT_TYPE_DIGEST"
+      ]
+    },
+    "pruned_export_not_pass": {
+      "rejected_as_expected": true,
+      "strict_error_codes": [
+        "MISSING_EXPORT_FILE"
+      ],
+      "allow_pruned_verified": false,
+      "allow_pruned_export_status": "missing_or_pruned",
+      "allow_pruned_warning_codes": [
+        "PRUNED_EXPORT_NOT_REVERIFIED"
+      ]
+    }
+  }
+}
