@@ -1,0 +1,1010 @@
+{
+  "schema": "lakeport.docs-hygiene-baseline/1",
+  "source_baseline_sha": "850eee9506a25189d43d5612b544fc4492fbc21b",
+  "note": "Explicit exact historical missing-link and duplicate-prefix baseline. Do NOT use prose words like 'archived' to bypass checks; any new missing link, extra occurrence, out-of-repo path, or new duplicate numbered doc ID outside this exact inventory fails docs hygiene.",
+  "missing_links": [
+    {
+      "file": "docs/architecture.md",
+      "target": "../experiments/composition/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/architecture.md",
+      "target": "../experiments/review/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation-roadmap.md",
+      "target": "../experiments/review/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation-roadmap.md",
+      "target": "../experiments/review/verify.py",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/01-discovery-pilot.md",
+      "target": "../../experiments/discovery/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/01-discovery-pilot.md",
+      "target": "../../experiments/discovery/evidence/context.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/02-web-runtime-pilot.md",
+      "target": "../../experiments/web-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/05-app-slice.md",
+      "target": "../../experiments/app-slice/evidence/audit.log",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/05-app-slice.md",
+      "target": "../../experiments/app-slice/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/07-app-review.md",
+      "target": "../../experiments/app-review/Trace.lean",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/07-app-review.md",
+      "target": "../../experiments/app-review/evidence/audit.log",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/07-app-review.md",
+      "target": "../../experiments/app-review/evidence/checks.json",
+      "reason": "missing",
+      "count": 2
+    },
+    {
+      "file": "docs/implementation/07-app-review.md",
+      "target": "../../experiments/app-review/evidence/trace.log",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/10-web-abi.md",
+      "target": "../../experiments/web-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/105-session2-pure-review.md",
+      "target": "../../experiments/session2-pure-review/",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/105-session2-pure-review.md",
+      "target": "../../experiments/session2-pure-review/inventory.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/105-session2-pure-review.md",
+      "target": "../../experiments/session2-pure-review/inventory.sha256",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-121-dependency-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-diagnostic-fragments-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-editor-raw-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-expansion-source-review.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-final-audit-aggregation-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-metadata-additional-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-real-focused-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-terminal-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/per-child-unkeyed-exact-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-module-chain/per-child-keyed-shadow/REPORT.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/106-keyed-authoring-parent-acceptance.md",
+      "target": "../../experiments/view-module-chain/per-child-keyed-shadow/attempt-dw670fzy/receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/111-keyed-runtime-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/keyed-runtime-final-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/111-keyed-runtime-parent-acceptance.md",
+      "target": "../../experiments/view-module-chain/keyed-runtime-trial/REPORT.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/111-keyed-runtime-parent-acceptance.md",
+      "target": "../../experiments/view-module-chain/keyed-runtime-trial/attempt-_nevjkzs/receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/12-core-v0.md",
+      "target": "../../packages/lakeport-core/evidence/Context.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/12-core-v0.md",
+      "target": "../../packages/lakeport-core/evidence/checks.json",
+      "reason": "missing",
+      "count": 2
+    },
+    {
+      "file": "docs/implementation/14-web-reentry.md",
+      "target": "../../experiments/web-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/146-windows-native-target-and-directwrite-oracle.md",
+      "target": "../../evidence/windows-runtime-audit-20261113/RECEIPT.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/146-windows-native-target-and-directwrite-oracle.md",
+      "target": "../../packages/lakeport-desktop/evidence/windows-canary-pixel-counts.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/146-windows-native-target-and-directwrite-oracle.md",
+      "target": "../../packages/lakeport-desktop/evidence/windows-oracle-report.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/146-windows-native-target-and-directwrite-oracle.md",
+      "target": "../../packages/lakeport-desktop/evidence/windows-package-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/150-native-plugins-and-transport-coverage.md",
+      "target": "../../evidence/plugin-packaging-20261115/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/150-native-plugins-and-transport-coverage.md",
+      "target": "../../evidence/wave2-recovery-20261115",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/153-package-ecosystem-catalog.md",
+      "target": "../../evidence/package-catalog-20261115/catalog.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/153-package-ecosystem-catalog.md",
+      "target": "../../evidence/package-catalog-20261115/rankings.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/actual-browser-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/artifact-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/candidate-replay.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/original-replay.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/pack-candidate-replay.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/raw-terminal-process.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/lp2-upload-stack-20261116/wirepack-candidate-replay.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/pack-stack-20261116/closure-release.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/pack-stack-20261116/trap-symbol.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/pack-stack-20261116/wasm-results.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/transport-browser-app-20261116/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/155-wasm-upload-stack-investigation.md",
+      "target": "../../evidence/wirepack-stack-20261116/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/apple-build-guard.py",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/apple-toolchain.sh",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/build-guard-tests-optimized.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/build-guard-tests.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/build-ios.sh",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/build-macos.sh",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/emit-init.py",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/emitter-provenance-complete.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/relink-ios-harness.sh",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/remedies/",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/remedies/ios-device-relink.txt",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/remedies/ios-simulator-relink.txt",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/remedies/macos-build-receipt.txt",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/17-native-build-remedies.md",
+      "target": "../../experiments/native-runtime/transition-clean-emission.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/19-host-contracts.md",
+      "target": "../../packages/lakeport-host/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/20-platform-toolchains.md",
+      "target": "../../experiments/platform-runtime-inventory/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/214-pre-release-unfreeze-plan.md",
+      "target": "/home/ubuntu/.cache/lakeport/tasks/pre-release-unfreeze/unified-core-renderer-20261117T1417/REPORT.md",
+      "reason": "out_of_repo",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/arm64-v8a-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/control-emission-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/evidence/baseline.png",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/evidence/control.png",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/evidence/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/input-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/22-android-runtime.md",
+      "target": "../../experiments/android-runtime/x86_64-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/23-windows-runtime.md",
+      "target": "../../experiments/windows-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/25-windows-runtime-review.md",
+      "target": "../../experiments/windows-runtime-review/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/25-windows-runtime-review.md",
+      "target": "../../experiments/windows-runtime-review/verifier-negative-output-gap.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/25-windows-runtime-review.md",
+      "target": "../../experiments/windows-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/29-android-runtime-review.md",
+      "target": "../../experiments/android-runtime-review/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/cold-run/answer.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/cold-run/assessment.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/cold-run/query-output.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/cold-run/statement-excerpt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/fable-final5-review.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/final5/collector-comparison-excerpt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/final5/collector-cycle-final5-failure-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/final5/receipt-index.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/final5/subjects.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/final7/receipt-index.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/final7/subjects.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/31-context-tooling.md",
+      "target": "../../packages/lakeport-context/receipts/postreview-disposition.md",
+      "reason": "missing",
+      "count": 2
+    },
+    {
+      "file": "docs/implementation/34-reactive-app.md",
+      "target": "../../packages/lakeport-app/evidence/final-v5/SUCCESS",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/34-reactive-app.md",
+      "target": "../../packages/lakeport-app/evidence/final-v5/coverage.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/34-reactive-app.md",
+      "target": "../../packages/lakeport-app/evidence/final-v5/frozen-inputs.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/34-reactive-app.md",
+      "target": "../../packages/lakeport-app/evidence/final-v5/plan.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/36-wasm-cost-baseline.md",
+      "target": "../../experiments/performance-baseline/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/36-wasm-cost-baseline.md",
+      "target": "../../experiments/performance-baseline/evidence/summary.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/36-wasm-cost-baseline.md",
+      "target": "../../experiments/performance-baseline/multi-instance-evidence/summary.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/36-wasm-cost-baseline.md",
+      "target": "../../experiments/performance-baseline/multi-instance.mjs",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/56-contract-display.md",
+      "target": "../../examples/context-display/receipts/compiled-api.txt",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/56-contract-display.md",
+      "target": "../../examples/context-display/receipts/integration-results.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/56-contract-display.md",
+      "target": "../../examples/context-display/receipts/producer-audit.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/56-contract-display.md",
+      "target": "../../examples/context-display/receipts/producer-test-results.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/92-real-module-chain-native-parent-acceptance.md",
+      "target": "../../experiments/view-authoring-parent/native-shadow-final/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../evidence/package-catalog-20261115/rankings.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/component-design-parent/concrete-observers-focused-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/component-design-parent/counsel-owned-slots.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/component-design-parent/launch-decision.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/component-design-parent/schema-history-signature-inspection.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/discovery/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/discovery/evidence/latest-attempt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/native-runtime/",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/fresh-audit-170121-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/fresh73-56-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/preservation-v2-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/review105-focused-repair-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/review105-successor-audit-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/semantic-campaign-terminal-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/structural-control-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/session2-boundary-parent/wire2-integration-map-v1/map.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/supervisor-stage2-parent/driver-candidate-focused-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/supervisor-stage2-parent/driver-profiles-trace-focused-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-discovery/FINDINGS.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-inventory/inspection.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/c26-inspection/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/compatibility-controls-inspection.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/legacy-entry-control/result.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/module-editor-inspection/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/native-phase-controls/verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/per-child-editor-raw-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/per-child-final-audit-aggregation-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/per-child-metadata-additional-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/real-native-rerun/result.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/required-theorem-229-inspection.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/view-authoring-parent/retained-tree-axiom-delta-disposition.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/web-runtime/",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/web-runtime/README.md",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../experiments/wire2-design-parent/rejectx-focused-inspection.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-codec/tests/receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-core/evidence/Context.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-core/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-web/evidence/closure/codec-import-audit.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-web/evidence/closure/codec-import-inventory-resolved.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-web/evidence/runtime-smoke.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-web/evidence/wire.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/implementation/README.md",
+      "target": "../../packages/lakeport-web/session2-pure/final-receipt.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/07-wasm-route-audit.md",
+      "target": "../../experiments/wasm-audit/source-verification.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/11-state-composition.md",
+      "target": "../../experiments/composition/Model.lean",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/11-state-composition.md",
+      "target": "../../experiments/composition/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/12-experiment-review.md",
+      "target": "../../experiments/review/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/12-experiment-review.md",
+      "target": "../../experiments/review/verify.py",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/13-completion-audit.md",
+      "target": "../../experiments/composition/Model.lean",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/13-completion-audit.md",
+      "target": "../../experiments/composition/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/13-completion-audit.md",
+      "target": "../../experiments/contracts/evidence/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/13-completion-audit.md",
+      "target": "../../experiments/review/checks.json",
+      "reason": "missing",
+      "count": 1
+    },
+    {
+      "file": "docs/research/13-completion-audit.md",
+      "target": "../../experiments/review/verify.py",
+      "reason": "missing",
+      "count": 1
+    }
+  ],
+  "duplicate_prefixes": {
+    "214": [
+      "214-pre-release-unfreeze-audit.md",
+      "214-pre-release-unfreeze-plan.md"
+    ],
+    "215": [
+      "215-cross-platform-dev-hmr.md",
+      "215-native-css-consumption-audit.md"
+    ],
+    "216": [
+      "216-native-generation-modules.md",
+      "216-tailwind-default-utility-census.md"
+    ],
+    "217": [
+      "217-android-native-dev-generations.md",
+      "217-placeholder-utility-verification.md"
+    ],
+    "250": [
+      "250-independent-text-wrap-computed-state-candidate.md",
+      "250-windows-native-dev-generations.md"
+    ],
+    "259": [
+      "259-elements-forms-links-titles-a11y-contract.md",
+      "259-hybrid-native-controls-and-input-hardening.md",
+      "259-zero-friction-install-and-distribution.md"
+    ],
+    "262": [
+      "262-primitives-and-shadcn.md",
+      "262-vite-pipeline-tailwind-v4.md"
+    ]
+  }
+}

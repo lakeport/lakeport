@@ -87,7 +87,9 @@ External plugins receive `{ "jsonrpc": "2.0", "id": 1, "method": "<hook>", "para
 
 ## Verification Receipts
 
-- **Proved (real shared-checkout `./packages/lakeport-cli/build.sh` → `packages/lakeport-cli/bin/lakeport`):**
+> **Evidence taxonomy & reconciliation note (2026-11-22, pinned baseline `850eee95`):** The CLI compilation, unit, ASan/UBSan, Tailwind e2e, and `lakeport dev` SSE runs below are compile, sanitizer, and runtime **empirical verifications**, not Lean 4 kernel proofs (`packages/lakeport-cli` contains zero Lean theorems). The earlier `Proved` label has been relabeled accurately while preserving all original receipts verbatim. See [263 — Completion Register](263-completion-register-and-plan.md).
+
+- **Runtime / Build-Verified (Empirical — real shared-checkout `./packages/lakeport-cli/build.sh` → `packages/lakeport-cli/bin/lakeport`):**
   - `./packages/lakeport-cli/build.sh` — **PASS** (exit 0; all 53 Lean modules + `cli_ffi.c` compiled and linked cleanly).
   - `pipeline.vite_hooks_assets_env_tailwind_unit` (live repo) — **PASS** (257 ms): `.env*` precedence + strict `LAKEPORT_PUBLIC_*` secret isolation, aliases, Base64/data URI, font metadata + `@font-face` dedup, asset hashing + `url(...)` rewriting, `?url`/`?raw`/`?inline` queries, plugin `pre`/`post`/`serve`-only ordering, custom `virtual:*` `resolveId`/`load`, live Node JSON-RPC 2.0 external plugin (`transform`/`cssTransform`/`generateBundle`), `@import` bundling + cycle rejection, `optimizeBundle`, `writeBundle` traversal guard, `handleHotUpdate` routing, Tailwind scanner + `examples/tailwind-parity` compatibility, proxy rule matching/rewriting.
   - `runtime.cli_io_boundary` (live repo) — **PASS** (5817 ms, both `plain` and `ASAN+UBSAN` `sanitize`).
