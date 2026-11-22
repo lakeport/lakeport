@@ -19,6 +19,7 @@ The [audit integration status](audit-integration-status.md) separates accepted r
 These records describe the revisions and artifacts named in each receipt. Their
 presence in this index does not establish promotion to `main` or production readiness.
 
+- [Proof replay](lean-proof-audit-replay.md), [benchmark fixture readiness](benchmark-fixture-readiness.md), and [Android lifecycle evidence](android-hmr-lifecycle-evidence.md) record bounded follow-up results and explicit deferred gates. Each retains its own source/artifact binding.
 - [Apple hybrid input conformance](apple-hybrid-input-conformance.md): the independent review records 68 unit checks, 51 AppKit checks, and live iOS Simulator input checks. The host executables were rebuilt against hash-verified retained Lean C and closure archives. Styled validation-error overlap remains unresolved; physical ARM64 iOS, hardware CJK IME, and interactive VoiceOver usability remain unrun.
 - [Keyed placement optimization](265-keyed-placement-optimization.md) and [runtime/renderer integration validation](266-runtime-renderer-integration-validation.md): proved admission and reference fallback cover the executed Lean placement path; native and compiled-Wasm/browser receipts have their own scopes. The planner itself is not universally proved optimal. Browser composition behavior and other OS hosts require separate evidence.
 

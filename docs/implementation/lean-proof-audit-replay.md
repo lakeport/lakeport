@@ -15,7 +15,7 @@ This note records the implementation and first-wave execution of Lakeport's sour
 - **What this audit does NOT verify:** C/Wasm runtime conformance, `@[extern]` / `@[implemented_by]` native code, Wasm ABI/glue lowering, or cross-platform Web / Desktop / iOS / Android runtime behavior. Those remain separate runtime/platform gates.
 - **Model vs. executed definitions:**
   - `LakeportCli.Build.LeanScheduler` ([`LeanScheduler.lean`](../../packages/lakeport-cli/src/LakeportCli/Build/LeanScheduler.lean)) proves invariants directly over the executed pure Lean scheduler definitions (`resolveWorkerBudget`, `planNextWave`, etc.), which have zero M7 FFI/unsafe markers.
-  - `LakeportHost.Renderer.Diff.FastPlacement` / `FastPlacementProof` / `Placement` / `CompleteDiff` ([Doc 264](264-keyed-placement-optimization.md)) prove placement validation, fallback, and diff refinement over the pure Lean renderer definitions; host-side DOM/native application of emitted ops remains a runtime conformance boundary.
+  - `LakeportHost.Renderer.Diff.FastPlacement` / `FastPlacementProof` / `Placement` / `CompleteDiff` ([Doc 264](265-keyed-placement-optimization.md)) prove placement validation, fallback, and diff refinement over the pure Lean renderer definitions; host-side DOM/native application of emitted ops remains a runtime conformance boundary.
 
 ## 2. Architecture & Tooling Delivered
 
