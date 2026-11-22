@@ -311,7 +311,7 @@ private def renderXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolver.S
   let lStr := if linkFlags.isEmpty then "" else " " ++ " ".intercalate linkFlags.toList
   (cStr, lStr, embedLines)
 
-private def renderIosBuildScript
+def renderIosBuildScript
     (remoteDir execName minIos : String)
     (archs : Array String)
     (genRootInit : String)
@@ -340,7 +340,7 @@ private def renderIosBuildScript
       "    SPM_CFG=\"debug\"",
       "    if [ \"$SWIFT_OPT\" != \"-Onone\" ]; then SPM_CFG=\"release\"; fi",
       "    SPM_SCRATCH=\"$WORK/spm-$ARCH\"",
-      "    swift build --package-path \"$RDIR/swiftpm\" --scratch-path \"$SPM_SCRATCH\" \\",
+      s!"    swift build -j {boundedWorkers} --package-path \"$RDIR/swiftpm\" --scratch-path \"$SPM_SCRATCH\" \\",
       "      -c \"$SPM_CFG\" --product LakeportSwiftPMDeps \\",
       "      -Xswiftc -sdk -Xswiftc \"$SDK_PATH\" -Xswiftc -target -Xswiftc \"$TARGET\" \\",
       "      -Xcc -isysroot -Xcc \"$SDK_PATH\" -Xcc -target -Xcc \"$TARGET\"",

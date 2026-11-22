@@ -84,6 +84,7 @@ $Modules = @(
   "DesktopPackager",
   "VerifyStage3b",
   "Build/Common",
+  "Build/ProofAudit",
   "Build/LeanCompile",
   "Build/WebBuild",
   "Build/NativeBuild",

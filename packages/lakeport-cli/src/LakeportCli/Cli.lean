@@ -880,6 +880,7 @@ def runCli (args : List String) : IO UInt32 := do
   | "verify-stage3b" :: rest => runVerifyStage3bCmd rest
   | "init" :: rest => Init.run rest
   | "test" :: rest => runTestCmd rest
+  | "__proof-audit" :: rest => Build.ProofAudit.runAuditSubcommand rest
   | unknown :: _ =>
     IO.eprintln s!"lakeport: unknown subcommand '{unknown}'\n"
     IO.eprintln usageText

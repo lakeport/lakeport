@@ -141,9 +141,10 @@ def compileNativeCachedBatch
       -- Settle EVERY worker in `batch` before inspecting errors, returning, or moving on.
       let settled ← WasmCache.runBatchSettled batch fun (idx, j, key) => do
         let depFile := tmpDir / s!"dep-{pid}-{idx}.d"
-        let args := j.flags ++ #["-MMD", "-MF", depFile.toString, "-c", j.src.toString, "-o", j.outObj.toString]
+        let tmpO := System.FilePath.mk (j.outObj.toString ++ s!".tmp-{pid}-{idx}")
+        let args := j.flags ++ #["-MMD", "-MF", depFile.toString, "-c", j.src.toString, "-o", tmpO.toString]
         let res ← IO.Process.output { cmd := cc, args, env := envVars }
-        pure (res, j, key, depFile)
+        pure (res, j, key, depFile, tmpO)
 
       let mut firstErr : Option String := none
       for (_, itemRes) in settled do
@@ -151,33 +152,37 @@ def compileNativeCachedBatch
         | .error e =>
           if firstErr.isNone then
             firstErr := some s!"native compile worker error: {e}"
-        | .ok (res, j, _, depFile) =>
+        | .ok (res, j, _, depFile, tmpO) =>
           if res.exitCode != 0 then
             if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
+            if ← tmpO.pathExists then try IO.FS.removeFile tmpO catch _ => pure ()
             if firstErr.isNone then
               firstErr := some s!"{cc} failed (exit {res.exitCode}) on {j.src}:\n{strTake (res.stdout ++ res.stderr) 3000}"
 
       match firstErr with
       | some err =>
-        -- Clean up all depfiles from succeeded siblings in the failed batch and stop launching next batches.
+        -- Clean up all staged outputs and depfiles from succeeded siblings in the failed batch
+        -- and stop launching next batches.
         for (_, itemRes) in settled do
-          if let .ok (_, _, _, depFile) := itemRes then
+          if let .ok (_, _, _, depFile, tmpO) := itemRes then
             if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
+            if ← tmpO.pathExists then try IO.FS.removeFile tmpO catch _ => pure ()
         return .error err
       | none =>
         for (_, itemRes) in settled do
-          if let .ok (_, j, key, depFile) := itemRes then
+          if let .ok (_, j, key, depFile, tmpO) := itemRes then
+            IO.FS.rename tmpO j.outObj
             if !disableCache then
               let hdrs ← parseMakeDepfile depFile j.src.toString
               let oSha ← Ffi.sha256File j.outObj.toString
               let dstO := cacheDir / (key ++ ".o")
-              let tmpO := System.FilePath.mk (dstO.toString ++ s!".tmp-{pid}")
+              let cacheTmpO := System.FilePath.mk (dstO.toString ++ s!".tmp-{pid}")
               try
-                Toolchain.copyFileVerified j.outObj tmpO
-                IO.FS.rename tmpO dstO
+                Toolchain.copyFileVerified j.outObj cacheTmpO
+                IO.FS.rename cacheTmpO dstO
                 writeNativeDepManifest cacheDir key oSha hdrs
               catch _ =>
-                if ← tmpO.pathExists then try IO.FS.removeFile tmpO catch _ => pure ()
+                if ← cacheTmpO.pathExists then try IO.FS.removeFile cacheTmpO catch _ => pure ()
             if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
   return .ok (hits, misses.size)
 

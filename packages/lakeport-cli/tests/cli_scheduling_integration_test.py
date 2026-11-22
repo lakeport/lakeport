@@ -200,24 +200,32 @@ def main() -> None:
     # 1. Invalid worker env knobs refused BEFORE any disk mutation
     # ------------------------------------------------------------------
     if want("invalid"):
-        print("[1/6] Invalid LAKEPORT_JOBS / LAKEPORT_LEAN_JOBS refusal before disk mutation...", flush=True)
+        print("[1/7] Invalid LAKEPORT_JOBS / LAKEPORT_LEAN_JOBS refusal before disk mutation...", flush=True)
         invalid_cases = [
-            ("LAKEPORT_JOBS", "0", "check"),
-            ("LAKEPORT_JOBS", "17", "check"),
-            ("LAKEPORT_JOBS", "abc", "check"),
-            ("LAKEPORT_JOBS", "", "check"),
-            ("LAKEPORT_JOBS", "0", "build-web"),
-            ("LAKEPORT_LEAN_JOBS", "0", "check"),
-            ("LAKEPORT_LEAN_JOBS", "17", "check"),
-            ("LAKEPORT_LEAN_JOBS", "abc", "check"),
-            ("LAKEPORT_LEAN_JOBS", "", "check"),
-            ("LAKEPORT_LEAN_JOBS", "0", "build-web"),
+            ("LAKEPORT_JOBS", "0", "check", {}),
+            ("LAKEPORT_JOBS", "17", "check", {}),
+            ("LAKEPORT_JOBS", "abc", "check", {}),
+            ("LAKEPORT_JOBS", "", "check", {}),
+            ("LAKEPORT_JOBS", "0", "build-web", {}),
+            ("LAKEPORT_JOBS", "0", "build-linux", {"LAKEPORT_LEAN_JOBS": "1"}),
+            ("LAKEPORT_LEAN_JOBS", "0", "check", {}),
+            ("LAKEPORT_LEAN_JOBS", "17", "check", {}),
+            ("LAKEPORT_LEAN_JOBS", "abc", "check", {}),
+            ("LAKEPORT_LEAN_JOBS", "", "check", {}),
+            ("LAKEPORT_LEAN_JOBS", "0", "build-web", {}),
         ]
         invalid_results = []
-        for idx, (var_name, val, mode) in enumerate(invalid_cases):
+        for idx, (var_name, val, mode, extra_env) in enumerate(invalid_cases):
             proj = make_project(run_dir / f"invalid-{idx}")
-            env = clean_env(os.environ, tmp_dir, {var_name: val})
-            cmd = [str(cli), "check", str(proj), "--no-reachability"] if mode == "check" else [str(cli), "build", "web", str(proj)]
+            overrides = dict(extra_env)
+            overrides[var_name] = val
+            env = clean_env(os.environ, tmp_dir, overrides)
+            if mode == "check":
+                cmd = [str(cli), "check", str(proj), "--no-reachability"]
+            elif mode == "build-web":
+                cmd = [str(cli), "build", "web", str(proj)]
+            else:
+                cmd = [str(cli), "build", "linux", str(proj)]
             res = run_cli_measured(cmd, env)
             assert res["returncode"] != 0, f"expected nonzero for {var_name}={val!r} ({mode}), got 0:\n{res['output']}"
             assert var_name in res["output"], f"expected {var_name} named in error for {val!r}:\n{res['output']}"
@@ -227,15 +235,31 @@ def main() -> None:
                 "var": var_name, "value": val, "mode": mode,
                 "returncode": res["returncode"], "no_disk_mutation": True,
             })
-        receipt["checks"]["invalid_env_refusal"] = {"pass": True, "cases": invalid_results}
+
+        # Also verify build.sh rejects symlink paths resolving into /dev/shm before creating dirs.
+        shm_symlink = run_dir / "shm-link"
+        if shm_symlink.is_symlink() or shm_symlink.exists():
+            shm_symlink.unlink()
+        shm_symlink.symlink_to("/dev/shm")
+        shm_probe = shm_symlink / "lakeport-cli-review-must-not-exist"
+        env_shm = clean_env(os.environ, tmp_dir, {"LAKEPORT_CLI_BUILD_DIR": str(shm_probe)})
+        res_shm = run_cli_measured(["bash", str(repo_root / "packages/lakeport-cli/build.sh")], env_shm)
+        assert res_shm["returncode"] != 0, f"build.sh accepted /dev/shm symlink path:\n{res_shm['output']}"
+        assert "refusing /dev/shm" in res_shm["output"].lower(), f"expected refusing /dev/shm error from build.sh:\n{res_shm['output']}"
+        assert not Path("/dev/shm/lakeport-cli-review-must-not-exist").exists(), "build.sh created dir inside /dev/shm!"
+        receipt["checks"]["invalid_env_refusal"] = {
+            "pass": True,
+            "cases": invalid_results,
+            "build_sh_dev_shm_symlink_refused": True,
+        }
         save_receipt()
-        print(f"  PASS ({len(invalid_results)} invalid knob cases refused before disk mutation)", flush=True)
+        print(f"  PASS ({len(invalid_results)} invalid knob cases + build.sh /dev/shm symlink refused before disk mutation)", flush=True)
 
     # ------------------------------------------------------------------
     # 2. Malformed graphs rejected BEFORE any Lean subprocess
     # ------------------------------------------------------------------
     if want("graph"):
-        print("[2/6] Malformed graphs (self-import, 2-cycle, missing import) rejected before subprocess...", flush=True)
+        print("[2/7] Malformed graphs (self-import, 2-cycle, missing import) rejected before subprocess...", flush=True)
         graph_cases = [
             (
                 "self-import",
@@ -280,7 +304,7 @@ def main() -> None:
     # 3. Failing-first / slow-second real Lean wave regression (LAKEPORT_LEAN_JOBS=2)
     # ------------------------------------------------------------------
     if want("settling"):
-        print("[3/6] Failing-first / slow-second real Lean wave regression (LAKEPORT_LEAN_JOBS=2)...", flush=True)
+        print("[3/7] Failing-first / slow-second real Lean wave regression (LAKEPORT_LEAN_JOBS=2)...", flush=True)
         # DFS from App visits sorted deps ["AaaMid", "Hmr"], so AaaMid's deps are discovered first:
         # Wave 0 order = ["AaaFail", "BbbSlow", "CccBatchTwo", "Hmr"].
         # With LAKEPORT_LEAN_JOBS=2:
@@ -378,7 +402,7 @@ end AaaMid
     proj_web = run_dir / "web-2worker"
     manifest_path = proj_web / ".lakeport/build/web/build-manifest.json"
     if want("web") or want("precedence"):
-        print("[4/6] Positive 2-worker (LAKEPORT_JOBS=2) cold + warm web build + runtime SHA256...", flush=True)
+        print("[4/7] Positive 2-worker (LAKEPORT_JOBS=2) cold + warm web build + runtime SHA256...", flush=True)
         # Multi-module DAG so waves have >1 module in wave 0
         make_project(
             proj_web,
@@ -423,10 +447,18 @@ end AaaMid
         (run_dir / "web-warm.log").write_text(res_web_warm["output"])
         assert res_web_warm["returncode"] == 0, f"warm web build failed:\n{res_web_warm['output']}"
 
+        # Cache-hit path must NOT bypass admission when worker env knobs are invalid
+        for var_name in ("LAKEPORT_JOBS", "LAKEPORT_LEAN_JOBS"):
+            env_warm_bad = clean_env(os.environ, tmp_dir, {var_name: "0"})
+            res_warm_bad = run_cli_measured([str(cli), "check", str(proj_web), "--no-reachability"], env_warm_bad)
+            assert res_warm_bad["returncode"] != 0, f"warm cache-hit check bypassed invalid {var_name}=0:\n{res_warm_bad['output']}"
+            assert var_name in res_warm_bad["output"], f"warm cache-hit error did not mention {var_name}:\n{res_warm_bad['output']}"
+
         receipt["checks"]["web_2worker_cold_warm"] = {
             "pass": True,
             "cold": {"elapsed_s": res_web_cold["elapsed_s"], "peak_child_rss_mib": res_web_cold["peak_child_rss_mib"]},
             "warm": {"elapsed_s": res_web_warm["elapsed_s"], "peak_child_rss_mib": res_web_warm["peak_child_rss_mib"]},
+            "warm_cache_hit_rejects_invalid_env": True,
             "waves": lean_ph["waves"],
             "lean_worker_budget": lean_ph["worker_budget"],
             "lean_worker_budget_source": lean_ph["worker_budget_source"],
@@ -443,7 +475,7 @@ end AaaMid
     # 5. Precedence: LAKEPORT_JOBS=2 + LAKEPORT_LEAN_JOBS=1
     # ------------------------------------------------------------------
     if want("precedence"):
-        print("[5/6] Knob precedence (LAKEPORT_JOBS=2 + LAKEPORT_LEAN_JOBS=1)...", flush=True)
+        print("[5/7] Knob precedence (LAKEPORT_JOBS=2 + LAKEPORT_LEAN_JOBS=1)...", flush=True)
         env_prec = clean_env(os.environ, tmp_dir, {"LAKEPORT_JOBS": "2", "LAKEPORT_LEAN_JOBS": "1"})
         res_prec = run_cli_measured([str(cli), "build", "web", str(proj_web)], env_prec)
         (run_dir / "web-precedence.log").write_text(res_prec["output"])
@@ -469,7 +501,7 @@ end AaaMid
     # 6. Positive 2-worker (LAKEPORT_JOBS=2) cold + warm Linux native build + --smoke
     # ------------------------------------------------------------------
     if want("linux"):
-        print("[6/6] Positive 2-worker (LAKEPORT_JOBS=2) cold + warm Linux native build + --smoke...", flush=True)
+        print("[6/7] Positive 2-worker (LAKEPORT_JOBS=2) cold + warm Linux native build + --smoke...", flush=True)
         proj_linux = make_project(
             run_dir / "linux-2worker",
             heading="Linux 2-Worker Scheduling",
@@ -512,6 +544,173 @@ end AaaMid
         save_receipt()
         print(f"  PASS (cold={res_lin_cold['elapsed_s']}s / {res_lin_cold['peak_child_rss_mib']} MiB, "
               f"warm={res_lin_warm['elapsed_s']}s / {res_lin_warm['peak_child_rss_mib']} MiB, --smoke OK)", flush=True)
+
+    # ------------------------------------------------------------------
+    # 7. Compiled-.olean proof admission canaries, receipt tamper & HMR epoch retention
+    # ------------------------------------------------------------------
+    if want("admission"):
+        print("[7/7] Proof admission canaries (sorry/admit/axiom/native_decide/macro/split-module/extern/HMR)...", flush=True)
+        env_adm = clean_env(os.environ, tmp_dir, {
+            "LAKEPORT_JOBS": "2",
+            "LAKEPORT_LEAN_JOBS": "2",
+            "LAKEPORT_NO_SHARED_LEAN_CACHE": "1",
+        })
+
+        def make_adm_app(extra_imports="", extra_body="", heading="Adm", header_opts=""):
+            return (
+                f"import Hmr\nimport LakeportStyle.App\n{extra_imports}\n{header_opts}\n"
+                "namespace App\nopen Lakeport.Signals LakeportStyle\n"
+                f"{extra_body}\n"
+                "abbrev V := StyledView Unit Unit\n"
+                f"def view (_ : Unit) : V := <main><h1>{heading}</h1><button onClick={{()}}>Ping</button></main>\n"
+                "def app : StyledApp Unit Empty Unit Unit Empty where\n"
+                "  initial := fun _ => ()\n  view := view\n"
+                "  handleEvent := fun state _ event => match event with\n"
+                "    | ⟨.click, _⟩ => some (state, [])\n    | _ => none\n"
+                "  edit := fun _ _ _ => none\n  message := fun _ msg => nomatch msg\n"
+                "  decodeNamed := fun _ _ => .error (.codec .badTag)\n"
+                "  commandImage := fun _ cmd => nomatch cmd\n  appCommit := fun _ => 0\n"
+                "  descriptor := \"sched-admission/1\"\nend App\n"
+            )
+
+        adm_cases = [
+            ("direct_sorry_no_warn_err", False, "sorryAx", "set_option warningAsError false", "", "theorem bad_sorry : False := by sorry", {}, None),
+            ("direct_admit", False, "sorryAx", "", "", "theorem bad_admit : False := by admit", {}, None),
+            ("hmr_law_sorry", False, "sorryAx", "", "", "", {},
+             "namespace Hmr\ndef save (_ : Unit) : ByteArray := ByteArray.empty\ndef load (b : ByteArray) : Option Unit := if b.size == 0 then some () else none\ntheorem law (u : Unit) : load (save u) = some u := by sorry\nend Hmr\n"),
+            ("imported_custom_axiom", False, "EvilAx.evil", "", "import EvilAx", "theorem bad_ax : False := EvilAx.evil",
+             {"src/EvilAx.lean": "namespace EvilAx\naxiom evil : False\nend EvilAx\n"}, None),
+            ("native_decide", False, "native_decide", "", "", "theorem bad_nd : (1 + 1 == 2) = true := by native_decide", {}, None),
+            ("macro_sorry", False, "sorryAx", "", "", "macro \"sneaky_proof\" : tactic => `(tactic| sorry)\ntheorem bad_macro : False := by sneaky_proof", {}, None),
+            ("split_module_private_sorry", False, "sorryAx", "", "import PrivMod", "def usePriv : Nat := okVal",
+             {"src/PrivMod.lean": "module\npublic def okVal : Nat := 1\nprivate theorem hidden_sorry : False := by sorry\n"}, None),
+            ("harmless_and_legit_extern", True, "", "", "",
+             "-- sorry admit native_decide Lean.ofReduceBool axiom\n/- nested sorry -/\ndef harmlessText : String := \"sorry admit native_decide\"\n@[extern \"lakeport_test_host_noop\"]\nopaque legitHostExtern : Nat → IO Nat\ntheorem ok_thm : 1 + 1 = 2 := rfl",
+             {}, None),
+        ]
+        adm_case_results = []
+        for label, expect_ok, expect_sub, hdr, extra_imp, extra_body, extra_files, hmr_override in adm_cases:
+            pdir = make_project(run_dir / f"adm-{label}", extra_files=extra_files)
+            if hmr_override is not None:
+                (pdir / "src/Hmr.lean").write_text(hmr_override)
+            (pdir / "src/App.lp").write_text(make_adm_app(extra_imp, extra_body, label, hdr))
+            res = run_cli_measured([str(cli), "check", str(pdir), "--no-reachability"], env_adm)
+            assert (res["returncode"] == 0) == expect_ok, f"admission case {label}: expected ok={expect_ok}, got rc={res['returncode']}:\n{res['output']}"
+            if not expect_ok:
+                assert "proof admission rejected" in res["output"].lower(), f"{label}: missing proof admission rejection:\n{res['output']}"
+                assert expect_sub in res["output"], f"{label}: missing {expect_sub!r}:\n{res['output']}"
+                assert not (pdir / ".lakeport/build/web/stamps/App.json").exists(), f"{label}: App stamp written on rejected proof!"
+            else:
+                st_path = pdir / ".lakeport/build/web/stamps/App.json"
+                st_json = json.loads(st_path.read_text())
+                assert st_json["schema"] == "lakeport-lean-stamp/4"
+                assert st_json["admission"]["ok"] is True
+                assert st_json["admission"]["non_standard_axioms"] == []
+                # Tamper with cached admission receipt policy -> next check must reject cache hit and rewrite valid receipt
+                st_json["admission"]["policy"] = "tampered-policy/0"
+                st_path.write_text(json.dumps(st_json))
+                res_recheck = run_cli_measured([str(cli), "check", str(pdir), "--no-reachability"], env_adm)
+                assert res_recheck["returncode"] == 0, f"recheck after receipt tamper failed:\n{res_recheck['output']}"
+                st_fixed = json.loads(st_path.read_text())
+                assert st_fixed["admission"]["policy"] == "lakeport-proof-admission/1", "tampered cached admission receipt was accepted without re-audit!"
+            adm_case_results.append({"case": label, "expect_ok": expect_ok, "returncode": res["returncode"]})
+
+        # Verify build web rejects erased sorry before dist creation
+        p_sorry = run_dir / "adm-direct_sorry_no_warn_err"
+        res_sorry_web = run_cli_measured([str(cli), "build", "web", str(p_sorry)], env_adm)
+        assert res_sorry_web["returncode"] != 0 and "sorryAx" in res_sorry_web["output"]
+        assert not (p_sorry / "dist/web").exists(), "build web created dist/web on rejected proof"
+
+        # Same-batch failing-proof + slow-clean-sibling settling (LAKEPORT_LEAN_JOBS=2):
+        # Batch 0 = [AaaSorry (compiles exit 0, rejected by proof admission), BbbCleanSlow (valid)]
+        # Verify BbbCleanSlow settled, ZERO partial stamps published, and Wave 1 (AaaMid) never launched.
+        bbb_clean = "\n".join(
+            ["namespace BbbCleanSlow"]
+            + [f"theorem t{i} (a b : Nat) : a + b + {i} = b + a + {i} := by omega" for i in range(40)]
+            + ["def okVal : Nat := 9", "end BbbCleanSlow\n"]
+        )
+        p_batch = make_project(
+            run_dir / "adm-batch-settle",
+            extra_imports="import AaaMid",
+            extra_files={
+                "src/AaaSorry.lean": "namespace AaaSorry\ntheorem bad : False := by sorry\ndef v : Nat := 1\nend AaaSorry\n",
+                "src/BbbCleanSlow.lean": bbb_clean,
+                "src/AaaMid.lean": "import AaaSorry\nimport BbbCleanSlow\nnamespace AaaMid\ndef m : Nat := AaaSorry.v + BbbCleanSlow.okVal\nend AaaMid\n",
+            },
+        )
+        res_batch = run_cli_measured([str(cli), "check", str(p_batch), "--no-reachability"], env_adm)
+        assert res_batch["returncode"] != 0 and "sorryAx" in res_batch["output"], f"batch proof failure expected:\n{res_batch['output']}"
+        bw = p_batch / ".lakeport/build/web"
+        assert not (bw / "olean/AaaSorry.olean").exists(), "offending AaaSorry.olean was not removed!"
+        assert not (bw / "stamps/AaaSorry.json").exists(), "offending AaaSorry stamp was written!"
+        assert (bw / "olean/BbbCleanSlow.olean").exists(), "clean sibling BbbCleanSlow did not settle before return!"
+        assert not (bw / "stamps/BbbCleanSlow.json").exists(), "partial stamp written for sibling in proof-failed batch!"
+        assert not (bw / "olean/AaaMid.olean").exists(), "next wave AaaMid launched after proof-failed batch!"
+
+        # Live dev HMR previous-checked-epoch retention: start clean web dev, inject sorry, verify previous wasm kept!
+        p_hmr = make_project(run_dir / "adm-hmr-retention", heading="Epoch 1 Checked")
+        ready_port_file = run_dir / "adm-hmr-ready.port"
+        stop_flag = run_dir / "adm-hmr-stop.flag"
+        hmr_log = run_dir / "adm-hmr-dev.log"
+        if ready_port_file.exists():
+            ready_port_file.unlink()
+        if stop_flag.exists():
+            stop_flag.unlink()
+        hmr_log_fp = open(hmr_log, "w")
+        dev_proc = subprocess.Popen(
+            [str(cli), "dev", str(p_hmr), "--platform", "web", "--host", "127.0.0.1", "--port", "0",
+             "--no-mcp", "--ready-port-file", str(ready_port_file), "--stop-flag-file", str(stop_flag)],
+            env=env_adm,
+            stdout=hmr_log_fp,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.monotonic() + 180.0
+            while not ready_port_file.exists() and time.monotonic() < deadline:
+                assert dev_proc.poll() is None, f"dev exited early ({dev_proc.returncode}):\n{hmr_log.read_text()}"
+                time.sleep(0.25)
+            assert ready_port_file.exists(), f"dev did not become ready:\n{hmr_log.read_text()}"
+            wasm_epoch1 = p_hmr / "dist/web/wasm/app_lp2.wasm"
+            assert wasm_epoch1.exists(), "missing epoch 1 dist/web/wasm/app_lp2.wasm"
+            epoch1_sha = sha256_file(wasm_epoch1)
+
+            # Inject erased sorry into App.lp and wait for HMR proof-admission rejection diagnostic
+            (p_hmr / "src/App.lp").write_text(
+                make_adm_app("", "theorem hmr_bad_sorry : False := by sorry", "Epoch 2 Unproved")
+            )
+            rejected_seen = False
+            hmr_deadline = time.monotonic() + 90.0
+            while time.monotonic() < hmr_deadline:
+                txt = hmr_log.read_text()
+                if "rebuild failed in proof-admission" in txt and "sorryAx" in txt:
+                    rejected_seen = True
+                    break
+                assert dev_proc.poll() is None, f"dev crashed on HMR proof rejection:\n{txt}"
+                time.sleep(0.25)
+            assert rejected_seen, f"dev did not log proof-admission rejection on HMR sorry edit:\n{hmr_log.read_text()}"
+            assert sha256_file(wasm_epoch1) == epoch1_sha, "epoch 1 dist wasm changed after rejected HMR proof!"
+            assert not (p_hmr / "dist/web/__lakeport_generations/1/wasm/app_lp2.wasm").exists(), (
+                "rejected HMR candidate wrote generation 1 wasm!"
+            )
+        finally:
+            stop_flag.write_text("stop")
+            try:
+                dev_proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                dev_proc.terminate()
+                dev_proc.wait(timeout=5)
+            hmr_log_fp.close()
+
+        receipt["checks"]["proof_admission_canaries"] = {
+            "pass": True,
+            "cases": adm_case_results,
+            "build_web_rejected_sorry": True,
+            "batch_proof_failure_settled_no_partial_stamps": True,
+            "cached_receipt_tamper_rejected": True,
+            "hmr_previous_epoch_retained": True,
+        }
+        save_receipt()
+        print(f"  PASS ({len(adm_case_results)} canaries, batch settling, tamper check, & live HMR epoch retention)", flush=True)
 
     receipt["result"] = "pass"
     save_receipt()

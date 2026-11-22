@@ -126,9 +126,10 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
         par pending "emcc-parallelism" with
       | .ok bs => pure bs
       | .error err => return .error (.toolError err.toMessage)
-    let (settledAll, executedBatches) ← Toolchain.withCompileLocks do
-      let mut acc : Array ((ObjJob × String × String × String × System.FilePath) × Except IO.Error Toolchain.RunEmResult) := #[]
+    let (settledAll, executedBatches, anyBatchFailed) ← Toolchain.withCompileLocks do
+      let mut acc : Array ((ObjJob × String × String × String × System.FilePath) × Except IO.Error (Toolchain.RunEmResult × System.FilePath × String)) := #[]
       let mut ranBatches : Nat := 0
+      let mut failedAny := false
       for batch in pendingBatches do
         ranBatches := ranBatches + 1
         let settled ← WasmCache.runBatchSettled batch fun (j, _, preparedSha, key, o) => do
@@ -136,39 +137,44 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
           let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedCompileFlags j.flags ++ #["-c", (cacheDir / (key ++ ".i")).toString, "-o", tmp.toString])
           if r.exitCode == 0 then
             if (← Ffi.sha256File (cacheDir / (key ++ ".i")).toString) != preparedSha then
-              IO.FS.removeFile tmp
+              if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
               throw <| IO.userError "Preprocessed input changed during compilation"
             let outputSha ← Ffi.sha256File tmp.toString
-            IO.FS.rename tmp o
-            let manifest := cacheDir / (key ++ ".o.sha256")
-            let manifestTmp := System.FilePath.mk (manifest.toString ++ s!".tmp-{pid}")
-            IO.FS.writeFile manifestTmp (outputSha ++ "\n")
-            IO.FS.rename manifestTmp manifest
-          else if ← tmp.pathExists then
-            IO.FS.removeFile tmp
-          pure r
+            pure (r, tmp, outputSha)
+          else
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+            pure (r, tmp, "")
         let mut batchFailed := false
         for item in settled do
           acc := acc.push item
           match item.2 with
           | .error _ => batchFailed := true
-          | .ok r => if r.exitCode != 0 then batchFailed := true
+          | .ok (r, _, _) => if r.exitCode != 0 then batchFailed := true
         -- Every worker in `batch` has settled above; do not launch the next batch after failure.
         if batchFailed then
+          failedAny := true
           break
-      pure (acc, ranBatches)
+      if failedAny then
+        for (_, res) in acc do
+          if let .ok (_, tmp, _) := res then
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+      pure (acc, ranBatches, failedAny)
     batches := executedBatches
     for ((j, srcSha, preparedSha, key, o), res) in settledAll do
       match res with
-      | .ok r =>
+      | .ok (r, tmp, outputSha) =>
         if r.exitCode != 0 then
           failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc failed (exit {r.exitCode}) for {j.name}: " ++ tailStr r.stderr 3000, code := "emcc" }
-        else
-          let oSha ← Ffi.sha256File o.toString
+        else if !anyBatchFailed then
+          IO.FS.rename tmp o
+          let manifest := cacheDir / (key ++ ".o.sha256")
+          let manifestTmp := System.FilePath.mk (manifest.toString ++ s!".tmp-{pid}")
+          IO.FS.writeFile manifestTmp (outputSha ++ "\n")
+          IO.FS.rename manifestTmp manifest
           rows := rows.push (j.name, Lean.Json.mkObj [
             ("src_sha256", .str srcSha), ("preprocessed_sha256", .str preparedSha),
             ("key", .str key), ("cached", .bool false),
-            ("out_sha256", .str oSha), ("seconds", jsonFloat r.seconds)])
+            ("out_sha256", .str outputSha), ("seconds", jsonFloat r.seconds)])
           log s!"  emcc {j.name} {r.seconds}s"
       | .error e =>
         failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker error for {j.name}: {e}", code := "emcc" }

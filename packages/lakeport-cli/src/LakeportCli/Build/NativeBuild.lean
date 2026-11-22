@@ -13,6 +13,7 @@ import LakeportCli.PluginHooks
 import LakeportCli.Pipeline
 import LakeportCli.Build.Common
 import LakeportCli.Build.LeanCompile
+import LakeportCli.WasmCache
 
 namespace LakeportCli.Build
 
@@ -188,10 +189,18 @@ def prepareNative (projectDir : System.FilePath) (target : String) (quiet : Bool
     nativeSourcesCount := srcsJson.size
   }
 
+private def validateCommonWorkerBudgetPreflight : IO (Except CliError Unit) := do
+  match ← WasmCache.resolveCommonWorkerBudgetEnv with
+  | .ok _ => pure (.ok ())
+  | .error msg => pure (.error (.toolError msg))
+
 /-- Run `lakeport build android <project>`. -/
 def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false)
     (distOverride : Option System.FilePath := none)
     (devPublicKey : Option System.FilePath := none) : IO (Except CliError BuildResult) := do
+  match ← validateCommonWorkerBudgetPreflight with
+  | .ok () => pure ()
+  | .error e => return .error e
   let prep ← match ← prepareNative projectDir "android" quiet with
     | .ok r => pure r
     | .error e => return .error e
@@ -240,6 +249,9 @@ def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release
 def buildIos (projectDir : System.FilePath) (installUdid : Option String := none) (quiet : Bool := false)
     (release : Bool := false) :
     IO (Except CliError BuildResult) := do
+  match ← validateCommonWorkerBudgetPreflight with
+  | .ok () => pure ()
+  | .error e => return .error e
   let prep ← match ← prepareNative projectDir "ios" quiet with
     | .ok r => pure r
     | .error e => return .error e
@@ -275,6 +287,9 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
 
 /-- Run `lakeport build macos <project>`. -/
 def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) : IO (Except CliError BuildResult) := do
+  match ← validateCommonWorkerBudgetPreflight with
+  | .ok () => pure ()
+  | .error e => return .error e
   let prep ← match ← prepareNative projectDir "macos" quiet with
     | .ok r => pure r
     | .error e => return .error e
@@ -308,6 +323,9 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
 
 /-- Run `lakeport build linux <project>`. -/
 def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false) (distOverride : Option System.FilePath := none) : IO (Except CliError BuildResult) := do
+  match ← validateCommonWorkerBudgetPreflight with
+  | .ok () => pure ()
+  | .error e => return .error e
   let prep ← match ← prepareNative projectDir "linux" quiet with
     | .ok r => pure r
     | .error e => return .error e
@@ -362,6 +380,9 @@ def probeWindowsCross : IO (Array (String × Option String)) := do
 def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false)
     (distOverride : Option System.FilePath := none) :
     IO (Except CliError BuildResult) := do
+  match ← validateCommonWorkerBudgetPreflight with
+  | .ok () => pure ()
+  | .error e => return .error e
   let prep ← match ← prepareNative projectDir "windows" quiet with
     | .ok r => pure r
     | .error e => return .error e

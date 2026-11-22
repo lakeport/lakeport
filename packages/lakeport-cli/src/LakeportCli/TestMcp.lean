@@ -542,15 +542,18 @@ def testMcpEndToEnd (workRoot : System.FilePath) : IO Unit := do
   let stopFile := e2eRoot / "dev.stop"
   let devLogOut := e2eRoot / "dev-stdout.log"
 
-  -- If the caller supplied a completely empty cache where Emscripten has not yet compiled its
-  -- sysroot archives (~8 min under EMCC_CORES=1), allow a cold-build window; otherwise keep 240s.
-  let emSysrootLib := taskDir / "em-cache/sysroot/lib/wasm32-emscripten"
-  let emCacheWarm :=
-    (← (emSysrootLib / "libc.a").pathExists) &&
-    (← (emSysrootLib / "libc++-except.a").pathExists) &&
-    (← (emSysrootLib / "libc++abi-except.a").pathExists)
-  let devReadyTimeoutMs : Nat := if emCacheWarm then 240000 else 900000
-  let devProcessTimeoutSec : Nat := if emCacheWarm then 300 else 960
+  -- Compute adaptive readiness and outer process timeouts based on whether Emscripten sysroot
+  -- archives are already warm (avoiding premature cold-cache timeout or hardcoded waits).
+  let computeDevTimeouts : IO (Nat × Nat) := do
+    let emSysrootLib := taskDir / "em-cache/sysroot/lib/wasm32-emscripten"
+    let emCacheWarm :=
+      (← (emSysrootLib / "libc.a").pathExists) &&
+      (← (emSysrootLib / "libc++-except.a").pathExists) &&
+      (← (emSysrootLib / "libc++abi-except.a").pathExists)
+    let readyMs : Nat := if emCacheWarm then 240000 else 900000
+    let procSec : Nat := if emCacheWarm then 300 else 960
+    pure (readyMs, procSec)
+  let (devReadyTimeoutMs, devProcessTimeoutSec) ← computeDevTimeouts
 
   let devChild ← IO.Process.spawn {
     cmd := "/usr/bin/timeout"
@@ -754,10 +757,11 @@ def testMcpEndToEnd (workRoot : System.FilePath) : IO Unit := do
   let noMcpStop := e2eRoot / "nomcp.stop"
   let noMcpLog := e2eRoot / "nomcp-stdout.log"
 
+  let (noMcpReadyTimeoutMs, noMcpProcessTimeoutSec) ← computeDevTimeouts
   let noMcpChild ← IO.Process.spawn {
     cmd := "/usr/bin/timeout"
     args := #[
-      "--kill-after=5", "300", "/bin/sh", "-c",
+      "--kill-after=5", toString noMcpProcessTimeoutSec, "/bin/sh", "-c",
       "exec \"$1\" dev \"$2\" --host 127.0.0.1 --port 0 --no-mcp --ready-port-file \"$3\" --stop-flag-file \"$4\" > \"$5\" 2>&1",
       "_", lakeportBin.toString, proj.toString, noMcpReady.toString, noMcpStop.toString, noMcpLog.toString
     ]
@@ -769,7 +773,7 @@ def testMcpEndToEnd (workRoot : System.FilePath) : IO Unit := do
   }
   let noMcpReaped ← IO.mkRef false
   try
-    let pNoMcp ← waitForBoundPort noMcpChild noMcpReaped noMcpReady noMcpLog 240000
+    let pNoMcp ← waitForBoundPort noMcpChild noMcpReaped noMcpReady noMcpLog noMcpReadyTimeoutMs
     let resp404 ← Ffi.httpRequest "127.0.0.1" (UInt32.ofNat pNoMcp) "POST" "/_lakeport/mcp"
       "Content-Type: application/json" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}" 5000
     assertEq resp404.status 404 "--no-mcp returns HTTP 404 on /_lakeport/mcp"

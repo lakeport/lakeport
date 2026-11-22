@@ -24,8 +24,7 @@ def runtimeCacheRoot : IO System.FilePath := do
       if t.isEmpty then pure (Toolchain.cacheHome / "lakeport/runtime-cache")
       else pure (System.FilePath.mk t)
     | none => pure (Toolchain.cacheHome / "lakeport/runtime-cache")
-  if p.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"LAKEPORT_RUNTIME_CACHE_DIR ({p}) must be disk-backed, never /dev/shm"
+  Toolchain.assertNotDevShm "LAKEPORT_RUNTIME_CACHE_DIR" p
   IO.FS.createDirAll p
   pure p
 
@@ -628,9 +627,10 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
         parallelism pending "emcc-parallelism" with
       | .ok bs => pure bs
       | .error err => return .error (.toolError err.toMessage)
-    let (compileSettled, executedBatches) ← Toolchain.withCompileLocks do
-      let mut acc : Array ((Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) × Except IO.Error Toolchain.RunEmResult) := #[]
+    let (compileSettled, executedBatches, anyCompileFailed) ← Toolchain.withCompileLocks do
+      let mut acc : Array ((Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) × Except IO.Error (Toolchain.RunEmResult × System.FilePath × String)) := #[]
       let mut ranBatches : Nat := 0
+      let mut failedAny := false
       for batch in compileBatches do
         ranBatches := ranBatches + 1
         let settled ← runBatchSettled batch fun (_, j, _, _, prepSha, oKey, oPath, _) => do
@@ -638,39 +638,44 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
           let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedFlagsOnly j.flags ++ #["-c", (cacheDir / (oKey ++ ".i")).toString, "-o", tmp.toString])
           if r.exitCode == 0 then
             if (← Ffi.sha256File (cacheDir / (oKey ++ ".i")).toString) != prepSha then
-              IO.FS.removeFile tmp
+              if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
               throw <| IO.userError "Preprocessed input changed during compilation"
             let outputSha ← Ffi.sha256File tmp.toString
-            IO.FS.rename tmp oPath
-            let man := cacheDir / (oKey ++ ".o.sha256")
-            let manTmp := System.FilePath.mk (man.toString ++ s!".tmp-{pid}")
-            IO.FS.writeFile manTmp (outputSha ++ "\n")
-            IO.FS.rename manTmp man
-          else if ← tmp.pathExists then
-            IO.FS.removeFile tmp
-          pure r
+            pure (r, tmp, outputSha)
+          else
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+            pure (r, tmp, "")
         let mut batchFailed := false
         for item in settled do
           acc := acc.push item
           match item.2 with
           | .error _ => batchFailed := true
-          | .ok r => if r.exitCode != 0 then batchFailed := true
+          | .ok (r, _, _) => if r.exitCode != 0 then batchFailed := true
         -- Every task in `batch` has settled above; do not launch the next batch after failure.
         if batchFailed then
+          failedAny := true
           break
-      pure (acc, ranBatches)
+      if failedAny then
+        for (_, res) in acc do
+          if let .ok (_, tmp, _) := res then
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+      pure (acc, ranBatches, failedAny)
     batches := executedBatches
     for ((_, j, srcSha, fKey, prepSha, oKey, oPath, hdrs), res) in compileSettled do
       match res with
-      | .ok r =>
+      | .ok (r, tmp, outputSha) =>
         if r.exitCode != 0 then
           failures := failures.push {
             file := j.src.toString, line := 1, col := 1,
             message := s!"emcc failed (exit {r.exitCode}) for {j.name}: " ++ tailStr r.stderr 3000, code := "emcc"
           }
-        else
-          let oSha ← Ffi.sha256File oPath.toString
-          writeFastDepManifest cacheDir fKey oKey prepSha oSha hdrs
+        else if !anyCompileFailed then
+          IO.FS.rename tmp oPath
+          let man := cacheDir / (oKey ++ ".o.sha256")
+          let manTmp := System.FilePath.mk (man.toString ++ s!".tmp-{pid}")
+          IO.FS.writeFile manTmp (outputSha ++ "\n")
+          IO.FS.rename manTmp man
+          writeFastDepManifest cacheDir fKey oKey prepSha outputSha hdrs
           if !disableShared then
             let sO := sharedObjDir / (oKey ++ ".o")
             if !(← sO.pathExists) then
@@ -678,8 +683,8 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
               try
                 Toolchain.copyFileVerified oPath sTmp
                 IO.FS.rename sTmp sO
-                IO.FS.writeFile (sharedObjDir / (oKey ++ ".o.sha256")) (oSha ++ "\n")
-                writeFastDepManifest sharedObjDir fKey oKey prepSha oSha hdrs
+                IO.FS.writeFile (sharedObjDir / (oKey ++ ".o.sha256")) (outputSha ++ "\n")
+                writeFastDepManifest sharedObjDir fKey oKey prepSha outputSha hdrs
               catch _ =>
                 if ← sTmp.pathExists then try IO.FS.removeFile sTmp catch _ => pure ()
           let secJson : Lean.Json := match Lean.JsonNumber.fromFloat? r.seconds with
@@ -687,7 +692,7 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
           rows := rows.push (j.name, Lean.Json.mkObj [
             ("src_sha256", .str srcSha), ("preprocessed_sha256", .str prepSha),
             ("key", .str oKey), ("cached", .bool false),
-            ("out_sha256", .str oSha), ("seconds", secJson)])
+            ("out_sha256", .str outputSha), ("seconds", secJson)])
           log s!"  emcc {j.name} {r.seconds}s"
       | .error e =>
         failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker error for {j.name}: {e}", code := "emcc" }

@@ -149,12 +149,51 @@ initialize oleanBaseSource : System.FilePath ← configuredPath "oleanBaseSource
 
 def defaultTaskDir : System.FilePath := cacheHome / "lakeport/tasks/lean-cli-v1"
 
+/-- Check whether `p` (either lexically normalized or via symlink resolution of its longest
+    existing prefix) resolves to `/dev/shm` or a path inside `/dev/shm`. -/
+def isDevShmPath (p : System.FilePath) : IO Bool := do
+  let raw := p.toString
+  if raw == "/dev/shm" || raw.startsWith "/dev/shm/" then
+    return true
+  let cwd ← IO.currentDir
+  let absRaw := if p.isRelative then (cwd / p).toString else raw
+  let mut stack : Array String := #[]
+  for seg in absRaw.splitOn "/" do
+    if seg.isEmpty || seg == "." then
+      continue
+    else if seg == ".." then
+      if !stack.isEmpty then stack := stack.pop
+    else
+      stack := stack.push seg
+  let normStr := if stack.isEmpty then "/" else "/" ++ "/".intercalate stack.toList
+  if normStr == "/dev/shm" || normStr.startsWith "/dev/shm/" then
+    return true
+  let mut cur := System.FilePath.mk normStr
+  let mut suffix : Array String := #[]
+  for _ in [0:stack.size + 1] do
+    if ← cur.pathExists then
+      let realCur ← try IO.FS.realPath cur catch _ => pure cur
+      let realFull := suffix.foldr (fun seg acc => acc / seg) realCur
+      let rs := realFull.toString
+      return rs == "/dev/shm" || rs.startsWith "/dev/shm/"
+    match cur.parent, cur.fileName with
+    | some par, some fn =>
+      if par == cur then break
+      suffix := suffix.push fn
+      cur := par
+    | _, _ => break
+  return false
+
+/-- Refuse any path that lexically or canonically resolves into `/dev/shm`. -/
+def assertNotDevShm (label : String) (p : System.FilePath) : IO Unit := do
+  if ← isDevShmPath p then
+    throw <| IO.userError s!"{label} ({p}) must be disk-backed, never /dev/shm"
+
 def getTaskDir : IO System.FilePath := do
   let p ← match (← IO.getEnv "LAKEPORT_TASK_DIR") with
     | some v => pure (if (strTrim v).isEmpty then defaultTaskDir else System.FilePath.mk v)
     | none => pure defaultTaskDir
-  if p.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"LAKEPORT_TASK_DIR ({p}) must be disk-backed, never /dev/shm"
+  assertNotDevShm "LAKEPORT_TASK_DIR" p
   pure p
 
 
@@ -613,35 +652,53 @@ def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.Fi
     argv := #[cmd] ++ fullArgs
   }
 
-/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
-    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
-    critical section. The holder is `flock A flock B timeout N sh -c 'echo …; read _'`; it releases
-    when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
-    locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
-def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
-  IO.FS.createDirAll (cacheHome / "lakeport/locks")
-  let hasFlock ← (System.FilePath.mk "/usr/bin/flock").pathExists
-  let hasTimeout ← (System.FilePath.mk "/usr/bin/timeout").pathExists
+/-- Acquire two ordered coordination lock files via `flock` + `timeout` and hold them for the
+    duration of `act`. Ensures the lock-holder subprocess is terminated and reaped on every
+    failure path (`getLine` error, unexpected stdout, `putStrLn` error, or exception in `act`). -/
+def withCompileLocksUsing {α : Type} (lockPaths : Array String)
+    (flockBin : System.FilePath := "/usr/bin/flock")
+    (timeoutBin : System.FilePath := "/usr/bin/timeout")
+    (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
+  if lockPaths.size < 2 then
+    throw <| IO.userError s!"withCompileLocksUsing requires 2 lock paths, got {lockPaths.size}"
+  for lp in lockPaths do
+    if let some par := (System.FilePath.mk lp).parent then
+      IO.FS.createDirAll par
+  let hasFlock ← flockBin.pathExists
+  let hasTimeout ← timeoutBin.pathExists
   if !hasFlock || !hasTimeout then
     return ← act
   let child ← IO.Process.spawn {
-    cmd := "/usr/bin/flock"
-    args := #[locks[0]!, "/usr/bin/flock", locks[1]!, "/usr/bin/timeout", toString timeoutSec,
+    cmd := flockBin.toString
+    args := #[lockPaths[0]!, flockBin.toString, lockPaths[1]!, timeoutBin.toString, toString timeoutSec,
               "/bin/sh", "-c", "echo LAKEPORT_LOCKS_HELD; read _lakeport_release || true"]
     stdin := .piped
     stdout := .piped
     stderr := .inherit
   }
-  let line ← child.stdout.getLine
-  if strTrim line != "LAKEPORT_LOCKS_HELD" then
-    let _ ← child.wait
-    throw <| IO.userError s!"could not acquire compile locks {locks}"
-  let release : IO Unit := do
+  let killAndWait : IO Unit := do
+    try child.kill catch _ => pure ()
+    let _ ← try child.wait catch _ => pure 0
+  let line ←
     try
-      child.stdin.putStrLn "release"
-      child.stdin.flush
-    catch _ => pure ()
-    let _ ← child.wait
+      child.stdout.getLine
+    catch e =>
+      killAndWait
+      throw e
+  if strTrim line != "LAKEPORT_LOCKS_HELD" then
+    killAndWait
+    throw <| IO.userError s!"could not acquire compile locks {lockPaths}"
+  let release : IO Unit := do
+    let signaled ←
+      try
+        child.stdin.putStrLn "release"
+        child.stdin.flush
+        pure true
+      catch _ =>
+        pure false
+    if !signaled then
+      try child.kill catch _ => pure ()
+    let _ ← try child.wait catch _ => pure 0
   try
     let r ← act
     release
@@ -649,6 +706,15 @@ def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO �
   catch e =>
     release
     throw e
+
+/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
+    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
+    critical section. The holder is `flock A flock B timeout N sh -c 'echo …; read _'`; it releases
+    when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
+    locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
+def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
+  IO.FS.createDirAll (cacheHome / "lakeport/locks")
+  withCompileLocksUsing locks "/usr/bin/flock" "/usr/bin/timeout" act timeoutSec
 
 /-- Run `emcc`/`em++` WITHOUT taking the locks; only valid inside `withCompileLocks`. -/
 def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
