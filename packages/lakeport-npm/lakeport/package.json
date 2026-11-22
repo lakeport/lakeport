@@ -1,0 +1,24 @@
+{
+  "name": "lakeport",
+  "version": "0.0.0-starter.1",
+  "description": "Lakeport CLI launcher with platform-specific native binaries and SHA-256 verification",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "lakeport": "cli.cjs"
+  },
+  "main": "lib/resolve.cjs",
+  "files": [
+    "cli.cjs",
+    "lib/"
+  ],
+  "optionalDependencies": {
+    "@lakeport/cli-linux-x64": "0.0.0-starter.1",
+    "@lakeport/cli-linux-arm64": "0.0.0-starter.1",
+    "@lakeport/cli-darwin-arm64": "0.0.0-starter.1",
+    "@lakeport/cli-darwin-x64": "0.0.0-starter.1",
+    "@lakeport/cli-win32-x64": "0.0.0-starter.1"
+  }
+}

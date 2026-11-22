@@ -1,0 +1,192 @@
+name: Lakeport CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LEAN_TOOLCHAIN: leanprover/lean4:v4.35.0
+
+jobs:
+  scripts-and-manifests:
+    name: Scripts & npm Manifests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate shell scripts syntax
+        run: |
+          bash -n packages/lakeport-cli/build.sh
+          bash -n scripts/install.sh
+          bash -n scripts/release/package-cli.sh
+          bash -n tools/lean-verify/build.sh
+          bash -n packages/lakeport-context/build.sh
+          bash -n packages/lakeport-context/check.sh
+
+      - name: Validate npm & create-lakeport manifests
+        run: |
+          node -e '
+            const fs = require("fs");
+            const files = [
+              "package.json",
+              "tools/lakeport-lsp/package.json",
+              "packages/create-lakeport/package.json",
+              "packages/lakeport-npm/lakeport/package.json",
+              "packages/lakeport-npm/create-lakeport/package.json",
+              "packages/lakeport-npm/cli-linux-x64/package.json",
+              "packages/lakeport-npm/cli-linux-arm64/package.json",
+              "packages/lakeport-npm/cli-darwin-arm64/package.json",
+              "packages/lakeport-npm/cli-darwin-x64/package.json",
+              "packages/lakeport-npm/cli-win32-x64/package.json"
+            ];
+            for (const f of files) {
+              const j = JSON.parse(fs.readFileSync(f, "utf8"));
+              if (!j.name || !j.version) throw new Error(`Invalid package.json: ${f}`);
+            }
+            console.log(`Validated ${files.length} package.json manifests`);
+          '
+
+  c-sanitizers:
+    name: C FFI & Native Motion ASan/UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Lean 4.35.0 via elan
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Compile cli_ffi.c with -Wall -Wextra -fsanitize=address,undefined
+        run: |
+          TC="$(lean --print-prefix)"
+          cc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
+            -I"$TC/include" -c packages/lakeport-cli/c/cli_ffi.c -o /tmp/cli_ffi_asan.o
+          rm -f /tmp/cli_ffi_asan.o
+
+  cli-and-lean-verify:
+    name: CLI, LSP, Lean Verifier & Router
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pinned Lean 4.35.0 via elan
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build lakeport CLI
+        run: |
+          bash packages/lakeport-cli/build.sh
+          packages/lakeport-cli/bin/lakeport --version
+
+      - name: Verify lp-tsx-schema.json matches lakeport --dump-tsx-schema
+        run: |
+          packages/lakeport-cli/bin/lakeport --dump-tsx-schema > /tmp/dumped-tsx-schema.json
+          node -e '
+            const fs = require("fs");
+            const a = JSON.parse(fs.readFileSync("packages/lakeport-cli/lp-tsx-schema.json", "utf8"));
+            const b = JSON.parse(fs.readFileSync("/tmp/dumped-tsx-schema.json", "utf8"));
+            if (JSON.stringify(a) !== JSON.stringify(b)) {
+              console.error("lp-tsx-schema.json is out of sync with lakeport --dump-tsx-schema");
+              process.exit(1);
+            }
+            console.log("lp-tsx-schema.json matches lakeport --dump-tsx-schema");
+          '
+
+      - name: Build Lakeport SDK modules for editor tests
+        run: |
+          python3 -c 'import json, subprocess; print(json.dumps({"leanTcDir": subprocess.check_output(["lean", "--print-prefix"], text=True).strip()}))' > "$RUNNER_TEMP/lakeport-editor-toolchain.json"
+          python3 tools/build-runtime-closure.py --olean-only --root LakeportStyle \
+            --config "$RUNNER_TEMP/lakeport-editor-toolchain.json" --out "$RUNNER_TEMP/lakeport-editor-sdk"
+
+      - name: Build and test lakeport-lsp
+        working-directory: tools/lakeport-lsp
+        run: |
+          export LAKEPORT_OLEAN_BASE_SOURCE="$RUNNER_TEMP/lakeport-editor-sdk/lib"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+
+      - name: Build and self-test tools/lean-verify
+        run: |
+          bash tools/lean-verify/build.sh
+          tools/lean-verify/bin/verify-packages --self-test
+
+      - name: Verify standalone lake build on packages/lakeport-router
+        run: |
+          lake -d packages/lakeport-router build
+
+      - name: Run CLI framework unit tests (offline-safe subset)
+        run: |
+          packages/lakeport-cli/bin/lakeport test --framework -k tsx.
+          packages/lakeport-cli/bin/lakeport test --framework -k lpcss
+          packages/lakeport-cli/bin/lakeport test --framework -k native_inputs
+
+  cross-platform-cli-build:
+    name: Cross-Platform CLI Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            os: macos-15
+            shell: bash
+          - target: win32-x64
+            os: windows-2022
+            shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Lean 4.35.0 (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Install Lean 4.35.0 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1 -OutFile elan-init.ps1
+          .\elan-init.ps1 -y --default-toolchain $env:LEAN_TOOLCHAIN
+          "$env:USERPROFILE\.elan\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bash packages/lakeport-cli/build.sh
+          packages/lakeport-cli/bin/lakeport --version
+
+      - name: Build CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File packages/lakeport-cli/build.ps1
+          & packages/lakeport-cli/bin/lakeport.exe --version

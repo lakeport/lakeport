@@ -1,0 +1,14 @@
+{
+  "version": "0.0.0-starter.1",
+  "license": "UNLICENSED",
+  "name": "create-lakeport",
+  "bin": {
+    "create-lakeport": "cli.cjs"
+  },
+  "files": [
+    "cli.cjs"
+  ],
+  "dependencies": {
+    "lakeport": "0.0.0-starter.1"
+  }
+}

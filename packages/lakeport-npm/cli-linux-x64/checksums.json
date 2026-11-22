@@ -1,0 +1,11 @@
+{
+  "schema": "lakeport.cli-checksums/1",
+  "target": "linux-x64",
+  "status": "built",
+  "files": {
+    "bin/lakeport": "cef548f35ea02d283442dff0a48697aee078aa8ac78ee82f51a1920f94c37576",
+    "bin/lakeport-init": "b95da6613496bc589a21767aa62972c05bbf8744689d6fbc2d254f59acab11e2",
+    "lib/libgcc_s.so.1": "3f499bb3b14f33c5c321f52015d385c145c7bd4551a66c5fcff4262c833f2d2a",
+    "lib/libz.so.1": "d0aeafffcfe309a107a857dfa1f9afd0db90796d32c2b735a3959eccb317f5b4"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "lakeport",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lakeport — formally verified Lean 4 full-stack UI framework for Web, Android, iOS, macOS, Linux, and Windows",
+  "license": "Apache-2.0",
+  "directories": {
+    "doc": "docs",
+    "example": "examples"
+  },
+  "scripts": {
+    "build:cli": "bash packages/lakeport-cli/build.sh",
+    "build:lsp": "npm --prefix tools/lakeport-lsp run build",
+    "test:lsp": "npm --prefix tools/lakeport-lsp run test",
+    "test:cli": "packages/lakeport-cli/bin/lakeport test --framework",
+    "test:scripts": "bash -n packages/lakeport-cli/build.sh scripts/install.sh scripts/release/package-cli.sh tools/lean-verify/build.sh packages/lakeport-context/build.sh packages/lakeport-context/check.sh",
+    "test": "npm run test:scripts && npm run build:lsp && npm run test:lsp && npm run test:cli"
+  },
+  "keywords": [
+    "lakeport",
+    "lean4",
+    "wasm",
+    "ui",
+    "formal-verification",
+    "cross-platform"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

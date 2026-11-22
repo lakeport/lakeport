@@ -1,0 +1,18 @@
+{
+  "name": "@lakeport/cli-win32-x64",
+  "version": "0.0.0-starter.1",
+  "description": "Prebuilt Lakeport native CLI binary for Windows x64",
+  "license": "UNLICENSED",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "lib",
+    "checksums.json",
+    "README.md"
+  ]
+}

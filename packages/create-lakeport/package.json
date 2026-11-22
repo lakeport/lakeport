@@ -1,0 +1,26 @@
+{
+  "name": "create-lakeport",
+  "version": "0.0.0-starter.1",
+  "description": "Zero-friction interactive and non-interactive Lakeport project scaffolder (npx create-lakeport)",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "create-lakeport": "bin/create-lakeport.cjs"
+  },
+  "main": "src/templates.cjs",
+  "files": [
+    "bin/",
+    "src/",
+    "README.md"
+  ],
+  "keywords": [
+    "lakeport",
+    "lean4",
+    "wasm",
+    "tailwind",
+    "scaffold",
+    "create-app"
+  ]
+}

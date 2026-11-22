@@ -1,0 +1,260 @@
+name: Release Lakeport CLI & npm Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: true
+        type: string
+      publish_npm:
+        description: 'Publish @lakeport/cli-*, lakeport, and create-lakeport to npm'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  LEAN_TOOLCHAIN: leanprover/lean4:v4.35.0
+  EMSDK_VERSION: '3.1.44'
+  TAILWIND_VERSION: '4.3.5'
+
+jobs:
+  build-cli:
+    name: Build & Package (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-24.04
+            shell: bash
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            shell: bash
+          - target: darwin-arm64
+            os: macos-15
+            shell: bash
+          - target: darwin-x64
+            os: macos-13
+            shell: bash
+          - target: win32-x64
+            os: windows-2022
+            shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: ${{ matrix.shell }}
+        run: |
+          if ("${{ matrix.shell }}" -eq "pwsh") {
+            $v = if ("${{ inputs.version }}") { "${{ inputs.version }}" } else { "${{ github.ref_name }}".TrimStart("v") }
+            "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            V="${{ inputs.version }}"
+            if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+            echo "version=$V" >> "$GITHUB_OUTPUT"
+          }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pinned Lean 4.35.0 via elan (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            sudo apt-get update && sudo apt-get install -y patchelf
+          fi
+
+      - name: Install pinned Lean 4.35.0 via elan (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1 -OutFile elan-init.ps1
+          .\elan-init.ps1 -y --default-toolchain $env:LEAN_TOOLCHAIN
+          "$env:USERPROFILE\.elan\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Stamp npm package versions
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const paths = [
+              "packages/lakeport-npm/lakeport/package.json",
+              "packages/lakeport-npm/create-lakeport/package.json",
+              "packages/create-lakeport/package.json",
+              "packages/lakeport-npm/cli-linux-x64/package.json",
+              "packages/lakeport-npm/cli-linux-arm64/package.json",
+              "packages/lakeport-npm/cli-darwin-arm64/package.json",
+              "packages/lakeport-npm/cli-darwin-x64/package.json",
+              "packages/lakeport-npm/cli-win32-x64/package.json",
+            ];
+            for (const p of paths) {
+              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+              pkg.version = v;
+              if (pkg.optionalDependencies) {
+                for (const k of Object.keys(pkg.optionalDependencies)) pkg.optionalDependencies[k] = v;
+              }
+              if (pkg.dependencies && pkg.dependencies.lakeport) pkg.dependencies.lakeport = v;
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+            }
+          ' "${{ steps.ver.outputs.version }}"
+
+      - name: Build and package CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bash scripts/release/package-cli.sh \
+            --target "${{ matrix.target }}" \
+            --version "v${{ steps.ver.outputs.version }}" \
+            --out-dir "${{ runner.temp }}/release-${{ matrix.target }}" \
+            --npm-pack
+
+      - name: Smoke test packaged CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          SMOKE="${{ runner.temp }}/smoke-${{ matrix.target }}"
+          mkdir -p "$SMOKE"
+          bash scripts/install.sh \
+            --version "v${{ steps.ver.outputs.version }}" \
+            --dir "$SMOKE/install" \
+            --base-url "file://${{ runner.temp }}/release-${{ matrix.target }}" \
+            --no-modify-path
+          "$SMOKE/install/bin/lakeport" --version
+          "$SMOKE/install/bin/lakeport" init "$SMOKE/app" --template default --yes
+          "$SMOKE/install/bin/lakeport" doctor --json > "$SMOKE/doctor.json"
+          "$SMOKE/install/bin/lakeport" setup --web --dry-run --json > "$SMOKE/setup.json"
+
+      - name: Build and package CLI (Windows x64)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tc = (& lean --print-prefix).Trim()
+          $env:LAKEPORT_LEAN_TC = $tc
+          $outDir = Join-Path $env:RUNNER_TEMP "release-win32-x64"
+          New-Item -ItemType Directory -Path "$outDir" -Force | Out-Null
+          Write-Host "Windows x64 native Lean build using toolchain $tc"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File packages/lakeport-cli/build.ps1
+          bash scripts/release/package-cli.sh `
+            --target win32-x64 `
+            --version "v${{ steps.ver.outputs.version }}" `
+            --out-dir "$outDir" `
+            --skip-build `
+            --npm-pack
+
+      - name: Smoke test packaged CLI (Windows x64)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP "smoke-win32-x64"
+          New-Item -ItemType Directory -Path $smoke -Force | Out-Null
+          & packages/lakeport-cli/bin/lakeport.exe --version
+          & packages/lakeport-cli/bin/lakeport.exe init (Join-Path $smoke "app") --template default --yes
+          & packages/lakeport-cli/bin/lakeport.exe doctor --json | Out-File -FilePath (Join-Path $smoke "doctor.json") -Encoding utf8
+          & packages/lakeport-cli/bin/lakeport.exe setup --web --dry-run --json | Out-File -FilePath (Join-Path $smoke "setup.json") -Encoding utf8
+
+      - name: Upload platform release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release-${{ matrix.target }}/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Aggregate Checksums & Create GitHub Release
+    needs: build-cli
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/all-artifacts
+
+      - name: Merge SHA256SUMS.txt and release-manifest.json
+        shell: bash
+        run: |
+          DIST="${{ runner.temp }}/release-dist"
+          mkdir -p "$DIST"
+          python3 - "${{ runner.temp }}/all-artifacts" "$DIST" <<'PY'
+          import hashlib, json, pathlib, shutil, sys
+          src = pathlib.Path(sys.argv[1])
+          dst = pathlib.Path(sys.argv[2])
+          sums = []
+          manifests = {}
+          for d in sorted(src.glob("release-*")):
+              for f in sorted(d.iterdir()):
+                  if f.is_file() and f.suffix in (".gz", ".zip"):
+                      shutil.copy2(f, dst / f.name)
+                      sha = hashlib.sha256(f.read_bytes()).hexdigest()
+                      sums.append(f"{sha}  {f.name}")
+              mf = d / "release-manifest.json"
+              if mf.is_file():
+                  data = json.loads(mf.read_text())
+                  manifests[data["target"]] = data
+          (dst / "SHA256SUMS.txt").write_text("\n".join(sorted(set(sums))) + "\n")
+          (dst / "release-manifest.json").write_text(json.dumps({
+              "schema": "lakeport.release-index/1",
+              "targets": manifests,
+          }, indent=2) + "\n")
+          PY
+          cat "$DIST/SHA256SUMS.txt"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ runner.temp }}/release-dist/*
+          generate_release_notes: true
+
+  publish-npm:
+    name: Publish npm Packages
+    needs: publish-release
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish_npm == true)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/all-artifacts
+
+      - name: Publish platform @lakeport/cli-* packages first, then lakeport & create-lakeport
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN secret not configured; skipping npm publish."
+            exit 0
+          fi
+          for tgz in "${{ runner.temp }}"/all-artifacts/release-*/npm/lakeport-cli-*.tgz; do
+            npm publish "$tgz" --access public --provenance
+          done
+          npm publish "$(ls "${{ runner.temp }}"/all-artifacts/release-linux-x64/npm/lakeport-*.tgz | grep -v cli- | head -n1)" --access public --provenance
+          npm publish "$(ls "${{ runner.temp }}"/all-artifacts/release-linux-x64/npm/create-lakeport-*.tgz | head -n1)" --access public --provenance

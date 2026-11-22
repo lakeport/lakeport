@@ -1,0 +1,6 @@
+{
+  "schema": "lakeport.cli-checksums/1",
+  "target": "linux-arm64",
+  "status": "unbuilt",
+  "files": {}
+}
