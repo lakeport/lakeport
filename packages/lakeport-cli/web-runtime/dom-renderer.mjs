@@ -205,10 +205,17 @@ export class DomRenderer {
   // These are physical control observations, not application decisions. A full
   // code-generation tree replacement needs an explicit input-state handoff;
   // keep the live tree while composition or an unreported edit is outstanding.
+  // Compare against the latest Lean-committed value (`node.props.content.value`)
+  // rather than `node.value` alone: when Lean accepts an observed input edit,
+  // canonical `setElement` uses `valueWrite = [0]` (preserve) so `node.value`
+  // stays at the last renderer-written value even though `el.value` is already
+  // committed in Lean state.
   hasUnmigratedInputState() {
     for (const node of this.nodes.values()) {
-      if (this.#contentKind(node) === 'input' &&
-          (node.composing || String(node.el.value ?? '') !== node.value)) return true;
+      if (this.#contentKind(node) === 'input') {
+        const committed = node.props?.content?.value ?? node.value ?? '';
+        if (node.composing || String(node.el.value ?? '') !== String(committed)) return true;
+      }
     }
     return false;
   }

@@ -59,15 +59,42 @@ export function readMemAvailableGiB() {
 }
 
 export function readCgroupHeadroomGiB() {
-  const maxPath = '/sys/fs/cgroup/memory.max';
-  const curPath = '/sys/fs/cgroup/memory.current';
-  if (!existsSync(maxPath) || !existsSync(curPath)) return null;
-  const rawMax = readFileSync(maxPath, 'utf8').trim();
-  if (rawMax === 'max') return null;
-  const maxBytes = Number(rawMax);
-  const curBytes = Number(readFileSync(curPath, 'utf8').trim());
-  if (!Number.isFinite(maxBytes) || !Number.isFinite(curBytes)) return null;
-  return Math.max(0, maxBytes - curBytes) / (1024 * 1024 * 1024);
+  const dirs = [];
+  if (existsSync('/proc/self/cgroup')) {
+    try {
+      const lines = readFileSync('/proc/self/cgroup', 'utf8').trim().split('\n');
+      const v2 = lines.find((l) => l.startsWith('0::'));
+      if (v2) {
+        let rel = v2.slice(3).replace(/^\/+/, '');
+        while (true) {
+          dirs.push(rel ? join('/sys/fs/cgroup', rel) : '/sys/fs/cgroup');
+          if (!rel) break;
+          const idx = rel.lastIndexOf('/');
+          rel = idx === -1 ? '' : rel.slice(0, idx);
+        }
+      }
+    } catch {
+      // fall through to root cgroup check
+    }
+  }
+  if (dirs.length === 0) dirs.push('/sys/fs/cgroup');
+
+  let minHeadroomBytes = null;
+  for (const dir of dirs) {
+    const maxPath = join(dir, 'memory.max');
+    const curPath = join(dir, 'memory.current');
+    if (!existsSync(maxPath) || !existsSync(curPath)) continue;
+    const rawMax = readFileSync(maxPath, 'utf8').trim();
+    if (rawMax === 'max') continue;
+    const maxBytes = Number(rawMax);
+    const curBytes = Number(readFileSync(curPath, 'utf8').trim());
+    if (!Number.isFinite(maxBytes) || !Number.isFinite(curBytes)) continue;
+    const headroom = Math.max(0, maxBytes - curBytes);
+    if (minHeadroomBytes === null || headroom < minHeadroomBytes) {
+      minHeadroomBytes = headroom;
+    }
+  }
+  return minHeadroomBytes === null ? null : minHeadroomBytes / (1024 * 1024 * 1024);
 }
 
 export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_REPO } = {}) {
@@ -398,6 +425,7 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
     LAKEPORT_TASK_DIR: cliTaskDir,
     TMPDIR: tmpDir,
     EM_CACHE: emCacheDir,
+    LAKEPORT_JOBS: '1',
     LAKEPORT_BUILD_JOBS: '1',
     LEAN_NUM_THREADS: '1',
     EMCC_CORES: '1',
@@ -406,6 +434,13 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   const t0 = Date.now();
   const build = spawnSync(cliBin, args, { cwd: repoDir, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   const elapsedMs = Date.now() - t0;
+  const logsDir = join(taskDir, 'logs');
+  mkdirSync(logsDir, { recursive: true });
+  const buildLogPath = join(logsDir, 'workspace-board-build.log');
+  writeFileSync(
+    buildLogPath,
+    `# cmd: ${cliBin} ${args.join(' ')}\n# exit: ${build.status}\n# elapsedMs: ${elapsedMs}\n\n## STDOUT\n${build.stdout ?? ''}\n\n## STDERR\n${build.stderr ?? ''}\n`,
+  );
   if (build.status !== 0) {
     throw new Error(
       `lakeport build web failed (exit ${build.status}) after ${elapsedMs}ms\nSTDOUT:\n${build.stdout}\nSTDERR:\n${build.stderr}`,
@@ -426,6 +461,39 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
 
   const gitHead = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
   const closureReceiptPath = join(closureDir, 'receipt.json');
+  const repoWebRuntimeDir = join(repoDir, 'packages/lakeport-cli/web-runtime');
+  const allWebRuntimeJs = Object.fromEntries(
+    readdirSync(repoWebRuntimeDir)
+      .filter((f) => f.endsWith('.mjs'))
+      .sort()
+      .map((f) => [f, sha256File(join(repoWebRuntimeDir, f))]),
+  );
+  const cliBuildReceiptPath = opts.cliBuildReceipt ? resolve(opts.cliBuildReceipt) : null;
+  const cliBuildReceiptSha256 = cliBuildReceiptPath && existsSync(cliBuildReceiptPath)
+    ? sha256File(cliBuildReceiptPath)
+    : null;
+  const cliBuildManifestPath = join(projectDir, '.lakeport/build/web/build-manifest.json');
+  let proofAdmissionSummary = null;
+  if (existsSync(cliBuildManifestPath)) {
+    try {
+      const bm = JSON.parse(readFileSync(cliBuildManifestPath, 'utf8'));
+      const leanMods = bm?.phases?.lean?.modules ?? {};
+      const policies = [...new Set(
+        Object.values(leanMods)
+          .map((m) => m?.proof_admission?.policy ?? m?.proof_policy ?? null)
+          .filter(Boolean),
+      )].sort();
+      proofAdmissionSummary = {
+        policy: opts.proofPolicy ?? (policies[0] || null),
+        observedModulePolicies: policies,
+        buildManifestSha256: sha256File(cliBuildManifestPath),
+      };
+    } catch {
+      proofAdmissionSummary = { policy: opts.proofPolicy ?? null, observedModulePolicies: [], buildManifestSha256: null };
+    }
+  } else if (opts.proofPolicy) {
+    proofAdmissionSummary = { policy: opts.proofPolicy, observedModulePolicies: [], buildManifestSha256: null };
+  }
   const receipt = {
     schema: 'lakeport.workspace-board-bootstrap-receipt/1',
     builtAt: new Date().toISOString(),
@@ -433,14 +501,29 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
     mode,
     repoDir,
     repoHead: gitHead,
+    buildLog: {
+      path: resolve(buildLogPath),
+      sha256: sha256File(buildLogPath),
+    },
     components: {
       cliBinary: {
         path: resolve(cliBin),
         sha256: sha256File(cliBin),
+        sourceSha: opts.cliSourceSha ?? null,
+        buildReceiptPath: cliBuildReceiptPath,
+        buildReceiptSha256: cliBuildReceiptSha256,
+      },
+      proofAdmission: proofAdmissionSummary,
+      toolchain: {
+        basePath: resolve(baseToolchainPath),
+        baseSha256: sha256File(baseToolchainPath),
+        overlayPath: resolve(toolchainPath),
+        overlaySha256: sha256File(toolchainPath),
       },
       closure: {
         dir: resolve(closureDir),
         archiveSha256: closureArchiveSha,
+        linuxArchiveSha256: existsSync(linuxArchive) ? sha256File(linuxArchive) : null,
         receiptSha256: existsSync(closureReceiptPath) ? sha256File(closureReceiptPath) : null,
       },
       runtimeC: {
@@ -453,6 +536,7 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
         dom_renderer_mjs: sha256File(join(repoDir, 'packages/lakeport-cli/web-runtime/dom-renderer.mjs')),
         boot_mjs: sha256File(join(repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs')),
         ssg_prerender_mjs: sha256File(join(repoDir, 'packages/lakeport-cli/web-runtime/ssg-prerender.mjs')),
+        allFiles: allWebRuntimeJs,
       },
     },
     outputs: validation,
@@ -469,6 +553,9 @@ function parseCliArgs(argv) {
     if (a === '--out-dir') opts.outDir = argv[++i];
     else if (a === '--task-dir') opts.taskDir = argv[++i];
     else if (a === '--cli-bin') opts.cliBin = argv[++i];
+    else if (a === '--cli-source-sha') opts.cliSourceSha = argv[++i];
+    else if (a === '--cli-build-receipt') opts.cliBuildReceipt = argv[++i];
+    else if (a === '--proof-policy') opts.proofPolicy = argv[++i];
     else if (a === '--closure-dir') opts.closureDir = argv[++i];
     else if (a === '--base-toolchain') opts.baseToolchain = argv[++i];
     else if (a === '--repo-dir') opts.repoDir = argv[++i];

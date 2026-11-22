@@ -95,6 +95,8 @@ function makeCandidateClientFactory({
   onStart = null,
   onFinish = null,
   gatePromise = null,
+  preserveValueWrite = false,
+  ignoreInput = false,
 } = {}) {
   const inputProps = (value) => decodeElementProps(
     dto([2, value, null, 'note-input', 0], { label: 'Note', a11y: { id: 'note-input' } }),
@@ -161,12 +163,27 @@ function makeCandidateClientFactory({
               };
             }
             if (p.type === 'capture' && p.kind === 'input') {
+              if (ignoreInput) {
+                return {
+                  kind: 3,
+                  next,
+                  ...buildPacket({
+                    epoch, seq, commit: next.commit, releasedThrough: next.commit,
+                    outcome: 'noCommit', phase: 'idle',
+                  }),
+                };
+              }
               next.note = p.text;
               next.commit += 1;
               next.heldQueue = [];
               const ops = [
                 { type: 'setText', id: 2, value: `${tag}:${next.note}` },
-                { type: 'setElement', id: 3, props: inputProps(next.note), valueWrite: [1, next.note] },
+                {
+                  type: 'setElement',
+                  id: 3,
+                  props: inputProps(next.note),
+                  valueWrite: preserveValueWrite ? [0] : [1, next.note],
+                },
               ];
               return {
                 kind: 3,
@@ -657,6 +674,72 @@ describe('[unit / real SSE + mount()] wireHmrEventSource newest-candidate supers
     } finally {
       if (!session.disposed) session.dispose('test');
       errors.restore();
+    }
+  });
+
+  test('canonical valueWrite=[0] preserve commits clear hasUnmigratedInputState for HMR, while noCommit/unreported edits still refuse', async () => {
+    const { doc, root } = makeTestDoc();
+    FakeEventSource.instances.length = 0;
+
+    // Part 1: Accepted input with canonical preserve valueWrite=[0] (matches real compiled Lean Wasm).
+    const urlNext = writeCandidateModule('preserveNext', makeCandidateClientFactory({ tag: 'vPreserve', preserveValueWrite: true }));
+    const session = await mount({
+      document: doc,
+      container: root,
+      wasmFactory: makeCandidateClientFactory({ tag: 'v0', preserveValueWrite: true }),
+      hmr: true,
+      EventSourceImpl: FakeEventSource,
+    });
+    const es = FakeEventSource.instances.at(-1);
+    es.emit('open');
+
+    try {
+      const input = root.querySelectorAll('input')[0];
+      input.focus();
+      input.dispatchEvent(createEvent('compositionstart'));
+      input.value = 'accepted-漢字';
+      input.dispatchEvent(createEvent('input', { isComposing: true }));
+      assert.equal(session.renderer.hasUnmigratedInputState(), true);
+
+      es.emit('message', { data: JSON.stringify({ type: 'wasm', reload: 1, url: urlNext, sha256: '11112222' }) });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(session.hmrWasmSwaps, 0);
+
+      input.dispatchEvent(createEvent('compositionend'));
+      assert.equal(session.renderer.hasUnmigratedInputState(), false, 'committed valueWrite=[0] edit must not be treated as unmigrated');
+      await waitUntil(() => session.hmrWasmSwaps === 1);
+      assert.match(root.textContent, /^vPreserve:accepted-漢字$/);
+
+      // Unreported DOM mutation (no input event) must still block HMR.
+      const nextInput = root.querySelectorAll('input')[0];
+      nextInput.value = 'unreported-draft';
+      assert.equal(session.renderer.hasUnmigratedInputState(), true);
+      const refusedUnreported = await session.hotSwapWasm(makeCandidateClientFactory({ tag: 'vBlocked1' }));
+      assert.equal(refusedUnreported.ok, false);
+      assert.match(refusedUnreported.error.message, /HMR input state needs a supported handoff/);
+    } finally {
+      session.dispose('test');
+    }
+
+    // Part 2: Edit dispatched to Lean but ignored (noCommit -> props.content.value unchanged) must still block HMR.
+    const { doc: doc2, root: root2 } = makeTestDoc();
+    const session2 = await mount({
+      document: doc2,
+      container: root2,
+      wasmFactory: makeCandidateClientFactory({ tag: 'vIgnore', ignoreInput: true }),
+      hmr: false,
+    });
+    try {
+      const input2 = root2.querySelectorAll('input')[0];
+      input2.focus();
+      input2.value = 'rejected-by-lean';
+      input2.dispatchEvent(createEvent('input'));
+      assert.equal(session2.renderer.hasUnmigratedInputState(), true, 'unaccepted noCommit edit must remain unmigrated');
+      const refusedIgnored = await session2.hotSwapWasm(makeCandidateClientFactory({ tag: 'vBlocked2' }));
+      assert.equal(refusedIgnored.ok, false);
+      assert.match(refusedIgnored.error.message, /HMR input state needs a supported handoff/);
+    } finally {
+      session2.dispose('test');
     }
   });
 });

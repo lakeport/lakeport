@@ -206,6 +206,9 @@ describe('[unit] workspace-board SSG fixture bootstrap fail-closed guards', () =
       '--task-dir', join(TMP, 'task'),
       '--out-dir', join(TMP, 'out/web'),
       '--cli-bin', join(TMP, 'no-such-cli'),
+      '--cli-source-sha', 'd287d7eefecd970be230d5735b23f3906e401cbe',
+      '--cli-build-receipt', join(TMP, 'cli-build-receipt.json'),
+      '--proof-policy', 'lakeport-proof-admission/1',
       '--closure-dir', join(TMP, 'no-such-closure'),
     ], { encoding: 'utf8' });
     assert.notEqual(r2.status, 0);
@@ -236,6 +239,12 @@ describe('[unit] workspace-board SSG fixture bootstrap fail-closed guards', () =
       assert.equal(res.validation.allRuntimeJsMatchesRepo, true, `fresh dist runtime JS must match checkout; drifted: ${res.validation.driftedRuntimeFiles.join(', ')}`);
       assert.equal(res.validation.domRendererMatchesRepo, true);
       assert.equal(res.validation.bootMatchesRepo, true);
+      if (res.receipt?.components?.toolchain) {
+        assert.match(res.receipt.components.toolchain.overlaySha256, /^[0-9a-f]{64}$/);
+      }
+      if (res.receipt?.components?.proofAdmission) {
+        assert.ok(typeof res.receipt.components.proofAdmission.policy === 'string');
+      }
     } else {
       // Retained fixture from an earlier commit: every drifted runtime file must be explicitly
       // accounted for in repoDrift.webRuntimeJsDrift, and all untouched runtime files must match.
