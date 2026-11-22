@@ -442,13 +442,22 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
                     label = existing.label
                 } else {
                     host = LakeportNSClipHostView(frame: desc.clipRect)
+                    host.ignoresHitTest = true
                     label = NSTextField(labelWithString: "")
                     label.textColor = .systemRed
-                    label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+                    label.usesSingleLineMode = false
+                    label.lineBreakMode = .byWordWrapping
+                    label.maximumNumberOfLines = 0
+                    label.cell?.wraps = true
+                    label.cell?.isScrollable = false
                     label.wantsLayer = true
                     host.contentView.addSubview(label)
                     addSubview(host)
                     errorLabels[desc.nodeId] = (host: host, label: label)
+                }
+                let errFontSize = max(1, desc.fontSize * 0.8125)
+                if label.font == nil || abs((label.font?.pointSize ?? 0) - errFontSize) > 0.1 {
+                    label.font = NSFont.systemFont(ofSize: errFontSize, weight: .regular)
                 }
                 host.apply(clipRect: desc.clipRect, contentFrame: errRect, world: desc.world,
                            opacity: desc.opacity, radii: (0, 0, 0, 0), zOrder: desc.order + 1001,

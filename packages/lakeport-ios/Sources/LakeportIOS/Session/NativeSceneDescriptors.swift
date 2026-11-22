@@ -278,19 +278,15 @@ internal final class NativeHybridSceneSnapshot {
                     let innerH = max(1, CGFloat(boxH) - padT - padB)
                     let boxFrame = CGRect(x: CGFloat(item.world.tx), y: CGFloat(item.world.ty), width: CGFloat(w), height: CGFloat(boxH))
                     let contentFrame = CGRect(x: CGFloat(item.world.tx) + padL, y: CGFloat(item.world.ty) + padT, width: innerW, height: innerH)
-                    let errRect: CGRect?
-                    let errHeight = nodePtr.pointee.error_height
-                    if !frameNode.errorText.isEmpty {
-                        // When shared C layout reserved space (errHeight > 0), render inside the
-                        // reserved band below boxH. Styled inputs (record != NULL) currently report
-                        // error_height == 0 from shared C measure_input_error; fallback 16pt overlay
-                        // preserves visibility/AX exposure but can overlap tight-margin siblings until
-                        // shared C layout reserves styled error height across hosts.
-                        let errH = errHeight > 0 ? max(CGFloat(errHeight), CGFloat(totalH - boxH)) : 16
-                        errRect = CGRect(x: CGFloat(item.world.tx), y: CGFloat(item.world.ty) + CGFloat(boxH) + 2, width: CGFloat(w), height: max(14, errH))
-                    } else {
-                        errRect = nil
-                    }
+                    let errRect = Self.computeErrorFrame(
+                        originX: CGFloat(item.world.tx),
+                        originY: CGFloat(item.world.ty),
+                        width: CGFloat(w),
+                        boxHeight: CGFloat(boxH),
+                        totalHeight: CGFloat(totalH),
+                        errorHeight: CGFloat(nodePtr.pointee.error_height),
+                        errorText: frameNode.errorText
+                    )
                     let placeholderColor: UInt32 = lp_layout_placeholder_color(nodePtr)
                     let caretColor: UInt32 = lp_style_resolve_caret_color(stylePtr)
                     let typoPx = nodePtr.pointee.paint_facts.typography.font_css_px
@@ -441,6 +437,25 @@ internal final class NativeHybridSceneSnapshot {
         for root in assets.roots {
             visit(root, clip: viewport, scrollStack: [], insideButton: false, insideGroupedAccessible: false, shown: true)
         }
+    }
+
+    internal static func computeErrorFrame(
+        originX: CGFloat,
+        originY: CGFloat,
+        width: CGFloat,
+        boxHeight: CGFloat,
+        totalHeight: CGFloat,
+        errorHeight: CGFloat,
+        errorText: String
+    ) -> CGRect? {
+        guard !errorText.isEmpty else { return nil }
+        // Shared C layout reserves error_height below boxHeight (totalHeight = boxHeight + error_height),
+        // including 4px vertical spacing (3px top gap + 1px bottom slack). Place the label strictly inside
+        // the reserved band so errRect.maxY <= originY + totalHeight.
+        let reservedH = errorHeight > 0 ? max(errorHeight, totalHeight - boxHeight) : 16
+        let topGap: CGFloat = errorHeight > 0 ? min(3, max(0, reservedH - 1)) : 2
+        let labelH = max(1, reservedH - topGap)
+        return CGRect(x: originX, y: originY + boxHeight + topGap, width: width, height: labelH)
     }
 }
 

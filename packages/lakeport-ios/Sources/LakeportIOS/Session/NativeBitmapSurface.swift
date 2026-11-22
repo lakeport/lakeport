@@ -510,12 +510,16 @@ public final class NativeUIKitSurface: UIView, NativePresentationHost, UITextFie
                     host.isUserInteractionEnabled = false
                     label = UILabel()
                     label.textColor = .systemRed
-                    label.font = UIFont.systemFont(ofSize: 12, weight: .regular)
                     label.numberOfLines = 0
+                    label.lineBreakMode = .byWordWrapping
                     label.isUserInteractionEnabled = false
                     host.contentView.addSubview(label)
                     controlsLayerHost.addSubview(host)
                     errorLabels[desc.nodeId] = (host: host, label: label)
+                }
+                let errFontSize = max(1, desc.fontSize * 0.8125)
+                if label.font == nil || abs(label.font.pointSize - errFontSize) > 0.1 {
+                    label.font = UIFont.systemFont(ofSize: errFontSize, weight: .regular)
                 }
                 host.apply(clipRect: desc.clipRect, contentFrame: errRect, world: desc.world,
                            opacity: desc.opacity, radii: (0, 0, 0, 0), zOrder: desc.order + 1001,

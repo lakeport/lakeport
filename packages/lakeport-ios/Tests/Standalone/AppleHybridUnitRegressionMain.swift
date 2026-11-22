@@ -414,6 +414,54 @@ private func runRegistryIsolationTests(_ t: UnitTracker) {
     t.check(receivedProps == sampleProps && receivedAttrs == ["count": "99999999999999999999"],
             "registerTyped delivers full structured NativePropertyEntry alongside flat scalar attributes")
 }
+
+@MainActor
+private func runValidationErrorConsumerTests(_ t: UnitTracker) {
+    // 1. Empty error text emits nil frame even if errorHeight > 0
+    let nilRect = NativeHybridSceneSnapshot.computeErrorFrame(
+        originX: 12, originY: 100, width: 296, boxHeight: 36, totalHeight: 57, errorHeight: 21, errorText: ""
+    )
+    t.check(nilRect == nil, "computeErrorFrame returns nil when errorText is empty")
+
+    // 2. Single-line C-reserved errorHeight (21pt) stays strictly inside [originY + boxH + 3, originY + totalH]
+    let single = NativeHybridSceneSnapshot.computeErrorFrame(
+        originX: 12, originY: 100, width: 296, boxHeight: 36, totalHeight: 57, errorHeight: 21, errorText: "Name cannot be bad"
+    )
+    t.check(single == CGRect(x: 12, y: 139, width: 296, height: 18),
+            "computeErrorFrame places single-line error strictly inside C-reserved band [139, 157] (got \(String(describing: single)))")
+
+    // 3. Multi-line wrapped C-reserved errorHeight (54.7pt) stays strictly bounded without overflowing totalHeight
+    let wrapped = NativeHybridSceneSnapshot.computeErrorFrame(
+        originX: 10, originY: 20, width: 100, boxHeight: 32, totalHeight: 86.7, errorHeight: 54.7, errorText: "Must be at least twelve chars"
+    )
+    t.check(wrapped != nil && abs(wrapped!.minY - 55.0) < 1e-3 && wrapped!.maxY <= 20.0 + 86.7 + 1e-3,
+            "computeErrorFrame bounds multi-line wrapped error within totalHeight (got \(String(describing: wrapped)))")
+
+    // 4. Fallback when errorHeight == 0 still renders a non-empty band below control box
+    let fallback = NativeHybridSceneSnapshot.computeErrorFrame(
+        originX: 0, originY: 10, width: 200, boxHeight: 36, totalHeight: 36, errorHeight: 0, errorText: "Fallback"
+    )
+    t.check(fallback == CGRect(x: 0, y: 48, width: 200, height: 14),
+            "computeErrorFrame fallback path emits 14pt band at +2pt when errorHeight == 0 (got \(String(describing: fallback)))")
+
+    // 5. AppKit LakeportNSClipHostView hit-test pass-through for non-interactive error overlays
+    #if canImport(AppKit) && !canImport(UIKit)
+    let parent = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 120))
+    let host = LakeportNSClipHostView(frame: CGRect(x: 12, y: 40, width: 240, height: 20))
+    let child = NSTextField(labelWithString: "Name cannot be bad")
+    child.frame = host.bounds
+    host.addSubview(child)
+    parent.addSubview(host)
+
+    host.ignoresHitTest = false
+    let hitWhenEnabled = host.hitTest(NSPoint(x: 40, y: 50))
+    t.check(hitWhenEnabled != nil, "LakeportNSClipHostView hits child when ignoresHitTest == false")
+
+    host.ignoresHitTest = true
+    let hitWhenIgnored = host.hitTest(NSPoint(x: 40, y: 50))
+    t.check(hitWhenIgnored == nil, "LakeportNSClipHostView passes through hit-testing when ignoresHitTest == true")
+    #endif
+}
 #endif
 
 @main
@@ -426,6 +474,7 @@ enum AppleHybridUnitRegressionEntry {
         runHeadingTagTests(tracker)
         #if canImport(AppKit) || canImport(UIKit)
         runRegistryIsolationTests(tracker)
+        runValidationErrorConsumerTests(tracker)
         #endif
         if tracker.failures.isEmpty {
             print("ALL_UNIT_REGRESSION_CHECKS_PASSED (\(tracker.passed) checks)")

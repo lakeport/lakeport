@@ -649,6 +649,7 @@ internal final class LakeportNSClipHostView: NSView {
     let contentView = LakeportNSFlippedView()
     private let maskLayer = CAShapeLayer()
     var enclosingScrollIds: [UInt32] = []
+    var ignoresHitTest: Bool = false
     private var baseClipRect: CGRect = .zero
     private var baseContentFrame: CGRect = .zero
     private var baseWorld: CGAffineTransform = .identity
@@ -667,7 +668,7 @@ internal final class LakeportNSClipHostView: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, alphaValue > 0.01 else { return nil }
+        guard !ignoresHitTest, !isHidden, alphaValue > 0.01 else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         let hit = super.hitTest(point)

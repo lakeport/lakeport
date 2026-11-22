@@ -305,6 +305,13 @@ private func runSuite() throws {
 
     // 4. Interactive typing, validation error, Enter key, password, multiline, button click, disabled click
     if let nf = nameField {
+        func rectInSurface(_ view: NSView) -> CGRect {
+            surface.convert(view.bounds, from: view)
+        }
+        let nameBeforeRect = rectInSurface(nf)
+        let passBeforeRect = passField.map(rectInSurface)
+        tracker.check(abs(nameBeforeRect.height - 36) <= 1.5, "Display name initial box height matches CSS height:36px (got \(nameBeforeRect.height))")
+
         window.makeFirstResponder(nf)
         surface.controlTextDidBeginEditing(Notification(name: NSControl.textDidBeginEditingNotification, object: nf))
         nf.stringValue = "bad"
@@ -314,9 +321,28 @@ private func runSuite() throws {
         let badFrame = try currentFrame()
         let badTexts = badFrame.texts.joined(separator: " | ")
         tracker.check(badTexts.contains("N=bad|"), "typing 'bad' updates compiled-Lean state")
-        let errLabelShown = findAllSubviews(in: surface, ofType: NSTextField.self)
-            .contains(where: { $0.stringValue == "Name cannot be bad" })
-        tracker.check(errLabelShown, "dynamic validation error label 'Name cannot be bad' rendered")
+        let errLabel = findAllSubviews(in: surface, ofType: NSTextField.self)
+            .first(where: { $0.stringValue == "Name cannot be bad" })
+        tracker.check(errLabel != nil, "dynamic validation error label 'Name cannot be bad' rendered")
+
+        let nameBadRect = rectInSurface(nf)
+        tracker.check(abs(nameBadRect.height - nameBeforeRect.height) <= 1.0,
+                      "Display name box height stays ~36px when validation error shown (before=\(nameBeforeRect.height) bad=\(nameBadRect.height))")
+        if let el = errLabel, let pf = passField, let pb = passBeforeRect {
+            let errRect = rectInSurface(el)
+            let passBadRect = rectInSurface(pf)
+            let passShift = passBadRect.minY - pb.minY
+            tracker.check(passShift >= 14.0,
+                          "Passcode shifts down in flow by reserved error height (beforeY=\(pb.minY) badY=\(passBadRect.minY) shift=\(passShift))")
+            tracker.check(errRect.minY >= nameBadRect.maxY - 0.5 && errRect.maxY <= passBadRect.minY - 2.0,
+                          "Validation error label fits strictly between Display name and Passcode with zero overlap (nameMaxY=\(nameBadRect.maxY) err=[\(errRect.minY),\(errRect.maxY)] passMinY=\(passBadRect.minY))")
+            let errHit = surface.hitTest(centerInSurfaceSuperview(el))
+            tracker.check(errHit !== el && errHit !== nf && errHit?.isDescendant(of: nf) != true,
+                          "hitTest over validation error row passes through without hitting error label or Display name (got \(String(describing: errHit)))")
+            let passBadHit = surface.hitTest(centerInSurfaceSuperview(pf))
+            tracker.check(passBadHit === pf || passBadHit?.isDescendant(of: pf) == true,
+                          "hitTest(passField) still reaches Passcode at its shifted-down position (got \(String(describing: passBadHit)))")
+        }
 
         nf.stringValue = "Alice"
         surface.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: nf))
@@ -325,6 +351,12 @@ private func runSuite() throws {
         let errLabelCleared = !findAllSubviews(in: surface, ofType: NSTextField.self)
             .contains(where: { $0.stringValue == "Name cannot be bad" })
         tracker.check(errLabelCleared, "validation error label cleared when valid text entered")
+        if let pf = passField, let pb = passBeforeRect {
+            let nameClearRect = rectInSurface(nf)
+            let passClearRect = rectInSurface(pf)
+            tracker.check(abs(nameClearRect.height - nameBeforeRect.height) <= 1.0 && abs(passClearRect.minY - pb.minY) <= 1.0,
+                          "Display name height and Passcode Y snap back cleanly when error clears (nameH=\(nameClearRect.height) passBeforeY=\(pb.minY) passClearY=\(passClearRect.minY))")
+        }
 
         let editor = (nf.currentEditor() as? NSTextView) ?? NSTextView()
         let enterHandled = surface.control(nf, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))

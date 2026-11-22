@@ -1089,6 +1089,10 @@ static float compute_intrinsic(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n
 static float min_content(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n);
 static float min_content_own(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n);
 static float max_content(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n);
+static bool has_input_error(const LpLayoutNode *n) {
+    return n && n->kind == LP_LN_INPUT && n->error_text && *n->error_text && !lp_layout_is_file_input(n);
+}
+static float measure_input_error(BuildControl *bc, LayoutCtx *ctx, const LpLayoutNode *n, float w);
 static float layout_at(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n, float w, float forced_h, float cb_w, float cb_h, bool perform);
 static float table_intrinsic(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *tbl, bool is_max);
 static float layout_table(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *tbl, float w, float forced_h, float cb_w, float cb_h, bool perform);
@@ -3935,7 +3939,7 @@ static void layout_inline_run_vertical(BuildControl *bc, LayoutCtx *ctx, LpLayou
             if (!isnan(sw)) iw[i] = clamp_w(bc, ctx, c, sw, ref_cw);
             else if (lp_wm_is_vertical(c->style.writing_mode)) iw[i] = clamp_w(bc, ctx, c, vertical_auto_width(bc, ctx, c, cw, ch, sh), ref_cw);
             else iw[i] = clamp_w(bc, ctx, c, fit_content(bc, ctx, c, isfinite(cw) ? cw : INFINITY), ref_cw);
-            if (!isnan(sh)) ih[i] = clamp_h(c, sh, ref_cw, ch);
+            if (!isnan(sh) && !has_input_error(c)) ih[i] = clamp_h(c, sh, ref_cw, ch);
             else ih[i] = layout_at(bc, ctx, c, iw[i], NAN, isfinite(cw) ? cw : iw[i], ch, false);
         }
         if (LP_BC_FAILED(bc)) { build_free(bc, im); build_free(bc, ih); build_free(bc, iw); return; }
@@ -4044,9 +4048,9 @@ static void layout_block_vertical(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode
         get_margins(c, ref_cw, m);
         float sh = spec_height(c, NAN, ref_cw, ch);
         float child_forced_h = NAN;
-        if (!isnan(sh)) {
+        if (!isnan(sh) && !has_input_error(c)) {
             child_forced_h = clamp_h(c, sh, ref_cw, ch);
-        } else if (isfinite(ch) && c->kind != LP_LN_BUTTON && c->kind != LP_LN_INPUT && !is_table(&c->style) &&
+        } else if (isnan(sh) && isfinite(ch) && c->kind != LP_LN_BUTTON && c->kind != LP_LN_INPUT && !is_table(&c->style) &&
                    lp_wm_is_vertical(c->style.writing_mode)) {
             float avail_h = fmaxf(0.0f, ch - m[0] - m[2]);
             child_forced_h = clamp_h(c, avail_h, ref_cw, ch);
@@ -4907,7 +4911,7 @@ static float flex_base_size(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, b
             switch (basis) {
                 case LP_CS_BASIS_AUTO: {
                     float sh = spec_height(c, cross_w, cw, ch);
-                    basis_border = !isnan(sh) ? sh : layout_at(bc, ctx, c, cross_w, NAN, cw, ch, false);
+                    basis_border = (!isnan(sh) && !has_input_error(c)) ? sh : layout_at(bc, ctx, c, cross_w, NAN, cw, ch, false);
                     break;
                 }
                 case LP_CS_BASIS_CONTENT:
@@ -4931,7 +4935,11 @@ static float flex_base_size(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, b
         if (!isnan(v)) return to_border_box(c, fmaxf(0.0f, v), row, cw);
     } else if (b.kind == LP_LEN_VALUE || b.kind == LP_LEN_CLAMP) {
         float v = lp_len_resolve(b, avail_main);
-        if (!isnan(v)) return to_border_box(c, fmaxf(0.0f, v), row, cw);
+        if (!isnan(v)) {
+            float eh = (!row && has_input_error(c)) ? measure_input_error(bc, ctx, c, cross_w) : 0.0f;
+            LP_BC_CHECK(bc, 0.0f);
+            return to_border_box(c, fmaxf(0.0f, v), row, cw) + eh;
+        }
     } else if (b.kind == LP_LEN_MIN_CONTENT) {
         return row ? min_content(bc, ctx, c) : flex_content_height_ignoring_height(bc, ctx, c, cross_w, cw, ch);
     } else if (b.kind == LP_LEN_MAX_CONTENT) {
@@ -4940,7 +4948,11 @@ static float flex_base_size(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, b
         return row ? fit_content(bc, ctx, c, avail_main) : flex_content_height_ignoring_height(bc, ctx, c, cross_w, cw, ch);
     } else if (b.kind == LP_LEN_AUTO) {
         float v = row ? spec_width(c, cw, ch) : spec_height(c, cross_w, cw, ch);
-        if (!isnan(v)) return v;
+        if (!isnan(v)) {
+            float eh = (!row && has_input_error(c)) ? measure_input_error(bc, ctx, c, cross_w) : 0.0f;
+            LP_BC_CHECK(bc, 0.0f);
+            return v + eh;
+        }
         if (row) {
             float kw = keyword_width_ex(bc, ctx, c, avail_main, cw, true);
             if (!isnan(kw)) return kw;
@@ -4955,7 +4967,9 @@ static float flex_base_size(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, b
 static float flex_min_main(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, bool row, float cw, float ch, float cross_w) {
     const LpComputedStyle *s = &c->style;
     LpCssLength l = row ? s->min_width : s->min_height;
-    float pb = row ? pad_border_h(c, cw) : pad_border_v(c, cw);
+    float err_h = (!row && has_input_error(c)) ? measure_input_error(bc, ctx, c, cross_w) : 0.0f;
+    LP_BC_CHECK(bc, 0.0f);
+    float pb = row ? pad_border_h(c, cw) : (pad_border_v(c, cw) + err_h);
     if (lp_len_is_calc_size(l)) {
         if (row) {
             float m[4];
@@ -4966,13 +4980,13 @@ static float flex_min_main(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, bo
         } else {
             float auto_h = flex_content_height_ignoring_height(bc, ctx, c, cross_w, cw, ch);
             float cv = resolve_calc_size_height(c, l, auto_h, cw, ch);
-            if (!isnan(cv)) return cv;
+            if (!isnan(cv)) return fmaxf(pb, cv);
         }
         return pb;
     }
     if (l.kind == LP_LEN_VALUE || l.kind == LP_LEN_CLAMP) {
         float v = lp_len_resolve(l, row ? cw : ch);
-        return isnan(v) ? pb : to_border_box(c, fmaxf(0.0f, v), row, cw);
+        return isnan(v) ? pb : (to_border_box(c, fmaxf(0.0f, v), row, cw) + err_h);
     }
     if (l.kind == LP_LEN_MIN_CONTENT && row) return min_content(bc, ctx, c);
     if (l.kind == LP_LEN_MAX_CONTENT && row) return max_content(bc, ctx, c);
@@ -4982,6 +4996,8 @@ static float flex_min_main(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *c, bo
     float content = row ? min_content_own(bc, ctx, c) : layout_at(bc, ctx, c, cross_w, NAN, cw, ch, false);
     float spec = row ? spec_width(c, cw, ch) : spec_height(c, cross_w, cw, ch);
     float mx = row ? max_width_of(bc, ctx, c, cw) : max_height_of(c, cw, ch);
+    if (!row && !isnan(spec)) spec += err_h;
+    if (!row && isfinite(mx)) mx += err_h;
     float v = isnan(spec) ? content : fminf(content, spec);
     return fmaxf(pb, fminf(v, mx));
 }
@@ -5147,6 +5163,9 @@ static float layout_flex_ex(BuildControl *bc, LayoutCtx *ctx,
         base[i] = flex_base_size(bc, ctx, c, row, row ? cw : ch, ref_cw, ch, cross[i]);
         min_m[i] = flex_min_main(bc, ctx, c, row, ref_cw, ch, cross[i]);
         max_m[i] = row ? max_width_of(bc, ctx, c, ref_cw) : max_height_of(c, ref_cw, ch);
+        if (!row && isfinite(max_m[i]) && has_input_error(c)) {
+            max_m[i] += measure_input_error(bc, ctx, c, cross[i]);
+        }
         if (LP_BC_FAILED(bc)) goto flex_cleanup;
         if (max_m[i] < min_m[i]) max_m[i] = min_m[i];
         hypo[i] = fmaxf(min_m[i], fminf(max_m[i], base[i]));
@@ -5195,8 +5214,8 @@ static float layout_flex_ex(BuildControl *bc, LayoutCtx *ctx,
         for (size_t i = 0; i < count; i++) {
             LpLayoutNode *c = items[i];
             float sh = spec_height(c, target[i], cw, ch);
-            cross[i] = !isnan(sh) ? clamp_h(c, sh, cw, ch)
-                                  : layout_at(bc, ctx, c, target[i], NAN, cw, ch, false);
+            cross[i] = (!isnan(sh) && !has_input_error(c)) ? clamp_h(c, sh, cw, ch)
+                                                           : layout_at(bc, ctx, c, target[i], NAN, cw, ch, false);
             if (LP_BC_FAILED(bc)) goto flex_cleanup;
         }
     }
@@ -5239,7 +5258,14 @@ static float layout_flex_ex(BuildControl *bc, LayoutCtx *ctx,
                 bool auto_c = lp_len_is_auto(c->style.margin_top) || lp_len_is_auto(c->style.margin_bottom);
                 if (align_of_item(c, s) == LP_ALIGN_STRETCH && lp_len_is_auto(c->style.height) &&
                     c->style.aspect_ratio <= 0.0f && !auto_c) {
-                    cross[i] = clamp_h(c, fmaxf(0.0f, line_cross[li] - mar[i][0] - mar[i][2]), cw, ch);
+                    float avail_c = fmaxf(0.0f, line_cross[li] - mar[i][0] - mar[i][2]);
+                    if (has_input_error(c)) {
+                        float eh = measure_input_error(bc, ctx, c, target[i]);
+                        if (LP_BC_FAILED(bc)) goto flex_cleanup;
+                        cross[i] = clamp_h(c, fmaxf(0.0f, avail_c - eh), cw, ch) + eh;
+                    } else {
+                        cross[i] = clamp_h(c, avail_c, cw, ch);
+                    }
                     stretched[i] = true;
                 }
             } else if (stretched[i] && multi_line) {
@@ -5626,7 +5652,7 @@ static void collect_subgrid_row_contribs(BuildControl *bc, LayoutCtx *ctx,
         } else {
             float gc_h = 0.0f;
             float sh = spec_height(gc, gc_w, gc_area_w, NAN);
-            if (!isnan(sh)) {
+            if (!isnan(sh) && !has_input_error(gc)) {
                 gc_h = clamp_h(gc, sh, gc_area_w, NAN);
             } else if (is_subgrid_axis(gc, true)) {
                 SubgridCtx gc_sg;
@@ -5739,7 +5765,7 @@ static void layout_grid_vertical(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode 
         float m[4]; get_margins(it, ref_cw, m);
         float sh = spec_height(it, NAN, ref_cw, ch);
         float ih;
-        if (!isnan(sh)) ih = clamp_h(it, sh, ref_cw, ch);
+        if (!isnan(sh) && !has_input_error(it)) ih = clamp_h(it, sh, ref_cw, ch);
         else {
             float iw = !isnan(spec_width(it, ref_cw, ch)) ? clamp_w(bc, ctx, it, spec_width(it, ref_cw, ch), ref_cw)
                                                           : (lp_wm_is_vertical(it->style.writing_mode) ? vertical_auto_width(bc, ctx, it, cw, ch, NAN) : fit_content(bc, ctx, it, INFINITY));
@@ -5866,8 +5892,14 @@ static void layout_grid_vertical(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode 
             float sh = spec_height(it, NAN, area_w, area_h);
             float ih;
             bool stretch_h = false;
-            if (!isnan(sh)) ih = clamp_h(it, sh, area_w, area_h);
-            else if ((j_al == LP_ALIGN_STRETCH || j_al == LP_ALIGN_NORMAL) && !auto_t && !auto_b) {
+            if (!isnan(sh)) {
+                if (!has_input_error(it)) ih = clamp_h(it, sh, area_w, area_h);
+                else {
+                    float iw_tmp = !isnan(spec_width(it, area_w, area_h)) ? clamp_w(bc, ctx, it, spec_width(it, area_w, area_h), area_w)
+                                                                          : (lp_wm_is_vertical(it->style.writing_mode) ? vertical_auto_width(bc, ctx, it, area_w, area_h, NAN) : fit_content(bc, ctx, it, area_w));
+                    ih = layout_at(bc, ctx, it, iw_tmp, NAN, area_w, area_h, false);
+                }
+            } else if ((j_al == LP_ALIGN_STRETCH || j_al == LP_ALIGN_NORMAL) && !auto_t && !auto_b) {
                 ih = clamp_h(it, fmaxf(0.0f, area_h - m[0] - m[2]), area_w, area_h);
                 stretch_h = true;
             } else {
@@ -5887,7 +5919,7 @@ static void layout_grid_vertical(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode 
                 iw = clamp_w(bc, ctx, it, fit_content(bc, ctx, it, area_w), area_w);
             }
 
-            float actual_h = layout_at(bc, ctx, it, iw, stretch_h || !isnan(sh) ? ih : NAN, area_w, area_h, true);
+            float actual_h = layout_at(bc, ctx, it, iw, (stretch_h || (!isnan(sh) && !has_input_error(it))) ? ih : NAN, area_w, area_h, true);
             if (LP_BC_FAILED(bc)) goto gv_cleanup;
             float ms_x = block_rl ? m[1] : m[3];
             float me_x = block_rl ? m[3] : m[1];
@@ -6126,7 +6158,7 @@ static float layout_grid_ex(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n,
                 item_h[i] = 0.0f;
             } else {
                 float sh = spec_height(c, w, area_w, NAN);
-                if (!isnan(sh)) {
+                if (!isnan(sh) && !has_input_error(c)) {
                     item_h[i] = clamp_h(c, sh, area_w, NAN);
                 } else if (is_subgrid_axis(c, true)) {
                     SubgridCtx csg;
@@ -6214,7 +6246,16 @@ static float layout_grid_ex(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n,
             if (c_row_sg && lp_len_is_auto(c->style.height)) {
                 stretch_h = true;
             }
-            if (stretch_h) h = clamp_h(c, fmaxf(0.0f, area_h - m[0] - m[2]), area_w, area_h);
+            if (stretch_h) {
+                float avail_h = fmaxf(0.0f, area_h - m[0] - m[2]);
+                if (has_input_error(c)) {
+                    float eh = measure_input_error(bc, ctx, c, item_w[i]);
+                    if (LP_BC_FAILED(bc)) goto grid_cleanup;
+                    h = clamp_h(c, fmaxf(0.0f, avail_h - eh), area_w, area_h) + eh;
+                } else {
+                    h = clamp_h(c, avail_h, area_w, area_h);
+                }
+            }
 
             float c_box_x = col_x[p.col] + m[3] + item_dx[i];
 
@@ -7962,7 +8003,7 @@ static void ruby_measure_node_v(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *
         float w = !isnan(sw)
             ? clamp_w(bc, ctx, item, sw, ref_cw)
             : clamp_w(bc, ctx, item, vertical_auto_width(bc, ctx, item, cb_w, cb_h, sh), ref_cw);
-        float h = !isnan(sh)
+        float h = (!isnan(sh) && !has_input_error(item))
             ? clamp_h(item, sh, ref_cw, cb_h)
             : layout_at(bc, ctx, item, w, NAN, isfinite(cb_w) ? cb_w : w, cb_h, false);
         *out_w = w;
@@ -8811,21 +8852,25 @@ static void store_cache(LpLayoutNode *n, float w, float forced_h, float cb_w, fl
 }
 
 static float measure_input_error(BuildControl *bc, LayoutCtx *ctx, const LpLayoutNode *n, float w) {
-    if (!n->error_text || !*n->error_text || n->record != NULL) return 0.0f;
+    if (!has_input_error(n)) return 0.0f;
     build_tick(bc);
     lp_computed_style_init(&bc->scratch);
     if(!bc->scratch.font_family) { build_fail(bc,LP_NATIVE_RESOURCE_FAILURE); return 0.0f; }
     free(bc->scratch.font_family);bc->scratch.font_family=NULL;
     LpComputedStyle es=bc->scratch;memset(&bc->scratch,0,sizeof(bc->scratch));
     es.font_family=n->style.font_family; /* bounded borrowed measurement style */
-    es.font_size = n->style.font_size * 0.8125f;
+    float base_fs = (n->style.font_size > 0.0f && isfinite(n->style.font_size)) ? n->style.font_size : 16.0f;
+    es.font_size = base_fs * 0.8125f;
     es.font_weight = 400;
     es.line_height_kind = LP_LH_NUMBER;
     es.line_height = 1.3f;
+    float wrap_w = isfinite(w) ? fmaxf(1.0f, w) : INFINITY;
     LpTextMetrics m;
-    build_measure(bc, ctx->tm, n->error_text, &es, fmaxf(1.0f, w), 0, &m);
+    build_measure(bc, ctx->tm, n->error_text, &es, wrap_w, 0, &m);
     LP_BC_CHECK(bc, 0.0f);
-    return m.height + 4.0f;
+    float text_h = (isfinite(m.height) && m.height > 0.0f) ? m.height : lp_measurer_line_height(ctx->tm, &es);
+    if (!isfinite(text_h) || text_h < 0.0f) text_h = 0.0f;
+    return text_h + 4.0f;
 }
 
 static float layout_at(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n, float w, float forced_h, float cb_w, float cb_h, bool perform) {
@@ -8885,7 +8930,6 @@ static float layout_at(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n, float 
 
     float err_h = (n->kind == LP_LN_INPUT) ? measure_input_error(bc, ctx, n, w) : 0.0f;
     LP_BC_CHECK(bc, 0.0f);
-    float field_h = isnan(h) ? NAN : fmaxf(0.0f, h - err_h);
     float gl = 0.0f, gr = 0.0f, gb = 0.0f;
     lp_scrollbar_reserved_gutters((uint8_t)lp_layout_used_overflow_x(n),
                                   (uint8_t)lp_layout_used_overflow_y(n),
@@ -8895,6 +8939,18 @@ static float layout_at(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n, float 
                                   (s->scrollbar_color_flags & LP_SB_COLOR_SET) != 0,
                                   false, false,
                                   &gl, &gr, &gb);
+    float field_h;
+    if (isnan(forced_h)) {
+        /* Explicit CSS height/min-height/max-height targets the input control box itself;
+         * the validation error row is reserved below the control box in flow (total = fh + err_h). */
+        field_h = h;
+    } else if (err_h > 0.0f) {
+        /* Parent container forced total slot height (e.g. flex/grid/abspos stretch);
+         * reserve err_h below the control box without collapsing below padding+border+gutter. */
+        field_h = fmaxf(pad_v + b_v + gb, forced_h - err_h);
+    } else {
+        field_h = fmaxf(0.0f, forced_h);
+    }
     float cw = fmaxf(0.0f, w - pad_h - b_h - gl - gr);
     float ch = isnan(field_h) ? NAN : fmaxf(0.0f, field_h - pad_v - b_v - gb);
     float ox = bl + gl + pad[3];
@@ -13143,21 +13199,25 @@ static bool hit_node_rec(LpLayoutNode *n,
     float lx = (float)lu;
     float ly = (float)lv;
 
+    float hit_h = (n->kind == LP_LN_INPUT && n->error_height > 0.0f)
+        ? fmaxf(0.0f, n->height - n->error_height)
+        : n->height;
+
     if (n->style.clip_path.active) {
         if (!unproj_ok) return false;
         LpClipMetrics cm;
-        lp_layout_clip_metrics(n, n->height, NULL, &cm);
+        lp_layout_clip_metrics(n, hit_h, NULL, &cm);
         if (!lp_clip_path_hit_test(&n->style.clip_path, &cm, lu, lv)) {
             return false;
         }
     }
 
     bool inside = unproj_ok && !backface_culled &&
-                  (lx >= 0.0f && ly >= 0.0f && lx <= n->width && ly <= n->height);
+                  (lx >= 0.0f && ly >= 0.0f && lx <= n->width && ly <= hit_h);
     bool clip_x = lp_layout_used_overflow_x(n) != LP_OVERFLOW_VISIBLE;
     bool clip_y = lp_layout_used_overflow_y(n) != LP_OVERFLOW_VISIBLE;
     bool clipped_x = clip_x && (!unproj_ok || lx < 0.0f || lx > n->width);
-    bool clipped_y = clip_y && (!unproj_ok || ly < 0.0f || ly > n->height);
+    bool clipped_y = clip_y && (!unproj_ok || ly < 0.0f || ly > hit_h);
     if ((clipped_x || clipped_y) && n->parent != NULL) {
         return false;
     }

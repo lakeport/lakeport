@@ -1351,7 +1351,7 @@ static void lp_cairo_paint_text_mask_rec(HostApp *app, cairo_t *cr, const LpLayo
     const LpComputedStyle *cs = &n->style;
     float w = n->width;
     float box_h = (n->kind == LP_LN_INPUT && n->error_height > 0.0f)
-        ? fmaxf(0.0f, n->height - n->error_height - 4.0f) : n->height;
+        ? fmaxf(0.0f, n->height - n->error_height) : n->height;
     float cw = fmaxf(0.0f, w - n->pad_left - n->pad_right);
     float ch = fmaxf(0.0f, box_h - n->pad_top - n->pad_bottom);
 
@@ -2330,12 +2330,12 @@ static void paint_node_rec_3d(HostApp *app, cairo_t *cr, const LpLayoutNode *n,
             LpComputedStyle es;
             lp_computed_style_init(&es);
             es.font_size = cs->font_size * 0.8125f;
-            es.font_weight = 500;
+            es.font_weight = 400;
             es.line_height_kind = LP_LH_NUMBER;
             es.line_height = 1.3f;
             free(es.font_family);
             es.font_family = cs->font_family ? strdup(cs->font_family) : NULL;
-            paint_pango_text(app, cr, n->error_text, &es, 0xFFDC2626u, 0.0f, box_h + 3.0f, w, n->error_height, false);
+            paint_pango_text(app, cr, n->error_text, &es, 0xFFDC2626u, 0.0f, box_h + 3.0f, w, fmaxf(0.0f, n->error_height - 3.0f), false);
             lp_computed_style_free(&es);
         }
     }
