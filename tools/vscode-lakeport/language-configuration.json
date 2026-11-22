@@ -1,0 +1,45 @@
+{
+  "comments": {
+    "lineComment": "--",
+    "blockComment": ["/-", "-/"]
+  },
+  "brackets": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["«", "»"],
+    ["⟨", "⟩"],
+    ["<", ">"]
+  ],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "«", "close": "»" },
+    { "open": "⟨", "close": "⟩" },
+    { "open": "\"", "close": "\"", "notIn": ["string"] },
+    { "open": "/-", "close": " -/", "notIn": ["string"] }
+  ],
+  "surroundingPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["\"", "\""],
+    ["'", "'"],
+    ["«", "»"],
+    ["⟨", "⟩"],
+    ["<", ">"]
+  ],
+  "wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\$\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?:<[A-Za-z][A-Za-z0-9_.-]*(?:[^/>]|/(?!>))*>|.*(?:\\bwhere|\\bdo|:=|=>|\\|)\\s*)$",
+    "decreaseIndentPattern": "^\\s*(?:</[A-Za-z][A-Za-z0-9_.-]*>|end\\b|\\}|\\]|\\))"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "<([A-Za-z][A-Za-z0-9_.-]*)\\b[^>]*>(?!.*</\\1>)",
+      "afterText": "^</([A-Za-z][A-Za-z0-9_.-]*)>",
+      "action": { "indent": "indentOutdent" }
+    }
+  ]
+}

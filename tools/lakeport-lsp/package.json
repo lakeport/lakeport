@@ -1,0 +1,23 @@
+{
+  "name": "lakeport-lsp",
+  "version": "0.1.0",
+  "description": "Bidirectional .lp <-> .lean Language Server Protocol bridge for Lakeport",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "dist/lakeport-lsp.cjs",
+  "bin": {
+    "lakeport-lsp": "bin/lakeport-lsp"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

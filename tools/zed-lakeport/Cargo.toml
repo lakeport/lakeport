@@ -1,0 +1,13 @@
+[package]
+name = "zed-lakeport"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Zed extension for Lakeport (.lp) language and lakeport-lsp"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.4.0"

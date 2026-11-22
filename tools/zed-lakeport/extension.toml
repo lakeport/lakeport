@@ -1,0 +1,15 @@
+id = "lakeport"
+name = "Lakeport"
+version = "0.1.0"
+schema_version = 1
+authors = ["Lakeport Contributors"]
+description = "First-class Lakeport (.lp) support for Zed — Tree-sitter grammar and bidirectional Lean 4 / Tailwind CSS v4 LSP (lakeport-lsp)"
+repository = "https://github.com/lakeport/lakeport"
+
+[grammars.lakeport]
+repository = "https://github.com/lakeport/tree-sitter-lakeport"
+rev = "main"
+
+[language_servers.lakeport-lsp]
+name = "Lakeport Language Server"
+languages = ["Lakeport"]

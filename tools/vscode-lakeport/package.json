@@ -1,0 +1,262 @@
+{
+  "name": "vscode-lakeport",
+  "displayName": "Lakeport",
+  "description": "First-class IDE support for Lakeport (.lp) — bidirectional Lean 4 LSP, sub-tag diagnostics, closing-tag navigation, Tailwind CSS v4 IntelliSense, and MCP DevTools",
+  "version": "0.1.0",
+  "publisher": "lakeport",
+  "license": "MIT",
+  "icon": "media/lakeport-icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lakeport/lakeport"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets"
+  ],
+  "keywords": [
+    "lakeport",
+    "lp",
+    "lean4",
+    "tsx",
+    "tailwind",
+    "mcp"
+  ],
+  "activationEvents": [
+    "onLanguage:lakeport",
+    "workspaceContains:**/*.lp",
+    "workspaceContains:lakefile.toml"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "lakeport",
+        "aliases": [
+          "Lakeport",
+          "lakeport",
+          "lp"
+        ],
+        "extensions": [
+          ".lp"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./media/lakeport-icon.svg",
+          "dark": "./media/lakeport-icon.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lakeport",
+        "scopeName": "source.lakeport",
+        "path": "./syntaxes/lakeport.tmLanguage.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[lakeport]": {
+        "editor.linkedEditing": true,
+        "editor.quickSuggestions": {
+          "strings": "on"
+        },
+        "editor.autoClosingBrackets": "always"
+      },
+      "tailwindCSS.includeLanguages": {
+        "lakeport": "html"
+      },
+      "tailwindCSS.experimental.classRegex": [
+        "class\\s*=\\s*\"([^\"]*)\"",
+        "className\\s*=\\s*\"([^\"]*)\"",
+        "\\btw!?\\s+\"([^\"]*)\"",
+        "\\bcx\\s*\\[([^\\]]*)\\]"
+      ]
+    },
+    "configuration": {
+      "title": "Lakeport",
+      "properties": {
+        "lakeport.lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a custom lakeport-lsp executable or JS entrypoint. Leave empty to use the bundled server."
+        },
+        "lakeport.lsp.leanServerMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "lean",
+            "lake"
+          ],
+          "default": "auto",
+          "description": "Underlying Lean 4 language server launch mode (`auto`, `lean --server`, or `lake serve`)."
+        },
+        "lakeport.cli.path": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the `lakeport` CLI binary. Leave empty for automatic workspace/PATH discovery."
+        },
+        "lakeport.tailwind.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable built-in Tailwind CSS v4 class completions and CSS hover previews in `.lp` files."
+        },
+        "lakeport.mcp.autoRegister": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically register `lakeport mcp` as an MCP server definition provider for AI coding agents."
+        },
+        "lakeport.autoCloseTags": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically insert matching closing tags when typing `>` in `.lp` files."
+        },
+        "lakeport.dev.port": {
+          "type": "number",
+          "default": 8787,
+          "description": "Default port for `lakeport dev`."
+        },
+        "lakeport.dev.platform": {
+          "type": "string",
+          "enum": [
+            "web",
+            "linux",
+            "macos",
+            "windows",
+            "android",
+            "ios"
+          ],
+          "default": "web",
+          "description": "Default platform target for `lakeport dev`."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "lakeport.devServer",
+        "title": "Lakeport: Dev Server",
+        "icon": "$(play)"
+      },
+      {
+        "command": "lakeport.build",
+        "title": "Lakeport: Build",
+        "icon": "$(package)"
+      },
+      {
+        "command": "lakeport.check",
+        "title": "Lakeport: Check Project",
+        "icon": "$(check)"
+      },
+      {
+        "command": "lakeport.restartServer",
+        "title": "Lakeport: Restart Language Server",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "lakeport.openPreview",
+        "title": "Lakeport: Open Preview",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "lakeport.configureMcp",
+        "title": "Lakeport: Configure MCP Server (.mcp.json)",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "lakeport.showVirtualLean",
+        "title": "Lakeport: Show Virtual Lean Projection",
+        "icon": "$(code)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceLangId == lakeport",
+          "command": "lakeport.openPreview",
+          "group": "navigation"
+        },
+        {
+          "when": "resourceLangId == lakeport",
+          "command": "lakeport.showVirtualLean",
+          "group": "navigation"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "lakeport",
+          "title": "Lakeport",
+          "icon": "media/lakeport-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "lakeport": [
+        {
+          "id": "lakeport.projectView",
+          "name": "Lakeport Workspace"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "lakeport",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "build",
+              "check",
+              "test"
+            ],
+            "description": "Lakeport CLI subcommand to execute."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "web",
+              "linux",
+              "macos",
+              "windows",
+              "android",
+              "ios"
+            ],
+            "description": "Build or dev platform target."
+          },
+          "projectDir": {
+            "type": "string",
+            "description": "Optional project directory containing lakefile.toml."
+          }
+        }
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "lakeport.mcpProvider",
+        "label": "Lakeport DevTools MCP"
+      }
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build-and-package.mjs --no-vsix",
+    "package": "node scripts/build-and-package.mjs",
+    "package:dry-run": "node scripts/build-and-package.mjs --dry-run"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.0"
+  }
+}

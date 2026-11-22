@@ -1,0 +1,18 @@
+{
+  "name": "tree-sitter-lakeport",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for Lakeport (.lp) — Lean 4 + TSX/HTML + Tailwind CSS v4",
+  "license": "MIT",
+  "main": "bindings/node",
+  "tree-sitter": [
+    {
+      "scope": "source.lakeport",
+      "file-types": ["lp"],
+      "highlights": "../../languages/lakeport/highlights.scm",
+      "brackets": "../../languages/lakeport/brackets.scm",
+      "indents": "../../languages/lakeport/indents.scm",
+      "outline": "../../languages/lakeport/outline.scm",
+      "injections": "../../languages/lakeport/injections.scm"
+    }
+  ]
+}

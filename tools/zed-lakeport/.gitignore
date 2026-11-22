@@ -1,0 +1,4 @@
+target/
+grammars/tree-sitter-lakeport/build/
+grammars/tree-sitter-lakeport/node_modules/
+extension.wasm
