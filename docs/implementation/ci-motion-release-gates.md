@@ -57,10 +57,10 @@ Inspected baseline GitHub Actions run:
 1. **Fail-closed npm publication prerequisites (`publish-npm`):**
    - Removed the silent `exit 0` when `NPM_TOKEN` (`NODE_AUTH_TOKEN`) is empty.
    - When npm publication is requested (`workflow_dispatch` with `publish_npm: true` or `push` tag `refs/tags/v*`), `publish-npm` now **fails clearly (`exit 1`)** with `publish_status=failed`, `publish_reason=missing_npm_token`, `published_count=0`, stderr diagnostics, and `$GITHUB_STEP_SUMMARY` output if `NPM_TOKEN` is absent.
-   - Before invoking `npm publish` on any tarball, `publish-npm` verifies all 7 expected tarballs exist unambiguously (`@lakeport/cli-{linux-x64,linux-arm64,darwin-arm64,darwin-x64,win32-x64}`, `lakeport`, `create-lakeport`), failing atomically (`publish_reason=missing_tarballs`) rather than half-publishing.
+   - Before invoking `npm publish` on any tarball, `publish-npm` runs a preflight check verifying all 7 expected tarballs exist unambiguously (`@lakeport/cli-{linux-x64,linux-arm64,darwin-arm64,darwin-x64,win32-x64}`, `lakeport`, `create-lakeport`), failing before any upload (`publish_reason=missing_tarballs`) if any tarball is absent or ambiguous. Multi-package `npm publish` itself is **not** atomic on npm; a mid-sequence failure exits non-zero with `publish_status=failed`, `publish_reason=npm_publish_failed`, the actual `published_count`, and a step summary listing packages already uploaded for manual reconciliation.
    - Emits `publish_status=published`, `publish_reason=ok`, `published_count=7` only after all 7 `npm publish --access public --provenance` calls succeed.
 2. **Preserved build-only dispatch and explicit skipped vs published outputs (`publish-release`):**
-   - `workflow_dispatch` with default `publish_npm: false` continues to build/package/smoke-test all 5 targets, merge `SHA256SUMS.txt` and `release-manifest.json`, skip `Create GitHub Release`, and skip `publish-npm`.
+   - `workflow_dispatch` with default `publish_npm: false` (including when dispatched on a tag ref) continues to build/package/smoke-test all 5 targets, merge `SHA256SUMS.txt` and `release-manifest.json`, skip `Create GitHub Release`, and skip `publish-npm`.
    - Added job outputs `release_mode`, `github_release_status` (`published` vs `skipped`), `npm_publish_requested` (`true` vs `false`), and `npm_publish_expected_status` (`requested` vs `skipped`) plus `$GITHUB_STEP_SUMMARY` reporting.
    - Added bounded `timeout-minutes` (`45` for `build-cli`, `15` for `publish-release` and `publish-npm`).
 
@@ -68,8 +68,8 @@ Inspected baseline GitHub Actions run:
 
 Lightweight non-mirroring behavioral verification script:
 - Parses both workflow YAML files, enforces bounded `timeout-minutes`, checks `bash -n` on all bash steps, verifies job dependencies, output wiring, `build-cli` matrix-to-`publish-npm` target parity, and existence of referenced repo files.
-- Parses and evaluates the actual GitHub Actions `if:` expressions (`startsWith`, `||`, `&&`, `==`, `!=`) across tag push, branch push, build-only dispatch, and `publish_npm=true` dispatch.
-- Extracts and **executes verbatim** the bash scripts from `release-cli.yml` (`build-cli/ver`, `publish-release/mode`, `publish-release/status`, `publish-npm/publish`) in an isolated disk-backed work directory (refusing `/dev/shm`) using a stubbed `npm` binary on `PATH` across positive and negative cases (including missing `NPM_TOKEN`, missing/ambiguous tarballs, unexpected triggers, exact 7-package publish order with `--access public --provenance`, and mid-stream `npm` failure).
+- Parses and evaluates the boolean `if:` expressions with a bounded subset evaluator (`startsWith`, `||`, `&&`, `==`, `!=`, `!` — not full GitHub-hosted Actions runtime parity) across tag push, branch push, build-only dispatch (on branch and tag refs), and `publish_npm=true` dispatch.
+- Extracts and **executes verbatim** the bash scripts from `release-cli.yml` (`build-cli/ver`, `publish-release/mode`, `publish-release/status`, `publish-npm/publish`) in an isolated disk-backed work directory (refusing `/dev/shm`) using a stubbed `npm` binary on `PATH` across positive and negative cases (including missing `NPM_TOKEN`, missing/ambiguous tarballs, unexpected triggers, exact 7-package publish order with `--access public --provenance`, and mid-stream non-atomic `npm` failure reporting).
 - With `--execute-ci-motion`, extracts and **executes verbatim** the `ci.yml` `motion_core_san`, `motion_plugin_san`, and `web_motion_test` steps.
 
 ---

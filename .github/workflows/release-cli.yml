@@ -199,11 +199,12 @@ jobs:
         id: mode
         shell: bash
         env:
+          GITHUB_EVENT_NAME_VALUE: ${{ github.event_name }}
           GITHUB_REF_VALUE: ${{ github.ref }}
           INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_VALUE:-}" == refs/tags/v* ]]; then
+          if [[ "${GITHUB_EVENT_NAME_VALUE:-}" == "push" && "${GITHUB_REF_VALUE:-}" == refs/tags/v* ]]; then
             release_mode="tag-release"
             npm_publish_requested="true"
           elif [[ "${INPUT_PUBLISH_NPM:-}" == "true" ]]; then
@@ -254,7 +255,7 @@ jobs:
 
       - name: Create GitHub Release
         id: gh_release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -299,7 +300,7 @@ jobs:
   publish-npm:
     name: Publish npm Packages
     needs: publish-release
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish_npm == true)
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish_npm == true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -324,6 +325,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           ARTIFACTS_DIR: ${{ runner.temp }}/all-artifacts
+          GITHUB_EVENT_NAME_VALUE: ${{ github.event_name }}
           GITHUB_REF_VALUE: ${{ github.ref }}
           INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
         run: |
@@ -331,31 +333,17 @@ jobs:
           shopt -s nullglob
 
           trigger_desc="unknown"
-          if [[ "${GITHUB_REF_VALUE:-}" == refs/tags/v* ]]; then
-            trigger_desc="tag ${GITHUB_REF_VALUE}"
-          elif [[ "${INPUT_PUBLISH_NPM:-}" == "true" ]]; then
-            trigger_desc="workflow_dispatch (publish_npm=true)"
-          else
-            echo "ERROR: publish-npm invoked without an explicit publication trigger (ref='${GITHUB_REF_VALUE:-}', publish_npm='${INPUT_PUBLISH_NPM:-}')." >&2
-            if [ -n "${GITHUB_OUTPUT:-}" ]; then
-              {
-                echo "publish_status=failed"
-                echo "publish_reason=unexpected_trigger"
-                echo "published_count=0"
-              } >> "$GITHUB_OUTPUT"
-            fi
-            exit 1
-          fi
 
           fail_publish() {
             local reason="$1"
             local message="$2"
+            local count="${3:-0}"
             echo "ERROR: $message" >&2
             if [ -n "${GITHUB_OUTPUT:-}" ]; then
               {
                 echo "publish_status=failed"
                 echo "publish_reason=$reason"
-                echo "published_count=0"
+                echo "published_count=$count"
               } >> "$GITHUB_OUTPUT"
             fi
             if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -363,11 +351,20 @@ jobs:
                 echo "### npm Publication Failed"
                 echo "- Trigger: \`$trigger_desc\`"
                 echo "- Status: \`failed\` (\`$reason\`)"
+                echo "- Published count before failure: \`$count\`"
                 echo "- Detail: $message"
               } >> "$GITHUB_STEP_SUMMARY"
             fi
             exit 1
           }
+
+          if [[ "${GITHUB_EVENT_NAME_VALUE:-}" == "push" && "${GITHUB_REF_VALUE:-}" == refs/tags/v* ]]; then
+            trigger_desc="tag ${GITHUB_REF_VALUE}"
+          elif [[ "${INPUT_PUBLISH_NPM:-}" == "true" ]]; then
+            trigger_desc="workflow_dispatch (publish_npm=true)"
+          else
+            fail_publish "unexpected_trigger" "publish-npm invoked without an explicit publication trigger (event='${GITHUB_EVENT_NAME_VALUE:-}', ref='${GITHUB_REF_VALUE:-}', publish_npm='${INPUT_PUBLISH_NPM:-}')."
+          fi
 
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
             fail_publish "missing_npm_token" "npm publication was explicitly requested ($trigger_desc), but secrets.NPM_TOKEN is not configured."
@@ -412,7 +409,10 @@ jobs:
 
           published=()
           for tgz in "${cli_tarballs[@]}" "${meta_tarballs[0]}" "${create_tarballs[0]}"; do
-            npm publish "$tgz" --access public --provenance
+            if ! npm publish "$tgz" --access public --provenance; then
+              published_list="${published[*]:-none}"
+              fail_publish "npm_publish_failed" "npm publish failed on $(basename "$tgz") after publishing ${#published[@]} package(s) [$published_list]; multi-package npm publication is non-atomic and partial registry state requires manual reconciliation." "${#published[@]}"
+            fi
             published+=("$(basename "$tgz")")
           done
 

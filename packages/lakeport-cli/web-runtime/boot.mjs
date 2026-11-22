@@ -502,6 +502,7 @@ export class LakeportSession {
       try { spec = new URL(rawSpec, base).href; } catch { spec = rawSpec; }
     }
     const mod = await import(spec);
+    if (this.#disposed) return null;
     const p = unwrapPlugin(mod);
     if (!p || typeof p !== 'object') return null;
     const normalized = p.id ? p : { ...p, id: pluginId };
@@ -509,8 +510,8 @@ export class LakeportSession {
     return normalized;
   }
 
-  async loadConfiguredPlugins() {
-    if (this.config.ssgOffline || this.#pluginModuleSpecs.size === 0) return;
+  async loadConfiguredPlugins({ signal = null } = {}) {
+    if (this.#disposed || signal?.aborted || this.config.ssgOffline || this.#pluginModuleSpecs.size === 0) return;
     const tasks = [];
     for (const [id, spec] of this.#pluginModuleSpecs.entries()) {
       if (this.#localPlugins.has(id)) continue;
@@ -523,7 +524,27 @@ export class LakeportSession {
       }
       tasks.push(p);
     }
-    if (tasks.length) await Promise.all(tasks);
+    if (!tasks.length) return;
+    const all = Promise.all(tasks);
+    if (!signal || typeof signal.addEventListener !== 'function') {
+      await all;
+      return;
+    }
+    let onAbort = null;
+    try {
+      await Promise.race([
+        all,
+        new Promise((resolve) => {
+          if (signal.aborted) { resolve(); return; }
+          onAbort = () => resolve();
+          signal.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      if (onAbort) {
+        try { signal.removeEventListener('abort', onAbort); } catch {}
+      }
+    }
   }
 
   #lookupExternalPlugin(source, pluginId) {
@@ -2006,8 +2027,6 @@ export function browserLocationUrl(location) {
  */
 export async function mount(options = {}) {
   const doc = options.document ?? globalThis.document;
-  const cfgEl = doc?.getElementById?.('lakeport-config');
-  const domCfg = cfgEl?.textContent ? JSON.parse(cfgEl.textContent) : {};
   const {
     document: _d,
     container: optContainer,
@@ -2023,8 +2042,6 @@ export async function mount(options = {}) {
     logError: optLogError,
     ...overrides
   } = options;
-  const cfg = { ...domCfg, ...overrides };
-  if (domCfg.hmr === false && !forceHmr) cfg.hmr = false;
   const root = optContainer ?? doc?.getElementById?.('lakeport-root') ?? null;
   const status = optContainer ? null : (doc?.getElementById?.('lakeport-status') ?? null);
   const show = (text, state) => {
@@ -2033,6 +2050,7 @@ export async function mount(options = {}) {
     status.textContent = text ?? '';
     if (state) status.setAttribute('data-state', state); else status.removeAttribute('data-state');
   };
+  let cfg = { ...overrides };
   const failureMessage = () => (
     typeof cfg.failure === 'string' && cfg.failure.length > 0 ? cfg.failure : 'Failed to load application.'
   );
@@ -2047,6 +2065,23 @@ export async function mount(options = {}) {
   if (externalSignal?.aborted) {
     return null;
   }
+
+  let domCfg = {};
+  try {
+    const cfgEl = doc?.getElementById?.('lakeport-config');
+    if (cfgEl?.textContent) {
+      const parsed = JSON.parse(cfgEl.textContent);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new TypeError('lakeport-config must be a JSON object');
+      }
+      domCfg = parsed;
+    }
+  } catch (err) {
+    fail(err);
+    return null;
+  }
+  cfg = { ...domCfg, ...overrides };
+  if (domCfg.hmr === false && !forceHmr) cfg.hmr = false;
 
   const mountController = typeof AbortController === 'function' ? new AbortController() : null;
   let cancelKind = null; // null | 'superseded' | 'unmount' | 'aborted'
@@ -2071,14 +2106,17 @@ export async function mount(options = {}) {
     };
   }
 
+  const pendingKey = root ?? status;
   const mountEntry = { abort: abortMount };
-  if (root) {
-    const priorPending = pendingMountsByContainer.get(root);
+  if (pendingKey) {
+    const priorPending = pendingMountsByContainer.get(pendingKey);
     if (priorPending) priorPending.abort('superseded', 'remount');
-    pendingMountsByContainer.set(root, mountEntry);
+    pendingMountsByContainer.set(pendingKey, mountEntry);
   }
 
+  let client = null;
   let session;
+  let mounted = false;
   let streamingHook = null;
   let lastSyncedUrl = null;
   let syncingPop = false;
@@ -2104,12 +2142,47 @@ export async function mount(options = {}) {
       try { disposeClient(mod); } catch {}
     }
   };
+  const raceAbort = (promise) => {
+    const sig = mountController?.signal;
+    if (!sig || typeof sig.addEventListener !== 'function') return promise;
+    if (sig.aborted) {
+      promise.catch(() => {});
+      return Promise.reject(sig.reason ?? new Error('mount aborted'));
+    }
+    let onAbort = null;
+    const abortP = new Promise((_, reject) => {
+      onAbort = () => {
+        promise.catch(() => {});
+        reject(sig.reason ?? new Error('mount aborted'));
+      };
+      sig.addEventListener('abort', onAbort, { once: true });
+    });
+    return Promise.race([promise, abortP]).finally(() => {
+      if (onAbort) {
+        try { sig.removeEventListener('abort', onAbort); } catch {}
+      }
+    });
+  };
+  const cleanupSession = (reason) => {
+    if (!session) {
+      if (client) {
+        try { disposeClient(client); } catch {}
+        client = null;
+      }
+      return;
+    }
+    try { session.dispose(reason); } catch {}
+    if (root && sessionsByContainer.get(root) === session) {
+      sessionsByContainer.delete(root);
+    }
+  };
 
   try {
     let factory = wasmFactory ?? (typeof cfg.wasm === 'function' ? cfg.wasm : null);
     if (!factory) {
+      if (typeof cfg.wasm !== 'string' || !cfg.wasm) throw new Error('missing wasm bundle');
       const href = doc?.baseURI ? new URL(cfg.wasm, doc.baseURI).href : cfg.wasm;
-      factory = (await import(href)).default;
+      factory = (await raceAbort(import(href))).default;
       if (cancelKind || mountController?.signal?.aborted) return null;
       if (typeof factory !== 'function') throw new Error('bad bundle');
     }
@@ -2120,7 +2193,9 @@ export async function mount(options = {}) {
     }
 
     const wasmBinaryUrl = optWasmBinaryUrl ?? (
-      typeof cfg.wasm === 'string' ? cfg.wasm.replace(/\.m?js([?#].*)?$/, '.wasm$1') : null
+      typeof cfg.wasm === 'string' && /\.m?js([?#].*)?$/i.test(cfg.wasm)
+        ? cfg.wasm.replace(/\.m?js([?#].*)?$/i, '.wasm$1')
+        : null
     );
     const baseUrl = doc?.baseURI ?? win?.location?.href;
     const hookOpts = {
@@ -2149,28 +2224,33 @@ export async function mount(options = {}) {
       return null;
     }
 
-    const client = (rawModule && typeof rawModule.dispatch === 'function' && typeof rawModule.init === 'function' &&
+    client = (rawModule && typeof rawModule.dispatch === 'function' && typeof rawModule.init === 'function' &&
       typeof rawModule.dispose === 'function' && !rawModule._lp_dispatch && !rawModule.lp_dispatch)
       ? rawModule
       : attachRuntime(rawModule);
     const ssgRoute = root?.hasAttribute?.(SSG_ROUTE_ATTR) ? (root.getAttribute(SSG_ROUTE_ATTR) || '/') : null;
     session = new LakeportSession({ client, container: ssgRoute === null ? root : null, document: doc, config: cfg,
       onChange: s => {
+        if (!mounted || cancelKind || (root && sessionsByContainer.get(root) !== s)) return;
         if (s.terminal) {
           if (!String(s.terminal.reason ?? '').startsWith('disposed:')) fail();
         } else if (s.lastRefusal?.reason?.kind === 'resource') show('This session has reached its limit. Refresh the page to keep going.', 'error');
         else if (lastSyncedUrl !== null) syncHistory(s, false);
       } });
     session.hydrationScheduler = new HydrationScheduler();
+    await session.loadConfiguredPlugins({ signal: mountController?.signal });
+    if (cancelKind || mountController?.signal?.aborted) {
+      cleanupSession(cancelKind === 'superseded' ? 'remount' : cancelKind);
+      return null;
+    }
+    if (root) {
+      const previous = sessionsByContainer.get(root);
+      if (previous && previous !== session) previous.dispose('remount');
+    }
     activeSessions.add(session);
     sessionsById.set(session.instanceId, session);
     if (root) sessionsByContainer.set(root, session);
     syncPrimaryGlobals();
-    await session.loadConfiguredPlugins();
-    if (cancelKind || mountController?.signal?.aborted) {
-      try { session.dispose(cancelKind === 'superseded' ? 'remount' : cancelKind); } catch {}
-      return null;
-    }
     const r = session.start();
     if (r.class !== 'installed' || session.terminal) throw new Error(session.terminal?.reason ?? r.class);
     const routed = session.currentUrl() !== null;
@@ -2204,9 +2284,14 @@ export async function mount(options = {}) {
       session.addCleanup(() => win?.removeEventListener?.('popstate', onPopState));
     }
     wireHmrEventSource(session, cfg, { EventSourceImpl });
+    if (cancelKind || mountController?.signal?.aborted) {
+      cleanupSession(cancelKind === 'superseded' ? 'remount' : cancelKind);
+      return null;
+    }
+    mounted = true;
   } catch (err) {
     try { streamingHook?.abort?.(err); } catch {}
-    try { session?.dispose?.('mountFailed'); } catch {}
+    cleanupSession(cancelKind === 'superseded' ? 'remount' : (cancelKind || 'mountFailed'));
     if (cancelKind === 'superseded' || cancelKind === 'unmount' || cancelKind === 'aborted') {
       return null;
     }
@@ -2214,8 +2299,8 @@ export async function mount(options = {}) {
     return null;
   } finally {
     if (removeExternalAbort) removeExternalAbort();
-    if (root && pendingMountsByContainer.get(root) === mountEntry) {
-      pendingMountsByContainer.delete(root);
+    if (pendingKey && pendingMountsByContainer.get(pendingKey) === mountEntry) {
+      pendingMountsByContainer.delete(pendingKey);
     }
   }
   show(null);

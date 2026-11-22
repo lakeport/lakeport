@@ -61,7 +61,11 @@ jobs:
 
       - name: Verify CI and release workflow gates
         id: verify_workflows
-        run: python3 tests/workflows/verify_workflows.py
+        run: |
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml
+          fi
+          python3 tests/workflows/verify_workflows.py
 
   c-sanitizers:
     name: Native Motion ASan/UBSan Tests & C FFI Compile Check

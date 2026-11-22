@@ -2,9 +2,12 @@
 """Lightweight behavioral verification for Lakeport CI and release workflows.
 
 Parses `.github/workflows/ci.yml` and `.github/workflows/release-cli.yml` as YAML,
-evaluates their actual GitHub Actions `if:` expressions over trigger truth tables,
-validates shell syntax (`bash -n`), and executes extracted workflow step scripts
-inside an isolated disk-backed temporary directory with a stubbed `npm` binary.
+evaluates their boolean `if:` expressions with a bounded subset evaluator
+(`startsWith`, `||`, `&&`, `==`, `!=`, `!` — NOT full GitHub-hosted Actions
+runtime parity: no implicit `success()` wrapper, case-insensitive string
+comparison, or GHA type coercion), validates shell syntax (`bash -n`), and
+executes extracted workflow step scripts inside an isolated disk-backed
+temporary directory with a stubbed `npm` binary.
 
 With `--execute-ci-motion`, also executes the verbatim native motion ASan/UBSan
 runtime test steps and standalone Node web motion step extracted from `ci.yml`.
@@ -23,7 +26,13 @@ import sys
 import tempfile
 from typing import Any
 
-import yaml
+try:
+    import yaml
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        "PyYAML (python3-yaml) is required to run verify_workflows.py: "
+        "install python3-yaml or PyYAML before running workflow verification."
+    ) from exc
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -448,17 +457,29 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     gh_rel_if = gh_rel_step["if"]
 
     cases = [
-        ("tag push v1.2.3", {"github": {"ref": "refs/tags/v1.2.3"}, "inputs": {}}, True, True),
-        ("branch push main", {"github": {"ref": "refs/heads/main"}, "inputs": {}}, False, False),
+        ("tag push v1.2.3", {"github": {"event_name": "push", "ref": "refs/tags/v1.2.3"}, "inputs": {}}, True, True),
+        ("branch push main", {"github": {"event_name": "push", "ref": "refs/heads/main"}, "inputs": {}}, False, False),
         (
-            "dispatch build-only (publish_npm=false)",
-            {"github": {"ref": "refs/heads/main"}, "inputs": {"publish_npm": False}},
+            "dispatch build-only on main (publish_npm=false)",
+            {"github": {"event_name": "workflow_dispatch", "ref": "refs/heads/main"}, "inputs": {"publish_npm": False}},
             False,
             False,
         ),
         (
-            "dispatch publish_npm=true",
-            {"github": {"ref": "refs/heads/main"}, "inputs": {"publish_npm": True}},
+            "dispatch build-only on tag v1.2.3 (publish_npm=false)",
+            {"github": {"event_name": "workflow_dispatch", "ref": "refs/tags/v1.2.3"}, "inputs": {"publish_npm": False}},
+            False,
+            False,
+        ),
+        (
+            "dispatch publish_npm=true on main",
+            {"github": {"event_name": "workflow_dispatch", "ref": "refs/heads/main"}, "inputs": {"publish_npm": True}},
+            False,
+            True,
+        ),
+        (
+            "dispatch publish_npm=true on tag v1.2.3",
+            {"github": {"event_name": "workflow_dispatch", "ref": "refs/tags/v1.2.3"}, "inputs": {"publish_npm": True}},
             False,
             True,
         ),
@@ -470,7 +491,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
             raise AssertionError(f"{label}: gh_release if={gh_rel_if!r} -> {got_gh}, expected {expect_gh_rel}")
         if got_npm != expect_pub_npm:
             raise AssertionError(f"{label}: publish-npm if={pub_npm_if!r} -> {got_npm}, expected {expect_pub_npm}")
-    results.append("release-cli.yml GHA if: expressions verified across 4 trigger modes")
+    results.append("release-cli.yml GHA subset if: expressions verified across 6 trigger modes")
 
     # 2. Execute verbatim `ver` step from build-cli.
     ver_script = find_step(jobs["build-cli"], step_id="ver")["run"]
@@ -488,6 +509,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         ]
     ):
         gh_out = ver_dir / f"out_{idx}.txt"
+        gh_out.unlink(missing_ok=True)
         env = os.environ.copy()
         env["GITHUB_OUTPUT"] = str(gh_out)
         env["LAKEPORT_RELEASE_VERSION"] = inp_ver
@@ -508,11 +530,14 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     mode_script = find_step(jobs["publish-release"], step_id="mode")["run"]
     status_script = find_step(jobs["publish-release"], step_id="status")["run"]
     pr_dir = work_dir / "publish-release"
+    if pr_dir.exists():
+        shutil.rmtree(pr_dir)
     pr_dir.mkdir(parents=True, exist_ok=True)
 
-    for idx, (ref_val, inp_pub, gh_outcome, expect_ok, expect_outputs) in enumerate(
+    for idx, (event_name, ref_val, inp_pub, gh_outcome, expect_ok, expect_outputs) in enumerate(
         [
             (
+                "workflow_dispatch",
                 "refs/heads/main",
                 "false",
                 "skipped",
@@ -525,6 +550,20 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
                 },
             ),
             (
+                "workflow_dispatch",
+                "refs/tags/v1.2.3",
+                "false",
+                "skipped",
+                True,
+                {
+                    "release_mode": "dispatch-build-only",
+                    "npm_publish_requested": "false",
+                    "github_release_status": "skipped",
+                    "npm_publish_expected_status": "skipped",
+                },
+            ),
+            (
+                "workflow_dispatch",
                 "refs/heads/main",
                 "true",
                 "skipped",
@@ -537,6 +576,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
                 },
             ),
             (
+                "push",
                 "refs/tags/v1.2.3",
                 "",
                 "success",
@@ -549,6 +589,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
                 },
             ),
             (
+                "push",
                 "refs/tags/v1.2.3",
                 "",
                 "failure",
@@ -563,6 +604,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
 
         env = os.environ.copy()
         env["GITHUB_OUTPUT"] = str(mode_out)
+        env["GITHUB_EVENT_NAME_VALUE"] = event_name
         env["GITHUB_REF_VALUE"] = ref_val
         env["INPUT_PUBLISH_NPM"] = inp_pub
         proc_mode = run_bash_script(mode_script, env=env)
@@ -595,11 +637,14 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         raise AssertionError("publish-npm publish step must use env vars rather than inline GHA expressions")
 
     npm_dir = work_dir / "publish-npm"
+    if npm_dir.exists():
+        shutil.rmtree(npm_dir)
     npm_dir.mkdir(parents=True, exist_ok=True)
 
     def run_publish_case(
         case_name: str,
         *,
+        event_name: str,
         ref_val: str,
         inp_pub: str,
         token: str,
@@ -607,6 +652,8 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         fail_on: str | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str], str]:
         cdir = npm_dir / case_name
+        if cdir.exists():
+            shutil.rmtree(cdir)
         cdir.mkdir(parents=True, exist_ok=True)
         gh_out = cdir / "gh_output.txt"
         summary = cdir / "summary.md"
@@ -618,6 +665,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
         env["GITHUB_OUTPUT"] = str(gh_out)
         env["GITHUB_STEP_SUMMARY"] = str(summary)
+        env["GITHUB_EVENT_NAME_VALUE"] = event_name
         env["GITHUB_REF_VALUE"] = ref_val
         env["INPUT_PUBLISH_NPM"] = inp_pub
         env["NODE_AUTH_TOKEN"] = token
@@ -633,6 +681,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     # 4a. dispatch publish_npm=true without NPM_TOKEN -> MUST FAIL clearly, 0 npm calls.
     proc, outs, calls, summary = run_publish_case(
         "dispatch-missing-token",
+        event_name="workflow_dispatch",
         ref_val="refs/heads/main",
         inp_pub="true",
         token="",
@@ -649,6 +698,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     # 4b. tag push refs/tags/v1.2.3 without NPM_TOKEN -> MUST FAIL clearly, 0 npm calls.
     proc, outs, calls, _ = run_publish_case(
         "tag-missing-token",
+        event_name="push",
         ref_val="refs/tags/v1.2.3",
         inp_pub="",
         token="",
@@ -659,21 +709,24 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     assert calls == [], f"must not invoke npm without token: {calls}"
     assert "refs/tags/v1.2.3" in proc.stderr
 
-    # 4c. unexpected invocation without publish trigger -> fails closed.
-    proc, outs, calls, _ = run_publish_case(
+    # 4c. unexpected invocation without publish trigger (including dispatch on tag with publish_npm=false) -> fails closed.
+    proc, outs, calls, summary = run_publish_case(
         "unexpected-trigger",
-        ref_val="refs/heads/main",
+        event_name="workflow_dispatch",
+        ref_val="refs/tags/v1.2.3",
         inp_pub="false",
         token="fake-token",
         artifacts=full_artifacts,
     )
     assert proc.returncode != 0, "publish-npm without explicit trigger must fail closed"
     assert outs.get("publish_reason") == "unexpected_trigger"
+    assert "unexpected_trigger" in summary
     assert calls == []
 
     # 4d. missing artifacts directory -> fails clearly before npm publish.
     proc, outs, calls, _ = run_publish_case(
         "missing-artifacts-dir",
+        event_name="workflow_dispatch",
         ref_val="refs/heads/main",
         inp_pub="true",
         token="fake-token",
@@ -682,11 +735,12 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     assert proc.returncode != 0 and outs.get("publish_reason") == "missing_artifacts_dir"
     assert calls == []
 
-    # 4e. missing one platform tarball (win32-x64) -> fails atomically with 0 npm calls.
+    # 4e. missing one platform tarball (win32-x64) -> fails preflight with 0 npm calls.
     partial_artifacts = npm_dir / "artifacts-missing-win32"
     populate_tarballs(partial_artifacts, version="1.2.3", omit_targets={"win32-x64"})
     proc, outs, calls, _ = run_publish_case(
         "missing-platform-tarball",
+        event_name="workflow_dispatch",
         ref_val="refs/heads/main",
         inp_pub="true",
         token="fake-token",
@@ -694,13 +748,14 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     )
     assert proc.returncode != 0 and outs.get("publish_reason") == "missing_tarballs"
     assert "win32-x64" in proc.stderr
-    assert calls == [], f"must not publish partial set when a platform tarball is missing: {calls}"
+    assert calls == [], f"must not start publishing when a platform tarball is missing: {calls}"
 
-    # 4f. duplicate lakeport-*.tgz -> fails ambiguously with 0 npm calls.
+    # 4f. duplicate lakeport-*.tgz -> fails preflight ambiguously with 0 npm calls.
     dup_artifacts = npm_dir / "artifacts-dup-meta"
     populate_tarballs(dup_artifacts, version="1.2.3", extra_meta=True)
     proc, outs, calls, _ = run_publish_case(
         "duplicate-meta-tarball",
+        event_name="workflow_dispatch",
         ref_val="refs/heads/main",
         inp_pub="true",
         token="fake-token",
@@ -712,6 +767,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     # 4g. valid full publish -> publishes 5 @lakeport/cli-* first, then lakeport, then create-lakeport.
     proc, outs, calls, summary = run_publish_case(
         "full-publish-ok",
+        event_name="workflow_dispatch",
         ref_val="refs/heads/main",
         inp_pub="true",
         token="fake-token",
@@ -735,9 +791,10 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         assert "--access public --provenance" in got_call, f"missing provenance/public flags: {got_call}"
     assert "published" in summary
 
-    # 4h. mid-stream npm publish failure -> fails non-zero and does NOT report published.
-    proc, outs, calls, _ = run_publish_case(
+    # 4h. mid-stream npm publish failure (non-atomic) -> fails non-zero, reports partial count + reconciliation summary.
+    proc, outs, calls, summary = run_publish_case(
         "mid-stream-npm-fail",
+        event_name="push",
         ref_val="refs/tags/v1.2.3",
         inp_pub="",
         token="fake-token",
@@ -745,10 +802,16 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         fail_on="lakeport-cli-darwin-arm64-1.2.3.tgz",
     )
     assert proc.returncode != 0, "mid-stream npm failure must abort publish step"
-    assert outs.get("publish_status") != "published", f"must not mark published after failure: {outs}"
+    assert outs == {
+        "publish_status": "failed",
+        "publish_reason": "npm_publish_failed",
+        "published_count": "2",
+    }, f"expected partial failure outputs with published_count=2, got: {outs}"
     assert len(calls) == 3, f"expected stop at 3rd package, got {len(calls)}"
+    assert "non-atomic" in proc.stderr and "lakeport-cli-linux-x64-1.2.3.tgz" in summary
+    assert "lakeport-cli-linux-arm64-1.2.3.tgz" in summary and "lakeport-cli-darwin-arm64-1.2.3.tgz" in summary
 
-    results.append("release-cli.yml publish-npm verbatim script verified across 8 positive/negative scenarios")
+    results.append("release-cli.yml publish-npm verbatim script verified across 8 positive/negative scenarios (incl. non-atomic partial failure)")
     return results
 
 
