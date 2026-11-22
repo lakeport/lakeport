@@ -11,7 +11,7 @@ export LAKEPORT_TEST_CANONICAL_HOST="$task/canonical-host.cjs"
 export LAKEPORT_TEST_EMSCRIPTEN_PROBE="$task/emscripten-loader-probe.mjs"
 if [ "$#" -gt 0 ]; then node --test "$@"; else
   status=0
-  node --test packages/lakeport-cli/tests/elements_a11y.test.mjs packages/lakeport-cli/tests/typed_elements.test.mjs packages/lakeport-cli/tests/hmr_effects.test.mjs packages/lakeport-cli/tests/transports_media_plugins.test.mjs packages/lakeport-cli/tests/ssg_svg_release.test.mjs packages/lakeport-cli/tests/wasm_startup_failure.test.mjs || status=1
+  node --test packages/lakeport-cli/tests/elements_a11y.test.mjs packages/lakeport-cli/tests/typed_elements.test.mjs packages/lakeport-cli/tests/hmr_effects.test.mjs packages/lakeport-cli/tests/transports_media_plugins.test.mjs packages/lakeport-cli/tests/ssg_svg_release.test.mjs packages/lakeport-cli/tests/wasm_startup_failure.test.mjs packages/lakeport-cli/tests/dom_reorder_composition.test.mjs packages/lakeport-cli/tests/ssg_fixture_bootstrap.test.mjs || status=1
   node packages/lakeport-cli/tests/test_web_router_motion.mjs || status=1
   exit "$status"
 fi
