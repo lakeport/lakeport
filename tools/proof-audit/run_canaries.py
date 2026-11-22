@@ -7,7 +7,7 @@ Proves genuine rejection (zero silent downgrade, zero sandbox bypass pretending 
 3. `tampered_manifest`          — modified `export_sha256` in receipt -> rejects (`MANIFEST_DIGEST_MISMATCH`)
 4. `forbidden_axiom_sorry`      — theorem proved with `sorry` -> rejected by BOTH `ndjson_axioms.py` (`sorryAx`) AND `nanoda_bin` (`unpermitted_axiom_hard_error: true`)
 5. `forbidden_axiom_custom`     — theorem proved with custom `axiom` -> rejected by BOTH `ndjson_axioms.py` AND `nanoda_bin`
-6. `sandbox_fail_closed`        — `--require-sandbox` on host where AppArmor blocks `bwrap` userns -> BOTH `audit.py` and `verify_receipt.py` fail closed (`FAIL_CLOSED_SANDBOX_REQUIRED`)
+6. `sandbox_fail_closed`        — deterministic unavailable-sandbox fixture -> BOTH `audit.py` and the unsandboxed receipt verifier fail closed (`FAIL_CLOSED_SANDBOX_REQUIRED`); actual host capability is recorded separately
 7. `transitive_import_stale`    — imported dependency modified while direct target file is untouched -> rejects (`STALE_TRANSITIVE_SOURCE_SHA256`)
 8. `malformed_corrupt_export`   — syntactically corrupt NDJSON and dangling constant-ref NDJSON (with matching export_sha256) -> rejects cleanly (`MALFORMED_EXPORT_JSON`, `DANGLING_CONST_REF`)
 9. `pruned_export_not_pass`     — missing/pruned NDJSON export file -> rejects by default (`MISSING_EXPORT_FILE`) AND never claims `verified: true` even under `--allow-pruned-export`
@@ -49,6 +49,33 @@ DEFAULT_TC = pathlib.Path(
     )
 )
 DEFAULT_CANARY_WORK = pathlib.Path("/home/ubuntu/.cache/lakeport/tasks/proof-audit-cont/canaries")
+
+
+def _sandbox_refusal_canary(work_dir: pathlib.Path) -> subprocess.CompletedProcess[str]:
+    """Exercise the real admission guard independently of this host's bwrap support.
+
+    Only the OS capability probe is substituted. Any attempt to launch a compiler,
+    checker or sandbox from inside the fixture fails the canary immediately.
+    Actual sandbox execution and its host probe remain separate evidence.
+    """
+    script = """
+import pathlib, sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import audit
+work = pathlib.Path(sys.argv[2])
+sys.argv = ['audit.py', '--require-sandbox', '--cache-dir', str(work / 'cache'),
+            '--evidence-dir', str(work / 'evidence'), '--kernels', 'none']
+with patch.object(audit, 'probe_bwrap', return_value={
+        'exists': True, 'sandbox_usable': False, 'status': 'canary_unavailable'}), \
+     patch.object(audit.subprocess, 'Popen', side_effect=AssertionError('UNEXPECTED_EXTERNAL_PROCESS')):
+    raise SystemExit(audit.main())
+"""
+    return subprocess.run(
+        [sys.executable, '-c', script, str(AUDIT_DIR), str(work_dir)],
+        cwd=str(REPO_ROOT), capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=30,
+    )
 
 
 def _env(tc: pathlib.Path, olean_dir: pathlib.Path, tmp_dir: pathlib.Path) -> dict[str, str]:
@@ -358,14 +385,7 @@ def run_offline_canaries(
         }
 
     # 6. sandbox_fail_closed
-    p_audit = subprocess.run(
-        [sys.executable, str(AUDIT_DIR / "audit.py"), "--require-sandbox"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        timeout=30,
-    )
+    p_audit = _sandbox_refusal_canary(work_root / "sandbox_fail_closed")
     ver_sb = verify_receipt(control_receipt_path, tc_dir=tc, require_sandbox=True)
     sb_codes = [e["code"] for e in ver_sb["errors"]]
     results["sandbox_fail_closed"] = {
@@ -376,6 +396,7 @@ def run_offline_canaries(
             and ("FAIL_CLOSED_SANDBOX_REQUIRED" in sb_codes)
         ),
         "audit_rc": p_audit.returncode,
+        "audit_probe_evidence": "deterministic_unavailable_fixture_not_live_sandbox",
         "audit_err": (p_audit.stderr + p_audit.stdout).strip()[:400],
         "verify_receipt_error_codes": sb_codes,
     }
@@ -625,14 +646,7 @@ def _run_canaries_body(
         }
 
         # Canary 6: sandbox_fail_closed
-        p_audit = subprocess.run(
-            [sys.executable, str(AUDIT_DIR / "audit.py"), "--require-sandbox"],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=30,
-        )
+        p_audit = _sandbox_refusal_canary(work_root / "sandbox_fail_closed")
         ver_sb = verify_receipt(base_receipt_path, tc_dir=tc, require_sandbox=True)
         sb_codes = [e["code"] for e in ver_sb["errors"]]
         results["sandbox_fail_closed"] = {
@@ -643,6 +657,7 @@ def _run_canaries_body(
                 and ("FAIL_CLOSED_SANDBOX_REQUIRED" in sb_codes)
             ),
             "audit_rc": p_audit.returncode,
+            "audit_probe_evidence": "deterministic_unavailable_fixture_not_live_sandbox",
             "audit_err": (p_audit.stderr + p_audit.stdout).strip()[:400],
             "verify_receipt_error_codes": sb_codes,
         }
