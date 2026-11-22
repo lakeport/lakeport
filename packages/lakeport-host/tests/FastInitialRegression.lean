@@ -1,0 +1,549 @@
+import LakeportHost.Renderer.CompleteDiff
+import LakeportHost.Renderer.Correctness
+import LakeportHost.Renderer.Diff.FastPlacementProof
+
+open Lakeport Lakeport.Host Lakeport.Host.Renderer ViewApi
+
+/-! ### Axiom Audit of New Indexed Initial-Phase Definitions, Proofs & Wired Entrypoints -/
+
+#print axioms Lakeport.Host.Renderer.labelsFast_eq
+#print axioms Lakeport.Host.Renderer.forestEq_eq_true_iff
+#print axioms Lakeport.Host.Renderer.indexForest_getElem?
+#print axioms Lakeport.Host.Renderer.indexForest_contains
+#print axioms Lakeport.Host.Renderer.nodup_of_indexForestCount_size_eq
+#print axioms Lakeport.Host.Renderer.nodup_of_indexAndLabels_size_eq
+#print axioms Lakeport.Host.Renderer.hvalid_of_checks
+#print axioms Lakeport.Host.Renderer.removeAbsentRev_eq
+#print axioms Lakeport.Host.Renderer.trimCheckedIndexed_fst
+#print axioms Lakeport.Host.Renderer.trimCheckedIndexed_snd
+#print axioms Lakeport.Host.Renderer.createFreshRev_eq
+#print axioms Lakeport.Host.Renderer.freshLabelsRev_eq
+#print axioms Lakeport.Host.Renderer.concatSiblings_ofLeafList
+#print axioms Lakeport.Host.Renderer.ids_updatePropsIndexed
+#print axioms Lakeport.Host.Renderer.rootIds_updatePropsIndexed
+#print axioms Lakeport.Host.Renderer.kidsOf_updatePropsIndexed
+#print axioms Lakeport.Host.Renderer.propsOf_updatePropsIndexed
+#print axioms Lakeport.Host.Renderer.Complete.propsDiffFast_eq
+#print axioms Lakeport.Host.Renderer.Complete.setKeptCheckedRev_spec
+#print axioms Lakeport.Host.Renderer.Complete.setKept_self_of_nodup
+#print axioms Lakeport.Host.Renderer.Complete.emitFastCore_spec
+#print axioms Lakeport.Host.Renderer.Complete.emitFastCore_fst
+#print axioms Lakeport.Host.Renderer.Complete.emitFastCore_snd
+#print axioms Lakeport.Host.Renderer.Complete.initialFast_eq
+#print axioms Lakeport.Host.Renderer.Complete.emit_eq_unoptimized
+#print axioms Lakeport.Host.Renderer.Complete.emit_trace
+#print axioms Lakeport.Host.Renderer.Complete.compatible_emit_correct
+#print axioms Lakeport.Host.Renderer.Complete.compatible_emit_actual_correct
+#print axioms Lakeport.Host.Renderer.Complete.emit_writes
+#print axioms Lakeport.Host.Renderer.Complete.emit_initializations
+#print axioms Lakeport.Host.Renderer.Complete.emit_refines_reference
+#print axioms Lakeport.Host.Renderer.emitPresented_correct
+#print axioms Lakeport.Host.Renderer.emitPresented_actual_correct
+#print axioms Lakeport.Host.Renderer.prepareViewChecked_success_of_reconcile
+#print axioms Lakeport.Host.Renderer.prepareViewChecked_error_only_exhaustion
+
+namespace FastInitialRegression
+
+private def epoch : Lakeport.Epoch := ⟨1, 0, 0⟩
+
+private def mkNodeId (serial : Nat) : NodeId :=
+  (Host.nextNodeId { epoch := epoch, nextId := serial, capacity := serial + 1 }).getD
+    ((Host.nextNodeId { epoch := epoch, nextId := 0, capacity := 1 }).get (by decide))
+
+private def n0 : NodeId := mkNodeId 0
+private def n1 : NodeId := mkNodeId 1
+private def n2 : NodeId := mkNodeId 2
+private def n3 : NodeId := mkNodeId 3
+private def n4 : NodeId := mkNodeId 4
+private def n5 : NodeId := mkNodeId 5
+
+private def containerProps : Host.Props := .element {}
+private def itemProps (i : Nat) : Host.Props := .text s!"item-{i}"
+private def editedTextProps (i : Nat) : Host.Props := .text s!"edited-{i}"
+private def inputProps (val : String) (enabled : Bool := true) : Host.Props :=
+  .element { content := .input { value := val, field := (), placeholder := "p" }, enabled := enabled }
+
+private def buildSiblings (items : List (NodeId × Host.Props)) : HostForest :=
+  items.foldr (fun label acc => .node label .nil acc) .nil
+
+private def mkContainerState (parentId : NodeId) (children : List (NodeId × Host.Props))
+    (nextId cap : Nat) : HState :=
+  ⟨epoch, nextId, cap, .node (parentId, containerProps) (buildSiblings children) .nil⟩
+
+private def mkRootsState (roots : List (NodeId × Host.Props)) (nextId cap : Nat) : HState :=
+  ⟨epoch, nextId, cap, buildSiblings roots⟩
+
+private def mkNestedState (groups : List (NodeId × List (NodeId × Host.Props)))
+    (nextId cap : Nat) : HState :=
+  let forest := groups.foldr
+    (fun (pid, kids) acc => .node (pid, containerProps) (buildSiblings kids) acc) .nil
+  ⟨epoch, nextId, cap, forest⟩
+
+/-! ### Kernel-Checked Productive and Malformed/Adversarial Witnesses (`by decide`) -/
+
+private def wNoopState : HState :=
+  mkContainerState n0 [(n1, .text "a"), (n2, inputProps "v")] 3 16
+
+theorem witness_noop_initialFast_and_emit :
+    Complete.initialFast wNoopState.forest wNoopState.forest wNoopState.forest wNoopState.forest = [] ∧
+    Complete.emit wNoopState.forest wNoopState.forest wNoopState wNoopState = .ok [] :=
+  ⟨rfl, rfl⟩
+
+private def wTextEditedState : HState :=
+  mkContainerState n0 [(n1, .text "b"), (n2, inputProps "v")] 3 16
+
+theorem witness_text_value_edit :
+    Complete.initialFast wNoopState.forest wNoopState.forest wNoopState.forest wTextEditedState.forest =
+      [.setText n1 "b"] ∧
+    Complete.emit wNoopState.forest wNoopState.forest wNoopState wTextEditedState =
+      .ok [.setText n1 "b"] ∧
+    runBatch wNoopState [.setText n1 "b"] = .ok wTextEditedState :=
+  ⟨rfl, rfl, rfl⟩
+
+private def wInputEditedState : HState :=
+  mkContainerState n0 [(n1, .text "a"), (n2, inputProps "v2")] 3 16
+
+theorem witness_input_value_edit :
+    let ops := Complete.initialFast wNoopState.forest wInputEditedState.forest wNoopState.forest wInputEditedState.forest
+    ops.flatMap physicalWrites = [(n2, "v2")] ∧
+    Complete.emit wNoopState.forest wInputEditedState.forest wNoopState wInputEditedState = .ok ops ∧
+    runBatch wNoopState ops = .ok wInputEditedState :=
+  ⟨rfl, rfl, rfl⟩
+
+private def wPhysDivergedForest : HostForest :=
+  (mkContainerState n0 [(n1, .text "a"), (n2, inputProps "typed-by-user")] 3 16).forest
+
+theorem witness_input_physical_baseline_differs_same_modeled_old :
+    let ops := Complete.initialFast wNoopState.forest wPhysDivergedForest wNoopState.forest wNoopState.forest
+    ops = Complete.initialReference wNoopState.forest wPhysDivergedForest wNoopState.forest wNoopState.forest ∧
+    ops.flatMap physicalWrites = [(n2, "v")] ∧
+    Complete.emit wNoopState.forest wPhysDivergedForest wNoopState wNoopState = .ok ops ∧
+    runBatch wNoopState ops = .ok wNoopState :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+private def wSemDiffForest : HostForest :=
+  (mkContainerState n0 [(n1, .text "a"), (n2, inputProps "older-sem")] 3 16).forest
+
+theorem witness_input_physical_matches_preserves :
+    let ops := Complete.initialFast wSemDiffForest wNoopState.forest wNoopState.forest wNoopState.forest
+    ops = Complete.initialReference wSemDiffForest wNoopState.forest wNoopState.forest wNoopState.forest ∧
+    ops.length = 1 ∧
+    ops.flatMap physicalWrites = [] ∧
+    Complete.emit wSemDiffForest wNoopState.forest wNoopState wNoopState = .ok ops ∧
+    runBatch wNoopState ops = .ok wNoopState :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+private def wNestedOld : HState :=
+  mkNestedState [(n0, [(n1, .text "a"), (n2, inputProps "keep")]), (n3, [(n4, .text "drop")])] 5 16
+
+private def wNestedNew : HState :=
+  mkNestedState [(n0, [(n2, inputProps "keep"), (n5, inputProps "fresh")]), (n3, [(n1, .text "moved")])] 6 16
+
+theorem witness_root_nested_insert_delete_reparent :
+    match Complete.emit wNestedOld.forest wNestedOld.forest wNestedOld wNestedNew with
+    | .ok ops =>
+        runBatch wNestedOld ops = .ok wNestedNew ∧
+        ops.flatMap physicalInitializations = [(n5, "fresh")] ∧
+        ops.flatMap physicalWrites = []
+    | .error _ => False :=
+  ⟨rfl, rfl, rfl⟩
+
+private def wDupForest : HostForest :=
+  .node (n0, .text "first") .nil (.node (n0, .text "second") .nil .nil)
+
+private def wDupState : HState := ⟨epoch, 2, 16, wDupForest⟩
+
+theorem witness_malformed_duplicate_id_first_lookup :
+    (indexForest wDupForest)[n0.serial]? = some (.text "first") ∧
+    (indexForest wDupForest)[n0.serial]? = wDupForest.propsOf n0 ∧
+    Complete.initialFast wDupForest wDupForest wDupForest wDupForest =
+      Complete.initialReference wDupForest wDupForest wDupForest wDupForest ∧
+    Complete.initialFast wDupForest wDupForest wDupForest wDupForest = [.setText n0 "second"] ∧
+    (Complete.emitFastCore wDupForest wDupForest wDupState wDupState).1 = [.setText n0 "second"] ∧
+    (Complete.emitFastCore wDupForest wDupForest wDupState wDupState).2 =
+      runBatch wDupState [.setText n0 "second"] :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private def wBadCapState : HState := ⟨epoch, 5, 3, wNoopState.forest⟩
+
+theorem witness_malformed_nextId_gt_capacity :
+    Complete.emitFastCore wBadCapState.forest wBadCapState.forest wBadCapState wTextEditedState =
+      (Complete.initialReference wBadCapState.forest wBadCapState.forest wBadCapState.forest wTextEditedState.forest,
+       runBatch wBadCapState
+         (Complete.initialReference wBadCapState.forest wBadCapState.forest wBadCapState.forest wTextEditedState.forest)) :=
+  rfl
+
+private def wBrokenKeptClosedNew : HState :=
+  mkRootsState [(n1, .text "a")] 3 16
+
+theorem witness_malformed_broken_keptClosed :
+    Complete.emitFastCore wNoopState.forest wNoopState.forest wNoopState wBrokenKeptClosedNew =
+      (Complete.initialReference wNoopState.forest wNoopState.forest wNoopState.forest wBrokenKeptClosedNew.forest,
+       runBatch wNoopState
+         (Complete.initialReference wNoopState.forest wNoopState.forest wNoopState.forest wBrokenKeptClosedNew.forest)) :=
+  rfl
+
+private def wKindMismatchNew : HState :=
+  mkContainerState n0 [(n1, containerProps), (n2, inputProps "v")] 3 16
+
+theorem witness_malformed_kind_mismatch :
+    Complete.emitFastCore wNoopState.forest wNoopState.forest wNoopState wKindMismatchNew =
+      (Complete.initialReference wNoopState.forest wNoopState.forest wNoopState.forest wKindMismatchNew.forest,
+       runBatch wNoopState
+         (Complete.initialReference wNoopState.forest wNoopState.forest wNoopState.forest wKindMismatchNew.forest)) ∧
+    Complete.emit wNoopState.forest wNoopState.forest wNoopState wKindMismatchNew =
+      Complete.emitReference wNoopState.forest wNoopState.forest wNoopState wKindMismatchNew :=
+  ⟨rfl, rfl⟩
+
+private def wTightOld : HState :=
+  mkContainerState n0 [(n1, .text "a")] 2 2
+
+private def wTightNew : HState :=
+  mkContainerState n0 [(n1, .text "a"), (n2, .text "overflow")] 3 3
+
+theorem witness_allocation_exhaustion_refusal :
+    Complete.emit wTightOld.forest wTightOld.forest wTightOld wTightNew =
+      .error .allocationExhausted ∧
+    Complete.emitReference wTightOld.forest wTightOld.forest wTightOld wTightNew =
+      .error .allocationExhausted :=
+  ⟨rfl, rfl⟩
+
+#print axioms witness_noop_initialFast_and_emit
+#print axioms witness_text_value_edit
+#print axioms witness_input_value_edit
+#print axioms witness_input_physical_baseline_differs_same_modeled_old
+#print axioms witness_input_physical_matches_preserves
+#print axioms witness_root_nested_insert_delete_reparent
+#print axioms witness_malformed_duplicate_id_first_lookup
+#print axioms witness_malformed_nextId_gt_capacity
+#print axioms witness_malformed_broken_keptClosed
+#print axioms witness_malformed_kind_mismatch
+#print axioms witness_allocation_exhaustion_refusal
+
+/-! ### Exhaustive 4!/5!, Adversarial, and Bounded Benchmark Harness -/
+
+private def check (name : String) (ok : Bool) : IO Unit := do
+  unless ok do throw (IO.userError s!"FAIL: {name}")
+
+private def stateEq (a b : HState) : Bool :=
+  a.epoch == b.epoch && a.nextId == b.nextId && a.capacity == b.capacity &&
+  forestEq a.forest b.forest
+
+private def exceptStateEq (a b : Except HostErr HState) : Bool :=
+  match a, b with
+  | .ok s1, .ok s2 => stateEq s1 s2
+  | .error e1, .error e2 => e1 == e2
+  | _, _ => false
+
+private def checkExactInitialAndEmit (name : String) (semantic physical : HostForest)
+    (old new : HState) : IO Unit := do
+  let refInit := Complete.initialReference semantic physical old.forest new.forest
+  let fastInit := Complete.initialFast semantic physical old.forest new.forest
+  check s!"{name}: initialFast == initialReference" (fastInit == refInit)
+  let core := Complete.emitFastCore semantic physical old new
+  let refBase := runBatch old refInit
+  check s!"{name}: emitFastCore.1 == initialReference" (core.1 == refInit)
+  check s!"{name}: emitFastCore.2 == runBatch old initialReference" (exceptStateEq core.2 refBase)
+  let optRes := Complete.emit semantic physical old new
+  let refRes := Complete.emitReference semantic physical old new
+  match optRes, refRes with
+  | .ok optOps, .ok refOps =>
+    let .ok optState := runBatch old optOps |
+      throw (IO.userError s!"{name}: runBatch optOps failed")
+    let .ok refState := runBatch old refOps |
+      throw (IO.userError s!"{name}: runBatch refOps failed")
+    check s!"{name}: optState == refState" (stateEq optState refState)
+    check s!"{name}: physicalWrites equal"
+      (optOps.flatMap physicalWrites == refOps.flatMap physicalWrites)
+    check s!"{name}: physicalInitializations equal"
+      (optOps.flatMap physicalInitializations == refOps.flatMap physicalInitializations)
+  | .error e1, .error e2 =>
+    check s!"{name}: matching error ({repr e1} vs {repr e2})" (e1 == e2)
+  | _, _ =>
+    throw (IO.userError s!"{name}: emit vs emitReference ok/error mismatch")
+
+private def allPerms : List α → List (List α)
+  | [] => [[]]
+  | x :: xs =>
+      (allPerms xs).flatMap fun p =>
+        let rec insertEverywhere (pre post : List α) : List (List α) :=
+          match post with
+          | [] => [pre ++ [x]]
+          | y :: ys => (pre ++ x :: y :: ys) :: insertEverywhere (pre ++ [y]) ys
+        insertEverywhere [] p
+
+private def runExhaustiveAndAdversarial : IO Unit := do
+  -- 1. Exhaustive 4! = 24 permutations (text children + root siblings + input physical divergence)
+  let items4 := [1, 2, 3, 4].map fun i => (mkNodeId i, itemProps i)
+  let old4 := mkContainerState n0 items4 5 32
+  let perms4 := allPerms items4
+  check "4! count == 24" (perms4.length == 24)
+  for p in perms4 do
+    let new4 := mkContainerState n0 p 5 32
+    checkExactInitialAndEmit "4!-container" old4.forest old4.forest old4 new4
+    let rOld4 := mkRootsState items4 5 32
+    let rNew4 := mkRootsState p 5 32
+    checkExactInitialAndEmit "4!-roots" rOld4.forest rOld4.forest rOld4 rNew4
+  -- 4! with input elements where semantic/physical/old/new all vary
+  let inItems4 := [1, 2, 3, 4].map fun i => (mkNodeId i, inputProps s!"v{i}" true)
+  let inOld4 := mkContainerState n0 inItems4 5 32
+  let inSem4 := (mkContainerState n0 ([1, 2, 3, 4].map fun i =>
+    (mkNodeId i, inputProps (if i % 2 == 0 then s!"sem{i}" else s!"v{i}") true)) 5 32).forest
+  let inPhys4 := (mkContainerState n0 ([1, 2, 3, 4].map fun i =>
+    (mkNodeId i, inputProps (if i % 2 == 1 then s!"phys{i}" else s!"v{i}") true)) 5 32).forest
+  for p in allPerms inItems4 do
+    let edited := p.map fun (id, pr) =>
+      if id == mkNodeId 2 then (id, inputProps "new2" false) else (id, pr)
+    let inNew4 := mkContainerState n0 edited 5 32
+    checkExactInitialAndEmit "4!-input-policy" inSem4 inPhys4 inOld4 inNew4
+
+  -- 2. Exhaustive 5! = 120 permutations
+  let items5 := [1, 2, 3, 4, 5].map fun i => (mkNodeId i, itemProps i)
+  let old5 := mkContainerState n0 items5 6 32
+  let perms5 := allPerms items5
+  check "5! count == 120" (perms5.length == 120)
+  for p in perms5 do
+    let new5 := mkContainerState n0 p 6 32
+    checkExactInitialAndEmit "5!-container" old5.forest old5.forest old5 new5
+
+  -- 3. SetOps threshold boundaries (0, 1, 4, 5, 10 edits)
+  let items12 := (List.range 12).map fun i => (mkNodeId (i + 1), itemProps (i + 1))
+  let old12 := mkContainerState n0 items12 13 64
+  for k in [0, 1, 4, 5, 10, 12] do
+    let edited := items12.mapIdx fun i (id, p) =>
+      if i < k then (id, editedTextProps (i + 1)) else (id, p)
+    let new12 := mkContainerState n0 edited 13 64
+    checkExactInitialAndEmit s!"threshold-k={k}" old12.forest old12.forest old12 new12
+
+  -- 4. Adversarial & malformed cases
+  -- 4a. Duplicate IDs in old, new, semantic, physical
+  let dupNew := HState.mk epoch 4 16 (.node (n0, .text "first") .nil (.node (n0, .text "third") .nil .nil))
+  checkExactInitialAndEmit "adv-dup-old-new" wDupForest wDupForest wDupState dupNew
+  checkExactInitialAndEmit "adv-dup-noop-malformed" wDupForest wDupForest wDupState wDupState
+  let dupElemOld : HostForest :=
+    .node (n1, inputProps "first") .nil (.node (n1, inputProps "second") .nil .nil)
+  let dupElemPhys : HostForest :=
+    .node (n1, inputProps "phys-first") .nil (.node (n1, inputProps "phys-second") .nil .nil)
+  let dupElemState : HState := ⟨epoch, 3, 16, dupElemOld⟩
+  checkExactInitialAndEmit "adv-dup-element-phys" dupElemOld dupElemPhys dupElemState dupElemState
+
+  -- 4b. Invalid nextId > capacity, serial >= nextId, illegal text with child
+  checkExactInitialAndEmit "adv-nextId-gt-cap" wBadCapState.forest wBadCapState.forest wBadCapState wTextEditedState
+  let badSerialState : HState := ⟨epoch, 2, 16, wNoopState.forest⟩
+  checkExactInitialAndEmit "adv-serial-ge-nextId" badSerialState.forest badSerialState.forest badSerialState wTextEditedState
+  let illegalTextChild : HState := ⟨epoch, 3, 16, .node (n0, .text "bad") (.node (n1, .text "kid") .nil .nil) .nil⟩
+  let illegalTextNew : HState := ⟨epoch, 3, 16, .node (n0, .text "bad2") (.node (n1, .text "kid") .nil .nil) .nil⟩
+  checkExactInitialAndEmit "adv-illegal-text-child" illegalTextChild.forest illegalTextChild.forest illegalTextChild illegalTextNew
+
+  -- 4c. Broken KeptClosed, mountKey/kind mismatch, non-contiguous fresh serials, allocation exhaustion
+  checkExactInitialAndEmit "adv-broken-keptClosed" wNoopState.forest wNoopState.forest wNoopState wBrokenKeptClosedNew
+  checkExactInitialAndEmit "adv-kind-mismatch" wNoopState.forest wNoopState.forest wNoopState wKindMismatchNew
+  let nonContigNew : HState := mkContainerState n0 [(n1, .text "a"), (n2, inputProps "v"), (n5, .text "gap")] 6 16
+  checkExactInitialAndEmit "adv-non-contiguous-fresh" wNoopState.forest wNoopState.forest wNoopState nonContigNew
+  checkExactInitialAndEmit "adv-alloc-exhausted" wTightOld.forest wTightOld.forest wTightOld wTightNew
+
+  IO.println "FAST_INITIAL_REGRESSION_OK (4!=24x3, 5!=120, thresholds, adversarial all exact)"
+
+/-! ### Bounded Native Benchmark Harness -/
+
+private def mkTextItems (n : Nat) (offset : Nat := 1) : Array (NodeId × Host.Props) :=
+  (Array.range n).map fun i => (mkNodeId (i + offset), itemProps (i + offset))
+
+private def mkInputItems (n : Nat) (offset : Nat := 1) (prefixStr : String := "v") (enabled : Bool := true) :
+    Array (NodeId × Host.Props) :=
+  (Array.range n).map fun i => (mkNodeId (i + offset), inputProps s!"{prefixStr}-{i + offset}" enabled)
+
+private def rotateHeadToTail (arr : Array α) : Array α :=
+  if h : 1 < arr.size then
+    (arr.extract 1 arr.size).push (arr[0]'(Nat.lt_trans Nat.zero_lt_one h))
+  else arr
+
+private def lcgPerm (arr : Array α) (seed : UInt64) : Array α := Id.run do
+  let mut a := arr
+  let mut s := seed
+  let n := a.size
+  for i in [0:n] do
+    s := s * 6364136223846793005 + 1442695040888963407
+    let rem := n - i
+    let j := i + ((s >>> 33).toNat % rem)
+    if h1 : i < a.size then
+      if h2 : j < a.size then
+        let tmp := a[i]
+        a := a.set i a[j]
+        if h2' : j < a.size then
+          a := a.set j tmp
+  return a
+
+private def timeNs (act : Unit → α) : IO (Nat × α) := do
+  let t0 ← IO.monoNanosNow
+  let r := act ()
+  let t1 ← IO.monoNanosNow
+  return (t1 - t0, r)
+
+private def sortNat (xs : Array Nat) : Array Nat :=
+  xs.qsort (· < ·)
+
+private def statsStr (samplesNs : Array Nat) : String :=
+  if samplesNs.isEmpty then "n=0"
+  else
+    let s := sortNat samplesNs
+    let n := s.size
+    let minUs := s[0]! / 1000
+    let medUs := s[n / 2]! / 1000
+    let maxUs := s[n - 1]! / 1000
+    let p95Str :=
+      if n ≥ 20 then
+        let idx := (n * 95 + 99) / 100 - 1
+        let clamped := if idx < n then idx else n - 1
+        toString (s[clamped]! / 1000)
+      else "n/a"
+    s!"n={n},min={minUs},med={medUs},p95={p95Str},max={maxUs}"
+
+private def rawUsStr (samplesNs : Array Nat) : String :=
+  String.intercalate "," (samplesNs.toList.map fun ns => toString (ns / 1000))
+
+private def benchCase (label : String) (warmup samples : Nat)
+    (semantic physical : HostForest) (old new : HState) : IO Unit := do
+  -- Warmup
+  for _ in [0:warmup] do
+    let _ := Complete.initialFast semantic physical old.forest new.forest
+    let _ := Complete.emitFastCore semantic physical old new
+    let _ := Complete.emit semantic physical old new
+  let mut initNs : Array Nat := #[]
+  let mut coreNs : Array Nat := #[]
+  let mut runBatchNs : Array Nat := #[]
+  let mut placeNs : Array Nat := #[]
+  let mut fullNs : Array Nat := #[]
+  let mut opSummary := ""
+  for i in [0:samples] do
+    let (ti, initOps) ← timeNs fun () => Complete.initialFast semantic physical old.forest new.forest
+    let (tc, (_, baseRes)) ← timeNs fun () => Complete.emitFastCore semantic physical old new
+    let (tr, _) ← timeNs fun () => runBatch old initOps
+    let (tp, pStatus) ← match baseRes with
+      | .error e => pure (0, s!"ERR({repr e})")
+      | .ok base => do
+        let (dt, pr) ← timeNs fun () => placeFast base new
+        match pr with
+        | .ok (_, pops) => pure (dt, toString pops.length)
+        | .error e => pure (dt, s!"PERR({repr e})")
+    let (tf, fullRes) ← timeNs fun () => Complete.emit semantic physical old new
+    initNs := initNs.push ti
+    coreNs := coreNs.push tc
+    runBatchNs := runBatchNs.push tr
+    placeNs := placeNs.push tp
+    fullNs := fullNs.push tf
+    if i == 0 then
+      let fStatus := match fullRes with
+        | .ok ops => s!"ok({ops.length})"
+        | .error e => s!"err({repr e})"
+      opSummary := s!"initOps={initOps.length},place={pStatus},full={fStatus}"
+  IO.println s!"BENCH_OPT {label} | {opSummary} | init_us({statsStr initNs}) | core_us({statsStr coreNs}) | runBatch_us({statsStr runBatchNs}) | place_us({statsStr placeNs}) | full_us({statsStr fullNs})"
+  IO.println s!"RAW_OPT_FULL_US {label} | {rawUsStr fullNs}"
+
+private def buildNestedReparentWorkload (n : Nat) : HState × HState :=
+  let numGroups := 10
+  let perGroup := n / numGroups
+  let baseNext := numGroups + n + 1
+  let cap := n * 3 + 1000
+  let oldGroups := (List.range numGroups).map fun g =>
+    let pid := mkNodeId g
+    let kids := (List.range perGroup).map fun j =>
+      let idx := numGroups + g * perGroup + j
+      (mkNodeId idx, itemProps idx)
+    (pid, kids)
+  let old := mkNestedState oldGroups baseNext cap
+  -- Reparent first child of each group to next group, drop last child of each group, add 1 fresh child to each group, edit 1 child
+  let newGroups := (List.range numGroups).map fun g =>
+    let pid := mkNodeId g
+    let prevG := (g + numGroups - 1) % numGroups
+    let incomingIdx := numGroups + prevG * perGroup
+    let incoming := (mkNodeId incomingIdx, editedTextProps incomingIdx)
+    let ownKept := (List.range (if perGroup ≥ 2 then perGroup - 2 else 0)).map fun j =>
+      let idx := numGroups + g * perGroup + (j + 1)
+      let p := if j == 0 then editedTextProps idx else itemProps idx
+      (mkNodeId idx, p)
+    let freshIdx := baseNext + g
+    let fresh := (mkNodeId freshIdx, itemProps freshIdx)
+    (pid, incoming :: ownKept ++ [fresh])
+  let new := mkNestedState newGroups (baseNext + numGroups) cap
+  (old, new)
+
+private def runBench (sizes : List Nat) (warmup samples : Nat) : IO Unit := do
+  let p0 := mkNodeId 0
+  for n in sizes do
+    let items := mkTextItems n 1
+    let old := mkContainerState p0 items.toList (n + 1) (n * 2 + 1000)
+    -- 1. noop
+    benchCase s!"n={n} noop" warmup samples old.forest old.forest old old
+    -- 2. text-edit-1
+    let itemsE1 := items.set! (n / 2) (mkNodeId (n / 2 + 1), editedTextProps (n / 2 + 1))
+    let newE1 := mkContainerState p0 itemsE1.toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} text-edit-1" warmup samples old.forest old.forest old newE1
+    -- 3. text-edit-10pct
+    let itemsE10 := items.mapIdx fun i (id, p) =>
+      if i % 10 == 0 then (id, editedTextProps (i + 1)) else (id, p)
+    let newE10 := mkContainerState p0 itemsE10.toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} text-edit-10pct" warmup samples old.forest old.forest old newE10
+    -- 4. text-edit-100pct
+    let itemsEAll := items.mapIdx fun i (id, _) => (id, editedTextProps (i + 1))
+    let newEAll := mkContainerState p0 itemsEAll.toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} text-edit-100pct" warmup samples old.forest old.forest old newEAll
+    -- 5. input-edit-10pct (input value + enabled edits, sem = phys = old)
+    let inOldItems := mkInputItems n 1 "committed" true
+    let inOld := mkContainerState p0 inOldItems.toList (n + 1) (n * 2 + 1000)
+    let inEditedItems := inOldItems.mapIdx fun i (id, p) =>
+      if i % 10 == 0 then (id, inputProps s!"edited-{i + 1}" false) else (id, p)
+    let inEdited := mkContainerState p0 inEditedItems.toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} input-edit-10pct" warmup samples inOld.forest inOld.forest inOld inEdited
+    -- 6. input-phys-diff-same-old-10pct (old == new == semantic, physical differs on 10% inputs)
+    let inPhysItems := inOldItems.mapIdx fun i (id, p) =>
+      if i % 10 == 0 then (id, inputProps s!"phys-{i + 1}" true) else (id, p)
+    let inPhys := (mkContainerState p0 inPhysItems.toList (n + 1) (n * 2 + 1000)).forest
+    benchCase s!"n={n} input-phys-diff-same-old-10pct" warmup samples inOld.forest inPhys inOld inOld
+    -- 7. input-4way-diff-10pct (semantic, physical, old, new all distinct)
+    let inSemItems := inOldItems.mapIdx fun i (id, p) =>
+      if i % 10 == 0 then (id, inputProps s!"semantic-{i + 1}" true) else (id, p)
+    let inSem := (mkContainerState p0 inSemItems.toList (n + 1) (n * 2 + 1000)).forest
+    let inNew4Items := inOldItems.mapIdx fun i (id, p) =>
+      if i % 10 == 0 then (id, inputProps s!"committed-{i + 1}" false) else (id, p)
+    let inNew4 := mkContainerState p0 inNew4Items.toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} input-4way-diff-10pct" warmup samples inSem inPhys inOld inNew4
+    -- 8. head-to-tail
+    let h2t := mkContainerState p0 (rotateHeadToTail items).toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} head-to-tail" warmup samples old.forest old.forest old h2t
+    -- 9. del+prepend-10pct
+    let k := n / 10
+    let kept := items.extract k n
+    let fresh := mkTextItems k (n + 1)
+    let delPre := mkContainerState p0 (fresh ++ kept).toList (n + 1 + k) (n * 2 + 1000)
+    benchCase s!"n={n} del+prepend-10pct" warmup samples old.forest old.forest old delPre
+    -- 10. nested-reparent-add-del
+    let (nestOld, nestNew) := buildNestedReparentWorkload n
+    benchCase s!"n={n} nested-reparent-add-del" warmup samples nestOld.forest nestOld.forest nestOld nestNew
+    -- 11. reverse
+    let rev := mkContainerState p0 items.reverse.toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} reverse" warmup samples old.forest old.forest old rev
+    -- 12. random-42
+    let rnd := mkContainerState p0 (lcgPerm items 42).toList (n + 1) (n * 2 + 1000)
+    benchCase s!"n={n} random-42" warmup samples old.forest old.forest old rnd
+    -- 13. alloc-exhausted
+    let oldTight := mkContainerState p0 items.toList (n + 1) (n + 1)
+    let newOver := mkContainerState p0 (items.push (mkNodeId (n + 1), itemProps (n + 1))).toList (n + 2) (n + 2)
+    benchCase s!"n={n} alloc-exhausted" warmup samples oldTight.forest oldTight.forest oldTight newOver
+
+def main (args : List String) : IO Unit := do
+  match args with
+  | ["--bench"] => runBench [100, 500, 2000] 2 20
+  | ["--bench", sizeStr] =>
+    match sizeStr.toNat? with
+    | some sz => runBench [sz] 2 20
+    | none => throw (IO.userError s!"invalid size: {sizeStr}")
+  | ["--bench", sizeStr, samplesStr] =>
+    match sizeStr.toNat?, samplesStr.toNat? with
+    | some sz, some smp => runBench [sz] 2 smp
+    | _, _ => throw (IO.userError s!"invalid args: {args}")
+  | _ => runExhaustiveAndAdversarial
+
+end FastInitialRegression
+
+def main (args : List String) : IO Unit := FastInitialRegression.main args

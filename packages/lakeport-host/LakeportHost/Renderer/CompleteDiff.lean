@@ -1,5 +1,6 @@
 import LakeportHost.Renderer.Compatibility
 import LakeportHost.Renderer.PhysicalPolicy
+import LakeportHost.Renderer.Diff.BaseIndex
 
 namespace Lakeport.Host.Renderer
 
@@ -540,6 +541,800 @@ theorem compatible_base_invariant (semantic : HostForest) (physical : HostForest
     compatible_base_setters_edges semantic physical old new after hc hrun⟩
 
 
+/-- Reference initial op sequence (unoptimized oracle definition). -/
+def initialReference (semantic : HostForest) (physical old new : HostForest) : List Host.Op :=
+  removeAbsent old new ++ createFresh old new ++ setKept semantic physical old new
+
+/-- Indexed single-node prop diff sharing already-known `semantic = old` / `physical = old`
+    equalities to skip redundant `TreeMap` lookups on kept elements. -/
+def propsDiffFast (semIdx physIdx : PropsIndex) (sameSemOld samePhysOld : Bool)
+    (id : NodeId) (before after : Props) : List Op :=
+  match before, after with
+  | .element a, .element b =>
+      let physVal :=
+        if samePhysOld then propsInputValue? before
+        else (physIdx[id.serial]?).bind propsInputValue?
+      let semChanged :=
+        if sameSemOld then before != after
+        else semIdx[id.serial]? != some after
+      elementUpdate id a b (propsInputValue? before) physVal semChanged
+  | _, _ => Renderer.propsDiff id before after
+
+theorem propsDiffFast_eq (semIdx physIdx : PropsIndex) (semantic physical old : HostForest)
+    (sameSemOld samePhysOld : Bool)
+    (hSem : ∀ id, semIdx[id.serial]? = semantic.propsOf id)
+    (hPhys : ∀ id, physIdx[id.serial]? = physical.propsOf id)
+    (hSameSem : sameSemOld = true → semantic = old)
+    (hSamePhys : samePhysOld = true → physical = old)
+    (id : NodeId) (before after : Props)
+    (hOld : old.propsOf id = some before) :
+    propsDiffFast semIdx physIdx sameSemOld samePhysOld id before after =
+      propsDiff semantic physical id before after := by
+  cases before with
+  | text _ => cases after <;> rfl
+  | element a =>
+    cases after with
+    | text _ => rfl
+    | element b =>
+      simp only [propsDiffFast, propsDiff]
+      have hPhysEq :
+          (if samePhysOld then propsInputValue? (.element a)
+           else (physIdx[id.serial]?).bind propsInputValue?) =
+          (physical.propsOf id).bind propsInputValue? := by
+        cases hsp : samePhysOld with
+        | false => simp [hPhys]
+        | true =>
+          have hpeq := hSamePhys hsp
+          subst hpeq
+          simp [hOld]
+      have hSemEq :
+          (if sameSemOld then (Props.element a != Props.element b)
+           else (semIdx[id.serial]? != some (Props.element b))) =
+          (semantic.propsOf id != some (Props.element b)) := by
+        cases hss : sameSemOld with
+        | false => simp [hSem]
+        | true =>
+          have hseq := hSameSem hss
+          subst hseq
+          rw [hOld]
+          simp [bne, Option.instBEq.beq, instBEqOfDecidableEq, BEq.beq]
+      rw [hPhysEq, hSemEq]
+
+/-- Tail-recursive indexed kept-setter pass that simultaneously checks kept-node
+    mountKey/kind compatibility for `O(N log N)` base-state construction. -/
+def setKeptCheckedRev (semIdx physIdx oldIdx : PropsIndex)
+    (sameSemOld samePhysOld : Bool) :
+    List (NodeId × Props) → List Op → Bool → List Op × Bool
+  | [], rev, ok => (rev, ok)
+  | (id, props) :: rest, rev, ok =>
+      match oldIdx[id.serial]? with
+      | none => setKeptCheckedRev semIdx physIdx oldIdx sameSemOld samePhysOld rest rev ok
+      | some prior =>
+          let ok1 := ok && (propsKind prior == propsKind props)
+          let rev1 := (propsDiffFast semIdx physIdx sameSemOld samePhysOld id prior props).reverseAux rev
+          setKeptCheckedRev semIdx physIdx oldIdx sameSemOld samePhysOld rest rev1 ok1
+
+theorem setKeptCheckedRev_spec (semIdx physIdx oldIdx : PropsIndex)
+    (semantic physical old : HostForest)
+    (sameSemOld samePhysOld : Bool)
+    (hSem : ∀ id, semIdx[id.serial]? = semantic.propsOf id)
+    (hPhys : ∀ id, physIdx[id.serial]? = physical.propsOf id)
+    (hOld : ∀ id, oldIdx[id.serial]? = old.propsOf id)
+    (hSameSem : sameSemOld = true → semantic = old)
+    (hSamePhys : samePhysOld = true → physical = old)
+    (xs : List (NodeId × Props)) (rev : List Op) (ok : Bool) :
+    (setKeptCheckedRev semIdx physIdx oldIdx sameSemOld samePhysOld xs rev ok).1 =
+      (setKeptLabels semantic physical old xs).reverse ++ rev ∧
+    ((setKeptCheckedRev semIdx physIdx oldIdx sameSemOld samePhysOld xs rev ok).2 = true →
+      ok = true ∧
+      ∀ a ∈ xs, ∀ prior, old.propsOf a.1 = some prior → propsKind prior = propsKind a.2) := by
+  induction xs generalizing rev ok with
+  | nil =>
+    refine ⟨by simp [setKeptCheckedRev, setKeptLabels], fun h => ⟨h, fun _ ha => by simp at ha⟩⟩
+  | cons b rest ih =>
+    rcases b with ⟨id, props⟩
+    simp only [setKeptCheckedRev, setKeptLabels, List.flatMap_cons, hOld id]
+    cases hp : old.propsOf id with
+    | none =>
+      simp only [List.nil_append]
+      obtain ⟨h1, h2⟩ := ih rev ok
+      refine ⟨h1, fun hok => ?_⟩
+      obtain ⟨hok0, hrest⟩ := h2 hok
+      refine ⟨hok0, fun a ha prior hap => ?_⟩
+      rcases List.mem_cons.mp ha with rfl | haRest
+      · simp [hp] at hap
+      · exact hrest a haRest prior hap
+    | some p0 =>
+      simp only
+      have hpd := propsDiffFast_eq semIdx physIdx semantic physical old sameSemOld samePhysOld
+        hSem hPhys hSameSem hSamePhys id p0 props hp
+      rw [hpd]
+      obtain ⟨h1, h2⟩ := ih ((propsDiff semantic physical id p0 props).reverseAux rev)
+        (ok && (propsKind p0 == propsKind props))
+      refine ⟨?_, ?_⟩
+      · rw [h1, List.reverseAux_eq_append, List.reverse_append, List.append_assoc]
+        rfl
+      · intro hok
+        obtain ⟨hok1, hrest⟩ := h2 hok
+        simp only [Bool.and_eq_true, beq_iff_eq] at hok1
+        refine ⟨hok1.1, fun a ha prior hap => ?_⟩
+        rcases List.mem_cons.mp ha with rfl | haRest
+        · rw [hp] at hap
+          cases hap
+          exact hok1.2
+        · exact hrest a haRest prior hap
+
+theorem setKept_self_of_nodup (f : HostForest) (hnodup : f.ids.Nodup) :
+    setKept f f f f = [] := by
+  unfold setKept setKeptLabels
+  apply List.flatMap_eq_nil_iff.mpr
+  intro a ha
+  rcases a with ⟨id, props⟩
+  have hp : f.propsOf id = some props := HostForest.propsOf_of_mem f id props hnodup ha
+  dsimp only
+  rw [hp]
+  cases props with
+  | text s => simp [propsDiff, Renderer.propsDiff]
+  | element e =>
+    simp [propsDiff, hp, elementUpdate]
+
+/-- Single-pass indexed initial planner + exact `O(N log N)` base-state evaluator.
+    - Builds each needed `PropsIndex` at most once (reusing identical forests via `forestEq`).
+    - Prunes exact duplicate-free no-ops in a single index pass.
+    - Computes the exact `runBatch old initial` base state in `O(N log N)` whenever linear
+      validity/freshness/kind checks pass, failing closed to `runBatch` otherwise. -/
+def emitFastCore (semantic physical : HostForest) (old new : HState) :
+    List Host.Op × Except Host.HostErr HState :=
+  let oldRes := indexForestCount old.forest
+  let oldIdx := oldRes.idx
+  let oldNoDup := oldIdx.size == oldRes.count
+  let sameOldNew := forestEq old.forest new.forest
+  let sameSemOld := forestEq semantic old.forest
+  let samePhysOld := forestEq physical old.forest
+  if sameOldNew && sameSemOld && samePhysOld && oldNoDup then
+    ([], .ok old)
+  else
+    let (newIdx, newNoDup, newLabels) :=
+      if sameOldNew then
+        (oldIdx, oldNoDup, labelsFast old.forest)
+      else
+        let nr := indexAndLabels new.forest
+        (nr.idx, nr.idx.size == nr.count, nr.labelsRev.reverse)
+    let semIdx :=
+      if sameSemOld then oldIdx
+      else if forestEq semantic new.forest then newIdx
+      else indexForest semantic
+    let physIdx :=
+      if samePhysOld then oldIdx
+      else if forestEq physical new.forest then newIdx
+      else if forestEq physical semantic then semIdx
+      else indexForest physical
+    let remRev :=
+      if sameOldNew then [] else removeAbsentRev newIdx old.forest []
+    let freshRev :=
+      if sameOldNew then [] else freshLabelsRev oldIdx newLabels []
+    let fresh := freshRev.reverse
+    let remOps := remRev.reverse
+    let creOps := fresh.map (fun a => Host.Op.create a.1 a.2)
+    let (setRev, keptKindsOk) :=
+      setKeptCheckedRev semIdx physIdx oldIdx sameSemOld samePhysOld newLabels [] true
+    let setOps := setRev.reverse
+    let remCreOps :=
+      if creOps.isEmpty then remOps
+      else if remOps.isEmpty then creOps
+      else remOps ++ creOps
+    let initial :=
+      if setOps.isEmpty then remCreOps
+      else if remCreOps.isEmpty then setOps
+      else remCreOps ++ setOps
+    let afterBase : Except Host.HostErr HState :=
+      if initial.isEmpty then
+        .ok old
+      else if oldNoDup && decide (old.nextId ≤ old.capacity) &&
+              checkSerialsAndLegal old.nextId old.forest then
+        let (trimmed, keptClosed) :=
+          if remOps.isEmpty then (old.forest, true)
+          else trimCheckedIndexed newIdx old.forest
+        if decide (old.nextId + fresh.length ≤ old.capacity) &&
+           checkSerialRange fresh old.nextId then
+          let afterCreate : HState :=
+            { old with
+              nextId := old.nextId + fresh.length
+              forest := if fresh.isEmpty then trimmed else concatSiblings trimmed (ofLeafList fresh) }
+          if setOps.isEmpty then
+            .ok afterCreate
+          else if setOps.length > 4 && newNoDup && keptClosed && keptKindsOk then
+            let updatedTrimmed := updatePropsIndexed newIdx trimmed
+            let finalForest :=
+              if fresh.isEmpty then updatedTrimmed
+              else concatSiblings updatedTrimmed (ofLeafList fresh)
+            .ok { afterCreate with forest := finalForest }
+          else
+            runBatch afterCreate setOps
+        else
+          runBatch old initial
+      else
+        runBatch old initial
+    (initial, afterBase)
+
+/-- Standalone indexed initial-phase op planner (exact equality to `initialReference`). -/
+def initialFast (semantic physical old new : HostForest) : List Host.Op :=
+  let oldRes := indexForestCount old
+  let oldIdx := oldRes.idx
+  let oldNoDup := oldIdx.size == oldRes.count
+  let sameOldNew := forestEq old new
+  let sameSemOld := forestEq semantic old
+  let samePhysOld := forestEq physical old
+  if sameOldNew && sameSemOld && samePhysOld && oldNoDup then
+    []
+  else
+    let (newIdx, newLabels) :=
+      if sameOldNew then
+        (oldIdx, labelsFast old)
+      else
+        let nr := indexAndLabels new
+        (nr.idx, nr.labelsRev.reverse)
+    let semIdx :=
+      if sameSemOld then oldIdx
+      else if forestEq semantic new then newIdx
+      else indexForest semantic
+    let physIdx :=
+      if samePhysOld then oldIdx
+      else if forestEq physical new then newIdx
+      else if forestEq physical semantic then semIdx
+      else indexForest physical
+    let remOps := if sameOldNew then [] else (removeAbsentRev newIdx old []).reverse
+    let creOps := if sameOldNew then [] else (createFreshRev oldIdx newLabels []).reverse
+    let setOps := (setKeptCheckedRev semIdx physIdx oldIdx sameSemOld samePhysOld newLabels [] true).1.reverse
+    let remCreOps :=
+      if creOps.isEmpty then remOps
+      else if remOps.isEmpty then creOps
+      else remOps ++ creOps
+    if setOps.isEmpty then remCreOps
+    else if remCreOps.isEmpty then setOps
+    else remCreOps ++ setOps
+
+private theorem append_opt_eq (xs ys : List α) :
+    (if ys.isEmpty then xs else if xs.isEmpty then ys else xs ++ ys) = xs ++ ys := by
+  cases xs <;> cases ys <;> simp
+
+private theorem fast_setKept_eq_updateProps (semantic physical : HostForest) (old new : HState)
+    (afterCreate : HState) (newIdx : PropsIndex)
+    (hOldValid : HValid old)
+    (hNewNodup : new.forest.ids.Nodup)
+    (hKeptClosed : HostForest.KeptClosed old.forest new.forest)
+    (hNewIdx : ∀ id, newIdx[id.serial]? = new.forest.propsOf id)
+    (hvAfter : HValid afterCreate)
+    (hForest : afterCreate.forest = appendLabels (trim old.forest new.forest) (freshLabels old.forest new.forest))
+    (hKinds : ∀ a ∈ new.forest.labels, ∀ prior, old.forest.propsOf a.1 = some prior →
+      propsKind prior = propsKind a.2) :
+    runBatch afterCreate (setKept semantic physical old.forest new.forest) =
+      .ok { afterCreate with
+        forest := concatSiblings (updatePropsIndexed newIdx (trim old.forest new.forest))
+          (ofLeafList (freshLabels old.forest new.forest)) } := by
+  have hkept : ∀ a ∈ new.forest.labels, ∀ prior, old.forest.propsOf a.1 = some prior →
+      afterCreate.forest.propsOf a.1 = some prior ∧ propsKind prior = propsKind a.2 := by
+    intro a ha prior hp
+    refine ⟨?_, hKinds a ha prior hp⟩
+    have hpriorMem := HostForest.mem_of_propsOf_eq_some old.forest a.1 prior hp
+    have holdMem : a.1 ∈ old.forest.ids := List.mem_map.mpr ⟨(a.1, prior), hpriorMem, rfl⟩
+    have hnewMem : a.1 ∈ new.forest.ids := List.mem_map.mpr ⟨a, ha, rfl⟩
+    have hnewCont : new.forest.contains a.1 = true := by simpa [HostForest.contains] using hnewMem
+    have htrimIds := ids_trim_eq_filter old.forest new.forest hKeptClosed
+    have haTrimId : a.1 ∈ (trim old.forest new.forest).ids := by
+      rw [htrimIds]
+      exact List.mem_filter.mpr ⟨holdMem, hnewCont⟩
+    obtain ⟨b, hbTrim, hbid⟩ := List.mem_map.mp haTrimId
+    rcases b with ⟨bid, bp⟩
+    dsimp at hbid
+    subst bid
+    have hbOld : (a.1, bp) ∈ old.forest.labels := mem_labels_trim old.forest new.forest (a.1, bp) hbTrim
+    have hbpEq : old.forest.propsOf a.1 = some bp := HostForest.propsOf_of_mem old.forest a.1 bp hOldValid.2.1 hbOld
+    rw [hp] at hbpEq
+    cases hbpEq
+    have hInAfter : (a.1, prior) ∈ afterCreate.forest.labels := by
+      rw [hForest, labels_appendLabels]
+      exact List.mem_append_left _ hbTrim
+    exact HostForest.propsOf_of_mem afterCreate.forest a.1 prior hvAfter.2.1 hInAfter
+  have hfresh : ∀ a ∈ new.forest.labels, old.forest.propsOf a.1 = none →
+      afterCreate.forest.propsOf a.1 = some a.2 := by
+    intro a ha hp
+    have hnotOld := HostForest.contains_false_of_propsOf_none old.forest a.1 hOldValid.2.1 hp
+    have haFresh : a ∈ freshLabels old.forest new.forest :=
+      List.mem_filter.mpr ⟨ha, by simp [hnotOld]⟩
+    have hInAfter : a ∈ afterCreate.forest.labels := by
+      rw [hForest, labels_appendLabels]
+      exact List.mem_append_right _ haFresh
+    exact HostForest.propsOf_of_mem afterCreate.forest a.1 a.2 hvAfter.2.1 hInAfter
+  obtain ⟨done, hdone, hdoneLabels, hdoneFrame⟩ :=
+    setKeptLabels_success semantic physical old.forest new.forest.labels afterCreate
+      hvAfter hNewNodup hkept hfresh
+  have hsetters : ∀ op ∈ setKept semantic physical old.forest new.forest, IsSetter op :=
+    fun op hop => setKeptLabels_setters semantic physical old.forest new.forest.labels op (by simpa [setKept] using hop)
+  have hframe := runBatch_setters_frame afterCreate done
+    (setKept semantic physical old.forest new.forest) hsetters (by simpa [setKept] using hdone)
+  have hvDone := runBatch_valid afterCreate done _ hvAfter (by simpa [setKept] using hdone)
+  have hIdsIff : ∀ id, id ∈ afterCreate.forest.ids ↔ id ∈ new.forest.ids := by
+    intro id
+    have htrimIds := ids_trim_eq_filter old.forest new.forest hKeptClosed
+    simp only [HostForest.ids, hForest, labels_appendLabels, List.map_append, List.mem_append]
+    change id ∈ (trim old.forest new.forest).ids ∨ id ∈ (freshLabels old.forest new.forest).map Prod.fst ↔
+      id ∈ new.forest.ids
+    rw [htrimIds]
+    constructor
+    · intro h
+      rcases h with h1 | h2
+      · have hc := (List.mem_filter.mp h1).2
+        simpa [HostForest.contains] using hc
+      · obtain ⟨a, ha, hid⟩ := List.mem_map.mp h2
+        have hmem := (List.mem_filter.mp ha).1
+        exact List.mem_map.mpr ⟨a, hmem, hid⟩
+    · intro h
+      by_cases hold : old.forest.contains id = true
+      · left
+        exact List.mem_filter.mpr ⟨by simpa [HostForest.contains] using hold,
+          by simpa [HostForest.contains] using h⟩
+      · right
+        have hfalse : old.forest.contains id = false := by cases hc : old.forest.contains id <;> simp_all
+        obtain ⟨a, ha, hid⟩ := List.mem_map.mp h
+        refine List.mem_map.mpr ⟨a, ?_, hid⟩
+        exact List.mem_filter.mpr ⟨ha, by simp [hid, hfalse]⟩
+  let fastForest := updatePropsIndexed newIdx afterCreate.forest
+  have hFastNodup : fastForest.ids.Nodup := by
+    rw [ids_updatePropsIndexed]
+    exact hvAfter.2.1
+  have hPropsEq : ∀ id, done.forest.propsOf id = fastForest.propsOf id := by
+    intro id
+    by_cases hid : id ∈ new.forest.ids
+    · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hid
+      have hDoneP := hdoneLabels a ha
+      have hNewP : new.forest.propsOf a.1 = some a.2 :=
+        HostForest.propsOf_of_mem new.forest a.1 a.2 hNewNodup ha
+      have hAfterId : a.1 ∈ afterCreate.forest.ids := (hIdsIff a.1).mpr hid
+      have hAfterCont : afterCreate.forest.contains a.1 = true := by
+        simpa [HostForest.contains] using hAfterId
+      cases hap : afterCreate.forest.propsOf a.1 with
+      | none =>
+        have hcf := HostForest.contains_false_of_propsOf_none afterCreate.forest a.1 hvAfter.2.1 hap
+        simp [hAfterCont] at hcf
+      | some oldP =>
+        rw [hDoneP]
+        dsimp [fastForest]
+        rw [propsOf_updatePropsIndexed, hap, hNewIdx a.1, hNewP]
+        rfl
+    · have hNotAfter : id ∉ afterCreate.forest.ids := fun h => hid ((hIdsIff id).mp h)
+      have hAfterCont : afterCreate.forest.contains id = false := by
+        simpa [HostForest.contains] using hNotAfter
+      have hAfterNone : afterCreate.forest.propsOf id = none :=
+        HostForest.propsOf_none_of_contains_false afterCreate.forest id hAfterCont
+      have hDoneP := hdoneFrame id (by simpa [HostForest.ids] using hid)
+      rw [hDoneP, hAfterNone]
+      dsimp [fastForest]
+      rw [propsOf_updatePropsIndexed, hAfterNone]
+      rfl
+  have hForestEq : done.forest = fastForest :=
+    HostForest.ext_of_observations done.forest fastForest hvDone.2.1 hFastNodup
+      (hframe.2.2.2.2.1.trans (rootIds_updatePropsIndexed newIdx afterCreate.forest).symm)
+      (fun id => (hframe.2.2.2.2.2 id).trans (kidsOf_updatePropsIndexed newIdx afterCreate.forest id).symm)
+      hPropsEq
+  have hFastRewrite : fastForest =
+      concatSiblings (updatePropsIndexed newIdx (trim old.forest new.forest))
+        (ofLeafList (freshLabels old.forest new.forest)) := by
+    dsimp [fastForest]
+    rw [hForest, ← concatSiblings_ofLeafList, updatePropsIndexed_concatSiblings]
+    congr 1
+    apply updatePropsIndexed_ofLeafList_eq_self
+    intro a ha
+    have haNew := (List.mem_filter.mp ha).1
+    rw [hNewIdx a.1]
+    exact HostForest.propsOf_of_mem new.forest a.1 a.2 hNewNodup haNew
+  have hStateEq : done = { afterCreate with
+      forest := concatSiblings (updatePropsIndexed newIdx (trim old.forest new.forest))
+        (ofLeafList (freshLabels old.forest new.forest)) } := by
+    cases done
+    cases afterCreate
+    simp only [HState.mk.injEq] at *
+    exact ⟨hframe.1, hframe.2.1, hframe.2.2.1, hForestEq.trans hFastRewrite⟩
+  simpa [setKept, hStateEq] using hdone
+
+theorem emitFastCore_spec (semantic physical : HostForest) (old new : HState) :
+    (emitFastCore semantic physical old new).1 =
+      initialReference semantic physical old.forest new.forest ∧
+    (emitFastCore semantic physical old new).2 =
+      runBatch old (initialReference semantic physical old.forest new.forest) := by
+  unfold emitFastCore
+  dsimp only
+  by_cases hNoop :
+      (forestEq old.forest new.forest && forestEq semantic old.forest &&
+        forestEq physical old.forest &&
+        ((indexForestCount old.forest).idx.size == (indexForestCount old.forest).count)) = true
+  · rw [ite_eq_left hNoop]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hNoop
+    rcases hNoop with ⟨⟨⟨hON, hSO⟩, hPO⟩, hSz⟩
+    have hEqON : old.forest = new.forest := (forestEq_eq_true_iff _ _).mp hON
+    have hEqSO : semantic = old.forest := (forestEq_eq_true_iff _ _).mp hSO
+    have hEqPO : physical = old.forest := (forestEq_eq_true_iff _ _).mp hPO
+    have hNodup : old.forest.ids.Nodup := nodup_of_indexForestCount_size_eq old.forest hSz
+    have hInitNil : initialReference semantic physical old.forest new.forest = [] := by
+      rw [← hEqON, hEqSO, hEqPO]
+      simp [initialReference, removeAbsent_self, createFresh_self, setKept_self_of_nodup old.forest hNodup]
+    simp [hInitNil]
+  · rw [ite_eq_right hNoop]
+    -- Index properties shared across all branches
+    have hOldGet : ∀ id, (indexForestCount old.forest).idx[id.serial]? = old.forest.propsOf id := by
+      intro id; rw [indexForestCount_idx, indexForest_getElem?]
+    have hOldCont : ∀ id, (indexForestCount old.forest).idx.contains id.serial = old.forest.contains id := by
+      intro id; rw [indexForestCount_idx, indexForest_contains]
+    -- Unpack (newIdx, newNoDup, newLabels)
+    let newTriple :=
+      if forestEq old.forest new.forest then
+        ((indexForestCount old.forest).idx,
+          (indexForestCount old.forest).idx.size == (indexForestCount old.forest).count,
+          labelsFast old.forest)
+      else
+        let nr := indexAndLabels new.forest
+        (nr.idx, nr.idx.size == nr.count, nr.labelsRev.reverse)
+    have hNewGet : ∀ id, newTriple.1[id.serial]? = new.forest.propsOf id := by
+      intro id
+      dsimp only [newTriple]
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [← he, hOldGet]
+      · simp [indexAndLabels_idx, indexForest_getElem?]
+    have hNewCont : ∀ id, newTriple.1.contains id.serial = new.forest.contains id := by
+      intro id
+      dsimp only [newTriple]
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [← he, hOldCont]
+      · simp [indexAndLabels_idx, indexForest_contains]
+    have hNewNodupOf : newTriple.2.1 = true → new.forest.ids.Nodup := by
+      intro hnd
+      dsimp only [newTriple] at hnd
+      split at hnd
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [← he]
+        exact nodup_of_indexForestCount_size_eq old.forest (beq_iff_eq.mp hnd)
+      · exact nodup_of_indexAndLabels_size_eq new.forest (beq_iff_eq.mp hnd)
+    have hNewLabels : newTriple.2.2 = Forest.labels new.forest := by
+      dsimp only [newTriple]
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [← he, labelsFast_eq]
+      · exact indexAndLabels_labels new.forest
+    let semIdx :=
+      if forestEq semantic old.forest then (indexForestCount old.forest).idx
+      else if forestEq semantic new.forest then newTriple.1
+      else indexForest semantic
+    have hSemGet : ∀ id, semIdx[id.serial]? = semantic.propsOf id := by
+      intro id
+      dsimp only [semIdx]
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [he, hOldGet]
+      · split
+        · rename_i hEq
+          have he := (forestEq_eq_true_iff _ _).mp hEq
+          rw [he, hNewGet]
+        · exact indexForest_getElem? semantic id
+    let physIdx :=
+      if forestEq physical old.forest then (indexForestCount old.forest).idx
+      else if forestEq physical new.forest then newTriple.1
+      else if forestEq physical semantic then semIdx
+      else indexForest physical
+    have hPhysGet : ∀ id, physIdx[id.serial]? = physical.propsOf id := by
+      intro id
+      dsimp only [physIdx]
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [he, hOldGet]
+      · split
+        · rename_i hEq
+          have he := (forestEq_eq_true_iff _ _).mp hEq
+          rw [he, hNewGet]
+        · split
+          · rename_i hEq
+            have he := (forestEq_eq_true_iff _ _).mp hEq
+            rw [he, hSemGet]
+          · exact indexForest_getElem? physical id
+    have hRemEq :
+        (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse =
+          removeAbsent old.forest new.forest := by
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [he, removeAbsent_self]
+        rfl
+      · rw [removeAbsentRev_eq newTriple.1 old.forest new.forest [] hNewCont]
+        simp
+    have hFreshEq :
+        (if forestEq old.forest new.forest then [] else freshLabelsRev (indexForestCount old.forest).idx newTriple.2.2 []).reverse =
+          freshLabels old.forest new.forest := by
+      split
+      · rename_i hEq
+        have he := (forestEq_eq_true_iff _ _).mp hEq
+        rw [he, freshLabels_self]
+        rfl
+      · rw [hNewLabels, freshLabelsRev_eq (indexForestCount old.forest).idx old.forest hOldCont]
+        simp [freshLabels]
+    have hCreEq :
+        ((if forestEq old.forest new.forest then [] else freshLabelsRev (indexForestCount old.forest).idx newTriple.2.2 []).reverse.map
+          (fun a => Host.Op.create a.1 a.2)) = createFresh old.forest new.forest := by
+      rw [hFreshEq]
+      rfl
+    have hSetSpec := setKeptCheckedRev_spec semIdx physIdx (indexForestCount old.forest).idx
+      semantic physical old.forest
+      (forestEq semantic old.forest) (forestEq physical old.forest)
+      hSemGet hPhysGet hOldGet
+      (fun h => (forestEq_eq_true_iff _ _).mp h)
+      (fun h => (forestEq_eq_true_iff _ _).mp h)
+      newTriple.2.2 [] true
+    have hSetEq :
+        (setKeptCheckedRev semIdx physIdx (indexForestCount old.forest).idx
+          (forestEq semantic old.forest) (forestEq physical old.forest) newTriple.2.2 [] true).1.reverse =
+          setKept semantic physical old.forest new.forest := by
+      rw [hSetSpec.1, hNewLabels]
+      simp [setKept]
+    have hInitEq :
+        (let remOps := (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse
+         let creOps := (if forestEq old.forest new.forest then [] else freshLabelsRev (indexForestCount old.forest).idx newTriple.2.2 []).reverse.map
+           (fun a => Host.Op.create a.1 a.2)
+         let setOps := (setKeptCheckedRev semIdx physIdx (indexForestCount old.forest).idx
+           (forestEq semantic old.forest) (forestEq physical old.forest) newTriple.2.2 [] true).1.reverse
+         let remCreOps := if creOps.isEmpty then remOps else if remOps.isEmpty then creOps else remOps ++ creOps
+         if setOps.isEmpty then remCreOps else if remCreOps.isEmpty then setOps else remCreOps ++ setOps) =
+        initialReference semantic physical old.forest new.forest := by
+      dsimp only
+      rw [append_opt_eq, append_opt_eq, hRemEq, hCreEq, hSetEq]
+      rfl
+    refine ⟨hInitEq, ?_⟩
+    -- Prove second component equals `runBatch old (initialReference ...)`
+    dsimp only
+    -- Rewrite initial ops inside the `afterBase` expression using `hInitEq`, `hRemEq`, `hFreshEq`, `hSetEq`
+    change (let remOps := (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse
+      let fresh := (if forestEq old.forest new.forest then [] else freshLabelsRev (indexForestCount old.forest).idx newTriple.2.2 []).reverse
+      let creOps := fresh.map (fun a => Host.Op.create a.1 a.2)
+      let setRes := setKeptCheckedRev semIdx physIdx (indexForestCount old.forest).idx
+        (forestEq semantic old.forest) (forestEq physical old.forest) newTriple.2.2 [] true
+      let setOps := setRes.1.reverse
+      let remCreOps := if creOps.isEmpty then remOps else if remOps.isEmpty then creOps else remOps ++ creOps
+      let initial := if setOps.isEmpty then remCreOps else if remCreOps.isEmpty then setOps else remCreOps ++ setOps
+      if initial.isEmpty then .ok old
+      else if ((indexForestCount old.forest).idx.size == (indexForestCount old.forest).count) &&
+          decide (old.nextId ≤ old.capacity) && checkSerialsAndLegal old.nextId old.forest then
+        let (trimmed, keptClosed) :=
+          if remOps.isEmpty then (old.forest, true)
+          else trimCheckedIndexed newTriple.1 old.forest
+        if decide (old.nextId + fresh.length ≤ old.capacity) && checkSerialRange fresh old.nextId then
+          let afterCreate : HState :=
+            { old with
+              nextId := old.nextId + fresh.length
+              forest := if fresh.isEmpty then trimmed else concatSiblings trimmed (ofLeafList fresh) }
+          if setOps.isEmpty then .ok afterCreate
+          else if setOps.length > 4 && newTriple.2.1 && keptClosed && setRes.2 then
+            let updatedTrimmed := updatePropsIndexed newTriple.1 trimmed
+            let finalForest :=
+              if fresh.isEmpty then updatedTrimmed
+              else concatSiblings updatedTrimmed (ofLeafList fresh)
+            .ok { afterCreate with forest := finalForest }
+          else runBatch afterCreate setOps
+        else runBatch old initial
+      else runBatch old initial) =
+      runBatch old (initialReference semantic physical old.forest new.forest)
+    dsimp only
+    rw [hInitEq]
+    by_cases hEmpty : (initialReference semantic physical old.forest new.forest).isEmpty = true
+    · rw [ite_eq_left hEmpty]
+      have hNil : initialReference semantic physical old.forest new.forest = [] := List.isEmpty_iff.mp hEmpty
+      simp [hNil]
+    · rw [ite_eq_right hEmpty]
+      by_cases hOldOk :
+          (((indexForestCount old.forest).idx.size == (indexForestCount old.forest).count) &&
+            decide (old.nextId ≤ old.capacity) && checkSerialsAndLegal old.nextId old.forest) = true
+      · rw [ite_eq_left hOldOk]
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hOldOk
+        rcases hOldOk with ⟨⟨hOldSz, hOldCap⟩, hOldCheck⟩
+        have hOldValid : HValid old :=
+          hvalid_of_checks old hOldCap (nodup_of_indexForestCount_size_eq old.forest hOldSz) hOldCheck
+        have hTrimPair :
+            (if (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse.isEmpty
+             then (old.forest, true) else trimCheckedIndexed newTriple.1 old.forest).1 =
+            trim old.forest new.forest ∧
+            ((if (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse.isEmpty
+              then (old.forest, true) else trimCheckedIndexed newTriple.1 old.forest).2 = true →
+             HostForest.KeptClosed old.forest new.forest) := by
+          rw [hRemEq]
+          split
+          · rename_i hRemNil
+            have hNil := List.isEmpty_iff.mp hRemNil
+            obtain ⟨ht, hc⟩ := trim_and_keptClosed_of_removeAbsent_nil old.forest new.forest hNil
+            exact ⟨ht.symm, fun _ => hc⟩
+          · exact ⟨trimCheckedIndexed_fst newTriple.1 old.forest new.forest hNewCont,
+              trimCheckedIndexed_snd newTriple.1 old.forest new.forest hNewCont⟩
+        rw [hFreshEq, hSetEq]
+        by_cases hFreshOk :
+            (decide (old.nextId + (freshLabels old.forest new.forest).length ≤ old.capacity) &&
+              checkSerialRange (freshLabels old.forest new.forest) old.nextId) = true
+        · rw [ite_eq_left hFreshOk]
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hFreshOk
+          rcases hFreshOk with ⟨hCapFresh, hSerFresh⟩
+          have hSerials := checkSerialRange_sound (freshLabels old.forest new.forest) old.nextId hSerFresh
+          have hRunRem : runBatch old (removeAbsent old.forest new.forest) =
+              .ok { old with forest := trim old.forest new.forest } :=
+            removeAbsent_batch_success old new hOldValid
+          have hvRem : HValid { old with forest := trim old.forest new.forest } :=
+            runBatch_valid old _ _ hOldValid hRunRem
+          have hRunCre : runBatch { old with forest := trim old.forest new.forest }
+              (createFresh old.forest new.forest) =
+              .ok { old with
+                nextId := old.nextId + (freshLabels old.forest new.forest).length
+                forest := appendLabels (trim old.forest new.forest) (freshLabels old.forest new.forest) } :=
+            runBatch_create_serials { old with forest := trim old.forest new.forest }
+              (freshLabels old.forest new.forest) hvRem hCapFresh hSerials
+          have hRunRemCre : runBatch old (removeAbsent old.forest new.forest ++ createFresh old.forest new.forest) =
+              .ok { old with
+                nextId := old.nextId + (freshLabels old.forest new.forest).length
+                forest := appendLabels (trim old.forest new.forest) (freshLabels old.forest new.forest) } := by
+            rw [runBatch_append, hRunRem]
+            simpa [bind, Except.bind] using hRunCre
+          have hForestAfterCreate :
+              (if (freshLabels old.forest new.forest).isEmpty
+               then (if (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse.isEmpty
+                     then (old.forest, true) else trimCheckedIndexed newTriple.1 old.forest).1
+               else concatSiblings
+                 (if (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse.isEmpty
+                  then (old.forest, true) else trimCheckedIndexed newTriple.1 old.forest).1
+                 (ofLeafList (freshLabels old.forest new.forest))) =
+              appendLabels (trim old.forest new.forest) (freshLabels old.forest new.forest) := by
+            rw [hTrimPair.1]
+            cases hf : freshLabels old.forest new.forest with
+            | nil => simp [appendLabels]
+            | cons a rest => simp [concatSiblings_ofLeafList]
+          let afterCreate : HState :=
+            { old with
+              nextId := old.nextId + (freshLabels old.forest new.forest).length
+              forest := appendLabels (trim old.forest new.forest) (freshLabels old.forest new.forest) }
+          have hRunFull : runBatch old (initialReference semantic physical old.forest new.forest) =
+              runBatch afterCreate (setKept semantic physical old.forest new.forest) := by
+            unfold initialReference
+            rw [runBatch_append, hRunRemCre]
+            rfl
+          rw [hForestAfterCreate, hRunFull]
+          by_cases hSetEmpty : (setKept semantic physical old.forest new.forest).isEmpty = true
+          · rw [ite_eq_left hSetEmpty]
+            have hNil := List.isEmpty_iff.mp hSetEmpty
+            simp [hNil, afterCreate]
+          · rw [ite_eq_right hSetEmpty]
+            by_cases hFastSet :
+                (decide ((setKept semantic physical old.forest new.forest).length > 4) &&
+                  newTriple.2.1 &&
+                  (if (if forestEq old.forest new.forest then [] else removeAbsentRev newTriple.1 old.forest []).reverse.isEmpty
+                   then (old.forest, true) else trimCheckedIndexed newTriple.1 old.forest).2 &&
+                  (setKeptCheckedRev semIdx physIdx (indexForestCount old.forest).idx
+                    (forestEq semantic old.forest) (forestEq physical old.forest) newTriple.2.2 [] true).2) = true
+            · rw [ite_eq_left hFastSet]
+              simp only [Bool.and_eq_true] at hFastSet
+              rcases hFastSet with ⟨⟨⟨_, hNN⟩, hKC⟩, hKK⟩
+              have hNewNodup : new.forest.ids.Nodup := hNewNodupOf hNN
+              have hKeptClosed : HostForest.KeptClosed old.forest new.forest := hTrimPair.2 hKC
+              have hKinds : ∀ a ∈ new.forest.labels, ∀ prior, old.forest.propsOf a.1 = some prior →
+                  propsKind prior = propsKind a.2 := by
+                have hkk := (hSetSpec.2 hKK).2
+                simpa [hNewLabels] using hkk
+              have hvAfter : HValid afterCreate :=
+                runBatch_valid old afterCreate _ hOldValid hRunRemCre
+              have hSetRun := fast_setKept_eq_updateProps semantic physical old new afterCreate newTriple.1
+                hOldValid hNewNodup hKeptClosed hNewGet hvAfter rfl hKinds
+              rw [hSetRun, hTrimPair.1]
+              congr 1
+              cases hf : freshLabels old.forest new.forest with
+              | nil => simp [afterCreate, hf, ofLeafList, concatSiblings_nil]
+              | cons a rest => simp [afterCreate, hf]
+            · rw [ite_eq_right hFastSet]
+        · rw [ite_eq_right hFreshOk]
+      · rw [ite_eq_right hOldOk]
+
+theorem emitFastCore_fst (semantic physical : HostForest) (old new : HState) :
+    (emitFastCore semantic physical old new).1 =
+      initialReference semantic physical old.forest new.forest :=
+  (emitFastCore_spec semantic physical old new).1
+
+theorem emitFastCore_snd (semantic physical : HostForest) (old new : HState) :
+    (emitFastCore semantic physical old new).2 =
+      runBatch old (initialReference semantic physical old.forest new.forest) :=
+  (emitFastCore_spec semantic physical old new).2
+
+theorem initialFast_eq (semantic physical old new : HostForest) :
+    initialFast semantic physical old new = initialReference semantic physical old new := by
+  unfold initialFast
+  dsimp only
+  by_cases hNoop :
+      (forestEq old new && forestEq semantic old && forestEq physical old &&
+        ((indexForestCount old).idx.size == (indexForestCount old).count)) = true
+  · rw [ite_eq_left hNoop]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hNoop
+    rcases hNoop with ⟨⟨⟨hON, hSO⟩, hPO⟩, hSz⟩
+    have hEqON : old = new := (forestEq_eq_true_iff _ _).mp hON
+    have hEqSO : semantic = old := (forestEq_eq_true_iff _ _).mp hSO
+    have hEqPO : physical = old := (forestEq_eq_true_iff _ _).mp hPO
+    have hNodup : old.ids.Nodup := nodup_of_indexForestCount_size_eq old hSz
+    rw [← hEqON, hEqSO, hEqPO]
+    simp [initialReference, removeAbsent_self, createFresh_self, setKept_self_of_nodup old hNodup]
+  · rw [ite_eq_right hNoop]
+    have hOldGet : ∀ id, (indexForestCount old).idx[id.serial]? = old.propsOf id := by
+      intro id; rw [indexForestCount_idx, indexForest_getElem?]
+    have hOldCont : ∀ id, (indexForestCount old).idx.contains id.serial = old.contains id := by
+      intro id; rw [indexForestCount_idx, indexForest_contains]
+    let newPair :=
+      if forestEq old new then ((indexForestCount old).idx, labelsFast old)
+      else let nr := indexAndLabels new; (nr.idx, nr.labelsRev.reverse)
+    have hNewGet : ∀ id, newPair.1[id.serial]? = new.propsOf id := by
+      intro id; dsimp only [newPair]; split
+      · rename_i hEq; rw [← (forestEq_eq_true_iff _ _).mp hEq, hOldGet]
+      · simp [indexAndLabels_idx, indexForest_getElem?]
+    have hNewCont : ∀ id, newPair.1.contains id.serial = new.contains id := by
+      intro id; dsimp only [newPair]; split
+      · rename_i hEq; rw [← (forestEq_eq_true_iff _ _).mp hEq, hOldCont]
+      · simp [indexAndLabels_idx, indexForest_contains]
+    have hNewLabels : newPair.2 = Forest.labels new := by
+      dsimp only [newPair]; split
+      · rename_i hEq; rw [← (forestEq_eq_true_iff _ _).mp hEq, labelsFast_eq]
+      · exact indexAndLabels_labels new
+    let semIdx :=
+      if forestEq semantic old then (indexForestCount old).idx
+      else if forestEq semantic new then newPair.1
+      else indexForest semantic
+    have hSemGet : ∀ id, semIdx[id.serial]? = semantic.propsOf id := by
+      intro id; dsimp only [semIdx]; split
+      · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, hOldGet]
+      · split
+        · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, hNewGet]
+        · exact indexForest_getElem? semantic id
+    let physIdx :=
+      if forestEq physical old then (indexForestCount old).idx
+      else if forestEq physical new then newPair.1
+      else if forestEq physical semantic then semIdx
+      else indexForest physical
+    have hPhysGet : ∀ id, physIdx[id.serial]? = physical.propsOf id := by
+      intro id; dsimp only [physIdx]; split
+      · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, hOldGet]
+      · split
+        · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, hNewGet]
+        · split
+          · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, hSemGet]
+          · exact indexForest_getElem? physical id
+    have hRemEq :
+        (if forestEq old new then [] else (removeAbsentRev newPair.1 old []).reverse) =
+          removeAbsent old new := by
+      split
+      · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, removeAbsent_self]
+      · rw [removeAbsentRev_eq newPair.1 old new [] hNewCont]; simp
+    have hCreEq :
+        (if forestEq old new then [] else (createFreshRev (indexForestCount old).idx newPair.2 []).reverse) =
+          createFresh old new := by
+      split
+      · rename_i hEq; rw [(forestEq_eq_true_iff _ _).mp hEq, createFresh_self]
+      · rw [hNewLabels, createFreshRev_eq (indexForestCount old).idx old hOldCont]; simp [createFresh]
+    have hSetSpec := setKeptCheckedRev_spec semIdx physIdx (indexForestCount old).idx
+      semantic physical old (forestEq semantic old) (forestEq physical old)
+      hSemGet hPhysGet hOldGet
+      (fun h => (forestEq_eq_true_iff _ _).mp h)
+      (fun h => (forestEq_eq_true_iff _ _).mp h)
+      newPair.2 [] true
+    have hSetEq :
+        (setKeptCheckedRev semIdx physIdx (indexForestCount old).idx
+          (forestEq semantic old) (forestEq physical old) newPair.2 [] true).1.reverse =
+          setKept semantic physical old new := by
+      rw [hSetSpec.1, hNewLabels]; simp [setKept]
+    rw [append_opt_eq, append_opt_eq, hRemEq, hCreEq, hSetEq]
+    rfl
+
 /-- Reference complete diff emitter using left-to-right placement (oracle/fallback reference). -/
 def emitReference (semantic : HostForest) (physical : HostForest) (old new : HState) :
     Except Host.HostErr (List Host.Op) := do
@@ -551,28 +1346,43 @@ def emitReference (semantic : HostForest) (physical : HostForest) (old new : HSt
 
 def emit (semantic : HostForest) (physical : HostForest) (old new : HState) :
     Except Host.HostErr (List Host.Op) := do
-  let initial := removeAbsent old.forest new.forest ++
-    createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
-  let afterBase ← runBatch old initial
+  let (initial, baseRes) := emitFastCore semantic physical old new
+  let afterBase ← baseRes
   let (_, placeOps) ← placeFast afterBase new
   pure (initial ++ placeOps)
 
+theorem emit_eq_unoptimized (semantic : HostForest) (physical : HostForest) (old new : HState) :
+    emit semantic physical old new =
+      (do
+        let initial := removeAbsent old.forest new.forest ++
+          createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
+        let afterBase ← runBatch old initial
+        let (_, placeOps) ← placeFast afterBase new
+        pure (initial ++ placeOps)) := by
+  unfold emit
+  have hfst := emitFastCore_fst semantic physical old new
+  have hsnd := emitFastCore_snd semantic physical old new
+  cases hc : emitFastCore semantic physical old new with
+  | mk initial baseRes =>
+    rw [hc] at hfst hsnd
+    dsimp only at hfst hsnd ⊢
+    rw [hfst, hsnd]
+    rfl
 
 theorem emit_trace (semantic : HostForest) (physical : HostForest) (old new : HState) (ops : List Host.Op)
     (h : emit semantic physical old new = .ok ops) :
     ∃ done, runBatch old ops = .ok done := by
+  rw [emit_eq_unoptimized] at h
   let initial := removeAbsent old.forest new.forest ++
     createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
   cases hb : runBatch old initial with
   | error e =>
     dsimp [initial] at hb
-    unfold emit at h
     dsimp at h
     rw [hb] at h
     simp [bind, Except.bind] at h
   | ok base =>
     dsimp [initial] at hb
-    unfold emit at h
     dsimp at h
     rw [hb] at h
     cases hp : placeFast base new with
@@ -620,7 +1430,7 @@ theorem compatible_emit_correct (semantic : HostForest) (physical : HostForest) 
     compatible_base_invariant semantic physical old new base hc hbase
   obtain ⟨placeOps, hplace, hpBatch, _⟩ := placeFast_success base new hc.2.1 hinv
   refine ⟨initial ++ placeOps, ?_, ?_⟩
-  · unfold emit
+  · rw [emit_eq_unoptimized]
     dsimp
     rw [hbase]
     simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
@@ -641,7 +1451,7 @@ theorem compatible_emit_actual_correct (physical : HostForest) (actual modeled t
   let initial := removeAbsent modeled.forest target.forest ++
     createFresh modeled.forest target.forest ++ setKept actual.forest physical modeled.forest target.forest
   refine ⟨initial ++ placeOps, ?_, ?_⟩
-  · unfold emit
+  · rw [emit_eq_unoptimized]
     dsimp
     rw [hb]
     simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
@@ -708,14 +1518,14 @@ theorem emit_writes (semantic : HostForest) (physical : HostForest) (old new : H
   cases hb : runBatch old initial with
   | error error =>
     dsimp [initial] at hb
-    unfold emit at h
+    rw [emit_eq_unoptimized] at h
     dsimp at h
     rw [hb] at h
     simp only [bind, Except.bind] at h
     cases h
   | ok base =>
     dsimp [initial] at hb
-    unfold emit at h
+    rw [emit_eq_unoptimized] at h
     dsimp at h
     rw [hb] at h
     simp only [bind, Except.bind] at h
@@ -811,14 +1621,14 @@ theorem emit_initializations (semantic : HostForest) (physical : HostForest) (ol
   cases hb : runBatch old initial with
   | error error =>
     dsimp [initial] at hb
-    unfold emit at h
+    rw [emit_eq_unoptimized] at h
     dsimp at h
     rw [hb] at h
     simp only [bind, Except.bind] at h
     cases h
   | ok base =>
     dsimp [initial] at hb
-    unfold emit at h
+    rw [emit_eq_unoptimized] at h
     dsimp at h
     rw [hb] at h
     simp only [bind, Except.bind] at h
