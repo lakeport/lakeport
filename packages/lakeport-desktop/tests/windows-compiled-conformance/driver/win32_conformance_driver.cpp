@@ -11,10 +11,11 @@
  *           clipboard, canvas) + multiline/selection/caret + synthetic WM_IME_* +
  *           resize + own-window DPI message + scroll clip + <native-view> child HWND
  *           identity & scroll clipping + explicit unsupported native CSS diagnostics.
- *   Gate 2: Real WM_GETOBJECT + COM IUIAutomation::ElementFromHandle on own window
+ *   Gate 2: Real WM_GETOBJECT(UiaRootObjectId) + COM IUIAutomation::ElementFromHandle on own window
  *           verifying roles, names, enabled/disabled, focusable, bounds, Value/IsReadOnly,
- *           IsPassword masking, Invoke (enabled vs disabled refusal), ScrollPattern,
- *           and TextPattern. (Explicitly NOT claiming Narrator/NVDA spoken usability.)
+ *           IsPassword masking (Value + Name), Invoke (enabled vs disabled refusal), ScrollPattern
+ *           (positive + E_INVALIDARG bounds), and native Win32 EDIT child HWND TextPattern.
+ *           (Explicitly NOT claiming Narrator/NVDA spoken usability.)
  *   Gate 3: Real two-generation compiled-Lean DLL HMR through dev_watch.inc / dev_hmr.inc /
  *           module_loader.c in ONE PID:
  *             - <native-view> explicit refusal
@@ -22,7 +23,7 @@
  *             - Bad SHA-256 manifest refusal
  *             - Bad ABI DLL refusal + FreeLibrary/DeleteFileW verification
  *             - Compiled-Lean BadRestore DLL refusal + FreeLibrary/DeleteFileW verification
- *             - Accepted Gen1 -> Gen2 state-preserving swap (+1 -> +2 live behavior)
+ *             - Accepted Gen1 -> Gen2 state-preserving swap (+1 -> +2 live behavior) + focus remap
  *             - Stale reload-epoch refusal (RejectX kind=0, code=1)
  *             - Gen2 -> Gen1-copy swap + immediate DeleteFileW + GetModuleHandleW==NULL
  *               proving genuine FreeLibrary PE DLL reclamation on Windows.
@@ -160,24 +161,20 @@ static void probe_native_view_update(HWND child_hwnd, const LpElementValue * /*p
 
 static const LpMirrorNode *find_node_by_id(const HostApp *app, const char *target_id) {
     if (!app || !target_id) return nullptr;
+    size_t tlen = strlen(target_id);
     for (size_t i = 0; i < app->mirror.bucket_cap; i++) {
         const LpMirrorNode *mn = app->mirror.buckets[i];
         if (!mn) continue;
-        if (mn->a11y.id && strcmp(mn->a11y.id, target_id) == 0) return mn;
+        const LpElementValue *a11y = lpw_a11y_for_mirror(mn);
+        const char *aid = nullptr;
+        size_t alen = 0;
+        if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen) && alen == tlen && memcmp(aid, target_id, tlen) == 0) {
+            return mn;
+        }
         if (mn->element) {
             const char *id = lp_element_attr(mn->element, "id");
             if (id && strcmp(id, target_id) == 0) return mn;
         }
-    }
-    return nullptr;
-}
-
-static const LpLayoutNode *find_layout_by_mirror_id(const LpLayoutNode *node, int64_t mirror_id) {
-    if (!node) return nullptr;
-    if (node->id == mirror_id) return node;
-    for (size_t i = 0; i < node->child_count; i++) {
-        const LpLayoutNode *hit = find_layout_by_mirror_id(&node->children[i], mirror_id);
-        if (hit) return hit;
     }
     return nullptr;
 }
@@ -189,10 +186,13 @@ static bool click_element_by_id(HostApp *app, const char *id_str) {
     {
         HostRead read(app);
         if (!read) return false;
-        const LpLayoutNode *ln = find_layout_by_mirror_id(read.root(), (int64_t)mn->id);
-        if (!ln || ln->w <= 0.0f || ln->h <= 0.0f) return false;
-        cx = (ln->x + ln->w * 0.5f) * app->scale;
-        cy = (ln->y + ln->h * 0.5f) * app->scale;
+        const LpStyledDocument *doc = host_doc(app);
+        const LpLayoutNode *ln = doc ? lp_styled_doc_find_by_id(doc, (int64_t)mn->id) : nullptr;
+        if (!ln || ln->width <= 0.0f || ln->height <= 0.0f) return false;
+        float vx = 0.0f, vy = 0.0f;
+        lp_styled_doc_viewport_origin(ln, &vx, &vy);
+        cx = (vx + ln->width * 0.5f) * app->scale;
+        cy = (vy + ln->height * 0.5f) * app->scale;
     }
     LPARAM lp = MAKELPARAM((int)lroundf(cx), (int)lroundf(cy));
     SendMessageW(app->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
@@ -205,7 +205,12 @@ static std::string current_banner_text(const HostApp *app) {
     const LpMirrorNode *mn = find_node_by_id(app, "status-banner");
     if (!mn) return "";
     if (mn->value && *mn->value) return std::string(mn->value);
-    if (mn->a11y.aria_label && *mn->a11y.aria_label) return std::string(mn->a11y.aria_label);
+    const LpElementValue *a11y = lpw_a11y_for_mirror(mn);
+    const char *lbl = nullptr;
+    size_t llen = 0;
+    if (a11y && lpw_a11y_opt_str(a11y, 3, &lbl, &llen) && lbl && llen > 0) {
+        return std::string(lbl, llen);
+    }
     return "";
 }
 
@@ -440,19 +445,22 @@ int main(int argc, char **argv) {
     check_true(current_banner_text(app).find("GEN1 c=1 ") != std::string::npos,
                "GATE1", "disabled button click refused (counter remains 1)");
 
-    /* 1b. Keyboard Tab focus + Enter keyDown on text-input -> enterCount 0 -> 1 */
+    /* 1b. Real mounted native Win32 EDIT: Tab focus + Enter keyDown -> compiled-Lean submitEnter */
     const LpMirrorNode *text_mn = find_node_by_id(app, "text-input");
     check_true(text_mn != nullptr, "GATE1", "locate text-input mirror node");
-    app->inter.focus_id = (int64_t)text_mn->id;
-    SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, 0);
+    MountedNativeEdit *text_edit = lpw_native_edit_find(app, (int64_t)text_mn->id);
+    check_true(text_edit != nullptr && text_edit->hwnd != nullptr && IsWindow(text_edit->hwnd),
+               "GATE1", "text-input mounted real Win32 child EDIT HWND");
+    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    SendMessageW(text_edit->hwnd, WM_KEYDOWN, VK_TAB, 0);
     pump_own_messages(hwnd);
     check_true(app->inter.focus_id >= 0 && app->inter.focus_id != (int64_t)text_mn->id,
-               "GATE1", "WM_KEYDOWN VK_TAB moved focus to next focusable control");
-    app->inter.focus_id = (int64_t)text_mn->id;
-    SendMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 0);
+               "GATE1", "native EDIT WM_KEYDOWN VK_TAB moved focus to next focusable control");
+    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    SendMessageW(text_edit->hwnd, WM_KEYDOWN, VK_RETURN, 0);
     pump_own_messages(hwnd);
     check_true(current_banner_text(app).find("enter=1 ") != std::string::npos,
-               "GATE1", "WM_KEYDOWN VK_RETURN dispatched to compiled-Lean submitEnter (enter=1)");
+               "GATE1", "native EDIT WM_KEYDOWN VK_RETURN dispatched to compiled-Lean submitEnter (enter=1)");
 
     /* 1c. Wire2 FocusCommand via Lean button -> moves focus to notes-input */
     const LpMirrorNode *notes_mn = find_node_by_id(app, "notes-input");
@@ -461,41 +469,47 @@ int main(int argc, char **argv) {
     check_true(app->inter.focus_id == (int64_t)notes_mn->id,
                "GATE1", "Wire2 FocusCommand moved host focus to notes-input");
 
-    /* 1d. readOnly input enforcement (host typing/backspace/synthetic IME refused + Lean preserves LOCKED-RO) */
+    /* 1d. readOnly input enforcement on real mounted ES_READONLY Win32 EDIT */
     const LpMirrorNode *ro_mn = find_node_by_id(app, "ro-input");
     check_true(ro_mn != nullptr, "GATE1", "locate ro-input mirror node");
-    app->inter.focus_id = (int64_t)ro_mn->id;
-    SendMessageW(hwnd, WM_CHAR, (WPARAM)L'X', 0);
-    SendMessageW(hwnd, WM_KEYDOWN, VK_BACK, 0);
+    MountedNativeEdit *ro_edit = lpw_native_edit_find(app, (int64_t)ro_mn->id);
+    check_true(ro_edit != nullptr && ro_edit->hwnd != nullptr && ro_edit->read_only &&
+                   ((GetWindowLongPtrW(ro_edit->hwnd, GWL_STYLE) & ES_READONLY) != 0),
+               "GATE1", "ro-input mounted with ES_READONLY style");
+    lpw_set_focus_node(app, (int64_t)ro_mn->id, true);
+    SendMessageW(ro_edit->hwnd, WM_CHAR, (WPARAM)L'X', 0);
+    SendMessageW(ro_edit->hwnd, WM_KEYDOWN, VK_BACK, 0);
+    SendMessageW(ro_edit->hwnd, WM_CUT, 0, 0);
+    SendMessageW(ro_edit->hwnd, WM_PASTE, 0, 0);
+    SendMessageW(ro_edit->hwnd, WM_CLEAR, 0, 0);
     pump_own_messages(hwnd);
     ro_mn = find_node_by_id(app, "ro-input");
     check_true(ro_mn && ro_mn->value && strcmp(ro_mn->value, "LOCKED-RO") == 0,
-               "GATE1", "readOnly input refused WM_CHAR and VK_BACK mutations");
+               "GATE1", "readOnly native EDIT refused WM_CHAR/VK_BACK/WM_CUT/WM_PASTE/WM_CLEAR mutations");
 
-    /* 1e. Password input typing + clipboard export block + banner/canvas secret isolation */
+    /* 1e. Password input typing on real ES_PASSWORD EDIT + clipboard export block + banner/canvas isolation */
     const LpMirrorNode *sec_mn = find_node_by_id(app, "secret-input");
     check_true(sec_mn != nullptr, "GATE1", "locate secret-input mirror node");
-    app->inter.focus_id = (int64_t)sec_mn->id;
+    MountedNativeEdit *pwd_edit = lpw_native_edit_find(app, (int64_t)sec_mn->id);
+    check_true(pwd_edit != nullptr && pwd_edit->hwnd != nullptr && pwd_edit->password &&
+                   ((GetWindowLongPtrW(pwd_edit->hwnd, GWL_STYLE) & ES_PASSWORD) != 0),
+               "GATE1", "secret-input mounted with ES_PASSWORD style");
+    lpw_set_focus_node(app, (int64_t)sec_mn->id, true);
     const wchar_t *secret_chars = L"S3cr3t!";
     for (const wchar_t *p = secret_chars; *p; ++p) {
-        SendMessageW(hwnd, WM_CHAR, (WPARAM)*p, 0);
+        SendMessageW(pwd_edit->hwnd, WM_CHAR, (WPARAM)*p, 0);
     }
     pump_own_messages(hwnd);
     sec_mn = find_node_by_id(app, "secret-input");
     check_true(sec_mn && sec_mn->value && strcmp(sec_mn->value, "S3cr3t!") == 0,
-               "GATE1", "password input updated compiled-Lean state");
+               "GATE1", "password native EDIT EN_CHANGE updated compiled-Lean state");
     check_true(current_banner_text(app).find("S3cr3t!") == std::string::npos,
                "GATE1", "password plaintext absent from status banner");
     {
         ScopedClipboardGuard clip;
         const wchar_t *sentinel = L"LAKEPORT_SAFE_CLIP_SENTINEL";
         if (clip.arm(sentinel)) {
-            app->inter.focus_id = (int64_t)sec_mn->id;
-            app->edit_node_id = (int64_t)sec_mn->id;
-            app->edit_cursor = 7;
-            app->edit_anchor = 0;
-            app->edit_cursor_init = true;
-            MountedNativeEdit *pwd_edit = lpw_native_edit_find(app, (int64_t)sec_mn->id);
+            pwd_edit = lpw_native_edit_find(app, (int64_t)sec_mn->id);
             if (pwd_edit && pwd_edit->hwnd) {
                 SendMessageW(pwd_edit->hwnd, EM_SETSEL, 0, -1);
                 SendMessageW(pwd_edit->hwnd, WM_COPY, 0, 0);
@@ -503,7 +517,7 @@ int main(int argc, char **argv) {
             }
             std::wstring after_clip;
             bool still_sentinel = clip.read_unicode(after_clip) && after_clip == sentinel;
-            bool no_local_secret = (!app->edit_clipboard || strstr(app->edit_clipboard, "S3cr3t!") == nullptr);
+            bool no_local_secret = (!app->clipboard_buf || strstr(app->clipboard_buf, "S3cr3t!") == nullptr);
             check_true(still_sentinel && no_local_secret,
                        "GATE1", "ES_PASSWORD WM_COPY/WM_CUT preserved clipboard sentinel (no plaintext secret exported)");
         } else {
@@ -521,32 +535,67 @@ int main(int argc, char **argv) {
         check_true(hrc == 0, "GATE1", "Direct2D WIC headless PNG render succeeded");
     }
 
-    /* 1f. Editable single-line text input + synthetic WM_IME_* lifecycle (explicitly NOT physical CJK IME) */
+    /* 1f. Editable single-line text input + multiline notes selection/caret + synthetic WM_IME_* lifecycle
+     * (explicitly NOT physical CJK IME) */
     text_mn = find_node_by_id(app, "text-input");
-    app->inter.focus_id = (int64_t)text_mn->id;
-    SendMessageW(hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
-    check_true(app->ime_composing, "GATE1", "synthetic WM_IME_STARTCOMPOSITION sets app->ime_composing");
-    SendMessageW(hwnd, WM_IME_ENDCOMPOSITION, 0, 0);
-    check_true(!app->ime_composing, "GATE1", "synthetic WM_IME_ENDCOMPOSITION clears app->ime_composing");
-    SendMessageW(hwnd, WM_CHAR, (WPARAM)L'!', 0);
+    text_edit = text_mn ? lpw_native_edit_find(app, (int64_t)text_mn->id) : nullptr;
+    check_true(text_edit != nullptr && text_edit->hwnd != nullptr, "GATE1", "locate text-input native EDIT");
+    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    SendMessageW(text_edit->hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
+    check_true(text_edit->ime_composing && app->ime_composing,
+               "GATE1", "synthetic WM_IME_STARTCOMPOSITION on native EDIT sets ime_composing");
+    SendMessageW(text_edit->hwnd, WM_IME_ENDCOMPOSITION, 0, 0);
+    check_true(!text_edit->ime_composing && !app->ime_composing,
+               "GATE1", "synthetic WM_IME_ENDCOMPOSITION on native EDIT clears ime_composing");
+    SendMessageW(text_edit->hwnd, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
+    SendMessageW(text_edit->hwnd, WM_CHAR, (WPARAM)L'!', 0);
     pump_own_messages(hwnd);
     text_mn = find_node_by_id(app, "text-input");
     check_true(text_mn && text_mn->value && strstr(text_mn->value, "!") != nullptr,
-               "GATE1", "single-line text-input accepted WM_CHAR edit");
+               "GATE1", "single-line native EDIT accepted WM_CHAR edit via EN_CHANGE");
+
+    notes_mn = find_node_by_id(app, "notes-input");
+    MountedNativeEdit *notes_edit = notes_mn ? lpw_native_edit_find(app, (int64_t)notes_mn->id) : nullptr;
+    check_true(notes_edit != nullptr && notes_edit->hwnd != nullptr && notes_edit->multiline &&
+                   ((GetWindowLongPtrW(notes_edit->hwnd, GWL_STYLE) & ES_MULTILINE) != 0),
+               "GATE1", "notes-input mounted with ES_MULTILINE style");
+    SendMessageW(notes_edit->hwnd, EM_SETSEL, 0, 5);
+    DWORD sel_s = 0, sel_e = 0;
+    SendMessageW(notes_edit->hwnd, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
+    check_true(sel_s == 0 && sel_e == 5, "GATE1", "multiline native EDIT selection/caret EM_SETSEL/EM_GETSEL verified");
 
     /* 1g. Viewport resize + own-window DPI message + scroll clip + <native-view> child HWND identity & clipping */
     check_true(app->native_hwnd_count == 1 && g_native_view_creates == 1 && g_last_native_view_hwnd != nullptr,
                "GATE1", "<native-view> mounted 1 real Win32 child HWND");
     HWND initial_nv_hwnd = g_last_native_view_hwnd;
 
-    /* Scroll the .scroll-pane so <native-view> enters clipped viewport and verify GetWindowRgn */
+    /* Compute exact partial-clip scroll offset so <native-view> straddles the bottom edge of .scroll-pane */
     const LpMirrorNode *scroll_mn = find_node_by_id(app, "scroll-pane");
-    check_true(scroll_mn != nullptr, "GATE1", "locate scroll-pane mirror node");
-    check_true(host_apply_scroll_fast_path(app, (int64_t)scroll_mn->id, 0.0f, 360.0f),
-               "GATE1", "scroll-pane fast-path scroll to y=360");
+    const LpMirrorNode *nv_mn = find_node_by_id(app, "native-probe");
+    check_true(scroll_mn != nullptr && nv_mn != nullptr, "GATE1", "locate scroll-pane and native-probe mirror nodes");
+    float partial_scroll_y = 0.0f;
+    {
+        HostRead read(app);
+        const LpStyledDocument *doc = host_doc(app);
+        const LpLayoutNode *ls = doc ? lp_styled_doc_find_by_id(doc, (int64_t)scroll_mn->id) : nullptr;
+        const LpLayoutNode *ln = doc ? lp_styled_doc_find_by_id(doc, (int64_t)nv_mn->id) : nullptr;
+        check_true(ls != nullptr && ln != nullptr && ls->scroll_height > ls->height,
+                   "GATE1", "scroll-pane layout overflows vertically");
+        float svx = 0.0f, svy = 0.0f, nvx = 0.0f, nvy = 0.0f;
+        lp_styled_doc_viewport_origin(ls, &svx, &svy);
+        lp_styled_doc_viewport_origin(ln, &nvx, &nvy);
+        /* Place top of native-probe 30px above bottom of scroll-pane (native-probe height is 80px -> half clipped) */
+        float rel_top = (nvy - svy) + ls->scroll_offset_y;
+        partial_scroll_y = rel_top - (ls->height - 30.0f);
+        float max_y = fmaxf(0.0f, ls->scroll_height - ls->height);
+        if (partial_scroll_y < 0.0f) partial_scroll_y = 0.0f;
+        if (partial_scroll_y > max_y) partial_scroll_y = max_y;
+    }
+    check_true(host_apply_scroll_fast_path(app, (int64_t)scroll_mn->id, 0.0f, partial_scroll_y),
+               "GATE1", "scroll-pane fast-path scroll positioned <native-view> partially clipped");
     sync_native_hwnds(app);
-    check_true(app->native_hwnd_count == 1 && app->native_hwnds[0].hwnd == initial_nv_hwnd &&
-                   app->native_hwnds[0].clip_rgn_active,
+    check_true(app->native_hwnd_count == 1 && app->native_hwnds[0].child_hwnd == initial_nv_hwnd &&
+                   app->native_hwnds[0].clip_rgn_active && IsWindowVisible(initial_nv_hwnd),
                "GATE1", "<native-view> preserved child HWND identity and applied ancestor scroll clip region");
 
     /* Own-window resize & DPI message (explicitly NOT physical monitor DPI change) */
@@ -557,15 +606,15 @@ int main(int argc, char **argv) {
     pump_own_messages(hwnd);
     check_true(app->dpi == 120 && fabsf(app->scale - 1.25f) < 0.01f,
                "GATE1", "own-window WM_DPICHANGED updated app->dpi=120 scale=1.25 (synthetic own-window DPI)");
-    check_true(app->native_hwnd_count == 1 && app->native_hwnds[0].hwnd == initial_nv_hwnd,
+    check_true(app->native_hwnd_count == 1 && app->native_hwnds[0].child_hwnd == initial_nv_hwnd,
                "GATE1", "<native-view> child HWND identity preserved across resize and own-window DPI update");
 
     /* ==========================================================================================
-     * GATE 2: Real WM_GETOBJECT + COM IUIAutomation provider discovery on own window
+     * GATE 2: Real WM_GETOBJECT(UiaRootObjectId) + COM IUIAutomation provider discovery
      * (Explicitly proves UIA tree/patterns only — NOT Narrator/NVDA spoken usability)
      * ========================================================================================== */
-    LRESULT obj_res = SendMessageW(hwnd, WM_GETOBJECT, 0, (LPARAM)OBJID_CLIENT);
-    check_true(obj_res != 0, "GATE2", "WM_GETOBJECT(OBJID_CLIENT) returned non-zero UIA provider reference");
+    LRESULT obj_res = SendMessageW(hwnd, WM_GETOBJECT, 0, (LPARAM)LPW_UiaRootObjectId);
+    check_true(obj_res != 0, "GATE2", "WM_GETOBJECT(UiaRootObjectId) returned non-zero UIA provider reference");
 
     IUIAutomation *uia = nullptr;
     HRESULT hr_uia = CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, (void **)&uia);
@@ -611,13 +660,18 @@ int main(int argc, char **argv) {
     check_true(current_banner_text(app).find("GEN1 c=2 ") != std::string::npos,
                "GATE2", "disabled UIA Invoke preserved counter=2");
 
-    /* Check password input exposes IsPassword=TRUE and empty Value (no plaintext!) */
+    /* Check password input exposes IsPassword=TRUE, empty Value, and non-leaking Name */
     IUIAutomationElement *uia_sec = nullptr;
     check_true(find_uia_element_by_auto_id(uia, uia_root, L"secret-input", &uia_sec),
                "GATE2", "UIA discovered secret-input");
     BOOL is_pwd = FALSE;
     uia_sec->get_CurrentIsPassword(&is_pwd);
     check_true(is_pwd == TRUE, "GATE2", "UIA secret-input reports IsPassword=TRUE");
+    BSTR sec_name = nullptr;
+    uia_sec->get_CurrentName(&sec_name);
+    bool name_safe = (!sec_name || wcsstr(sec_name, L"S3cr3t!") == nullptr);
+    if (sec_name) SysFreeString(sec_name);
+    check_true(name_safe, "GATE2", "UIA secret-input Name contains no plaintext password");
     IUIAutomationValuePattern *val_sec = nullptr;
     if (SUCCEEDED(uia_sec->GetCurrentPatternAs(UIA_ValuePatternId, IID_IUIAutomationValuePattern, (void **)&val_sec)) && val_sec) {
         BSTR bval = nullptr;
@@ -646,7 +700,7 @@ int main(int argc, char **argv) {
     val_ro->Release();
     uia_ro->Release();
 
-    /* Check scroll container exposes ScrollPattern and scrolls */
+    /* Check scroll container exposes ScrollPattern, rejects out-of-range percents, and scrolls */
     IUIAutomationElement *uia_scroll = nullptr;
     check_true(find_uia_element_by_auto_id(uia, uia_root, L"scroll-pane", &uia_scroll),
                "GATE2", "UIA discovered scroll-pane");
@@ -656,10 +710,27 @@ int main(int argc, char **argv) {
     BOOL vscroll = FALSE;
     sp->get_CurrentVerticallyScrollable(&vscroll);
     check_true(vscroll == TRUE, "GATE2", "UIA scroll-pane reports VerticallyScrollable=TRUE");
+    check_true(sp->SetScrollPercent(UIA_ScrollPatternNoScroll, 150.0) == E_INVALIDARG,
+               "GATE2", "UIA ScrollPattern::SetScrollPercent(150%) refused with E_INVALIDARG");
     check_true(SUCCEEDED(sp->SetScrollPercent(UIA_ScrollPatternNoScroll, 50.0)),
                "GATE2", "UIA ScrollPattern::SetScrollPercent(50%) succeeded");
     sp->Release();
     uia_scroll->Release();
+
+    /* Check OS-provided TextPattern on mounted native Win32 child EDIT HWND */
+    text_mn = find_node_by_id(app, "text-input");
+    text_edit = text_mn ? lpw_native_edit_find(app, (int64_t)text_mn->id) : nullptr;
+    if (text_edit && text_edit->hwnd) {
+        IUIAutomationElement *uia_edit_hwnd = nullptr;
+        check_true(SUCCEEDED(uia->ElementFromHandle(text_edit->hwnd, &uia_edit_hwnd)) && uia_edit_hwnd != nullptr,
+                   "GATE2", "IUIAutomation::ElementFromHandle(mounted Win32 EDIT child HWND)");
+        IUIAutomationTextPattern *tp = nullptr;
+        check_true(SUCCEEDED(uia_edit_hwnd->GetCurrentPatternAs(UIA_TextPatternId, IID_IUIAutomationTextPattern, (void **)&tp)) && tp,
+                   "GATE2", "mounted native Win32 EDIT exposes OS TextPattern");
+        tp->Release();
+        uia_edit_hwnd->Release();
+    }
+
     uia_root->Release();
     uia->Release();
 
@@ -715,13 +786,19 @@ int main(int argc, char **argv) {
     check_true(DeleteFileA(staged_bad_restore.c_str()) != 0,
                "GATE3", "BadRestore DLL FreeLibrary released file lock (DeleteFileA succeeded)");
 
-    /* 3f. Positive: state-preserving Gen1 -> Gen2 compiled-Lean DLL HMR swap */
+    /* 3f. Positive: state-preserving Gen1 -> Gen2 compiled-Lean DLL HMR swap + focus remapping */
+    text_mn = find_node_by_id(app, "text-input");
+    check_true(text_mn != nullptr, "GATE3", "locate text-input before Gen1->Gen2 swap");
+    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
     check_true(write_manifest_file(manifest_path, seq++, staged_gen2, gen2_sha, staged_css, css_sha),
                "GATE3", "publish valid compiled-Lean Gen2 manifest");
     host_dev_poll(app);
     check_true(app->epoch.reload == 2, "GATE3", "Gen1 -> Gen2 HMR incremented reload epoch 1->2");
     check_true(current_banner_text(app).find("GEN2 c=2 enter=1 ro=LOCKED-RO nv=false") != std::string::npos,
                "GATE3", "Gen2 preserved exact compiled-Lean domain state across DLL swap");
+    const LpMirrorNode *text_mn_gen2 = find_node_by_id(app, "text-input");
+    check_true(text_mn_gen2 != nullptr && app->inter.focus_id == (int64_t)text_mn_gen2->id,
+               "GATE3", "Gen1 -> Gen2 HMR remapped focus to new text-input NodeId");
     check_true(DeleteFileA(staged_gen1_init.c_str()) != 0 && GetModuleHandleA(staged_gen1_init.c_str()) == nullptr,
                "GATE3", "retired Gen1 DLL FreeLibrary unlocked (DeleteFileA ok, GetModuleHandleA==NULL)");
 

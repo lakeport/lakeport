@@ -19,9 +19,9 @@ Exercises all Windows native host conformance gates:
 - Gate 3: canonical binary checkpoint codec (`encodeState` / `decodeState`) shared across two
   independently compiled DLL generations (`Gen1` adds `+1`, `Gen2` adds `+2`), plus negative
   `BadRestore` DLL.
-- Gate 4: machine-checked Lean 4 theorems over the actual `handleAction`, `handleEdit`,
-  `bannerText`, `encodeState`, and `decodeState` definitions with zero `sorry`, zero
-  `native_decide`, and zero custom axioms.
+- Gate 4: authored Lean 4 theorems over the actual `handleAction`, `handleEdit`,
+  `bannerText`, `encodeState`, and `decodeState` definitions (kernel-checked and
+  axiom-audited by `WindowsConformanceProofAudit.lean` when compiled with `lean.exe`).
 -/
 
 namespace WindowsConformance
@@ -333,7 +333,7 @@ def restoreFor (genTag : String) (delta : Nat) (payload : ByteArray) (reload : U
   | some dom =>
       some ⟨mkSpec genTag delta, .pending ⟨⟨42, 1, reload.toNat⟩, 65536, dom⟩⟩
 
-/-! ### Machine-Checked Proofs (Zero `sorry`, Zero `native_decide`, Zero Custom Axioms) -/
+/-! ### Authored Proofs (Kernel-Checked & Axiom-Audited by `WindowsConformanceProofAudit.lean`) -/
 
 theorem inc_adds_delta (delta : Nat) (s : State) :
     (handleAction delta s .inc).counter = s.counter + delta ∧

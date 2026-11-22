@@ -18,36 +18,51 @@ static void host_dev_unload_active_module(void) {
 static bool host_has_native_views(const LpViewMirror *mirror){
  for(size_t i=0;i<mirror->bucket_cap;i++){
   const LpMirrorNode *node=mirror->buckets[i];
-  if(node && node->element && lp_element_attr(node->element,"viewType"))return true;
+  if(!node || !node->element)continue;
+  LpElementContentKind ck=LP_CONTENT_CONTAINER;
+  if((lp_element_props_kind(node->element,&ck) && ck==LP_CONTENT_NATIVE_VIEW) ||
+     lp_element_attr(node->element,"viewType"))return true;
  }
  return false;
 }
 
-static const char *host_hmr_node_key(const LpMirrorNode *n) {
- if (!n) return nullptr;
+static bool host_hmr_copy_node_key(const LpMirrorNode *n, char *buf, size_t cap) {
+ if (!n || !buf || cap < 2) return false;
+ buf[0] = '\0';
+ const LpElementValue *a11y = lpw_a11y_for_mirror(n);
+ const char *aid = nullptr;
+ size_t alen = 0;
+ if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen) && alen > 0) {
+  size_t cpy = alen < cap - 1 ? alen : cap - 1;
+  memcpy(buf, aid, cpy);
+  buf[cpy] = '\0';
+  return true;
+ }
  if (n->element) {
   const char *k = lp_element_attr(n->element, "id");
-  if (k && *k) return k;
+  if (k && *k) { snprintf(buf, cap, "%s", k); return true; }
   k = lp_element_attr(n->element, "name");
-  if (k && *k) return k;
+  if (k && *k) { snprintf(buf, cap, "%s", k); return true; }
   k = lp_element_attr(n->element, "aria-label");
-  if (k && *k) return k;
+  if (k && *k) { snprintf(buf, cap, "%s", k); return true; }
  }
- if (n->label && *n->label) return n->label;
- return nullptr;
+ if (n->label && *n->label) { snprintf(buf, cap, "%s", n->label); return true; }
+ return false;
 }
 
 static int64_t host_hmr_resolve_node(const LpViewMirror *old_mirror, const LpViewMirror *new_mirror, int64_t old_id) {
  if (old_id < 0 || !old_mirror || !new_mirror) return -1;
  const LpMirrorNode *old_node = lp_mirror_get(old_mirror, (uint32_t)old_id);
  if (!old_node) return -1;
- const char *old_key = host_hmr_node_key(old_node);
- if (old_key) {
+ char old_key[256] = {};
+ if (host_hmr_copy_node_key(old_node, old_key, sizeof(old_key))) {
   for (size_t i = 0; i < new_mirror->bucket_cap; i++) {
    const LpMirrorNode *cand = new_mirror->buckets[i];
    if (!cand || cand->kind != old_node->kind) continue;
-   const char *cand_key = host_hmr_node_key(cand);
-   if (cand_key && strcmp(cand_key, old_key) == 0) return (int64_t)cand->id;
+   char cand_key[256] = {};
+   if (host_hmr_copy_node_key(cand, cand_key, sizeof(cand_key)) && strcmp(cand_key, old_key) == 0) {
+    return (int64_t)cand->id;
+   }
   }
  }
  const LpMirrorNode *same_id = lp_mirror_get(new_mirror, (uint32_t)old_id);
@@ -191,6 +206,11 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
  app->mouse_down=false;app->drag_candidate=false;app->pending_high_surrogate=0;app->smooth_on=false;
  for(size_t i=0;i<app->native_edit_count;i++){
   int64_t mapped=host_hmr_resolve_node(&old_mirror,&app->mirror,app->native_edits[i].node_id);
+  if(mapped>=0){
+   for(size_t j=0;j<i;j++){
+    if(app->native_edits[j].node_id==mapped){ mapped=-1; break; }
+   }
+  }
   app->native_edits[i].node_id=mapped;
  }
  if(next_edit_node>=0){
@@ -208,6 +228,8 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
  } else {
   app->edit_node_id=-1;app->edit_cursor=0;app->edit_anchor=0;app->edit_last_len=0;app->edit_cursor_init=false;
  }
+ app->css_diag_logged_sheet=nullptr;
+ app->css_diag_logged_gen=0;
  old->dispose(old_handle);old->release(old_handle);
  host_dev_unload_active_module();
  dev_active_module=module;
@@ -224,6 +246,9 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   lpw_reconcile_native_edits(app);
   if(!app->cfg.headless&&app->inter.focus_id>=0&&lpw_native_edit_is_mounted(app,app->inter.focus_id)){
    lpw_native_edit_focus_node(app,app->inter.focus_id);
+  } else if(!app->cfg.headless&&app->hwnd){
+   HWND cur_focus=GetFocus();
+   if(!cur_focus || cur_focus!=app->hwnd) SetFocus(app->hwnd);
   }
  }
  if(app->hwnd)InvalidateRect(app->hwnd,NULL,FALSE);

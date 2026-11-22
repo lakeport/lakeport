@@ -239,7 +239,7 @@ typedef struct HostApp {
     uint64_t           css_diagnostic_count;
     uint64_t           css_unsupported_count;
     uint32_t           css_diag_logged_gen;
-    const LpNativeStylesheet *css_diag_logged_sheet;
+    const LpCssStylesheet *css_diag_logged_sheet;
 
     /* Fallback input caret, selection, Win32 IMM32 IME, focus-visible & UI Automation provider */
     int64_t            edit_node_id;

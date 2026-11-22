@@ -259,6 +259,15 @@ HOST_SDK_DIGEST="$(cd "${STAGE}" && find host lakeport-host lakeport-desktop lak
 T_STAGE=$(date +%s)
 
 # ---- 6. Ship + remote compile/link/audit ------------------------------------------------------
+if [[ "${WIN_MIN_FREE_MIB}" -gt 0 ]]; then
+  PRE_MEM_KB="$("${SSH[@]}" "awk '/^MemFree:/ {print \$2; exit}' /proc/meminfo 2>/dev/null" | tr -d '\r' || true)"
+  PRE_MEM_MIB="$(( ${PRE_MEM_KB:-0} / 1024 ))"
+  if [[ "${PRE_MEM_MIB}" -lt "${WIN_MIN_FREE_MIB}" ]]; then
+    printf '[build_windows_app] FATAL: remote MemFree=%s MiB < required %s MiB (refusing to ship or launch Windows compiler)\n' \
+      "${PRE_MEM_MIB}" "${WIN_MIN_FREE_MIB}" >&2
+    exit 75
+  fi
+fi
 "${SSH[@]}" "mkdir -p '${REMOTE_BASE}' && mkdir '${REMOTE_DIR}'"
 tar -C "${STAGE}" --owner=0 --group=0 --numeric-owner -cf - . | "${SSH[@]}" "tar -C '${REMOTE_DIR}' -xmf -"
 T_SYNC=$(date +%s)

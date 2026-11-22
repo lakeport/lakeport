@@ -290,58 +290,62 @@ static LpModifiers lpw_current_modifiers(void) {
 static void lpw_native_edit_dispatch_key(HostApp *app, int64_t node_id, LpElementEventKind kind,
                                          WPARAM vk, bool repeat) {
     if (!app || app->terminal || node_id < 0) return;
-    HOST_READ(app);
-    if (!host_reader) return;
-    const LpLayoutNode *start = lp_styled_doc_find_by_id(host_doc(app), node_id);
-    const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
-    int64_t target_id = -1;
-    for (const LpLayoutNode *n = start; n && m; n = n->parent) {
-        if (n->id < 0 || !n->enabled) continue;
-        const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
-        if (mn && mn->enabled && mn->element && lp_element_props_subscribed(mn->element, kind)) {
-            target_id = n->id;
-            break;
-        }
-    }
-    if (target_id < 0) return;
-    char key_buf[32] = {0};
-    char code_buf[32] = {0};
-    const char *key_name = NULL;
-    switch (vk) {
-        case VK_RETURN: key_name = "Enter"; snprintf(code_buf, sizeof(code_buf), "Enter"); break;
-        case VK_ESCAPE: key_name = "Escape"; snprintf(code_buf, sizeof(code_buf), "Escape"); break;
-        case VK_TAB:    key_name = "Tab"; snprintf(code_buf, sizeof(code_buf), "Tab"); break;
-        case VK_BACK:   key_name = "Backspace"; snprintf(code_buf, sizeof(code_buf), "Backspace"); break;
-        case VK_DELETE: key_name = "Delete"; snprintf(code_buf, sizeof(code_buf), "Delete"); break;
-        case VK_LEFT:   key_name = "ArrowLeft"; snprintf(code_buf, sizeof(code_buf), "ArrowLeft"); break;
-        case VK_RIGHT:  key_name = "ArrowRight"; snprintf(code_buf, sizeof(code_buf), "ArrowRight"); break;
-        case VK_UP:     key_name = "ArrowUp"; snprintf(code_buf, sizeof(code_buf), "ArrowUp"); break;
-        case VK_DOWN:   key_name = "ArrowDown"; snprintf(code_buf, sizeof(code_buf), "ArrowDown"); break;
-        case VK_HOME:   key_name = "Home"; snprintf(code_buf, sizeof(code_buf), "Home"); break;
-        case VK_END:    key_name = "End"; snprintf(code_buf, sizeof(code_buf), "End"); break;
-        default:
-            if (vk >= 'A' && vk <= 'Z') {
-                bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                key_buf[0] = (char)(shift ? vk : (vk + ('a' - 'A')));
-                key_name = key_buf;
-                snprintf(code_buf, sizeof(code_buf), "Key%c", (char)vk);
-            } else if (vk >= '0' && vk <= '9') {
-                key_buf[0] = (char)vk;
-                key_name = key_buf;
-                snprintf(code_buf, sizeof(code_buf), "Digit%c", (char)vk);
+    bool sent = false;
+    {
+        HOST_READ(app);
+        if (!host_reader) return;
+        const LpLayoutNode *start = lp_styled_doc_find_by_id(host_doc(app), node_id);
+        const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
+        int64_t target_id = -1;
+        for (const LpLayoutNode *n = start; n && m; n = n->parent) {
+            if (n->id < 0 || !n->enabled) continue;
+            const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
+            if (mn && mn->enabled && mn->element && lp_element_props_subscribed(mn->element, kind)) {
+                target_id = n->id;
+                break;
             }
-            break;
+        }
+        if (target_id < 0) return;
+        char key_buf[32] = {0};
+        char code_buf[32] = {0};
+        const char *key_name = NULL;
+        switch (vk) {
+            case VK_RETURN: key_name = "Enter"; snprintf(code_buf, sizeof(code_buf), "Enter"); break;
+            case VK_ESCAPE: key_name = "Escape"; snprintf(code_buf, sizeof(code_buf), "Escape"); break;
+            case VK_TAB:    key_name = "Tab"; snprintf(code_buf, sizeof(code_buf), "Tab"); break;
+            case VK_BACK:   key_name = "Backspace"; snprintf(code_buf, sizeof(code_buf), "Backspace"); break;
+            case VK_DELETE: key_name = "Delete"; snprintf(code_buf, sizeof(code_buf), "Delete"); break;
+            case VK_LEFT:   key_name = "ArrowLeft"; snprintf(code_buf, sizeof(code_buf), "ArrowLeft"); break;
+            case VK_RIGHT:  key_name = "ArrowRight"; snprintf(code_buf, sizeof(code_buf), "ArrowRight"); break;
+            case VK_UP:     key_name = "ArrowUp"; snprintf(code_buf, sizeof(code_buf), "ArrowUp"); break;
+            case VK_DOWN:   key_name = "ArrowDown"; snprintf(code_buf, sizeof(code_buf), "ArrowDown"); break;
+            case VK_HOME:   key_name = "Home"; snprintf(code_buf, sizeof(code_buf), "Home"); break;
+            case VK_END:    key_name = "End"; snprintf(code_buf, sizeof(code_buf), "End"); break;
+            default:
+                if (vk >= 'A' && vk <= 'Z') {
+                    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    key_buf[0] = (char)(shift ? vk : (vk + ('a' - 'A')));
+                    key_name = key_buf;
+                    snprintf(code_buf, sizeof(code_buf), "Key%c", (char)vk);
+                } else if (vk >= '0' && vk <= '9') {
+                    key_buf[0] = (char)vk;
+                    key_name = key_buf;
+                    snprintf(code_buf, sizeof(code_buf), "Digit%c", (char)vk);
+                }
+                break;
+        }
+        if (!key_name) return;
+        LpElementEvent ev = {};
+        ev.kind = kind;
+        ev.data.key.key = key_name;
+        ev.data.key.key_len = strlen(key_name);
+        ev.data.key.code = code_buf[0] ? code_buf : key_name;
+        ev.data.key.code_len = strlen(ev.data.key.code);
+        ev.data.key.repeat = repeat;
+        ev.data.key.modifiers = lpw_current_modifiers();
+        sent = host_send_element_event(app, (uint32_t)target_id, lp_native_frame_generation(host_frame(app)), &ev);
     }
-    if (!key_name) return;
-    LpElementEvent ev = {};
-    ev.kind = kind;
-    ev.data.key.key = key_name;
-    ev.data.key.key_len = strlen(key_name);
-    ev.data.key.code = code_buf[0] ? code_buf : key_name;
-    ev.data.key.code_len = strlen(ev.data.key.code);
-    ev.data.key.repeat = repeat;
-    ev.data.key.modifiers = lpw_current_modifiers();
-    if (host_send_element_event(app, (uint32_t)target_id, lp_native_frame_generation(host_frame(app)), &ev)) {
+    if (sent) {
         host_process_queued_work(app, false);
         host_mark_layout_dirty(app);
         host_relayout_and_redraw(app);
@@ -350,25 +354,29 @@ static void lpw_native_edit_dispatch_key(HostApp *app, int64_t node_id, LpElemen
 
 static bool lpw_native_edit_dispatch_submit(HostApp *app, uint32_t node_id) {
     if (!app || app->terminal) return false;
-    HOST_READ(app);
-    if (!host_reader) return false;
-    const LpLayoutNode *start = lp_styled_doc_find_by_id(host_doc(app), (int64_t)node_id);
-    const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
-    uint32_t target = node_id;
-    bool subscribed = false;
-    for (const LpLayoutNode *n = start; n; n = n->parent) {
-        if (n->id < 0 || !n->enabled) continue;
-        const LpMirrorNode *mn = m ? lp_mirror_get(m, (uint32_t)n->id) : NULL;
-        if (mn && mn->enabled && mn->element && lp_element_props_subscribed(mn->element, LP_EVENT_SUBMIT)) {
-            target = (uint32_t)n->id;
-            subscribed = true;
-            break;
+    bool sent = false;
+    {
+        HOST_READ(app);
+        if (!host_reader) return false;
+        const LpLayoutNode *start = lp_styled_doc_find_by_id(host_doc(app), (int64_t)node_id);
+        const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
+        uint32_t target = node_id;
+        bool subscribed = false;
+        for (const LpLayoutNode *n = start; n; n = n->parent) {
+            if (n->id < 0 || !n->enabled) continue;
+            const LpMirrorNode *mn = m ? lp_mirror_get(m, (uint32_t)n->id) : NULL;
+            if (mn && mn->enabled && mn->element && lp_element_props_subscribed(mn->element, LP_EVENT_SUBMIT)) {
+                target = (uint32_t)n->id;
+                subscribed = true;
+                break;
+            }
         }
+        if (!subscribed) return false;
+        LpElementEvent sub = {};
+        sub.kind = LP_EVENT_SUBMIT;
+        sent = host_send_element_event(app, target, lp_native_frame_generation(host_frame(app)), &sub);
     }
-    if (!subscribed) return false;
-    LpElementEvent sub = {};
-    sub.kind = LP_EVENT_SUBMIT;
-    if (host_send_element_event(app, target, lp_native_frame_generation(host_frame(app)), &sub)) {
+    if (sent) {
         host_process_queued_work(app, false);
         host_mark_layout_dirty(app);
         host_relayout_and_redraw(app);
@@ -384,8 +392,20 @@ static LRESULT CALLBACK lpw_native_edit_subclass_proc(HWND hwnd, UINT msg, WPARA
     WNDPROC orig = slot->orig_proc;
     int64_t node_id = slot->node_id;
     bool multiline = slot->multiline;
+    bool is_password = slot->password;
+    bool is_read_only = slot->read_only;
 
     switch (msg) {
+        case WM_COPY:
+            if (is_password) return 0;
+            break;
+        case WM_CUT:
+            if (is_password || is_read_only) return 0;
+            break;
+        case WM_PASTE:
+        case WM_CLEAR:
+            if (is_read_only) return 0;
+            break;
         case WM_IME_STARTCOMPOSITION:
             slot->ime_composing = true;
             if (app) app->ime_composing = true;
@@ -429,7 +449,10 @@ static LRESULT CALLBACK lpw_native_edit_subclass_proc(HWND hwnd, UINT msg, WPARA
                 SendMessageW(hwnd, EM_SETSEL, 0, -1);
                 return 0;
             }
-            if (app) lpw_native_edit_dispatch_key(app, node_id, LP_EVENT_KEY_DOWN, wp, repeat);
+            if (app) {
+                lpw_native_edit_dispatch_key(app, node_id, LP_EVENT_KEY_DOWN, wp, repeat);
+                if (!IsWindow(hwnd)) return 0;
+            }
             break;
         }
         case WM_CHAR:
@@ -438,7 +461,10 @@ static LRESULT CALLBACK lpw_native_edit_subclass_proc(HWND hwnd, UINT msg, WPARA
             }
             break;
         case WM_KEYUP:
-            if (app) lpw_native_edit_dispatch_key(app, node_id, LP_EVENT_KEY_UP, wp, false);
+            if (app) {
+                lpw_native_edit_dispatch_key(app, node_id, LP_EVENT_KEY_UP, wp, false);
+                if (!IsWindow(hwnd)) return 0;
+            }
             break;
         case WM_SETFOCUS:
             if (app && !app->native_edits_syncing_focus) {

@@ -216,7 +216,7 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
                         snprintf(out, out_cap, "%s", cand->label);
                         return;
                     }
-                    if (cand->value && *cand->value) {
+                    if (cand->value && *cand->value && !lpw_input_is_password(cand)) {
                         snprintf(out, out_cap, "%s", cand->value);
                         return;
                     }
@@ -231,7 +231,7 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
         snprintf(out, out_cap, "%s", mn->label);
         return;
     }
-    if (n && n->display_text && *n->display_text) {
+    if (n && n->display_text && *n->display_text && (!mn || !lpw_input_is_password(mn))) {
         snprintf(out, out_cap, "%s", n->display_text);
         return;
     }
@@ -241,7 +241,7 @@ static void lpw_a11y_compute_name(HostApp *app, const LpLayoutNode *n, const LpM
             snprintf(out, out_cap, "%s", ph);
             return;
         }
-        snprintf(out, out_cap, "Text input");
+        snprintf(out, out_cap, (mn && lpw_input_is_password(mn)) ? "Password input" : "Text input");
         return;
     }
     /* Bounded recursive descendant text (handles nested spans/labels inside buttons or landmarks) */
@@ -268,7 +268,7 @@ static void lpw_a11y_compute_description(HostApp *app, const LpMirrorNode *mn, c
         const char *cid = NULL;
         size_t clen = 0;
         if (ca && lpw_a11y_opt_str(ca, 0, &cid, &clen) && clen == slen && memcmp(cid, s, slen) == 0) {
-            if (cand->value && *cand->value) { snprintf(out, out_cap, "%s", cand->value); return; }
+            if (cand->value && *cand->value && !lpw_input_is_password(cand)) { snprintf(out, out_cap, "%s", cand->value); return; }
             if (cand->label && *cand->label) { snprintf(out, out_cap, "%s", cand->label); return; }
         }
     }
@@ -1221,14 +1221,18 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::get_FragmentRoot(LpwIRawEl
 inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::Invoke(void) {
     HostApp *app = root ? root->app : NULL;
     if (!app || app->terminal || !app->frame) return S_OK;
-    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
-    const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
-    if (!n || !mn || lpw_a11y_node_is_disabled(n, mn) || !lpw_uia_node_supports_invoke(n, mn)) {
-        return LPW_UIA_E_ELEMENTNOTENABLED;
+    bool sent = false;
+    {
+        HOST_READ(app);
+        if (!host_reader) return S_OK;
+        const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+        const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
+        if (!n || !mn || lpw_a11y_node_is_disabled(n, mn) || !lpw_uia_node_supports_invoke(n, mn)) {
+            return LPW_UIA_E_ELEMENTNOTENABLED;
+        }
+        sent = host_send_press(app, (uint32_t)node_id);
     }
-    HOST_READ(app);
-    if (!host_reader) return S_OK;
-    if (host_send_press(app, (uint32_t)node_id)) {
+    if (sent) {
         host_process_queued_work(app, false);
         host_mark_layout_dirty(app);
         host_relayout_and_redraw(app);
@@ -1239,17 +1243,20 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::Invoke(void) {
 inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::SetValue(LPCWSTR val) {
     HostApp *app = root ? root->app : NULL;
     if (!app || app->terminal || !app->frame) return S_OK;
-    HOST_READ(app);
-    if (!host_reader) return S_OK;
-    const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
-    const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
-    if (!mn || mn->kind != LP_NODE_INPUT || lpw_a11y_node_is_disabled(n, mn) || lpw_input_is_read_only(mn)) {
-        return LPW_UIA_E_ELEMENTNOTENABLED;
+    bool ok = false;
+    {
+        HOST_READ(app);
+        if (!host_reader) return S_OK;
+        const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
+        const LpMirrorNode *mn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)node_id);
+        if (!mn || mn->kind != LP_NODE_INPUT || lpw_a11y_node_is_disabled(n, mn) || lpw_input_is_read_only(mn)) {
+            return LPW_UIA_E_ELEMENTNOTENABLED;
+        }
+        char *u8 = lpw_wide_to_utf8(val ? val : L"");
+        if (!u8) return E_OUTOFMEMORY;
+        ok = host_send_input(app, (uint32_t)node_id, u8);
+        free(u8);
     }
-    char *u8 = lpw_wide_to_utf8(val ? val : L"");
-    if (!u8) return E_OUTOFMEMORY;
-    bool ok = host_send_input(app, (uint32_t)node_id, u8);
-    free(u8);
     if (ok) {
         host_process_queued_work(app, false);
         host_mark_layout_dirty(app);
@@ -1345,17 +1352,25 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::SetScrollPercent(double ho
     if (!app || app->terminal || !app->frame) return S_OK;
     const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), node_id);
     if (!n || (!n->scroll_x && !n->scroll_y)) return E_FAIL;
+    bool h_no = (horizontalPercent == LPW_UIA_ScrollNoScroll);
+    bool v_no = (verticalPercent == LPW_UIA_ScrollNoScroll);
+    if ((!h_no && (horizontalPercent < 0.0 || horizontalPercent > 100.0)) ||
+        (!v_no && (verticalPercent < 0.0 || verticalPercent > 100.0))) {
+        return E_INVALIDARG;
+    }
     float max_x = fmaxf(0.0f, n->scroll_width - n->width);
     float max_y = fmaxf(0.0f, n->scroll_height - n->height);
+    if ((!h_no && (!n->scroll_x || max_x <= 0.0f)) ||
+        (!v_no && (!n->scroll_y || max_y <= 0.0f))) {
+        return E_INVALIDARG;
+    }
     float nx = n->scroll_offset_x;
     float ny = n->scroll_offset_y;
-    if (horizontalPercent >= 0.0 && n->scroll_x && max_x > 0.0f) {
-        double p = horizontalPercent > 100.0 ? 100.0 : horizontalPercent;
-        nx = (float)((p / 100.0) * (double)max_x);
+    if (!h_no) {
+        nx = (float)((horizontalPercent / 100.0) * (double)max_x);
     }
-    if (verticalPercent >= 0.0 && n->scroll_y && max_y > 0.0f) {
-        double p = verticalPercent > 100.0 ? 100.0 : verticalPercent;
-        ny = (float)((p / 100.0) * (double)max_y);
+    if (!v_no) {
+        ny = (float)((verticalPercent / 100.0) * (double)max_y);
     }
     host_apply_scroll_fast_path(app, node_id, nx, ny);
     return S_OK;
@@ -1589,8 +1604,8 @@ static void lpw_a11y_apply_focus_commands(HostApp *app) {
     if (gen == app->a11y_focus_cmd_gen) return;
     app->a11y_focus_cmd_gen = gen;
 
-    const LpStyledDocument *doc = host_doc(app);
-    const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
+    const LpStyledDocument *doc = lp_native_frame_document(app->frame);
+    const LpViewMirror *m = lp_native_frame_mirror(app->frame);
     if (!doc || !m) return;
     for (size_t i = 0; i < doc->node_count; i++) {
         const LpLayoutNode *n = doc->all_nodes[i];
@@ -1599,7 +1614,7 @@ static void lpw_a11y_apply_focus_commands(HostApp *app) {
         const LpElementValue *a11y = lpw_a11y_for_mirror(mn);
         if (!a11y) continue;
         const LpElementValue *fc = lp_element_value_at(a11y, 16);
-        if (!fc || fc->kind == LP_ELEMENT_NULL) continue;
+        if (!fc || fc->kind == LP_ELEMENT_NONE) continue;
 
         uint32_t cmd = 0;
         if (fc->kind == LP_ELEMENT_VECTOR) {

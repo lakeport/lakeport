@@ -220,6 +220,16 @@ if [[ ${CHECK_ONLY} -eq 1 ]]; then
 fi
 log "cache state: ${PROBE}$([[ ${FORCE} -eq 1 ]] && echo ' (--force)'); rebuilding"
 
+if [[ "${WIN_MIN_FREE_MIB}" -gt 0 ]]; then
+  PRE_MEM_KB="$("${SSH[@]}" "awk '/^MemFree:/ {print \$2; exit}' /proc/meminfo 2>/dev/null" | tr -d '\r' || true)"
+  PRE_MEM_MIB="$(( ${PRE_MEM_KB:-0} / 1024 ))"
+  if [[ "${PRE_MEM_MIB}" -lt "${WIN_MIN_FREE_MIB}" ]]; then
+    printf '[build_windows_runtime] FATAL: remote MemFree=%s MiB < required %s MiB (refusing to sync or launch Windows compiler)\n' \
+      "${PRE_MEM_MIB}" "${WIN_MIN_FREE_MIB}" >&2
+    exit 75
+  fi
+fi
+
 # ---- 6. Sync sources (tar over ssh; rsync is not available on the MSYS host) -------------------
 T_SYNC0=$(date +%s)
 "${SSH[@]}" "mkdir -p '${REMOTE_CACHE}' && rm -rf '${REMOTE_CACHE}/src.new' && mkdir -p '${REMOTE_CACHE}/src.new/closure-c'"

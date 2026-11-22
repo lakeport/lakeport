@@ -5,18 +5,28 @@
 # builds/executes strictly sequentially (--jobs 1) on the configured Windows SSH
 # target once remote MemFree >= LAKEPORT_WIN_MIN_FREE_MIB (default 3072 MiB).
 #
-# Enforces:
-#   - Current HEAD runtime source hashes (lakeport.h / lakeport_runtime.c, including 29c96834)
-#   - Verified 177-module Lean 4.35.0 closure receipt (0 mismatched, 0 missing)
-#   - Zero sorry / native_decide / custom axioms (#print axioms audit)
+# Fail-closed provenance & safety invariants:
+#   - Disk-backed scratch only (refuses /dev/shm for scratch and receipts)
+#   - Dynamic local closure verification via verify_windows_provenance.py (no frozen
+#     module count): verifies schema, LakeportWeb.Entry2.Root, every repo source SHA-256,
+#     every .olean SHA-256, receipted tools & upstream .oleans, emitted-C digest list,
+#     and current HEAD lakeport.h / lakeport_runtime.c hashes
+#   - Live remote Windows COFF cache & toolchain verification via verify_windows_provenance.py:
+#     never trusts manifest.json alone; reads and hashes actual on-disk
+#     libComponentEntry2Closure.a (including COFF ar magic and exact llvm-ar t member set),
+#     libStd.a, inputs.sha256, live toolchain binaries/includes/archives, compile_flags,
+#     leanc_equivalence, public_header_sha256, runtime_source_sha256, and recomputed cache_key
+#   - Strict #print axioms allowlist audit ({propext, Classical.choice, Quot.sound} only
+#     across all 11 required conformance theorems)
 #   - Single-export PE DLL isolation (dumpbin //exports == lp_dev_module_api)
 #   - Real Win32/D2D/DirectWrite/UIA/two-generation DLL HMR execution in ONE host PID
-#   - Automatic remote scratch cleanup on exit
+#   - Automatic local & remote scratch cleanup on exit
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 WIN_DIR="${REPO_ROOT}/packages/lakeport-desktop/windows"
+VERIFIER="${SCRIPT_DIR}/verify_windows_provenance.py"
 
 REMOTE_HOST="${LAKEPORT_WIN_HOST:-windows-dev}"
 REMOTE_BASE="${LAKEPORT_WIN_REMOTE_BASE:-/c/Users/russell/Lakeport/win-conformance}"
@@ -24,9 +34,12 @@ REMOTE_TC="${LAKEPORT_WIN_TOOLCHAIN:-/c/Users/russell/Lakeport/windows-runtime-4
 REMOTE_CACHE="${LAKEPORT_WIN_CACHE:-/c/Users/russell/Lakeport/windows-runtime-435-cache}"
 CLOSURE_DIR="${LAKEPORT_CLOSURE_DIR:-/home/ubuntu/.cache/lakeport/tasks/integration-validation-20261122/closure}"
 MIN_FREE_MIB="${LAKEPORT_WIN_MIN_FREE_MIB:-3072}"
-OUT_DIR="${SCRIPT_DIR}/.out-receipts"
+LOCAL_TMP_ROOT="${LAKEPORT_WIN_CONFORMANCE_TMP:-${XDG_CACHE_HOME:-$HOME/.cache}/lakeport/tasks/windows-conformance}"
+OUT_DIR="${LAKEPORT_WIN_CONFORMANCE_OUT:-${LOCAL_TMP_ROOT}/receipts}"
 KEEP_REMOTE=0
 PREFLIGHT_ONLY=0
+SKIP_CLOSURE_TOOLS=0
+SKIP_UPSTREAM_OLEANS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -47,7 +60,23 @@ done
 log() { printf '[win-compiled-conformance] %s\n' "$*"; }
 die() { printf '[win-compiled-conformance] FATAL: %s\n' "$*" >&2; exit 1; }
 
-# 1. Local source, runtime, and closure verification (zero local compilers)
+[[ -f "${VERIFIER}" ]] || die "missing provenance verifier: ${VERIFIER}"
+[[ "${MIN_FREE_MIB}" =~ ^[0-9]+$ ]] || die "--min-free-mib must be a non-negative integer"
+[[ "${REMOTE_HOST}" != -* && "${REMOTE_HOST}" != *$'\n'* ]] || die "invalid SSH target"
+[[ "${REMOTE_TC}" =~ ^[A-Za-z0-9_:/.-]+$ && "${REMOTE_CACHE}" =~ ^[A-Za-z0-9_:/.-]+$ && "${REMOTE_BASE}" =~ ^[A-Za-z0-9_:/.-]+$ ]] \
+  || die "remote paths contain unsupported characters"
+
+python3 "${VERIFIER}" check-scratch-dir --path "${LOCAL_TMP_ROOT}" >/dev/null \
+  || die "refusing /dev/shm for LOCAL_TMP_ROOT (${LOCAL_TMP_ROOT})"
+python3 "${VERIFIER}" check-scratch-dir --path "${OUT_DIR}" >/dev/null \
+  || die "refusing /dev/shm for OUT_DIR (${OUT_DIR})"
+mkdir -p "${LOCAL_TMP_ROOT}" "${OUT_DIR}"
+LOCAL_TMP_ROOT="$(cd "${LOCAL_TMP_ROOT}" && pwd -P)"
+OUT_DIR="$(cd "${OUT_DIR}" && pwd -P)"
+python3 "${VERIFIER}" check-scratch-dir --path "${LOCAL_TMP_ROOT}" >/dev/null || die "LOCAL_TMP_ROOT resolves into /dev/shm"
+python3 "${VERIFIER}" check-scratch-dir --path "${OUT_DIR}" >/dev/null || die "OUT_DIR resolves into /dev/shm"
+
+# 1. Local source, runtime, and dynamic closure provenance verification (zero local compilers)
 HEAD_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
 LP_H="${REPO_ROOT}/packages/lakeport-web/host/lakeport.h"
 LP_C="${REPO_ROOT}/packages/lakeport-web/host/lakeport_runtime.c"
@@ -58,83 +87,200 @@ log "HEAD=${HEAD_SHA}"
 log "lakeport.h sha256=${LP_H_SHA}"
 log "lakeport_runtime.c sha256=${LP_C_SHA}"
 
+RUN_ID="run-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+STAGE="$(mktemp -d "${LOCAL_TMP_ROOT}/stage.${RUN_ID}.XXXXXX")"
+REMOTE_DIR="${REMOTE_BASE}/${RUN_ID}"
+REMOTE_CREATED=0
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "${REMOTE_HOST}")
+cleanup() {
+  rm -rf "${STAGE}"
+  if [[ "${REMOTE_CREATED}" == 1 && "${KEEP_REMOTE}" != 1 ]]; then
+    "${SSH[@]}" "rm -rf '${REMOTE_DIR}'" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
 CLOSURE_RECEIPT="${CLOSURE_DIR}/receipt.json"
 [[ -f "${CLOSURE_RECEIPT}" ]] || die "missing closure receipt: ${CLOSURE_RECEIPT}"
-python3 - "${CLOSURE_RECEIPT}" "${REPO_ROOT}" "${CLOSURE_DIR}" <<'PY'
-import hashlib, json, sys
-from pathlib import Path
+LOCAL_PROV_JSON="${STAGE}/local-provenance.json"
+VERIFIER_FLAGS=()
+[[ "${SKIP_CLOSURE_TOOLS}" == 1 ]] && VERIFIER_FLAGS+=(--skip-tools)
+[[ "${SKIP_UPSTREAM_OLEANS}" == 1 ]] && VERIFIER_FLAGS+=(--skip-upstream-oleans)
+python3 "${VERIFIER}" verify-local-closure \
+  --receipt "${CLOSURE_RECEIPT}" \
+  --repo-root "${REPO_ROOT}" \
+  --closure-dir "${CLOSURE_DIR}" \
+  --out-json "${LOCAL_PROV_JSON}" \
+  "${VERIFIER_FLAGS[@]}"
 
-receipt_path, repo_root, closure_dir = map(Path, sys.argv[1:4])
-data = json.loads(receipt_path.read_text(encoding="utf-8"))
-assert data.get("schema") == "lakeport.current-runtime-closure/1", f"unexpected schema: {data.get('schema')}"
-modules = data["modules"]
-assert len(modules) == 177, f"expected 177 modules, got {len(modules)}"
-mismatched = 0
-missing = 0
-olean_checked = 0
-c_present = 0
-for m in modules:
-    src_str = m["source"]
-    marker = "/packages/"
-    idx = src_str.find(marker)
-    assert idx >= 0, f"unexpected source path: {src_str}"
-    rel = src_str[idx + 1:]
-    local_src = repo_root / rel
-    if not local_src.is_file():
-        missing += 1
-        continue
-    actual = hashlib.sha256(local_src.read_bytes()).hexdigest()
-    if actual != m["source_sha256"]:
-        mismatched += 1
-    for art_path, art_sha in m.get("artifacts", {}).items():
-        p = Path(art_path)
-        if p.suffix == ".olean":
-            assert p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == art_sha, f"olean drift: {p}"
-            olean_checked += 1
-        elif p.suffix == ".c" and "/c/" in art_path and p.is_file():
-            assert hashlib.sha256(p.read_bytes()).hexdigest() == art_sha, f"C artifact drift: {p}"
-            c_present += 1
-assert missing == 0 and mismatched == 0, f"closure drift: missing={missing} mismatched={mismatched}"
-assert olean_checked == len(modules), f"incomplete olean closure: {olean_checked}/{len(modules)}"
-print(
-    f"PASS closure-receipt: modules={len(modules)} matched={len(modules)} "
-    f"olean_checked={olean_checked} emitted_c_present={c_present} "
-    f"receipt_sha256={hashlib.sha256(receipt_path.read_bytes()).hexdigest()}"
-)
-PY
-
-mkdir -p "${OUT_DIR}"
 BUNDLE_LPCSS="${OUT_DIR}/bundle.lpcss"
 python3 "${SCRIPT_DIR}/styles/generate_conformance_lpcss.py" "${BUNDLE_LPCSS}" --verify
 
-# 2. Remote RAM, session & Windows closure-cache preflight (fail closed if MemFree < MIN_FREE_MIB)
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "${REMOTE_HOST}")
-MEM_INFO="$("${SSH[@]}" "cat /proc/meminfo | head -n 4" 2>&1)" || die "SSH preflight failed: ${MEM_INFO}"
-MEM_TOTAL_KB="$(printf '%s\n' "${MEM_INFO}" | awk '/^MemTotal:/ {print $2; exit}')"
-MEM_FREE_KB="$(printf '%s\n' "${MEM_INFO}" | awk '/^MemFree:/ {print $2; exit}')"
-MEM_FREE_MIB="$(( ${MEM_FREE_KB:-0} / 1024 ))"
-MEM_TOTAL_MIB="$(( ${MEM_TOTAL_KB:-0} / 1024 ))"
+# 2. Remote RAM + live Windows COFF closure-cache & toolchain provenance probe (read-only)
+REMOTE_PROBE_RAW="${STAGE}/remote-probe.raw"
+REMOTE_PROBE_JSON="${STAGE}/remote-probe.json"
+"${SSH[@]}" "CACHE='${REMOTE_CACHE}' TC='${REMOTE_TC}' bash -s" <<'EOS' > "${REMOTE_PROBE_RAW}"
+set -uo pipefail
+echo "===MEMINFO==="
+head -n 4 /proc/meminfo 2>/dev/null || true
+echo "===MANIFEST==="
+if [[ -f "${CACHE}/manifest.json" ]]; then
+  cat "${CACHE}/manifest.json"
+fi
+echo ""
+echo "===INPUTS_SHA256==="
+if [[ -f "${CACHE}/inputs.sha256" ]]; then
+  cat "${CACHE}/inputs.sha256"
+fi
+echo ""
+echo "===CLOSURE_ARCHIVE==="
+A="${CACHE}/libComponentEntry2Closure.a"
+if [[ -f "${A}" ]]; then
+  echo "EXISTS=1"
+  echo "BYTES=$(stat -c %s "${A}")"
+  echo "SHA256=$(sha256sum "${A}" | awk '{print $1}')"
+  echo "AR_MAGIC_HEX=$(head -c 8 "${A}" | od -An -tx1 -v | tr -d ' \n\r')"
+else
+  echo "EXISTS=0"
+fi
+echo "===ARCHIVE_MEMBERS==="
+if [[ -f "${A}" && -x "${TC}/bin/llvm-ar.exe" ]]; then
+  "${TC}/bin/llvm-ar.exe" t "${A}" 2>/dev/null || true
+fi
+echo "===LIBSTD==="
+S="${CACHE}/libStd.a"
+if [[ -f "${S}" ]]; then
+  echo "EXISTS=1"
+  echo "BYTES=$(stat -c %s "${S}")"
+  echo "SHA256=$(sha256sum "${S}" | awk '{print $1}')"
+else
+  echo "EXISTS=0"
+fi
+echo "===TOOLCHAIN==="
+if [[ -x "${TC}/bin/clang.exe" && -x "${TC}/bin/llvm-ar.exe" && -x "${TC}/bin/lean.exe" && -d "${TC}/include" ]]; then
+  echo "PRESENT=1"
+  echo "TCW=$(cygpath -m "${TC}")"
+  echo "LEAN_VERSION=$("${TC}/bin/lean.exe" --version 2>/dev/null | head -n1 | tr -d '\r')"
+  echo "CLANG_VERSION=$("${TC}/bin/clang.exe" --version 2>/dev/null | head -n1 | tr -d '\r')"
+  echo "CLANG_TARGET=$("${TC}/bin/clang.exe" -print-target-triple 2>/dev/null | tr -d '\r')"
+  echo "CLANG_SHA=$(sha256sum "${TC}/bin/clang.exe" | awk '{print $1}')"
+  echo "LLVM_AR_SHA=$(sha256sum "${TC}/bin/llvm-ar.exe" | awk '{print $1}')"
+  echo "INCLUDE_DIGEST=$(cd "${TC}/include" && find lean clang -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')"
+  for a in lib/lean/libStd.a lib/lean/libInit.a lib/lean/libleanrt.a lib/libuv.a lib/libgmp.a lib/libc++.a lib/libc++abi.a lib/libunwind.a lib/libpthread.a; do
+    k="$(basename "${a}" .a | tr -c 'A-Za-z0-9\n' '_' | tr 'a-z' 'A-Z')"
+    if [[ -f "${TC}/${a}" ]]; then
+      echo "SHA_${k}=$(sha256sum "${TC}/${a}" | awk '{print $1}')"
+    else
+      echo "SHA_${k}=missing"
+    fi
+  done
+else
+  echo "PRESENT=0"
+fi
+EOS
+
+MEM_SUMMARY="$(python3 - "${REMOTE_PROBE_RAW}" "${REMOTE_PROBE_JSON}" <<'PY'
+import json, sys
+from pathlib import Path
+
+raw_path, out_path = map(Path, sys.argv[1:3])
+raw = raw_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+
+sections: dict[str, list[str]] = {}
+cur = None
+for line in raw.splitlines():
+    if line.startswith("===") and line.endswith("==="):
+        cur = line.strip("=")
+        sections[cur] = []
+    elif cur is not None:
+        sections[cur].append(line)
+
+def parse_kv(lines: list[str]) -> dict[str, str]:
+    out = {}
+    for l in lines:
+        if "=" in l:
+            k, v = l.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+mem_total_kb = 0
+mem_free_kb = 0
+for l in sections.get("MEMINFO", []):
+    parts = l.split()
+    if len(parts) >= 2 and parts[0] == "MemTotal:":
+        mem_total_kb = int(parts[1])
+    elif len(parts) >= 2 and parts[0] == "MemFree:":
+        mem_free_kb = int(parts[1])
+
+manifest_text = "\n".join(sections.get("MANIFEST", [])).strip()
+manifest = None
+if manifest_text:
+    try:
+        manifest = json.loads(manifest_text)
+    except json.JSONDecodeError:
+        manifest = None
+
+inputs_lines = [l for l in sections.get("INPUTS_SHA256", []) if l.strip()]
+inputs_text = ("\n".join(inputs_lines) + "\n") if inputs_lines else ""
+
+arch_kv = parse_kv(sections.get("CLOSURE_ARCHIVE", []))
+members = [l.strip() for l in sections.get("ARCHIVE_MEMBERS", []) if l.strip()]
+arch_obj = {
+    "exists": arch_kv.get("EXISTS") == "1",
+    "bytes": int(arch_kv["BYTES"]) if arch_kv.get("BYTES", "").isdigit() else None,
+    "sha256": arch_kv.get("SHA256"),
+    "ar_magic_hex": arch_kv.get("AR_MAGIC_HEX"),
+    "members": members if arch_kv.get("EXISTS") == "1" else None,
+}
+
+libstd_kv = parse_kv(sections.get("LIBSTD", []))
+libstd_obj = {
+    "exists": libstd_kv.get("EXISTS") == "1",
+    "bytes": int(libstd_kv["BYTES"]) if libstd_kv.get("BYTES", "").isdigit() else None,
+    "sha256": libstd_kv.get("SHA256"),
+}
+
+tc_kv = parse_kv(sections.get("TOOLCHAIN", []))
+tc_obj = None
+if tc_kv.get("PRESENT") == "1":
+    tc_libs = {k[4:]: v for k, v in tc_kv.items() if k.startswith("SHA_")}
+    tc_obj = {
+        "toolchain_path": tc_kv.get("TCW", ""),
+        "lean_version": tc_kv.get("LEAN_VERSION", ""),
+        "clang_version": tc_kv.get("CLANG_VERSION", ""),
+        "clang_target": tc_kv.get("CLANG_TARGET", ""),
+        "clang_sha256": tc_kv.get("CLANG_SHA", ""),
+        "llvm_ar_sha256": tc_kv.get("LLVM_AR_SHA", ""),
+        "toolchain_include_digest": tc_kv.get("INCLUDE_DIGEST", ""),
+        "toolchain_archive_sha256": tc_libs,
+    }
+
+probe = {
+    "mem_total_kb": mem_total_kb,
+    "mem_free_kb": mem_free_kb,
+    "manifest": manifest,
+    "inputs_sha256_text": inputs_text,
+    "closure_archive": arch_obj,
+    "libstd": libstd_obj,
+    "toolchain": tc_obj,
+}
+out_path.write_text(json.dumps(probe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+print(f"{mem_total_kb // 1024} {mem_free_kb // 1024}")
+PY
+)" || die "failed to parse remote probe output"
+
+read -r MEM_TOTAL_MIB MEM_FREE_MIB <<< "${MEM_SUMMARY}"
 log "remote=${REMOTE_HOST} MemTotal=${MEM_TOTAL_MIB}MiB MemFree=${MEM_FREE_MIB}MiB RequiredMinFree=${MIN_FREE_MIB}MiB"
 
-REMOTE_CACHE_MANIFEST="$("${SSH[@]}" "cat '${REMOTE_CACHE}/manifest.json' 2>/dev/null" || true)"
-CACHE_STATUS="$(python3 - "${REMOTE_CACHE_MANIFEST}" "${LP_H_SHA}" "${LP_C_SHA}" <<'PY'
-import json, sys
-raw, lp_h, lp_c = sys.argv[1:4]
-if not raw.strip():
-    print("MISSING")
-    sys.exit(0)
-m = json.loads(raw)
-cnt = m.get("inputs_count")
-ph = m.get("public_header_sha256")
-rs = m.get("runtime_source_sha256")
-arch = m.get("closure_archive_sha256")
-if cnt == 177 and ph == lp_h and rs == lp_c:
-    print(f"CURRENT modules={cnt} archive_sha256={arch}")
-else:
-    print(f"STALE modules={cnt} created={m.get('created_utc')} archive_sha256={arch}")
-PY
-)"
-log "windows-runtime-cache=${CACHE_STATUS}"
+CACHE_OK=0
+if CACHE_VERDICT="$(python3 "${VERIFIER}" verify-remote-cache \
+      --local-prov "${LOCAL_PROV_JSON}" \
+      --remote-probe "${REMOTE_PROBE_JSON}" 2>&1)"; then
+  CACHE_OK=1
+  log "windows-runtime-cache=${CACHE_VERDICT}"
+else
+  log "windows-runtime-cache=REJECTED (${CACHE_VERDICT})"
+fi
 
 if [[ "${PREFLIGHT_ONLY}" == 1 ]]; then
   log "preflight-only complete"
@@ -147,27 +293,18 @@ if [[ "${MIN_FREE_MIB}" -gt 0 && "${MEM_FREE_MIB}" -lt "${MIN_FREE_MIB}" ]]; the
   exit 75
 fi
 
-if [[ "${CACHE_STATUS}" != CURRENT* ]]; then
-  die "remote Windows closure archive is ${CACHE_STATUS}; rebuild ${REMOTE_CACHE}/libComponentEntry2Closure.a for the 177-module HEAD closure (build_windows_runtime.sh --jobs 1) before linking"
+if [[ "${CACHE_OK}" != 1 ]]; then
+  die "remote Windows COFF closure cache failed provenance verification (${CACHE_VERDICT}); regenerate emitted closure C and rebuild ${REMOTE_CACHE}/libComponentEntry2Closure.a via build_windows_runtime.sh --jobs 1 before linking"
 fi
 
 # 3. Stage bounded source snapshot (Windows host + shared C + conformance Lean + driver + closure oleans)
-RUN_ID="run-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-STAGE="$(mktemp -d)"
-REMOTE_DIR="${REMOTE_BASE}/${RUN_ID}"
-cleanup() {
-  rm -rf "${STAGE}"
-  if [[ "${KEEP_REMOTE}" != 1 ]]; then
-    "${SSH[@]}" "rm -rf '${REMOTE_DIR}'" >/dev/null 2>&1 || true
-  fi
-}
-trap cleanup EXIT
-
-mkdir -p "${STAGE}/host" "${STAGE}/lakeport-host/native/dev" "${STAGE}/lakeport-desktop/linux" \
-         "${STAGE}/lakeport-desktop/windows/host" "${STAGE}/lakeport-desktop/windows/runtime" \
-         "${STAGE}/lean" "${STAGE}/driver" "${STAGE}/closure-lib"
+mkdir -p "${STAGE}/host" "${STAGE}/lakeport-web/host" "${STAGE}/lakeport-host/native/dev" \
+         "${STAGE}/lakeport-desktop/linux" "${STAGE}/lakeport-desktop/windows/host" \
+         "${STAGE}/lakeport-desktop/windows/runtime" "${STAGE}/lean" "${STAGE}/driver" "${STAGE}/closure-lib"
 
 cp -p "${LP_H}" "${LP_C}" "${STAGE}/host/"
+# runtime_module.c includes "../../../lakeport-web/host/lakeport.h" relative to lakeport-host/native/dev/
+cp -p "${LP_H}" "${STAGE}/lakeport-web/host/lakeport.h"
 cp -p "${REPO_ROOT}/packages/lakeport-host/native/"*.c "${REPO_ROOT}/packages/lakeport-host/native/"*.h "${STAGE}/lakeport-host/native/"
 cp -p "${REPO_ROOT}/packages/lakeport-host/native/dev/"*.c "${REPO_ROOT}/packages/lakeport-host/native/dev/"*.h "${STAGE}/lakeport-host/native/dev/"
 cp -p "${REPO_ROOT}/packages/lakeport-desktop/linux/"*.h "${STAGE}/lakeport-desktop/linux/"
@@ -194,15 +331,17 @@ fi
 "${SSH[@]}" "cat '${REMOTE_TC}/lib/lean/libleanrt.a'" > "${STAGE}/libleanrt-input.a"
 python3 "${WIN_DIR}/private_module_archive.py" "${STAGE}/libleanrt-input.a" \
   "${STAGE}/libleanrt-module.a" "${STAGE}/windows-runtime-manifest.json"
-rm -f "${STAGE}/libleanrt-input.a"
+rm -f "${STAGE}/libleanrt-input.a" "${STAGE}/remote-probe.raw"
 
 (cd "${STAGE}" && find . -type f ! -name inputs.sha256 -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > "${STAGE}/inputs.sha256"
 
 # 4. Ship snapshot & execute strictly sequential (--jobs 1) compile/audit/run on windows-dev
 "${SSH[@]}" "mkdir -p '${REMOTE_DIR}'"
+REMOTE_CREATED=1
 tar -C "${STAGE}" --owner=0 --group=0 --numeric-owner -cf - . | "${SSH[@]}" "tar -C '${REMOTE_DIR}' -xmf -"
 
 REMOTE_LOG="${OUT_DIR}/${RUN_ID}.log"
+AXIOMS_LOCAL="${OUT_DIR}/${RUN_ID}.axioms-audit.txt"
 "${SSH[@]}" "W='${REMOTE_DIR}' TC='${REMOTE_TC}' CACHE='${REMOTE_CACHE}' MIN_FREE_MIB='${MIN_FREE_MIB}' bash -s" <<'EOS' 2>&1 | tr -d '\r' | tee "${REMOTE_LOG}"
 set -euo pipefail
 cd "${W}"
@@ -248,11 +387,31 @@ done
 check_ram "lean WindowsConformanceProofAudit"
 "${LEAN}" "${WW}/lean/WindowsConformanceProofAudit.lean" > axioms-audit.txt 2>&1
 cat axioms-audit.txt
-if grep -E "sorryAx|ofReduceBool|trustCompiler|error:" axioms-audit.txt; then
-  echo "FATAL axiom audit failed (forbidden axiom or error detected)" >&2
+# Fast remote fail-closed allowlist guard (authoritative verification also runs locally via verify_windows_provenance.py)
+if grep -E "sorryAx|ofReduceBool|trustCompiler|error:|warning:" axioms-audit.txt; then
+  echo "FATAL axiom audit failed (forbidden axiom, warning, or error detected)" >&2
   exit 1
 fi
-echo "PASS [GATE4] Lean 4.35.0 proof & #print axioms audit clean (0 sorry, 0 native_decide, 0 custom axioms)"
+awk '
+  NF == 0 { next }
+  /^\x27[^\x27]+\x27 does not depend on any axioms$/ { count++; next }
+  /^\x27[^\x27]+\x27 depends on axioms: \[.*\]$/ {
+    s = $0
+    sub(/^.*\[/, "", s); sub(/\].*$/, "", s)
+    n = split(s, arr, ",")
+    for (i = 1; i <= n; i++) {
+      gsub(/^[ \t]+|[ \t]+$/, "", arr[i])
+      if (arr[i] != "" && arr[i] != "propext" && arr[i] != "Classical.choice" && arr[i] != "Quot.sound") {
+        print "FATAL disallowed axiom: " arr[i] > "/dev/stderr"
+        exit 1
+      }
+    }
+    count++; next
+  }
+  { print "FATAL unexpected axiom-audit line: " $0 > "/dev/stderr"; exit 1 }
+  END { if (count < 11) { print "FATAL expected >= 11 audited theorems, got " count > "/dev/stderr"; exit 1 } }
+' axioms-audit.txt
+echo "INFO [GATE4] remote #print axioms pre-check clean (authoritative local allowlist check runs after remote step)"
 
 # Step B: Compile generated Lean C & host objects sequentially (--jobs 1)
 LEAN_CFLAGS=(--target=x86_64-w64-windows-gnu -O2 -DNDEBUG -w -nostdinc "--sysroot=${TCW}"
@@ -356,5 +515,9 @@ WIN_W="$(cygpath -w "${W}")"
 
 echo "INFO [PNG] conformance_frame.png bytes=$(stat -c %s dist/conformance_frame.png) sha256=$(sha256sum dist/conformance_frame.png | awk '{print $1}')"
 EOS
+
+# Authoritative local allowlist verification of the remote #print axioms transcript
+"${SSH[@]}" "cat '${REMOTE_DIR}/axioms-audit.txt'" | tr -d '\r' > "${AXIOMS_LOCAL}"
+python3 "${VERIFIER}" verify-axiom-audit --audit-file "${AXIOMS_LOCAL}"
 
 log "conformance run finished; receipt log: ${REMOTE_LOG}"
