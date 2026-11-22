@@ -337,7 +337,7 @@ LP_EXPORT uint32_t lp_min_public_cap(void) { return LP_MIN_PUBLIC_CAP; }
 
 LP_EXPORT uintptr_t lp_in_buf(uint32_t handle) {
  Instance *s = lp_acquire(handle); if (!s) return 0;
- lp_mutex_lock(&s->lock); uintptr_t v = (uintptr_t)s->input_buf; lp_mutex_unlock(&s->lock);
+ lp_mutex_lock(&s->lock); uintptr_t v = s->unlinking ? 0u : (uintptr_t)s->input_buf; lp_mutex_unlock(&s->lock);
  lp_unpin(s); return v;
 }
 /* There is no BUSY state: observing the lifecycle while busy retires the instance. */
@@ -358,6 +358,20 @@ LP_EXPORT uint32_t lp_call_token(uint32_t handle) {
 }
 
 /* ---- Init (single shot) -------------------------------------------------------------------- */
+static int32_t lp_init_fail_locked(Instance *s, int32_t status) {
+    if (lp_retired_mid_call_locked(s)) {
+        lp_atomic_store_int(&s->busy, 0);
+        return LP_E_RETIRED;
+    }
+#ifdef LP_HAS_WEB_HOST
+    codec_destroy(s->codec); s->codec = NULL;
+#endif
+    s->sticky_init_status = status;
+    s->lifecycle = LP_INIT_FAILED;
+    lp_atomic_store_int(&s->busy, 0);
+    return status;
+}
+
 LP_EXPORT int32_t lp_init(uint32_t handle) {
     Instance *s = lp_acquire(handle);
     if (!s) return LP_E_INVALID_HANDLE;
@@ -401,12 +415,10 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
     if (module_state < 0) {
         lp_mutex_unlock(&g_module_lock);
         lp_mutex_lock(&s->lock);
-        s->lifecycle = LP_INIT_FAILED;
-        s->sticky_init_status = LP_E_INIT_FAILED;
-        lp_atomic_store_int(&s->busy, 0);
+        int32_t st = lp_init_fail_locked(s, LP_E_INIT_FAILED);
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
-        return LP_E_INIT_FAILED;
+        return st;
     }
     if (module_state == 0) {
         module_state = 2;
@@ -441,10 +453,7 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
             lp_cond_broadcast(&g_module_cond);
             lp_mutex_unlock(&g_module_lock);
             lp_mutex_lock(&s->lock);
-            s->sticky_init_status = LP_E_INIT_FAILED;
-            s->lifecycle = LP_INIT_FAILED;
-            lp_atomic_store_int(&s->busy, 0);
-            int32_t st = s->sticky_init_status;
+            int32_t st = lp_init_fail_locked(s, LP_E_INIT_FAILED);
             lp_mutex_unlock(&s->lock);
             lp_unpin(s);
             return st;
@@ -502,12 +511,10 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
         lp_mutex_unlock(&s->lock);
         lean_dec(created);
         lp_mutex_lock(&s->lock);
-        s->sticky_init_status = status;
-        s->lifecycle = LP_INIT_FAILED;
-        lp_atomic_store_int(&s->busy, 0);
+        int32_t st = lp_init_fail_locked(s, status);
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
-        return status;
+        return st;
     }
     if (tag != LP_EXCEPT_OK_TAG) {
         lp_abandon_locked(s, created, NULL);
@@ -1051,7 +1058,13 @@ LP_EXPORT int32_t lp_hmr_save(uint32_t handle) {
     Instance *s = lp_acquire(handle);
     if (!s) return -1;
     lp_mutex_lock(&s->lock);
-    if (lp_atomic_load_int(&s->busy) || s->lifecycle != LP_READY || !lakeport_checkpoint) {
+    if (lp_atomic_load_int(&s->busy)) {
+        int32_t r = lp_reentered_locked(s);
+        lp_mutex_unlock(&s->lock);
+        lp_unpin(s);
+        return r;
+    }
+    if (s->lifecycle != LP_READY || !lakeport_checkpoint) {
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
         return -1;
@@ -1091,7 +1104,13 @@ LP_EXPORT int32_t lp_hmr_restore(uint32_t handle, uint32_t length, uint32_t relo
     Instance *s = lp_acquire(handle);
     if (!s) return -1;
     lp_mutex_lock(&s->lock);
-    if (lp_atomic_load_int(&s->busy) || s->lifecycle != LP_READY || s->token != 0 ||
+    if (lp_atomic_load_int(&s->busy)) {
+        int32_t r = lp_reentered_locked(s);
+        lp_mutex_unlock(&s->lock);
+        lp_unpin(s);
+        return r;
+    }
+    if (s->lifecycle != LP_READY || s->token != 0 ||
         !reload || length > s->input_cap || !lakeport_restore) {
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
@@ -1138,10 +1157,11 @@ LP_EXPORT int32_t lp_hmr_restore(uint32_t handle, uint32_t length, uint32_t relo
 
     lp_mutex_lock(&s->lock);
     s->context = ctx;
+    int32_t restore_res = lp_retired_mid_call_locked(s) ? LP_E_RETIRED : 0;
     lp_atomic_store_int(&s->busy, 0);
     lp_mutex_unlock(&s->lock);
     lp_unpin(s);
-    return 0;
+    return restore_res;
 }
 #else
 LP_EXPORT int32_t lp_hmr_save(uint32_t handle) { (void)handle; return -1; }

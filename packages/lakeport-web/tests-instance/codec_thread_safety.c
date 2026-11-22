@@ -84,6 +84,7 @@ static test_atomic_int g_live_ext = 0;
 static test_atomic_int g_total_ext_created = 0;
 static test_atomic_int g_total_ext_finalized = 0;
 static test_atomic_int g_step_mode = 0; /* 0 = installed, 1 = terminal, 2 = contract */
+static test_atomic_int g_create_fail = 0; /* 0 = ok, 1 = mount error */
 
 static lean_external_class *g_ext_class = NULL;
 
@@ -119,6 +120,11 @@ lean_object *initialize_CodecThreadTest(uint8_t builtin) {
 
 lean_object *lakeport_create(lean_object *u) {
     (void)u;
+    if (test_atomic_load(&g_create_fail)) {
+        lean_object *e = lean_alloc_ctor(LP_EXCEPT_ERROR_TAG, 1, 0);
+        lean_ctor_set(e, 0, lean_box(LP_STAGE_MOUNT));
+        return e;
+    }
     lean_object *r = lean_alloc_ctor(1, 1, 0);
     lean_ctor_set(r, 0, mk_tracked_obj(128));
     return r;
@@ -308,6 +314,39 @@ static void test_codec_reentry(void) {
             assert_all_codec_exports_refuse(h);
             assert(lp_release(h) == LP_OK);
         }
+    }
+    /* Init failure after pre-init codec allocation: destroys codec state, refuses exports, leaks nothing. */
+    {
+        test_atomic_store(&g_create_fail, 1);
+        uint32_t h = lp_open();
+        assert(h != 0);
+        assert(lp_reserve(h, 256, 128, 64) == LP_OK);
+        assert(lp_codec_code(h, LP_CODE_NAT, 0, 0, 0, 0) != 0);
+        assert(lp_init(h) == LP_E_CONTEXT_MOUNT);
+        assert(lp_lifecycle(h) == LP_INIT_FAILED);
+        assert_all_codec_exports_refuse(h);
+        assert(lp_release(h) == LP_OK);
+
+        /* Reentry during a failing lp_init must keep sticky LP_RETIRED (never downgrade to LP_INIT_FAILED). */
+        uint32_t h2 = lp_open();
+        assert(h2 != 0);
+        assert(lp_reserve(h2, 256, 128, 64) == LP_OK);
+        uint32_t c2 = lp_codec_code(h2, LP_CODE_NAT, 0, 0, 0, 0);
+        assert(c2 != 0);
+        g_reenter_handle = h2;
+        g_reenter_site = 2;
+        g_reenter_op = 1;
+        g_reenter_node = c2;
+        g_reenter_nonce = 0;
+        g_reenter_observed = 12345;
+        lp_test_set_hook(codec_reenter_hook);
+        assert(lp_init(h2) == LP_E_RETIRED);
+        lp_test_set_hook(NULL);
+        assert(g_reenter_observed == 0);
+        assert(lp_lifecycle(h2) == LP_RETIRED);
+        assert_all_codec_exports_refuse(h2);
+        assert(lp_release(h2) == LP_OK);
+        test_atomic_store(&g_create_fail, 0);
     }
     assert(test_atomic_load(&g_live_ext) == 0);
 }

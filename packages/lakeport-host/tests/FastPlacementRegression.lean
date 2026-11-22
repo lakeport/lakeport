@@ -328,7 +328,7 @@ private def benchPair (label : String) (old new : HState) (iters : Nat) : IO Uni
     Complete.setKept old.forest old.forest old.forest new.forest
   let .ok base := runBatch old initial |
     throw (IO.userError s!"bench {label}: base failed")
-  -- Verify equivalence + zero fallbacks before timing
+  -- Verify equivalence + zero fallbacks before timing (also serves as 1 warmup pass)
   let cand := planPlacement base new
   let admitted := (validatePlacement base new cand).isSome
   let .ok (optDone, optPlaceOps) := placeFast base new |
@@ -337,6 +337,8 @@ private def benchPair (label : String) (old new : HState) (iters : Nat) : IO Uni
     throw (IO.userError s!"bench {label}: placeReference failed")
   unless stateEq optDone refDone do
     throw (IO.userError s!"bench {label}: state mismatch!")
+  let _ ← timeNs fun () => Complete.emit old.forest old.forest old new
+  let _ ← timeNs fun () => Complete.emitReference old.forest old.forest old new
   let mut optPlaceTimes : Array Nat := Array.mkEmpty iters
   let mut refPlaceTimes : Array Nat := Array.mkEmpty iters
   let mut optEmitTimes : Array Nat := Array.mkEmpty iters
@@ -354,16 +356,18 @@ private def benchPair (label : String) (old new : HState) (iters : Nat) : IO Uni
   let sRefP := sortNat refPlaceTimes
   let sOptE := sortNat optEmitTimes
   let sRefE := sortNat refEmitTimes
-  let p50OptP := percentile sOptP 1 2 / 1000
-  let p95OptP := percentile sOptP 95 100 / 1000
-  let p50RefP := percentile sRefP 1 2 / 1000
-  let p95RefP := percentile sRefP 95 100 / 1000
-  let p50OptE := percentile sOptE 1 2 / 1000
-  let p95OptE := percentile sOptE 95 100 / 1000
-  let p50RefE := percentile sRefE 1 2 / 1000
-  let p95RefE := percentile sRefE 95 100 / 1000
-  IO.println s!"BENCH {label} | admitted={admitted} | ops opt={optPlaceOps.length} ref={refPlaceOps.length} | place_us opt(p50={p50OptP},p95={p95OptP}) ref(p50={p50RefP},p95={p95RefP}) | emit_us opt(p50={p50OptE},p95={p95OptE}) ref(p50={p50RefE},p95={p95RefE})"
+  let fmtStats (s : Array Nat) : String :=
+    let lo := s.getD 0 0 / 1000
+    let p50 := percentile s 1 2 / 1000
+    let hi := s.getD (s.size - 1) 0 / 1000
+    if s.size ≥ 20 then
+      let p95 := percentile s 95 100 / 1000
+      s!"min={lo},p50={p50},p95={p95},max={hi}"
+    else
+      s!"min={lo},p50={p50},p95=n/a(n={s.size}),max={hi}"
+  IO.println s!"BENCH {label} | n_samples={iters} | admitted={admitted} | ops opt={optPlaceOps.length} ref={refPlaceOps.length} | place_us opt({fmtStats sOptP}) ref({fmtStats sRefP}) | emit_us opt({fmtStats sOptE}) ref({fmtStats sRefE})"
   IO.println s!"  RAW_PLACE_OPT_US=[{formatSamples optPlaceTimes}] RAW_PLACE_REF_US=[{formatSamples refPlaceTimes}]"
+  IO.println s!"  RAW_EMIT_OPT_US=[{formatSamples optEmitTimes}] RAW_EMIT_REF_US=[{formatSamples refEmitTimes}]"
 
 private def mkNestedWorkloads (n groups : Nat) : HState × HState := Id.run do
   let perGroup := n / groups
@@ -382,7 +386,7 @@ private def mkNestedWorkloads (n groups : Nat) : HState × HState := Id.run do
 private def runBenchmarks : IO Unit := do
   let p0 := mkNodeId 0
   for n in [100, 500, 2000] do
-    let iters := if n ≤ 100 then 15 else if n ≤ 500 then 7 else 5
+    let iters := if n ≤ 100 then 25 else if n ≤ 500 then 20 else 10
     let items := mkItems n 1
     let old := mkContainerState p0 items.toList (n + 1) (n * 2 + 1000)
     benchPair s!"n={n} noop" old old iters

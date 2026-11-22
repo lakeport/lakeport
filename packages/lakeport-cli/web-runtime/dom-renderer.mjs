@@ -105,6 +105,8 @@ export class DomRenderer {
   #pendingFocus = [];
   #pendingDialogs = [];
   #pendingSelects = [];
+  #pendingCompositionEnds = [];
+  #suppressMoveFocusEvents = false;
   constructor(container, { document = container?.ownerDocument ?? globalThis.document, onPress = () => {},
     onInput = () => {}, onDrop = () => {}, onElementEvent = null, onCompositionEnd = null, onWarning = () => {}, nativeViews = null, ssgMode = false } = {}) {
     if (!container) throw new TypeError('DomRenderer needs a container element');
@@ -128,7 +130,7 @@ export class DomRenderer {
     this.over = null;
     this.suppressClickUntil = 0;
     this.lastHydration = null;
-    this.stats = { commits: 0, created: 0, removed: 0, styled: 0, retagged: 0, moved: 0, hydrated: 0, hydratedEmptyTextAnchors: 0, staleRemoved: 0,
+    this.stats = { commits: 0, created: 0, removed: 0, styled: 0, retagged: 0, moved: 0, movedAtomic: 0, movedFallback: 0, hydrated: 0, hydratedEmptyTextAnchors: 0, staleRemoved: 0,
       drops: 0, pointerDrags: 0 };
     this.#listen();
   }
@@ -146,6 +148,7 @@ export class DomRenderer {
     this.#pendingFocus.length = 0;
     this.#pendingDialogs.length = 0;
     this.#pendingSelects.length = 0;
+    this.#pendingCompositionEnds.length = 0;
   }
 
   #unlisten() {
@@ -198,6 +201,10 @@ export class DomRenderer {
         if (cmd.kind === 'focus') this.focus(cmd.targetId);
         else if (cmd.kind === 'blur') this.blur(cmd.targetId);
       }
+    }
+    const compEnds = this.#pendingCompositionEnds.splice(0);
+    for (const id of compEnds) {
+      this.onCompositionEnd?.(id);
     }
   }
 
@@ -862,11 +869,13 @@ export class DomRenderer {
       this.#emitElement(n, kind, { key: String(e.key ?? ''), code: String(e.code ?? ''), repeat: Boolean(e.repeat), modifiers: modifiers(e) });
     });
     el.addEventListener('focus', () => {
+      if (this.#suppressMoveFocusEvents) return;
       if (this.#lastModality === 'keyboard') el.setAttribute('data-focus-visible', 'true');
       else el.removeAttribute('data-focus-visible');
       this.#emitElement(n, 'focus', null);
     });
     el.addEventListener('blur', () => {
+      if (this.#suppressMoveFocusEvents) return;
       el.removeAttribute('data-focus-visible');
       this.#emitElement(n, 'blur', null);
     });
@@ -986,12 +995,7 @@ export class DomRenderer {
         }
         n.parentId = op.parent;
         if (op.parent === null) {
-          const parent = this.container;
-          if (parent.childNodes[op.index] !== n.el) { // moving a node already in place would blur a focused input
-            n.el.remove();
-            parent.insertBefore(n.el, parent.childNodes[op.index] ?? null);
-            this.stats.moved++;
-          }
+          this.#moveDomChild(this.container, n.el, op.index);
         } else {
           const pNode = this.#need(op.parent);
           const curIdx = pNode.lpChildren.indexOf(n.id);
@@ -1001,18 +1005,122 @@ export class DomRenderer {
           if (pNode.nativeMounted || pNode.tag === 'img' || pNode.tag === 'hr') {
             if (n.el.parentNode) n.el.remove();
           } else {
-            const parent = pNode.el;
-            if (parent.childNodes[op.index] !== n.el) { // moving a node already in place would blur a focused input
-              n.el.remove();
-              parent.insertBefore(n.el, parent.childNodes[op.index] ?? null);
-              this.stats.moved++;
-            }
+            this.#moveDomChild(pNode.el, n.el, op.index);
           }
         }
         break;
       }
       default: throw new Error(`unknown op ${op.type}`);
     }
+  }
+
+  /**
+   * Place `el` at post-detach child index `index` under `parent`.
+   * Prefers WHATWG atomic `parent.moveBefore` when supported and valid (preserving focus,
+   * selection, scroll offsets, and live IME composition across DOM reorder/reparenting).
+   * Falls back to detach + `insertBefore` with focus/selection/scroll restoration when
+   * `moveBefore` is unavailable or rejected; note that this compatibility fallback cannot
+   * keep a native browser IME composition session open across DOM detachment.
+   */
+  #moveDomChild(parent, el, index) {
+    const children = parent.childNodes;
+    const len = children.length;
+    const clamped = Math.max(0, index);
+    if (children[clamped] === el) return;
+    let curPos = -1;
+    for (let i = 0; i < len; i++) {
+      if (children[i] === el) { curPos = i; break; }
+    }
+    let ref;
+    if (curPos >= 0) {
+      const target = Math.min(clamped, len - 1);
+      if (target === curPos) return;
+      ref = target < curPos ? (children[target] ?? null) : (children[target + 1] ?? null);
+    } else {
+      ref = children[clamped] ?? null;
+    }
+
+    if (
+      typeof parent.moveBefore === 'function' &&
+      el.isConnected &&
+      parent.isConnected &&
+      el.parentNode !== null &&
+      typeof el.getRootNode === 'function' &&
+      typeof parent.getRootNode === 'function' &&
+      el.getRootNode() === parent.getRootNode()
+    ) {
+      try {
+        parent.moveBefore(el, ref);
+        this.stats.moved++;
+        this.stats.movedAtomic++;
+        return;
+      } catch {
+        // Fall through to compatibility move when the engine rejects moveBefore.
+      }
+    }
+
+    const doc = this.document;
+    const active = doc?.activeElement ?? null;
+    const containsActive = Boolean(
+      active && (active === el || (typeof el.contains === 'function' && el.contains(active)))
+    );
+    let sel = null;
+    if (containsActive) {
+      try {
+        if (typeof active.selectionStart === 'number' && typeof active.selectionEnd === 'number') {
+          sel = [active.selectionStart, active.selectionEnd, active.selectionDirection ?? 'none'];
+        }
+      } catch { sel = null; }
+    }
+    const scrolls = [];
+    const recordScroll = (nodeEl) => {
+      const sx = Number(nodeEl?.scrollLeft ?? 0);
+      const sy = Number(nodeEl?.scrollTop ?? 0);
+      if ((Number.isFinite(sx) && sx !== 0) || (Number.isFinite(sy) && sy !== 0)) {
+        scrolls.push([nodeEl, Number.isFinite(sx) ? sx : 0, Number.isFinite(sy) ? sy : 0]);
+      }
+    };
+    if (el.nodeType === 1) {
+      recordScroll(el);
+      if (typeof el.querySelectorAll === 'function') {
+        try {
+          for (const desc of el.querySelectorAll('*')) recordScroll(desc);
+        } catch { /* synthetic DOM without universal selector */ }
+      }
+    }
+
+    const wasConnected = Boolean(el.parentNode !== null);
+    this.#suppressMoveFocusEvents = true;
+    try {
+      if (typeof el.remove === 'function') el.remove();
+      parent.insertBefore(el, parent.childNodes[clamped] ?? null);
+      if (wasConnected) {
+        // Detaching a live DOM node aborts native IME composition ranges in engines such
+        // as Blink without necessarily firing `compositionend`. Clear any still-true
+        // `node.composing` inside the detached subtree so future `input` events are not
+        // permanently wedged while preserving `el.value` (unreported draft text).
+        for (const node of this.nodes.values()) {
+          if (node.composing && node.el && (node.el === el || (typeof el.contains === 'function' && el.contains(node.el)))) {
+            node.composing = false;
+            this.#pendingCompositionEnds.push(node.id);
+          }
+        }
+      }
+      for (const [nodeEl, sx, sy] of scrolls) {
+        try { nodeEl.scrollLeft = sx; } catch {}
+        try { nodeEl.scrollTop = sy; } catch {}
+      }
+      if (containsActive && doc?.activeElement !== active && active.isConnected && typeof active.focus === 'function') {
+        try { active.focus({ preventScroll: true }); } catch {}
+        if (sel && typeof active.setSelectionRange === 'function') {
+          try { active.setSelectionRange(sel[0], sel[1], sel[2]); } catch {}
+        }
+      }
+    } finally {
+      this.#suppressMoveFocusEvents = false;
+    }
+    this.stats.moved++;
+    this.stats.movedFallback++;
   }
 
   #need(id) {

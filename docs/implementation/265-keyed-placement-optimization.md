@@ -1,4 +1,6 @@
-# 264: Validated Indexed/LIS Keyed-Child Placement Optimization
+# 265: Validated Indexed/LIS Keyed-Child Placement Optimization
+
+> **Relocation record**: Relocated from unpublished `docs/implementation/264-keyed-placement-optimization.md` (pre-rename SHA256: `68d28a94435d8d2147999ad96c8d2e9bad394e24b2e59602251eb63fd38e6a9f`) to `docs/implementation/265-keyed-placement-optimization.md` to resolve the unpublished doc-ID `264` collision with `docs/implementation/264-runtime-codec-thread-safety-evidence.md`. All original measured receipts and timings below are preserved verbatim (see `266-runtime-renderer-integration-validation.md` for independent integration re-verification and sample-size classification).
 
 ## Summary
 
@@ -38,7 +40,7 @@ Auditing `CompleteDiff.lean`, `Diff/Placement.lean`, `Presentation.lean`, `TextI
   1. Valid batch execution to the exact target `HState` (`emit_trace`, `compatible_emit_correct`, `compatible_emit_actual_correct`, `emit_success_valid`),
   2. Exact ordered `physicalWrites` footprint (`Complete.emit_writes`) and `physicalInitializations` footprint (`Complete.emit_initializations`, `Complete.no_initialization_kept`),
   3. Allocation-exhaustion-only refusal and atomic prior-state retention on error,
-  4. Native/DOM focus preservation: moving a focused DOM node blurs it (`dom-renderer.mjs:990,1005`), so reducing `.place` moves from `N-1` to `1` strictly improves focus preservation on stationary controls.
+  4. Native/DOM focus, selection, scroll, and IME behavior *(integration validation correction)*: reducing `.place` ops from `N-1` to `1` does **not** universally improve focus under destructive DOM removal/reinsertion (`n.el.remove(); parent.insertBefore(...)`). Specifically, on head-to-tail `[A, B, ..., N] -> [B, ..., N, A]`, the reference left-to-right planner leaves `A` stationary and moves `B..N`, whereas LIS leaves `B..N` stationary and moves `A`; thus under destructive DOM moves, LIS preserves focus/selection/scroll/IME on `B..N` (which reference blurred) **but blurs a focused first item `A`** (which reference kept stationary). Preserving focus/selection/scroll across both moved and stationary items requires state-preserving DOM movement in `packages/lakeport-cli/web-runtime/dom-renderer.mjs` (`#moveDomChild`): preferring WHATWG atomic `parent.moveBefore` where supported (which preserves focus, selection, scroll offsets, and live IME composition across DOM reorder) and falling back to detach/`insertBefore` with focus, selection, and scroll restoration when `moveBefore` is unavailable or rejected (honest limit: the non-`moveBefore` fallback preserves uncommitted `el.value` and restores focus/selection/scroll, but cannot keep a native browser IME composition session open across DOM detachment). Lean `HState` proofs alone do not establish browser focus or IME behavior; real-browser verification is a separate gate.
 - Existing kernel `by decide` unit tests in `packages/lakeport-host/tests/RendererLayerB.lean:22-23` (`[i1, i2] -> [i2, i1]` emitting `[.place i2 (some i0) 0]` and no-op emitting `[]`) are preserved verbatim by standard patience-sorting LIS tie-breaking.
 
 ### Counterexample Verification Against Unmerged Research Note
