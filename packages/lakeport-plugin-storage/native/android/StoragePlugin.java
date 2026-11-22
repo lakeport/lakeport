@@ -3,7 +3,9 @@ package dev.lakeport.plugins.storage;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteProgram;
 import android.database.sqlite.SQLiteStatement;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -14,6 +16,10 @@ import dev.lakeport.runtime.plugin.LakeportPluginEventSink;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -33,7 +39,10 @@ import org.json.JSONObject;
  *   <li>Secure KV: {@code AndroidKeyStore} AES-256-GCM key wrapping ciphertext stored in private
  *       {@code SharedPreferences}.</li>
  *   <li>Embedded SQLite: {@link SQLiteDatabase} executed on a dedicated single-thread
- *       {@link ExecutorService} with typed parameter binding, WAL mode, atomic transactions, and
+ *       {@link ExecutorService} with strict RFC 8259 JSON token parsing (bypassing
+ *       {@code org.json.JSONObject} double coercion), V1 safe-53 fail-closed enforcement, V2
+ *       lossless signed 64-bit canonical decimal integer wire encoding, typed parameter binding
+ *       for both queries and statements, WAL mode, atomic transactions, and
  *       {@code PRAGMA user_version} migrations.</li>
  * </ul>
  */
@@ -43,6 +52,20 @@ public final class StoragePlugin implements LakeportPlugin {
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int GCM_TAG_BITS = 128;
 
+    private static final long JS_SAFE_INT_MIN = -9_007_199_254_740_991L;
+    private static final long JS_SAFE_INT_MAX =  9_007_199_254_740_991L;
+    private static final int MAX_SQL_BYTES = 262_144;
+    private static final int MAX_PARAMS = 256;
+    private static final int MAX_TX_STATEMENTS = 256;
+    private static final int MAX_MIGRATIONS = 256;
+    private static final long MAX_MIGRATION_VERSION = 1_000_000L;
+    private static final long MAX_BUSY_TIMEOUT_MS = 60_000L;
+
+    private static final int ERR_NOT_IMPLEMENTED = 1;
+    private static final int ERR_INVALID_ARGS = 3;
+    private static final int ERR_UNAVAILABLE = 4;
+    private static final int ERR_RUNTIME = 6;
+
     private final ExecutorService sqliteExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "lakeport-storage-sqlite");
         t.setDaemon(true);
@@ -51,6 +74,459 @@ public final class StoragePlugin implements LakeportPlugin {
     private final ConcurrentHashMap<String, SQLiteDatabase> openDbs = new ConcurrentHashMap<>();
     private final AtomicLong dbSeq = new AtomicLong(0);
 
+    private static final class PluginError extends Exception {
+        final int code;
+        PluginError(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    // ---------------- Strict RFC 8259 JSON & Canonical Int64 Codec ----------------
+
+    private static final class JVal {
+        enum Kind { NULL, BOOL, NUM, STR, ARR, OBJ }
+        final Kind kind;
+        final boolean boolVal;
+        final String strOrNum;
+        final List<JVal> arr;
+        final Map<String, JVal> obj;
+
+        private JVal(Kind kind, boolean boolVal, String strOrNum, List<JVal> arr, Map<String, JVal> obj) {
+            this.kind = kind;
+            this.boolVal = boolVal;
+            this.strOrNum = strOrNum;
+            this.arr = arr;
+            this.obj = obj;
+        }
+
+        static JVal ofNull() { return new JVal(Kind.NULL, false, null, null, null); }
+        static JVal ofBool(boolean b) { return new JVal(Kind.BOOL, b, null, null, null); }
+        static JVal ofNum(String tok) { return new JVal(Kind.NUM, false, tok, null, null); }
+        static JVal ofStr(String s) { return new JVal(Kind.STR, false, s, null, null); }
+        static JVal ofArr(List<JVal> a) { return new JVal(Kind.ARR, false, null, a, null); }
+        static JVal ofObj(Map<String, JVal> o) { return new JVal(Kind.OBJ, false, null, null, o); }
+
+        JVal get(String key) { return kind == Kind.OBJ ? obj.get(key) : null; }
+        String getString(String key) {
+            JVal v = get(key);
+            return (v != null && v.kind == Kind.STR) ? v.strOrNum : null;
+        }
+    }
+
+    private static final class StrictJsonParser {
+        private final String s;
+        private int pos = 0;
+
+        StrictJsonParser(String s) {
+            this.s = s != null ? s : "";
+        }
+
+        JVal parseDocument() {
+            JVal v = parseValue(0);
+            if (v == null) return null;
+            skipWs();
+            return pos == s.length() ? v : null;
+        }
+
+        private void skipWs() {
+            while (pos < s.length()) {
+                char c = s.charAt(pos);
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') pos++;
+                else break;
+            }
+        }
+
+        private JVal parseValue(int depth) {
+            if (depth > 32) return null;
+            skipWs();
+            if (pos >= s.length()) return null;
+            char c = s.charAt(pos);
+            if (c == '"') {
+                String str = parseString();
+                return str != null ? JVal.ofStr(str) : null;
+            }
+            if (c == '{') return parseObject(depth + 1);
+            if (c == '[') return parseArray(depth + 1);
+            if (c == 't' && s.startsWith("true", pos)) { pos += 4; return JVal.ofBool(true); }
+            if (c == 'f' && s.startsWith("false", pos)) { pos += 5; return JVal.ofBool(false); }
+            if (c == 'n' && s.startsWith("null", pos)) { pos += 4; return JVal.ofNull(); }
+            if (c == '-' || (c >= '0' && c <= '9')) {
+                String tok = parseNumberToken();
+                return tok != null ? JVal.ofNum(tok) : null;
+            }
+            return null;
+        }
+
+        private String parseString() {
+            if (pos >= s.length() || s.charAt(pos) != '"') return null;
+            pos++;
+            StringBuilder sb = new StringBuilder();
+            while (pos < s.length()) {
+                char c = s.charAt(pos++);
+                if (c == '"') return sb.toString();
+                if (c < 0x20) return null;
+                if (c == '\\') {
+                    if (pos >= s.length()) return null;
+                    char esc = s.charAt(pos++);
+                    switch (esc) {
+                        case '"': sb.append('"'); break;
+                        case '\\': sb.append('\\'); break;
+                        case '/': sb.append('/'); break;
+                        case 'b': sb.append('\b'); break;
+                        case 'f': sb.append('\f'); break;
+                        case 'n': sb.append('\n'); break;
+                        case 'r': sb.append('\r'); break;
+                        case 't': sb.append('\t'); break;
+                        case 'u':
+                            if (pos + 4 > s.length()) return null;
+                            int code = 0;
+                            for (int i = 0; i < 4; i++) {
+                                char h = s.charAt(pos++);
+                                int d = Character.digit(h, 16);
+                                if (d < 0) return null;
+                                code = (code << 4) | d;
+                            }
+                            sb.append((char) code);
+                            break;
+                        default:
+                            return null;
+                    }
+                } else {
+                    sb.append(c);
+                }
+            }
+            return null;
+        }
+
+        private String parseNumberToken() {
+            int start = pos;
+            if (pos < s.length() && s.charAt(pos) == '-') pos++;
+            if (pos >= s.length()) return null;
+            char c = s.charAt(pos);
+            if (c == '0') {
+                pos++;
+                if (pos < s.length() && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') return null;
+            } else if (c >= '1' && c <= '9') {
+                while (pos < s.length() && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+            } else {
+                return null;
+            }
+            if (pos < s.length() && s.charAt(pos) == '.') {
+                pos++;
+                if (pos >= s.length() || s.charAt(pos) < '0' || s.charAt(pos) > '9') return null;
+                while (pos < s.length() && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+            }
+            if (pos < s.length() && (s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
+                pos++;
+                if (pos < s.length() && (s.charAt(pos) == '+' || s.charAt(pos) == '-')) pos++;
+                if (pos >= s.length() || s.charAt(pos) < '0' || s.charAt(pos) > '9') return null;
+                while (pos < s.length() && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+            }
+            return s.substring(start, pos);
+        }
+
+        private JVal parseArray(int depth) {
+            pos++; // '['
+            skipWs();
+            List<JVal> arr = new ArrayList<>();
+            if (pos < s.length() && s.charAt(pos) == ']') {
+                pos++;
+                return JVal.ofArr(arr);
+            }
+            while (pos < s.length()) {
+                JVal elem = parseValue(depth);
+                if (elem == null) return null;
+                arr.add(elem);
+                skipWs();
+                if (pos >= s.length()) return null;
+                char next = s.charAt(pos);
+                if (next == ',') { pos++; continue; }
+                if (next == ']') { pos++; return JVal.ofArr(arr); }
+                return null;
+            }
+            return null;
+        }
+
+        private JVal parseObject(int depth) {
+            pos++; // '{'
+            skipWs();
+            Map<String, JVal> obj = new LinkedHashMap<>();
+            if (pos < s.length() && s.charAt(pos) == '}') {
+                pos++;
+                return JVal.ofObj(obj);
+            }
+            while (pos < s.length()) {
+                skipWs();
+                String key = parseString();
+                if (key == null) return null;
+                skipWs();
+                if (pos >= s.length() || s.charAt(pos) != ':') return null;
+                pos++;
+                JVal val = parseValue(depth);
+                if (val == null) return null;
+                obj.put(key, val);
+                skipWs();
+                if (pos >= s.length()) return null;
+                char next = s.charAt(pos);
+                if (next == ',') { pos++; continue; }
+                if (next == '}') { pos++; return JVal.ofObj(obj); }
+                return null;
+            }
+            return null;
+        }
+    }
+
+    private static boolean isJsSafeInt64(long v) {
+        return v >= JS_SAFE_INT_MIN && v <= JS_SAFE_INT_MAX;
+    }
+
+    private static Long parseCanonicalInt64(String s) {
+        if (s == null || s.isEmpty()) return null;
+        if (s.charAt(0) == '0') {
+            return s.length() == 1 ? 0L : null;
+        }
+        int idx = 0;
+        boolean neg = false;
+        if (s.charAt(idx) == '-') {
+            neg = true;
+            idx++;
+        }
+        if (idx >= s.length()) return null;
+        char first = s.charAt(idx);
+        if (first < '1' || first > '9') return null;
+        int digits = s.length() - idx;
+        if (digits > 19) return null;
+        // Accumulate as negative signed long to safely represent Long.MIN_VALUE without overflow.
+        long limit = neg ? Long.MIN_VALUE : -Long.MAX_VALUE;
+        long multmin = limit / 10L;
+        long acc = 0L;
+        while (idx < s.length()) {
+            char c = s.charAt(idx++);
+            if (c < '0' || c > '9') return null;
+            int d = c - '0';
+            if (acc < multmin) return null;
+            acc *= 10L;
+            if (acc < limit + d) return null;
+            acc -= d;
+        }
+        return neg ? acc : -acc;
+    }
+
+    private static int b64Val(char c) {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    }
+
+    private static byte[] decodeStrictBase64(String s) {
+        if (s == null) return null;
+        if (s.isEmpty()) return new byte[0];
+        int n = s.length();
+        if ((n % 4) != 0) return null;
+        int pad = 0;
+        if (s.charAt(n - 1) == '=') pad++;
+        if (n >= 2 && s.charAt(n - 2) == '=') pad++;
+        for (int i = 0; i < n - pad; i++) {
+            if (b64Val(s.charAt(i)) < 0) return null;
+        }
+        if (pad == 1 && (b64Val(s.charAt(n - 2)) & 0x03) != 0) return null;
+        if (pad == 2 && (b64Val(s.charAt(n - 3)) & 0x0F) != 0) return null;
+        try {
+            return Base64.decode(s, Base64.DEFAULT);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String jsonEscape(String s) {
+        StringBuilder sb = new StringBuilder();
+        sb.append('"');
+        if (s != null) {
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                switch (c) {
+                    case '"': sb.append("\\\""); break;
+                    case '\\': sb.append("\\\\"); break;
+                    case '\b': sb.append("\\b"); break;
+                    case '\f': sb.append("\\f"); break;
+                    case '\n': sb.append("\\n"); break;
+                    case '\r': sb.append("\\r"); break;
+                    case '\t': sb.append("\\t"); break;
+                    default:
+                        if (c < 0x20) sb.append(String.format(Locale.US, "\\u%04x", (int) c));
+                        else sb.append(c);
+                        break;
+                }
+            }
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    // ---------------- Typed SQLite Parameters ----------------
+
+    private static final class BoundParam {
+        enum Kind { NULL, INT64, REAL, TEXT, BLOB }
+        final Kind kind;
+        final long i64;
+        final double real;
+        final String text;
+        final byte[] blob;
+
+        private BoundParam(Kind kind, long i64, double real, String text, byte[] blob) {
+            this.kind = kind;
+            this.i64 = i64;
+            this.real = real;
+            this.text = text;
+            this.blob = blob;
+        }
+
+        static BoundParam ofNull() { return new BoundParam(Kind.NULL, 0L, 0.0, null, null); }
+        static BoundParam ofInt64(long v) { return new BoundParam(Kind.INT64, v, 0.0, null, null); }
+        static BoundParam ofReal(double d) { return new BoundParam(Kind.REAL, 0L, d, null, null); }
+        static BoundParam ofText(String s) { return new BoundParam(Kind.TEXT, 0L, 0.0, s, null); }
+        static BoundParam ofBlob(byte[] b) { return new BoundParam(Kind.BLOB, 0L, 0.0, null, b); }
+    }
+
+    private static List<BoundParam> decodeParamsChecked(JVal raw, int wireVersion) throws PluginError {
+        List<BoundParam> out = new ArrayList<>();
+        if (raw == null) return out;
+        if (raw.kind != JVal.Kind.ARR) {
+            throw new PluginError(ERR_INVALID_ARGS, "params must be a JSON array");
+        }
+        if (raw.arr.size() > MAX_PARAMS) {
+            throw new PluginError(ERR_INVALID_ARGS, "params exceeds maximum count (256)");
+        }
+        for (int i = 0; i < raw.arr.size(); i++) {
+            JVal elem = raw.arr.get(i);
+            if (elem == null || elem.kind != JVal.Kind.OBJ) {
+                throw new PluginError(ERR_INVALID_ARGS, "param " + i + " must be an object");
+            }
+            String tag = elem.getString("t");
+            if (tag == null) {
+                throw new PluginError(ERR_INVALID_ARGS, "param " + i + " missing string tag 't'");
+            }
+            if ("null".equals(tag)) {
+                JVal vv = elem.get("v");
+                if (vv != null && vv.kind != JVal.Kind.NULL) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " null tag must not carry non-null value");
+                }
+                out.add(BoundParam.ofNull());
+            } else if ("int".equals(tag)) {
+                if (wireVersion != 1) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " uses legacy 'int' tag on v2 wire; use 'int64'");
+                }
+                JVal vv = elem.get("v");
+                if (vv == null || vv.kind != JVal.Kind.NUM) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int' requires JSON number token");
+                }
+                Long val = parseCanonicalInt64(vv.strOrNum);
+                if (val == null) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int' requires canonical JSON integer token");
+                }
+                if (!isJsSafeInt64(val)) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " integer exceeds V1 IEEE-754 safe range [-2^53+1, 2^53-1]; use v2 wire");
+                }
+                out.add(BoundParam.ofInt64(val));
+            } else if ("int64".equals(tag)) {
+                if (wireVersion != 2) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " uses 'int64' tag on v1 wire; negotiate v2 wire");
+                }
+                String str = elem.getString("v");
+                Long val = parseCanonicalInt64(str);
+                if (val == null) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int64' requires canonical signed 64-bit decimal string");
+                }
+                out.add(BoundParam.ofInt64(val));
+            } else if ("real".equals(tag)) {
+                JVal vv = elem.get("v");
+                if (vv == null || vv.kind != JVal.Kind.NUM) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'real' requires JSON number");
+                }
+                double d;
+                try {
+                    d = Double.parseDouble(vv.strOrNum);
+                } catch (NumberFormatException e) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'real' invalid number");
+                }
+                if (!Double.isFinite(d)) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'real' must be finite");
+                }
+                out.add(BoundParam.ofReal(d));
+            } else if ("text".equals(tag)) {
+                String s = elem.getString("v");
+                if (s == null) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'text' requires string 'v'");
+                }
+                out.add(BoundParam.ofText(s));
+            } else if ("blob".equals(tag)) {
+                String b64 = elem.getString("v");
+                byte[] decoded = decodeStrictBase64(b64);
+                if (decoded == null) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'blob' requires valid base64 string 'v'");
+                }
+                out.add(BoundParam.ofBlob(decoded));
+            } else {
+                throw new PluginError(ERR_INVALID_ARGS, "param " + i + " unknown SQL value tag '" + tag + "'");
+            }
+        }
+        return out;
+    }
+
+    private static void bindProgramParams(SQLiteProgram prog, List<BoundParam> params) {
+        if (params == null) return;
+        for (int i = 0; i < params.size(); i++) {
+            int idx = i + 1;
+            BoundParam p = params.get(i);
+            switch (p.kind) {
+                case NULL: prog.bindNull(idx); break;
+                case INT64: prog.bindLong(idx, p.i64); break;
+                case REAL: prog.bindDouble(idx, p.real); break;
+                case TEXT: prog.bindString(idx, p.text); break;
+                case BLOB: prog.bindBlob(idx, p.blob); break;
+            }
+        }
+    }
+
+    private static void validateSqlText(String sql) throws PluginError {
+        if (sql == null || sql.isEmpty()) {
+            throw new PluginError(ERR_INVALID_ARGS, "sql must be a non-empty string");
+        }
+        if (sql.getBytes(StandardCharsets.UTF_8).length > MAX_SQL_BYTES) {
+            throw new PluginError(ERR_INVALID_ARGS, "sql exceeds maximum byte size");
+        }
+    }
+
+    private static boolean isTransactionForbiddenSql(String sql) {
+        String s = sql.trim().toUpperCase(Locale.US);
+        return s.startsWith("PRAGMA") || s.startsWith("VACUUM") || s.startsWith("BEGIN") ||
+            s.startsWith("COMMIT") || s.startsWith("END") || s.startsWith("ROLLBACK") ||
+            s.startsWith("SAVEPOINT") || s.startsWith("RELEASE") ||
+            s.startsWith("ATTACH") || s.startsWith("DETACH");
+    }
+
+    private static String formatExecResultJson(int wireVersion, long changes, long rowId) throws PluginError {
+        if (changes < 0) {
+            throw new PluginError(ERR_RUNTIME, "SQLite reported negative changes count");
+        }
+        if (wireVersion == 1) {
+            if (!isJsSafeInt64(changes) || !isJsSafeInt64(rowId)) {
+                throw new PluginError(
+                    ERR_RUNTIME,
+                    "V1_RESULT_UNREPRESENTABLE: changes or lastInsertRowId exceeds IEEE-754 safe integer range; use v2 wire"
+                );
+            }
+            return "{\"changes\":" + changes + ",\"lastInsertRowId\":" + rowId + "}";
+        }
+        return "{\"changes\":\"" + changes + "\",\"lastInsertRowId\":\"" + rowId + "\"}";
+    }
+
+    // ---------------- Plugin Interface ----------------
+
     @Override
     public String pluginId() {
         return PLUGIN_ID;
@@ -58,7 +534,7 @@ public final class StoragePlugin implements LakeportPlugin {
 
     @Override
     public Runnable subscribe(Context context, String event, String raw, LakeportPluginEventSink sink) {
-        sink.error(1, "unknown storage event: " + event);
+        sink.error(ERR_NOT_IMPLEMENTED, "unknown storage event: " + event);
         return () -> {};
     }
 
@@ -125,38 +601,6 @@ public final class StoragePlugin implements LakeportPlugin {
         return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
     }
 
-    private static void bindStatementParams(SQLiteStatement stmt, JSONArray params) throws Exception {
-        if (params == null) return;
-        for (int i = 0; i < params.length(); i++) {
-            int idx = i + 1;
-            JSONObject p = params.getJSONObject(i);
-            String t = p.optString("t", "null");
-            if ("int".equals(t)) {
-                stmt.bindLong(idx, p.getLong("v"));
-            } else if ("real".equals(t)) {
-                stmt.bindDouble(idx, p.getDouble("v"));
-            } else if ("text".equals(t)) {
-                stmt.bindString(idx, p.getString("v"));
-            } else if ("blob".equals(t)) {
-                stmt.bindBlob(idx, Base64.decode(p.optString("v", ""), Base64.DEFAULT));
-            } else {
-                stmt.bindNull(idx);
-            }
-        }
-    }
-
-    private static String[] queryArgsToStrings(JSONArray params) throws Exception {
-        if (params == null || params.length() == 0) return new String[0];
-        String[] args = new String[params.length()];
-        for (int i = 0; i < params.length(); i++) {
-            JSONObject p = params.getJSONObject(i);
-            String t = p.optString("t", "null");
-            if ("null".equals(t)) args[i] = null;
-            else args[i] = String.valueOf(p.opt("v"));
-        }
-        return args;
-    }
-
     @Override
     public void invoke(Context context, String method, String argsJson, LakeportPluginCallback cb) {
         try {
@@ -173,13 +617,13 @@ public final class StoragePlugin implements LakeportPlugin {
                 return;
             }
             if ("secure.set.v1".equals(method)) {
-                if (context == null) { cb.reject(4, "Android Context unavailable"); return; }
+                if (context == null) { cb.reject(ERR_UNAVAILABLE, "Android Context unavailable"); return; }
                 JSONObject p = new JSONObject(argsJson);
                 String ns = p.optString("namespace", "");
                 String key = p.optString("key", "");
                 String val = p.optString("value", "");
                 if (!validNamespace(ns) || key.isEmpty() || key.length() > 256) {
-                    cb.reject(3, "invalid secure.set.v1 args"); return;
+                    cb.reject(ERR_INVALID_ARGS, "invalid secure.set.v1 args"); return;
                 }
                 String enc = encryptValue(ns, val);
                 prefsFor(context, ns).edit().putString(key, enc).apply();
@@ -187,11 +631,11 @@ public final class StoragePlugin implements LakeportPlugin {
                 return;
             }
             if ("secure.get.v1".equals(method)) {
-                if (context == null) { cb.reject(4, "Android Context unavailable"); return; }
+                if (context == null) { cb.reject(ERR_UNAVAILABLE, "Android Context unavailable"); return; }
                 JSONObject p = new JSONObject(argsJson);
                 String ns = p.optString("namespace", "");
                 String key = p.optString("key", "");
-                if (!validNamespace(ns) || key.isEmpty()) { cb.reject(3, "invalid secure.get.v1 args"); return; }
+                if (!validNamespace(ns) || key.isEmpty()) { cb.reject(ERR_INVALID_ARGS, "invalid secure.get.v1 args"); return; }
                 String enc = prefsFor(context, ns).getString(key, null);
                 JSONObject out = new JSONObject();
                 out.put("securityLevel", "encryptedPrefsKeystore");
@@ -206,11 +650,11 @@ public final class StoragePlugin implements LakeportPlugin {
                 return;
             }
             if ("secure.delete.v1".equals(method)) {
-                if (context == null) { cb.reject(4, "Android Context unavailable"); return; }
+                if (context == null) { cb.reject(ERR_UNAVAILABLE, "Android Context unavailable"); return; }
                 JSONObject p = new JSONObject(argsJson);
                 String ns = p.optString("namespace", "");
                 String key = p.optString("key", "");
-                if (!validNamespace(ns) || key.isEmpty()) { cb.reject(3, "invalid secure.delete.v1 args"); return; }
+                if (!validNamespace(ns) || key.isEmpty()) { cb.reject(ERR_INVALID_ARGS, "invalid secure.delete.v1 args"); return; }
                 SharedPreferences prefs = prefsFor(context, ns);
                 boolean existed = prefs.contains(key);
                 prefs.edit().remove(key).apply();
@@ -218,10 +662,10 @@ public final class StoragePlugin implements LakeportPlugin {
                 return;
             }
             if ("secure.keys.v1".equals(method)) {
-                if (context == null) { cb.reject(4, "Android Context unavailable"); return; }
+                if (context == null) { cb.reject(ERR_UNAVAILABLE, "Android Context unavailable"); return; }
                 JSONObject p = new JSONObject(argsJson);
                 String ns = p.optString("namespace", "");
-                if (!validNamespace(ns)) { cb.reject(3, "invalid namespace"); return; }
+                if (!validNamespace(ns)) { cb.reject(ERR_INVALID_ARGS, "invalid namespace"); return; }
                 Map<String, ?> all = prefsFor(context, ns).getAll();
                 JSONArray arr = new JSONArray();
                 for (String k : all.keySet()) arr.put(k);
@@ -229,49 +673,82 @@ public final class StoragePlugin implements LakeportPlugin {
                 return;
             }
             if ("secure.clear.v1".equals(method)) {
-                if (context == null) { cb.reject(4, "Android Context unavailable"); return; }
+                if (context == null) { cb.reject(ERR_UNAVAILABLE, "Android Context unavailable"); return; }
                 JSONObject p = new JSONObject(argsJson);
                 String ns = p.optString("namespace", "");
-                if (!validNamespace(ns)) { cb.reject(3, "invalid namespace"); return; }
+                if (!validNamespace(ns)) { cb.reject(ERR_INVALID_ARGS, "invalid namespace"); return; }
                 prefsFor(context, ns).edit().clear().apply();
                 cb.resolve("1");
                 return;
             }
-            if ("sqlite.capabilities.v1".equals(method)) {
-                JSONObject cap = new JSONObject();
-                cap.put("available", true);
-                cap.put("backend", "AndroidSQLiteDatabase");
-                cap.put("sqliteVersion", "android-system");
-                cap.put("walSupported", true);
-                cap.put("persistent", context != null);
-                cap.put("asyncWorker", true);
-                cap.put("note", "android.database.sqlite.SQLiteDatabase on dedicated worker");
-                cb.resolve(cap.toString());
+            if ("sqlite.capabilities.v1".equals(method) || "sqlite.capabilities.v2".equals(method)) {
+                boolean persistent = context != null;
+                boolean wal = persistent;
+                String res = "{\"available\":true,\"backend\":\"AndroidSQLiteDatabase\"," +
+                    "\"sqliteVersion\":\"android-system\"," +
+                    "\"walSupported\":" + (wal ? "true" : "false") + "," +
+                    "\"persistent\":" + (persistent ? "true" : "false") + "," +
+                    "\"asyncWorker\":true,\"exactInt64\":true,\"supportedWireVersions\":[1,2]," +
+                    "\"capabilityProvenance\":\"native_android_sqlite\"," +
+                    "\"unavailabilityReason\":\"\"," +
+                    "\"note\":\"android.database.sqlite.SQLiteDatabase on dedicated worker (v1 safe-53 + v2 exact int64)\"}";
+                cb.resolve(res);
                 return;
             }
             if (method.startsWith("sqlite.")) {
                 sqliteExecutor.execute(() -> handleSqlite(context, method, argsJson, cb));
                 return;
             }
-            cb.reject(1, "unknown storage method: " + method);
+            cb.reject(ERR_NOT_IMPLEMENTED, "unknown storage method: " + method);
         } catch (Exception e) {
-            cb.reject(6, String.valueOf(e.getMessage()));
+            cb.reject(ERR_RUNTIME, String.valueOf(e.getMessage()));
         }
+    }
+
+    private static int parseWireVersionSuffix(String method, String prefix) {
+        if (!method.startsWith(prefix)) return 0;
+        String suf = method.substring(prefix.length());
+        if ("v1".equals(suf)) return 1;
+        if ("v2".equals(suf)) return 2;
+        return 0;
     }
 
     private void handleSqlite(Context context, String method, String argsJson, LakeportPluginCallback cb) {
         try {
-            JSONObject p = new JSONObject(argsJson);
-            if ("sqlite.open.v1".equals(method)) {
-                String dbName = p.optString("dbName", "");
-                if (!validDbName(dbName)) { cb.reject(3, "invalid dbName"); return; }
-                boolean readOnly = p.optBoolean("readOnly", false);
-                boolean walMode = p.optBoolean("walMode", true);
+            JVal root = new StrictJsonParser(argsJson).parseDocument();
+            if (root == null || root.kind != JVal.Kind.OBJ) {
+                cb.reject(ERR_INVALID_ARGS, "invalid sqlite JSON");
+                return;
+            }
+            int openWv = parseWireVersionSuffix(method, "sqlite.open.");
+            int closeWv = parseWireVersionSuffix(method, "sqlite.close.");
+            int queryWv = parseWireVersionSuffix(method, "sqlite.query.");
+            int execWv = parseWireVersionSuffix(method, "sqlite.exec.");
+            int txWv = parseWireVersionSuffix(method, "sqlite.transaction.");
+            int migWv = parseWireVersionSuffix(method, "sqlite.migrate.");
+
+            if (openWv > 0) {
+                String dbName = root.getString("dbName");
+                if (!validDbName(dbName)) { cb.reject(ERR_INVALID_ARGS, "invalid dbName"); return; }
+                JVal roV = root.get("readOnly");
+                JVal walV = root.get("walMode");
+                JVal busyV = root.get("busyTimeoutMs");
+                if (roV != null && roV.kind != JVal.Kind.BOOL) { cb.reject(ERR_INVALID_ARGS, "readOnly must be boolean"); return; }
+                if (walV != null && walV.kind != JVal.Kind.BOOL) { cb.reject(ERR_INVALID_ARGS, "walMode must be boolean"); return; }
+                if (busyV != null) {
+                    Long b = busyV.kind == JVal.Kind.NUM ? parseCanonicalInt64(busyV.strOrNum) : null;
+                    if (b == null || b < 0 || b > MAX_BUSY_TIMEOUT_MS) {
+                        cb.reject(ERR_INVALID_ARGS, "busyTimeoutMs must be integer in 0..60000");
+                        return;
+                    }
+                }
+                boolean readOnly = roV != null && roV.boolVal;
+                boolean walMode = walV == null || walV.boolVal;
                 SQLiteDatabase db;
                 if (":memory:".equals(dbName)) {
                     db = SQLiteDatabase.create(null);
                 } else {
-                    if (context == null) { cb.reject(4, "Android Context unavailable"); return; }
+                    if (context == null) { cb.reject(ERR_UNAVAILABLE, "Android Context unavailable"); return; }
                     File dbFile = context.getDatabasePath(dbName);
                     File parent = dbFile.getParentFile();
                     if (parent != null && !parent.exists()) parent.mkdirs();
@@ -280,127 +757,242 @@ public final class StoragePlugin implements LakeportPlugin {
                     db = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null, flags);
                 }
                 db.setForeignKeyConstraintsEnabled(true);
-                if (walMode && !readOnly && !":memory:".equals(dbName)) {
+                if (readOnly) {
+                    db.execSQL("PRAGMA query_only = ON;");
+                } else if (walMode && !":memory:".equals(dbName)) {
                     db.enableWriteAheadLogging();
                 }
                 String hid = "android-db-" + dbSeq.incrementAndGet();
                 openDbs.put(hid, db);
-                cb.resolve(new JSONObject().put("handleId", hid).toString());
+                cb.resolve("{\"handleId\":" + jsonEscape(hid) + "}");
                 return;
             }
-            String hid = p.optString("handleId", "");
-            SQLiteDatabase db = openDbs.get(hid);
-            if ("sqlite.close.v1".equals(method)) {
+            String hid = root.getString("handleId");
+            if (closeWv > 0) {
+                if (hid == null || hid.isEmpty()) { cb.reject(ERR_INVALID_ARGS, "invalid handleId"); return; }
                 SQLiteDatabase removed = openDbs.remove(hid);
                 if (removed != null) removed.close();
                 cb.resolve("1");
                 return;
             }
-            if (db == null) { cb.reject(4, "unknown sqlite handleId"); return; }
-            if ("sqlite.query.v1".equals(method)) {
-                String sql = p.getString("sql");
-                String[] args = queryArgsToStrings(p.optJSONArray("params"));
-                try (Cursor c = db.rawQuery(sql, args)) {
-                    JSONArray cols = new JSONArray();
+            SQLiteDatabase db = (hid != null && !hid.isEmpty()) ? openDbs.get(hid) : null;
+            if (db == null) { cb.reject(ERR_UNAVAILABLE, "unknown sqlite handleId"); return; }
+
+            if (queryWv > 0) {
+                String sql = root.getString("sql");
+                validateSqlText(sql);
+                List<BoundParam> params = decodeParamsChecked(root.get("params"), queryWv);
+                SQLiteDatabase.CursorFactory factory = (sqLiteDatabase, masterQuery, editTable, query) -> {
+                    bindProgramParams(query, params);
+                    return new SQLiteCursor(masterQuery, editTable, query);
+                };
+                try (Cursor c = db.rawQueryWithFactory(factory, sql, null, null)) {
                     int n = c.getColumnCount();
-                    for (int i = 0; i < n; i++) cols.put(c.getColumnName(i));
-                    JSONArray rows = new JSONArray();
+                    StringBuilder out = new StringBuilder("{\"columns\":[");
+                    for (int i = 0; i < n; i++) {
+                        if (i > 0) out.append(',');
+                        out.append(jsonEscape(c.getColumnName(i)));
+                    }
+                    out.append("],\"rows\":[");
+                    boolean firstRow = true;
                     while (c.moveToNext()) {
-                        JSONArray row = new JSONArray();
+                        if (!firstRow) out.append(',');
+                        firstRow = false;
+                        out.append('[');
                         for (int i = 0; i < n; i++) {
-                            JSONObject cell = new JSONObject();
+                            if (i > 0) out.append(',');
                             int type = c.getType(i);
                             if (type == Cursor.FIELD_TYPE_INTEGER) {
-                                cell.put("t", "int").put("v", c.getLong(i));
+                                long iv = c.getLong(i);
+                                if (queryWv == 1) {
+                                    if (!isJsSafeInt64(iv)) {
+                                        throw new PluginError(
+                                            ERR_RUNTIME,
+                                            "V1_INT_OUT_OF_SAFE_RANGE: SQLite integer result exceeds IEEE-754 safe range; use sqlite.query.v2"
+                                        );
+                                    }
+                                    out.append("{\"t\":\"int\",\"v\":").append(iv).append('}');
+                                } else {
+                                    out.append("{\"t\":\"int64\",\"v\":\"").append(iv).append("\"}");
+                                }
                             } else if (type == Cursor.FIELD_TYPE_FLOAT) {
-                                cell.put("t", "real").put("v", c.getDouble(i));
+                                double dv = c.getDouble(i);
+                                if (!Double.isFinite(dv)) {
+                                    throw new PluginError(ERR_RUNTIME, "SQLite returned non-finite REAL value unrepresentable in JSON");
+                                }
+                                out.append("{\"t\":\"real\",\"v\":").append(dv).append('}');
                             } else if (type == Cursor.FIELD_TYPE_STRING) {
-                                cell.put("t", "text").put("v", c.getString(i));
+                                out.append("{\"t\":\"text\",\"v\":").append(jsonEscape(c.getString(i))).append('}');
                             } else if (type == Cursor.FIELD_TYPE_BLOB) {
-                                cell.put("t", "blob").put("v", Base64.encodeToString(c.getBlob(i), Base64.NO_WRAP));
+                                byte[] blob = c.getBlob(i);
+                                String b64 = (blob != null && blob.length > 0) ? Base64.encodeToString(blob, Base64.NO_WRAP) : "";
+                                out.append("{\"t\":\"blob\",\"v\":").append(jsonEscape(b64)).append('}');
                             } else {
-                                cell.put("t", "null");
+                                out.append("{\"t\":\"null\"}");
                             }
-                            row.put(cell);
                         }
-                        rows.put(row);
+                        out.append(']');
                     }
-                    cb.resolve(new JSONObject().put("columns", cols).put("rows", rows).toString());
+                    out.append("]}");
+                    cb.resolve(out.toString());
                 }
                 return;
             }
-            if ("sqlite.exec.v1".equals(method)) {
-                JSONObject r = execOne(db, p.getString("sql"), p.optJSONArray("params"));
-                cb.resolve(r.toString());
+
+            if (execWv > 0) {
+                String sql = root.getString("sql");
+                validateSqlText(sql);
+                List<BoundParam> params = decodeParamsChecked(root.get("params"), execWv);
+                String res = execOneChecked(db, sql, params, execWv);
+                cb.resolve(res);
                 return;
             }
-            if ("sqlite.transaction.v1".equals(method)) {
-                JSONArray stmts = p.getJSONArray("statements");
-                JSONArray results = new JSONArray();
+
+            if (txWv > 0) {
+                JVal stmtsVal = root.get("statements");
+                if (stmtsVal == null || stmtsVal.kind != JVal.Kind.ARR || stmtsVal.arr.size() > MAX_TX_STATEMENTS) {
+                    throw new PluginError(ERR_INVALID_ARGS, "invalid statements array");
+                }
+                // Pre-validate ALL statements and params BEFORE opening transaction.
+                List<String> sqls = new ArrayList<>(stmtsVal.arr.size());
+                List<List<BoundParam>> paramLists = new ArrayList<>(stmtsVal.arr.size());
+                for (int i = 0; i < stmtsVal.arr.size(); i++) {
+                    JVal st = stmtsVal.arr.get(i);
+                    if (st == null || st.kind != JVal.Kind.OBJ) {
+                        throw new PluginError(ERR_INVALID_ARGS, "statement " + i + " must be an object");
+                    }
+                    String sql = st.getString("sql");
+                    validateSqlText(sql);
+                    List<BoundParam> params = decodeParamsChecked(st.get("params"), txWv);
+                    sqls.add(sql);
+                    paramLists.add(params);
+                }
+                StringBuilder out = new StringBuilder("{\"results\":[");
                 db.beginTransactionNonExclusive();
                 try {
-                    for (int i = 0; i < stmts.length(); i++) {
-                        JSONObject st = stmts.getJSONObject(i);
-                        results.put(execOne(db, st.getString("sql"), st.optJSONArray("params")));
+                    for (int i = 0; i < sqls.size(); i++) {
+                        if (i > 0) out.append(',');
+                        out.append(execInActiveTx(db, sqls.get(i), paramLists.get(i), txWv));
                     }
                     db.setTransactionSuccessful();
                 } finally {
                     db.endTransaction();
                 }
-                cb.resolve(new JSONObject().put("results", results).toString());
+                out.append("]}");
+                cb.resolve(out.toString());
                 return;
             }
-            if ("sqlite.migrate.v1".equals(method)) {
+
+            if (migWv > 0) {
+                JVal migsVal = root.get("migrations");
+                if (migsVal == null || migsVal.kind != JVal.Kind.ARR || migsVal.arr.size() > MAX_MIGRATIONS) {
+                    throw new PluginError(ERR_INVALID_ARGS, "invalid migrations array");
+                }
+                // Pre-validate migration plan before executing anything.
+                List<Integer> versions = new ArrayList<>(migsVal.arr.size());
+                List<List<String>> migSqls = new ArrayList<>(migsVal.arr.size());
+                long lastVer = 0;
+                for (JVal m : migsVal.arr) {
+                    if (m == null || m.kind != JVal.Kind.OBJ) {
+                        throw new PluginError(ERR_INVALID_ARGS, "migration must be an object");
+                    }
+                    JVal vv = m.get("version");
+                    Long v64 = (vv != null && vv.kind == JVal.Kind.NUM) ? parseCanonicalInt64(vv.strOrNum) : null;
+                    if (v64 == null || v64 <= 0 || v64 > MAX_MIGRATION_VERSION || v64 <= lastVer) {
+                        throw new PluginError(ERR_INVALID_ARGS, "migration versions must be strictly ascending integers in 1..1000000");
+                    }
+                    lastVer = v64;
+                    JVal sts = m.get("statements");
+                    if (sts == null || sts.kind != JVal.Kind.ARR || sts.arr.isEmpty()) {
+                        throw new PluginError(ERR_INVALID_ARGS, "migration statements must be non-empty array");
+                    }
+                    List<String> list = new ArrayList<>(sts.arr.size());
+                    for (JVal sv : sts.arr) {
+                        if (sv == null || sv.kind != JVal.Kind.STR) {
+                            throw new PluginError(ERR_INVALID_ARGS, "migration statement must be string");
+                        }
+                        validateSqlText(sv.strOrNum);
+                        list.add(sv.strOrNum);
+                    }
+                    versions.add(v64.intValue());
+                    migSqls.add(list);
+                }
                 int prev = db.getVersion();
                 int current = prev;
-                JSONArray applied = new JSONArray();
-                JSONArray migs = p.getJSONArray("migrations");
-                for (int i = 0; i < migs.length(); i++) {
-                    JSONObject m = migs.getJSONObject(i);
-                    int v = m.getInt("version");
+                List<Integer> applied = new ArrayList<>();
+                for (int i = 0; i < versions.size(); i++) {
+                    int v = versions.get(i);
                     if (v <= current) continue;
-                    JSONArray stmts = m.getJSONArray("statements");
                     db.beginTransaction();
                     try {
-                        for (int j = 0; j < stmts.length(); j++) {
-                            db.execSQL(stmts.getString(j));
+                        for (String sql : migSqls.get(i)) {
+                            db.execSQL(sql);
                         }
                         db.setVersion(v);
                         db.setTransactionSuccessful();
                         current = v;
-                        applied.put(v);
+                        applied.add(v);
                     } finally {
                         db.endTransaction();
                     }
                 }
-                JSONObject out = new JSONObject();
-                out.put("previousVersion", prev);
-                out.put("currentVersion", current);
-                out.put("appliedVersions", applied);
+                StringBuilder out = new StringBuilder();
+                out.append("{\"previousVersion\":").append(prev)
+                    .append(",\"currentVersion\":").append(current)
+                    .append(",\"appliedVersions\":[");
+                for (int i = 0; i < applied.size(); i++) {
+                    if (i > 0) out.append(',');
+                    out.append(applied.get(i));
+                }
+                out.append("]}");
                 cb.resolve(out.toString());
                 return;
             }
-            cb.reject(1, "unknown sqlite method: " + method);
+            cb.reject(ERR_NOT_IMPLEMENTED, "unknown sqlite method: " + method);
+        } catch (PluginError e) {
+            cb.reject(e.code, e.getMessage());
         } catch (Exception e) {
-            cb.reject(6, String.valueOf(e.getMessage()));
+            cb.reject(ERR_RUNTIME, String.valueOf(e.getMessage()));
         }
     }
 
-    private static JSONObject execOne(SQLiteDatabase db, String sql, JSONArray params) throws Exception {
+    private static String execInActiveTx(SQLiteDatabase db, String sql, List<BoundParam> params, int wireVersion) throws PluginError {
         try (SQLiteStatement stmt = db.compileStatement(sql)) {
-            bindStatementParams(stmt, params);
-            String trimmed = sql.trim().toUpperCase();
-            long rowId = 0;
-            int changes = 0;
-            if (trimmed.startsWith("INSERT")) {
-                rowId = stmt.executeInsert();
-                changes = rowId >= 0 ? 1 : 0;
-            } else if (trimmed.startsWith("UPDATE") || trimmed.startsWith("DELETE")) {
-                changes = stmt.executeUpdateDelete();
-            } else {
+            bindProgramParams(stmt, params);
+            stmt.execute();
+        }
+        long changes = 0L;
+        long rowId = 0L;
+        try (Cursor c = db.rawQuery("SELECT changes(), last_insert_rowid()", null)) {
+            if (c.moveToFirst()) {
+                changes = c.getLong(0);
+                rowId = c.getLong(1);
+            }
+        }
+        return formatExecResultJson(wireVersion, changes, rowId);
+    }
+
+    private static String execOneChecked(SQLiteDatabase db, String sql, List<BoundParam> params, int wireVersion) throws PluginError {
+        if (db.inTransaction()) {
+            return execInActiveTx(db, sql, params, wireVersion);
+        }
+        if (isTransactionForbiddenSql(sql)) {
+            try (SQLiteStatement stmt = db.compileStatement(sql)) {
+                bindProgramParams(stmt, params);
                 stmt.execute();
             }
-            return new JSONObject().put("changes", changes).put("lastInsertRowId", rowId);
+            return formatExecResultJson(wireVersion, 0L, 0L);
         }
+        // Wrap single-statement DML in a transaction so changes()/last_insert_rowid() execute on the
+        // exact same connection AND V1 out-of-safe-53 results roll back cleanly without partial commit.
+        String result;
+        db.beginTransactionNonExclusive();
+        try {
+            result = execInActiveTx(db, sql, params, wireVersion);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return result;
     }
 }
