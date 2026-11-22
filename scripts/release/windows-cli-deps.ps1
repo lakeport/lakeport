@@ -5,8 +5,17 @@ $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 function Expand-VerifiedPackage([string]$Name, [string]$Sha256, [string[]]$Entries) {
   $Archive = Join-Path $OutDir $Name
-  $Url = "https://mirror.msys2.org/mingw/ucrt64/$Name"
-  if (-not (Test-Path $Archive)) { Invoke-WebRequest -Uri $Url -OutFile $Archive }
+  $Url = "https://repo.msys2.org/mingw/ucrt64/$Name"
+  if (-not (Test-Path $Archive)) {
+    $Partial = "$Archive.part"
+    try {
+      Invoke-WebRequest -Uri $Url -OutFile $Partial
+      Move-Item -Force $Partial $Archive
+    } catch {
+      Remove-Item $Partial -ErrorAction SilentlyContinue
+      throw "Could not download $Name from the MSYS2 package repository"
+    }
+  }
   if ((Get-FileHash -Algorithm SHA256 -Path $Archive).Hash -ne $Sha256) {
     throw "Unexpected SHA-256 for $Name"
   }
