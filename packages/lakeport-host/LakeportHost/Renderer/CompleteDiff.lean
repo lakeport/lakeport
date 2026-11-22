@@ -540,13 +540,22 @@ theorem compatible_base_invariant (semantic : HostForest) (physical : HostForest
     compatible_base_setters_edges semantic physical old new after hc hrun⟩
 
 
-def emit (semantic : HostForest) (physical : HostForest) (old new : HState) : Except Host.HostErr (List Host.Op) := do
+/-- Reference complete diff emitter using left-to-right placement (oracle/fallback reference). -/
+def emitReference (semantic : HostForest) (physical : HostForest) (old new : HState) :
+    Except Host.HostErr (List Host.Op) := do
   let initial := removeAbsent old.forest new.forest ++
     createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
   let afterBase ← runBatch old initial
-  let (afterChildren, childOps) ← fixChildren afterBase new.forest
-  let (_, rootOps) ← fixList afterChildren none 0 new.forest.rootIds
-  pure (initial ++ childOps ++ rootOps)
+  let (_, placeOps) ← placeReference afterBase new
+  pure (initial ++ placeOps)
+
+def emit (semantic : HostForest) (physical : HostForest) (old new : HState) :
+    Except Host.HostErr (List Host.Op) := do
+  let initial := removeAbsent old.forest new.forest ++
+    createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
+  let afterBase ← runBatch old initial
+  let (_, placeOps) ← placeFast afterBase new
+  pure (initial ++ placeOps)
 
 
 theorem emit_trace (semantic : HostForest) (physical : HostForest) (old new : HState) (ops : List Host.Op)
@@ -566,23 +575,38 @@ theorem emit_trace (semantic : HostForest) (physical : HostForest) (old new : HS
     unfold emit at h
     dsimp at h
     rw [hb] at h
-    cases hc : fixChildren base new.forest with
-    | error e => simp [hc, bind, Except.bind] at h
-    | ok child =>
-      obtain ⟨afterChildren, childOps⟩ := child
-      cases hr : fixList afterChildren none 0 new.forest.rootIds with
-      | error e => simp [hc, hr, bind, Except.bind] at h
-      | ok root =>
-        obtain ⟨done, rootOps⟩ := root
-        simp [hc, hr, bind, Except.bind, Except.pure, pure, Pure.pure] at h
-        subst ops
-        refine ⟨done, ?_⟩
-        have hh := fixChildren_trace base afterChildren new.forest childOps hc
-        have hrr := fixList_trace afterChildren done none 0 new.forest.rootIds rootOps hr
-        have hbatch : runBatch old (initial ++ (childOps ++ rootOps)) = .ok done := by
-          rw [runBatch_append, hb]
-          simp [runBatch_append, hh, hrr, Except.bind]
-        simpa [initial, List.append_assoc] using hbatch
+    cases hp : placeFast base new with
+    | error e => simp [hp, bind, Except.bind] at h
+    | ok pair =>
+      obtain ⟨done, placeOps⟩ := pair
+      simp [hp, bind, Except.bind, Except.pure, pure, Pure.pure] at h
+      subst ops
+      refine ⟨done, ?_⟩
+      have hplace := placeFast_trace base new done placeOps hp
+      have hbatch : runBatch old (initial ++ placeOps) = .ok done := by
+        rw [runBatch_append, hb]
+        simpa [Except.bind] using hplace
+      simpa [initial, List.append_assoc] using hbatch
+
+
+theorem compatible_emitReference_correct (semantic : HostForest) (physical : HostForest)
+    (old new : HState) (hc : Compatible old new) :
+    ∃ ops, emitReference semantic physical old new = .ok ops ∧ runBatch old ops = .ok new := by
+  let initial := removeAbsent old.forest new.forest ++
+    createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
+  obtain ⟨base, hbase, _, _, _, _, _, _, _⟩ :=
+    compatible_base_setters_success semantic physical old new hc
+  have hinv : PlacementInvariant base new :=
+    compatible_base_invariant semantic physical old new base hc hbase
+  obtain ⟨placeOps, hplace⟩ := placeReference_success base new hc.2.1 hinv
+  refine ⟨initial ++ placeOps, ?_, ?_⟩
+  · unfold emitReference
+    dsimp
+    rw [hbase]
+    simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
+  · have hpBatch := placeReference_trace base new new placeOps hplace
+    rw [runBatch_append, hbase]
+    simpa [Except.bind] using hpBatch
 
 
 theorem compatible_emit_correct (semantic : HostForest) (physical : HostForest) (old new : HState)
@@ -594,22 +618,14 @@ theorem compatible_emit_correct (semantic : HostForest) (physical : HostForest) 
     compatible_base_setters_success semantic physical old new hc
   have hinv : PlacementInvariant base new :=
     compatible_base_invariant semantic physical old new base hc hbase
-  obtain ⟨children, childOps, hchildren, hinvChildren, hkids⟩ :=
-    fixChildren_success new base hc.2.1 hinv
-  obtain ⟨rootOps, hroot⟩ :=
-    finishPlacement new children hc.2.1 hinvChildren hkids
-  refine ⟨initial ++ childOps ++ rootOps, ?_, ?_⟩
+  obtain ⟨placeOps, hplace, hpBatch, _⟩ := placeFast_success base new hc.2.1 hinv
+  refine ⟨initial ++ placeOps, ?_, ?_⟩
   · unfold emit
     dsimp
     rw [hbase]
-    simp [hchildren, hroot, bind, Except.bind, Except.pure,
-      pure, Pure.pure, initial, List.append_assoc]
-  · have hchildBatch := fixChildren_trace base children new.forest childOps hchildren
-    have hrootBatch := fixList_trace children new none 0 new.forest.rootIds
-      rootOps hroot
-    change runBatch old (initial ++ childOps ++ rootOps) = .ok new
-    rw [List.append_assoc, runBatch_append, hbase]
-    simp [runBatch_append, hchildBatch, hrootBatch, Except.bind]
+    simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
+  · rw [runBatch_append, hbase]
+    simpa [Except.bind] using hpBatch
 
 
 theorem compatible_emit_actual_correct (physical : HostForest) (actual modeled target : HState)
@@ -621,22 +637,16 @@ theorem compatible_emit_actual_correct (physical : HostForest) (actual modeled t
       runBatch actual ops = .ok target := by
   obtain ⟨base, hb, hab⟩ := actual_base_convergence physical actual modeled target ha hm hs hr
   have hinv := compatible_base_invariant actual.forest physical modeled target base hm hb
-  obtain ⟨children, childOps, hchildren, hinvChildren, hkids⟩ :=
-    fixChildren_success target base hm.2.1 hinv
-  obtain ⟨rootOps, hroot⟩ := finishPlacement target children hm.2.1 hinvChildren hkids
+  obtain ⟨placeOps, hplace, hpBatch, _⟩ := placeFast_success base target hm.2.1 hinv
   let initial := removeAbsent modeled.forest target.forest ++
     createFresh modeled.forest target.forest ++ setKept actual.forest physical modeled.forest target.forest
-  refine ⟨initial ++ childOps ++ rootOps, ?_, ?_⟩
+  refine ⟨initial ++ placeOps, ?_, ?_⟩
   · unfold emit
     dsimp
     rw [hb]
-    simp [hchildren, hroot, bind, Except.bind, Except.pure, pure, Pure.pure,
-      initial, List.append_assoc]
-  · have hchildBatch := fixChildren_trace base children target.forest childOps hchildren
-    have hrootBatch := fixList_trace children target none 0 target.forest.rootIds rootOps hroot
-    change runBatch actual (initial ++ childOps ++ rootOps) = .ok target
-    rw [List.append_assoc, runBatch_append, hab]
-    simp [runBatch_append, hchildBatch, hrootBatch, Except.bind]
+    simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
+  · rw [runBatch_append, hab]
+    simpa [Except.bind] using hpBatch
 
 theorem emit_success_valid (semantic : HostForest) (physical : HostForest) (old new : HState) (ops : List Host.Op)
     (hv : HValid old) (h : emit semantic physical old new = .ok ops) :
@@ -709,23 +719,48 @@ theorem emit_writes (semantic : HostForest) (physical : HostForest) (old new : H
     dsimp at h
     rw [hb] at h
     simp only [bind, Except.bind] at h
-    cases hc : fixChildren base new.forest with
-    | error error => simp [hc] at h
-    | ok child =>
-      obtain ⟨afterChildren, childOps⟩ := child
-      cases hr : fixList afterChildren none 0 new.forest.rootIds with
-      | error error => simp [hc, hr] at h
-      | ok root =>
-        obtain ⟨done, rootOps⟩ := root
-        simp [hc, hr, bind, Except.bind, Except.pure, pure, Pure.pure] at h
-        subst ops
-        have hchild := places_no_writes childOps
-          (fixChildren_only_places base afterChildren new.forest childOps hc)
-        have hroot := places_no_writes rootOps
-          (fixList_only_places afterChildren done none 0 new.forest.rootIds rootOps hr)
-        simp only [List.flatMap_append, hchild, hroot, List.append_nil,
-          removeAbsent_eq_map, createFresh, List.flatMap_map]
-        simp [physicalWrites, setKept_writes, flatMap_empty]
+    cases hp : placeFast base new with
+    | error error => simp [hp] at h
+    | ok pair =>
+      obtain ⟨done, placeOps⟩ := pair
+      simp [hp, bind, Except.bind, Except.pure, pure, Pure.pure] at h
+      subst ops
+      have hplace := places_no_writes placeOps
+        (placeFast_only_places base new done placeOps hp)
+      simp only [List.flatMap_append, hplace, List.append_nil,
+        removeAbsent_eq_map, createFresh, List.flatMap_map]
+      simp [physicalWrites, setKept_writes, flatMap_empty]
+
+theorem emitReference_writes (semantic : HostForest) (physical : HostForest) (old new : HState) (ops : List Op)
+    (h : emitReference semantic physical old new = .ok ops) :
+    ops.flatMap physicalWrites = expectedWrites semantic physical old.forest new.forest := by
+  let initial := removeAbsent old.forest new.forest ++
+    createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
+  cases hb : runBatch old initial with
+  | error error =>
+    dsimp [initial] at hb
+    unfold emitReference at h
+    dsimp at h
+    rw [hb] at h
+    simp only [bind, Except.bind] at h
+    cases h
+  | ok base =>
+    dsimp [initial] at hb
+    unfold emitReference at h
+    dsimp at h
+    rw [hb] at h
+    simp only [bind, Except.bind] at h
+    cases hp : placeReference base new with
+    | error error => simp [hp] at h
+    | ok pair =>
+      obtain ⟨done, placeOps⟩ := pair
+      simp [hp, bind, Except.bind, Except.pure, pure, Pure.pure] at h
+      subst ops
+      have hplace := places_no_writes placeOps
+        (placeReference_only_places base new done placeOps hp)
+      simp only [List.flatMap_append, hplace, List.append_nil,
+        removeAbsent_eq_map, createFresh, List.flatMap_map]
+      simp [physicalWrites, setKept_writes, flatMap_empty]
 
 theorem expectedWrites_no_id (semantic : HostForest) (physical old new : HostForest) (id : NodeId)
     (hsame : (old.propsOf id).bind propsInputValue? = (physical.propsOf id).bind propsInputValue?)
@@ -787,23 +822,68 @@ theorem emit_initializations (semantic : HostForest) (physical : HostForest) (ol
     dsimp at h
     rw [hb] at h
     simp only [bind, Except.bind] at h
-    cases hc : fixChildren base new.forest with
-    | error error => simp [hc] at h
-    | ok child =>
-      obtain ⟨afterChildren, childOps⟩ := child
-      cases hr : fixList afterChildren none 0 new.forest.rootIds with
-      | error error => simp [hc, hr] at h
-      | ok root =>
-        obtain ⟨done, rootOps⟩ := root
-        simp [hc, hr, bind, Except.bind, Except.pure, pure, Pure.pure] at h
-        subst ops
-        have hchild := places_no_initializations childOps
-          (fixChildren_only_places base afterChildren new.forest childOps hc)
-        have hroot := places_no_initializations rootOps
-          (fixList_only_places afterChildren done none 0 new.forest.rootIds rootOps hr)
-        simp only [List.flatMap_append, hchild, hroot, List.append_nil,
-          removeAbsent_eq_map, createFresh, List.flatMap_map]
-        simp [physicalInitializations, setKept_initializations, flatMap_empty]
+    cases hp : placeFast base new with
+    | error error => simp [hp] at h
+    | ok pair =>
+      obtain ⟨done, placeOps⟩ := pair
+      simp [hp, bind, Except.bind, Except.pure, pure, Pure.pure] at h
+      subst ops
+      have hplace := places_no_initializations placeOps
+        (placeFast_only_places base new done placeOps hp)
+      simp only [List.flatMap_append, hplace, List.append_nil,
+        removeAbsent_eq_map, createFresh, List.flatMap_map]
+      simp [physicalInitializations, setKept_initializations, flatMap_empty]
+
+theorem emitReference_initializations (semantic : HostForest) (physical : HostForest) (old new : HState) (ops : List Op)
+    (h : emitReference semantic physical old new = .ok ops) :
+    ops.flatMap physicalInitializations = (createFresh old.forest new.forest).flatMap physicalInitializations := by
+  let initial := removeAbsent old.forest new.forest ++
+    createFresh old.forest new.forest ++ setKept semantic physical old.forest new.forest
+  cases hb : runBatch old initial with
+  | error error =>
+    dsimp [initial] at hb
+    unfold emitReference at h
+    dsimp at h
+    rw [hb] at h
+    simp only [bind, Except.bind] at h
+    cases h
+  | ok base =>
+    dsimp [initial] at hb
+    unfold emitReference at h
+    dsimp at h
+    rw [hb] at h
+    simp only [bind, Except.bind] at h
+    cases hp : placeReference base new with
+    | error error => simp [hp] at h
+    | ok pair =>
+      obtain ⟨done, placeOps⟩ := pair
+      simp [hp, bind, Except.bind, Except.pure, pure, Pure.pure] at h
+      subst ops
+      have hplace := places_no_initializations placeOps
+        (placeReference_only_places base new done placeOps hp)
+      simp only [List.flatMap_append, hplace, List.append_nil,
+        removeAbsent_eq_map, createFresh, List.flatMap_map]
+      simp [physicalInitializations, setKept_initializations, flatMap_empty]
+
+/-- Observational refinement between active `Complete.emit` and `Complete.emitReference`:
+    on every `Compatible` transition, both succeed, reach the exact same target `HState`,
+    and produce identical ordered `physicalWrites` and `physicalInitializations`. -/
+theorem emit_refines_reference (semantic : HostForest) (physical : HostForest)
+    (old new : HState) (hc : Compatible old new) :
+    ∃ optOps refOps,
+      emit semantic physical old new = .ok optOps ∧
+      emitReference semantic physical old new = .ok refOps ∧
+      runBatch old optOps = .ok new ∧
+      runBatch old refOps = .ok new ∧
+      optOps.flatMap physicalWrites = refOps.flatMap physicalWrites ∧
+      optOps.flatMap physicalInitializations = refOps.flatMap physicalInitializations := by
+  obtain ⟨optOps, hopt, hoptRun⟩ := compatible_emit_correct semantic physical old new hc
+  obtain ⟨refOps, href, hrefRun⟩ := compatible_emitReference_correct semantic physical old new hc
+  exact ⟨optOps, refOps, hopt, href, hoptRun, hrefRun,
+    (emit_writes semantic physical old new optOps hopt).trans
+      (emitReference_writes semantic physical old new refOps href).symm,
+    (emit_initializations semantic physical old new optOps hopt).trans
+      (emitReference_initializations semantic physical old new refOps href).symm⟩
 
 theorem no_initialization_kept (semantic : HostForest) (physical old new : HState) (ops : List Op)
     (h : emit semantic physical.forest old new = .ok ops) (id : NodeId)
