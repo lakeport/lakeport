@@ -1,0 +1,27 @@
+name = "lakeport-plugin-media-device"
+version = "0.1.0"
+defaultTargets = ["LakeportMediaDevice"]
+
+[[lean_lib]]
+name = "LakeportMediaDevice"
+srcDir = "src"
+
+[lakeport.plugin]
+id = "dev.lakeport.media-device"
+nativeInputs = "native/inputs.json"
+webModule = "native/web/media-device.mjs"
+iosSwift = ["native/apple/MediaDevicePlugin.swift", "native/apple/AttachmentStore.swift", "native/apple/AttachmentBridge.swift", "native/apple/MediaViewHub.swift", "native/apple/MediaVideoView.swift", "native/apple/MediaAudio.swift", "native/apple/MediaCanvasView.swift", "native/apple/MediaWebView.swift", "native/apple/MediaCameraPicker.swift"]
+iosRegisterExprs = ["MediaDevicePlugin.register()"]
+iosFrameworks = ["Network", "AVFoundation", "CoreLocation", "CoreBluetooth", "AVKit", "WebKit", "ImageIO", "PhotosUI", "UniformTypeIdentifiers"]
+macosSwift = ["native/apple/MediaDevicePlugin.swift", "native/apple/AttachmentStore.swift", "native/apple/AttachmentBridge.swift", "native/apple/MediaViewHub.swift", "native/apple/MediaVideoView.swift", "native/apple/MediaAudio.swift", "native/apple/MediaCanvasView.swift", "native/apple/MediaWebView.swift", "native/apple/MediaCameraPicker.swift"]
+macosRegisterExprs = ["MediaDevicePlugin.register()"]
+macosFrameworks = ["Network", "AVFoundation", "CoreLocation", "CoreBluetooth", "AVKit", "WebKit", "ImageIO", "UniformTypeIdentifiers"]
+androidJava = ["native/android/MediaDevicePlugin.java", "native/android/MediaPresentationContext.java", "native/android/AttachmentStore.java", "native/android/AttachmentPicker.java", "native/android/AttachmentBridge.java", "native/android/MediaViewHub.java", "native/android/MediaVideoView.java", "native/android/MediaAudio.java", "native/android/MediaCanvasView.java", "native/android/MediaWebView.java", "native/android/MediaCameraPicker.java"]
+androidClasses = ["dev.lakeport.plugins.media.MediaDevicePlugin"]
+androidPermissions = ["android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE", "android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"]
+linuxC = ["native/linux/media_device_linux.c"]
+linuxInitSymbols = ["lakeport_media_device_linux_register"]
+linuxLibs = ["-ldl", "-lm", "-lpthread"]
+windowsCpp = ["native/windows/media_device_win.cpp"]
+windowsInitSymbols = ["lakeport_media_device_windows_register"]
+windowsLibs = ["-lgdiplus", "-lole32", "-luuid"]

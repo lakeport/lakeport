@@ -1,0 +1,14 @@
+{
+  "schema": "lakeport.native-inputs/1",
+  "ios": {
+    "infoPlist": {
+      "NSFaceIDUsageDescription": "Authenticate using Face ID to protect sensitive actions.",
+      "NSLocationWhenInUseUsageDescription": "Access your current location while using the app."
+    }
+  },
+  "macos": {
+    "infoPlist": {
+      "NSLocationWhenInUseUsageDescription": "Access your current location while using the app."
+    }
+  }
+}

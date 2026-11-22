@@ -1,0 +1,30 @@
+{
+  "schema": "lakeport.native-public-sdk-source/1",
+  "observedUTC": "2026-11-16T04:03:48.691151+00:00",
+  "package": "libjson-c-dev",
+  "version": "0.17-1build1",
+  "source": "Ubuntu noble/main archive.ubuntu.com/ubuntu (apt-get download only, not installed)",
+  "archive": "/home/ubuntu/.cache/lakeport/tasks/transport-20261115/desktop-scoped-v2/libjson-c-dev_0.17-1build1_amd64.deb",
+  "archiveSHA256": "868dfc743f14612d676b801314eb0c296627ab6cb5e7c3271308f6b97a7b6507",
+  "runtime": "system libjson-c.so.5 loaded with dlopen; no binary bundled",
+  "headers": "Unmodified extracted usr/include/json-c/*; copyright copied from usr/share/doc/libjson-c-dev/copyright",
+  "headerHashes": {
+    "json_object_iterator.h": "5e708aa326cd6dd86b6e0817acf57d3084512028c8990c49ed6824b9d3c773d3",
+    "COPYRIGHT": "17c4a26a5995911064bdfb8af6a5dacd2c29b2648da47045fe25c746dee23b2d",
+    "json_inttypes.h": "68a1588426bcd8d53031c78c55fde6c8d31ef5f2bdefddd1514b04a8f2ac6510",
+    "json_pointer.h": "189db377d7422c3b348cebf68657523604b771f5a22d7be54e75b521cf95057b",
+    "json_config.h": "fefd78485ec4eca046bb436941b0ba32c72c3d5422c0393c2dfea6bc6eaa8cc4",
+    "printbuf.h": "ce5fbc9f02e27566700fe9f3c40c852f2abaf58088cda1d75139802c536e8a0f",
+    "json_tokener.h": "9691ec0ea2531d532bf60ea6bf0ff117c8bcf75017d7192356bb2065344d6f36",
+    "json_util.h": "a2da94a510583a7e9bae8892ee239615cc26efcf3c41654cefb4e589e63df351",
+    "linkhash.h": "78189fe2ca202e6b68dfe0a96f4f78ba351fbb30c75ccb02c96206b7575007bf",
+    "json_object.h": "fcd57a9adcc9610d9a8cd394ff77c754c766d616635257a20276c14553c9d402",
+    "json_patch.h": "fb92cc4b674801a4381e5e623b3964e9f9f794f229da4612cafca632e8701176",
+    "debug.h": "41e878c2f47ad099074dacbb62fd49148decdddae63ddec7922643e32baea1db",
+    "json.h": "05408079f9d62dbec3c4ebc2c05babdc0f70cf130fdbda39c95337805a358f25",
+    "json_c_version.h": "dc5d1e0b2f5eaaeceee98a01a3b5b0121dbb66536aaef6e854c6ede94b97eed5",
+    "json_visit.h": "7d647144074951c6807752e11563654ffcfb63bd35d4c341591b3b2b5a68e399",
+    "arraylist.h": "87fca0c05be03dd60a9615b0ea5807f8d646cf0081bdd20fecd5c814d3f1cd4e",
+    "json_types.h": "fc4f78e373ca0e6e349d3b2ce0d162088e63704b3db3b50f80766a81bfecf2d1"
+  }
+}

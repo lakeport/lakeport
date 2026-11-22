@@ -1,0 +1,27 @@
+name = "lakeport-plugin-device-platform"
+version = "0.1.0"
+defaultTargets = ["LakeportDevicePlatform"]
+
+[[lean_lib]]
+name = "LakeportDevicePlatform"
+srcDir = "src"
+
+[lakeport.plugin]
+id = "dev.lakeport.device-platform"
+nativeInputs = "native/inputs.json"
+webModule = "native/web/device-platform.mjs"
+iosSwift = ["native/apple/DevicePlatformPlugin.swift"]
+iosRegisterExprs = ["DevicePlatformPlugin.register()"]
+iosFrameworks = ["LocalAuthentication", "CoreLocation", "UserNotifications", "UIKit"]
+macosSwift = ["native/apple/DevicePlatformPlugin.swift"]
+macosRegisterExprs = ["DevicePlatformPlugin.register()"]
+macosFrameworks = ["LocalAuthentication", "CoreLocation", "UserNotifications", "AppKit"]
+androidJava = ["native/android/DevicePlatformPlugin.java"]
+androidClasses = ["dev.lakeport.plugins.deviceplatform.DevicePlatformPlugin"]
+androidPermissions = ["android.permission.USE_BIOMETRIC", "android.permission.VIBRATE", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION", "android.permission.POST_NOTIFICATIONS"]
+linuxC = ["native/linux/device_platform_linux.c"]
+linuxInitSymbols = ["lakeport_device_platform_linux_register"]
+linuxLibs = ["-ldl", "-lpthread"]
+windowsCpp = ["native/windows/device_platform_win.cpp"]
+windowsInitSymbols = ["lakeport_device_platform_windows_register"]
+windowsLibs = ["-luser32", "-lshell32", "-lole32", "-lruntimeobject"]

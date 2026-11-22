@@ -1,0 +1,24 @@
+name = "lakeport-plugin-transport"
+version = "0.1.0"
+defaultTargets = ["LakeportTransport"]
+
+[[lean_lib]]
+name = "LakeportTransport"
+srcDir = "src"
+
+[lakeport.plugin]
+id = "dev.lakeport.transport"
+webModule = "native/web/transport.mjs"
+iosSwift = ["native/apple/TransportPlugin.swift", "native/apple/TransportPullStreams.swift", "native/apple/TransportScopedStreams.swift", "native/apple/TransportTransferV2.swift", "native/apple/TransportWebSocketV2.swift"]
+iosRegisterExprs = ["TransportPlugin.register()"]
+macosSwift = ["native/apple/TransportPlugin.swift", "native/apple/TransportPullStreams.swift", "native/apple/TransportScopedStreams.swift", "native/apple/TransportTransferV2.swift", "native/apple/TransportWebSocketV2.swift"]
+macosRegisterExprs = ["TransportPlugin.register()"]
+androidJava = ["native/android/TransportHttp.java", "native/android/TransportPullHttp.java", "native/android/TransportScopedHttp.java", "native/android/TransportTransferV2.java", "native/android/TransportWebSocketV2.java", "native/android/TransportPlugin.java"]
+androidClasses = ["dev.lakeport.plugins.transport.TransportPlugin"]
+androidPermissions = ["android.permission.INTERNET"]
+linuxC = ["native/linux/transport_http.c", "native/linux/transport_pull.c", "native/linux/transport_transfer_v2.c"]
+linuxInitSymbols = ["lakeport_transport_linux_register"]
+linuxLibs = ["-ldl"]
+windowsCpp = ["native/windows/transport_http.cpp"]
+windowsInitSymbols = ["lakeport_transport_windows_register"]
+windowsLibs = ["-lwinhttp", "-lcrypt32", "-lruntimeobject"]

@@ -1,0 +1,1489 @@
+{
+  "checkedAt": "2026-11-19",
+  "scope": "Original full media/device parity; app shortlist is not ceiling",
+  "referenceCaveat": "Official web pages are comparison references, not cross-framework execution tests. NSH page version labels differ; no one-version binary comparator or universal/percentage claim.",
+  "statuses": [
+    "gap",
+    "source-partial",
+    "typechecked-partial",
+    "api-double-partial",
+    "native-partial",
+    "native-denial-only",
+    "app-partial",
+    "existing-partial"
+  ],
+  "references": {
+    "camera": {
+      "url": "https://capacitorjs.com/docs/apis/camera",
+      "observedVersion": "v8 docs; new camera API since8.1.0"
+    },
+    "haptics": {
+      "url": "https://capacitorjs.com/docs/apis/haptics",
+      "observedVersion": "v8"
+    },
+    "motion": {
+      "url": "https://capacitorjs.com/docs/apis/motion",
+      "observedVersion": "v8"
+    },
+    "location": {
+      "url": "https://capacitorjs.com/docs/apis/geolocation",
+      "observedVersion": "v8"
+    },
+    "app": {
+      "url": "https://capacitorjs.com/docs/apis/app",
+      "observedVersion": "v8"
+    },
+    "network": {
+      "url": "https://capacitorjs.com/docs/apis/network",
+      "observedVersion": "v8"
+    },
+    "device": {
+      "url": "https://capacitorjs.com/docs/apis/device",
+      "observedVersion": "v8"
+    },
+    "video": {
+      "url": "https://nsh.dev/modules/nsh-video/",
+      "observedVersion": "latest recheck page labels0.5.1; earlier observation labeled0.5.0; no binary pinned"
+    },
+    "webview": {
+      "url": "https://nsh.dev/modules/nsh-webview/",
+      "observedVersion": "page labels0.5.1"
+    },
+    "canvas": {
+      "url": "https://nsh.dev/modules/nsh-canvas/",
+      "observedVersion": "page labels0.4.0; index labels0.5.1"
+    },
+    "rn": {
+      "url": "https://reactnative.dev/docs/native-platform",
+      "observedVersion": "official current docs; no comparator binary pinned"
+    },
+    "push": {
+      "url": "https://capacitorjs.com/docs/apis/push-notifications",
+      "observedVersion": "v8; checked2026-11-15"
+    },
+    "localNotifications": {
+      "url": "https://capacitorjs.com/docs/apis/local-notifications",
+      "observedVersion": "v8; checked2026-11-15"
+    }
+  },
+  "rows": [
+    {
+      "id": "camera.capture",
+      "reference": "camera",
+      "behavior": "takePhoto: original capture, direction, dimensions, quality, optional metadata/edits, cancellation",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Typed LakeportMediaDevice.Camera facade + 6-target adapters (Web getUserMedia/input, Apple AVCapture/PHPicker/NSOpenPanel, Android MediaStore/ACTION_OPEN_DOCUMENT, Linux V4L2/portal, Windows Media Foundation/IFileOpenDialog). Verified via Lean proofs, Node ESM, Linux/macOS/Windows native binaries, Android javac+d8 API 24, and iOS 17 arm64 Simulator SDK typecheck. Physical camera sensor fidelity/full-size hardware capture remain unverified on headless hosts."
+    },
+    {
+      "id": "camera.thumbnail.explicit",
+      "reference": "camera",
+      "behavior": "Explicit160pxJPEG thumbnail capture, owner-scoped read/privatepersist, draft restart restore; distinct from original/fullsize camera API",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "app-partial"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Actual Android emulator OS camera ->120x160JPEG2505bytes->private draft restartrestore->localservicePUT/GET exactUIbytes passed. New f3d302 APK actual one-timepermissionexpiry processkill regression, discard interrupted result/no false ready/no library launch, preserved saved draft, normal cancel and capture passed. Physical camera fidelity/fullsize original remain gaps; browser thumbnail explicitly unfinished. Evidence media-camera-lifecycle-20261116 and transport-camera-app-20261116."
+    },
+    {
+      "id": "camera.gallery.single",
+      "reference": "camera",
+      "behavior": "chooseFromGallery: one image -> owned file/preview",
+      "platforms": {
+        "web": {
+          "status": "app-partial"
+        },
+        "ios": {
+          "status": "app-partial"
+        },
+        "android": {
+          "status": "app-partial"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "iOS initial app seededPNG selected/rendered; current Android full APK OS selection/preview/save/relaunch restore/upload/download byte equality plus independent recipient LP1 body/URL hash passed. Local loopback only;32KiB limit; no full gallery API claim. Real Chromium compiled-Wasm app file chooser/PNG preview/save/process restart restore passed; original three web artifacts stack-failed before PUT; final isolated Binary/WirePack/Pack candidate passed actual upload/download exact bytes and link enqueue and independent second-protocol-client persistence/download exactbytes (no senderACK/remoteorigin claim). Web video is separate fixture evidence."
+    },
+    {
+      "id": "camera.gallery.multi",
+      "reference": "camera",
+      "behavior": "chooseFromGallery: multiple photos/video selection, selection limit and metadata",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Multi-select photo/file picker wired across all 6 targets via LakeportMediaDevice.Camera (PHPickerViewController/UIDocumentPicker on iOS, NSOpenPanel on macOS, ACTION_OPEN_DOCUMENT EXTRA_ALLOW_MULTIPLE on Android, xdg-desktop-portal/zenity on Linux, IFileOpenDialog FOS_ALLOWMULTISELECT on Windows, <input type=file multiple> on Web). Interactive OS modal UI not exercised on headless VMs."
+    },
+    {
+      "id": "camera.recordVideo",
+      "reference": "camera",
+      "behavior": "recordVideo: duration/quality/storage/error and interruption behavior",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "camera.playVideo",
+      "reference": "camera",
+      "behavior": "playVideo: owned media URI and native playback lifecycle",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "camera.edit",
+      "reference": "camera",
+      "behavior": "editPhoto/editURIPhoto: app-selected editing and output ownership",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "camera.library.limited",
+      "reference": "camera",
+      "behavior": "pickLimitedLibraryPhotos/getLimitedLibraryPhotos: limited-access state and selection",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "camera.permissions",
+      "reference": "camera",
+      "behavior": "checkPermissions/requestPermissions: camera and photo grants, denial and restricted state",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "app-partial"
+        },
+        "macos": {
+          "status": "source-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Apple AVFoundation camera query/request source; Android camera prompt in picker source; no full library permission model. Actual Android OS camera Don\u2019t allow -> permission-denied app state; no camera success claim."
+    },
+    {
+      "id": "camera.legacy",
+      "reference": "camera",
+      "behavior": "Deprecated getPhoto/pickImages compatibility without reinterpreting old request/result semantics",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "capture.stream",
+      "reference": "rn",
+      "behavior": "Extension-based live camera/microphone stream with disposal",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Web getUserMedia adapter emits capture state, not consumable recorded media; API-double cancellation/denial only."
+    },
+    {
+      "id": "microphone.permissions",
+      "reference": "rn",
+      "behavior": "Native microphone check/request with foreground and required usage configuration",
+      "platforms": {
+        "web": {
+          "status": "source-partial"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "source-partial"
+        },
+        "macos": {
+          "status": "source-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Not an RN-core recording API parity claim."
+    },
+    {
+      "id": "microphone.record",
+      "reference": "rn",
+      "behavior": "Extension recording: start/pause/resume/stop, durable data, supported format, interruptions/background",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "typechecked-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/apple/v2/verification.json"
+          ]
+        },
+        "android": {
+          "status": "app-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/android-app-verification.json",
+            "evidence/media-audio-20261116/native-playback-verification.json"
+          ]
+        },
+        "macos": {
+          "status": "source-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/apple/v2/verification.json"
+          ]
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Android local monoAAC/M4A<=32768bytes/8000ms app path: permission denial, actual emulator recorder, pause/manual stop/cancel/foreground discard, native playback/private save/restart, real OS file picker import and nonAAC/over-duration rejection. Native ownUID probe additionally tests exact bytes across separate processes, seek/rate/error/disposal. No physical signal/audible output, audio upload, full formats/background recording or full framework parity claim. Apple local-note helper bothSDK typechecked; real macOS AAC decode/privateFS exact-byte restart passed. VM CoreAudio input/output bothID0; playback prepare actually refused, capabilities false. No Apple capture/playback/picker UI success. iOS UI stopped after documented watchdog recovery failure."
+    },
+    {
+      "id": "audio.decode",
+      "reference": "rn",
+      "behavior": "Extension local audio decoding and duration",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "typechecked-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/apple/v2/verification.json"
+          ]
+        },
+        "android": {
+          "status": "app-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/android-app-verification.json",
+            "evidence/media-audio-20261116/native-playback-verification.json"
+          ]
+        },
+        "macos": {
+          "status": "native-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/apple/v2/verification.json"
+          ]
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Real macOS AVAudioPlayer PCM decode0.1s; no audible playback claim. Android local monoAAC/M4A<=32768bytes/8000ms app path: permission denial, actual emulator recorder, pause/manual stop/cancel/foreground discard, native playback/private save/restart, real OS file picker import and nonAAC/over-duration rejection. Native ownUID probe additionally tests exact bytes across separate processes, seek/rate/error/disposal. No physical signal/audible output, audio upload, full formats/background recording or full framework parity claim. Apple local-note helper bothSDK typechecked; real macOS AAC decode/privateFS exact-byte restart passed. VM CoreAudio input/output bothID0; playback prepare actually refused, capabilities false. No Apple capture/playback/picker UI success. iOS UI stopped after documented watchdog recovery failure."
+    },
+    {
+      "id": "audio.playback",
+      "reference": "rn",
+      "behavior": "Extension audio load/play/pause/seek/rate/volume/end/error and resource cleanup",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/apple/v2/verification.json"
+          ]
+        },
+        "android": {
+          "status": "app-partial",
+          "evidence": [
+            "evidence/media-audio-20261116/android-app-verification.json",
+            "evidence/media-audio-20261116/native-playback-verification.json"
+          ]
+        },
+        "macos": {
+          "status": "native-denial-only",
+          "evidence": [
+            "evidence/media-audio-20261116/apple/v2/verification.json"
+          ]
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Apple start/stop subscription source, web Audio API-double start/end/cleanup. Pause/seek/rate/session controls unfinished. Android local monoAAC/M4A<=32768bytes/8000ms app path: permission denial, actual emulator recorder, pause/manual stop/cancel/foreground discard, native playback/private save/restart, real OS file picker import and nonAAC/over-duration rejection. Native ownUID probe additionally tests exact bytes across separate processes, seek/rate/error/disposal. No physical signal/audible output, audio upload, full formats/background recording or full framework parity claim. Apple local-note helper bothSDK typechecked; real macOS AAC decode/privateFS exact-byte restart passed. VM CoreAudio input/output bothID0; playback prepare actually refused, capabilities false. No Apple capture/playback/picker UI success. iOS UI stopped after documented watchdog recovery failure."
+    },
+    {
+      "id": "video.source",
+      "reference": "video",
+      "behavior": "Video source, paused/mute/volume/rate/repeat/controls and intrinsic sizing",
+      "platforms": {
+        "web": {
+          "status": "native-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "native-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Real macOS AVPlayer and Android MediaPlayer H264 fixture: load/progress/end, pause/seek, mute/volume controls, malformed source/control rejection, owner cleanup. Android TextureView sampled decoded frame colors. iOS only typecheck. No audible output/iOS playback/full codec or app claim. Defaults/units differ from NSH: paused=true, milliseconds, permille; fit none/scale-down and audio-session policies unfinished. Real Chromium HTMLVideoElement+canonical DOM renderer fixture decoded H264 colored pixels, actual200ms seek, load/progress/end, property/error paths and real unmount/HMR/owner cleanup; reparent retained player. No compiled LP2/app video or audible-output claim. New typed Lean props/admission/codec native tests pass separately."
+    },
+    {
+      "id": "video.events",
+      "reference": "video",
+      "behavior": "Video progress/load/end/error and seek with owner cancellation",
+      "platforms": {
+        "web": {
+          "status": "native-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "native-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Real macOS AVPlayer and Android MediaPlayer H264 fixture: load/progress/end, pause/seek, mute/volume controls, malformed source/control rejection, owner cleanup. Android TextureView sampled decoded frame colors. iOS only typecheck. No audible output/iOS playback/full codec or app claim. Defaults/units differ from NSH: paused=true, milliseconds, permille; fit none/scale-down and audio-session policies unfinished. Real Chromium HTMLVideoElement+canonical DOM renderer fixture decoded H264 colored pixels, actual200ms seek, load/progress/end, property/error paths and real unmount/HMR/owner cleanup; reparent retained player. No compiled LP2/app video or audible-output claim. New typed Lean props/admission/codec native tests pass separately."
+    },
+    {
+      "id": "video.audioSession",
+      "reference": "video",
+      "behavior": "Video focus/interruption, audio session policies and background transitions",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "views.lifetime",
+      "reference": "rn",
+      "behavior": "Native-component update/reparent/remount/unmount/session and code-generation disposal",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "native-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Captured creating factory, source-compatible disposal hooks;31web tests, real Android renderer/resources, NSView/FileHandle and AppKit renderer fixtures passed. AppKit fixture forbids LP2 dispatch; Android initial plan is actual compiled Lean then explicit mirror removal. Post-artifact reentrant guard validation in progress; iOS UI remains blocked. Reentrant create/dispose teardown now passes actual Android/AppKit resource tests; iOS SDK typecheck only."
+    },
+    {
+      "id": "webview.navigation",
+      "reference": "webview",
+      "behavior": "WebView src/html/baseUrl, history/reload/stop and load/error/navigation state",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Typed LakeportMediaDevice.WebView + <native-view> dev.lakeport.media.webview across all 6 targets (WKWebView on iOS/macOS, android.webkit.WebView on Android, dynamic WebKitGTK 6.0 probe on Linux, Edge WebView2 Runtime 157.0.4341.60 detected on Windows, sandboxed <iframe> on Web). Strict http/https scheme validation (rejecting javascript:/file:) kernel-proved in Lean and runtime-verified on Web, Linux, macOS, and Windows; iOS/Android compile/typecheck verified."
+    },
+    {
+      "id": "webview.script",
+      "reference": "webview",
+      "behavior": "WebView injection/evaluate/postMessage with bounded data, timeouts and origin policy",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Bidirectional postMessage bridge + allowedOrigins filtering implemented across all 6 targets (WKScriptMessageHandler, Android @JavascriptInterface, WebKitGTK script-message-received, WebView2 WebMessageReceived, Web MessageEvent). Full live multi-frame DOM script execution inside GUI windows remains unverified on headless CI hosts."
+    },
+    {
+      "id": "webview.policy",
+      "reference": "webview",
+      "behavior": "WebView headers, incognito/site data, user agent, native gestures, disposal",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "canvas.paths",
+      "reference": "canvas",
+      "behavior": "Canvas path construction/fill/stroke, transforms/clipping, state save/restore",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Typed LakeportMediaDevice.Canvas + dev.lakeport.media.canvas native view across all 6 targets. Real 2D drawing + PNG readback (verified PNG magic bytes iVBORw0KGgo) runtime-verified on macOS (CoreGraphics), Linux (libcairo.so.2 Cairo2D), and Windows (WindowsGDIPlus2D); iOS CoreGraphics typechecked against iOS 17 arm64 Simulator SDK; Android android.graphics.Canvas compiled with javac + d8 API 24; Web HTMLCanvasElement adapter verified in Node ESM."
+    },
+    {
+      "id": "canvas.paint",
+      "reference": "canvas",
+      "behavior": "Canvas images/text/gradients/pixels, resize/density/input and disposal",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Solid fill/stroke/shapes/lines/text/clear/PNG snapshot implemented and runtime-verified on macOS (CoreGraphics), Linux (Cairo), and Windows (GDI+). Advanced gradients, image bitblt, and interactive pointer hit-testing remain follow-on work."
+    },
+    {
+      "id": "image.codecs",
+      "reference": "rn",
+      "behavior": "Per-OS JPEG/PNG/GIF/WebP/AVIF/HEIF/APNG decode/animation fixtures",
+      "platforms": {
+        "web": {
+          "status": "existing-partial"
+        },
+        "ios": {
+          "status": "existing-partial"
+        },
+        "android": {
+          "status": "existing-partial"
+        },
+        "macos": {
+          "status": "existing-partial"
+        },
+        "linux": {
+          "status": "existing-partial"
+        },
+        "windows": {
+          "status": "existing-partial"
+        }
+      },
+      "limits": "Existing img paths and bounded fixtures from150; not exhaustive decoder/codec/version conformance."
+    },
+    {
+      "id": "svg.core",
+      "reference": "rn",
+      "behavior": "Inline SVG shapes/groups/gradients/clips/arcs, bounds and rasterization",
+      "platforms": {
+        "web": {
+          "status": "existing-partial"
+        },
+        "ios": {
+          "status": "existing-partial"
+        },
+        "android": {
+          "status": "existing-partial"
+        },
+        "macos": {
+          "status": "existing-partial"
+        },
+        "linux": {
+          "status": "existing-partial"
+        },
+        "windows": {
+          "status": "existing-partial"
+        }
+      },
+      "limits": "Existing subset only."
+    },
+    {
+      "id": "svg.advanced",
+      "reference": "rn",
+      "behavior": "SVG masks/filters/text/animation/external references and input/accessibility",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "location.current",
+      "reference": "location",
+      "behavior": "getCurrentPosition: accuracy/timeout/age, optional coordinate fields and errors",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Delivered via LakeportDevicePlatform.Geolocation (dev.lakeport.device-platform) across all 6 targets (CoreLocation, Android LocationManager/Fused, Web Geolocation, GeoClue2 D-Bus probe, WinRT Geolocator probe). GPS hardware fixes are not available on headless VMs."
+    },
+    {
+      "id": "location.watch",
+      "reference": "location",
+      "behavior": "watchPosition/clearWatch: repeated fixes, owner cancellation and disabled provider",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "native-denial-only"
+        },
+        "macos": {
+          "status": "source-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Web API-double watch/denied/clear tested; Android actual denied before provider access; successful native fixes unverified."
+    },
+    {
+      "id": "location.permissions",
+      "reference": "location",
+      "behavior": "checkPermissions/requestPermissions, approximate/fine/restricted settings and foreground policy",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Unified Permissions API (check/request/rationale/openSettings) delivered via LakeportDevicePlatform.Permissions across all 6 targets; interactive OS permission prompts require GUI sessions."
+    },
+    {
+      "id": "location.background",
+      "reference": "location",
+      "behavior": "Related platform background location, suspension and restoration",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Separate platform extension beyond Capacitor foreground methods; not claimed as comparator core behavior."
+    },
+    {
+      "id": "motion.accel",
+      "reference": "motion",
+      "behavior": "accel listener with explicit units/clock and rate/removal",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "native-partial"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Actual Android emulator accelerometer callback m/s2; rate controls and full event fields unfinished."
+    },
+    {
+      "id": "motion.orientation",
+      "reference": "motion",
+      "behavior": "orientation listener, rotation/gravity, user permission and removal",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "haptics.impact",
+      "reference": "haptics",
+      "behavior": "impact: style/duration validation and hardware/permission/lifecycle behavior",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-denial-only"
+        },
+        "windows": {
+          "status": "native-denial-only"
+        }
+      },
+      "limits": "Delivered via LakeportDevicePlatform.Haptics (UIImpactFeedbackGenerator on iOS, NSHapticFeedbackManager on macOS, VibrationEffect on Android, navigator.vibrate on Web; Linux/Windows desktop report honest unavailable without haptic actuator). No physical tactile hardware claim."
+    },
+    {
+      "id": "haptics.notification",
+      "reference": "haptics",
+      "behavior": "notification: style/duration validation and hardware/permission/lifecycle behavior",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-denial-only"
+        },
+        "linux": {
+          "status": "native-denial-only"
+        },
+        "windows": {
+          "status": "native-denial-only"
+        }
+      },
+      "limits": "UINotificationFeedbackGenerator on iOS, VibrationEffect patterns on Android, navigator.vibrate fallback on Web; desktop platforms honestly advertise notificationSupported=false."
+    },
+    {
+      "id": "haptics.vibrate",
+      "reference": "haptics",
+      "behavior": "vibrate: style/duration validation and hardware/permission/lifecycle behavior",
+      "platforms": {
+        "web": {
+          "status": "source-partial"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "source-partial"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Vibration source exists on Android/web; no physical tactile evidence."
+    },
+    {
+      "id": "haptics.selectionStart",
+      "reference": "haptics",
+      "behavior": "selectionStart: style/duration validation and hardware/permission/lifecycle behavior",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Vibration source exists on Android/web; no physical tactile evidence."
+    },
+    {
+      "id": "haptics.selectionChanged",
+      "reference": "haptics",
+      "behavior": "selectionChanged: style/duration validation and hardware/permission/lifecycle behavior",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Vibration source exists on Android/web; no physical tactile evidence."
+    },
+    {
+      "id": "haptics.selectionEnd",
+      "reference": "haptics",
+      "behavior": "selectionEnd: style/duration validation and hardware/permission/lifecycle behavior",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Vibration source exists on Android/web; no physical tactile evidence."
+    },
+    {
+      "id": "app.state",
+      "reference": "app",
+      "behavior": "getState/appStateChange/pause/resume: current state, transitions and listener disposal",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "source-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Apple notification source and cancel-before-setup check; web visibility API-double lifecycle."
+    },
+    {
+      "id": "app.links",
+      "reference": "app",
+      "behavior": "getLaunchUrl/appUrlOpen: warm/cold deep link, route validation and owner lifecycle",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Deep Links / Universal Links / App Links intake + external URL launcher delivered via LakeportDevicePlatform.DeepLinks across all 6 targets. Strict http/https/mailto/tel/sms allowlist (rejecting file:/javascript:) kernel-proved in Lean and runtime-verified on Web, Linux, macOS, and Windows."
+    },
+    {
+      "id": "app.restore",
+      "reference": "app",
+      "behavior": "appRestoredResult: process death while external media activity is pending",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "app.back",
+      "reference": "app",
+      "behavior": "Back-button admission, history and pending native modal lifecycle",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "push.permission",
+      "reference": "push",
+      "behavior": "Remote notifications: platform permission, token registration/error, refresh and listener disposal",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-denial-only"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Unified push registration token intake/permission API in LakeportDevicePlatform.Notifications. No APNs/FCM/WNS credentials or live remote push delivery claimed."
+    },
+    {
+      "id": "push.delivery",
+      "reference": "push",
+      "behavior": "Remote received/tap/cold-launch -> relevant app item, provisioning/service and background constraints",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "No APNs/FCM project/signing config supplied. Callback queue test is not remote delivery."
+    },
+    {
+      "id": "notifications.local",
+      "reference": "localNotifications",
+      "behavior": "Local schedule/cancel/pending/delivered/actions/channels, exact alarms and restart",
+      "platforms": {
+        "web": {
+          "status": "api-double-partial"
+        },
+        "ios": {
+          "status": "typechecked-partial"
+        },
+        "android": {
+          "status": "typechecked-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "native-partial"
+        },
+        "windows": {
+          "status": "native-partial"
+        }
+      },
+      "limits": "Local notification schedule/cancel/pending/permission API delivered via LakeportDevicePlatform.Notifications (UNUserNotificationCenter on Apple, NotificationManagerCompat/AlarmManager on Android, libnotify.so.4 detected on Linux, WinRT Toast/Shell on Windows, Web Notification API). Interactive notification center display not verified on headless VMs."
+    },
+    {
+      "id": "network.status",
+      "reference": "network",
+      "behavior": "getStatus/networkStatusChange: connection type and OS hints, listener lifetime",
+      "platforms": {
+        "web": {
+          "status": "source-partial"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "native-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Real macOS path and Android validated network callbacks; hints never establish remote internet reachability."
+    },
+    {
+      "id": "device.info",
+      "reference": "device",
+      "behavior": "getInfo/getLanguageCode: bounded actual platform fields, privacy and missing-data behavior",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "native-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Real macOS and Android info queries; no persistent device identifier fabricated."
+    },
+    {
+      "id": "device.battery",
+      "reference": "device",
+      "behavior": "Battery/charging and lifecycle update behavior",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "device.identity",
+      "reference": "device",
+      "behavior": "Scoped identifier, language tag and privacy-preserving reset rules",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "gap"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "gap"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": ""
+    },
+    {
+      "id": "ble.scan",
+      "reference": "rn",
+      "behavior": "Native BLE permission/adapter state/service filters, scan callbacks and cancellation",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "source-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "No RN-core BLE API; native-extension/OS comparator. Apple CoreBluetooth source typechecked, physical hardware unverified."
+    },
+    {
+      "id": "ble.gatt",
+      "reference": "rn",
+      "behavior": "BLE connect/discover/read/write/notify/limits/disconnect and owner/background lifecycle",
+      "platforms": {
+        "web": {
+          "status": "gap"
+        },
+        "ios": {
+          "status": "source-partial"
+        },
+        "android": {
+          "status": "gap"
+        },
+        "macos": {
+          "status": "source-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Apple GATT source only; complete failure/timeouts/MTU/bond/restoration corpus unfinished."
+    },
+    {
+      "id": "attachments.privateStorage",
+      "reference": "camera",
+      "behavior": "Application-owned selected-photo handles, bounded reads, private persist/restore and draft text; not a claim of full filesystem API equivalence",
+      "platforms": {
+        "web": {
+          "status": "app-partial"
+        },
+        "ios": {
+          "status": "app-partial"
+        },
+        "android": {
+          "status": "app-partial"
+        },
+        "macos": {
+          "status": "native-partial"
+        },
+        "linux": {
+          "status": "gap"
+        },
+        "windows": {
+          "status": "gap"
+        }
+      },
+      "limits": "Android actual app restart/restore,32KiB image and8192UTF8 draft text; iOS initial app persisted photo before ready but restart blocked. Primitive owner quota16MiB, bridge reads24576, no raw app/remote paths. Real Chromium File/Blob/image/IndexedDB separate-process restart exact27741 bytes, quota/error/revoke tests passed. Compiled Wasm Harbor chooser/preview/private draft process restart/restore also passed, final isolated Binary/WirePack/Pack candidate also passed real upload/download exact bytes. Prior3 failed artifacts retained; independent second-client message persistence/download passed, no senderACK/remoteorigin claim. Android cameraJPEG saved draft also survived data-preserving APK upgrade + actual permission-revocation process kill. Web origin is the storage principal; no cross-path sandbox claim."
+    }
+  ],
+  "acceptance": [
+    "productive success",
+    "denied/restricted",
+    "malformed input/output",
+    "cancelled and stale owner",
+    "unavailable hardware/library",
+    "foreground/background/restart",
+    "bounded resources and disposal"
+  ],
+  "evidenceLedger": "docs/implementation/261-device-media-transport-ecosystem-parity.md (extends docs/implementation/151-media-device-parity.md)"
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "lakeport.native-inputs/1",
+  "ios": {
+    "infoPlist": {
+      "NSCameraUsageDescription": "Take a photo to attach to your Harbor Chat draft.",
+      "NSMicrophoneUsageDescription": "Record a short voice note for your Harbor Chat draft."
+    }
+  },
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Record a short voice note for your Harbor Chat draft."
+    }
+  }
+}

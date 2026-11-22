@@ -1,0 +1,21 @@
+{
+  "source": "http://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl4-openssl-dev_8.5.0-2ubuntu10.16_amd64.deb",
+  "sha256": "371ce08af1c08bf5757467b306a040ea1d40de4e9c4acf20cabc3dde3c18a9b6",
+  "upstream": "https://curl.se/",
+  "version": "8.5.0-2ubuntu10.16",
+  "content": "Unmodified public SDK headers and original package copyright only; no binary library vendored. Linux loads system libcurl.so.4, with runtime capability/version checks. No global dependency installation.",
+  "headers": {
+    "easy.h": "0890e063d2bea8ba815d747d4f665994e263e1043f0e14a85733c9445cb83a6d",
+    "options.h": "5716018d27e783283825bed2a8a051190487722fdeb64b7aa2d03a997e99b8d1",
+    "mprintf.h": "6bd08439f40c29ea54c6b8f5e9731b0e31a3ed8cc6d17ac18462a329ab886cc2",
+    "header.h": "614be48a86f4e5d304c5aa40ef1c85245e25b97732921c3631840146669d992f",
+    "system.h": "8740ee640c4bd6f969792051a5c2aa048da6e8b87426c59628dc59a503794d78",
+    "urlapi.h": "d963d216146806e3b7933ce3124945304b7ccc894006fbcf510261e248409b28",
+    "typecheck-gcc.h": "1b6f728317c451c0debdf0f244c9e85bd985566717e32c44417a9fabe71699f7",
+    "curl.h": "78fee056d817bf955a32562063d0b1f83eddf4b4d5cc0824777a7736473c643b",
+    "multi.h": "4a4dd7ed318808dceab8ab7b105357821b9032ba6d05898c14b4fc891881ff57",
+    "curlver.h": "6ce47531ccae4950ecd7aa20c9053de8bae916761553e4659348883cbff0b014",
+    "websockets.h": "b58bb1d7eda3fd2372feb4d856c256897d83006dfe7933d69be54bc4a2ba5a3f",
+    "stdcheaders.h": "d7588b86814a35ffc3766ff6242e6f6705e04401fc9c208a195caff3503af81c"
+  }
+}

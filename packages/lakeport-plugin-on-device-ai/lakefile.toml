@@ -1,0 +1,21 @@
+name = "lakeport-plugin-on-device-ai"
+version = "0.1.0"
+
+[[lean_lib]]
+name = "LakeportOnDeviceAi"
+srcDir = "src"
+
+[lakeport]
+bundleId = "dev.lakeport.plugin.ondeviceai"
+
+[lakeport.plugin]
+id = "dev.lakeport.on-device-ai"
+webModule = "native/web/on-device-ai.mjs"
+androidJava = ["native/android/OnDeviceAiPlugin.java"]
+androidClasses = ["dev.lakeport.plugins.ai.OnDeviceAiPlugin"]
+iosSwift = ["native/apple/OnDeviceAiPlugin.swift"]
+iosRegisterExprs = ["OnDeviceAiPlugin.register()"]
+iosFrameworks = []
+macosSwift = ["native/apple/OnDeviceAiPlugin.swift"]
+macosRegisterExprs = ["OnDeviceAiPlugin.register()"]
+macosFrameworks = []

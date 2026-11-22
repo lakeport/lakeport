@@ -1,0 +1,25 @@
+name = "lakeport-plugin-storage"
+version = "0.1.0"
+defaultTargets = ["LakeportStorage"]
+
+[[lean_lib]]
+name = "LakeportStorage"
+srcDir = "src"
+
+[lakeport.plugin]
+id = "dev.lakeport.storage"
+webModule = "native/web/storage.mjs"
+iosSwift = ["native/apple/StoragePlugin.swift"]
+iosRegisterExprs = ["StoragePlugin.register()"]
+iosFrameworks = ["Security"]
+macosSwift = ["native/apple/StoragePlugin.swift"]
+macosRegisterExprs = ["StoragePlugin.register()"]
+macosFrameworks = ["Security"]
+androidJava = ["native/android/StoragePlugin.java"]
+androidClasses = ["dev.lakeport.plugins.storage.StoragePlugin"]
+linuxC = ["native/linux/storage_linux.c"]
+linuxInitSymbols = ["lakeport_storage_linux_register"]
+linuxLibs = ["-ldl", "-lpthread"]
+windowsCpp = ["native/windows/storage_win.cpp"]
+windowsInitSymbols = ["lakeport_storage_windows_register"]
+windowsLibs = ["-lcrypt32", "-ladvapi32"]
