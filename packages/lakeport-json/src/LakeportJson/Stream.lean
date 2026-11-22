@@ -88,7 +88,7 @@ def pushBytes (s : JsonStream) (chunk : ByteArray) : Except JsonError (JsonStrea
       if pos ≥ total then
         fStart := pos
         break
-      let b := buf.get! pos
+      let b := (byteAt buf pos)
       if b == 0x7B || b == 0x5B then
         fStart := pos
         kind := .container
@@ -117,7 +117,7 @@ def pushBytes (s : JsonStream) (chunk : ByteArray) : Except JsonError (JsonStrea
         if jump > pos then
           pos := jump
       if pos < total then
-        lex := lexStep lex (buf.get! pos)
+        lex := lexStep lex ((byteAt buf pos))
         pos := pos + 1
         if lex == .outStr then
           let frameBytes := buf.extract fStart pos
@@ -134,13 +134,13 @@ def pushBytes (s : JsonStream) (chunk : ByteArray) : Except JsonError (JsonStrea
         if jump > pos then
           pos := jump
         if pos < total then
-          lex := lexStep .inStr (buf.get! pos)
+          lex := lexStep .inStr ((byteAt buf pos))
           pos := pos + 1
       else if lex == .escaped then
         lex := .inStr
         pos := pos + 1
       else
-        let b := buf.get! pos
+        let b := (byteAt buf pos)
         pos := pos + 1
         if b == 0x22 then
           lex := .inStr
@@ -158,7 +158,7 @@ def pushBytes (s : JsonStream) (chunk : ByteArray) : Except JsonError (JsonStrea
               fStart := pos
 
     | .scalar =>
-      let b := buf.get! pos
+      let b := (byteAt buf pos)
       if Swar.isWsByte b || b == 0x7B || b == 0x5B || b == 0x22 then
         let frameBytes := buf.extract fStart pos
         match Json.parseBytes frameBytes with
@@ -313,7 +313,7 @@ def partitionLineChunks (b : ByteArray) (minChunkBytes : Nat) : Array LineChunkS
   let mut chunkStartLine : Nat := 1
   let mut curLine : Nat := 1
   for i in [0:total] do
-    if b.get! i == 0x0A then
+    if (byteAt b i) == 0x0A then
       curLine := curLine + 1
       let nextPos := i + 1
       if nextPos - chunkStart ≥ target && nextPos < total then
@@ -331,8 +331,8 @@ def parseLineRange (b : ByteArray) (spec : LineChunkSpec) : Except JsonError (Ar
   let mut lineNo := spec.startLine
   let stop := spec.stopByte
   for i in [spec.startByte : stop] do
-    if b.get! i == 0x0A then
-      let lineEnd := if i > lineStart && b.get! (i - 1) == 0x0D then i - 1 else i
+    if (byteAt b i) == 0x0A then
+      let lineEnd := if i > lineStart && (byteAt b (i - 1)) == 0x0D then i - 1 else i
       let nonWs := Swar.skipWhitespace b lineStart lineEnd
       if nonWs < lineEnd then
         let slice := b.extract lineStart lineEnd
@@ -347,7 +347,7 @@ def parseLineRange (b : ByteArray) (spec : LineChunkSpec) : Except JsonError (Ar
       lineStart := i + 1
       lineNo := lineNo + 1
   if lineStart < stop then
-    let lineEnd := if stop > lineStart && b.get! (stop - 1) == 0x0D then stop - 1 else stop
+    let lineEnd := if stop > lineStart && (byteAt b (stop - 1)) == 0x0D then stop - 1 else stop
     let nonWs := Swar.skipWhitespace b lineStart lineEnd
     if nonWs < lineEnd then
       let slice := b.extract lineStart lineEnd
@@ -373,8 +373,8 @@ def parseLinesParallel (b : ByteArray) (minChunkBytes : Nat := 16384) : Except J
   let specs := StreamInternal.partitionLineChunks b minChunkBytes
   if specs.size == 0 then
     return .ok #[]
-  if specs.size == 1 then
-    return StreamInternal.parseLineRange b specs[0]!
+  if h : specs.size = 1 then
+    return StreamInternal.parseLineRange b (specs[0]'(by omega))
   let mut tasks : Array (Task (Except JsonError (Array Json))) := Array.mkEmpty specs.size
   for spec in specs do
     tasks := tasks.push (Task.spawn fun _ => StreamInternal.parseLineRange b spec)

@@ -44,7 +44,7 @@ private def buildDeepXml (depth : Nat) : String :=
       let i := depth - 1 - k
       let tag := s!"</n{i}>".toUTF8
       buf := ByteArray.copySlice tag 0 buf buf.size tag.size false
-    return String.fromUTF8! buf
+    return utf8ToString buf
 
 private def feedStreamChunks (raw : ByteArray) (chunkSz : Nat) (unbounded : Bool := false) :
     Except XmlError (Option XmlDocument × Array XmlNode) := do

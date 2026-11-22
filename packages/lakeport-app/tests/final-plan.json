@@ -1,0 +1,1994 @@
+{
+  "modules": [
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Identity.lean",
+      "module": "Lakeport.App.Identity"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Declaration.lean",
+      "module": "Lakeport.App.Declaration"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Schema.lean",
+      "module": "Lakeport.App.Schema"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Project.lean",
+      "module": "Lakeport.App.Project"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/TxnM.lean",
+      "module": "Lakeport.App.TxnM"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Reaction.lean",
+      "module": "Lakeport.App.Reaction"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/ViewPlan.lean",
+      "module": "Lakeport.App.ViewPlan"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/SettleTypes.lean",
+      "module": "Lakeport.App.SettleTypes"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Settle.lean",
+      "module": "Lakeport.App.Settle"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Aggregate.lean",
+      "module": "Lakeport.App.Aggregate"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Driver.lean",
+      "module": "Lakeport.App.Driver"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App/Gates.lean",
+      "module": "Lakeport.App.Gates"
+    },
+    {
+      "source": "packages/lakeport-app/Lakeport/App.lean",
+      "module": "Lakeport.App"
+    },
+    {
+      "source": "examples/core-v0/ViewApi.lean",
+      "module": "ViewApi"
+    },
+    {
+      "source": "examples/core-v0/App.lean",
+      "module": "App"
+    },
+    {
+      "source": "examples/core-v0/Interface.lean",
+      "module": "Interface"
+    },
+    {
+      "source": "examples/core-v0/Candidate.lean",
+      "module": "Candidate"
+    },
+    {
+      "source": "examples/reactive-app/AppCodec.lean",
+      "module": "AppCodec"
+    },
+    {
+      "source": "examples/reactive-app/AppSchema.lean",
+      "module": "AppSchema"
+    },
+    {
+      "source": "examples/reactive-app/AppValidity.lean",
+      "module": "AppValidity"
+    },
+    {
+      "source": "examples/reactive-app/RowAdapter.lean",
+      "module": "RowAdapter"
+    },
+    {
+      "source": "examples/reactive-app/RowCodec.lean",
+      "module": "RowCodec"
+    },
+    {
+      "source": "examples/reactive-app/RouteCodec.lean",
+      "module": "RouteCodec"
+    },
+    {
+      "source": "examples/reactive-app/AppRender.lean",
+      "module": "AppRender"
+    },
+    {
+      "source": "examples/reactive-app/AppReadProofs.lean",
+      "module": "AppReadProofs"
+    },
+    {
+      "source": "examples/reactive-app/AppProjectionProofs.lean",
+      "module": "AppProjectionProofs"
+    },
+    {
+      "source": "examples/reactive-app/AppProductivity.lean",
+      "module": "AppProductivity"
+    },
+    {
+      "source": "examples/reactive-app/AppLifetime.lean",
+      "module": "AppLifetime"
+    },
+    {
+      "source": "examples/reactive-app/ConsumerWitnesses.lean",
+      "module": "ConsumerWitnesses"
+    },
+    {
+      "source": "examples/reactive-app/SignalConsumers.lean",
+      "module": "SignalConsumers"
+    },
+    {
+      "source": "examples/reactive-app/RowRouteCodec.lean",
+      "module": "RowRouteCodec"
+    },
+    {
+      "source": "examples/reactive-app/RowSchema.lean",
+      "module": "RowSchema"
+    },
+    {
+      "source": "examples/reactive-app/RowRender.lean",
+      "module": "RowRender"
+    },
+    {
+      "source": "examples/reactive-app/RowWitnesses.lean",
+      "module": "RowWitnesses"
+    },
+    {
+      "source": "examples/reactive-app/InterfaceChecks.lean",
+      "module": "InterfaceChecks"
+    },
+    {
+      "source": "examples/reactive-app/InterfaceAudit.lean",
+      "module": "InterfaceAudit"
+    },
+    {
+      "source": "examples/reactive-app/ConsumerAudit.lean",
+      "module": "ConsumerAudit"
+    },
+    {
+      "source": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+      "module": "ConsumerPositiveClaims"
+    },
+    {
+      "source": "packages/lakeport-app/tests/ConsumerCounterexamples.lean",
+      "module": "ConsumerCounterexamples"
+    },
+    {
+      "source": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "module": "RuntimeNegativesPositive"
+    },
+    {
+      "source": "packages/lakeport-app/tests/RuntimeEvidence.lean",
+      "module": "RuntimeEvidence"
+    },
+    {
+      "source": "packages/lakeport-app/tests/RuntimeMutationWitnesses.lean",
+      "module": "RuntimeMutationWitnesses"
+    },
+    {
+      "source": "packages/lakeport-app/tests/RowEvidence.lean",
+      "module": "RowEvidence"
+    },
+    {
+      "source": "packages/lakeport-app/tests/InterfaceEvidence.lean",
+      "module": "InterfaceEvidence"
+    },
+    {
+      "source": "packages/lakeport-app/tests/AppEvidenceFixtures.lean",
+      "module": "AppEvidenceFixtures"
+    },
+    {
+      "source": "packages/lakeport-app/tests/FinalRunner.lean",
+      "module": "FinalRunner"
+    }
+  ],
+  "audit_source": "packages/lakeport-app/tests/FinalAudit.lean",
+  "theorem_names": [
+    "Lakeport.App.localOrdinal_sound",
+    "Lakeport.App.localOrdinal_none",
+    "Lakeport.App.provenance_nodup",
+    "Lakeport.App.freshProvenance_nodup",
+    "Lakeport.App.sanitize_old_live",
+    "Lakeport.App.sanitize_tentative_origin",
+    "Lakeport.App.sanitize_unknown_none",
+    "Lakeport.App.provenance_ordinal_unique",
+    "Lakeport.App.sanitize_old_dead_none",
+    "Lakeport.App.sanitize_unissued_none",
+    "Lakeport.App.allocate_fresh",
+    "Lakeport.App.allocate_survives",
+    "Lakeport.App.retire_denies",
+    "Lakeport.App.extends_refl",
+    "Lakeport.App.extends_trans",
+    "Lakeport.App.declaration_frame",
+    "Lakeport.App.subs_extends_refl",
+    "Lakeport.App.subs_extends_trans",
+    "Lakeport.App.prune_members",
+    "Lakeport.App.prune_extends",
+    "Lakeport.App.prune_dead_owner",
+    "Lakeport.App.prune_dead_target",
+    "Lakeport.App.unsubscribe_extends",
+    "Lakeport.App.unsubscribe_members",
+    "Lakeport.App.checkDecl_ok_iff",
+    "Lakeport.App.checkSubs_sound",
+    "Lakeport.App.subscribe_preserves",
+    "Lakeport.App.subscribe_idempotent",
+    "Lakeport.App.subscribe_fresh_incarnation",
+    "Lakeport.App.canonCheck_iff",
+    "Lakeport.App.encode_domainOf",
+    "Lakeport.App.canon_typed",
+    "Lakeport.App.decoded_encoded",
+    "Lakeport.App.graphOf_coherent",
+    "Lakeport.App.structural_iff",
+    "Lakeport.App.source_cell_coherent",
+    "Lakeport.App.activationCheck_sound",
+    "Lakeport.App.projection_typed",
+    "Lakeport.App.graphOf_wf",
+    "Lakeport.App.checked_schemaWF",
+    "Lakeport.App.admitted_preserves",
+    "Lakeport.App.TxnM.pure_bind",
+    "Lakeport.App.TxnM.bind_pure",
+    "Lakeport.App.TxnM.bind_assoc",
+    "Lakeport.App.activateTxn_sound",
+    "Lakeport.App.run_bind",
+    "Lakeport.App.run_budget",
+    "Lakeport.App.staged_read_more",
+    "Lakeport.App.run_more",
+    "Lakeport.App.stage_preserves",
+    "Lakeport.App.stage_domain",
+    "Lakeport.App.applyAction_preserves",
+    "Lakeport.App.run_preserves",
+    "Lakeport.App.dispatchActions_fold",
+    "Lakeport.App.actionFold_append",
+    "Lakeport.App.applyEvent_domain",
+    "Lakeport.App.actionFold_domain",
+    "Lakeport.App.execTrace_run",
+    "Lakeport.App.run_execTrace",
+    "Lakeport.App.execTrace_bind",
+    "Lakeport.App.execTrace_fold",
+    "Lakeport.App.run_eq_fold_trace",
+    "Lakeport.App.run_domain_fold_trace",
+    "Lakeport.App.staged_read_sound",
+    "Lakeport.App.staged_read_frame",
+    "Lakeport.App.prepareTxn_old_live",
+    "Lakeport.App.read_keeps_state",
+    "Lakeport.App.rejected_exact_old",
+    "Lakeport.App.reactionTxn_sound",
+    "ReactiveApp.rows_roundtrip",
+    "ReactiveApp.rows_typed",
+    "ReactiveApp.nat_roundtrip",
+    "ReactiveApp.nat_typed",
+    "ReactiveApp.name_roundtrip",
+    "ReactiveApp.name_typed",
+    "ReactiveApp.roundtrip",
+    "ReactiveApp.encode_typed",
+    "ReactiveApp.tableValid_epoch_supported",
+    "ReactiveApp.tableValid_live_row",
+    "ReactiveApp.table_wf",
+    "ReactiveApp.graph_structural",
+    "ReactiveApp.graph_activated",
+    "ReactiveApp.initial_owners",
+    "ReactiveApp.initial_schema_wf",
+    "ReactiveApp.initialize_success",
+    "ReactiveApp.concrete_activation",
+    "Lakeport.App.ViewMapping.map_comp",
+    "Lakeport.App.ViewMapping.map_structure_props",
+    "Lakeport.App.ViewMapping.map_root_keys",
+    "Lakeport.App.ViewMapping.map_valid",
+    "Lakeport.App.admitRoute_sound",
+    "Lakeport.App.admitRoute_roundtrip",
+    "Lakeport.App.encoded_route",
+    "Lakeport.App.routeValid_sound",
+    "Lakeport.App.payload_event_sound",
+    "Lakeport.App.payload_field_sound",
+    "Lakeport.App.prepareView_sound",
+    "Lakeport.App.prepareView_schema",
+    "Lakeport.App.declaration_action_frame",
+    "Lakeport.App.lowering_run_frame",
+    "Lakeport.App.observer_current",
+    "Lakeport.App.observer_pending",
+    "Lakeport.App.observer_starved",
+    "Lakeport.App.readiness_terminal",
+    "Lakeport.App.settled_budget",
+    "Lakeport.App.coalesce_member",
+    "Lakeport.App.dirtyIds_member",
+    "Lakeport.App.coalesce_old_position",
+    "Lakeport.App.observed_ids",
+    "Lakeport.App.observed_coherent",
+    "Lakeport.App.settle_spec",
+    "Lakeport.App.settlement_queue_unique",
+    "Lakeport.App.settlement_queue_bound",
+    "Lakeport.App.coalesce_removed_incarnation",
+    "Lakeport.App.observed_seed",
+    "Lakeport.App.observed_survivor",
+    "Lakeport.App.allPairs_right",
+    "Lakeport.App.observed_new_values_equal",
+    "Lakeport.App.observed_old_values_preserved",
+    "Lakeport.App.settle_observer_order",
+    "Lakeport.App.settle_new_no_reaction",
+    "Lakeport.App.lowerAndSettle_observed",
+    "Lakeport.App.advance_id",
+    "Lakeport.App.advance_seen",
+    "Lakeport.App.advance_attempted",
+    "Lakeport.App.advance_other",
+    "Lakeport.App.popped_observer_wf",
+    "Lakeport.App.popped_observer_coherent",
+    "Lakeport.App.aggregate_queue_id_lt",
+    "Lakeport.App.administrative_frame",
+    "Lakeport.App.positive_rank_drop",
+    "Lakeport.App.administrative_rank_drop",
+    "Lakeport.App.no_diagnostic_safe",
+    "Lakeport.App.fault_diagnostic_safe",
+    "Lakeport.App.reaction_on_valid_subscription",
+    "Lakeport.App.host_rejection_exact",
+    "Lakeport.App.external_failure_exact",
+    "Lakeport.App.deferred_exact",
+    "Lakeport.App.accepted_commit_once",
+    "Lakeport.App.named_external_composition",
+    "Lakeport.App.readiness_external_iff",
+    "Lakeport.App.readiness_drain_iff",
+    "Lakeport.App.terminal_external_absorbing",
+    "Lakeport.App.terminal_queued_absorbing",
+    "Lakeport.App.external_deferred",
+    "Lakeport.App.prepareQueued_kind",
+    "Lakeport.App.prepareQueued_ready",
+    "Lakeport.App.queued_proposal_progress",
+    "Lakeport.App.rank_initial_bound",
+    "Lakeport.App.drain_progress_bound",
+    "Lakeport.App.administrative_consumed_contract",
+    "Lakeport.App.skipped_attempted_unchanged",
+    "Lakeport.App.admin_attempted_to_seen",
+    "Lakeport.App.external_reset_budget",
+    "Lakeport.App.sanitized_old_live",
+    "Lakeport.App.prepareExternal_diagnostic_safe",
+    "Lakeport.App.accepted_diagnostic_safe",
+    "Lakeport.App.named_raw_deferred",
+    "Lakeport.App.drain_finished",
+    "Lakeport.App.successful_attempt_baseline",
+    "Lakeport.App.one_publication_phase",
+    "Lakeport.App.host_reject_no_publication",
+    "Lakeport.App.subKey_wellTyped",
+    "Lakeport.App.subKey_not_durable",
+    "Lakeport.App.subKey_checkpoint_rejected",
+    "ReactiveApp.list_view_valid",
+    "ReactiveApp.app_view_valid",
+    "ReactiveApp.RowAdapter.base_correspondence",
+    "ReactiveApp.RowAdapter.remove_correspondence",
+    "ReactiveApp.RowAdapter.correspondence",
+    "ReactiveApp.RowCodec.ticket_roundtrip",
+    "ReactiveApp.RowCodec.ticket_typed",
+    "ReactiveApp.RowCodec.tickets_roundtrip",
+    "ReactiveApp.RowCodec.tickets_typed",
+    "ReactiveApp.RowCodec.answers_roundtrip",
+    "ReactiveApp.RowCodec.answers_typed",
+    "ReactiveApp.RowCodec.roundtrip",
+    "ReactiveApp.RowCodec.typed",
+    "ReactiveApp.Routes.epoch_roundtrip",
+    "ReactiveApp.Routes.epoch_typed",
+    "ReactiveApp.Routes.action_roundtrip",
+    "ReactiveApp.Routes.action_typed",
+    "ReactiveApp.Routes.event_roundtrip",
+    "ReactiveApp.Routes.field_roundtrip",
+    "ReactiveApp.Routes.event_admitted",
+    "ReactiveApp.Routes.stale_event_denied",
+    "ReactiveApp.render_intended",
+    "ReactiveApp.render_canonical",
+    "ReactiveApp.retained_tree_exact",
+    "ReactiveApp.render_decode_reject",
+    "ReactiveApp.viewPlan_stale_event",
+    "ReactiveApp.count_source",
+    "ReactiveApp.source_1",
+    "ReactiveApp.source_2",
+    "ReactiveApp.source_3",
+    "ReactiveApp.source_4",
+    "ReactiveApp.source_7",
+    "ReactiveApp.source_8",
+    "ReactiveApp.source_9",
+    "ReactiveApp.source_10",
+    "ReactiveApp.source_5",
+    "ReactiveApp.source_6",
+    "ReactiveApp.text_source",
+    "ReactiveApp.inputs_reference",
+    "ReactiveApp.actual_inputs",
+    "ReactiveApp.actual_retained_tree",
+    "ReactiveApp.payload_intended",
+    "ReactiveApp.projection_success",
+    "ReactiveApp.prepareView_productive",
+    "ReactiveApp.renderViaSignals_legacy",
+    "ReactiveApp.renderViaSignals_productive",
+    "ReactiveApp.find_key",
+    "ReactiveApp.binding_lookup",
+    "ReactiveApp.base_member",
+    "ReactiveApp.source_success",
+    "ReactiveApp.root_lookup_0",
+    "ReactiveApp.root_lookup_1",
+    "ReactiveApp.root_lookup_2",
+    "ReactiveApp.root_lookup_3",
+    "ReactiveApp.root_lookup_4",
+    "ReactiveApp.root_lookup_7",
+    "ReactiveApp.root_lookup_8",
+    "ReactiveApp.root_lookup_9",
+    "ReactiveApp.root_lookup_10",
+    "ReactiveApp.root_lookup_5",
+    "ReactiveApp.root_lookup_6",
+    "ReactiveApp.read_success_inv",
+    "ReactiveApp.actual_input_domain",
+    "ReactiveApp.render_domain_exact",
+    "ReactiveApp.all_tables_retained_tree",
+    "ReactiveApp.all_tables_renderViaSignals_legacy",
+    "ReactiveApp.initial_roots_live",
+    "ReactiveApp.base_live",
+    "ReactiveApp.source_reference",
+    "ReactiveApp.text_lookup",
+    "ReactiveApp.text_reference",
+    "ReactiveApp.live_inputs_reference",
+    "ReactiveApp.live_render_productive",
+    "ReactiveApp.live_payload",
+    "ReactiveApp.activated_check",
+    "ReactiveApp.live_view_productive",
+    "ReactiveApp.binding_unique",
+    "ReactiveApp.base_not_row",
+    "ReactiveApp.row_root_different",
+    "ReactiveApp.retirement_epoch",
+    "ReactiveApp.retirement_live",
+    "ReactiveApp.retire_fold_live",
+    "ReactiveApp.retire_fold_epoch",
+    "ReactiveApp.retireMissing_base_live",
+    "ReactiveApp.allocation_live",
+    "ReactiveApp.rowAddition_epoch",
+    "ReactiveApp.rowAddition_base_live",
+    "ReactiveApp.addRows_base_live",
+    "ReactiveApp.baseTable_live",
+    "ReactiveApp.reconcile_roots_live",
+    "ReactiveApp.graph_table_wf",
+    "ReactiveApp.stage_roots_live",
+    "ReactiveApp.stage_projection",
+    "ReactiveApp.reachable_invariant",
+    "ReactiveApp.reachable_view_productive",
+    "ReactiveApp.Fixtures.cap_error",
+    "ReactiveApp.Fixtures.blank_error",
+    "ReactiveApp.Fixtures.initial_productive",
+    "ReactiveApp.Fixtures.bad_event_code",
+    "ReactiveApp.Fixtures.malformed_event",
+    "ReactiveApp.SignalConsumers.table_wf",
+    "ReactiveApp.SignalConsumers.graph_wf",
+    "ReactiveApp.SignalConsumers.graph_activated",
+    "ReactiveApp.RowRoutes.action_roundtrip",
+    "ReactiveApp.RowRoutes.action_typed",
+    "ReactiveApp.RowRoutes.event_roundtrip",
+    "ReactiveApp.RowRoutes.event_admitted",
+    "ReactiveApp.RowRoutes.stale_event_denied",
+    "ReactiveApp.Rows.rowNodeValid_source",
+    "ReactiveApp.Rows.command_roundtrip",
+    "ReactiveApp.Rows.table_wf",
+    "ReactiveApp.Rows.graph_structural",
+    "ReactiveApp.Rows.graph_activated",
+    "ReactiveApp.Rows.initial_owners",
+    "ReactiveApp.Rows.initial_schema_wf",
+    "ReactiveApp.Rows.initialize_success",
+    "ReactiveApp.Rows.render_intended",
+    "ReactiveApp.Rows.domain_source",
+    "ReactiveApp.Rows.count_source",
+    "ReactiveApp.Rows.text_source",
+    "ReactiveApp.Rows.read_reference",
+    "ReactiveApp.Rows.read_success_exact",
+    "ReactiveApp.Rows.eval_render_exact",
+    "ReactiveApp.Rows.binding_lookup",
+    "ReactiveApp.Rows.base_member",
+    "ReactiveApp.Rows.domain_lookup",
+    "ReactiveApp.Rows.source_success",
+    "ReactiveApp.Rows.read_success_inv",
+    "ReactiveApp.Rows.actual_input_domain",
+    "ReactiveApp.Rows.render_domain_exact",
+    "ReactiveApp.Rows.all_tables_render_exact",
+    "ReactiveApp.Rows.retained_tree_exact",
+    "ReactiveApp.Rows.all_tables_renderViaSignals_legacy",
+    "ReactiveApp.Rows.renderViaSignals_productive",
+    "ConsumerCounterexamples.index_only_false_identity",
+    "ConsumerCounterexamples.omitted_disposal_keeps_removed_owner",
+    "ConsumerCounterexamples.reset_depth_mints_budget",
+    "ConsumerCounterexamples.full_read_reset_counterexample",
+    "ConsumerPositiveClaims.current_route",
+    "ConsumerPositiveClaims.stale_route",
+    "ConsumerPositiveClaims.malformed_route",
+    "ConsumerPositiveClaims.typed_render",
+    "ConsumerPositiveClaims.counter_progress",
+    "ConsumerPositiveClaims.counter_cap",
+    "ConsumerPositiveClaims.reachable_success",
+    "RuntimeMutationWitnesses.retained_head_falsifies_wf",
+    "RuntimeMutationWitnesses.admin_commands_falsify_required_field",
+    "RuntimeMutationWitnesses.consumed_defer_falsifies_frame",
+    "RuntimeMutationWitnesses.early_seed_falsifies_productive_seed",
+    "RuntimeMutationWitnesses.missing_commit_falsifies_frame",
+    "RuntimeMutationWitnesses.missing_reset_falsifies_jobsRule",
+    "RuntimeMutationWitnesses.missing_decrement_falsifies_frame",
+    "RuntimeMutationWitnesses.baseline_falsifies_attemptedTo",
+    "RuntimeMutationWitnesses.recursive_observer_falsifies_deferral",
+    "RuntimeMutationWitnesses.duplicated_trace_falsifies_one_phase"
+  ],
+  "runner_source": "packages/lakeport-app/tests/FinalRunner.lean",
+  "case_names": [
+    "counter",
+    "form",
+    "keys",
+    "request_twice",
+    "row_async",
+    "request_late_failure",
+    "request_fuel_failure",
+    "request_view_failure",
+    "request_resource_failure",
+    "read_after_write",
+    "read_selected_continuation",
+    "nested_bind",
+    "dynamic_branch",
+    "diamond",
+    "shared_budget",
+    "direct_footprint",
+    "bad_projection",
+    "bad_output_code",
+    "bad_owner",
+    "bad_generation",
+    "bad_epoch",
+    "new_subscription",
+    "dirty_coalescing",
+    "ABA",
+    "failed_attempt_next",
+    "zero_budget",
+    "dead_skip",
+    "changed_declaration",
+    "unsubscribe_resubscribe",
+    "disposal",
+    "admin_failure",
+    "host_reject",
+    "deferred_input",
+    "terminal",
+    "progress",
+    "queue_bounds",
+    "sanitizer_append_remove_read",
+    "sanitizer_cross_epoch",
+    "sanitizer_old_disposed",
+    "sanitizer_fabricated",
+    "sanitizer_two_allocations",
+    "sanitizer_old_live",
+    "declaration_rollback",
+    "unsupported_lifetime1"
+  ],
+  "negative_controls": [
+    {
+      "name": "Stale",
+      "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+      "negative": "packages/lakeport-app/tests/ConsumerNegativeStale.lean",
+      "diagnostic": "Tactic `rfl` failed"
+    },
+    {
+      "name": "Malformed",
+      "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+      "negative": "packages/lakeport-app/tests/ConsumerNegativeMalformed.lean",
+      "diagnostic": "Tactic `rfl` failed"
+    },
+    {
+      "name": "Fallback",
+      "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+      "negative": "packages/lakeport-app/tests/ConsumerNegativeFallback.lean",
+      "diagnostic": "Tactic `rfl` failed"
+    },
+    {
+      "name": "AllError",
+      "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+      "negative": "packages/lakeport-app/tests/ConsumerNegativeAllError.lean",
+      "diagnostic": "Tactic `rfl` failed"
+    },
+    {
+      "id": "runtime-CommitUnchanged",
+      "positive": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "negative": "packages/lakeport-app/tests/RuntimeNegativesCommitUnchanged.lean",
+      "diagnostic": "omega could not prove",
+      "kind": "false-claim-control; not an implementation mutation",
+      "name": "runtime-CommitUnchanged"
+    },
+    {
+      "id": "runtime-DeferConsumes",
+      "positive": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "negative": "packages/lakeport-app/tests/RuntimeNegativesDeferConsumes.lean",
+      "diagnostic": "Tactic `rfl` failed",
+      "kind": "false-claim-control; not an implementation mutation",
+      "name": "runtime-DeferConsumes"
+    },
+    {
+      "id": "runtime-HeadRetained",
+      "positive": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "negative": "packages/lakeport-app/tests/RuntimeNegativesHeadRetained.lean",
+      "diagnostic": "Tactic `rfl` failed",
+      "kind": "false-claim-control; not an implementation mutation",
+      "name": "runtime-HeadRetained"
+    },
+    {
+      "id": "runtime-BudgetMinted",
+      "positive": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "negative": "packages/lakeport-app/tests/RuntimeNegativesBudgetMinted.lean",
+      "diagnostic": "omega could not prove",
+      "kind": "false-claim-control; not an implementation mutation",
+      "name": "runtime-BudgetMinted"
+    },
+    {
+      "id": "runtime-DurableSubKey",
+      "positive": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "negative": "packages/lakeport-app/tests/RuntimeNegativesDurableSubKey.lean",
+      "diagnostic": "unsolved goals",
+      "kind": "false-claim-control; not an implementation mutation",
+      "name": "runtime-DurableSubKey"
+    },
+    {
+      "id": "runtime-AdminCommands",
+      "positive": "packages/lakeport-app/tests/RuntimeNegativesPositive.lean",
+      "negative": "packages/lakeport-app/tests/RuntimeNegativesAdminCommands.lean",
+      "diagnostic": "Tactic `rfl` failed",
+      "kind": "false-claim-control; not an implementation mutation",
+      "name": "runtime-AdminCommands"
+    }
+  ],
+  "retention_source": "packages/lakeport-app/scripts/retention-audit.lean",
+  "retention_roots": [
+    "Lakeport.App.Canonical ReactiveApp.schema",
+    "Lakeport.App.IdentityTable []",
+    "Lakeport.App.Recipe []",
+    "Lakeport.Signals.NodeInstance []",
+    "Lakeport.App.SubKey",
+    "Lakeport.App.SubDecl",
+    "Lakeport.App.SubRecord",
+    "Lakeport.App.SubTable",
+    "Lakeport.App.ObserverState",
+    "Lakeport.App.ObserverValue",
+    "Lakeport.App.Staged ReactiveApp.schema",
+    "Lakeport.App.TxnRef []",
+    "ViewApi.View Lakeport.Signals.Term Lakeport.Signals.Term",
+    "Lakeport.App.Aggregate ReactiveApp.Rows.runtime",
+    "Lakeport.App.Report ReactiveApp.Rows.runtime",
+    "Lakeport.Prepared (Lakeport.App.Aggregate ReactiveApp.Rows.runtime) Lakeport.Signals.Term",
+    "Lakeport.App.ExternalAbort",
+    "Lakeport.App.SettledCandidate ReactiveApp.Rows.viewPlan 128",
+    "Lakeport.App.PreparedView ReactiveApp.Rows.viewPlan ReactiveApp.Rows.initialCanonical 128",
+    "Lakeport.App.Proposal ReactiveApp.Rows.schema ReactiveApp.Rows.runtime <arbitrary Aggregate>"
+  ],
+  "mutant_specs": "packages/lakeport-app/tests/final-mutants.json",
+  "mutant_ids": [
+    "stale-projection",
+    "old-epoch-route",
+    "invalid-view-fallback",
+    "graph-epoch-ignored",
+    "wrong-route-code",
+    "partial-commit",
+    "early-fetch",
+    "failure-frontier",
+    "reset-fuel-maintenance",
+    "nested-publication",
+    "index-only-identity",
+    "sanitizer-leak",
+    "omitted-disposal",
+    "canonical-stale-projection",
+    "reset-fuel",
+    "retainedfailedhead",
+    "admincommands",
+    "consumeddeferredinput",
+    "earlyseed",
+    "earlyreaction",
+    "missingadmincommit",
+    "budgetreset",
+    "budgetdecrement",
+    "correctedbaseline",
+    "ABA",
+    "skipmetadata",
+    "recursiveobserver",
+    "nestedpublish"
+  ],
+  "additional_sources": [
+    "packages/lakeport-app/lean-toolchain",
+    "packages/lakeport-app/INTERFACE.md",
+    "packages/lakeport-app/scripts/compile-interface.sh",
+    "packages/lakeport-app/scripts/audit-interface.py",
+    "packages/lakeport-app/scripts/attempt-state.py",
+    "packages/lakeport-app/scripts/verify-core.py",
+    "packages/lakeport-app/tests/final-theorem-names.json",
+    "packages/lakeport-app/tests/consumer-mutants/specs.json",
+    "packages/lakeport-app/tests/consumer-mutants/classification-notes.json",
+    "packages/lakeport-core/evidence/checks.json",
+    "packages/lakeport-core/Lakeport/Core/Syntax.lean",
+    "packages/lakeport-core/Lakeport/Core/View.lean",
+    "packages/lakeport-core/Lakeport/Core/Transition.lean",
+    "packages/lakeport-app/tests/consumer-mutants/expression-correspondence.json",
+    "packages/lakeport-app/evidence/final-v1/runtime-mutants/specs.json",
+    "packages/lakeport-app/evidence/final-v1/runtime-mutants/negative-controls.json",
+    "packages/lakeport-app/tests/consumer-mutants/negative-controls.json"
+  ],
+  "witness_runners": [
+    {
+      "source": "packages/lakeport-app/tests/RuntimeMutationWitnesses.lean",
+      "expected_lines": [
+        "SEMANTIC_WITNESS retainedfailedhead PASS",
+        "SEMANTIC_WITNESS admincommands PASS",
+        "SEMANTIC_WITNESS consumeddeferredinput PASS",
+        "SEMANTIC_WITNESS earlyseed PASS",
+        "SEMANTIC_WITNESS earlyreaction PASS",
+        "SEMANTIC_WITNESS missingadmincommit PASS",
+        "SEMANTIC_WITNESS budgetreset PASS",
+        "SEMANTIC_WITNESS budgetdecrement PASS",
+        "SEMANTIC_WITNESS correctedbaseline PASS",
+        "SEMANTIC_WITNESS ABA PASS",
+        "SEMANTIC_WITNESS skipmetadata PASS",
+        "SEMANTIC_WITNESS recursiveobserver PASS",
+        "SEMANTIC_WITNESS nestedpublish PASS"
+      ],
+      "scope": "Compiled exact changed expressions, type/required-field projections and reduced branch leaves on checked inputs; NOT execution of uncompiled full mutants. Diagnostic trace is not host publication."
+    },
+    {
+      "source": "packages/lakeport-app/tests/NameEncodingAudit.lean",
+      "run": false,
+      "expected_lines": [
+        "NAME_ENCODING_VALIDATED 320 subjects; canonical closures; invalid-name canaries rejected"
+      ],
+      "scope": "Actual subject existence before closure traversal, canonical ASCII str segments only, no numeric/ambiguous names, toString roundtrip and collision check; explicit invalid-name canaries."
+    }
+  ],
+  "required_semantic_behaviors": [
+    "ABA",
+    "admincommands",
+    "budgetdecrement",
+    "budgetreset",
+    "consumeddeferredinput",
+    "correctedbaseline",
+    "earlyfetch",
+    "earlyreaction",
+    "earlyseed",
+    "failurefrontier",
+    "indexonlyidentity",
+    "invalidviewfallback",
+    "missingadmincommit",
+    "nestedpublish",
+    "oldepochroute",
+    "omitteddisposal",
+    "partialcommit",
+    "recursiveobserver",
+    "resetfuel",
+    "retainedfailedhead",
+    "sanitizerleak",
+    "skipmetadata",
+    "staleprojection"
+  ],
+  "expected_axioms": {
+    "Lakeport.App.localOrdinal_sound": [
+      "propext"
+    ],
+    "Lakeport.App.localOrdinal_none": [
+      "propext"
+    ],
+    "Lakeport.App.provenance_nodup": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.freshProvenance_nodup": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.sanitize_old_live": [
+      "propext"
+    ],
+    "Lakeport.App.sanitize_tentative_origin": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.sanitize_unknown_none": [
+      "propext"
+    ],
+    "Lakeport.App.provenance_ordinal_unique": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.sanitize_old_dead_none": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.sanitize_unissued_none": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.allocate_fresh": [
+      "propext"
+    ],
+    "Lakeport.App.allocate_survives": [
+      "propext"
+    ],
+    "Lakeport.App.retire_denies": [
+      "propext"
+    ],
+    "Lakeport.App.extends_refl": [
+      "propext"
+    ],
+    "Lakeport.App.extends_trans": [
+      "propext"
+    ],
+    "Lakeport.App.declaration_frame": [
+      "propext"
+    ],
+    "Lakeport.App.subs_extends_refl": [],
+    "Lakeport.App.subs_extends_trans": [],
+    "Lakeport.App.prune_members": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prune_extends": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prune_dead_owner": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prune_dead_target": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.unsubscribe_extends": [
+      "propext"
+    ],
+    "Lakeport.App.unsubscribe_members": [
+      "propext"
+    ],
+    "Lakeport.App.checkDecl_ok_iff": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.checkSubs_sound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.subscribe_preserves": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.subscribe_idempotent": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.subscribe_fresh_incarnation": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.canonCheck_iff": [
+      "propext"
+    ],
+    "Lakeport.App.encode_domainOf": [
+      "propext"
+    ],
+    "Lakeport.App.canon_typed": [
+      "propext"
+    ],
+    "Lakeport.App.decoded_encoded": [
+      "propext"
+    ],
+    "Lakeport.App.graphOf_coherent": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.structural_iff": [
+      "propext"
+    ],
+    "Lakeport.App.source_cell_coherent": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.activationCheck_sound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.projection_typed": [
+      "propext"
+    ],
+    "Lakeport.App.graphOf_wf": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.checked_schemaWF": [
+      "propext"
+    ],
+    "Lakeport.App.admitted_preserves": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.TxnM.pure_bind": [
+      "propext"
+    ],
+    "Lakeport.App.TxnM.bind_pure": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.TxnM.bind_assoc": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.activateTxn_sound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_bind": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_budget": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.staged_read_more": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_more": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.stage_preserves": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.stage_domain": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.applyAction_preserves": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_preserves": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.dispatchActions_fold": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.actionFold_append": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.applyEvent_domain": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.actionFold_domain": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.execTrace_run": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_execTrace": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.execTrace_bind": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.execTrace_fold": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_eq_fold_trace": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.run_domain_fold_trace": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.staged_read_sound": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.staged_read_frame": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prepareTxn_old_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.read_keeps_state": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.rejected_exact_old": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.reactionTxn_sound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.rows_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.rows_typed": [
+      "propext"
+    ],
+    "ReactiveApp.nat_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.nat_typed": [
+      "propext"
+    ],
+    "ReactiveApp.name_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.name_typed": [
+      "propext"
+    ],
+    "ReactiveApp.roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.encode_typed": [
+      "propext"
+    ],
+    "ReactiveApp.tableValid_epoch_supported": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.tableValid_live_row": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.table_wf": [
+      "propext"
+    ],
+    "ReactiveApp.graph_structural": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.graph_activated": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.initial_owners": [
+      "propext"
+    ],
+    "ReactiveApp.initial_schema_wf": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.initialize_success": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.concrete_activation": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.ViewMapping.map_comp": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.ViewMapping.map_structure_props": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.ViewMapping.map_root_keys": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.ViewMapping.map_valid": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.admitRoute_sound": [
+      "propext"
+    ],
+    "Lakeport.App.admitRoute_roundtrip": [
+      "propext"
+    ],
+    "Lakeport.App.encoded_route": [
+      "propext"
+    ],
+    "Lakeport.App.routeValid_sound": [
+      "propext"
+    ],
+    "Lakeport.App.payload_event_sound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.payload_field_sound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prepareView_sound": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prepareView_schema": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.declaration_action_frame": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.lowering_run_frame": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.observer_current": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.observer_pending": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.observer_starved": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.readiness_terminal": [],
+    "Lakeport.App.settled_budget": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.coalesce_member": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.dirtyIds_member": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.coalesce_old_position": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.observed_ids": [
+      "propext"
+    ],
+    "Lakeport.App.observed_coherent": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.settle_spec": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.settlement_queue_unique": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.settlement_queue_bound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.coalesce_removed_incarnation": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.observed_seed": [
+      "propext"
+    ],
+    "Lakeport.App.observed_survivor": [
+      "propext"
+    ],
+    "Lakeport.App.allPairs_right": [
+      "propext"
+    ],
+    "Lakeport.App.observed_new_values_equal": [
+      "propext"
+    ],
+    "Lakeport.App.observed_old_values_preserved": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.settle_observer_order": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.settle_new_no_reaction": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.lowerAndSettle_observed": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.advance_id": [],
+    "Lakeport.App.advance_seen": [],
+    "Lakeport.App.advance_attempted": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.advance_other": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.popped_observer_wf": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.popped_observer_coherent": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.aggregate_queue_id_lt": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.administrative_frame": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.positive_rank_drop": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.administrative_rank_drop": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.no_diagnostic_safe": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.fault_diagnostic_safe": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.reaction_on_valid_subscription": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.host_rejection_exact": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.external_failure_exact": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.deferred_exact": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.accepted_commit_once": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.named_external_composition": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.readiness_external_iff": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.readiness_drain_iff": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.terminal_external_absorbing": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.terminal_queued_absorbing": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.external_deferred": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prepareQueued_kind": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prepareQueued_ready": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.queued_proposal_progress": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.rank_initial_bound": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.drain_progress_bound": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.administrative_consumed_contract": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.skipped_attempted_unchanged": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.admin_attempted_to_seen": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.external_reset_budget": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.sanitized_old_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.prepareExternal_diagnostic_safe": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.accepted_diagnostic_safe": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.named_raw_deferred": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.drain_finished": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.successful_attempt_baseline": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "Lakeport.App.one_publication_phase": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.host_reject_no_publication": [
+      "propext",
+      "Quot.sound"
+    ],
+    "Lakeport.App.subKey_wellTyped": [
+      "propext"
+    ],
+    "Lakeport.App.subKey_not_durable": [],
+    "Lakeport.App.subKey_checkpoint_rejected": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.list_view_valid": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.app_view_valid": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowAdapter.base_correspondence": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowAdapter.remove_correspondence": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowAdapter.correspondence": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowCodec.ticket_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.RowCodec.ticket_typed": [
+      "propext"
+    ],
+    "ReactiveApp.RowCodec.tickets_roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowCodec.tickets_typed": [
+      "propext"
+    ],
+    "ReactiveApp.RowCodec.answers_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.RowCodec.answers_typed": [
+      "propext"
+    ],
+    "ReactiveApp.RowCodec.roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowCodec.typed": [
+      "propext"
+    ],
+    "ReactiveApp.Routes.epoch_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.Routes.epoch_typed": [
+      "propext"
+    ],
+    "ReactiveApp.Routes.action_roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Routes.action_typed": [
+      "propext"
+    ],
+    "ReactiveApp.Routes.event_roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Routes.field_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.Routes.event_admitted": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Routes.stale_event_denied": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.render_intended": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.render_canonical": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.retained_tree_exact": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.render_decode_reject": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.viewPlan_stale_event": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.count_source": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_1": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_2": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_3": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_4": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_7": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_8": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_9": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_10": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_5": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_6": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.text_source": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.inputs_reference": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.actual_inputs": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.actual_retained_tree": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.payload_intended": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.projection_success": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.prepareView_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.renderViaSignals_legacy": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.renderViaSignals_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.find_key": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.binding_lookup": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.base_member": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_success": [
+      "propext"
+    ],
+    "ReactiveApp.root_lookup_0": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_1": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_2": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_3": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_4": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_7": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_8": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_9": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_10": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_5": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.root_lookup_6": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.read_success_inv": [
+      "propext"
+    ],
+    "ReactiveApp.actual_input_domain": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.render_domain_exact": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.all_tables_retained_tree": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.all_tables_renderViaSignals_legacy": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.initial_roots_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.base_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.source_reference": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.text_lookup": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.text_reference": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.live_inputs_reference": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.live_render_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.live_payload": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.activated_check": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.live_view_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.binding_unique": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.base_not_row": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.row_root_different": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.retirement_epoch": [
+      "propext"
+    ],
+    "ReactiveApp.retirement_live": [
+      "propext"
+    ],
+    "ReactiveApp.retire_fold_live": [
+      "propext"
+    ],
+    "ReactiveApp.retire_fold_epoch": [
+      "propext"
+    ],
+    "ReactiveApp.retireMissing_base_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.allocation_live": [
+      "propext"
+    ],
+    "ReactiveApp.rowAddition_epoch": [
+      "propext"
+    ],
+    "ReactiveApp.rowAddition_base_live": [
+      "propext"
+    ],
+    "ReactiveApp.addRows_base_live": [
+      "propext"
+    ],
+    "ReactiveApp.baseTable_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.reconcile_roots_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.graph_table_wf": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.stage_roots_live": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.stage_projection": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.reachable_invariant": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.reachable_view_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Fixtures.cap_error": [
+      "propext"
+    ],
+    "ReactiveApp.Fixtures.blank_error": [
+      "propext"
+    ],
+    "ReactiveApp.Fixtures.initial_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Fixtures.bad_event_code": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Fixtures.malformed_event": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.SignalConsumers.table_wf": [
+      "propext"
+    ],
+    "ReactiveApp.SignalConsumers.graph_wf": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.SignalConsumers.graph_activated": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowRoutes.action_roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowRoutes.action_typed": [
+      "propext"
+    ],
+    "ReactiveApp.RowRoutes.event_roundtrip": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowRoutes.event_admitted": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.RowRoutes.stale_event_denied": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.rowNodeValid_source": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.command_roundtrip": [
+      "propext"
+    ],
+    "ReactiveApp.Rows.table_wf": [
+      "propext"
+    ],
+    "ReactiveApp.Rows.graph_structural": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.graph_activated": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.initial_owners": [
+      "propext"
+    ],
+    "ReactiveApp.Rows.initial_schema_wf": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.initialize_success": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.render_intended": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.domain_source": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.count_source": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.text_source": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.read_reference": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.read_success_exact": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.eval_render_exact": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.binding_lookup": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.base_member": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.domain_lookup": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.source_success": [
+      "propext"
+    ],
+    "ReactiveApp.Rows.read_success_inv": [
+      "propext"
+    ],
+    "ReactiveApp.Rows.actual_input_domain": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.render_domain_exact": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.all_tables_render_exact": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.retained_tree_exact": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.all_tables_renderViaSignals_legacy": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ReactiveApp.Rows.renderViaSignals_productive": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "ConsumerCounterexamples.index_only_false_identity": [
+      "propext"
+    ],
+    "ConsumerCounterexamples.omitted_disposal_keeps_removed_owner": [
+      "propext"
+    ],
+    "ConsumerCounterexamples.reset_depth_mints_budget": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ConsumerCounterexamples.full_read_reset_counterexample": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ConsumerPositiveClaims.current_route": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ConsumerPositiveClaims.stale_route": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ConsumerPositiveClaims.malformed_route": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ConsumerPositiveClaims.typed_render": [
+      "propext",
+      "Quot.sound"
+    ],
+    "ConsumerPositiveClaims.counter_progress": [
+      "propext"
+    ],
+    "ConsumerPositiveClaims.counter_cap": [
+      "propext"
+    ],
+    "ConsumerPositiveClaims.reachable_success": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.retained_head_falsifies_wf": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.admin_commands_falsify_required_field": [
+      "propext",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.consumed_defer_falsifies_frame": [
+      "propext",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.early_seed_falsifies_productive_seed": [
+      "propext",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.missing_commit_falsifies_frame": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.missing_reset_falsifies_jobsRule": [
+      "propext",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.missing_decrement_falsifies_frame": [
+      "propext",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.baseline_falsifies_attemptedTo": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.recursive_observer_falsifies_deferral": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "RuntimeMutationWitnesses.duplicated_trace_falsifies_one_phase": [
+      "propext",
+      "Quot.sound"
+    ]
+  }
+}

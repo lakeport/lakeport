@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "origin": "Independent literal requirements frozen before source mutants; no production evaluator output used",
+  "gates": {
+    "host_ack": "unpassed",
+    "native": "unpassed",
+    "wasm": "unpassed",
+    "wire_width": "unpassed",
+    "M3": "unpassed",
+    "HMR": "unpassed"
+  },
+  "cases": {
+    "counter": {
+      "values": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "enabled": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+      ],
+      "productive_commits": 10,
+      "cap_exact_old": true,
+      "cap_commands": []
+    },
+    "form": {
+      "submitted": "Ada",
+      "blank_rejected": true,
+      "blank_publication": false
+    },
+    "keys": {
+      "reverse": [
+        2,
+        1
+      ],
+      "remove": [
+        2
+      ],
+      "append": [
+        2,
+        3
+      ],
+      "survivor_stable": true,
+      "removed_denied": true,
+      "key1_reuse": false
+    },
+    "request_twice": {
+      "old_reply": "rejected",
+      "current_reply": "accepted",
+      "before_acceptance_released": []
+    },
+    "row_async": {
+      "disposed_reply": "rejected",
+      "surviving_reply": "accepted",
+      "row_handle_stable": true
+    },
+    "request_late_failure": {
+      "exact_old_aggregate": true,
+      "commands": []
+    },
+    "request_fuel_failure": {
+      "exact_old_aggregate": true,
+      "commands": []
+    },
+    "request_view_failure": {
+      "exact_old_aggregate": true,
+      "commands": []
+    },
+    "request_resource_failure": {
+      "exact_old_aggregate": true,
+      "commands": []
+    },
+    "read_after_write": {
+      "read": 1,
+      "intermediate_publications": 0
+    },
+    "read_selected_continuation": {
+      "selected": "request",
+      "commands": 1
+    },
+    "nested_bind": {
+      "intermediate_publications": 0,
+      "outer_publications": 1
+    },
+    "dynamic_branch": {
+      "inactive_bad_branch_demanded": false,
+      "active_cycle": "rejected"
+    },
+    "diamond": {
+      "mixed_snapshot": false,
+      "final_canonical": true
+    },
+    "shared_budget": {
+      "each_alone": "accepted",
+      "both": "rejected"
+    },
+    "direct_footprint": {
+      "root_direct": [],
+      "node_direct_nonempty": true,
+      "body_direct_nonempty": true,
+      "transitive_is_direct": false
+    },
+    "bad_projection": {
+      "accepted": false
+    },
+    "bad_output_code": {
+      "accepted": false
+    },
+    "bad_owner": {
+      "accepted": false
+    },
+    "bad_generation": {
+      "accepted": false
+    },
+    "bad_epoch": {
+      "accepted": false
+    },
+    "new_subscription": {
+      "lastSeen": 2,
+      "lastAttempted": 2,
+      "reaction_count": 0
+    },
+    "dirty_coalescing": {
+      "inputs": [
+        0,
+        1,
+        2
+      ],
+      "marker_count": 1,
+      "reaction": [
+        0,
+        2
+      ],
+      "original_position": true
+    },
+    "ABA": {
+      "inputs": [
+        0,
+        1,
+        0
+      ],
+      "marker_count": 0,
+      "reaction_count": 0,
+      "budget_used": 0
+    },
+    "failed_attempt_next": {
+      "failed_reaction": [
+        0,
+        2
+      ],
+      "next_reaction": [
+        2,
+        3
+      ]
+    },
+    "zero_budget": {
+      "lastAttempted": 0,
+      "status": "starved",
+      "next_reaction": [
+        0,
+        3
+      ]
+    },
+    "dead_skip": {
+      "attempted_advance": false,
+      "callback_count": 0
+    },
+    "changed_declaration": {
+      "fresh_SubId": true,
+      "old_marker_reaches_new": false
+    },
+    "unsubscribe_resubscribe": {
+      "fresh_SubId": true,
+      "old_marker_reaches_new": false
+    },
+    "disposal": {
+      "old_marker_present": false,
+      "callback_count": 0
+    },
+    "admin_failure": {
+      "prepared_count": 1,
+      "head_removed": true,
+      "commit_delta": 1,
+      "budget_delta": -1,
+      "domain_unchanged": true,
+      "table_unchanged": true,
+      "view_unchanged": true,
+      "commands": []
+    },
+    "host_reject": {
+      "exact_old_aggregate": true,
+      "full_old_marker": true,
+      "metadata_unchanged": true
+    },
+    "deferred_input": {
+      "input_consumed": false,
+      "aggregate_unchanged": true,
+      "readiness": "drainObserver"
+    },
+    "terminal": {
+      "readiness": "halted",
+      "absorbing": true
+    },
+    "progress": {
+      "accepted_suffix_bound": "initialJobsLeft+maxSubscriptions",
+      "terminal_alternative": true
+    },
+    "queue_bounds": {
+      "unique_markers": true,
+      "capacity_at_least_maxSubscriptions": true
+    },
+    "sanitizer_append_remove_read": {
+      "subject": "tentative:0",
+      "exported_handle": false
+    },
+    "sanitizer_cross_epoch": {
+      "subject": "none"
+    },
+    "sanitizer_old_disposed": {
+      "subject": "none"
+    },
+    "sanitizer_fabricated": {
+      "subject": "none"
+    },
+    "sanitizer_two_allocations": {
+      "ordinals": [
+        0,
+        1
+      ],
+      "deduplicated": true
+    },
+    "sanitizer_old_live": {
+      "subject": "oldLive"
+    },
+    "declaration_rollback": {
+      "records": [],
+      "next": 0,
+      "commands": []
+    },
+    "unsupported_lifetime1": {
+      "accepted": false
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "Length": ["except_pure_value","except_ok_bind","except_error_bind","except_ok_map","except_error_map","go_width","magnitude_size","bounded_magnitude_size","cursor_ext","prepend_nil","prepend_append","cursor_u32_roundtrip","cursor_u32_converse","take_bytes_roundtrip","take_bytes_converse","blob_size","nat_size","string_size","blob_roundtrip","nat_roundtrip","string_roundtrip","except_bind_ok","blob_converse","nat_converse","string_converse","blob_consumed","nat_consumed","string_consumed"],
+  "Code": ["tag_roundtrip","read_tag_prepend","tag_converse","code_into","code_size","code_width_size","code_roundtrip","code_converse","encode_code_image","parse_code_laws","encoded_code_prefix","encode_code_size"],
+  "Handle": ["handle_into","handle_size","handle_width_size","handle_roundtrip","handle_converse"],
+  "Term": ["term_into","term_size","term_width_size","term_span_size","term_roundtrip","term_converse","encode_term_image","parse_term_laws","encoded_term_prefix","encode_term_size"],
+  "Payload": ["payload_into","payload_size","payload_width_size","encode_payload_image","encode_payload_cap","cursor_empty_prepend","payload_roundtrip","read_payload_converse","payload_converse","encoded_payload_roundtrip"]
+}

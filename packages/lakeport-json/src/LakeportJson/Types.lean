@@ -57,6 +57,10 @@ instance : ToString JsonError where
   toString e :=
     s!"JSON error at line {e.line}, col {e.col} (offset {e.offset}): {e.message}"
 
+/-- Total, panic-free byte lookup on `ByteArray` (returns `0` when out of bounds). -/
+@[inline] def byteAt (bs : ByteArray) (i : Nat) : UInt8 :=
+  if h : i < bs.size then bs[i] else 0
+
 namespace JsonError
 
 def computeLineColLoop (bs : ByteArray) (fuel i limit line col : Nat) : Nat × Nat :=
@@ -64,7 +68,7 @@ def computeLineColLoop (bs : ByteArray) (fuel i limit line col : Nat) : Nat × N
   | 0 => (line, col)
   | fuel + 1 =>
     if i < limit then
-      if bs.get! i == 0x0A then
+      if (byteAt bs i) == 0x0A then
         computeLineColLoop bs fuel (i + 1) limit (line + 1) 1
       else
         computeLineColLoop bs fuel (i + 1) limit line (col + 1)
@@ -304,8 +308,8 @@ def scanIntDigitsLoop (bs : ByteArray) (fuel pos limit mag : Nat) : Nat × Nat :
   match fuel with
   | 0 => (mag, pos)
   | fuel + 1 =>
-    if pos < limit && isDigitByte (bs.get! pos) then
-      scanIntDigitsLoop bs fuel (pos + 1) limit (mag * 10 + ((bs.get! pos).toNat - 0x30))
+    if pos < limit && isDigitByte ((byteAt bs pos)) then
+      scanIntDigitsLoop bs fuel (pos + 1) limit (mag * 10 + (((byteAt bs pos)).toNat - 0x30))
     else
       (mag, pos)
 
@@ -313,9 +317,9 @@ def scanFracDigitsLoop (bs : ByteArray) (fuel pos limit mag fracLen : Nat) : Nat
   match fuel with
   | 0 => (mag, fracLen, pos)
   | fuel + 1 =>
-    if pos < limit && isDigitByte (bs.get! pos) then
+    if pos < limit && isDigitByte ((byteAt bs pos)) then
       scanFracDigitsLoop bs fuel (pos + 1) limit
-        (mag * 10 + ((bs.get! pos).toNat - 0x30)) (fracLen + 1)
+        (mag * 10 + (((byteAt bs pos)).toNat - 0x30)) (fracLen + 1)
     else
       (mag, fracLen, pos)
 
@@ -323,8 +327,8 @@ def scanExpDigitsLoop (bs : ByteArray) (fuel pos limit sciMag : Nat) : Nat × Na
   match fuel with
   | 0 => (sciMag, pos)
   | fuel + 1 =>
-    if pos < limit && isDigitByte (bs.get! pos) then
-      let d := (bs.get! pos).toNat - 0x30
+    if pos < limit && isDigitByte ((byteAt bs pos)) then
+      let d := ((byteAt bs pos)).toNat - 0x30
       let nextSci := if sciMag ≤ maxScientificExponent then sciMag * 10 + d else sciMag
       scanExpDigitsLoop bs fuel (pos + 1) limit nextSci
     else
@@ -340,18 +344,18 @@ def scanJsonNumberBytes (bs : ByteArray) (start stop : Nat) : Except (Nat × Jso
     .error (start, .invalidNumber)
   else
     let (neg, pos0) :=
-      if bs.get! start == 0x2D then (true, start + 1) else (false, start)
+      if (byteAt bs start) == 0x2D then (true, start + 1) else (false, start)
     if pos0 ≥ limit then
       .error (start, .invalidNumber)
     else
-      let b0 := bs.get! pos0
+      let b0 := (byteAt bs pos0)
       if !isDigitByte b0 then
         .error (pos0, .invalidNumber)
       else
         let intStep : Except (Nat × JsonErrorKind) (Nat × Nat) :=
           if b0 == 0x30 then
             let p1 := pos0 + 1
-            if p1 < limit && isDigitByte (bs.get! p1) then
+            if p1 < limit && isDigitByte ((byteAt bs p1)) then
               .error (p1, .invalidNumber)
             else
               .ok (0, p1)
@@ -362,9 +366,9 @@ def scanJsonNumberBytes (bs : ByteArray) (start stop : Nat) : Except (Nat × Jso
         | .error e => .error e
         | .ok (mag0, pos1) =>
           let fracStep : Except (Nat × JsonErrorKind) (Nat × Nat × Nat) :=
-            if pos1 < limit && bs.get! pos1 == 0x2E then
+            if pos1 < limit && (byteAt bs pos1) == 0x2E then
               let p2 := pos1 + 1
-              if p2 ≥ limit || !isDigitByte (bs.get! p2) then
+              if p2 ≥ limit || !isDigitByte ((byteAt bs p2)) then
                 .error (p2, .invalidNumber)
               else
                 .ok (scanFracDigitsLoop bs (limit - p2) p2 limit mag0 0)
@@ -374,14 +378,14 @@ def scanJsonNumberBytes (bs : ByteArray) (start stop : Nat) : Except (Nat × Jso
           | .error e => .error e
           | .ok (mag1, fracLen, pos2) =>
             let sciStep : Except (Nat × JsonErrorKind) (Bool × Bool × Nat × Nat) :=
-              if pos2 < limit && (bs.get! pos2 == 0x65 || bs.get! pos2 == 0x45) then
+              if pos2 < limit && ((byteAt bs pos2) == 0x65 || (byteAt bs pos2) == 0x45) then
                 let p3 := pos2 + 1
                 let (sciNeg, p4) :=
-                  if p3 < limit && (bs.get! p3 == 0x2D || bs.get! p3 == 0x2B) then
-                    (bs.get! p3 == 0x2D, p3 + 1)
+                  if p3 < limit && ((byteAt bs p3) == 0x2D || (byteAt bs p3) == 0x2B) then
+                    ((byteAt bs p3) == 0x2D, p3 + 1)
                   else
                     (false, p3)
-                if p4 ≥ limit || !isDigitByte (bs.get! p4) then
+                if p4 ≥ limit || !isDigitByte ((byteAt bs p4)) then
                   .error (p4, .invalidNumber)
                 else
                   let (sciMag, p5) := scanExpDigitsLoop bs (limit - p4) p4 limit 0

@@ -1,0 +1,36 @@
+{
+  "kind": "pure-model-observations",
+  "expected_names": [
+    "precall-exact-fit",
+    "precall-record-one-short",
+    "precall-byte-one-short",
+    "full-reservation-ack-retry",
+    "completion-preserves-pending-loan-token",
+    "pending-loan-accepted-batch",
+    "unknown-completion-coexist",
+    "six-lifecycle-channels-after-admission",
+    "tight-delivery-extra-loan-denied",
+    "conflicting-completion-semantic-not-capacity",
+    "oversize-known-semantic-not-capacity",
+    "paused-unknown-survives-revert",
+    "switch-relative-unknown-equality-false",
+    "dispositions-deferred-until-seal",
+    "unhanded-orphan-seal-withdrawn",
+    "handed-orphan-seal-visible-known",
+    "known-orphan-rebind-delivery-denied",
+    "postcut-input-invalidates-before-nocommit",
+    "cut-control-legs-denied",
+    "schema-replacement-offer-denied",
+    "abi-replacement-offer-denied",
+    "known-remount-first-timeout-stale",
+    "known-remount-first-rejection-stale",
+    "known-remount-first-presentation-failure-busy",
+    "known-remount-late-success-still-admitted"
+  ],
+  "known_model_gaps": [
+    "authentic conflicting/oversize completion after known completion maps semantic failure to restartNeeded despite spare capacity",
+    "historical orphan blocks delivery after later admitted rebind",
+    "first remount trap/rejection is stale; later success remains admitted"
+  ],
+  "runtime_conformance": false
+}

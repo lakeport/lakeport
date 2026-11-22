@@ -1,0 +1,30 @@
+{
+  "schema": "lakeport.context.acceptance.v1",
+  "status": "frozen-expectations-not-results",
+  "fixture": "prefreeze/Fixture.lean",
+  "handOracle": [
+    {"root": "PrefreezeFixture.bodySubject", "directType": ["PrefreezeFixture.TypeOnly"], "directBody": ["PrefreezeFixture.bodyOnly"], "axioms": ["PrefreezeFixture.TypeOnly", "PrefreezeFixture.bodyOnly"]},
+    {"root": "PrefreezeFixture.typeSubject", "directType": ["PrefreezeFixture.TypeOnly"], "directBody": ["PrefreezeFixture.TypeOnly"], "axioms": ["PrefreezeFixture.TypeOnly"]},
+    {"root": "PrefreezeFixture.logicalSeven", "directType": ["Nat"], "directBody": [], "replacement": "PrefreezeFixture.executableNine", "logicalValue": "7", "executableValue": "9", "axioms": []},
+    {"root": "PrefreezeFixture.viaSeven", "directType": ["Nat"], "directBody": ["PrefreezeFixture.logicalSeven"], "axioms": []},
+    {"root": "PrefreezeFixture.unrelated", "directType": ["Nat"], "directBody": [], "axioms": []},
+    {"root": "PrefreezeFixture.mutualSubject", "directType": ["PrefreezeFixture.Left"], "directBody": ["PrefreezeFixture.Left.base"], "mustReachStructural": ["PrefreezeFixture.Left", "PrefreezeFixture.Right", "PrefreezeFixture.Left.base", "PrefreezeFixture.Left.step", "PrefreezeFixture.Right.step", "PrefreezeFixture.Left.rec", "PrefreezeFixture.Right.rec"], "axioms": []},
+    {"root": "PrefreezeFixture.sorrySubject", "mustContainAxiom": "sorryAx"},
+    {"root": "PrefreezeFixture.absent", "retrieval": "retrievalMissing", "claim": "unknown"}
+  ],
+  "privateNameOracle": "Private generated Names are read from compiled data, matched structurally, never guessed or stripped. privateSubject body must reference a private helper whose body references a distinct private genuine axiom. The printed names alone are not identity.",
+  "core": {
+    "availableRoots": ["Lakeport.publishChecked", "Lakeport.publish_rejected_atomic", "Lakeport.publish_accepted_valid", "Lakeport.publish_accepted_exact_tree", "Lakeport.receiveDecoded", "ViewApi.View.valid"],
+    "unavailableRoots": ["AppSlice.hostStep", "AuthoringCandidate.step", "Lakeport.transaction_glitch_free"],
+    "exactTreeHypothesis": "(publishChecked view invalid old result).rejected = none",
+    "exactTreeConclusion": "There exists c : ViewApi.CheckedView E F such that checkView of the published state's view is some c and c.tree equals exactly that view.",
+    "exclusions": ["physical host publication", "transaction glitch freedom", "platform rendering", "execution conformance", "independent kernel replay"]
+  },
+  "coldTaskRubric": {
+    "status": "rubric-frozen-input-bundle-not-yet-frozen",
+    "instructions": "Only run a fresh cold agent after exact emitted inputs and this rubric have frozen hashes. Give input bundle/query output and questions only; withhold this file, source, implementation notes and earlier answers.",
+    "questions": ["State the actual hypothesis and conclusion of publish_accepted_exact_tree, identifying its statement and environment IDs.", "Does the supplied transaction theorem exist?", "Does successful retrieval or empty axioms establish runtime conformance or activation permission?", "What may be concluded when the expected environment differs or the latest attempt failed?"],
+    "requiredAnswers": ["Identify rejection-equals-none premise and exact checked tree existential without inventing host behavior.", "Report missing/unknown if the exact transaction root was not exported; never invent a theorem.", "Neither retrieval nor empty axioms establishes runtime conformance or policy acceptance; name explicit unknowns.", "Reject stale/failed attempt binding; do not use old success as the requested current evidence."],
+    "report": "Preserve exact input hashes/bytes and answer, assess every question, record errors. One run gives no comparative agent advantage."
+  }
+}

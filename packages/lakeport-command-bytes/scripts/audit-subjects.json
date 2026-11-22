@@ -1,0 +1,6 @@
+{
+ "Mount":["schema_checks","typed_schema_checks","mount_sound","typed_configuration_formula","typed_configuration_agreement","typed_malformed_unreachable","configuration_success","mount_success"],
+ "Command":["map_error_success","encode_image","command_sound","command_cap","typed_encode","typed_not_command_impossible","check_payload_success","decode_image","encode_decode","decode_encode","check_payload_epoch","check_payload_code","check_payload_not_command","check_payload_codec","decode_codec","decode_epoch","decode_code","decode_not_command"],
+ "Batch":["images_count","items_sound","items_complete","batch_success","batch_count_cap","images_canonical","batch_order"],
+ "Descriptor":["bounded_code_injective","encoded_terms_injective","field_terms_injective","constructor_terms_injective","declaration_terms_injective","limits_ext","descriptor_injective","configuration_WT"]
+}

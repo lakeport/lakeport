@@ -5,6 +5,14 @@ Pure Lean 4 `Init` only (`0 sorry`, `0 axiom`, `0 unsafe`, `0 partial`, `0 Float
 -/
 namespace LakeportXml
 
+/-- Total, panic-free byte lookup on `ByteArray` (returns `0` when out of bounds). -/
+@[inline] def byteAt (b : ByteArray) (i : Nat) : UInt8 :=
+  if h : i < b.size then b[i] else 0
+
+/-- Total, panic-free UTF-8 decoding (returns `""` on invalid UTF-8). -/
+@[inline] def utf8ToString (b : ByteArray) : String :=
+  (String.fromUTF8? b).getD ""
+
 /-- XML 1.0 + Namespaces qualified name (`prefix:localName` or unprefixed `localName`). -/
 structure XmlName where
   prefix? : Option String := none
@@ -38,8 +46,8 @@ def parse (raw : String) : XmlName :=
   match findColonLoop b.size b 0 with
   | none => { prefix? := none, localName := raw }
   | some idx =>
-    let pfx := String.fromUTF8! (b.extract 0 idx)
-    let loc := String.fromUTF8! (b.extract (idx + 1) b.size)
+    let pfx := utf8ToString (b.extract 0 idx)
+    let loc := utf8ToString (b.extract (idx + 1) b.size)
     { prefix? := some pfx, localName := loc }
 
 /-- Match a query key against either `qname` or (when unprefixed) `localName`. -/
@@ -573,7 +581,7 @@ def textContent (node : XmlNode) : String :=
   | .comment _ => ""
   | .element _ _ _ =>
     let buf := appendNodeText node (ByteArray.emptyWithCapacity 64)
-    String.fromUTF8! buf
+    utf8ToString buf
 
 end XmlNode
 

@@ -1,0 +1,22 @@
+name = "lakeport-command-bytes"
+version = "0.1.0"
+description = "Verified command byte encoder, descriptor, mount, and batch codecs for Lakeport producers"
+keywords = ["lakeport", "command-bytes", "wire", "producer"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportCommandBytes"]
+
+[[require]]
+name = "lakeport-data-codec"
+path = "../lakeport-data-codec"
+
+[[require]]
+name = "lakeport-producer"
+path = "../lakeport-producer"
+
+[[lean_lib]]
+name = "LakeportCommandBytes"
+srcDir = "."
+roots = ["Lakeport.Producer.CommandBytes"]
+
+[lakeport]
+kind = "core"

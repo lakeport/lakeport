@@ -81,43 +81,43 @@ structure ChunkScanResult where
 /-- Scan a single scalar token starting at `pos` inside an unquoted scalar cluster. -/
 @[inline] def scanOneScalar (bs : ByteArray) (pos total : Nat) :
     Except (Nat × JsonErrorKind) (UInt32 × UInt32 × Nat) :=
-  let b := bs.get! pos
+  let b := (byteAt bs pos)
   if b == 0x6E then
-    if pos + 4 ≤ total && bs.get! (pos + 1) == 0x75 &&
-        bs.get! (pos + 2) == 0x6C && bs.get! (pos + 3) == 0x6C then
+    if pos + 4 ≤ total && (byteAt bs (pos + 1)) == 0x75 &&
+        (byteAt bs (pos + 2)) == 0x6C && (byteAt bs (pos + 3)) == 0x6C then
       .ok (packW0 tagNull 4, pos.toUInt32, pos + 4)
     else
       let errOff := if pos + 4 > total then total else pos
       let errKind := if pos + 4 > total && (
           (pos + 1 == total) ||
-          (pos + 2 == total && bs.get! (pos + 1) == 0x75) ||
-          (pos + 3 == total && bs.get! (pos + 1) == 0x75 && bs.get! (pos + 2) == 0x6C)
+          (pos + 2 == total && (byteAt bs (pos + 1)) == 0x75) ||
+          (pos + 3 == total && (byteAt bs (pos + 1)) == 0x75 && (byteAt bs (pos + 2)) == 0x6C)
         ) then JsonErrorKind.unexpectedEof else .unexpectedToken
       .error (errOff, errKind)
   else if b == 0x74 then
-    if pos + 4 ≤ total && bs.get! (pos + 1) == 0x72 &&
-        bs.get! (pos + 2) == 0x75 && bs.get! (pos + 3) == 0x65 then
+    if pos + 4 ≤ total && (byteAt bs (pos + 1)) == 0x72 &&
+        (byteAt bs (pos + 2)) == 0x75 && (byteAt bs (pos + 3)) == 0x65 then
       .ok (packW0 tagTrue 4, pos.toUInt32, pos + 4)
     else
       let errOff := if pos + 4 > total then total else pos
       let errKind := if pos + 4 > total && (
           (pos + 1 == total) ||
-          (pos + 2 == total && bs.get! (pos + 1) == 0x72) ||
-          (pos + 3 == total && bs.get! (pos + 1) == 0x72 && bs.get! (pos + 2) == 0x75)
+          (pos + 2 == total && (byteAt bs (pos + 1)) == 0x72) ||
+          (pos + 3 == total && (byteAt bs (pos + 1)) == 0x72 && (byteAt bs (pos + 2)) == 0x75)
         ) then JsonErrorKind.unexpectedEof else .unexpectedToken
       .error (errOff, errKind)
   else if b == 0x66 then
-    if pos + 5 ≤ total && bs.get! (pos + 1) == 0x61 &&
-        bs.get! (pos + 2) == 0x6C && bs.get! (pos + 3) == 0x73 &&
-        bs.get! (pos + 4) == 0x65 then
+    if pos + 5 ≤ total && (byteAt bs (pos + 1)) == 0x61 &&
+        (byteAt bs (pos + 2)) == 0x6C && (byteAt bs (pos + 3)) == 0x73 &&
+        (byteAt bs (pos + 4)) == 0x65 then
       .ok (packW0 tagFalse 5, pos.toUInt32, pos + 5)
     else
       let errOff := if pos + 5 > total then total else pos
       let errKind := if pos + 5 > total && (
           (pos + 1 == total) ||
-          (pos + 2 == total && bs.get! (pos + 1) == 0x61) ||
-          (pos + 3 == total && bs.get! (pos + 1) == 0x61 && bs.get! (pos + 2) == 0x6C) ||
-          (pos + 4 == total && bs.get! (pos + 1) == 0x61 && bs.get! (pos + 2) == 0x6C && bs.get! (pos + 3) == 0x73)
+          (pos + 2 == total && (byteAt bs (pos + 1)) == 0x61) ||
+          (pos + 3 == total && (byteAt bs (pos + 1)) == 0x61 && (byteAt bs (pos + 2)) == 0x6C) ||
+          (pos + 4 == total && (byteAt bs (pos + 1)) == 0x61 && (byteAt bs (pos + 2)) == 0x6C && (byteAt bs (pos + 3)) == 0x73)
         ) then JsonErrorKind.unexpectedEof else .unexpectedToken
       .error (errOff, errKind)
   else if b == 0x2D || isDigitByte b then
@@ -136,11 +136,11 @@ def skipMidStringLoop (bs : ByteArray) (fuel pos stop : Nat) (st : LexState) : N
       if st == .inStr then
         let jump := Swar.scanSafeStringRun bs pos stop
         if jump < stop then
-          skipMidStringLoop bs fuel (jump + 1) stop (lexStep .inStr (bs.get! jump))
+          skipMidStringLoop bs fuel (jump + 1) stop (lexStep .inStr ((byteAt bs jump)))
         else
           (jump, .inStr)
       else
-        skipMidStringLoop bs fuel (pos + 1) stop (lexStep st (bs.get! pos))
+        skipMidStringLoop bs fuel (pos + 1) stop (lexStep st ((byteAt bs pos)))
     else
       (pos, st)
 
@@ -148,7 +148,7 @@ def skipMidScalarLoop (bs : ByteArray) (fuel pos stop : Nat) : Nat :=
   match fuel with
   | 0 => pos
   | fuel + 1 =>
-    if pos < stop && isScalarByte (bs.get! pos) then
+    if pos < stop && isScalarByte ((byteAt bs pos)) then
       skipMidScalarLoop bs fuel (pos + 1) stop
     else
       pos
@@ -158,7 +158,7 @@ def scanClusterWithToks (bs : ByteArray) (total cfuel cpos : Nat) (ctoks : Array
   match cfuel with
   | 0 => (ctoks, cpos, none)
   | cfuel + 1 =>
-    if cpos < total && isScalarByte (bs.get! cpos) then
+    if cpos < total && isScalarByte ((byteAt bs cpos)) then
       match scanOneScalar bs cpos total with
       | .error err => (ctoks, cpos, some err)
       | .ok (w0, w1, nextPos) =>
@@ -175,7 +175,7 @@ def scanChunkMainLoop (bs : ByteArray) (fuel pos stop total : Nat)
     if pos ≥ stop then
       { tokens := toks, stackSum := sSum, firstErr := none }
     else
-      let b := bs.get! pos
+      let b := (byteAt bs pos)
       if b == 0x7B then
         scanChunkMainLoop bs fuel (pos + 1) stop total
           (pushNode32 toks (packW0 rawObjOpen 1) pos.toUInt32)
@@ -234,7 +234,7 @@ def scanChunkSpec (bs : ByteArray) (span : ChunkSpan) : ChunkScanResult :=
     else
       let pos2 :=
         if pos1 == start && start > 0 && pos1 < stop &&
-            isScalarByte (bs.get! start) && isScalarByte (bs.get! (start - 1)) then
+            isScalarByte ((byteAt bs start)) && isScalarByte ((byteAt bs (start - 1))) then
           skipMidScalarLoop bs (stop - pos1) pos1 stop
         else
           pos1
@@ -356,7 +356,8 @@ decreasing_by all_goals exact Swar.usize_pred_lt _hf
                   else e0
                 if he1 : e1 < lim then
                   if (Swar.ugetBA bs lim e1 hLim he1) - 0x30 < 10 then
-                    Swar.skipDigitsBA bs lim (e1 + 1) hLim
+                    let eEnd := Swar.skipDigitsBA bs lim (e1 + 1) hLim
+                    if eEnd - e1 > 4 then start else eEnd
                   else start
                 else start
               else p2
@@ -511,7 +512,7 @@ def scanChunkFast (bs : ByteArray) (span : ChunkSpan) : ChunkScanResult :=
     else
       let pos2 :=
         if pos1 == start && start > 0 && pos1 < stop &&
-            isScalarByte (bs.get! start) && isScalarByte (bs.get! (start - 1)) then
+            isScalarByte ((byteAt bs start)) && isScalarByte ((byteAt bs (start - 1))) then
           skipMidScalarLoop bs (stop - pos1) pos1 stop
         else
           pos1
@@ -550,14 +551,14 @@ def scanChunk (bs : ByteArray) (span : ChunkSpan) : ChunkScanResult :=
 
 @[inline] def bumpTopCount32 (stack : Array UInt32) : Array UInt32 :=
   let cntIdx := stack.size - 1
-  stack.set! cntIdx (stack[cntIdx]! + 1)
+  stack.setIfInBounds cntIdx ((stack.getD (cntIdx) default) + 1)
 
 def countTotalTokensLoop (chunks : Array ChunkScanResult) (fuel idx acc : Nat) : Nat :=
   match fuel with
   | 0 => acc
   | fuel + 1 =>
     if idx < chunks.size then
-      countTotalTokensLoop chunks fuel (idx + 1) (acc + chunks[idx]!.tokens.size)
+      countTotalTokensLoop chunks fuel (idx + 1) (acc + (chunks.getD (idx) default).tokens.size)
     else
       acc
 
@@ -570,8 +571,8 @@ def assembleChunkToksLoop (bs : ByteArray) (maxDepth : Nat) (toks : Array UInt32
     if idx + 1 ≥ toks.size then
       .ok (nodes, stack, mode)
     else
-      let w0 := toks[idx]!
-      let w1 := toks[idx + 1]!
+      let w0 := (toks.getD (idx) default)
+      let w1 := (toks.getD (idx + 1) default)
       let tag := wordTag32 w0
       let off := w1.toNat
       let nextIdx := idx + 2
@@ -579,12 +580,12 @@ def assembleChunkToksLoop (bs : ByteArray) (maxDepth : Nat) (toks : Array UInt32
         .error (JsonError.atOffset bs off .trailingBytes)
       else if mode == modeExpectValNoClose || mode == modeExpectValClose then
         if tag == rawArrClose then
-          if mode == modeExpectValClose && stack.size ≥ 2 && (stack[stack.size - 2]! &&& objFlag32) == 0 then
-            let openNodeIdx := (stack[stack.size - 2]! &&& mask31_32).toNat
+          if mode == modeExpectValClose && stack.size ≥ 2 && ((stack.getD (stack.size - 2) default) &&& objFlag32) == 0 then
+            let openNodeIdx := ((stack.getD (stack.size - 2) default) &&& mask31_32).toNat
             let stack1 := stack.pop.pop
             let closeNodeIdx := (nodes.size >>> 1).toUInt32
-            let nodes1 := ((pushNode32 nodes (packW0U32 tagArrClose 0) openNodeIdx.toUInt32).set!
-              (openNodeIdx * 2) (packW0U32 tagArrOpen 0)).set! (openNodeIdx * 2 + 1) closeNodeIdx
+            let nodes1 := ((pushNode32 nodes (packW0U32 tagArrClose 0) openNodeIdx.toUInt32).setIfInBounds
+              (openNodeIdx * 2) (packW0U32 tagArrOpen 0)).setIfInBounds (openNodeIdx * 2 + 1) closeNodeIdx
             if stack1.size == 0 then
               assembleChunkToksLoop bs maxDepth toks fuel nextIdx nodes1 stack1 modeDoneRoot
             else
@@ -616,12 +617,12 @@ def assembleChunkToksLoop (bs : ByteArray) (maxDepth : Nat) (toks : Array UInt32
           .error (JsonError.atOffset bs off .unexpectedToken)
       else if mode == modeExpectKeyNoClose || mode == modeExpectKeyClose then
         if tag == rawObjClose then
-          if mode == modeExpectKeyClose && stack.size ≥ 2 && (stack[stack.size - 2]! &&& objFlag32) != 0 then
-            let openNodeIdx := (stack[stack.size - 2]! &&& mask31_32).toNat
+          if mode == modeExpectKeyClose && stack.size ≥ 2 && ((stack.getD (stack.size - 2) default) &&& objFlag32) != 0 then
+            let openNodeIdx := ((stack.getD (stack.size - 2) default) &&& mask31_32).toNat
             let stack1 := stack.pop.pop
             let closeNodeIdx := (nodes.size >>> 1).toUInt32
-            let nodes1 := ((pushNode32 nodes (packW0U32 tagObjClose 0) openNodeIdx.toUInt32).set!
-              (openNodeIdx * 2) (packW0U32 tagObjOpen 0)).set! (openNodeIdx * 2 + 1) closeNodeIdx
+            let nodes1 := ((pushNode32 nodes (packW0U32 tagObjClose 0) openNodeIdx.toUInt32).setIfInBounds
+              (openNodeIdx * 2) (packW0U32 tagObjOpen 0)).setIfInBounds (openNodeIdx * 2 + 1) closeNodeIdx
             if stack1.size == 0 then
               assembleChunkToksLoop bs maxDepth toks fuel nextIdx nodes1 stack1 modeDoneRoot
             else
@@ -639,8 +640,8 @@ def assembleChunkToksLoop (bs : ByteArray) (maxDepth : Nat) (toks : Array UInt32
           .error (JsonError.atOffset bs off .unexpectedToken)
       else
         -- modeAfterValue
-        let topHdr := stack[stack.size - 2]!
-        let topCnt := stack[stack.size - 1]!
+        let topHdr := (stack.getD (stack.size - 2) default)
+        let topCnt := (stack.getD (stack.size - 1) default)
         if (topHdr &&& objFlag32) == 0 then
           if tag == rawComma then
             assembleChunkToksLoop bs maxDepth toks fuel nextIdx nodes stack modeExpectValNoClose
@@ -648,8 +649,8 @@ def assembleChunkToksLoop (bs : ByteArray) (maxDepth : Nat) (toks : Array UInt32
             let openNodeIdx := (topHdr &&& mask31_32).toNat
             let stack1 := stack.pop.pop
             let closeNodeIdx := (nodes.size >>> 1).toUInt32
-            let nodes1 := ((pushNode32 nodes (packW0U32 tagArrClose 0) openNodeIdx.toUInt32).set!
-              (openNodeIdx * 2) (packW0U32 tagArrOpen topCnt)).set! (openNodeIdx * 2 + 1) closeNodeIdx
+            let nodes1 := ((pushNode32 nodes (packW0U32 tagArrClose 0) openNodeIdx.toUInt32).setIfInBounds
+              (openNodeIdx * 2) (packW0U32 tagArrOpen topCnt)).setIfInBounds (openNodeIdx * 2 + 1) closeNodeIdx
             if stack1.size == 0 then
               assembleChunkToksLoop bs maxDepth toks fuel nextIdx nodes1 stack1 modeDoneRoot
             else
@@ -663,8 +664,8 @@ def assembleChunkToksLoop (bs : ByteArray) (maxDepth : Nat) (toks : Array UInt32
             let openNodeIdx := (topHdr &&& mask31_32).toNat
             let stack1 := stack.pop.pop
             let closeNodeIdx := (nodes.size >>> 1).toUInt32
-            let nodes1 := ((pushNode32 nodes (packW0U32 tagObjClose 0) openNodeIdx.toUInt32).set!
-              (openNodeIdx * 2) (packW0U32 tagObjOpen topCnt)).set! (openNodeIdx * 2 + 1) closeNodeIdx
+            let nodes1 := ((pushNode32 nodes (packW0U32 tagObjClose 0) openNodeIdx.toUInt32).setIfInBounds
+              (openNodeIdx * 2) (packW0U32 tagObjOpen topCnt)).setIfInBounds (openNodeIdx * 2 + 1) closeNodeIdx
             if stack1.size == 0 then
               assembleChunkToksLoop bs maxDepth toks fuel nextIdx nodes1 stack1 modeDoneRoot
             else
@@ -679,7 +680,7 @@ def assembleChunksLoop (bs : ByteArray) (maxDepth : Nat) (chunks : Array ChunkSc
   | 0 => .ok (nodes, mode)
   | fuel + 1 =>
     if cIdx < chunks.size then
-      let chunk := chunks[cIdx]!
+      let chunk := (chunks.getD (cIdx) default)
       match assembleChunkToksLoop bs maxDepth chunk.tokens (chunk.tokens.size >>> 1) 0 nodes stack mode with
       | .error e => .error e
       | .ok (nodes', stack', mode') =>
@@ -745,8 +746,8 @@ def assembleFastToksLoop {σ : Type} (toks : @& Array UInt32) (tLen fuel idx max
         else if mode == modeExpectValNoClose || mode == modeExpectValClose then
           if tag == rawArrClose then
             if mode == modeExpectValClose && stack.usize ≥ 2 then
-              let topHdr := stack[stack.size - 2]!
-              let parentCnt := stack[stack.size - 1]!
+              let topHdr := (stack.getD (stack.size - 2) default)
+              let parentCnt := (stack.getD (stack.size - 1) default)
               if (topHdr &&& objFlag32) == 0 then
                 let openIdxU := (topHdr &&& mask31_32).toUSize
                 let stack1 := stack.pop.pop
@@ -779,8 +780,8 @@ def assembleFastToksLoop {σ : Type} (toks : @& Array UInt32) (tLen fuel idx max
         else if mode == modeExpectKeyNoClose || mode == modeExpectKeyClose then
           if tag == rawObjClose then
             if mode == modeExpectKeyClose && stack.usize ≥ 2 then
-              let topHdr := stack[stack.size - 2]!
-              let parentCnt := stack[stack.size - 1]!
+              let topHdr := (stack.getD (stack.size - 2) default)
+              let parentCnt := (stack.getD (stack.size - 1) default)
               if (topHdr &&& objFlag32) != 0 then
                 let openIdxU := (topHdr &&& mask31_32).toUSize
                 let stack1 := stack.pop.pop
@@ -800,8 +801,8 @@ def assembleFastToksLoop {σ : Type} (toks : @& Array UInt32) (tLen fuel idx max
             assembleFastToksLoop toks tLen (fuel - 1) nextIdx maxDepth2 modeExpectValNoClose curCnt nodes stack st hLen
           else return false
         else
-          let topHdr := stack[stack.size - 2]!
-          let parentCnt := stack[stack.size - 1]!
+          let topHdr := (stack.getD (stack.size - 2) default)
+          let parentCnt := (stack.getD (stack.size - 1) default)
           if (topHdr &&& objFlag32) == 0 then
             if tag == rawComma then
               assembleFastToksLoop toks tLen (fuel - 1) nextIdx maxDepth2 modeExpectValNoClose curCnt nodes stack st hLen
@@ -850,7 +851,7 @@ def assembleTapeFast (bs : ByteArray) (chunks : Array ChunkScanResult) (maxDepth
       let mut ok := true
       for i in [0:chunks.size] do
         if ok then
-          let chunk := chunks[i]!
+          let chunk := (chunks.getD (i) default)
           if chunk.firstErr.isSome then
             ok := false
           else
@@ -928,8 +929,8 @@ def tape32Loop (bs : @& ByteArray) (lim fuel pos maxDepth2 : USize) (mode : UInt
             tape32Loop bs lim (fuel - 1) (pos + 1) maxDepth2 1 0
               (pushNode32 nodes 0 0) (pushOpenFrameReg stack false openNodeIdx curCnt) hLim
         else if b == 0x5D && mode == 1 && stack.usize ≥ 2 then
-          let topHdr := stack[stack.size - 2]!
-          let parentCnt := stack[stack.size - 1]!
+          let topHdr := (stack.getD (stack.size - 2) default)
+          let parentCnt := (stack.getD (stack.size - 1) default)
           if (topHdr &&& objFlag32) == 0 then
             let openIdxU := (topHdr &&& mask31_32).toUSize
             let stack1 := stack.pop.pop
@@ -996,8 +997,8 @@ def tape32Loop (bs : @& ByteArray) (lim fuel pos maxDepth2 : USize) (mode : UInt
                 else none
               else none
         else if b == 0x7D && mode == 3 && stack.usize ≥ 2 then
-          let topHdr := stack[stack.size - 2]!
-          let parentCnt := stack[stack.size - 1]!
+          let topHdr := (stack.getD (stack.size - 2) default)
+          let parentCnt := (stack.getD (stack.size - 1) default)
           if (topHdr &&& objFlag32) != 0 then
             let openIdxU := (topHdr &&& mask31_32).toUSize
             let stack1 := stack.pop.pop
@@ -1009,8 +1010,8 @@ def tape32Loop (bs : @& ByteArray) (lim fuel pos maxDepth2 : USize) (mode : UInt
           else none
         else none
       else
-        let topHdr := stack[stack.size - 2]!
-        let parentCnt := stack[stack.size - 1]!
+        let topHdr := (stack.getD (stack.size - 2) default)
+        let parentCnt := (stack.getD (stack.size - 1) default)
         if (topHdr &&& objFlag32) == 0 then
           if b == 0x2C then
             tape32Loop bs lim (fuel - 1) (pos + 1) maxDepth2 0 curCnt nodes stack hLim
@@ -1058,7 +1059,7 @@ def byteSliceEqLoop (source : ByteArray) (off : Nat) (target : ByteArray) (fuel 
   | 0 => true
   | fuel + 1 =>
     if i < len then
-      if source.get! (off + i) == target.get! i then
+      if (byteAt source (off + i)) == (byteAt target i) then
         byteSliceEqLoop source off target fuel (i + 1) len
       else
         false
@@ -1086,7 +1087,7 @@ def spawnScanTasksLoop (b : ByteArray) (spans : Array ChunkSpan) (fuel idx : Nat
   | 0 => acc
   | fuel + 1 =>
     if idx < spans.size then
-      let span := spans[idx]!
+      let span := (spans.getD (idx) default)
       let t := Task.spawn fun _ => scanChunk b span
       spawnScanTasksLoop b spans fuel (idx + 1) (acc.push t)
     else
@@ -1097,8 +1098,8 @@ def collectScanResultsLoop (tasks : Array (Task ChunkScanResult)) (fuel idx : Na
   match fuel with
   | 0 => acc
   | fuel + 1 =>
-    if idx < tasks.size then
-      collectScanResultsLoop tasks fuel (idx + 1) (acc.push tasks[idx]!.get)
+    if h : idx < tasks.size then
+      collectScanResultsLoop tasks fuel (idx + 1) (acc.push tasks[idx].get)
     else
       acc
 
@@ -1224,24 +1225,24 @@ open TapeInternal
 
 /-- Advance past the value at logical index `pos` in `O(1)` time by jumping via container `closeIdx` headers. -/
 @[inline] def nextValueIdx (nodes : Array UInt32) (pos : Nat) : Nat :=
-  let w0 := nodes[pos * 2]!
+  let w0 := (nodes.getD (pos * 2) default)
   let tag := wordTag32 w0
   if tag == tagArrOpen || tag == tagObjOpen then
-    nodes[pos * 2 + 1]!.toNat + 1
+    (nodes.getD (pos * 2 + 1) default).toNat + 1
   else
     pos + 1
 
 /-- True if the cursor points at JSON `null`. -/
 @[inline] def isNull (c : JsonCursor) : Bool :=
   if c.idx * 2 + 1 < c.tape.nodes.size then
-    wordTag32 c.tape.nodes[c.idx * 2]! == tagNull
+    wordTag32 (c.tape.nodes.getD (c.idx * 2) default) == tagNull
   else
     false
 
 /-- Extract `Bool` if the cursor points at `true` or `false`. -/
 @[inline] def asBool? (c : JsonCursor) : Option Bool :=
   if c.idx * 2 + 1 < c.tape.nodes.size then
-    let tag := wordTag32 c.tape.nodes[c.idx * 2]!
+    let tag := wordTag32 (c.tape.nodes.getD (c.idx * 2) default)
     if tag == tagTrue then some true
     else if tag == tagFalse then some false
     else none
@@ -1251,15 +1252,15 @@ open TapeInternal
 /-- Materialize `String` on demand if the cursor points at a JSON string. -/
 def asString? (c : JsonCursor) : Option String :=
   if c.idx * 2 + 1 < c.tape.nodes.size then
-    decodeTapeString c.tape.source c.tape.nodes[c.idx * 2]! c.tape.nodes[c.idx * 2 + 1]!
+    decodeTapeString c.tape.source (c.tape.nodes.getD (c.idx * 2) default) (c.tape.nodes.getD (c.idx * 2 + 1) default)
   else
     none
 
 /-- Materialize `JsonNumber` on demand if the cursor points at a JSON number. -/
 def asNum? (c : JsonCursor) : Option JsonNumber :=
   if c.idx * 2 + 1 < c.tape.nodes.size then
-    let w0 := c.tape.nodes[c.idx * 2]!
-    let w1 := c.tape.nodes[c.idx * 2 + 1]!
+    let w0 := (c.tape.nodes.getD (c.idx * 2) default)
+    let w1 := (c.tape.nodes.getD (c.idx * 2 + 1) default)
     if wordTag32 w0 == tagNum then
       let off := w1.toNat
       let len := wordLo28_32 w0
@@ -1291,8 +1292,8 @@ def findFieldLoop (t : JsonTape) (k : String) (kBytes : ByteArray) (fuel cur : N
     if (cur + 1) * 2 + 1 ≥ nodes.size then
       none
     else
-      let kw0 := nodes[cur * 2]!
-      let kw1 := nodes[cur * 2 + 1]!
+      let kw0 := (nodes.getD (cur * 2) default)
+      let kw1 := (nodes.getD (cur * 2 + 1) default)
       let valIdx := cur + 1
       if tapeKeyMatches t.source kw0 kw1 k kBytes then
         some { tape := t, idx := valIdx }
@@ -1308,7 +1309,7 @@ def field? (c : JsonCursor) (k : String) : Option JsonCursor :=
   if c.idx * 2 + 1 ≥ nodes.size then
     none
   else
-    let hdr0 := nodes[c.idx * 2]!
+    let hdr0 := (nodes.getD (c.idx * 2) default)
     if wordTag32 hdr0 != tagObjOpen then
       none
     else
@@ -1331,7 +1332,7 @@ def at? (c : JsonCursor) (i : Nat) : Option JsonCursor :=
   if c.idx * 2 + 1 ≥ nodes.size then
     none
   else
-    let hdr0 := nodes[c.idx * 2]!
+    let hdr0 := (nodes.getD (c.idx * 2) default)
     if wordTag32 hdr0 != tagArrOpen then
       none
     else
@@ -1363,7 +1364,7 @@ inductive MatFrame where
     .str ((decodeTapeString source w0 w1).getD "")
 
 @[inline] def pushToMatStack (stack : Array MatFrame) (val : Json) : Array MatFrame :=
-  let top := stack[stack.size - 1]!
+  let top := (stack.getD (stack.size - 1) default)
   let stack0 := stack.pop
   match top with
   | .arr elems => stack0.push (.arr (elems.push val))
@@ -1378,18 +1379,18 @@ def toJsonLoop (source : ByteArray) (nodes : Array UInt32) (fuel pos endIdx : Na
     if pos > endIdx then
       .null
     else
-      let w0 := nodes[pos * 2]!
-      let w1 := nodes[pos * 2 + 1]!
+      let w0 := (nodes.getD (pos * 2) default)
+      let w1 := (nodes.getD (pos * 2 + 1) default)
       let tag := wordTag32 w0
       let expectingKey :=
         if stack.size > 0 then
-          match stack[stack.size - 1]! with
+          match (stack.getD (stack.size - 1) default) with
           | .obj _ none => tag != tagObjClose
           | _ => false
         else
           false
       if expectingKey then
-        let top := stack[stack.size - 1]!
+        let top := (stack.getD (stack.size - 1) default)
         let stack0 := stack.pop
         match top with
         | .obj fields none =>
@@ -1405,7 +1406,7 @@ def toJsonLoop (source : ByteArray) (nodes : Array UInt32) (fuel pos endIdx : Na
           (stack.push (.obj (Array.mkEmpty (wordLo28_32 w0)) none))
       else if tag == tagArrClose then
         if stack.size > 0 then
-          let top := stack[stack.size - 1]!
+          let top := (stack.getD (stack.size - 1) default)
           let stack1 := stack.pop
           match top with
           | .arr elems =>
@@ -1416,7 +1417,7 @@ def toJsonLoop (source : ByteArray) (nodes : Array UInt32) (fuel pos endIdx : Na
         else .null
       else if tag == tagObjClose then
         if stack.size > 0 then
-          let top := stack[stack.size - 1]!
+          let top := (stack.getD (stack.size - 1) default)
           let stack1 := stack.pop
           match top with
           | .obj fields _ =>
@@ -1438,8 +1439,8 @@ def toJsonSpec (c : JsonCursor) : Json :=
   if c.idx ≥ nNodes then
     .null
   else
-    let rw0 := nodes[c.idx * 2]!
-    let rw1 := nodes[c.idx * 2 + 1]!
+    let rw0 := (nodes.getD (c.idx * 2) default)
+    let rw1 := (nodes.getD (c.idx * 2 + 1) default)
     let rootTag := wordTag32 rw0
     if rootTag != tagArrOpen && rootTag != tagObjOpen then
       decodeScalarNode source rw0 rw1
@@ -1490,15 +1491,15 @@ structure TapeMatCtx (σ : Type) where
         let mIdxU := slotU <<< 1
         let metaArr ← ctx.kcMeta.get
         if hm1 : mIdxU + 1 < metaArr.usize then
-          let cOff := metaArr[mIdxU.toNat]!
-          let cLen := metaArr[(mIdxU + 1).toNat]!
+          let cOff := (metaArr.getD (mIdxU.toNat) default)
+          let cLen := (metaArr.getD ((mIdxU + 1).toNat) default)
           if cLen == len32 && Parser.FastDom.eqBytesStr s lim cOff.toUSize bOff len32.toUSize hLim then
             let strs ← ctx.kcStrs.get
-            return strs[slotU.toNat]!
+            return (strs.getD (slotU.toNat) default)
           else
             let kStr := Parser.FastDom.fastExtractClean s lim bOff eOff hLim he
-            ctx.kcMeta.modify fun m => (m.set! mIdxU.toNat w1).set! (mIdxU + 1).toNat len32
-            ctx.kcStrs.modify fun a => a.set! slotU.toNat kStr
+            ctx.kcMeta.modify fun m => (m.setIfInBounds mIdxU.toNat w1).setIfInBounds (mIdxU + 1).toNat len32
+            ctx.kcStrs.modify fun a => a.setIfInBounds slotU.toNat kStr
             return kStr
         else
           return Parser.FastDom.fastExtractClean s lim bOff eOff hLim he

@@ -1,0 +1,25 @@
+import LakeportMemo.Targets
+#print axioms Lakeport.Memo.erase_injective
+#print axioms Lakeport.Memo.empty_valid
+#print axioms Lakeport.Memo.insert_valid
+#print axioms Lakeport.Memo.removal_valid
+#print axioms Lakeport.Memo.lookup_valid
+#print axioms Lakeport.Memo.lookup_handle
+#print axioms Lakeport.Memo.eligible_iff
+#print axioms Lakeport.Memo.hit_equation
+#print axioms Lakeport.Memo.certified_sound
+#print axioms Lakeport.Memo.cert_run
+#print axioms Lakeport.Memo.bodyCert_run
+#print axioms Lakeport.Memo.body_pure_cert
+#print axioms Lakeport.Memo.body_read_cert
+#print axioms Lakeport.Memo.node_cert
+#print axioms Lakeport.Memo.source_cert
+#print axioms Lakeport.Memo.success_disjoint
+#print axioms Lakeport.Memo.body_success_disjoint
+#print axioms Lakeport.Memo.body_correct
+#print axioms Lakeport.Memo.node_correct
+#print axioms Lakeport.Memo.value_correct
+#print axioms Lakeport.Memo.value_erased
+#print axioms Lakeport.Memo.value_sound
+#print axioms Lakeport.Memo.removal_same_result
+#print axioms Lakeport.Memo.targets_correct

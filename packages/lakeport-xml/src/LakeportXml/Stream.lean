@@ -68,7 +68,7 @@ private def advanceLineColLoop : Nat → ByteArray → Nat → Nat → Nat → N
         let c := b[i]
         if c == 0x0A then advanceLineColLoop fuel b limit (i + 1) (line + 1) 1
         else if c == 0x0D then
-          if i + 1 < b.size && b[i + 1]! == 0x0A then advanceLineColLoop fuel b limit (i + 1) line col
+          if i + 1 < b.size && (byteAt b (i + 1)) == 0x0A then advanceLineColLoop fuel b limit (i + 1) line col
           else advanceLineColLoop fuel b limit (i + 1) (line + 1) 1
         else if (c &&& 0xC0) != 0x80 then advanceLineColLoop fuel b limit (i + 1) line (col + 1)
         else advanceLineColLoop fuel b limit (i + 1) line col
@@ -125,10 +125,10 @@ private def flushTextBeforeLt (s : XmlStream) (ltPos : Nat) : Except XmlError Xm
     | .ok txt =>
       let node := XmlNode.text txt
       let topIdx := s.stack.size - 1
-      let top := s.stack[topIdx]!
+      let top := (s.stack.getD (topIdx) default)
       let stack' :=
         if topIdx == 0 && !s.retainRootChildren then s.stack
-        else s.stack.set! topIdx { top with children := top.children.push node }
+        else s.stack.setIfInBounds topIdx { top with children := top.children.push node }
       let evs := if topIdx == 0 then s.pendingEvents.push (.rootNode node) else s.pendingEvents
       return { s with canAcceptXmlDecl := false, tokStart := ltPos, stack := stack', pendingEvents := evs }
 
@@ -139,7 +139,7 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
   let b := s.buf
   if pos + 1 ≥ endPos then
     throw (streamErrAt s pos .invalidSyntax "malformed '<>' markup")
-  let c1 := b[pos + 1]!
+  let c1 := (byteAt b (pos + 1))
   if c1 == 0x3F then -- '<?...?>'
     if s.canAcceptXmlDecl && s.prolog?.isNone && s.stack.isEmpty && s.completedRoot?.isNone &&
         Parser.isXmlDeclAt b pos endPos then
@@ -182,12 +182,12 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
           lexState := .content }
         return (s', emitted)
       else
-        let node := XmlNode.comment (String.fromUTF8! (b.extract cs ce))
+        let node := XmlNode.comment (utf8ToString (b.extract cs ce))
         let topIdx := s.stack.size - 1
-        let top := s.stack[topIdx]!
+        let top := (s.stack.getD (topIdx) default)
         let stack' :=
           if topIdx == 0 && !s.retainRootChildren then s.stack
-          else s.stack.set! topIdx { top with children := top.children.push node }
+          else s.stack.setIfInBounds topIdx { top with children := top.children.push node }
         let evs := if topIdx == 0 then s.pendingEvents.push (.rootNode node) else s.pendingEvents
         let s' := { s with
           canAcceptXmlDecl := false
@@ -202,12 +202,12 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
         throw (streamErrAt s pos .invalidCdata "malformed CDATA section")
       if s.stack.isEmpty then
         throw (streamErrAt s pos .invalidCdata "'<![CDATA[...]]>' is only allowed inside an element")
-      let node := XmlNode.cdata (String.fromUTF8! (b.extract cs ce))
+      let node := XmlNode.cdata (utf8ToString (b.extract cs ce))
       let topIdx := s.stack.size - 1
-      let top := s.stack[topIdx]!
+      let top := (s.stack.getD (topIdx) default)
       let stack' :=
         if topIdx == 0 && !s.retainRootChildren then s.stack
-        else s.stack.set! topIdx { top with children := top.children.push node }
+        else s.stack.setIfInBounds topIdx { top with children := top.children.push node }
       let evs := if topIdx == 0 then s.pendingEvents.push (.rootNode node) else s.pendingEvents
       let s' := { s with
         canAcceptXmlDecl := false
@@ -226,7 +226,7 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
       if s.stack.isEmpty then
         throw (streamErrAt s pos .mismatchedCloseTag "unexpected closing tag outside root element")
       let topIdx := s.stack.size - 1
-      let top := s.stack[topIdx]!
+      let top := (s.stack.getD (topIdx) default)
       if top.name != closeName then
         throw (streamErrAt s pos .mismatchedCloseTag
           s!"mismatched closing tag '</{closeName.qname}>' for '<{top.name.qname}>'")
@@ -243,10 +243,10 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
           pendingEvents := s.pendingEvents.push (.rootEnd top.name) }
         return (s', emitted)
       else if popped.size == 1 then
-        let rootFrame := popped[0]!
+        let rootFrame := (popped.getD (0) default)
         let popped' :=
           if s.retainRootChildren then
-            popped.set! 0 { rootFrame with children := rootFrame.children.push completed }
+            popped.setIfInBounds 0 { rootFrame with children := rootFrame.children.push completed }
           else
             popped
         let s' := { s with
@@ -259,8 +259,8 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
         return (s', emitted.push completed)
       else
         let pIdx := popped.size - 1
-        let parent := popped[pIdx]!
-        let popped' := popped.set! pIdx { parent with children := parent.children.push completed }
+        let parent := (popped.getD (pIdx) default)
+        let popped' := popped.setIfInBounds pIdx { parent with children := parent.children.push completed }
         let s' := { s with
           canAcceptXmlDecl := false
           tokStart := endPos
@@ -289,10 +289,10 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
             pendingEvents := evs }
           return (s', emitted)
         else if s.stack.size == 1 then
-          let rootFrame := s.stack[0]!
+          let rootFrame := (s.stack.getD (0) default)
           let stack' :=
             if s.retainRootChildren then
-              s.stack.set! 0 { rootFrame with children := rootFrame.children.push node }
+              s.stack.setIfInBounds 0 { rootFrame with children := rootFrame.children.push node }
             else
               s.stack
           let s' := { s with
@@ -305,8 +305,8 @@ private def commitMarkupToken (s : XmlStream) (endPos : Nat) (emitted : Array Xm
           return (s', emitted.push node)
         else
           let pIdx := s.stack.size - 1
-          let parent := s.stack[pIdx]!
-          let stack' := s.stack.set! pIdx { parent with children := parent.children.push node }
+          let parent := (s.stack.getD (pIdx) default)
+          let stack' := s.stack.setIfInBounds pIdx { parent with children := parent.children.push node }
           let s' := { s with
             canAcceptXmlDecl := false
             tokStart := endPos
@@ -350,8 +350,8 @@ private def scanStreamLoop : Nat → Nat → XmlStream → Array XmlNode →
           .ok ({ s with scanPos := stop }, emitted)
       | .decl =>
         let k :=
-          if s.tokStart + 2 < stop && s.buf[s.tokStart + 2]! == 0x2D then XmlErrorKind.invalidComment
-          else if s.tokStart + 2 < stop && s.buf[s.tokStart + 2]! == 0x5B then XmlErrorKind.invalidCdata
+          if s.tokStart + 2 < stop && (byteAt s.buf (s.tokStart + 2)) == 0x2D then XmlErrorKind.invalidComment
+          else if s.tokStart + 2 < stop && (byteAt s.buf (s.tokStart + 2)) == 0x5B then XmlErrorKind.invalidCdata
           else XmlErrorKind.forbiddenDtd
         .error (streamErrAt s s.tokStart k
           "DTD / DOCTYPE / ENTITY or malformed '<!' markup is forbidden")
@@ -386,13 +386,13 @@ private def scanStreamLoop : Nat → Nat → XmlStream → Array XmlNode →
         else
           .ok ({ s with scanPos := stop }, emitted)
       | st =>
-        let c := s.buf[s.scanPos]!
+        let c := (byteAt s.buf (s.scanPos))
         let nextSt := xmlLexStep st c
         let nextPos := s.scanPos + 1
         if nextSt == .decl then
           let k :=
-            if s.tokStart + 2 < stop && s.buf[s.tokStart + 2]! == 0x2D then XmlErrorKind.invalidComment
-            else if s.tokStart + 2 < stop && s.buf[s.tokStart + 2]! == 0x5B then XmlErrorKind.invalidCdata
+            if s.tokStart + 2 < stop && (byteAt s.buf (s.tokStart + 2)) == 0x2D then XmlErrorKind.invalidComment
+            else if s.tokStart + 2 < stop && (byteAt s.buf (s.tokStart + 2)) == 0x5B then XmlErrorKind.invalidCdata
             else XmlErrorKind.forbiddenDtd
           .error (streamErrAt s s.tokStart k
             "DTD / DOCTYPE / ENTITY declarations are strictly forbidden (XXE & Billion Laughs protection)")
@@ -416,14 +416,14 @@ def pushBytes (s0 : XmlStream) (chunk : ByteArray) : Except XmlError (XmlStream 
     else { s0 with buf := Serializer.appendBytes s0.buf chunk }
   -- Resolve optional 3-byte UTF-8 BOM at offset 0 once enough bytes arrive
   if !s1.bomResolved then
-    if s1.buf.size ≥ 1 && s1.buf[0]! != 0xEF then
+    if s1.buf.size ≥ 1 && (byteAt s1.buf (0)) != 0xEF then
       let s2 := { s1 with bomResolved := true }
       let stop := s2.buf.size
       let (s3, emitted) ← scanStreamLoop (stop - s2.scanPos + 1) stop s2 #[]
       return (compactIfIdle s3, emitted)
     else if s1.buf.size ≥ 3 then
       let s2 :=
-        if s1.buf[0]! == 0xEF && s1.buf[1]! == 0xBB && s1.buf[2]! == 0xBF then
+        if (byteAt s1.buf (0)) == 0xEF && (byteAt s1.buf (1)) == 0xBB && (byteAt s1.buf (2)) == 0xBF then
           { s1 with bomResolved := true, tokStart := 3, scanPos := 3 }
         else
           { s1 with bomResolved := true }
@@ -466,7 +466,7 @@ def finish (s0 : XmlStream) : Except XmlError XmlDocument := do
     if afterSp < s.scanPos then
       throw (streamErrAt s afterSp .trailingContent "unexpected character data outside root element")
   if !s.stack.isEmpty then
-    let top := s.stack[s.stack.size - 1]!
+    let top := (s.stack.getD (s.stack.size - 1) default)
     throw {
       kind := .unclosedTag
       message := s!"unclosed element '<{top.name.qname}>'"

@@ -1,0 +1,50 @@
+[
+  {
+    "id": "partial-commit",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "early-fetch",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "failure-frontier",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "reset-fuel",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "nested-publication",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "index-only-identity",
+    "failed_module": "Lakeport/App/Identity",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "sanitizer-leak",
+    "failed_module": "Lakeport/App/Identity",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "omitted-disposal",
+    "failed_module": "AppLifetime",
+    "diagnostic_found": false,
+    "returncode": 1
+  }
+]

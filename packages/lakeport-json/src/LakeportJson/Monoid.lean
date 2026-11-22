@@ -154,8 +154,9 @@ def lexSummarizeSliceLoop (bs : ByteArray) (fuel pos limit : Nat) (acc : LexTran
       acc
     else if pos + 8 ≤ limit && !Swar.wordHasQuoteOrBackslash (Swar.readWord64LE bs pos) then
       lexSummarizeSliceLoop bs fuel (pos + 8) limit (LexTrans.comp acc LexTrans.plainRun)
-    else
-      lexSummarizeSliceLoop bs fuel (pos + 1) limit (LexTrans.comp acc (LexTrans.ofByte (bs.get! pos)))
+    else if h : pos < bs.size then
+      lexSummarizeSliceLoop bs fuel (pos + 1) limit (LexTrans.comp acc (LexTrans.ofByte bs[pos]))
+    else acc
 
 @[inline] def lexSummarizeSliceFast (bs : ByteArray) (start stop : Nat) : LexTrans :=
   let limit := Nat.min stop bs.size
@@ -249,8 +250,8 @@ def collectLexSpansLoop (tasks : Array (Nat × Nat × Task LexTrans)) (fuel idx 
   match fuel with
   | 0 => (spans, curState)
   | fuel + 1 =>
-    if idx < tasks.size then
-      let (s, e, t) := tasks[idx]!
+    if h : idx < tasks.size then
+      let (s, e, t) := tasks[idx]
       let nextState := t.get.eval curState
       collectLexSpansLoop tasks fuel (idx + 1) nextState
         (spans.push { start := s, stop := e, entryState := curState })

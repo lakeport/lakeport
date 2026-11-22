@@ -1,0 +1,23 @@
+{
+  "scope": "Full source compile rejection is recorded separately from semantic evidence. No proof-script failure is itself a semantic kill when the universal statement can remain true. No import, parse, missing-name, invalid-field or source-containment failure is counted. Supersedes earlier preparatory raw dry-results classifications.",
+  "semantic_classes": {
+    "false-universal": 10,
+    "runtime-counterexample": 2,
+    "maintenance-only": 1,
+    "structural-control": 2
+  },
+  "proof_sensitive_only": [
+    "reset-fuel-maintenance"
+  ],
+  "proof_sensitive_with_separate_counterexample": [
+    "index-only-identity",
+    "omitted-disposal"
+  ],
+  "structural_controls_only": [
+    "nested-publication",
+    "wrong-route-code"
+  ],
+  "exact_edited_expression_counterexamples": "ConsumerCounterexamples.lean, source/body relation receipt expression-correspondence.json, actual #eval + kernel proof axiom output counterexamples.log. These do not strip or rewrite any original theorem and do not clone a recursive evaluator.",
+  "reset_fuel": "Required growth mutation uses entire TxnM.read(pure())\u2192pure at depth8/remaining0. Compiled full_read_reset_counterexample proves original remaining0 and exact changed read-branch continuation remaining8. Separate sequential diamond shared-budget oracle retained.",
+  "publication_scope": "No actual host publication or early settle is exposed in pure TxnM. nested-publication insertion is a structural type boundary control. Runtime nested-bind/final-settle evidence and any diagnostic publicationTrace mutation are separate; no stronger physical publication claim."
+}

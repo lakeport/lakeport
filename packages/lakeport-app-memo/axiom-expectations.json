@@ -1,0 +1,316 @@
+{
+  "Lakeport.AppMemo.VCache.empty": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.VCache.rebase": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.VCache.transport": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.VCache.transport_entries": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.VCache.rebase_self": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.Work.add": [],
+  "Lakeport.AppMemo.readBody": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.readBody_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.readBody_noninterference": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.subscribe_canonical": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.unsubscribe_canonical": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.run_dispatch": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.run_read": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.eraseTxn": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.actionCache": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.orun": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.orun_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.orun_noninterference": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.prepareViewCore": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareView": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareView_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oreadTarget": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oreadTarget_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.ocollectObservers": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.ocollectObservers_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.osettle": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.osettle_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.osettle_canonical": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.orun_ok": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.eraseLower": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.olowerAndSettle": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.olowerAndSettle_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.eraseDecision": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.eraseReport": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oapplyHost": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oapplyHost_exact": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oapplyHost_exact_old": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareExternal": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareExternal_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.ostepExternal": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.ostepExternal_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.eraseQueued": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oqueuedAdmin": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oqueuedObserver": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oqueuedAdmin_exact": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oqueuedObserver_exact": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareQueuedCore": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareQueuedCore_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareQueued": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareQueued_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.orunQueued": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.orunQueued_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.eraseInit": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oinitializeApp": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oinitializeApp_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareNamedExternal": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareNamedTermExternal": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareNamedExternal_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.oprepareNamedTermExternal_exact": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.external_report_transfer": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.queued_report_transfer": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.external_noninterference": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.queued_noninterference": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.external_drop_sound": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.queued_drop_sound": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.optimized_commit_once": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.optimized_publication_phase": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.optimized_host_reject_no_publication": [
+    "propext",
+    "Quot.sound"
+  ],
+  "Lakeport.AppMemo.queued_admin_cache": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ]
+}

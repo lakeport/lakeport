@@ -40,10 +40,10 @@ def defaultMaxDepth : Nat := 1024
   if pos + 4 > bs.size then
     none
   else
-    match parseHexDigit (bs.get! pos),
-          parseHexDigit (bs.get! (pos + 1)),
-          parseHexDigit (bs.get! (pos + 2)),
-          parseHexDigit (bs.get! (pos + 3)) with
+    match parseHexDigit ((byteAt bs pos)),
+          parseHexDigit ((byteAt bs (pos + 1))),
+          parseHexDigit ((byteAt bs (pos + 2))),
+          parseHexDigit ((byteAt bs (pos + 3))) with
     | some d0, some d1, some d2, some d3 =>
       some ((d0 <<< 12) ||| (d1 <<< 8) ||| (d2 <<< 4) ||| d3)
     | _, _, _, _ => none
@@ -80,7 +80,7 @@ def scanStringLoop (bs : ByteArray) (fuel pos total : Nat) (hasEsc : Bool) :
       if runEnd ≥ total then
         .error (total, .unexpectedEof)
       else
-        let b := bs.get! runEnd
+        let b := (byteAt bs runEnd)
         if b == 0x22 then
           .ok (hasEsc, runEnd + 1)
         else if b < 0x20 then
@@ -91,7 +91,7 @@ def scanStringLoop (bs : ByteArray) (fuel pos total : Nat) (hasEsc : Bool) :
           if p1 ≥ total then
             .error (total, .unexpectedEof)
           else
-            let esc := bs.get! p1
+            let esc := (byteAt bs p1)
             if esc == 0x22 || esc == 0x5C || esc == 0x2F ||
                 esc == 0x62 || esc == 0x66 || esc == 0x6E || esc == 0x72 || esc == 0x74 then
               scanStringLoop bs fuel (p1 + 1) total true
@@ -107,11 +107,11 @@ def scanStringLoop (bs : ByteArray) (fuel pos total : Nat) (hasEsc : Bool) :
                   .error (escStart, .loneSurrogate)
                 else if 0xD800 ≤ u1 && u1 ≤ 0xDBFF then
                   if p3 + 6 > total then
-                    if p3 == total || (p3 + 1 == total && bs.get! p3 == 0x5C) then
+                    if p3 == total || (p3 + 1 == total && (byteAt bs p3) == 0x5C) then
                       .error (total, .unexpectedEof)
                     else
                       .error (escStart, .loneSurrogate)
-                  else if bs.get! p3 != 0x5C || bs.get! (p3 + 1) != 0x75 then
+                  else if (byteAt bs p3) != 0x5C || (byteAt bs (p3 + 1)) != 0x75 then
                     .error (escStart, .loneSurrogate)
                   else
                     match parseHex4 bs (p3 + 2) with
@@ -149,7 +149,7 @@ def parseStringEscLoop (bs : ByteArray) (quotePos : Nat) (fuel pos total : Nat) 
       if runEnd ≥ total then
         .error (total, .unexpectedEof)
       else
-        let b := bs.get! runEnd
+        let b := (byteAt bs runEnd)
         if b == 0x22 then
           match String.fromUTF8? o1 with
           | some s => .ok (s, runEnd + 1)
@@ -162,7 +162,7 @@ def parseStringEscLoop (bs : ByteArray) (quotePos : Nat) (fuel pos total : Nat) 
           if p1 ≥ total then
             .error (total, .unexpectedEof)
           else
-            let esc := bs.get! p1
+            let esc := (byteAt bs p1)
             let p2 := p1 + 1
             if esc == 0x22 then parseStringEscLoop bs quotePos fuel p2 total (o1.push 0x22)
             else if esc == 0x5C then parseStringEscLoop bs quotePos fuel p2 total (o1.push 0x5C)
@@ -183,11 +183,11 @@ def parseStringEscLoop (bs : ByteArray) (quotePos : Nat) (fuel pos total : Nat) 
                   .error (escStart, .loneSurrogate)
                 else if 0xD800 ≤ u1 && u1 ≤ 0xDBFF then
                   if p3 + 6 > total then
-                    if p3 == total || (p3 + 1 == total && bs.get! p3 == 0x5C) then
+                    if p3 == total || (p3 + 1 == total && (byteAt bs p3) == 0x5C) then
                       .error (total, .unexpectedEof)
                     else
                       .error (escStart, .loneSurrogate)
-                  else if bs.get! p3 != 0x5C || bs.get! (p3 + 1) != 0x75 then
+                  else if (byteAt bs p3) != 0x5C || (byteAt bs (p3 + 1)) != 0x75 then
                     .error (escStart, .loneSurrogate)
                   else
                     match parseHex4 bs (p3 + 2) with
@@ -213,7 +213,7 @@ def parseStringAt (bs : ByteArray) (quotePos : Nat) : Except (Nat × JsonErrorKi
   if firstEnd ≥ total then
     .error (total, .unexpectedEof)
   else
-    let stopByte := bs.get! firstEnd
+    let stopByte := (byteAt bs firstEnd)
     if stopByte == 0x22 then
       let slice := bs.extract (quotePos + 1) firstEnd
       match String.fromUTF8? slice with
@@ -244,7 +244,7 @@ inductive ParseMode where
   if stack.size == 0 then
     (some val, stack)
   else
-    let top := stack[stack.size - 1]!
+    let top := (stack.getD (stack.size - 1) default)
     let stack0 := stack.pop
     match top with
     | .arr elems =>
@@ -274,7 +274,7 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
       if pos ≥ total then
         .error (JsonError.atOffset bs total .unexpectedEof)
       else
-        let b := bs.get! pos
+        let b := (byteAt bs pos)
         if b == 0x5D then
           if allowCloseArr && stack.size > 0 then
             let nextPos := pos + 1
@@ -304,8 +304,8 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
             | some res => res
             | none => parseMainLoop bs maxDepth total fuel nextPos .afterValue stack'
         else if b == 0x6E then
-          if pos + 4 ≤ total && bs.get! (pos + 1) == 0x75 &&
-              bs.get! (pos + 2) == 0x6C && bs.get! (pos + 3) == 0x6C then
+          if pos + 4 ≤ total && (byteAt bs (pos + 1)) == 0x75 &&
+              (byteAt bs (pos + 2)) == 0x6C && (byteAt bs (pos + 3)) == 0x6C then
             let nextPos := pos + 4
             let (done?, stack') := deliverCompletedValue stack .null
             match finishOrContinue bs nextPos total done? with
@@ -315,13 +315,13 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
             let errOff := if pos + 4 > total then total else pos
             let errKind := if pos + 4 > total && (
                 (pos + 1 == total) ||
-                (pos + 2 == total && bs.get! (pos + 1) == 0x75) ||
-                (pos + 3 == total && bs.get! (pos + 1) == 0x75 && bs.get! (pos + 2) == 0x6C)
+                (pos + 2 == total && (byteAt bs (pos + 1)) == 0x75) ||
+                (pos + 3 == total && (byteAt bs (pos + 1)) == 0x75 && (byteAt bs (pos + 2)) == 0x6C)
               ) then JsonErrorKind.unexpectedEof else .unexpectedToken
             .error (JsonError.atOffset bs errOff errKind)
         else if b == 0x74 then
-          if pos + 4 ≤ total && bs.get! (pos + 1) == 0x72 &&
-              bs.get! (pos + 2) == 0x75 && bs.get! (pos + 3) == 0x65 then
+          if pos + 4 ≤ total && (byteAt bs (pos + 1)) == 0x72 &&
+              (byteAt bs (pos + 2)) == 0x75 && (byteAt bs (pos + 3)) == 0x65 then
             let nextPos := pos + 4
             let (done?, stack') := deliverCompletedValue stack (.bool true)
             match finishOrContinue bs nextPos total done? with
@@ -331,14 +331,14 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
             let errOff := if pos + 4 > total then total else pos
             let errKind := if pos + 4 > total && (
                 (pos + 1 == total) ||
-                (pos + 2 == total && bs.get! (pos + 1) == 0x72) ||
-                (pos + 3 == total && bs.get! (pos + 1) == 0x72 && bs.get! (pos + 2) == 0x75)
+                (pos + 2 == total && (byteAt bs (pos + 1)) == 0x72) ||
+                (pos + 3 == total && (byteAt bs (pos + 1)) == 0x72 && (byteAt bs (pos + 2)) == 0x75)
               ) then JsonErrorKind.unexpectedEof else .unexpectedToken
             .error (JsonError.atOffset bs errOff errKind)
         else if b == 0x66 then
-          if pos + 5 ≤ total && bs.get! (pos + 1) == 0x61 &&
-              bs.get! (pos + 2) == 0x6C && bs.get! (pos + 3) == 0x73 &&
-              bs.get! (pos + 4) == 0x65 then
+          if pos + 5 ≤ total && (byteAt bs (pos + 1)) == 0x61 &&
+              (byteAt bs (pos + 2)) == 0x6C && (byteAt bs (pos + 3)) == 0x73 &&
+              (byteAt bs (pos + 4)) == 0x65 then
             let nextPos := pos + 5
             let (done?, stack') := deliverCompletedValue stack (.bool false)
             match finishOrContinue bs nextPos total done? with
@@ -348,9 +348,9 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
             let errOff := if pos + 5 > total then total else pos
             let errKind := if pos + 5 > total && (
                 (pos + 1 == total) ||
-                (pos + 2 == total && bs.get! (pos + 1) == 0x61) ||
-                (pos + 3 == total && bs.get! (pos + 1) == 0x61 && bs.get! (pos + 2) == 0x6C) ||
-                (pos + 4 == total && bs.get! (pos + 1) == 0x61 && bs.get! (pos + 2) == 0x6C && bs.get! (pos + 3) == 0x73)
+                (pos + 2 == total && (byteAt bs (pos + 1)) == 0x61) ||
+                (pos + 3 == total && (byteAt bs (pos + 1)) == 0x61 && (byteAt bs (pos + 2)) == 0x6C) ||
+                (pos + 4 == total && (byteAt bs (pos + 1)) == 0x61 && (byteAt bs (pos + 2)) == 0x6C && (byteAt bs (pos + 3)) == 0x73)
               ) then JsonErrorKind.unexpectedEof else .unexpectedToken
             .error (JsonError.atOffset bs errOff errKind)
         else if b == 0x2D || isDigitByte b then
@@ -369,10 +369,10 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
       if pos ≥ total then
         .error (JsonError.atOffset bs total .unexpectedEof)
       else
-        let b := bs.get! pos
+        let b := (byteAt bs pos)
         if b == 0x7D then
           if allowCloseObj && stack.size > 0 then
-            let top := stack[stack.size - 1]!
+            let top := (stack.getD (stack.size - 1) default)
             let popped := stack.pop
             match top with
             | .objWaitKey fields =>
@@ -391,10 +391,10 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
             let colonPos := Swar.skipWhitespace bs afterKey total
             if colonPos ≥ total then
               .error (JsonError.atOffset bs total .unexpectedEof)
-            else if bs.get! colonPos != 0x3A then
+            else if (byteAt bs colonPos) != 0x3A then
               .error (JsonError.atOffset bs colonPos .unexpectedToken)
             else
-              let top := stack[stack.size - 1]!
+              let top := (stack.getD (stack.size - 1) default)
               let stack0 := stack.pop
               match top with
               | .objWaitKey fields =>
@@ -409,8 +409,8 @@ def parseMainLoop (bs : ByteArray) (maxDepth total : Nat) (fuel pos : Nat)
       if pos ≥ total then
         .error (JsonError.atOffset bs total .unexpectedEof)
       else
-        let b := bs.get! pos
-        let top := stack[stack.size - 1]!
+        let b := (byteAt bs pos)
+        let top := (stack.getD (stack.size - 1) default)
         let popped := stack.pop
         match top with
         | .arr elems =>
@@ -467,8 +467,8 @@ def smallNumVals : Array Json := Id.run do
   return a
 
 @[inline] def mkFastIntJson (neg : Bool) (u : UInt64) : Json :=
-  if !neg && u < 1024 then smallNumVals[(u + 16).toNat]!
-  else if neg && u ≤ 16 then smallNumVals[(16 - u).toNat]!
+  if !neg && u < 1024 then (smallNumVals.getD ((u + 16).toNat) default)
+  else if neg && u ≤ 16 then (smallNumVals.getD ((16 - u).toNat) default)
   else .num { mantissa := if neg then -(Int.ofNat u.toNat) else Int.ofNat u.toNat, exponent := 0 }
 
 /-- `0xFFFFFFFF` constructed via shifts (`< 2^16` literals for 32-bit `wasm32` C codegen). -/
@@ -642,17 +642,17 @@ decreasing_by all_goals exact Swar.usize_pred_lt _hf
             let bL := Swar.ugetS s lim kLast hLim hkLastLim
             let slot := ((b0.toUSize * 131 + bL.toUSize * 17 + kLen) &&& 63).toNat
             let metaArr ← ctx.kcMeta.get
-            let cLen := metaArr[slot * 2 + 1]!
+            let cLen := (metaArr.getD (slot * 2 + 1) default)
             if cLen == kLen.toUInt32 then
-              let cOff := metaArr[slot * 2]!.toUSize
+              let cOff := (metaArr.getD (slot * 2) default).toUSize
               if eqBytesStr s lim cOff kStart kLen hLim then
                 let strsArr ← ctx.kcStrs.get
-                return strsArr[slot]!
+                return (strsArr.getD (slot) default)
             let str := fastExtractClean s lim kStart kEnd hLim he
             let ks32 := kStart.toUInt32
             let kl32 := kLen.toUInt32
-            ctx.kcMeta.modify fun m0 => (m0.set! (slot * 2) ks32).set! (slot * 2 + 1) kl32
-            ctx.kcStrs.modify fun s0 => s0.set! slot str
+            ctx.kcMeta.modify fun m0 => (m0.setIfInBounds (slot * 2) ks32).setIfInBounds (slot * 2 + 1) kl32
+            ctx.kcStrs.modify fun s0 => s0.setIfInBounds slot str
             return str
           else
             return fastExtractClean s lim kStart kEnd hLim he

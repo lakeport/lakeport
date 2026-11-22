@@ -1,0 +1,28 @@
+{
+  "witness_source": "packages/lakeport-app/tests/ConsumerCounterexamples.lean",
+  "witness_source_sha256": "ecd16a7a3a89d9f464d0efbac5b13f8d06628686d989078e66874da5709e3648",
+  "scope": "These are exact edited source expressions instantiated in closed concrete contexts. They do not remove, admit, or rewrite any production theorem and are not a cloned recursive runtime.",
+  "index-only-identity": {
+    "production_definition": "Lakeport.App.Live",
+    "witness_definition": "ConsumerCounterexamples.indexOnlyLive",
+    "body_correspondence": "Both retain graphEpoch,moduleEpoch,namespaceId equalities and full disposal exclusion; only h in issued is replaced by issued.any(candidate.index==h.index)=true, exactly as old/new in specs.json. DataDecls instantiated[].",
+    "original_discriminator": "ReactiveApp.Fixtures.same_index_subject_denied",
+    "concrete_subject": "initial countHandle with generation1; same index0, different full handle"
+  },
+  "omitted-disposal": {
+    "production_expression": "addRows next.rows table",
+    "witness_definition": "ConsumerCounterexamples.omittedDisposalTable",
+    "substitution": "next=removed=(send initial remove1).state; table=ReactiveApp.table; stable epoch branch. Original RHS is ConsumerCounterexamples.correctDisposalTable.",
+    "concrete_subject": "row1 full handle(graph0,module0,namespace7,owner9,index12,generation0,pair nat string)"
+  },
+  "reset-fuel": {
+    "production_expression": "[] body depth with",
+    "witness_definitions": [
+      "ConsumerCounterexamples.zeroBudgetPureRead",
+      "ConsumerCounterexamples.resetDepthRhs",
+      "ConsumerCounterexamples.resetReadStep"
+    ],
+    "substitution": "Full outer program read(pure())(pure), depth8, scratch.remaining0. resetDepthRhs is exact altered runBody call. resetReadStep is its same read-branch match and continuation production run(pure()) on scratch updated with returned remaining and step+1. No recursive evaluator is cloned.",
+    "false_universal": "Lakeport.App.run_budget; after.remaining8>before.remaining0"
+  }
+}

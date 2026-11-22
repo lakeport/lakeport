@@ -13,6 +13,10 @@ namespace LakeportJson
 
 namespace Swar
 
+/-- Total, panic-free byte lookup on `ByteArray` (returns `0` when out of bounds). -/
+@[inline] private def byteAt (bs : ByteArray) (i : Nat) : UInt8 :=
+  if h : i < bs.size then bs[i] else 0
+
 /-! ## Unboxed `USize` Arithmetic & Bounds-Proof Lemmas (`0 sorry`, `wasm32` + 64-bit safe) -/
 
 theorem usize_pred_lt {fuel : USize} (hf : ¬(fuel == 0) = true) :
@@ -116,14 +120,14 @@ theorem usize_zero_lt_str {i lim : USize} {s : String}
 
 /-- Read 8 bytes starting at `pos` in little-endian lane order (`pos + 8 ≤ bs.size`). -/
 @[inline] def readWord64LE (bs : ByteArray) (pos : Nat) : UInt64 :=
-  (bs.get! pos).toUInt64 |||
-  ((bs.get! (pos + 1)).toUInt64 <<< 8) |||
-  ((bs.get! (pos + 2)).toUInt64 <<< 16) |||
-  ((bs.get! (pos + 3)).toUInt64 <<< 24) |||
-  ((bs.get! (pos + 4)).toUInt64 <<< 32) |||
-  ((bs.get! (pos + 5)).toUInt64 <<< 40) |||
-  ((bs.get! (pos + 6)).toUInt64 <<< 48) |||
-  ((bs.get! (pos + 7)).toUInt64 <<< 56)
+  ((byteAt bs pos)).toUInt64 |||
+  (((byteAt bs (pos + 1))).toUInt64 <<< 8) |||
+  (((byteAt bs (pos + 2))).toUInt64 <<< 16) |||
+  (((byteAt bs (pos + 3))).toUInt64 <<< 24) |||
+  (((byteAt bs (pos + 4))).toUInt64 <<< 32) |||
+  (((byteAt bs (pos + 5))).toUInt64 <<< 40) |||
+  (((byteAt bs (pos + 6))).toUInt64 <<< 48) |||
+  (((byteAt bs (pos + 7))).toUInt64 <<< 56)
 
 /-- True iff at least one byte lane of `w` equals `0x00` (Mycroft test). -/
 @[inline] def hasZeroByte (w : UInt64) : Bool :=
@@ -353,7 +357,7 @@ def scanSafeTailLoop (bs : ByteArray) (fuel pos limit : Nat) : Nat :=
   | 0 => pos
   | fuel + 1 =>
     if pos < limit then
-      let b := bs.get! pos
+      let b := (byteAt bs pos)
       if b ≥ 0x20 && b != 0x22 && b != 0x5C then
         scanSafeTailLoop bs fuel (pos + 1) limit
       else
@@ -393,7 +397,7 @@ def skipWhitespaceLoop (bs : ByteArray) (spaces8 : UInt64) (fuel pos limit : Nat
   | fuel + 1 =>
     if pos + 8 ≤ limit && readWord64LE bs pos == spaces8 then
       skipWhitespaceLoop bs spaces8 fuel (pos + 8) limit
-    else if pos < limit && isWsByte (bs.get! pos) then
+    else if pos < limit && isWsByte ((byteAt bs pos)) then
       skipWhitespaceLoop bs spaces8 fuel (pos + 1) limit
     else
       pos
@@ -431,18 +435,18 @@ def validateUtf8Loop (bs : ByteArray) (fuel pos limit : Nat) : Option Nat :=
     else if pos + 8 ≤ limit && wordIsAscii (readWord64LE bs pos) then
       validateUtf8Loop bs fuel (pos + 8) limit
     else
-      let b0 := bs.get! pos
+      let b0 := (byteAt bs pos)
       if b0 < 0x80 then
         validateUtf8Loop bs fuel (pos + 1) limit
       else if 0xC2 ≤ b0 && b0 ≤ 0xDF then
-        if pos + 1 < limit && isContByte (bs.get! (pos + 1)) then
+        if pos + 1 < limit && isContByte ((byteAt bs (pos + 1))) then
           validateUtf8Loop bs fuel (pos + 2) limit
         else
           some pos
       else if b0 == 0xE0 then
         if pos + 2 < limit then
-          let b1 := bs.get! (pos + 1)
-          let b2 := bs.get! (pos + 2)
+          let b1 := (byteAt bs (pos + 1))
+          let b2 := (byteAt bs (pos + 2))
           if 0xA0 ≤ b1 && b1 ≤ 0xBF && isContByte b2 then
             validateUtf8Loop bs fuel (pos + 3) limit
           else
@@ -450,14 +454,14 @@ def validateUtf8Loop (bs : ByteArray) (fuel pos limit : Nat) : Option Nat :=
         else
           some pos
       else if (0xE1 ≤ b0 && b0 ≤ 0xEC) || (0xEE ≤ b0 && b0 ≤ 0xEF) then
-        if pos + 2 < limit && isContByte (bs.get! (pos + 1)) && isContByte (bs.get! (pos + 2)) then
+        if pos + 2 < limit && isContByte ((byteAt bs (pos + 1))) && isContByte ((byteAt bs (pos + 2))) then
           validateUtf8Loop bs fuel (pos + 3) limit
         else
           some pos
       else if b0 == 0xED then
         if pos + 2 < limit then
-          let b1 := bs.get! (pos + 1)
-          let b2 := bs.get! (pos + 2)
+          let b1 := (byteAt bs (pos + 1))
+          let b2 := (byteAt bs (pos + 2))
           if 0x80 ≤ b1 && b1 ≤ 0x9F && isContByte b2 then
             validateUtf8Loop bs fuel (pos + 3) limit
           else
@@ -466,9 +470,9 @@ def validateUtf8Loop (bs : ByteArray) (fuel pos limit : Nat) : Option Nat :=
           some pos
       else if b0 == 0xF0 then
         if pos + 3 < limit then
-          let b1 := bs.get! (pos + 1)
-          let b2 := bs.get! (pos + 2)
-          let b3 := bs.get! (pos + 3)
+          let b1 := (byteAt bs (pos + 1))
+          let b2 := (byteAt bs (pos + 2))
+          let b3 := (byteAt bs (pos + 3))
           if 0x90 ≤ b1 && b1 ≤ 0xBF && isContByte b2 && isContByte b3 then
             validateUtf8Loop bs fuel (pos + 4) limit
           else
@@ -476,16 +480,16 @@ def validateUtf8Loop (bs : ByteArray) (fuel pos limit : Nat) : Option Nat :=
         else
           some pos
       else if 0xF1 ≤ b0 && b0 ≤ 0xF3 then
-        if pos + 3 < limit && isContByte (bs.get! (pos + 1)) &&
-            isContByte (bs.get! (pos + 2)) && isContByte (bs.get! (pos + 3)) then
+        if pos + 3 < limit && isContByte ((byteAt bs (pos + 1))) &&
+            isContByte ((byteAt bs (pos + 2))) && isContByte ((byteAt bs (pos + 3))) then
           validateUtf8Loop bs fuel (pos + 4) limit
         else
           some pos
       else if b0 == 0xF4 then
         if pos + 3 < limit then
-          let b1 := bs.get! (pos + 1)
-          let b2 := bs.get! (pos + 2)
-          let b3 := bs.get! (pos + 3)
+          let b1 := (byteAt bs (pos + 1))
+          let b2 := (byteAt bs (pos + 2))
+          let b3 := (byteAt bs (pos + 3))
           if 0x80 ≤ b1 && b1 ≤ 0x8F && isContByte b2 && isContByte b3 then
             validateUtf8Loop bs fuel (pos + 4) limit
           else

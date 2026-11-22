@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Stale",
+    "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+    "negative": "packages/lakeport-app/tests/ConsumerNegativeStale.lean",
+    "diagnostic": "Tactic `rfl` failed"
+  },
+  {
+    "name": "Malformed",
+    "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+    "negative": "packages/lakeport-app/tests/ConsumerNegativeMalformed.lean",
+    "diagnostic": "Tactic `rfl` failed"
+  },
+  {
+    "name": "Fallback",
+    "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+    "negative": "packages/lakeport-app/tests/ConsumerNegativeFallback.lean",
+    "diagnostic": "Tactic `rfl` failed"
+  },
+  {
+    "name": "AllError",
+    "positive": "packages/lakeport-app/tests/ConsumerPositiveClaims.lean",
+    "negative": "packages/lakeport-app/tests/ConsumerNegativeAllError.lean",
+    "diagnostic": "Tactic `rfl` failed"
+  }
+]

@@ -159,7 +159,7 @@ private def writeCdataBodyLoop : Nat → ByteArray → Nat → ByteArray → Byt
       let hit := Swar.scanByteSwar src pos src.size 0x5D -- ']'
       if hit < src.size then
         if hit ≥ pos then
-          if hit + 2 < src.size && src[hit + 1]! == 0x5D && src[hit + 2]! == 0x3E then
+          if hit + 2 < src.size && (byteAt src (hit + 1)) == 0x5D && (byteAt src (hit + 2)) == 0x3E then
             let dst := appendSlice dst src pos (hit - pos)
             let dst := appendBytes dst bCdataSpl
             writeCdataBodyLoop fuel src (hit + 3) dst
@@ -225,7 +225,7 @@ end
 
 private def isSingleInlineText (cs : Array XmlNode) : Option String :=
   if cs.size == 1 then
-    match cs[0]! with
+    match (cs.getD (0) default) with
     | .text s => some s
     | _ => none
   else
@@ -299,7 +299,7 @@ def nodeToUTF8 (n : XmlNode) : ByteArray :=
 
 /-- Serialize an `XmlDocument` to a compact XML 1.0 `String`. -/
 def stringify (doc : XmlDocument) : String :=
-  String.fromUTF8! (toUTF8 doc)
+  utf8ToString (toUTF8 doc)
 
 /-- Alias for `Xml.stringify`. -/
 @[inline] def render (doc : XmlDocument) : String :=
@@ -307,7 +307,7 @@ def stringify (doc : XmlDocument) : String :=
 
 /-- Serialize an `XmlNode` to a compact XML 1.0 `String`. -/
 def stringifyNode (n : XmlNode) : String :=
-  String.fromUTF8! (nodeToUTF8 n)
+  utf8ToString (nodeToUTF8 n)
 
 /-- Alias for `Xml.stringifyNode`. -/
 @[inline] def renderNode (n : XmlNode) : String :=
@@ -316,7 +316,7 @@ def stringifyNode (n : XmlNode) : String :=
 /-- Pretty-print an `XmlNode` with `indent` spaces per nesting level. -/
 def prettyNode (n : XmlNode) (indent : Nat := 2) : String :=
   let buf := Serializer.writeNodePretty n indent 0 (ByteArray.emptyWithCapacity 256)
-  String.fromUTF8! buf
+  utf8ToString buf
 
 /-- Pretty-print an `XmlDocument` with `indent` spaces per nesting level. -/
 def pretty (doc : XmlDocument) (indent : Nat := 2) : String :=
@@ -328,7 +328,7 @@ def pretty (doc : XmlDocument) (indent : Nat := 2) : String :=
       let b := Serializer.writeProlog buf p
       Serializer.appendByte b 0x0A
   let buf := Serializer.writeNodePretty doc.root indent 0 buf
-  String.fromUTF8! buf
+  utf8ToString buf
 
 end Xml
 

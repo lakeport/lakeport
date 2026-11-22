@@ -1,0 +1,30 @@
+name = "lakeport-data-codec"
+version = "0.1.0"
+description = "Verified typed binary data codec (Code, Term, Payload, Handle, Signatures) for Lakeport Wire3"
+keywords = ["lakeport", "codec", "wire", "binary", "verification"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportDataCodec"]
+
+[[require]]
+name = "lakeportCodec"
+path = "../lakeport-codec"
+
+[[require]]
+name = "lakeportSignals"
+path = "../lakeport-signals"
+
+[[lean_lib]]
+name = "LakeportDataCodec"
+srcDir = "."
+roots = [
+  "LakeportDataCodec.Prim",
+  "LakeportDataCodec.Length",
+  "LakeportDataCodec.Handle",
+  "LakeportDataCodec.Code",
+  "LakeportDataCodec.Term",
+  "LakeportDataCodec.Payload",
+  "LakeportDataCodec.Signatures"
+]
+
+[lakeport]
+kind = "core"

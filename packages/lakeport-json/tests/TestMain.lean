@@ -31,7 +31,7 @@ def mkDeepArrayText (depth : Nat) : String := Id.run do
   b := (b.push 0x34).push 0x32
   for _ in [0:depth] do
     b := b.push 0x5D
-  return String.fromUTF8! b
+  return (String.fromUTF8? b).getD ""
 
 /-- Build nested `{"a":{"a":...}}` of given `depth`. -/
 def mkDeepObjectText (depth : Nat) : String := Id.run do
@@ -42,7 +42,7 @@ def mkDeepObjectText (depth : Nat) : String := Id.run do
   b := (((b.push 0x74).push 0x72).push 0x75).push 0x65
   for _ in [0:depth] do
     b := b.push 0x7D
-  return String.fromUTF8! b
+  return (String.fromUTF8? b).getD ""
 
 def testRfc8259EdgeCases (stats : IO.Ref TestStats) : IO Unit := do
   -- 1. All standard & hex escapes + NUL + surrogate pairs
@@ -289,10 +289,13 @@ def testParallelTapeAndStreamParity (stats : IO.Ref TestStats) : IO Unit := do
   match Json.parseLinesParallel ndLines.toUTF8 64 with
   | .ok rows =>
     assertEq stats "parseLinesParallel row count" rows.size 50
-    assertEq stats "parseLinesParallel row[49].idx"
-      (rows[49]!.fieldAs Nat "idx") (.ok 49)
-    assertEq stats "parseLinesParallel row[49].msg"
-      (rows[49]!.fieldAs String "msg") (.ok "item_49_🚀")
+    if h49 : 49 < rows.size then
+      assertEq stats "parseLinesParallel row[49].idx"
+        (rows[49].fieldAs Nat "idx") (.ok 49)
+      assertEq stats "parseLinesParallel row[49].msg"
+        (rows[49].fieldAs String "msg") (.ok "item_49_🚀")
+    else
+      assertTrue stats "parseLinesParallel row[49] present" false
   | .error err =>
     assertTrue stats s!"parseLinesParallel failed: {err}" false
 
@@ -428,12 +431,93 @@ def runBenchmark (stats : IO.Ref TestStats) : IO Unit := do
   | .ok a, .ok b => assertTrue stats "4 MB parseAuto == parseBytes exact AST equality" (a == b)
   | _, _ => assertTrue stats "4 MB parity check failed" false
 
+/-- Exhaustive differential parity suite: directly compares every `@[implemented_by]` fast path
+    against its pure kernel-reducible `*Spec` counterpart across valid, Unicode/surrogate,
+    boundary-size, deep-nesting, and malformed inputs. -/
+def testImplementedByDifferentialParity (stats : IO.Ref TestStats) : IO Unit := do
+  let validDocs : List String := [
+    "null", "true", "false", "0", "-0", "1", "-1", "16", "-16", "17", "-17",
+    "1023", "1024", "99999999999999999999999999", "-99999999999999999999999999",
+    "0.0", "-0.00125", "1.5e3", "-25e-4", "1e+10", "3.14159265358979323846",
+    "\"\"", "\"a\"", "\"hello world 0123456789abcdef\"",
+    "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0000\\u001F\\uD83D\\uDE80\\uD834\\uDD1E\"",
+    "[]", "{}", "[[]]", "[{}]", "{\"a\":[]}", "{\"a\":{}}",
+    "[null,true,false,0,-1,1023,1024,\"x\",\"🚀\"]",
+    "{\"k1\":1,\"k2\":2,\"k1\":3,\"long_key_exceeding_64_bytes_0123456789012345678901234567890123456789\":true}",
+    "  \n\t\r  { \n \"arr\" : [ 1 , 2 , { \"nested\" : \"esc\\n\\\"\\\\\\uD83D\\uDE80\" } ] } \r\n ",
+    mkDeepArrayText 40,
+    mkDeepObjectText 40
+  ]
+  let invalidDocs : List String := [
+    "", "   \n\t ", "[", "]", "{", "}", "[1,]", "{\"a\":1,}", "{\"a\"}",
+    "{1:2}", "tru", "fals", "nul", "True", "01", "-01", ".5", "1.", "+1",
+    "1e", "1e+", "1e-", "1e25000", "\"unclosed", "\"\t\"", "\"\\x\"",
+    "\"\\u123\"", "\"\\uD83D\"", "\"\\uDE80\"", "\"\\uD83D\\u0041\"",
+    "1 2", "{\"a\":1} trailing", mkDeepArrayText 1100
+  ]
+  -- 1. Parser fast vs spec (bytes & string)
+  for doc in validDocs ++ invalidDocs do
+    let bs := doc.toUTF8
+    let specBytes := Parser.parseBytesCoreSpec bs Parser.defaultMaxDepth false
+    let fastBytes := Parser.FastDom.parseBytesCoreFast bs Parser.defaultMaxDepth false
+    assertEq stats s!"Parser.parseBytesCoreFast == Spec ({doc.take 24})" fastBytes specBytes
+    let specStr := Parser.parseBytesCoreSpec bs Parser.defaultMaxDepth true
+    let fastStr := Parser.FastDom.parseStringFast doc
+    assertEq stats s!"Parser.parseStringFast == Spec ({doc.take 24})" fastStr specStr
+    -- 2. Tape indexSequentialFast vs indexSequentialSpec
+    let seqSpec := JsonTape.indexSequentialSpec bs
+    let seqFast := JsonTape.indexSequentialFast bs
+    assertEq stats s!"Tape.indexSequentialFast == Spec ({doc.take 24})"
+      (seqFast.map (·.nodes)) (seqSpec.map (·.nodes))
+    -- 3. Tape scanChunkFast vs scanChunkSpec & assembleTapeFast vs assembleTapeSpec
+    for chunkSz in [3, 7, 17, 64] do
+      let (spans, _) := resolveChunksParallel bs chunkSz
+      let mut fastChunks : Array TapeInternal.ChunkScanResult := #[]
+      let mut specChunks : Array TapeInternal.ChunkScanResult := #[]
+      for sp in spans do
+        let fc := TapeInternal.scanChunkFast bs sp
+        let sc := TapeInternal.scanChunkSpec bs sp
+        assertEq stats s!"Tape.scanChunkFast == Spec (chunk={chunkSz})"
+          (fc.tokens, fc.stackSum, fc.firstErr) (sc.tokens, sc.stackSum, sc.firstErr)
+        fastChunks := fastChunks.push fc
+        specChunks := specChunks.push sc
+      let asmFast := TapeInternal.assembleTapeFast bs fastChunks
+      let asmSpec := TapeInternal.assembleTapeSpec bs specChunks
+      assertEq stats s!"Tape.assembleTapeFast == Spec (chunk={chunkSz})" asmFast asmSpec
+    -- 4. Tape toJsonFast vs toJsonSpec & Serializer fast vs spec
+    match seqSpec with
+    | .ok tape =>
+      let jFast := JsonCursor.toJsonFast tape.root
+      let jSpec := JsonCursor.toJsonSpec tape.root
+      assertEq stats s!"Tape.toJsonFast == Spec ({doc.take 24})" jFast jSpec
+      assertEq stats s!"Serializer.toUTF8Fast == Spec ({doc.take 24})"
+        (Serializer.FastSer.toUTF8Fast jSpec).data (Serializer.toUTF8Spec jSpec).data
+      assertEq stats s!"Serializer.stringifyFast == Spec ({doc.take 24})"
+        (Serializer.FastSer.stringifyFast jSpec) (Serializer.stringifySpec jSpec)
+    | .error _ => pure ()
+  -- 5. Invalid raw UTF-8 parity between fast & spec
+  let badRaw : List ByteArray := [
+    ByteArray.mk #[0x22, 0xFF, 0x22],
+    ByteArray.mk #[0x22, 0xED, 0xA0, 0x80, 0x22],
+    ByteArray.mk #[0x22, 0xC0, 0xAF, 0x22],
+    ByteArray.mk #[0x22, 0xF4, 0x90, 0x80, 0x80, 0x22]
+  ]
+  for bs in badRaw do
+    assertEq stats "Parser invalid UTF-8 fast == spec"
+      (Parser.FastDom.parseBytesCoreFast bs) (Parser.parseBytesCoreSpec bs)
+    assertEq stats "Tape invalid UTF-8 fast == spec"
+      ((JsonTape.indexSequentialFast bs).map (·.nodes))
+      ((JsonTape.indexSequentialSpec bs).map (·.nodes))
+    assertEq stats "Swar.validateUtf8Fast == Spec"
+      (Swar.validateUtf8Fast bs) (Swar.validateUtf8Slice bs 0 bs.size)
+
 def main : IO UInt32 := do
   let stats ← IO.mkRef ({} : TestStats)
   IO.println "Running LakeportJson RFC 8259 + Parallel Monoid/SWAR Test Suite..."
   testRfc8259EdgeCases stats
   testParallelTapeAndStreamParity stats
   testErgonomicApiAndCodecs stats
+  testImplementedByDifferentialParity stats
   runBenchmark stats
   let final ← stats.get
   IO.println s!"\nTest Summary: {final.passed} passed, {final.failed} failed."

@@ -1,0 +1,27 @@
+import LakeportCodec
+#print axioms Lakeport.Codec.internal_pushU32_size
+#print axioms Lakeport.Codec.internal_pushU32_prefix
+#print axioms Lakeport.Codec.decodeBytes_append
+#print axioms Lakeport.Codec.decodeNat_push
+#print axioms Lakeport.Codec.go_roundtrip
+#print axioms Lakeport.Codec.natLE_fuel
+#print axioms Lakeport.Codec.natLE_roundtrip
+#print axioms Lakeport.Codec.go_high_nonzero
+#print axioms Lakeport.Codec.natLE_canonical
+#print axioms Lakeport.Codec.readU32_push
+#print axioms Lakeport.Codec.masked_byte
+#print axioms Lakeport.Codec.internal_pushU32_roundtrip
+#print axioms Lakeport.Codec.decodeBytes_bound
+#print axioms Lakeport.Codec.go_size_le
+#print axioms Lakeport.Codec.natLE_shortest
+#print axioms Lakeport.Codec.natLE_empty_iff
+#print axioms Lakeport.Codec.natLE_injective
+#print axioms Lakeport.Codec.appendU32_ok_iff
+#print axioms Lakeport.Codec.appendU32_error_iff
+#print axioms Lakeport.Codec.appendU32_size
+#print axioms Lakeport.Codec.appendU32_prefix
+#print axioms Lakeport.Codec.readU32Checked_ok_iff
+#print axioms Lakeport.Codec.readU32Checked_error_iff
+#print axioms Lakeport.Codec.readU32Checked_value_lt
+#print axioms Lakeport.Codec.checked_roundtrip
+#print axioms Lakeport.Codec.checked_roundtrip_of_lt

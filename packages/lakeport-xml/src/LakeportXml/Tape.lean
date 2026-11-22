@@ -88,7 +88,7 @@ namespace XmlTape
 private def sliceEqLoop : Nat → ByteArray → Nat → Nat → Nat → Bool
   | 0, _, _, _, _ => true
   | fuel + 1, b, s1, s2, i =>
-    if b[s1 + i]! != b[s2 + i]! then false
+    if (byteAt b (s1 + i)) != (byteAt b (s2 + i)) then false
     else sliceEqLoop fuel b s1 s2 (i + 1)
 
 private def sliceEq (b : ByteArray) (s1 e1 s2 e2 : Nat) : Bool :=
@@ -132,7 +132,7 @@ private def indexAttrsLoop : Nat → ByteArray → Nat → Nat → Array (Nat ×
           if c == 0x3E then
             .ok (recs, seen.size, false, p + 1)
           else if c == 0x2F then
-            if p + 1 < stop && p + 1 < b.size && b[p + 1]! == 0x3E then
+            if p + 1 < stop && p + 1 < b.size && (byteAt b (p + 1)) == 0x3E then
               .ok (recs, seen.size, true, p + 2)
             else if p + 1 ≥ stop then
               .error (XmlError.atBytes b p .unexpectedEof "unterminated self-closing tag '/>'")
@@ -143,16 +143,16 @@ private def indexAttrsLoop : Nat → ByteArray → Nat → Nat → Array (Nat ×
               .error (XmlError.atBytes b p .invalidSyntax "whitespace required between XML attributes")
             let (nameEnd, _) ← Parser.scanQName b p stop
             if hasDuplicateRawAttr b seen p nameEnd then
-              let aname := String.fromUTF8! (b.extract p nameEnd)
+              let aname := utf8ToString (b.extract p nameEnd)
               .error (XmlError.atBytes b p .duplicateAttribute s!"duplicate attribute '{aname}'")
             let eqPos := Parser.skipSpace b nameEnd stop
-            if eqPos ≥ stop || eqPos ≥ b.size || b[eqPos]! != 0x3D then
+            if eqPos ≥ stop || eqPos ≥ b.size || (byteAt b (eqPos)) != 0x3D then
               let k := if eqPos ≥ stop then XmlErrorKind.unexpectedEof else .invalidSyntax
               .error (XmlError.atBytes b eqPos k "expected '=' after attribute name")
             let qPos := Parser.skipSpace b (eqPos + 1) stop
             if qPos ≥ stop || qPos ≥ b.size then
               .error (XmlError.atBytes b qPos .unexpectedEof "expected quoted attribute value")
-            let quote := b[qPos]!
+            let quote := (byteAt b (qPos))
             if quote != 0x22 && quote != 0x27 then
               .error (XmlError.atBytes b qPos .invalidSyntax "attribute value must be quoted")
             let valStart := qPos + 1
@@ -181,14 +181,14 @@ private def indexOpenOrSelfAt (b : ByteArray) (pos stop : Nat) (recs : Array UIn
   let (nameEnd, _) ← Parser.scanQName b nameStart stop
   let nameLen := nameEnd - nameStart
   if nameEnd < stop && nameEnd < b.size then
-    let c := b[nameEnd]!
+    let c := (byteAt b (nameEnd))
     if c == 0x3E then
       let elemIdx := recs.size / 2
       let w0 := TapeBits.packW0 1 nameLen nameStart
       let w1 := TapeBits.packW1 0 (nameEnd + 1)
       return ((recs.push w0).push w1, elemIdx, 0, false, nameEnd + 1)
     else if c == 0x2F then
-      if nameEnd + 1 < stop && nameEnd + 1 < b.size && b[nameEnd + 1]! == 0x3E then
+      if nameEnd + 1 < stop && nameEnd + 1 < b.size && (byteAt b (nameEnd + 1)) == 0x3E then
         let elemIdx := recs.size / 2
         let w0 := TapeBits.packW0 3 nameLen nameStart
         let w1 := TapeBits.packW1 (elemIdx + 1) (nameEnd + 2)
@@ -207,12 +207,12 @@ private def indexOpenOrSelfAt (b : ByteArray) (pos stop : Nat) (recs : Array UIn
       if selfClose then
         let w0 := TapeBits.packW0 3 nameLen nameStart
         let w1 := TapeBits.packW1 (elemIdx + 1 + numAttrs) nextPos
-        let patched := (recsAfterAttrs.set! (2 * elemIdx) w0).set! (2 * elemIdx + 1) w1
+        let patched := (recsAfterAttrs.setIfInBounds (2 * elemIdx) w0).setIfInBounds (2 * elemIdx + 1) w1
         return (patched, elemIdx, numAttrs, true, nextPos)
       else
         let w0 := TapeBits.packW0 1 nameLen nameStart
         let w1 := TapeBits.packW1 0 nextPos
-        let patched := (recsAfterAttrs.set! (2 * elemIdx) w0).set! (2 * elemIdx + 1) w1
+        let patched := (recsAfterAttrs.setIfInBounds (2 * elemIdx) w0).setIfInBounds (2 * elemIdx + 1) w1
         return (patched, elemIdx, numAttrs, false, nextPos)
   else
     .error (XmlError.atBytes b pos .unexpectedEof "unterminated opening tag")
@@ -222,7 +222,7 @@ private def indexCloseAt (b : ByteArray) (pos stop : Nat) :
   let nameStart := pos + 2
   let (nameEnd, _) ← Parser.scanQName b nameStart stop
   let p := Parser.skipSpace b nameEnd stop
-  if p < stop && p < b.size && b[p]! == 0x3E then
+  if p < stop && p < b.size && (byteAt b (p)) == 0x3E then
     return (nameStart, nameEnd - nameStart, p + 1)
   else if p ≥ stop then
     .error (XmlError.atBytes b pos .unexpectedEof "unterminated closing tag")
@@ -250,12 +250,12 @@ private def indexSeqLoop : Nat → ByteArray → Nat → Nat → Array UInt64 �
       if stack.isEmpty then
         let pos := Parser.skipSpace b pos stop
         if pos < stop then
-          if b[pos]! != 0x3C then
+          if (byteAt b (pos)) != 0x3C then
             .error (XmlError.atBytes b pos .trailingContent "unexpected character data outside root element")
           else if pos + 1 ≥ stop then
             .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<' at end of input")
           else
-            let c1 := b[pos + 1]!
+            let c1 := (byteAt b (pos + 1))
             if c1 == 0x21 then
               match Parser.parseBangConstruct b pos stop with
               | .ok (.comment _ _ next) => indexSeqLoop fuel b stop next recs stack rootIdx?
@@ -276,7 +276,7 @@ private def indexSeqLoop : Nat → ByteArray → Nat → Nat → Array UInt64 �
               | .ok (recs', elemIdx, _, selfClose, next) =>
                 let stack' :=
                   if !selfClose then
-                    let w0 := recs'[2 * elemIdx]!
+                    let w0 := recs'.getD (2 * elemIdx) 0
                     let ns := TapeBits.unpackLo32 w0
                     let nl := TapeBits.unpackAux28 w0
                     stack.push { recIdx := elemIdx, nameStart := ns, nameLen := nl, openOffset := pos }
@@ -285,19 +285,19 @@ private def indexSeqLoop : Nat → ByteArray → Nat → Nat → Array UInt64 �
         else
           .ok (pos, recs, stack, rootIdx?)
       else
-        if b[pos]! == 0x3C then
+        if (byteAt b (pos)) == 0x3C then
           if pos + 1 ≥ stop then
             .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<' inside element")
           else
-            let c1 := b[pos + 1]!
+            let c1 := (byteAt b (pos + 1))
             if c1 == 0x2F then
               match indexCloseAt b pos stop with
               | .error e => .error e
               | .ok (cStart, cLen, next) =>
-                let top := stack[stack.size - 1]!
+                let top := (stack.getD (stack.size - 1) default)
                 if !sliceEq b top.nameStart (top.nameStart + top.nameLen) cStart (cStart + cLen) then
-                  let openN := String.fromUTF8! (b.extract top.nameStart (top.nameStart + top.nameLen))
-                  let closeN := String.fromUTF8! (b.extract cStart (cStart + cLen))
+                  let openN := utf8ToString (b.extract top.nameStart (top.nameStart + top.nameLen))
+                  let closeN := utf8ToString (b.extract cStart (cStart + cLen))
                   .error (XmlError.atBytes b pos .mismatchedCloseTag
                     s!"mismatched closing tag '</{closeN}>' for '<{openN}>'")
                 else
@@ -305,9 +305,9 @@ private def indexSeqLoop : Nat → ByteArray → Nat → Nat → Array UInt64 �
                   let cw0 := TapeBits.packW0 2 cLen cStart
                   let cw1 := TapeBits.packW1 top.recIdx next
                   let recs1 := (recs.push cw0).push cw1
-                  let openW1Old := recs1[2 * top.recIdx + 1]!
+                  let openW1Old := (recs1.getD (2 * top.recIdx + 1) default)
                   let openTagEnd := TapeBits.unpackLo32 openW1Old
-                  let recs2 := recs1.set! (2 * top.recIdx + 1) (TapeBits.packW1 (closeIdx + 1) openTagEnd)
+                  let recs2 := recs1.setIfInBounds (2 * top.recIdx + 1) (TapeBits.packW1 (closeIdx + 1) openTagEnd)
                   indexSeqLoop fuel b stop next recs2 stack.pop rootIdx?
             else if c1 == 0x21 then
               match Parser.parseBangConstruct b pos stop with
@@ -328,7 +328,7 @@ private def indexSeqLoop : Nat → ByteArray → Nat → Nat → Array UInt64 �
               | .ok (recs', elemIdx, _, selfClose, next) =>
                 let stack' :=
                   if !selfClose then
-                    let w0 := recs'[2 * elemIdx]!
+                    let w0 := recs'.getD (2 * elemIdx) 0
                     let ns := TapeBits.unpackLo32 w0
                     let nl := TapeBits.unpackAux28 w0
                     stack.push { recIdx := elemIdx, nameStart := ns, nameLen := nl, openOffset := pos }
@@ -355,7 +355,7 @@ def indexSequential (b : ByteArray) : Except XmlError XmlTape := do
   | none => pure ()
   let stop := b.size
   let pos0 : Nat :=
-    if stop ≥ 3 && b[0]! == 0xEF && b[1]! == 0xBB && b[2]! == 0xBF then 3 else 0
+    if stop ≥ 3 && (byteAt b (0)) == 0xEF && (byteAt b (1)) == 0xBB && (byteAt b (2)) == 0xBF then 3 else 0
   let (prolog?, pos1) ←
     if Parser.isXmlDeclAt b pos0 stop then do
       let (p, next) ← Parser.parseXmlDecl b pos0 stop
@@ -365,8 +365,8 @@ def indexSequential (b : ByteArray) : Except XmlError XmlTape := do
   let initRecs : Array UInt64 := Array.emptyWithCapacity (stop / 8 + 16)
   let (posFinal, recs, stack, rootIdx?) ← indexSeqLoop (stop + 1) b stop pos1 initRecs #[] none
   if !stack.isEmpty then
-    let unclosed := stack[stack.size - 1]!
-    let nm := String.fromUTF8! (b.extract unclosed.nameStart (unclosed.nameStart + unclosed.nameLen))
+    let unclosed := (stack.getD (stack.size - 1) default)
+    let nm := utf8ToString (b.extract unclosed.nameStart (unclosed.nameStart + unclosed.nameLen))
     throw (XmlError.atBytes b unclosed.openOffset .unclosedTag s!"unclosed element '<{nm}>'")
   match rootIdx? with
   | none => throw (XmlError.atBytes b posFinal .missingRoot "XML document has no root element")
@@ -430,11 +430,11 @@ private def indexChunkLoop : Nat → ByteArray → Nat → Nat → Nat →
     .ok { records := recs, openOffsets := opens, stackSummary := stackSum }
   | fuel + 1, b, cEnd, fullStop, pos, recs, opens, stackSum =>
     if pos < cEnd && pos < fullStop then
-      if b[pos]! == 0x3C then
+      if (byteAt b (pos)) == 0x3C then
         if pos + 1 ≥ fullStop then
           .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<' at end of input")
         else
-          let c1 := b[pos + 1]!
+          let c1 := (byteAt b (pos + 1))
           if c1 == 0x2F then
             match indexCloseAt b pos fullStop with
             | .error e => .error e
@@ -500,7 +500,7 @@ private def indexChunkPass2 (b : ByteArray) (bodyStart : Nat) (cb : ChunkLexBoun
     if cStart ≥ cEnd then cEnd
     else if cb.entryState != .content then
       advanceUntilContent b cStart cEnd cb.entryState
-    else if b[cStart]! == 0x3C then
+    else if (byteAt b (cStart)) == 0x3C then
       cStart
     else if cStart == bodyStart || cb.prevPenultState != .content then
       cStart
@@ -518,26 +518,26 @@ private def spawnPass1TasksLoop : Nat → ByteArray → Nat → Nat → Nat → 
     let cEnd := if cStart + step ≤ fullStop then cStart + step else fullStop
     let t := Task.spawn fun () =>
       let endExt :=
-        if cEnd < fullStop && (b[cEnd]! &&& 0xC0) == 0x80 then
-          if cEnd + 1 < fullStop && (b[cEnd + 1]! &&& 0xC0) == 0x80 then
-            if cEnd + 2 < fullStop && (b[cEnd + 2]! &&& 0xC0) == 0x80 then cEnd + 3 else cEnd + 2
+        if cEnd < fullStop && ((byteAt b (cEnd)) &&& 0xC0) == 0x80 then
+          if cEnd + 1 < fullStop && ((byteAt b (cEnd + 1)) &&& 0xC0) == 0x80 then
+            if cEnd + 2 < fullStop && ((byteAt b (cEnd + 2)) &&& 0xC0) == 0x80 then cEnd + 3 else cEnd + 2
           else cEnd + 1
         else cEnd
       let utf8Err :=
         if k == 0 then
           Swar.validateUtf8RangeSwar b cStart endExt
         else
-          let b1 := b[cStart - 1]!
+          let b1 := (byteAt b (cStart - 1))
           let skip :=
             if 0xC2 ≤ b1 && b1 ≤ 0xDF then 1
             else if 0xE0 ≤ b1 && b1 ≤ 0xEF then 2
             else if 0xF0 ≤ b1 && b1 ≤ 0xF4 then 3
             else if (b1 &&& 0xC0) == 0x80 && cStart ≥ bodyStart + 2 then
-              let b2 := b[cStart - 2]!
+              let b2 := (byteAt b (cStart - 2))
               if 0xE0 ≤ b2 && b2 ≤ 0xEF then 1
               else if 0xF0 ≤ b2 && b2 ≤ 0xF4 then 2
               else if (b2 &&& 0xC0) == 0x80 && cStart ≥ bodyStart + 3 then
-                let b3 := b[cStart - 3]!
+                let b3 := (byteAt b (cStart - 3))
                 if 0xF0 ≤ b3 && b3 ≤ 0xF4 then 1 else 0
               else 0
             else 0
@@ -560,12 +560,12 @@ private def stitchChunkRecsLoop : Nat → ByteArray → ChunkTapeResult → Nat 
   | 0, _, _, _, _, finalRecs, openStack, rootIdx? =>
     .ok (finalRecs, openStack, rootIdx?)
   | fuel + 1, b, cr, localIdx, openOffIdx, finalRecs, openStack, rootIdx? =>
-    let w0 := cr.records[2 * localIdx]!
-    let w1 := cr.records[2 * localIdx + 1]!
+    let w0 := (cr.records.getD (2 * localIdx) default)
+    let w1 := (cr.records.getD (2 * localIdx + 1) default)
     let kindCode := TapeBits.unpackKindCode w0
     if kindCode == 1 then -- openElem
-      let hasOff := openOffIdx < cr.openOffsets.size && (cr.openOffsets[openOffIdx]!).1 == localIdx
-      let openOff := if hasOff then (cr.openOffsets[openOffIdx]!).2 else TapeBits.unpackLo32 w0
+      let hasOff := openOffIdx < cr.openOffsets.size && ((cr.openOffsets.getD (openOffIdx) default)).1 == localIdx
+      let openOff := if hasOff then ((cr.openOffsets.getD (openOffIdx) default)).2 else TapeBits.unpackLo32 w0
       let nextOpenOffIdx := if hasOff then openOffIdx + 1 else openOffIdx
       if openStack.isEmpty && rootIdx?.isSome then
         .error (XmlError.atBytes b openOff .multipleRoots "multiple root elements are forbidden")
@@ -595,20 +595,20 @@ private def stitchChunkRecsLoop : Nat → ByteArray → ChunkTapeResult → Nat 
       if openStack.isEmpty then
         .error (XmlError.atBytes b closePos .mismatchedCloseTag "unexpected closing tag outside root element")
       else
-        let top := openStack[openStack.size - 1]!
+        let top := (openStack.getD (openStack.size - 1) default)
         let cs := TapeBits.unpackLo32 w0
         let cl := TapeBits.unpackAux28 w0
         if !sliceEq b top.nameStart (top.nameStart + top.nameLen) cs (cs + cl) then
-          let openN := String.fromUTF8! (b.extract top.nameStart (top.nameStart + top.nameLen))
-          let closeN := String.fromUTF8! (b.extract cs (cs + cl))
+          let openN := utf8ToString (b.extract top.nameStart (top.nameStart + top.nameLen))
+          let closeN := utf8ToString (b.extract cs (cs + cl))
           .error (XmlError.atBytes b closePos .mismatchedCloseTag
             s!"mismatched closing tag '</{closeN}>' for '<{openN}>'")
         else
           let globalCloseIdx := finalRecs.size / 2
           let finalRecs1 := (finalRecs.push w0).push (TapeBits.packW1 top.recIdx tagEnd)
-          let openW1Old := finalRecs1[2 * top.recIdx + 1]!
+          let openW1Old := (finalRecs1.getD (2 * top.recIdx + 1) default)
           let openTagEnd := TapeBits.unpackLo32 openW1Old
-          let finalRecs2 := finalRecs1.set! (2 * top.recIdx + 1) (TapeBits.packW1 (globalCloseIdx + 1) openTagEnd)
+          let finalRecs2 := finalRecs1.setIfInBounds (2 * top.recIdx + 1) (TapeBits.packW1 (globalCloseIdx + 1) openTagEnd)
           stitchChunkRecsLoop fuel b cr (localIdx + 1) openOffIdx finalRecs2 openStack.pop rootIdx?
     else if kindCode == 4 then -- attr
       stitchChunkRecsLoop fuel b cr (localIdx + 1) openOffIdx ((finalRecs.push w0).push w1) openStack rootIdx?
@@ -647,7 +647,7 @@ def indexParallel (b : ByteArray) (chunkSize : Nat := 65536) : Except XmlError X
   let step := if chunkSize == 0 then 65536 else chunkSize
   let fullStop := b.size
   let bodyStart0 : Nat :=
-    if fullStop ≥ 3 && b[0]! == 0xEF && b[1]! == 0xBB && b[2]! == 0xBF then 3 else 0
+    if fullStop ≥ 3 && (byteAt b (0)) == 0xEF && (byteAt b (1)) == 0xBB && (byteAt b (2)) == 0xBF then 3 else 0
   if bodyStart0 > 0 then
     match Swar.validateUtf8RangeSwar b 0 bodyStart0 with
     | some bad => throw (XmlError.atBytes b bad .invalidUtf8 "invalid UTF-8 header")
@@ -721,8 +721,8 @@ def indexParallel (b : ByteArray) (chunkSize : Nat := 65536) : Except XmlError X
 
   if !openStack.isEmpty || combinedStack != TagStackSummary.empty then
     if !openStack.isEmpty then
-      let unclosed := openStack[openStack.size - 1]!
-      let nm := String.fromUTF8! (b.extract unclosed.nameStart (unclosed.nameStart + unclosed.nameLen))
+      let unclosed := (openStack.getD (openStack.size - 1) default)
+      let nm := utf8ToString (b.extract unclosed.nameStart (unclosed.nameStart + unclosed.nameLen))
       throw (XmlError.atBytes b unclosed.openOffset .unclosedTag s!"unclosed element '<{nm}>'")
     else
       throw (XmlError.atBytes b fullStop .unclosedTag "unbalanced element nesting")
@@ -750,14 +750,14 @@ private def readTapeOpenAttrsLoop : Nat → XmlTape → Nat → Nat → Array Xm
   | 0, _, _, cur, acc => .ok (acc, cur)
   | fuel + 1, tape, total, cur, acc =>
     if cur < total then
-      let aw0 := tape.records[2 * cur]!
+      let aw0 := (tape.records.getD (2 * cur) default)
       if TapeBits.unpackKindCode aw0 == 4 then do
-        let aw1 := tape.records[2 * cur + 1]!
+        let aw1 := (tape.records.getD (2 * cur + 1) default)
         let ans := TapeBits.unpackLo32 aw0
         let anl := TapeBits.unpackAux28 aw0
         let vs := TapeBits.unpackLo32 aw1
         let vl := TapeBits.unpackHi32 aw1
-        let aname := XmlName.parse (String.fromUTF8! (tape.source.extract ans (ans + anl)))
+        let aname := XmlName.parse (utf8ToString (tape.source.extract ans (ans + anl)))
         let aval ← Parser.unescapeSlice tape.source vs (vs + vl)
         readTapeOpenAttrsLoop fuel tape total (cur + 1) (acc.push { name := aname, value := aval })
       else
@@ -768,13 +768,13 @@ private def readTapeOpenAttrsLoop : Nat → XmlTape → Nat → Nat → Array Xm
 private def readTapeRangeAttrsLoop : Nat → XmlTape → Nat → Array XmlAttr → Except XmlError (Array XmlAttr)
   | 0, _, _, acc => .ok acc
   | fuel + 1, tape, cur, acc => do
-    let aw0 := tape.records[2 * cur]!
-    let aw1 := tape.records[2 * cur + 1]!
+    let aw0 := (tape.records.getD (2 * cur) default)
+    let aw1 := (tape.records.getD (2 * cur + 1) default)
     let ans := TapeBits.unpackLo32 aw0
     let anl := TapeBits.unpackAux28 aw0
     let vs := TapeBits.unpackLo32 aw1
     let vl := TapeBits.unpackHi32 aw1
-    let aname := XmlName.parse (String.fromUTF8! (tape.source.extract ans (ans + anl)))
+    let aname := XmlName.parse (utf8ToString (tape.source.extract ans (ans + anl)))
     let aval ← Parser.unescapeSlice tape.source vs (vs + vl)
     readTapeRangeAttrsLoop fuel tape (cur + 1) (acc.push { name := aname, value := aval })
 
@@ -785,19 +785,19 @@ private def toDocumentLoop : Nat → XmlTape → Nat → Nat →
   | fuel + 1, tape, total, idx, stack, root? =>
     if idx < total && root?.isNone then
       let b := tape.source
-      let w0 := tape.records[2 * idx]!
-      let w1 := tape.records[2 * idx + 1]!
+      let w0 := (tape.records.getD (2 * idx) default)
+      let w1 := (tape.records.getD (2 * idx + 1) default)
       match TapeBits.decodeKind? w0 with
       | some .openElem => do
         let ns := TapeBits.unpackLo32 w0
         let nl := TapeBits.unpackAux28 w0
-        let name := XmlName.parse (String.fromUTF8! (b.extract ns (ns + nl)))
+        let name := XmlName.parse (utf8ToString (b.extract ns (ns + nl)))
         let (attrs, nextCur) ← readTapeOpenAttrsLoop (total - (idx + 1)) tape total (idx + 1) #[]
         toDocumentLoop fuel tape total nextCur (stack.push (name, attrs, #[])) root?
       | some .selfCloseElem => do
         let ns := TapeBits.unpackLo32 w0
         let nl := TapeBits.unpackAux28 w0
-        let name := XmlName.parse (String.fromUTF8! (b.extract ns (ns + nl)))
+        let name := XmlName.parse (utf8ToString (b.extract ns (ns + nl)))
         let jumpIdx := TapeBits.unpackHi32 w1
         let attrStop := if jumpIdx ≤ total then jumpIdx else total
         let attrCnt := attrStop - (idx + 1)
@@ -807,44 +807,44 @@ private def toDocumentLoop : Nat → XmlTape → Nat → Nat →
           .ok (some node)
         else
           let topIdx := stack.size - 1
-          let (pn, pa, pcs) := stack[topIdx]!
-          let stack' := stack.set! topIdx (pn, pa, pcs.push node)
+          let (pn, pa, pcs) := (stack.getD (topIdx) default)
+          let stack' := stack.setIfInBounds topIdx (pn, pa, pcs.push node)
           toDocumentLoop fuel tape total jumpIdx stack' root?
       | some .closeElem =>
         let topIdx := stack.size - 1
-        let (pn, pa, pcs) := stack[topIdx]!
+        let (pn, pa, pcs) := (stack.getD (topIdx) default)
         let completed := XmlNode.element pn pa pcs
         let popped := stack.pop
         if popped.isEmpty then
           .ok (some completed)
         else
           let pIdx := popped.size - 1
-          let (gn, ga, gcs) := popped[pIdx]!
-          let popped' := popped.set! pIdx (gn, ga, gcs.push completed)
+          let (gn, ga, gcs) := (popped.getD (pIdx) default)
+          let popped' := popped.setIfInBounds pIdx (gn, ga, gcs.push completed)
           toDocumentLoop fuel tape total (idx + 1) popped' root?
       | some .text => do
         let s := TapeBits.unpackLo32 w0
         let e := TapeBits.unpackLo32 w1
         let txt ← Parser.unescapeSlice b s e
         let topIdx := stack.size - 1
-        let (pn, pa, pcs) := stack[topIdx]!
-        let stack' := stack.set! topIdx (pn, pa, pcs.push (.text txt))
+        let (pn, pa, pcs) := (stack.getD (topIdx) default)
+        let stack' := stack.setIfInBounds topIdx (pn, pa, pcs.push (.text txt))
         toDocumentLoop fuel tape total (idx + 1) stack' root?
       | some .cdata =>
         let s := TapeBits.unpackLo32 w0
         let e := TapeBits.unpackLo32 w1
-        let cd := String.fromUTF8! (b.extract s e)
+        let cd := utf8ToString (b.extract s e)
         let topIdx := stack.size - 1
-        let (pn, pa, pcs) := stack[topIdx]!
-        let stack' := stack.set! topIdx (pn, pa, pcs.push (.cdata cd))
+        let (pn, pa, pcs) := (stack.getD (topIdx) default)
+        let stack' := stack.setIfInBounds topIdx (pn, pa, pcs.push (.cdata cd))
         toDocumentLoop fuel tape total (idx + 1) stack' root?
       | some .comment =>
         let s := TapeBits.unpackLo32 w0
         let e := TapeBits.unpackLo32 w1
-        let cm := String.fromUTF8! (b.extract s e)
+        let cm := utf8ToString (b.extract s e)
         let topIdx := stack.size - 1
-        let (pn, pa, pcs) := stack[topIdx]!
-        let stack' := stack.set! topIdx (pn, pa, pcs.push (.comment cm))
+        let (pn, pa, pcs) := (stack.getD (topIdx) default)
+        let stack' := stack.setIfInBounds topIdx (pn, pa, pcs.push (.comment cm))
         toDocumentLoop fuel tape total (idx + 1) stack' root?
       | _ =>
         toDocumentLoop fuel tape total (idx + 1) stack root?
@@ -888,19 +888,19 @@ namespace XmlCursor
 /-- Record kind at the cursor, if `idx < tape.size`. -/
 def kind? (c : XmlCursor) : Option XmlTapeKind :=
   if 2 * c.idx + 1 < c.tape.records.size then
-    TapeBits.decodeKind? c.tape.records[2 * c.idx]!
+    TapeBits.decodeKind? (c.tape.records.getD (2 * c.idx) default)
   else
     none
 
 /-- Qualified tag name (`"ns:tag"` or `"tag"`) if cursor points at an element. -/
 def tag? (c : XmlCursor) : Option String :=
   if 2 * c.idx + 1 < c.tape.records.size then
-    let w0 := c.tape.records[2 * c.idx]!
+    let w0 := (c.tape.records.getD (2 * c.idx) default)
     let k := TapeBits.unpackKindCode w0
     if k == 1 || k == 3 then
       let ns := TapeBits.unpackLo32 w0
       let nl := TapeBits.unpackAux28 w0
-      some (String.fromUTF8! (c.tape.source.extract ns (ns + nl)))
+      some (utf8ToString (c.tape.source.extract ns (ns + nl)))
     else
       none
   else
@@ -924,7 +924,7 @@ private def skipAttrsIdxLoop : Nat → XmlTape → Nat → Nat
   | 0, _, pos => pos
   | fuel + 1, t, pos =>
     if pos < t.size then
-      if 2 * pos < t.records.size && TapeBits.unpackKindCode t.records[2 * pos]! == 4 then
+      if 2 * pos < t.records.size && TapeBits.unpackKindCode (t.records.getD (2 * pos) default) == 4 then
         skipAttrsIdxLoop fuel t (pos + 1)
       else
         pos
@@ -937,8 +937,8 @@ private def skipAttrsIdxLoop : Nat → XmlTape → Nat → Nat
 private def findAttrLoop : Nat → XmlTape → String → ByteArray → Nat → Option String → Option String
   | 0, _, _, _, _, fallback? => fallback?
   | fuel + 1, t, key, keyBytes, pos, fallback? =>
-    let aw0 := t.records[2 * pos]!
-    let aw1 := t.records[2 * pos + 1]!
+    let aw0 := (t.records.getD (2 * pos) default)
+    let aw1 := (t.records.getD (2 * pos + 1) default)
     let ans := TapeBits.unpackLo32 aw0
     let anl := TapeBits.unpackAux28 aw0
     let vs := TapeBits.unpackLo32 aw1
@@ -950,7 +950,7 @@ private def findAttrLoop : Nat → XmlTape → String → ByteArray → Nat → 
     else
       let fallback' :=
         if fallback?.isNone then
-          let parsed := XmlName.parse (String.fromUTF8! (t.source.extract ans (ans + anl)))
+          let parsed := XmlName.parse (utf8ToString (t.source.extract ans (ans + anl)))
           if parsed.localName == key then
             match Parser.unescapeSlice t.source vs (vs + vl) with
             | .ok v => some v
@@ -964,7 +964,7 @@ def attr? (c : XmlCursor) (key : String) : Option String :=
   let t := c.tape
   if 2 * c.idx + 1 ≥ t.records.size then none
   else
-    let w0 := t.records[2 * c.idx]!
+    let w0 := (t.records.getD (2 * c.idx) default)
     let k := TapeBits.unpackKindCode w0
     if k != 1 && k != 3 then none
     else
@@ -974,13 +974,13 @@ def attr? (c : XmlCursor) (key : String) : Option String :=
 private def collectAttrsLoop : Nat → XmlTape → Nat → Array XmlAttr → Array XmlAttr
   | 0, _, _, out => out
   | fuel + 1, t, pos, out =>
-    let aw0 := t.records[2 * pos]!
-    let aw1 := t.records[2 * pos + 1]!
+    let aw0 := (t.records.getD (2 * pos) default)
+    let aw1 := (t.records.getD (2 * pos + 1) default)
     let ans := TapeBits.unpackLo32 aw0
     let anl := TapeBits.unpackAux28 aw0
     let vs := TapeBits.unpackLo32 aw1
     let vl := TapeBits.unpackHi32 aw1
-    let aname := XmlName.parse (String.fromUTF8! (t.source.extract ans (ans + anl)))
+    let aname := XmlName.parse (utf8ToString (t.source.extract ans (ans + anl)))
     let aval :=
       match Parser.unescapeSlice t.source vs (vs + vl) with
       | .ok v => v
@@ -992,7 +992,7 @@ def attrs (c : XmlCursor) : Array XmlAttr :=
   let t := c.tape
   if 2 * c.idx + 1 ≥ t.records.size then #[]
   else
-    let w0 := t.records[2 * c.idx]!
+    let w0 := (t.records.getD (2 * c.idx) default)
     let k := TapeBits.unpackKindCode w0
     if k != 1 && k != 3 then #[]
     else
@@ -1005,11 +1005,11 @@ def firstChild? (c : XmlCursor) : Option XmlCursor :=
   let t := c.tape
   if 2 * c.idx + 1 ≥ t.records.size then none
   else
-    let w0 := t.records[2 * c.idx]!
+    let w0 := (t.records.getD (2 * c.idx) default)
     if TapeBits.unpackKindCode w0 != 1 then none
     else
       let childIdx := skipAttrsIdx t (c.idx + 1)
-      if 2 * childIdx < t.records.size && TapeBits.unpackKindCode t.records[2 * childIdx]! != 2 then
+      if 2 * childIdx < t.records.size && TapeBits.unpackKindCode (t.records.getD (2 * childIdx) default) != 2 then
         some { tape := t, idx := childIdx }
       else
         none
@@ -1019,14 +1019,14 @@ def nextSibling? (c : XmlCursor) : Option XmlCursor :=
   let t := c.tape
   if 2 * c.idx + 1 ≥ t.records.size then none
   else
-    let w0 := t.records[2 * c.idx]!
-    let w1 := t.records[2 * c.idx + 1]!
+    let w0 := (t.records.getD (2 * c.idx) default)
+    let w1 := (t.records.getD (2 * c.idx + 1) default)
     let k := TapeBits.unpackKindCode w0
     let nextIdx :=
       if k == 1 || k == 3 then TapeBits.unpackHi32 w1
       else c.idx + 1
     if nextIdx < t.size && 2 * nextIdx < t.records.size then
-      let nk := TapeBits.unpackKindCode t.records[2 * nextIdx]!
+      let nk := TapeBits.unpackKindCode (t.records.getD (2 * nextIdx) default)
       if nk == 2 then none -- hit parent's `closeElem`
       else some { tape := t, idx := nextIdx }
     else
@@ -1073,8 +1073,8 @@ def child? (c : XmlCursor) (tag : String) : Option XmlCursor :=
 private def collectTextContentLoop : Nat → XmlTape → Nat → ByteArray → ByteArray
   | 0, _, _, buf => buf
   | fuel + 1, t, pos, buf =>
-    let rw0 := t.records[2 * pos]!
-    let rw1 := t.records[2 * pos + 1]!
+    let rw0 := (t.records.getD (2 * pos) default)
+    let rw1 := (t.records.getD (2 * pos + 1) default)
     let rk := TapeBits.unpackKindCode rw0
     let buf' :=
       if rk == 5 then
@@ -1096,8 +1096,8 @@ def textContent (c : XmlCursor) : String :=
   let t := c.tape
   if 2 * c.idx + 1 ≥ t.records.size then ""
   else
-    let w0 := t.records[2 * c.idx]!
-    let w1 := t.records[2 * c.idx + 1]!
+    let w0 := (t.records.getD (2 * c.idx) default)
+    let w1 := (t.records.getD (2 * c.idx + 1) default)
     let k := TapeBits.unpackKindCode w0
     if k == 5 then
       let s := TapeBits.unpackLo32 w0
@@ -1108,13 +1108,13 @@ def textContent (c : XmlCursor) : String :=
     else if k == 6 then
       let s := TapeBits.unpackLo32 w0
       let e := TapeBits.unpackLo32 w1
-      String.fromUTF8! (t.source.extract s e)
+      utf8ToString (t.source.extract s e)
     else if k == 1 then
       let endIdx := TapeBits.unpackHi32 w1
       let limit := if endIdx ≤ t.size then endIdx else t.size
       let cnt := limit - (c.idx + 1)
       let buf := collectTextContentLoop cnt t (c.idx + 1) (ByteArray.emptyWithCapacity 64)
-      String.fromUTF8! buf
+      utf8ToString buf
     else
       ""
 

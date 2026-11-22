@@ -1,0 +1,399 @@
+{
+  "Lakeport.DataCodec.list_array": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.array_list": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.array_size": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.read_four": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.canonical_tail": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.utf8_size": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.u32_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.canonical_positive": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.go_list": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.go_fuel_unique": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_converse": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_decode": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_canonical": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_width": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_u32_ok": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_u32_range": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_roundtrip": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_parse_converse": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_encode_width": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.arbitrary_nat_representable": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.u32_decode": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.decode_injective_length": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.u32_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.u32_prefix_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.u32_prefix_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.utf8_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.utf8_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.utf8_strict": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.u32_truncated": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.cursor_u32_consumed": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.checked_u32_prefix_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.checked_u32_prefix_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.go_width": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.magnitude_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.bounded_magnitude_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.prepend_nil": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.prepend_append": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.cursor_u32_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.cursor_u32_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.take_bytes_roundtrip": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.take_bytes_converse": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.blob_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.nat_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.string_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.blob_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.nat_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.string_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.except_bind_ok": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.blob_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.nat_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.string_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.blob_consumed": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.nat_consumed": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.string_consumed": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.tag_roundtrip": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.read_tag_prepend": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.tag_converse": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.code_into": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.code_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.code_width_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.code_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.code_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_code_image": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.parse_code_laws": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encoded_code_prefix": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_code_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.handle_into": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.handle_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.handle_width_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.handle_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.handle_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.term_into": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.term_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.term_width_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.term_span_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.term_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.term_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_term_image": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.parse_term_laws": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encoded_term_prefix": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_term_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.payload_into": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.payload_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.payload_width_size": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_payload_image": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encode_payload_cap": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.cursor_empty_prepend": [
+    "propext"
+  ],
+  "Lakeport.DataCodec.payload_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.read_payload_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.payload_converse": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.encoded_payload_roundtrip": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.DataCodec.list_size": [],
+  "Lakeport.DataCodec.except_pure_value": [],
+  "Lakeport.DataCodec.except_ok_bind": [],
+  "Lakeport.DataCodec.except_error_bind": [],
+  "Lakeport.DataCodec.except_ok_map": [],
+  "Lakeport.DataCodec.except_error_map": [],
+  "Lakeport.DataCodec.cursor_ext": []
+}

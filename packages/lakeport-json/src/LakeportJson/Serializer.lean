@@ -52,7 +52,7 @@ def flushRevDigitsLoop (buf : Array UInt8) (fuel i sz : Nat) (out : ByteArray) :
   | 0 => out
   | fuel + 1 =>
     if i < sz then
-      flushRevDigitsLoop buf fuel (i + 1) sz (out.push buf[sz - 1 - i]!)
+      flushRevDigitsLoop buf fuel (i + 1) sz (out.push (buf.getD (sz - 1 - i) default))
     else
       out
 
@@ -101,7 +101,7 @@ def writeEscapedLoop (bs : ByteArray) (fuel pos total : Nat) (out : ByteArray) :
       if runEnd ≥ total then
         o1
       else
-        let b := bs.get! runEnd
+        let b := (byteAt bs runEnd)
         let nextPos := runEnd + 1
         let o2 :=
           if b == 0x22 then (o1.push 0x5C).push 0x22
@@ -166,12 +166,12 @@ def serializeLoop (fuel : Nat) (pretty : Bool) (indent : Nat)
             let nextDepth := depth + 1
             let o2 := if pretty then writeIndent o1 (nextDepth * indent) else o1
             serializeLoop fuel pretty indent
-              (.val elems[0]! nextDepth :: .arrStep elems 1 depth :: rest) o2
+              (.val (elems.getD (0) default) nextDepth :: .arrStep elems 1 depth :: rest) o2
         | .obj fields =>
           if fields.size == 0 then
             serializeLoop fuel pretty indent rest ((out.push 0x7B).push 0x7D)
           else
-            let (k0, v0) := fields[0]!
+            let (k0, v0) := (fields.getD (0) default)
             let o1 := out.push 0x7B
             let nextDepth := depth + 1
             let o2 := if pretty then writeIndent o1 (nextDepth * indent) else o1
@@ -185,13 +185,13 @@ def serializeLoop (fuel : Nat) (pretty : Bool) (indent : Nat)
           let nextDepth := depth + 1
           let o2 := if pretty then writeIndent o1 (nextDepth * indent) else o1
           serializeLoop fuel pretty indent
-            (.val elems[idx]! nextDepth :: .arrStep elems (idx + 1) depth :: rest) o2
+            (.val (elems.getD (idx) default) nextDepth :: .arrStep elems (idx + 1) depth :: rest) o2
         else
           let o1 := if pretty then writeIndent out (depth * indent) else out
           serializeLoop fuel pretty indent rest (o1.push 0x5D)
       | .objStep fields idx depth =>
         if idx < fields.size then
-          let (k, v) := fields[idx]!
+          let (k, v) := (fields.getD (idx) default)
           let o1 := out.push 0x2C
           let nextDepth := depth + 1
           let o2 := if pretty then writeIndent o1 (nextDepth * indent) else o1
@@ -323,7 +323,7 @@ def serHeapFallbackLoop (fuel : Nat) (stack : Array StackFrame) (curOpt : Option
       if stack.size == 0 then
         buf
       else
-        let top := stack[stack.size - 1]!
+        let top := (stack.getD (stack.size - 1) default)
         let popped := stack.pop
         match top with
         | .arr elems idx =>
@@ -408,19 +408,27 @@ end
 
 end FastSer
 
+/-- Kernel-reducible reference specification for `toUTF8`. -/
+def toUTF8Spec (j : Json) : ByteArray :=
+  serializeLoop (1 <<< 30) false 0 [.val j 0] (ByteArray.emptyWithCapacity 64)
+
 /-- Serialize `j : Json` into compact UTF-8 bytes. -/
 @[implemented_by FastSer.toUTF8Fast]
 def toUTF8 (j : Json) : ByteArray :=
-  serializeLoop (1 <<< 30) false 0 [.val j 0] (ByteArray.emptyWithCapacity 64)
+  toUTF8Spec j
 
 /-- Serialize `j : Json` into pretty-printed UTF-8 bytes with `indent` spaces per nesting level. -/
 def prettyToUTF8 (j : Json) (indent : Nat := 2) : ByteArray :=
   serializeLoop (1 <<< 30) true indent [.val j 0] (ByteArray.emptyWithCapacity 128)
 
+/-- Kernel-reducible reference specification for `stringify`. -/
+def stringifySpec (j : Json) : String :=
+  (String.fromUTF8? (toUTF8Spec j)).getD ""
+
 /-- Serialize `j : Json` directly to compact RFC 8259 `String`. -/
 @[implemented_by FastSer.stringifyFast]
 def stringify (j : Json) : String :=
-  (String.fromUTF8? (toUTF8 j)).getD ""
+  stringifySpec j
 
 end Serializer
 

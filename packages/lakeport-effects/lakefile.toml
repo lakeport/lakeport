@@ -1,0 +1,14 @@
+name = "lakeport-effects"
+version = "0.1.0"
+description = "Typed host effects and codec laws for Lakeport (HTTP, streaming, WebSockets, native plugins, KV, timers, clipboard, haptics)"
+keywords = ["lakeport", "effects", "sdk"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportEffects"]
+
+[[lean_lib]]
+name = "LakeportEffects"
+srcDir = "src"
+roots = ["LakeportEffects"]
+
+[lakeport]
+kind = "sdk"

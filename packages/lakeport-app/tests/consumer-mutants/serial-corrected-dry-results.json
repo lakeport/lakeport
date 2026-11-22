@@ -1,0 +1,38 @@
+[
+  {
+    "id": "partial-commit",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "early-fetch",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "failure-frontier",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "reset-fuel",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "nested-publication",
+    "failed_module": "Lakeport/App/TxnM",
+    "diagnostic_found": true,
+    "returncode": 1
+  },
+  {
+    "id": "canonical-stale-projection",
+    "failed_module": "AppReadProofs",
+    "diagnostic_found": true,
+    "returncode": 1
+  }
+]

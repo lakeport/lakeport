@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "lakeportCore",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../lakeport-core",
+   "copy": false,
+   "configFile": "lakefile.lean"}],
+ "name": "lakeportHost",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

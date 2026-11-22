@@ -359,7 +359,7 @@ def xmlLexSummarizeBytes (b : ByteArray) (start stop : Nat) : XmlLexTrans :=
             out := out.push cached
           | none =>
             let ans := runLexFastLoop remFuel b limit hlim mid q
-            memo := memo.set! qi (some ans)
+            memo := memo.setIfInBounds qi (some ans)
             out := out.push ans
         return {
           sContent       := out.getD 0 .content
@@ -402,16 +402,16 @@ structure ChunkLexBoundary where
 private def expectedTailConts (b : ByteArray) (start : Nat) : Nat :=
   if start == 0 || start > b.size then 0
   else
-    let b1 := b[start - 1]!
+    let b1 := (byteAt b (start - 1))
     if 0xC2 ≤ b1 && b1 ≤ 0xDF then 1
     else if 0xE0 ≤ b1 && b1 ≤ 0xEF then 2
     else if 0xF0 ≤ b1 && b1 ≤ 0xF4 then 3
     else if (b1 &&& 0xC0) == 0x80 && start ≥ 2 then
-      let b2 := b[start - 2]!
+      let b2 := (byteAt b (start - 2))
       if 0xE0 ≤ b2 && b2 ≤ 0xEF then 1
       else if 0xF0 ≤ b2 && b2 ≤ 0xF4 then 2
       else if (b2 &&& 0xC0) == 0x80 && start ≥ 3 then
-        let b3 := b[start - 3]!
+        let b3 := (byteAt b (start - 3))
         if 0xF0 ≤ b3 && b3 ≤ 0xF4 then 1 else 0
       else 0
     else 0
@@ -419,15 +419,15 @@ private def expectedTailConts (b : ByteArray) (start : Nat) : Nat :=
 private def validateChunkUtf8 (b : ByteArray) (start stop : Nat) : Option Nat :=
   let limit := if stop ≤ b.size then stop else b.size
   if start ≥ limit then none
-  else if start == 0 && b.size > 0 && (b[0]! &&& 0xC0) == 0x80 then some 0
+  else if start == 0 && b.size > 0 && ((byteAt b (0)) &&& 0xC0) == 0x80 then some 0
   else
     let skip := if start == 0 then 0 else expectedTailConts b start
     if start + skip ≥ limit then none
     else
       let endExt :=
-        if limit < b.size && (b[limit]! &&& 0xC0) == 0x80 then
-          if limit + 1 < b.size && (b[limit + 1]! &&& 0xC0) == 0x80 then
-            if limit + 2 < b.size && (b[limit + 2]! &&& 0xC0) == 0x80 then limit + 3 else limit + 2
+        if limit < b.size && ((byteAt b (limit)) &&& 0xC0) == 0x80 then
+          if limit + 1 < b.size && ((byteAt b (limit + 1)) &&& 0xC0) == 0x80 then
+            if limit + 2 < b.size && ((byteAt b (limit + 2)) &&& 0xC0) == 0x80 then limit + 3 else limit + 2
           else limit + 1
         else limit
       Swar.validateUtf8RangeSwar b (start + skip) endExt

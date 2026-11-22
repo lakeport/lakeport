@@ -1,0 +1,52 @@
+[
+  {
+    "id": "stale-projection",
+    "failed_module": "AppRender",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "old-epoch-route",
+    "failed_module": "AppRender",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "invalid-view-fallback",
+    "failed_module": "AppRender",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "graph-epoch-ignored",
+    "failed_module": "AppRender",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "id": "wrong-route-code",
+    "failed_module": "AppRender",
+    "diagnostic_found": false,
+    "returncode": 1
+  },
+  {
+    "negative": "Stale",
+    "returncode": 1,
+    "diagnostic_found": true
+  },
+  {
+    "negative": "Malformed",
+    "returncode": 1,
+    "diagnostic_found": true
+  },
+  {
+    "negative": "Fallback",
+    "returncode": 1,
+    "diagnostic_found": true
+  },
+  {
+    "negative": "AllError",
+    "returncode": 1,
+    "diagnostic_found": true
+  }
+]

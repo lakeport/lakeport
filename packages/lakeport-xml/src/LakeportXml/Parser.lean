@@ -226,18 +226,18 @@ private def decodeEntityAt (b : ByteArray) (ampPos semiPos : Nat) (dst : ByteArr
   let s := ampPos + 1
   if len == 0 then
     .error (XmlError.atBytes b ampPos .invalidEntity "empty '&;' entity reference")
-  else if len == 2 && b[s]! == 0x6C && b[s + 1]! == 0x74 then -- lt
+  else if len == 2 && (byteAt b (s)) == 0x6C && (byteAt b (s + 1)) == 0x74 then -- lt
     .ok (dst.push 0x3C)
-  else if len == 2 && b[s]! == 0x67 && b[s + 1]! == 0x74 then -- gt
+  else if len == 2 && (byteAt b (s)) == 0x67 && (byteAt b (s + 1)) == 0x74 then -- gt
     .ok (dst.push 0x3E)
-  else if len == 3 && b[s]! == 0x61 && b[s + 1]! == 0x6D && b[s + 2]! == 0x70 then -- amp
+  else if len == 3 && (byteAt b (s)) == 0x61 && (byteAt b (s + 1)) == 0x6D && (byteAt b (s + 2)) == 0x70 then -- amp
     .ok (dst.push 0x26)
-  else if len == 4 && b[s]! == 0x71 && b[s + 1]! == 0x75 && b[s + 2]! == 0x6F && b[s + 3]! == 0x74 then -- quot
+  else if len == 4 && (byteAt b (s)) == 0x71 && (byteAt b (s + 1)) == 0x75 && (byteAt b (s + 2)) == 0x6F && (byteAt b (s + 3)) == 0x74 then -- quot
     .ok (dst.push 0x22)
-  else if len == 4 && b[s]! == 0x61 && b[s + 1]! == 0x70 && b[s + 2]! == 0x6F && b[s + 3]! == 0x73 then -- apos
+  else if len == 4 && (byteAt b (s)) == 0x61 && (byteAt b (s + 1)) == 0x70 && (byteAt b (s + 2)) == 0x6F && (byteAt b (s + 3)) == 0x73 then -- apos
     .ok (dst.push 0x27)
-  else if b[s]! == 0x23 then -- '#'
-    if len ≥ 2 && b[s + 1]! == 0x78 then -- '#x'
+  else if (byteAt b (s)) == 0x23 then -- '#'
+    if len ≥ 2 && (byteAt b (s + 1)) == 0x78 then -- '#x'
       if len == 2 then
         .error (XmlError.atBytes b ampPos .invalidCharRef "empty hexadecimal character reference '&#x;'")
       else
@@ -261,7 +261,7 @@ private def decodeEntityAt (b : ByteArray) (ampPos semiPos : Nat) (dst : ByteArr
       | none =>
         .error (XmlError.atBytes b ampPos .invalidCharRef "invalid decimal character reference")
   else
-    let ent := String.fromUTF8! (b.extract s semiPos)
+    let ent := utf8ToString (b.extract s semiPos)
     .error (XmlError.atBytes b ampPos .invalidEntity s!"unknown or undeclared entity '&{ent};'")
 
 private def unescapeBytesLoop : Nat → ByteArray → Nat → Nat → ByteArray → Except XmlError ByteArray
@@ -297,7 +297,7 @@ def unescapeSlice (b : ByteArray) (start stop : Nat) : Except XmlError String :=
   else
     let firstAmp := Swar.scanByteSwar b start stop 0x26
     if firstAmp ≥ stop then
-      .ok (String.fromUTF8! (b.extract start stop))
+      .ok (utf8ToString (b.extract start stop))
     else do
       let cap := stop - start
       let init := Serializer.appendSlice (ByteArray.emptyWithCapacity cap) b start (firstAmp - start)
@@ -306,7 +306,7 @@ def unescapeSlice (b : ByteArray) (start stop : Nat) : Except XmlError String :=
         let dst ← decodeEntityAt b firstAmp semi init
         let rem := stop - (semi + 1)
         let full ← unescapeBytesLoop rem b (semi + 1) stop dst
-        return String.fromUTF8! full
+        return utf8ToString full
       else
         .error (XmlError.atBytes b firstAmp .invalidEntity "unterminated '&' entity reference (missing ';')")
 
@@ -339,7 +339,7 @@ def scanQName (b : ByteArray) (pos stop : Nat) : Except XmlError (Nat × Option 
   if pos ≥ stop || pos ≥ b.size then
     .error (XmlError.atBytes b pos .unexpectedEof "expected XML name")
   else
-    let c0 := b[pos]!
+    let c0 := (byteAt b (pos))
     if !isNameStartByte c0 || c0 == 0x3A then
       .error (XmlError.atBytes b pos .invalidName "invalid XML name start character")
     else do
@@ -350,7 +350,7 @@ def scanQName (b : ByteArray) (pos stop : Nat) : Except XmlError (Nat × Option 
         if col + 1 ≥ endPos then
           .error (XmlError.atBytes b col .invalidName "trailing ':' in XML QName with empty localName")
         else
-          let locStart := b[col + 1]!
+          let locStart := (byteAt b (col + 1))
           if !isNameStartByte locStart || locStart == 0x3A then
             .error (XmlError.atBytes b (col + 1) .invalidName "invalid localName start character after ':'")
           else
@@ -359,10 +359,10 @@ def scanQName (b : ByteArray) (pos stop : Nat) : Except XmlError (Nat × Option 
 /-- Materialize `XmlName` from validated `b[start..endPos]` and optional `colonPos?`. -/
 @[inline] def sliceXmlName (b : ByteArray) (start endPos : Nat) (colonPos? : Option Nat) : XmlName :=
   match colonPos? with
-  | none => { prefix? := none, localName := String.fromUTF8! (b.extract start endPos) }
+  | none => { prefix? := none, localName := utf8ToString (b.extract start endPos) }
   | some col =>
-    { prefix? := some (String.fromUTF8! (b.extract start col))
-      localName := String.fromUTF8! (b.extract (col + 1) endPos) }
+    { prefix? := some (utf8ToString (b.extract start col))
+      localName := utf8ToString (b.extract (col + 1) endPos) }
 
 /-! ## Attribute List Scanner with Duplicate Rejection -/
 
@@ -391,7 +391,7 @@ private def parseAttrsLoop : Nat → ByteArray → Nat → Nat → Array XmlAttr
           if c == 0x3E then -- '>'
             .ok (acc, false, p + 1)
           else if c == 0x2F then -- '/>'
-            if p + 1 < stop && p + 1 < b.size && b[p + 1]! == 0x3E then
+            if p + 1 < stop && p + 1 < b.size && (byteAt b (p + 1)) == 0x3E then
               .ok (acc, true, p + 2)
             else if p + 1 ≥ stop then
               .error (XmlError.atBytes b p .unexpectedEof "unterminated self-closing tag '/>'")
@@ -405,13 +405,13 @@ private def parseAttrsLoop : Nat → ByteArray → Nat → Nat → Array XmlAttr
             if hasAttrName acc attrName then
               .error (XmlError.atBytes b p .duplicateAttribute s!"duplicate attribute '{attrName.qname}'")
             let eqPos := skipSpace b nameEnd stop
-            if eqPos ≥ stop || eqPos ≥ b.size || b[eqPos]! != 0x3D then
+            if eqPos ≥ stop || eqPos ≥ b.size || (byteAt b (eqPos)) != 0x3D then
               let k := if eqPos ≥ stop then XmlErrorKind.unexpectedEof else .invalidSyntax
               .error (XmlError.atBytes b eqPos k s!"expected '=' after attribute '{attrName.qname}'")
             let qPos := skipSpace b (eqPos + 1) stop
             if qPos ≥ stop || qPos ≥ b.size then
               .error (XmlError.atBytes b qPos .unexpectedEof s!"expected quoted value for attribute '{attrName.qname}'")
-            let quote := b[qPos]!
+            let quote := (byteAt b (qPos))
             if quote != 0x22 && quote != 0x27 then
               .error (XmlError.atBytes b qPos .invalidSyntax s!"attribute '{attrName.qname}' value must be quoted with '\"' or \"'\"")
             let valStart := qPos + 1
@@ -437,11 +437,11 @@ def parseOpenOrSelfTag (b : ByteArray) (pos stop : Nat) :
   let (nameEnd, colon?) ← scanQName b (pos + 1) stop
   let elemName := sliceXmlName b (pos + 1) nameEnd colon?
   if nameEnd < stop && nameEnd < b.size then
-    let c := b[nameEnd]!
+    let c := (byteAt b (nameEnd))
     if c == 0x3E then
       return (elemName, #[], false, nameEnd + 1)
     else if c == 0x2F then
-      if nameEnd + 1 < stop && nameEnd + 1 < b.size && b[nameEnd + 1]! == 0x3E then
+      if nameEnd + 1 < stop && nameEnd + 1 < b.size && (byteAt b (nameEnd + 1)) == 0x3E then
         return (elemName, #[], true, nameEnd + 2)
       else if nameEnd + 1 ≥ stop then
         .error (XmlError.atBytes b nameEnd .unexpectedEof "unterminated '/>'")
@@ -460,7 +460,7 @@ def parseCloseTag (b : ByteArray) (pos stop : Nat) : Except XmlError (XmlName ×
   let (nameEnd, colon?) ← scanQName b (pos + 2) stop
   let closeName := sliceXmlName b (pos + 2) nameEnd colon?
   let p := skipSpace b nameEnd stop
-  if p < stop && p < b.size && b[p]! == 0x3E then
+  if p < stop && p < b.size && (byteAt b (p)) == 0x3E then
     return (closeName, p + 1)
   else if p ≥ stop then
     .error (XmlError.atBytes b pos .unexpectedEof s!"unterminated closing tag '</{closeName.qname}'")
@@ -478,9 +478,9 @@ private def scanCommentEndLoop : Nat → ByteArray → Nat → Nat → Nat →
       let hit := Swar.scanByteSwar b pos stop 0x2D -- '-'
       if hit < stop then
         if hit + 1 < stop && hit + 1 < b.size then
-          if b[hit + 1]! == 0x2D then
+          if (byteAt b (hit + 1)) == 0x2D then
             if hit + 2 < stop && hit + 2 < b.size then
-              if b[hit + 2]! == 0x3E then
+              if (byteAt b (hit + 2)) == 0x3E then
                 .ok (hit, hit + 3)
               else
                 .error (XmlError.atBytes b hit .invalidComment "'--' is forbidden inside XML 1.0 comments")
@@ -511,7 +511,7 @@ private def scanCdataEndLoop : Nat → ByteArray → Nat → Nat → Nat →
       let hit := Swar.scanByteSwar b pos stop 0x5D -- ']'
       if hit < stop then
         if hit + 2 < stop && hit + 2 < b.size then
-          if b[hit + 1]! == 0x5D && b[hit + 2]! == 0x3E then
+          if (byteAt b (hit + 1)) == 0x5D && (byteAt b (hit + 2)) == 0x3E then
             .ok (hit, hit + 3)
           else
             let next := if hit + 1 > pos then hit + 1 else pos + 1
@@ -537,7 +537,7 @@ def parseCdataSpan (b : ByteArray) (pos stop : Nat) : Except XmlError (Nat × Na
 private def hasPrefixUpperLoop : Nat → ByteArray → Nat → ByteArray → Nat → Bool
   | 0, _, _, _, _ => true
   | fuel + 1, b, pos, pat, i =>
-    if asciiUpper b[pos + i]! != pat[i]! then false
+    if asciiUpper (byteAt b (pos + i)) != (byteAt pat (i)) then false
     else hasPrefixUpperLoop fuel b pos pat (i + 1)
 
 private def hasPrefixUpper (b : ByteArray) (pos stop : Nat) (pat : ByteArray) : Bool :=
@@ -559,12 +559,12 @@ inductive BangItem where
   | cdata (bodyStart bodyEnd nextPos : Nat)
 
 def parseBangConstruct (b : ByteArray) (pos stop : Nat) : Except XmlError BangItem :=
-  if pos + 3 < stop && pos + 3 < b.size && b[pos + 2]! == 0x2D && b[pos + 3]! == 0x2D then do
+  if pos + 3 < stop && pos + 3 < b.size && (byteAt b (pos + 2)) == 0x2D && (byteAt b (pos + 3)) == 0x2D then do
     let (s, e, next) ← parseCommentSpan b pos stop
     return .comment s e next
   else if pos + 9 ≤ stop && pos + 9 ≤ b.size &&
-      b[pos + 2]! == 0x5B && b[pos + 3]! == 0x43 && b[pos + 4]! == 0x44 &&
-      b[pos + 5]! == 0x41 && b[pos + 6]! == 0x54 && b[pos + 7]! == 0x41 && b[pos + 8]! == 0x5B then do
+      (byteAt b (pos + 2)) == 0x5B && (byteAt b (pos + 3)) == 0x43 && (byteAt b (pos + 4)) == 0x44 &&
+      (byteAt b (pos + 5)) == 0x41 && (byteAt b (pos + 6)) == 0x54 && (byteAt b (pos + 7)) == 0x41 && (byteAt b (pos + 8)) == 0x5B then do
     let (s, e, next) ← parseCdataSpan b pos stop
     return .cdata s e next
   else if hasPrefixUpper b pos stop patDoctype ||
@@ -576,12 +576,12 @@ def parseBangConstruct (b : ByteArray) (pos stop : Nat) : Except XmlError BangIt
       "DTD / DOCTYPE / ENTITY declarations are strictly forbidden (XXE & Billion Laughs protection)")
   else if pos + 2 ≥ stop then
     .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<!' markup")
-  else if b[pos + 2]! == 0x2D then
+  else if (byteAt b (pos + 2)) == 0x2D then
     if pos + 3 ≥ stop then
       .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<!--' comment")
     else
       .error (XmlError.atBytes b pos .invalidComment "malformed '<!-' comment opener")
-  else if b[pos + 2]! == 0x5B then
+  else if (byteAt b (pos + 2)) == 0x5B then
     let rem := stop - pos
     if rem < 9 && patCdata.extract 0 rem == b.extract pos stop then
       .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<![CDATA[' opener")
@@ -601,7 +601,7 @@ private def scanPiEndLoop : Nat → ByteArray → Nat → Nat → Nat → Except
       let hit := Swar.scanByteSwar b pos stop 0x3F -- '?'
       if hit < stop then
         if hit + 1 < stop && hit + 1 < b.size then
-          if b[hit + 1]! == 0x3E then
+          if (byteAt b (hit + 1)) == 0x3E then
             .ok (hit, hit + 2)
           else
             let next := if hit + 1 > pos then hit + 1 else pos + 1
@@ -616,9 +616,9 @@ private def scanPiEndLoop : Nat → ByteArray → Nat → Nat → Nat → Except
 /-- True iff `b[pos..]` begins `<?xml` followed by whitespace or `?>`. -/
 def isXmlDeclAt (b : ByteArray) (pos stop : Nat) : Bool :=
   if pos + 5 < stop && pos + 5 < b.size then
-    b[pos]! == 0x3C && b[pos + 1]! == 0x3F &&
-    b[pos + 2]! == 0x78 && b[pos + 3]! == 0x6D && b[pos + 4]! == 0x6C &&
-    (isXmlSpace b[pos + 5]! || b[pos + 5]! == 0x3F)
+    (byteAt b (pos)) == 0x3C && (byteAt b (pos + 1)) == 0x3F &&
+    (byteAt b (pos + 2)) == 0x78 && (byteAt b (pos + 3)) == 0x6D && (byteAt b (pos + 4)) == 0x6C &&
+    (isXmlSpace (byteAt b (pos + 5)) || (byteAt b (pos + 5)) == 0x3F)
   else
     false
 
@@ -634,21 +634,21 @@ private def parsePrologAttrsLoop : Nat → ByteArray → Nat → Nat → Array (
         let (nameEnd, colon?) ← scanQName b p bodyEnd
         if colon?.isSome then
           .error (XmlError.atBytes b p .invalidProlog "XML declaration attributes cannot have namespace prefixes")
-        let key := String.fromUTF8! (b.extract p nameEnd)
+        let key := utf8ToString (b.extract p nameEnd)
         let eqPos := skipSpace b nameEnd bodyEnd
-        if eqPos ≥ bodyEnd || b[eqPos]! != 0x3D then
+        if eqPos ≥ bodyEnd || (byteAt b (eqPos)) != 0x3D then
           .error (XmlError.atBytes b eqPos .invalidProlog s!"expected '=' after '{key}' in XML declaration")
         let qPos := skipSpace b (eqPos + 1) bodyEnd
         if qPos ≥ bodyEnd then
           .error (XmlError.atBytes b qPos .invalidProlog s!"expected quoted value for '{key}' in XML declaration")
-        let quote := b[qPos]!
+        let quote := (byteAt b (qPos))
         if quote != 0x22 && quote != 0x27 then
           .error (XmlError.atBytes b qPos .invalidProlog "XML declaration values must be quoted")
         let closeQ := Swar.scanByteSwar b (qPos + 1) bodyEnd quote
         if closeQ ≥ bodyEnd then
           .error (XmlError.atBytes b qPos .invalidProlog "unterminated quote in XML declaration")
         else
-          let val := String.fromUTF8! (b.extract (qPos + 1) closeQ)
+          let val := utf8ToString (b.extract (qPos + 1) closeQ)
           let nextPos := closeQ + 1
           parsePrologAttrsLoop fuel b nextPos bodyEnd (acc.push (key, val))
       else
@@ -691,9 +691,9 @@ def skipPi (b : ByteArray) (pos stop : Nat) : Except XmlError Nat := do
     .error (XmlError.atBytes b (pos + 2) .invalidName "PI target name must not contain ':'")
   let tLen := targetEnd - (pos + 2)
   if tLen == 3 &&
-      asciiUpper b[pos + 2]! == 0x58 &&
-      asciiUpper b[pos + 3]! == 0x4D &&
-      asciiUpper b[pos + 4]! == 0x4C then
+      asciiUpper (byteAt b (pos + 2)) == 0x58 &&
+      asciiUpper (byteAt b (pos + 3)) == 0x4D &&
+      asciiUpper (byteAt b (pos + 4)) == 0x4C then
     .error (XmlError.atBytes b pos .invalidProlog "'<?xml ...?>' declaration is only allowed at the very start of the document")
   let (_, nextPos) ← scanPiEndLoop (stop - targetEnd + 1) b targetEnd stop pos
   return nextPos
@@ -734,7 +734,7 @@ def checkLegalXmlControlBytes (b : ByteArray) (start stop : Nat) : Option Nat :=
   checkLegalXmlControlBytesLoop (stop - start) b stop mSp start
 
 @[inline] private def pushChildToTop (stack : Array OpenElemFrame) (child : XmlNode) : Array OpenElemFrame :=
-  let parent := stack[stack.size - 1]!
+  let parent := (stack.getD (stack.size - 1) default)
   let stack0 := stack.pop
   stack0.push { parent with children := parent.children.push child }
 
@@ -746,12 +746,12 @@ private def parseDocLoop : Nat → ByteArray → Nat → Nat → Array OpenElemF
       if stack.isEmpty then
         let pos := skipSpace b pos stop
         if pos < stop then
-          if b[pos]! != 0x3C then
+          if (byteAt b (pos)) != 0x3C then
             .error (XmlError.atBytes b pos .trailingContent "unexpected character data outside root element")
           else if pos + 1 ≥ stop then
             .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<' at end of input")
           else
-            let c1 := b[pos + 1]!
+            let c1 := (byteAt b (pos + 1))
             if c1 == 0x21 then
               match parseBangConstruct b pos stop with
               | .ok (.comment _ _ next) => parseDocLoop fuel b stop next stack root?
@@ -779,16 +779,16 @@ private def parseDocLoop : Nat → ByteArray → Nat → Nat → Array OpenElemF
           .ok (pos, stack, root?)
       else
         -- Inside an open element (`!stack.isEmpty`)
-        if b[pos]! == 0x3C then
+        if (byteAt b (pos)) == 0x3C then
           if pos + 1 ≥ stop then
             .error (XmlError.atBytes b pos .unexpectedEof "unterminated '<' inside element")
           else
-            let c1 := b[pos + 1]!
+            let c1 := (byteAt b (pos + 1))
             if c1 == 0x2F then
               match parseCloseTag b pos stop with
               | .error e => .error e
               | .ok (closeName, next) =>
-                let top := stack[stack.size - 1]!
+                let top := (stack.getD (stack.size - 1) default)
                 let popped := stack.pop
                 if top.name != closeName then
                   .error (XmlError.atBytes b pos .mismatchedCloseTag
@@ -803,10 +803,10 @@ private def parseDocLoop : Nat → ByteArray → Nat → Nat → Array OpenElemF
               match parseBangConstruct b pos stop with
               | .error e => .error e
               | .ok (.comment s e next) =>
-                let commentNode := XmlNode.comment (String.fromUTF8! (b.extract s e))
+                let commentNode := XmlNode.comment (utf8ToString (b.extract s e))
                 parseDocLoop fuel b stop next (pushChildToTop stack commentNode) root?
               | .ok (.cdata s e next) =>
-                let cdataNode := XmlNode.cdata (String.fromUTF8! (b.extract s e))
+                let cdataNode := XmlNode.cdata (utf8ToString (b.extract s e))
                 parseDocLoop fuel b stop next (pushChildToTop stack cdataNode) root?
             else if c1 == 0x3F then
               match skipPi b pos stop with
@@ -846,7 +846,7 @@ def parseDocumentBytes (b : ByteArray) : Except XmlError XmlDocument := do
   let stop := b.size
   -- Skip optional UTF-8 BOM (`EF BB BF`)
   let pos0 : Nat :=
-    if stop ≥ 3 && b[0]! == 0xEF && b[1]! == 0xBB && b[2]! == 0xBF then 3 else 0
+    if stop ≥ 3 && (byteAt b (0)) == 0xEF && (byteAt b (1)) == 0xBB && (byteAt b (2)) == 0xBF then 3 else 0
   let (prolog?, pos1) ←
     if isXmlDeclAt b pos0 stop then do
       let (p, next) ← parseXmlDecl b pos0 stop
@@ -855,7 +855,7 @@ def parseDocumentBytes (b : ByteArray) : Except XmlError XmlDocument := do
       pure (none, pos0)
   let (posFinal, stack, root?) ← parseDocLoop (stop + 1) b stop pos1 #[] none
   if !stack.isEmpty then
-    let unclosed := stack[stack.size - 1]!
+    let unclosed := (stack.getD (stack.size - 1) default)
     throw (XmlError.atBytes b unclosed.openOffset .unclosedTag s!"unclosed element '<{unclosed.name.qname}>'")
   match root? with
   | none => throw (XmlError.atBytes b posFinal .missingRoot "XML document has no root element")

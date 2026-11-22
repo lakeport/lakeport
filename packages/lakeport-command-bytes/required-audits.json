@@ -1,0 +1,171 @@
+{
+  "Lakeport.Producer.CommandBytes.schema_checks": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.typed_schema_checks": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.mount_sound": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.typed_configuration_formula": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.typed_configuration_agreement": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.typed_malformed_unreachable": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.configuration_success": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.mount_success": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.map_error_success": [
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.encode_image": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.command_sound": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.command_cap": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.typed_encode": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.typed_not_command_impossible": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.check_payload_success": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.decode_image": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.encode_decode": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.decode_encode": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.check_payload_epoch": [
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.check_payload_code": [
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.check_payload_not_command": [
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.check_payload_codec": [
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.decode_codec": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.decode_epoch": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.decode_code": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.decode_not_command": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.images_count": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.items_sound": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.items_complete": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.batch_success": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.batch_count_cap": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.images_canonical": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.batch_order": [
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.bounded_code_injective": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.encoded_terms_injective": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.field_terms_injective": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.constructor_terms_injective": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.declaration_terms_injective": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.descriptor_injective": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.configuration_WT": [
+    "propext"
+  ],
+  "Lakeport.Producer.CommandBytes.limits_ext": []
+}
