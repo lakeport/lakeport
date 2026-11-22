@@ -174,7 +174,9 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1 -OutFile elan-init.ps1
-          .\elan-init.ps1 -y --default-toolchain $env:LEAN_TOOLCHAIN
+          .\elan-init.ps1 -NoPrompt:$true -NoModifyPath:$true -DefaultToolchain $env:LEAN_TOOLCHAIN
+          & "$env:USERPROFILE/.elan/bin/lean.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$env:USERPROFILE\.elan\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Build CLI (Unix)
