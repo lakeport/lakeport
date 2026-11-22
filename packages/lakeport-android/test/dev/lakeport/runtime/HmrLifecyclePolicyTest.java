@@ -320,6 +320,54 @@ public final class HmrLifecyclePolicyTest {
             Files.deleteIfExists(f0);
         }
 
+        // 3a-ii. Completed HTTP POST write whose response is queued on scheduler (background thread exited)
+        // MUST still block HMR until delivered to Lean, and succeed once delivered.
+        {
+            CountDownLatch postSentResponse = new CountDownLatch(1);
+            try (ServerSocket ss = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
+                Thread srv = new Thread(() -> {
+                    try (Socket sock = ss.accept()) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII));
+                        String line;
+                        while ((line = br.readLine()) != null && !line.isEmpty()) {}
+                        OutputStream out = sock.getOutputStream();
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                        postSentResponse.countDown();
+                    } catch (Throwable ignored) {}
+                });
+                srv.setDaemon(true);
+                srv.start();
+
+                ManualScheduler sched = new ManualScheduler();
+                Path f0 = copyUnique(gen0, staging, "quiesce-post-queued.so");
+                LakeportSession s = new LakeportSession(Lp2Client.fromModule(f0.toString()),
+                        new Wire2.Epoch(42, 1, 1), sched, rev -> true);
+                check(s.start().installed(), "start post queued");
+                triggerCommand(s, HostEffects.encodeTupleRequest(HostEffects.TUPLE_OP_HTTP_POST, 311L,
+                        "http://127.0.0.1:" + ss.getLocalPort() + "/write-fast", "{\"x\":2}"));
+                check(postSentResponse.await(5, TimeUnit.SECONDS), "server replied to HTTP POST");
+                long waitEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (sched.pendingCount() == 0 && System.nanoTime() < waitEnd) Thread.sleep(5);
+                check(sched.pendingCount() > 0, "HTTP POST response runnable queued on scheduler");
+                // Give the HTTP worker thread time to exit its finally block.
+                Thread.sleep(30);
+                assertRefused(s, gen1, staging, "http-post-queued", "in-flight remote HTTP write (POST)");
+                // Once scheduler delivers the completed write response, quiescence clears and HMR succeeds.
+                sched.drainAll();
+                check(s.hotReplacementEffectBlocker() == null, "POST blocker cleared after response delivery: " + s.hotReplacementEffectBlocker());
+                Path f1 = copyUnique(gen1, staging, "quiesce-post-queued-gen1.so");
+                LakeportSession adopted;
+                try (LakeportSession.PreparedReplacement rep = s.prepareHotReplacement(Lp2Client.fromModule(f1.toString()), true)) {
+                    adopted = rep.commit();
+                }
+                adopted.dispose("cleanup");
+                srv.join(2000);
+                Files.deleteIfExists(f0);
+                Files.deleteIfExists(f1);
+            }
+        }
+
         // 3b. Local writes (KV_SET, KV_DELETE, CLIPBOARD_WRITE, HAPTICS) while scheduled/pending.
         byte[][] localWrites = new byte[][] {
             HostEffects.encodeTupleRequest(HostEffects.TUPLE_OP_KV_SET, 302L, "k", "v"),
@@ -379,7 +427,7 @@ public final class HmrLifecyclePolicyTest {
             Files.deleteIfExists(f0);
         }
 
-        // 3d. In-flight plugin invocation and active plugin subscription (scoped registry).
+        // 3d. In-flight plugin invocation (including queued-for-delivery window) and active plugin subscription (scoped registry).
         {
             LakeportPluginRegistry reg = LakeportPluginRegistry.scoped();
             AtomicReference<LakeportPluginCallback> heldCb = new AtomicReference<LakeportPluginCallback>();
@@ -405,8 +453,15 @@ public final class HmrLifecyclePolicyTest {
             while (heldCb.get() == null && System.nanoTime() < deadline) Thread.sleep(5);
             check(heldCb.get() != null, "plugin invoke reached handler");
             assertRefused(s, gen1, staging, "plugin-invoke", "in-flight plugin invocation");
+            // Resolve callback (queues delivery on ManualScheduler); HMR MUST stay refused until drained.
+            heldCb.get().resolve("captured-frame");
+            assertRefused(s, gen1, staging, "plugin-invoke-queued", "in-flight plugin invocation");
+            long dispatchesBeforeDrain = s.stats.dispatches;
+            sched.drainAll();
+            check(s.stats.dispatches > dispatchesBeforeDrain, "plugin result delivered on drain");
+            check(s.hotReplacementEffectBlocker() == null, "plugin blocker cleared after delivery");
             s.dispose("cleanup");
-            // Late plugin callback after dispose must NOT throw or admit into retired session.
+            // Late duplicate plugin callback after dispose must NOT throw or admit into retired session.
             long beforeLate = s.stats.dispatches;
             heldCb.get().resolve("late-frame");
             sched.drainAll();
@@ -440,6 +495,39 @@ public final class HmrLifecyclePolicyTest {
             s.dispose("retire-before-save-timer");
             sched.drainAll();
             check(storageCalls.get() == 0, "stale save timer callback must not execute storage after dispose");
+            Files.deleteIfExists(f0);
+        }
+
+        // 3f. C runtime 29 unlinking NULL in_buf() safety: checkpoint/restore/dispatch0 fail closed without SIGSEGV.
+        {
+            ManualScheduler sched = new ManualScheduler();
+            Path f0 = copyUnique(gen0, staging, "null-inbuf.so");
+            int h = Lp2Native.openModule(f0.toString());
+            check(Lp2Native.init(h) == 0, "null-inbuf init");
+            // Arm null_in_buf via named(96) using a fresh session wrapper on a separate handle, or direct dispatch0.
+            check(Lp2Native.release(h) == 0, "release probe handle");
+            LakeportSession s = new LakeportSession(Lp2Client.fromModule(f0.toString()),
+                    new Wire2.Epoch(42, 1, 1), sched, rev -> true);
+            check(s.start().installed(), "start null-inbuf");
+            LakeportSession.Result arm = s.named(96L, new byte[0]);
+            check(arm.installed(), "arm null_in_buf");
+            boolean checkpointFailed = false;
+            try {
+                // Force checkpoint through prepareHotReplacement -> must fail closed, not SIGSEGV.
+                Path f1 = copyUnique(gen1, staging, "null-inbuf-cand.so");
+                try (LakeportSession.PreparedReplacement rep = s.prepareHotReplacement(Lp2Client.fromModule(f1.toString()), true)) {
+                    rep.commit();
+                } finally {
+                    Files.deleteIfExists(f1);
+                }
+            } catch (IllegalStateException expected) {
+                checkpointFailed = true;
+            }
+            check(checkpointFailed, "NULL in_buf must fail closed during checkpoint");
+            // Subsequent dispatch0 with non-empty request must also fail closed with LP_E_INVALID_HANDLE, not SIGSEGV.
+            LakeportSession.Result afterNull = s.named(97L, new byte[0]);
+            check(!afterNull.installed(), "NULL in_buf dispatch0 must fail closed");
+            s.dispose("cleanup");
             Files.deleteIfExists(f0);
         }
     }

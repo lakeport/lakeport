@@ -30,10 +30,10 @@ _Static_assert(sizeof(jint) == 4, "jint");
  * Dynamic generations are confined to the owning development thread.
  * route_lock protects route metadata, in-flight call refcounts (active_calls), and
  * the closing state. A dynamic module is only passed to lp_dev_module_unload()
- * (dlclose) after release() returns LP_OK, api->lifecycle(h) confirms the handle
- * is LP_E_INVALID_HANDLE, and active_calls reaches zero. If live runtime objects
- * keep the handle valid after release(), the route handle is detached and the
- * loaded .so remains pinned until process exit instead of risking unsafe dlclose.
+ * (dlclose) after release() returns LP_OK, api->output_status(h, 0) confirms the
+ * handle is LP_E_INVALID_HANDLE, and active_calls reaches zero. If live runtime
+ * objects keep the handle valid after release(), the route handle is detached and
+ * the loaded .so remains pinned until process exit instead of risking unsafe dlclose.
  * Stale, closed, foreign, or wrong-thread high-bit handles fail closed and never
  * fall back to builtin_api. */
 static const LpDevRuntimeApi builtin_api = {
@@ -267,8 +267,13 @@ JNIEXPORT jbyteArray JNICALL LP2_JNI_CLASS(checkpoint)(JNIEnv *env,jclass cls,ji
         jni_route_release(&ref);
         jni_fail(env,"java/lang/IllegalStateException","canonical checkpoint unavailable"); return NULL;
     }
+    const uint8_t *in_ptr = n ? (const uint8_t *)ref.api->in_buf(ref.handle) : NULL;
+    if (n && !in_ptr) {
+        jni_route_release(&ref);
+        jni_fail(env,"java/lang/IllegalStateException","canonical checkpoint buffer unavailable"); return NULL;
+    }
     jbyteArray out = (*env)->NewByteArray(env, n);
-    if (out && n) (*env)->SetByteArrayRegion(env, out, 0, n, (const jbyte *)ref.api->in_buf(ref.handle));
+    if (out && n) (*env)->SetByteArrayRegion(env, out, 0, n, (const jbyte *)in_ptr);
     jni_route_release(&ref);
     return out;
 }
@@ -285,7 +290,14 @@ JNIEXPORT jint JNICALL LP2_JNI_CLASS(restore)(JNIEnv *env,jclass cls,jint extern
         jni_route_release(&ref);
         return LP_E_BAD_INPUT_LENGTH;
     }
-    if (n) (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)ref.api->in_buf(ref.handle));
+    if (n) {
+        uint8_t *in_ptr = (uint8_t *)ref.api->in_buf(ref.handle);
+        if (!in_ptr) {
+            jni_route_release(&ref);
+            return (jint)LP_E_INVALID_HANDLE;
+        }
+        (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)in_ptr);
+    }
     if ((*env)->ExceptionCheck(env)) {
         jni_route_release(&ref);
         return LP_E_BAD_INPUT_LENGTH;
@@ -379,12 +391,20 @@ JNIEXPORT jintArray JNICALL LP2_JNI_CLASS(nativeFacts)(JNIEnv *env, jclass cls, 
 
 static uint32_t read_public(const LpDevRuntimeApi *api, uint32_t h, uint32_t t, uint8_t *dst, uint32_t cap) {
  uint32_t n=api->public_len(h,t); if(api->output_status(h,t)<0 || n>cap) return UINT32_MAX;
- if(n) memcpy(dst,(void *)api->public_buf(h,t),n);
+ if(n) {
+  const void *src=(const void *)api->public_buf(h,t);
+  if(!src) return UINT32_MAX;
+  memcpy(dst,src,n);
+ }
  return n;
 }
 static uint32_t read_held(const LpDevRuntimeApi *api, uint32_t h, uint32_t t, uint8_t *dst, uint32_t cap) {
  uint32_t n=api->held_len(h,t); if(api->output_status(h,t)<0 || n>cap) return UINT32_MAX;
- if(n) memcpy(dst,(void *)api->held_buf(h,t),n);
+ if(n) {
+  const void *src=(const void *)api->held_buf(h,t);
+  if(!src) return UINT32_MAX;
+  memcpy(dst,src,n);
+ }
  return n;
 }
 /* Allocate a Java byte[len] and fill it through the token-checked reader (never a 32-bit offset). */
@@ -466,8 +486,13 @@ JNIEXPORT jobjectArray JNICALL LP2_JNI_CLASS(dispatch0)(JNIEnv *env, jclass cls,
     inCap = api->in_cap(local);
     /* Copy at most the buffer size; the shim refuses longer lengths before touching the buffer. */
     if (reservation == LP_OK && reqLen != 0 && (uint32_t)reqLen <= inCap) {
-        (*env)->GetByteArrayRegion(env, request, 0, reqLen, (jbyte *)(uint8_t *)api->in_buf(local));
-        if ((*env)->ExceptionCheck(env)) goto done;
+        uint8_t *in_ptr = (uint8_t *)api->in_buf(local);
+        if (!in_ptr) {
+            reservation = LP_E_INVALID_HANDLE;
+        } else {
+            (*env)->GetByteArrayRegion(env, request, 0, reqLen, (jbyte *)in_ptr);
+            if ((*env)->ExceptionCheck(env)) goto done;
+        }
     }
 
     st = reservation == LP_OK ? api->dispatch(local, (uint32_t)reqLen, requested_public, requested_held) : reservation;

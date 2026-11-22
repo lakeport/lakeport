@@ -266,8 +266,9 @@ public class HmrAndA11yWidgetTest {
                     edit1.getText().toString().contains("nihon"));
             assertTrue("composing span still active", r1.hasActiveComposition());
 
-            // Finish composition while text still diverges from committed "hello" -> pending draft deferral.
-            ic.finishComposingText();
+            // Finish composition via BaseInputConnection.removeComposingSpans (simulating uncommitted native draft
+            // diverging from canonical mirror) -> pending draft deferral stays active until canonical mirror matches.
+            android.view.inputmethod.BaseInputConnection.removeComposingSpans(edit1.getText());
             assertFalse("composition ended", r1.hasActiveComposition());
             assertTrue("uncommitted native draft still defers HMR", r1.hasPendingInputDraft());
             assertTrue("combined deferral stays active for pending draft", r1.hasActiveInputDeferral());
@@ -278,6 +279,55 @@ public class HmrAndA11yWidgetTest {
             r1.relayout();
             assertFalse("pending draft clears once committed matches", r1.hasPendingInputDraft());
             assertFalse("combined deferral clears", r1.hasActiveInputDeferral());
+
+            // On a real started session, InputConnection.finishComposingText() MUST auto-flush the composed
+            // text into session.input() so input is not lost and HMR is not permanently deadlocked.
+            LakeportSession sLive = new LakeportSession(new Lp2Client(), new Wire2.Epoch(42, 1, 1), (r, d) -> {}, rev -> true);
+            assertTrue("live stub session starts", sLive.start().installed());
+            ActivityController<Activity> acLive = Robolectric.buildActivity(Activity.class).setup();
+            LakeportAndroidRenderer rLive = new LakeportAndroidRenderer(
+                    acLive.get(), sLive, css("visible"),
+                    new ViewportContext(320, 240, 1, false),
+                    new LakeportAndroidRenderer.Host() {
+                        public void failed(String m) { throw new AssertionError(m); }
+                        public void documentBackground(int argb) {}
+                    });
+            sLive.setListener(rLive);
+            try {
+                acLive.get().setContentView(rLive.view());
+                rLive.hydrate();
+                layout(rLive.view(), 320, 240);
+                // Locate the live input element exposed by lpst_demo_root.c.
+                Field vf = LakeportAndroidRenderer.class.getDeclaredField("views");
+                vf.setAccessible(true);
+                @SuppressWarnings("unchecked")
+                Map<Long, LakeportAndroidRenderer.NodeView> allLive = (Map<Long, LakeportAndroidRenderer.NodeView>) vf.get(rLive);
+                LakeportAndroidRenderer.NodeView liveInputNode = null;
+                for (LakeportAndroidRenderer.NodeView nv : allLive.values()) {
+                    if (nv.edit != null) { liveInputNode = nv; break; }
+                }
+                assertNotNull("live stub exposes an EditText node", liveInputNode);
+                EditText liveEdit = liveInputNode.edit;
+                assertTrue("liveEdit acquires focus", liveEdit.requestFocus());
+                InputConnection liveIc = liveEdit.onCreateInputConnection(new EditorInfo());
+                assertNotNull("liveEdit exposes InputConnection", liveIc);
+                long dispatchesBeforeCompose = sLive.stats.dispatches;
+                liveIc.setComposingText("nihon", 1);
+                assertTrue("live composition active", rLive.hasActiveComposition());
+                assertTrue("live HMR deferral active", rLive.hasActiveInputDeferral());
+                assertEquals("provisional composing text must not dispatch", dispatchesBeforeCompose, sLive.stats.dispatches);
+
+                liveIc.finishComposingText();
+                assertFalse("live composition ended", rLive.hasActiveComposition());
+                assertTrue("finishComposingText() must auto-flush input() to session", sLive.stats.dispatches > dispatchesBeforeCompose);
+                assertEquals("session committed finished composing text", "nihon", sLive.mirror.get(liveInputNode.id).value);
+                assertFalse("pending draft cleared automatically after finishComposingText()", rLive.hasPendingInputDraft());
+                assertFalse("HMR deferral cleared automatically (no deadlock)", rLive.hasActiveInputDeferral());
+            } finally {
+                rLive.tearDown();
+                sLive.dispose("test-finished");
+                acLive.destroy();
+            }
 
             // Capture focus and selection and restore into candidate generation renderer r2.
             HmrA11yFixture.setInputCommittedValue(s1, 1, "hello", "draft-input");
@@ -320,7 +370,7 @@ public class HmrAndA11yWidgetTest {
         AtomicInteger creates = new AtomicInteger();
         AtomicInteger updates = new AtomicInteger();
         AtomicInteger disposes = new AtomicInteger();
-        AtomicBoolean failNextUpdate = new AtomicBoolean(false);
+        AtomicBoolean failOnRevBad = new AtomicBoolean(false);
         reg.registerView("test-map", new LakeportNativeViewFactory() {
             @Override public View createView(Context context, NativeProperties props) {
                 creates.incrementAndGet();
@@ -330,8 +380,11 @@ public class HmrAndA11yWidgetTest {
             }
             @Override public void updateView(View view, NativeProperties props) {
                 updates.incrementAndGet();
-                if (failNextUpdate.get()) throw new IllegalStateException("simulated native-view update failure");
-                view.setTag(props.optString("rev", ""));
+                String rev = props.optString("rev", "");
+                if (failOnRevBad.get() && "v2-bad".equals(rev)) {
+                    throw new IllegalStateException("simulated native-view update failure");
+                }
+                view.setTag(rev);
             }
             @Override public void disposeView(View view) {
                 disposes.incrementAndGet();
@@ -340,7 +393,8 @@ public class HmrAndA11yWidgetTest {
 
         LakeportSession session = new LakeportSession(new Lp2Client(), new Wire2.Epoch(75, 1, 1), (r, d) -> {}, rev -> true, reg);
         HmrA11yFixture.createInput(session, 1, "keep", "edit-keep", true);
-        HmrA11yFixture.createNativeView(session, 2, "test-map", "rev", "v1");
+        HmrA11yFixture.createNativeView(session, 2, "test-map", "rev", "v1-a");
+        HmrA11yFixture.createNativeView(session, 3, "test-map", "rev", "v1-b");
         LakeportAndroidRenderer r = new LakeportAndroidRenderer(
                 RuntimeEnvironment.getApplication(), session, css("visible"),
                 new ViewportContext(320, 240, 1, false),
@@ -353,16 +407,19 @@ public class HmrAndA11yWidgetTest {
             r.hydrate();
             layout(r.view(), 320, 240);
             EditText edit = node(r, 1).edit;
-            View nativeView = node(r, 2).nativeView;
+            View nativeViewA = node(r, 2).nativeView;
+            View nativeViewB = node(r, 3).nativeView;
             assertNotNull(edit);
-            assertNotNull(nativeView);
-            assertEquals("v1", nativeView.getTag());
-            assertEquals(1, creates.get());
+            assertNotNull(nativeViewA);
+            assertNotNull(nativeViewB);
+            assertEquals("v1-a", nativeViewA.getTag());
+            assertEquals("v1-b", nativeViewB.getTag());
+            assertEquals(2, creates.get());
             assertEquals(0, disposes.get());
             edit.requestFocus();
             edit.setSelection(1, 3);
 
-            // 1. Invalid .lpcss bytes must throw BuildException and leave widgets/styles/native view intact.
+            // 1. Invalid .lpcss bytes must throw BuildException and leave widgets/styles/native views intact.
             byte[] corruptCss = "NOT_VALID_LPCSS".getBytes(StandardCharsets.UTF_8);
             try {
                 r.updateStylesheet(corruptCss);
@@ -374,20 +431,24 @@ public class HmrAndA11yWidgetTest {
             assertEquals("keep", edit.getText().toString());
             assertEquals(1, edit.getSelectionStart());
             assertEquals(3, edit.getSelectionEnd());
-            assertSame("native view preserved after rejected CSS", nativeView, node(r, 2).nativeView);
+            assertSame("native view A preserved after rejected CSS", nativeViewA, node(r, 2).nativeView);
+            assertSame("native view B preserved after rejected CSS", nativeViewB, node(r, 3).nativeView);
             assertEquals(0, disposes.get());
 
-            // 2. CSS-only valid restyle preserves native view without recreating or disposing it.
+            // 2. CSS-only valid restyle preserves native views without recreating or disposing them.
             r.updateStylesheet(css("restyle"));
             layout(r.view(), 320, 240);
             assertSame("EditText preserved across CSS restyle", edit, node(r, 1).edit);
-            assertSame("native view preserved across CSS restyle", nativeView, node(r, 2).nativeView);
-            assertEquals(1, creates.get());
+            assertSame("native view A preserved across CSS restyle", nativeViewA, node(r, 2).nativeView);
+            assertSame("native view B preserved across CSS restyle", nativeViewB, node(r, 3).nativeView);
+            assertEquals(2, creates.get());
             assertEquals(0, disposes.get());
 
-            // 3. Mid-relayout native-view updateView failure rolls back atomically.
-            failNextUpdate.set(true);
-            HmrA11yFixture.updateNativeView(session, 2, "test-map", "rev", "v2-bad");
+            // 3. Mid-relayout native-view updateView failure on view B AFTER view A was mutated
+            // must roll back BOTH view A's Android View properties and view B atomically.
+            failOnRevBad.set(true);
+            HmrA11yFixture.updateNativeView(session, 2, "test-map", "rev", "v2-mutated-a");
+            HmrA11yFixture.updateNativeView(session, 3, "test-map", "rev", "v2-bad");
             try {
                 r.relayout();
                 fail("expected simulated updateView failure");
@@ -396,21 +457,26 @@ public class HmrAndA11yWidgetTest {
             }
             assertSame("EditText preserved after mid-relayout rollback", edit, node(r, 1).edit);
             assertEquals("keep", edit.getText().toString());
-            assertSame("native view instance preserved after rollback", nativeView, node(r, 2).nativeView);
-            assertEquals("v1", nativeView.getTag());
-            assertEquals("existing native view must not be disposed on rollback", 0, disposes.get());
+            assertSame("native view A instance preserved after rollback", nativeViewA, node(r, 2).nativeView);
+            assertSame("native view B instance preserved after rollback", nativeViewB, node(r, 3).nativeView);
+            assertEquals("native view A props reverted on Android View after rollback", "v1-a", nativeViewA.getTag());
+            assertEquals("native view B props preserved after rollback", "v1-b", nativeViewB.getTag());
+            assertEquals("existing native views must not be disposed on rollback", 0, disposes.get());
 
             // 4. Subsequent relayout recovers cleanly once factory stops throwing.
-            failNextUpdate.set(false);
-            HmrA11yFixture.updateNativeView(session, 2, "test-map", "rev", "v2-ok");
+            failOnRevBad.set(false);
+            HmrA11yFixture.updateNativeView(session, 2, "test-map", "rev", "v2-ok-a");
+            HmrA11yFixture.updateNativeView(session, 3, "test-map", "rev", "v2-ok-b");
             r.relayout();
-            assertSame(nativeView, node(r, 2).nativeView);
-            assertEquals("v2-ok", nativeView.getTag());
+            assertSame(nativeViewA, node(r, 2).nativeView);
+            assertSame(nativeViewB, node(r, 3).nativeView);
+            assertEquals("v2-ok-a", nativeViewA.getTag());
+            assertEquals("v2-ok-b", nativeViewB.getTag());
             assertEquals(0, disposes.get());
         } finally {
             r.tearDown();
             session.dispose("test-finished");
-            assertEquals("native view disposed exactly once on tearDown", 1, disposes.get());
+            assertEquals("native views disposed exactly once on tearDown", 2, disposes.get());
         }
     }
 
@@ -454,6 +520,165 @@ public class HmrAndA11yWidgetTest {
         } finally {
             r.tearDown();
             session.dispose("test-finished");
+        }
+    }
+
+    static NativeStyleFrame.Frame frame(LakeportAndroidRenderer r) throws Exception {
+        Field f = LakeportAndroidRenderer.class.getDeclaredField("frame");
+        f.setAccessible(true);
+        return (NativeStyleFrame.Frame) f.get(r);
+    }
+
+    @Test
+    public void styledInputValidationErrorFlowHitTestFocusAndScrollClip() throws Exception {
+        // 1. Flow layout: explicit height:44px input + next input in flex column (gap:8px).
+        LakeportSession session = new LakeportSession(new Lp2Client(), new Wire2.Epoch(77, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createStyledInputForm(session, 1, "form", 2, null, 3);
+        ActivityController<Activity> ac = Robolectric.buildActivity(Activity.class).setup();
+        LakeportAndroidRenderer r = new LakeportAndroidRenderer(
+                ac.get(), session, css("input-error-flow"),
+                new ViewportContext(320, 400, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            ac.get().setContentView(r.view());
+            r.hydrate();
+            layout(r.view(), 320, 400);
+
+            LakeportAndroidRenderer.NodeView v1 = node(r, 2);
+            LakeportAndroidRenderer.NodeView v2 = node(r, 3);
+            assertNotNull(v1);
+            assertNotNull(v2);
+            assertEquals("no initial error height", 0.0, v1.el.error_height, 0.01);
+            assertEquals("initial error TextView hidden", View.GONE, v1.error.getVisibility());
+            assertEquals("initial control height preserved at 44px", 44, v1.edit.getHeight());
+            assertEquals("initial outer height equals 44px", 44, v1.outer.getHeight());
+            int initialV2Top = v2.outer.getTop();
+            assertEquals("initial second input below first + 8px gap", 52, initialV2Top);
+
+            // 2. Show wrapped multi-line styled validation error.
+            String wrappedError = "Please enter a valid email address before submitting this form";
+            HmrA11yFixture.setInputError(session, 2, "alice", "email", wrappedError);
+            r.relayout();
+            layout(r.view(), 320, 400);
+
+            double errH = v1.el.error_height;
+            assertTrue("validation error reserves positive flow height: " + errH, errH > 16.0);
+            assertEquals("error TextView visible", View.VISIBLE, v1.error.getVisibility());
+            assertEquals("error TextView text synced", wrappedError, v1.error.getText().toString());
+            assertEquals("error TextView top gap aligned to 3px", 3, v1.error.getPaddingTop());
+            assertEquals("error TextView font size is 0.8125 * 16px", 13.0f, v1.error.getTextSize(), 0.05f);
+            android.graphics.Paint.FontMetrics efm = v1.error.getPaint().getFontMetrics();
+            float expectedExtra = 13.0f * 1.3f - (efm.descent - efm.ascent);
+            assertEquals("error TextView wrapped line-height multiplier is 1.0", 1.0f, v1.error.getLineSpacingMultiplier(), 0.001f);
+            assertEquals("error TextView wrapped line-height matches 1.3x", expectedExtra, v1.error.getLineSpacingExtra(), 0.05f);
+
+            int errPx = (int) Math.round(errH);
+            assertEquals("CSS control box height NOT shrunk when error shown", 44, v1.edit.getHeight());
+            assertEquals("InputBox total height equals field + error", 44 + errPx, v1.outer.getHeight());
+            assertEquals("error TextView placed immediately below control box", 44, v1.error.getTop());
+            assertEquals("error TextView bottom matches outer bottom", v1.outer.getHeight(), v1.error.getBottom());
+            assertTrue("second input pushed down with zero overlap (v2.top=" + v2.outer.getTop() + " v1.bottom=" + v1.outer.getBottom() + ")",
+                    v2.outer.getTop() >= v1.outer.getBottom() + 7);
+
+            // 3. Shared C hit-test excludes error band; Android touch in error band does not focus edit1; next input focus works.
+            NativeStyleFrame.Frame f = frame(r);
+            float cx = (float) (v1.el.abs_x + 20.0);
+            float fieldY = (float) (v1.el.abs_y + 22.0);
+            float errorBandY = (float) (v1.el.abs_y + 44.0 + errH * 0.5);
+            float nextInputY = (float) (v2.el.abs_y + 22.0);
+            assertEquals("C hit-test inside control box hits input 1", 2L, f.hit(cx, fieldY, true));
+            assertNotEquals("C hit-test in error band excludes input 1 (interactive)", 2L, f.hit(cx, errorBandY, true));
+            assertNotEquals("C hit-test in error band excludes input 1 (all)", 2L, f.hit(cx, errorBandY, false));
+            assertEquals("C hit-test inside next input hits input 2", 3L, f.hit(cx, nextInputY, true));
+
+            assertFalse("error TextView is not clickable", v1.error.isClickable());
+            assertFalse("error TextView is not focusable", v1.error.isFocusable());
+            assertFalse("InputBox outer is not clickable", v1.outer.isClickable());
+            android.view.MotionEvent errDown = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 20f, 44f + (errPx * 0.5f), 0);
+            try {
+                assertFalse("touch in error band does not consume on InputBox", v1.outer.dispatchTouchEvent(errDown));
+            } finally {
+                errDown.recycle();
+            }
+            assertTrue("next input acquires focus cleanly", v2.edit.requestFocus());
+            assertTrue("next input holds focus", v2.edit.hasFocus());
+            assertFalse("first input does not steal focus", v1.edit.hasFocus());
+
+            // 4. Clear validation error: collapses flow height back cleanly.
+            HmrA11yFixture.setInputError(session, 2, "alice", "email", null);
+            r.relayout();
+            layout(r.view(), 320, 400);
+            assertEquals("cleared error height returns to 0", 0.0, v1.el.error_height, 0.01);
+            assertEquals("cleared error TextView returns to GONE", View.GONE, v1.error.getVisibility());
+            assertEquals("cleared control height stays 44px", 44, v1.edit.getHeight());
+            assertEquals("cleared outer height returns to 44px", 44, v1.outer.getHeight());
+            assertEquals("next input returns to original top", initialV2Top, v2.outer.getTop());
+        } finally {
+            r.tearDown();
+            session.dispose("test-finished");
+            ac.destroy();
+        }
+
+        // 5. Scroll container clipping: fixed 90px overflow-y:auto container clips overflowing error + second input.
+        LakeportSession scrollSession = new LakeportSession(new Lp2Client(), new Wire2.Epoch(78, 1, 1), (r2, d) -> {}, rev -> true);
+        HmrA11yFixture.createStyledInputForm(scrollSession, 1, "scroll-form", 2,
+                "Long wrapped validation error inside bounded scroll container to verify vertical overflow and clipping", 3);
+        ActivityController<Activity> acScroll = Robolectric.buildActivity(Activity.class).setup();
+        LakeportAndroidRenderer rScroll = new LakeportAndroidRenderer(
+                acScroll.get(), scrollSession, css("input-error-flow"),
+                new ViewportContext(320, 400, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            acScroll.get().setContentView(rScroll.view());
+            rScroll.hydrate();
+            layout(rScroll.view(), 320, 400);
+
+            LakeportAndroidRenderer.NodeView sc = node(rScroll, 1);
+            LakeportAndroidRenderer.NodeView sv1 = node(rScroll, 2);
+            LakeportAndroidRenderer.NodeView sv2 = node(rScroll, 3);
+            assertNotNull(sc);
+            assertTrue("scroll container enables clip_y", sc.el.paint_facts.clip_y);
+            assertTrue("scroll container enables user_scroll_y", sc.el.paint_facts.user_scroll_y);
+            assertEquals("scroll container viewport height clamped to 90px", 90, sc.outer.getHeight());
+            assertTrue("scroll_height includes input1 + wrapped error + gap + input2 (> 110px): " + sc.el.scroll_height,
+                    sc.el.scroll_height > 110.0);
+            assertEquals("input1 control box still 44px inside scroll container", 44, sv1.edit.getHeight());
+            assertNotNull("scroll container creates vertical ScrollView wrapper", sc.vs);
+            assertEquals("ScrollView wrapper viewport height clamped to 90px", 90, sc.vs.getHeight());
+            assertTrue("input2 overflows below 90px clip viewport", sv2.outer.getBottom() > sc.vs.getHeight());
+            // Draw into a 220x180 bitmap and verify overflowClip prevents pixels from leaking below y=90.
+            android.graphics.Bitmap clipBmp = android.graphics.Bitmap.createBitmap(220, 180, android.graphics.Bitmap.Config.ARGB_8888);
+            clipBmp.eraseColor(0x00000000);
+            android.graphics.Canvas clipCanvas = new android.graphics.Canvas(clipBmp);
+            sc.vs.draw(clipCanvas);
+            boolean leakedBelowClip = false;
+            for (int y = 92; y < 170 && !leakedBelowClip; y += 2) {
+                for (int x = 2; x < 190; x += 4) {
+                    if (clipBmp.getPixel(x, y) != 0) { leakedBelowClip = true; break; }
+                }
+            }
+            clipBmp.recycle();
+            assertFalse("FrameScrollView overflowClip must not draw overflowing input2 below 90px clip", leakedBelowClip);
+            // Native C hit-test below the 90px scroll clip must NOT hit clipped input 2.
+            NativeStyleFrame.Frame sf = frame(rScroll);
+            float clippedY = (float) (sc.el.abs_y + 100.0);
+            assertNotEquals("C hit-test outside scroll container clip excludes clipped input 2", 3L,
+                    sf.hit((float) (sv2.el.abs_x + 20.0), clippedY, true));
+            // Scrolling down brings input 2 into the 90px viewport and updates scroll_offset_y.
+            sc.vs.scrollTo(0, 50);
+            rScroll.relayout();
+            layout(rScroll.view(), 320, 400);
+            assertEquals("vertical scroll offset propagated to native layout", 50.0, node(rScroll, 1).el.scroll_offset_y, 0.5);
+        } finally {
+            rScroll.tearDown();
+            scrollSession.dispose("test-finished");
+            acScroll.destroy();
         }
     }
 }

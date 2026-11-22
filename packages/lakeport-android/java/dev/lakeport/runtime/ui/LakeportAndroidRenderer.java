@@ -1304,6 +1304,27 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         @Override public boolean dispatchTouchEvent(MotionEvent event){return pointerVisible(node)&&(!node.el.enabled||super.dispatchTouchEvent(event));}
         @Override public boolean dispatchGenericMotionEvent(MotionEvent event){return pointerEnabled(node)&&super.dispatchGenericMotionEvent(event);}
         @Override public boolean dispatchHoverEvent(MotionEvent event){return pointerVisible(node)&&super.dispatchHoverEvent(event);}
+        @Override public android.view.inputmethod.InputConnection onCreateInputConnection(EditorInfo outAttrs){
+            android.view.inputmethod.InputConnection base=super.onCreateInputConnection(outAttrs);
+            if(base==null)return null;
+            return new android.view.inputmethod.InputConnectionWrapper(base,false){
+                @Override public boolean finishComposingText(){
+                    Editable before=getText();
+                    boolean hadComposing=before!=null&&BaseInputConnection.getComposingSpanStart(before)>=0;
+                    boolean ok=super.finishComposingText();
+                    if(hadComposing){
+                        Editable after=getText();
+                        if(!suppressWatch&&node.live&&node.el!=null&&after!=null&&BaseInputConnection.getComposingSpanStart(after)<0){
+                            String committed=node.el.semantic==null?node.el.text:node.el.semantic.value;
+                            if(committed==null)committed="";
+                            String cur=after.toString();
+                            if(!committed.equals(cur))input(node,cur);
+                        }
+                    }
+                    return ok;
+                }
+            };
+        }
     }
     final class FrameBox extends CssBoxViewGroup {
         final NodeView node;FrameBox(NodeView node){super(ctx);this.node=node;}
@@ -2001,9 +2022,14 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     }
     private static final class NativeViewBackup {
         final NodeView node;final View nativeView;final LakeportNativeViewFactory factory;final String type;final NativeProperties props;
-        NativeViewBackup(NodeView node){this.node=node;this.nativeView=node.nativeView;this.factory=node.nativeFactory;this.type=node.appliedNativeViewType;this.props=node.appliedNativeProps;}
+        final boolean propsMutated;
+        NativeViewBackup(NodeView node){this(node,false);}
+        NativeViewBackup(NodeView node,boolean propsMutated){this.node=node;this.nativeView=node.nativeView;this.factory=node.nativeFactory;this.type=node.appliedNativeViewType;this.props=node.appliedNativeProps;this.propsMutated=propsMutated;}
         void restore(){
             if(node.nativeView!=null&&node.nativeView!=nativeView)detach(node.nativeView);
+            if(propsMutated&&nativeView!=null&&factory!=null&&props!=null){
+                try{factory.updateView(nativeView,props);}catch(RuntimeException ignored){}
+            }
             node.nativeView=nativeView;node.nativeFactory=factory;node.appliedNativeViewType=type;node.appliedNativeProps=props;
         }
         void disposeReplaced(){
@@ -2053,7 +2079,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                 if(v.nativeView!=null)detach(v.nativeView);
                 m.transferred=true;v.nativeView=m.view;v.nativeFactory=m.factory;v.appliedNativeViewType=m.type;v.appliedNativeProps=m.props;
             }else if(!m.props.equals(v.appliedNativeProps)){
-                backups.add(new NativeViewBackup(v));
+                backups.add(new NativeViewBackup(v,true));
                 m.factory.updateView(m.view,m.props);v.appliedNativeProps=m.props;
             }
         }
@@ -2643,7 +2669,15 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                 v.multilineApplied=e.multiline;
                 v.inputConfigKey=cfgKey;
             }
-            v.error.setTextColor(0xffdc2626);v.error.setTextSize(TypedValue.COMPLEX_UNIT_PX,(float)s.typography.font_css_px*density*.8125f);v.error.setIncludeFontPadding(false);v.error.setPadding(0,px(2),0,0);
+            float errBaseFs=(float)s.typography.font_css_px;
+            if(!(errBaseFs>0f)||!Float.isFinite(errBaseFs))errBaseFs=16f;
+            float errFontPx=errBaseFs*0.8125f*density;
+            dev.lakeport.runtime.layout.AndroidFontEnvironment.ResolvedFont erf=measurements.fonts().resolveFont(s.font_family,400,false,0x20);
+            v.error.setTextColor(0xffdc2626);v.error.setTypeface(erf.typeface);v.error.setTextSize(TypedValue.COMPLEX_UNIT_PX,errFontPx);v.error.setIncludeFontPadding(false);
+            Paint.FontMetrics efm=v.error.getPaint().getFontMetrics();
+            v.error.setLineSpacing(errFontPx*1.3f-(efm.descent-efm.ascent),1f);
+            v.error.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+            v.error.setPadding(0,px(3),0,0);
             NativePaintStyle hint=e.placeholderPaint;
             SpannableString value=new SpannableString(e.placeholder_display_text);
             int baseHintColor=(s.finalColor("color")&0x00ffffff)|0x88000000;

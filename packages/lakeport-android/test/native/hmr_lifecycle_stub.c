@@ -206,6 +206,8 @@ typedef struct {
     /* Rebound init effect carried inside checkpoint */
     uint8_t init_cmd[4096];
     uint32_t init_cmd_len;
+    /* Simulate C runtime 29 s->unlinking returning NULL from lp_in_buf() */
+    int null_in_buf;
 } stub_inst_t;
 
 #define MAX_INST 8
@@ -271,7 +273,7 @@ static uint32_t st_ptr_bytes(void) { return (uint32_t)sizeof(void *); }
 static uint32_t st_in_cap(uint32_t h) { stub_inst_t *s = get_inst(h); return s ? s->in_cap : 0; }
 static uint32_t st_public_cap(uint32_t h) { stub_inst_t *s = get_inst(h); return s ? s->pub_cap : 0; }
 static uint32_t st_held_cap(uint32_t h) { stub_inst_t *s = get_inst(h); return s ? s->held_cap : 0; }
-static uintptr_t st_in_buf(uint32_t h) { stub_inst_t *s = get_inst(h); return s ? (uintptr_t)s->in_mem : 0; }
+static uintptr_t st_in_buf(uint32_t h) { stub_inst_t *s = get_inst(h); return (s && !s->null_in_buf) ? (uintptr_t)s->in_mem : 0; }
 static uint32_t st_lifecycle(uint32_t h) { stub_inst_t *s = get_inst(h); return s ? s->lc : 0u; }
 static uint32_t st_call_token(uint32_t h) { stub_inst_t *s = get_inst(h); return s ? s->token : 0; }
 static uint32_t st_min_public_cap(void) { return LP_MIN_PUBLIC_CAP; }
@@ -464,6 +466,11 @@ static int32_t st_dispatch(uint32_t h, uint32_t req_len, uint32_t pub_cap, uint3
         } else if (msg_id == 97u) {
             /* Increment counter. */
             s->counter++;
+            outcome = OUT_NOCOMMIT;
+            reason = 2;
+        } else if (msg_id == 96u) {
+            /* Simulate C runtime 29 unlinking state where lp_in_buf() returns NULL. */
+            s->null_in_buf = 1;
             outcome = OUT_NOCOMMIT;
             reason = 2;
         } else {

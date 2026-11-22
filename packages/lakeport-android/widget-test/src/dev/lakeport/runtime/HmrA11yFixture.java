@@ -145,4 +145,57 @@ public final class HmrA11yFixture {
         rec.payload = pair(nativeViewProps(viewType, propKey, propVal), CompleteElementTest.ctor(5, 0, unit()));
         installRecord(session, rec);
     }
+
+    public static void createStyledInputForm(LakeportSession session, long containerId, String containerCls,
+                                             long input1Id, String error1, long input2Id) {
+        Wire2.Op cop = new Wire2.Op();
+        cop.type = "createElement";
+        cop.id = containerId;
+        cop.value = "";
+        cop.label = "";
+        cop.enabled = true;
+        Wire2.RawRecord crec = new Wire2.RawRecord(0x261a, new long[]{containerId}, new String[0]);
+        crec.payload = PresentationFixture.wire(cop, PresentationFixture.props(4, containerCls, "", List.of(), List.of()));
+        installRecord(session, crec);
+
+        Wire2.Op op1 = new Wire2.Op();
+        op1.type = "createElement";
+        op1.id = input1Id;
+        op1.value = "alice";
+        op1.label = "email";
+        op1.error = error1;
+        op1.enabled = true;
+        Wire2.RawRecord rec1 = new Wire2.RawRecord(0x261a, new long[]{input1Id}, new String[0]);
+        rec1.payload = PresentationFixture.wire(op1, PresentationFixture.props(13, "", "Email", List.of(), List.of()));
+        installRecord(session, rec1);
+
+        Wire2.Op op2 = new Wire2.Op();
+        op2.type = "createElement";
+        op2.id = input2Id;
+        op2.value = "next";
+        op2.label = "next-field";
+        op2.error = null;
+        op2.enabled = true;
+        Wire2.RawRecord rec2 = new Wire2.RawRecord(0x261a, new long[]{input2Id}, new String[0]);
+        rec2.payload = PresentationFixture.wire(op2, PresentationFixture.props(13, "", "Next", List.of(), List.of()));
+        installRecord(session, rec2);
+
+        place(session, input1Id, containerId, 0);
+        place(session, input2Id, containerId, 1);
+    }
+
+    public static void setInputError(LakeportSession session, long id, String value, String label, String error) {
+        Wire2.Op op = new Wire2.Op();
+        op.type = "createElement";
+        op.id = id;
+        op.value = value;
+        op.label = label;
+        op.error = error;
+        op.enabled = true;
+        Wire2.RawRecord rec = new Wire2.RawRecord(0x261b, new long[]{id}, new String[0]);
+        rec.payload = pair(
+                PresentationFixture.wire(op, PresentationFixture.props(13, "", "Email", List.of(), List.of())),
+                CompleteElementTest.ctor(5, 0, unit()));
+        installRecord(session, rec);
+    }
 }
