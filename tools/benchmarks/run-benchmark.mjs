@@ -127,6 +127,7 @@ Run Options:
   --source-sha SHA            Expected source commit/revision SHA (required)
   --repo-dir PATH             Optional repo checkout dir to verify live git HEAD and/or exact CLI input-closure reuse
   --allow-input-closure-reuse Allow reusing a receipt from an earlier commit when live CLI input closure matches identically
+  --allow-runtime-asset-drift Allow diagnostic non-final runs when selected repo web-runtime/host assets differ from CLI receipt (always rejected by --require-final)
   --require-observed-receipt  Require observed-build-capture receipt before starting run (rejects operator-asserted-manual)
   --toolchain-manifest PATH   Path to toolchain manifest JSON (hashed and checked against receipt)
   --cache-policy POLICY       One of: ${Object.keys(CACHE_POLICIES).join(', ')} (default: cold-project)
@@ -362,7 +363,12 @@ async function main() {
       inputPaths,
       recipe: flags.recipe || null,
       toolchain: {
-        compiler: typeof flags.compiler === 'string' ? flags.compiler : null,
+        compiler:
+          typeof flags.compiler === 'string'
+            ? flags.compiler
+            : compilerExecutables.length > 0
+              ? compilerExecutables.map((c) => `${c.role}:${c.versionOutput || c.path}`).join(' | ')
+              : null,
         leanVersion: tc.content?.lean || tc.content?.leanVersion || null,
         emccVersion: tc.content?.emcc || tc.content?.emccVersion || null,
         manifestPath: tc.path,
@@ -412,6 +418,7 @@ async function main() {
       cliSourceSha: flags['cli-source-sha'] || null,
       repoDir: flags['repo-dir'] || null,
       allowInputClosureReuse: Boolean(flags['allow-input-closure-reuse']),
+      allowRuntimeAssetDrift: Boolean(flags['allow-runtime-asset-drift']),
       requireObservedCapture: Boolean(flags['require-observed-receipt']),
       toolchainManifestPath: flags['toolchain-manifest'] || null,
       cachePolicy: flags['cache-policy'] || 'cold-project',

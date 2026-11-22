@@ -61,6 +61,17 @@ export const DEFAULT_CLI_INPUT_CLOSURE_PATHS = Object.freeze([
   'packages/lakeport-cli/src',
 ]);
 
+export const DEFAULT_RUNTIME_ASSET_INPUT_PATHS = Object.freeze([
+  'packages/lakeport-cli/web-runtime',
+  'packages/lakeport-web/host',
+]);
+
+export const RUNTIME_ASSET_BINDING_MODES = Object.freeze({
+  EXACT_MATCH: 'exact-match',
+  EXPLICIT_DRIFT_DIAGNOSTIC: 'explicit-drift-diagnostic',
+  UNBOUND_NOT_APPLICABLE: 'unbound-not-applicable',
+});
+
 export const CANONICAL_PHASES = Object.freeze([
   'save',
   'detect',

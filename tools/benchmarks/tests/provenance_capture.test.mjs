@@ -18,10 +18,12 @@ import {
   EVIDENCE_CLASSES,
   HARNESS_SCHEMA_VERSION,
   RECEIPT_CAPTURE_MODES,
+  RUNTIME_ASSET_BINDING_MODES,
   SOURCE_BINDING_MODES,
   TRUST_BOUNDARY_KINDS,
 } from '../lib/schema.mjs';
 import {
+  buildChildEnv,
   captureCliBuild,
   createCliBuildReceipt,
   createImmutableBoundCliCopy,
@@ -1025,6 +1027,379 @@ describe('benchmark provenance capture & admission hardening', () => {
       });
       assert.equal(legacyVal.ok, false);
       assert.ok(legacyVal.errors.some((e) => e.includes('lakeport-cli-build-receipt/1') && e.includes('capture-build')));
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test('execution binding after immutable CLI copy pins LAKEPORT_REPO, selected LAKEPORT_CLI_DIR, LAKEPORT_TOOLCHAIN_CONFIG, EMCC_CORES, and strips hostile ambient env', async () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-prov-envbind-${process.pid}-${Date.now()}`);
+    mkdirSync(workDir, { recursive: true });
+    try {
+      const env = setupSyntheticRepo(workDir);
+      // Add runtime assets so selectedRepoDir has packages/lakeport-cli/web-runtime
+      mkdirSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime'), { recursive: true });
+      mkdirSync(join(env.repoDir, 'packages/lakeport-web/host'), { recursive: true });
+      writeFileSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs'), '// runtime v1\n', 'utf8');
+      writeFileSync(join(env.repoDir, 'packages/lakeport-web/host/lakeport_runtime.c'), '/* c v1 */\n', 'utf8');
+
+      // Patch synthetic build script to dump the executed CLI's received env to a file
+      const envDumpPath = join(workDir, 'child-received-env.json');
+      const patchedBuild = readFileSync(env.buildScriptPath, 'utf8').replace(
+        "console.log('synthetic lakeport build ok');",
+        `writeFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify({
+    LAKEPORT_REPO: process.env.LAKEPORT_REPO ?? null,
+    LAKEPORT_CLI_DIR: process.env.LAKEPORT_CLI_DIR ?? null,
+    LAKEPORT_TOOLCHAIN_CONFIG: process.env.LAKEPORT_TOOLCHAIN_CONFIG ?? null,
+    EMCC_CORES: process.env.EMCC_CORES ?? null,
+    LAKEPORT_S3_TASK_CACHE: process.env.LAKEPORT_S3_TASK_CACHE ?? null,
+    LAKEPORT_WEBRT_DIR: process.env.LAKEPORT_WEBRT_DIR ?? null,
+    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null,
+  }), 'utf8');
+  console.log('synthetic lakeport build ok');`
+      );
+      writeFileSync(env.buildScriptPath, patchedBuild, { mode: 0o755 });
+      env.runGit('add', '.');
+      env.runGit('-c', 'user.name=Bench Test', '-c', 'user.email=bench@example.invalid', 'commit', '-m', 'add runtime assets & env dump');
+      const commitSha = env.runGit('rev-parse', 'HEAD');
+
+      const receiptPath = join(workDir, 'obs-receipt.json');
+      const cap = await captureCliBuild({
+        sourceRoot: env.repoDir,
+        buildArgv: [process.execPath, env.buildScriptPath, '--out', env.cliOutPath],
+        declaredOutputPath: env.cliOutPath,
+        inputPaths: ['packages/lakeport-cli/build.sh', 'packages/lakeport-cli/c', 'packages/lakeport-cli/src'],
+        toolchainManifestPath: env.tcManifestPath,
+        taskDir: join(workDir, 'cap-work'),
+        outPath: receiptPath,
+      });
+      assert.equal(cap.ok, true);
+      assert.ok(cap.receipt.runtimeAssets && /^[0-9a-f]{64}$/.test(cap.receipt.runtimeAssets.before.treeSha256));
+
+      // Verify createImmutableBoundCliCopy prefers selectedRepoDir/packages/lakeport-cli over old CLI sibling dir
+      const decoyRepo = join(workDir, 'decoy-old-repo');
+      mkdirSync(join(decoyRepo, 'packages/lakeport-cli/web-runtime'), { recursive: true });
+      mkdirSync(join(decoyRepo, 'packages/lakeport-cli/bin'), { recursive: true });
+      const decoyCliPath = join(decoyRepo, 'packages/lakeport-cli/bin/lakeport');
+      writeFileSync(decoyCliPath, readFileSync(env.cliOutPath), { mode: 0o755 });
+
+      const snap = createImmutableBoundCliCopy({
+        cliPath: decoyCliPath,
+        expectedCliSha256: cap.receipt.cliSha256,
+        expectedCliSizeBytes: cap.receipt.cliSizeBytes,
+        selectedRepoDir: env.repoDir,
+        taskDir: join(workDir, 'snap-work'),
+        runLabel: 'prefer-selected-repo',
+      });
+      assert.equal(snap.cliDirEnv, join(env.repoDir, 'packages/lakeport-cli'));
+      assert.equal(snap.cliDirSource, 'selected-repo-dir');
+      snap.cleanup();
+
+      // Inject hostile ambient env vars into process.env and run cold_build via immutable CLI copy
+      const hostileKeys = {
+        LAKEPORT_REPO: '/tmp/hostile-ambient-repo',
+        LAKEPORT_CLI_DIR: '/tmp/hostile-ambient-cli-dir',
+        LAKEPORT_TOOLCHAIN_CONFIG: '/tmp/hostile-ambient-toolchain.json',
+        EMCC_CORES: '99',
+        LAKEPORT_S3_TASK_CACHE: '/tmp/hostile-s3',
+        LAKEPORT_WEBRT_DIR: '/tmp/hostile-webrt',
+        XDG_CACHE_HOME: join(workDir, 'preserved-xdg-cache'),
+      };
+      const prevEnv = {};
+      for (const [k, v] of Object.entries(hostileKeys)) {
+        prevEnv[k] = process.env[k];
+        process.env[k] = v;
+      }
+
+      try {
+        // Direct unit check on buildChildEnv sanitization
+        const cleanEnv = buildChildEnv({
+          cachePolicy: 'cold-project',
+          taskDir: join(workDir, 'child-env-task'),
+          maxJobs: 1,
+          runLabel: 'unit',
+        });
+        assert.equal(cleanEnv.LAKEPORT_REPO, undefined);
+        assert.equal(cleanEnv.LAKEPORT_CLI_DIR, undefined);
+        assert.equal(cleanEnv.LAKEPORT_TOOLCHAIN_CONFIG, undefined);
+        assert.equal(cleanEnv.LAKEPORT_S3_TASK_CACHE, undefined);
+        assert.equal(cleanEnv.LAKEPORT_WEBRT_DIR, undefined);
+        assert.equal(cleanEnv.EMCC_CORES, '1');
+        assert.equal(cleanEnv.XDG_CACHE_HOME, hostileKeys.XDG_CACHE_HOME);
+
+        // Full runner execution with hostile ambient env present
+        const outDir = join(workDir, 'run-envbind-out');
+        const res = await runBenchmarkMatrix({
+          cliPath: env.cliOutPath,
+          cliReceiptPath: receiptPath,
+          projectDir: SAMPLE_APP,
+          sourceSha: commitSha,
+          repoDir: env.repoDir,
+          toolchainManifestPath: env.tcManifestPath,
+          cachePolicy: 'cold-project',
+          taskDir: join(workDir, 'run-envbind-task'),
+          outDir,
+          target: 'web',
+          profile: 'dev',
+          classes: ['cold_build'],
+          buildRepeats: 1,
+          editSamples: 0,
+          maxJobs: 1,
+          minMemGiB: 1,
+          minDiskGiB: 1,
+          requireObservedCapture: true,
+        });
+
+        assert.ok(existsSync(envDumpPath), 'Executed immutable CLI copy must have run and written env dump');
+        const dumped = JSON.parse(readFileSync(envDumpPath, 'utf8'));
+        assert.equal(dumped.LAKEPORT_REPO, env.repoDir);
+        assert.equal(dumped.LAKEPORT_CLI_DIR, join(env.repoDir, 'packages/lakeport-cli'));
+        assert.equal(dumped.LAKEPORT_TOOLCHAIN_CONFIG, env.tcManifestPath);
+        assert.equal(dumped.EMCC_CORES, '1');
+        assert.equal(dumped.LAKEPORT_S3_TASK_CACHE, null);
+        assert.equal(dumped.LAKEPORT_WEBRT_DIR, null);
+        assert.equal(dumped.XDG_CACHE_HOME, hostileKeys.XDG_CACHE_HOME);
+        assert.equal(res.manifest.executionBinding.envVars.LAKEPORT_REPO, env.repoDir);
+        assert.equal(res.manifest.executionBinding.envVars.LAKEPORT_CLI_DIR, join(env.repoDir, 'packages/lakeport-cli'));
+        assert.equal(res.manifest.executionBinding.envVars.LAKEPORT_TOOLCHAIN_CONFIG, env.tcManifestPath);
+        assert.equal(res.manifest.cliIntegrity.toolchainManifestUnmodifiedDuringRun, true);
+        assert.equal(res.manifest.cliIntegrity.runtimeAssetsUnmodifiedDuringRun, true);
+
+        const finalVal = validateRunDir(outDir, { requireFinal: true, minBuildRepeats: 1 });
+        assert.equal(finalVal.ok, true, `Expected clean final validation, got: ${finalVal.errors.join('; ')}`);
+      } finally {
+        for (const [k, v] of Object.entries(prevEnv)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test('runtime-asset hash binding rejects silent drift, admits explicit diagnostic drift (non-final only), and preserves cliSourceSha', async () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-prov-radrift-${process.pid}-${Date.now()}`);
+    mkdirSync(workDir, { recursive: true });
+    try {
+      const env = setupSyntheticRepo(workDir);
+      mkdirSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime'), { recursive: true });
+      mkdirSync(join(env.repoDir, 'packages/lakeport-web/host'), { recursive: true });
+      writeFileSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs'), '// boot v1\n', 'utf8');
+      writeFileSync(join(env.repoDir, 'packages/lakeport-web/host/lakeport_runtime.c'), '/* c v1 */\n', 'utf8');
+      env.runGit('add', '.');
+      env.runGit('-c', 'user.name=Bench Test', '-c', 'user.email=bench@example.invalid', 'commit', '-m', 'runtime v1');
+      const commitA = env.runGit('rev-parse', 'HEAD');
+
+      const receiptPath = join(workDir, 'receipt-commit-a.json');
+      await captureCliBuild({
+        sourceRoot: env.repoDir,
+        buildArgv: [process.execPath, env.buildScriptPath, '--out', env.cliOutPath],
+        declaredOutputPath: env.cliOutPath,
+        inputPaths: ['packages/lakeport-cli/build.sh', 'packages/lakeport-cli/c', 'packages/lakeport-cli/src'],
+        toolchainManifestPath: env.tcManifestPath,
+        taskDir: join(workDir, 'cap-work'),
+        outPath: receiptPath,
+      });
+
+      // Commit B modifies ONLY web-runtime/boot.mjs (CLI input closure identical, runtime assets changed)
+      writeFileSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs'), '// boot v2 changed\n', 'utf8');
+      env.runGit('add', 'packages/lakeport-cli/web-runtime/boot.mjs');
+      env.runGit('-c', 'user.name=Bench Test', '-c', 'user.email=bench@example.invalid', 'commit', '-m', 'runtime v2');
+      const commitB = env.runGit('rev-parse', 'HEAD');
+
+      // 1. Default (allowRuntimeAssetDrift=false) REJECTS changed runtime assets even with allowInputClosureReuse
+      assert.throws(
+        () =>
+          verifyCliBinding({
+            cliPath: env.cliOutPath,
+            sourceSha: commitB,
+            cliReceiptPath: receiptPath,
+            toolchainManifestSha256: env.tcManifestSha256,
+            repoDir: env.repoDir,
+            allowInputClosureReuse: true,
+            allowRuntimeAssetDrift: false,
+            requireFinal: false,
+          }),
+        /runtime assets digest mismatch/
+      );
+
+      // 2. --require-final ALWAYS rejects runtime-asset drift even with allowRuntimeAssetDrift=true
+      assert.throws(
+        () =>
+          verifyCliBinding({
+            cliPath: env.cliOutPath,
+            sourceSha: commitB,
+            cliReceiptPath: receiptPath,
+            toolchainManifestSha256: env.tcManifestSha256,
+            repoDir: env.repoDir,
+            allowInputClosureReuse: true,
+            allowRuntimeAssetDrift: true,
+            requireFinal: true,
+          }),
+        /runtime assets digest mismatch|--require-final/
+      );
+
+      // 3. Diagnostic non-final opt-in admits explicit drift, preserves cliSourceSha=commitA, marks eligibleForFinal=false
+      const driftBinding = verifyCliBinding({
+        cliPath: env.cliOutPath,
+        sourceSha: commitB,
+        cliReceiptPath: receiptPath,
+        toolchainManifestSha256: env.tcManifestSha256,
+        repoDir: env.repoDir,
+        allowInputClosureReuse: true,
+        allowRuntimeAssetDrift: true,
+        requireFinal: false,
+      });
+      assert.equal(driftBinding.sourceBindingMode, SOURCE_BINDING_MODES.EXACT_INPUT_CLOSURE_REUSE);
+      assert.equal(driftBinding.runtimeAssetBindingMode, RUNTIME_ASSET_BINDING_MODES.EXPLICIT_DRIFT_DIAGNOSTIC);
+      assert.equal(driftBinding.runtimeAssetsDrift, true);
+      assert.equal(driftBinding.trustBoundary.eligibleForFinal, false);
+      assert.equal(driftBinding.sourceSha, commitB);
+      assert.equal(driftBinding.cliSourceSha, commitA);
+
+      // 4. End-to-end diagnostic run validates non-final with warning, and FAILS --require-final
+      const driftOutDir = join(workDir, 'run-drift-out');
+      await runBenchmarkMatrix({
+        cliPath: env.cliOutPath,
+        cliReceiptPath: receiptPath,
+        projectDir: SAMPLE_APP,
+        sourceSha: commitB,
+        repoDir: env.repoDir,
+        allowInputClosureReuse: true,
+        allowRuntimeAssetDrift: true,
+        toolchainManifestPath: env.tcManifestPath,
+        cachePolicy: 'cold-project',
+        taskDir: join(workDir, 'run-drift-task'),
+        outDir: driftOutDir,
+        target: 'web',
+        profile: 'dev',
+        classes: ['cold_build'],
+        buildRepeats: 1,
+        editSamples: 0,
+        minMemGiB: 1,
+        minDiskGiB: 1,
+      });
+
+      const nonFinalVal = validateRunDir(driftOutDir, { requireFinal: false, minBuildRepeats: 1 });
+      assert.equal(nonFinalVal.ok, true, `Diagnostic drift run should pass non-final validation: ${nonFinalVal.errors.join('; ')}`);
+      assert.ok(
+        nonFinalVal.warnings.some((w) => w.includes('explicit-drift-diagnostic')),
+        `Expected runtime-asset drift warning, got: ${nonFinalVal.warnings.join('; ')}`
+      );
+
+      const finalVal = validateRunDir(driftOutDir, { requireFinal: true, minBuildRepeats: 1 });
+      assert.equal(finalVal.ok, false);
+      assert.ok(
+        finalVal.errors.some((e) => e.includes('runtime-asset drift') || e.includes('runtime assets mismatch')),
+        `Expected --require-final rejection for runtime-asset drift, got: ${finalVal.errors.join('; ')}`
+      );
+
+      // 5. Uncommitted edit inside runtime assets fails closed even with allowRuntimeAssetDrift=true
+      writeFileSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs'), '// dirty uncommitted\n', 'utf8');
+      assert.throws(
+        () =>
+          verifyCliBinding({
+            cliPath: env.cliOutPath,
+            sourceSha: commitB,
+            cliReceiptPath: receiptPath,
+            toolchainManifestSha256: env.tcManifestSha256,
+            repoDir: env.repoDir,
+            allowInputClosureReuse: true,
+            allowRuntimeAssetDrift: true,
+            requireFinal: false,
+          }),
+        /Live runtime assets.*uncommitted dirty files/
+      );
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test('NEGATIVE: mid-run runtime-asset and toolchain-manifest tampering fail closed in revalidateCli and validateRunData', async () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-prov-tamper-${process.pid}-${Date.now()}`);
+    mkdirSync(workDir, { recursive: true });
+    try {
+      const env = setupSyntheticRepo(workDir);
+      mkdirSync(join(env.repoDir, 'packages/lakeport-cli/web-runtime'), { recursive: true });
+      const bootPath = join(env.repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs');
+      writeFileSync(bootPath, '// boot clean\n', 'utf8');
+      env.runGit('add', '.');
+      env.runGit('-c', 'user.name=Bench Test', '-c', 'user.email=bench@example.invalid', 'commit', '-m', 'add boot');
+      const commitSha = env.runGit('rev-parse', 'HEAD');
+
+      const receiptPath = join(workDir, 'obs-receipt.json');
+      await captureCliBuild({
+        sourceRoot: env.repoDir,
+        buildArgv: [process.execPath, env.buildScriptPath, '--out', env.cliOutPath],
+        declaredOutputPath: env.cliOutPath,
+        inputPaths: ['packages/lakeport-cli/build.sh', 'packages/lakeport-cli/c', 'packages/lakeport-cli/src'],
+        toolchainManifestPath: env.tcManifestPath,
+        taskDir: join(workDir, 'cap-work'),
+        outPath: receiptPath,
+      });
+
+      // Sabotage runtime asset mid-run (during repeat 0 -> caught at repeat 1 revalidation)
+      const prevSabotage = process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH;
+      process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH = bootPath;
+      try {
+        await assert.rejects(
+          () =>
+            runBenchmarkMatrix({
+              cliPath: env.cliOutPath,
+              cliReceiptPath: receiptPath,
+              projectDir: SAMPLE_APP,
+              sourceSha: commitSha,
+              repoDir: env.repoDir,
+              toolchainManifestPath: env.tcManifestPath,
+              cachePolicy: 'cold-project',
+              taskDir: join(workDir, 'run-ra-tamper-task'),
+              outDir: join(workDir, 'run-ra-tamper-out'),
+              target: 'web',
+              profile: 'dev',
+              classes: ['cold_build'],
+              buildRepeats: 2,
+              editSamples: 0,
+              minMemGiB: 1,
+              minDiskGiB: 1,
+            }),
+          /mid_run_runtime_assets_modified/
+        );
+      } finally {
+        if (prevSabotage === undefined) delete process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH;
+        else process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH = prevSabotage;
+      }
+
+      // Restore boot.mjs and sabotage toolchain.json mid-run
+      env.runGit('checkout', '--', 'packages/lakeport-cli/web-runtime/boot.mjs');
+      process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH = env.tcManifestPath;
+      try {
+        await assert.rejects(
+          () =>
+            runBenchmarkMatrix({
+              cliPath: env.cliOutPath,
+              cliReceiptPath: receiptPath,
+              projectDir: SAMPLE_APP,
+              sourceSha: commitSha,
+              repoDir: env.repoDir,
+              toolchainManifestPath: env.tcManifestPath,
+              cachePolicy: 'cold-project',
+              taskDir: join(workDir, 'run-tc-tamper-task'),
+              outDir: join(workDir, 'run-tc-tamper-out'),
+              target: 'web',
+              profile: 'dev',
+              classes: ['cold_build'],
+              buildRepeats: 2,
+              editSamples: 0,
+              minMemGiB: 1,
+              minDiskGiB: 1,
+            }),
+          /mid_run_toolchain_manifest_modified/
+        );
+      } finally {
+        if (prevSabotage === undefined) delete process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH;
+        else process.env.SYNTHETIC_SABOTAGE_REPLACE_PATH = prevSabotage;
+      }
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }

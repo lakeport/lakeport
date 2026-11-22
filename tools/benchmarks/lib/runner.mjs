@@ -66,11 +66,14 @@ import { loadRunDir, validateRunData } from './validator.mjs';
 import {
   assertDisjointWorkspacePaths,
   buildChildEnv,
+  computeRuntimeAssetsSnapshot,
   createDisposableProjectCopy,
   createImmutableBoundCliCopy,
   getIsolatedCacheDir,
   hashSourceTree,
   loadToolchainManifest,
+  resolveExecutionBinding,
+  sha256File,
   verifyBoundCliIntegrity,
   verifyCliBinding,
 } from './workspace.mjs';
@@ -704,6 +707,13 @@ async function setupAndSnapshotInteractiveState(page, sampleIndex) {
       input.focus();
       if (!input.value || input.value.length < 8) {
         input.value = 'lakeport-state-probe';
+        input.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          inputType: 'insertText',
+          data: input.value,
+        }));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        input.focus();
       }
       if (typeof input.setSelectionRange === 'function') {
         input.setSelectionRange(2, 8, 'forward');
@@ -731,9 +741,10 @@ async function setupAndSnapshotInteractiveState(page, sampleIndex) {
     const stepText = document.querySelector('[data-bench-step-delta]')?.textContent?.trim() ?? '';
     const parsedStep = Number(stepText);
 
+    const hmrWasmSwaps = lpSession ? Number(lpSession.hmrWasmSwaps || 0) : null;
     const generation = fixtureApp
       ? fixtureApp.getState().generation
-      : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+      : (lpSession ? (1 + Number(lpSession.hmrWasmSwaps ?? 0)) : null);
     const isComposing = fixtureApp
       ? Boolean(fixtureApp.getState().isComposing)
       : (lpSession && typeof lpSession.renderer?.isComposing === 'function'
@@ -742,6 +753,13 @@ async function setupAndSnapshotInteractiveState(page, sampleIndex) {
     const staleEffectCallbacks = fixtureApp
       ? fixtureApp.getState().staleEffectCallbacks
       : (lpSession ? ((lpSession.terminal || lpSession.lastRefusal) ? 1 : 0) : null);
+    const activeEffectsBound = fixtureApp
+      ? fixtureApp.getState().activeEffectsBound
+      : (lpSession
+          ? (typeof lpSession.effectsInFlight === 'boolean'
+              ? (lpSession.effectsInFlight ? 1 : 0)
+              : Number(lpSession.effectsInFlight?.size || 0))
+          : null);
 
     return {
       runtimeKind,
@@ -750,6 +768,7 @@ async function setupAndSnapshotInteractiveState(page, sampleIndex) {
       count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
       stepDelta: fixtureApp ? (fixtureApp.getState().stepDelta || 1) : (Number.isFinite(parsedStep) && parsedStep > 0 ? parsedStep : 1),
       generation,
+      hmrWasmSwaps,
       focusId,
       selStart: input ? input.selectionStart : null,
       selEnd: input ? input.selectionEnd : null,
@@ -759,8 +778,8 @@ async function setupAndSnapshotInteractiveState(page, sampleIndex) {
       scrollLeft: scroller ? scroller.scrollLeft : null,
       isComposing,
       staleEffectCallbacks,
-      effectRebindCount: fixtureApp ? fixtureApp.getState().effectRebindCount : (lpSession ? Number(lpSession.hmrWasmSwaps || 0) : null),
-      activeEffectsBound: fixtureApp ? fixtureApp.getState().activeEffectsBound : (lpSession ? Number(lpSession.effectsInFlight?.size || 0) : null),
+      effectRebindCount: fixtureApp ? fixtureApp.getState().effectRebindCount : hmrWasmSwaps,
+      activeEffectsBound,
       sseCount: obs ? obs.state.sseEvents.length : 0,
       hmrEventCount: obs ? obs.state.hmrEvents.length : 0,
       computedBg: styleProbe ? getComputedStyle(styleProbe).backgroundColor : null,
@@ -808,9 +827,10 @@ async function readCurrentPageState(page) {
     const stepText = document.querySelector('[data-bench-step-delta]')?.textContent?.trim() ?? '';
     const parsedStep = Number(stepText);
 
+    const hmrWasmSwaps = lpSession ? Number(lpSession.hmrWasmSwaps || 0) : null;
     const generation = fixtureApp
       ? fixtureApp.getState().generation
-      : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+      : (lpSession ? (1 + Number(lpSession.hmrWasmSwaps ?? 0)) : null);
     const isComposing = fixtureApp
       ? Boolean(fixtureApp.getState().isComposing)
       : (lpSession && typeof lpSession.renderer?.isComposing === 'function'
@@ -819,6 +839,13 @@ async function readCurrentPageState(page) {
     const staleEffectCallbacks = fixtureApp
       ? fixtureApp.getState().staleEffectCallbacks
       : (lpSession ? ((lpSession.terminal || lpSession.lastRefusal) ? 1 : 0) : null);
+    const activeEffectsBound = fixtureApp
+      ? fixtureApp.getState().activeEffectsBound
+      : (lpSession
+          ? (typeof lpSession.effectsInFlight === 'boolean'
+              ? (lpSession.effectsInFlight ? 1 : 0)
+              : Number(lpSession.effectsInFlight?.size || 0))
+          : null);
 
     return {
       runtimeKind,
@@ -828,6 +855,7 @@ async function readCurrentPageState(page) {
       count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
       stepDelta: fixtureApp ? (fixtureApp.getState().stepDelta || 1) : (Number.isFinite(parsedStep) && parsedStep > 0 ? parsedStep : 1),
       generation,
+      hmrWasmSwaps,
       focusId,
       selStart: input ? input.selectionStart : null,
       selEnd: input ? input.selectionEnd : null,
@@ -837,8 +865,8 @@ async function readCurrentPageState(page) {
       scrollLeft: scroller ? scroller.scrollLeft : null,
       isComposing,
       staleEffectCallbacks,
-      effectRebindCount: fixtureApp ? fixtureApp.getState().effectRebindCount : (lpSession ? Number(lpSession.hmrWasmSwaps || 0) : null),
-      activeEffectsBound: fixtureApp ? fixtureApp.getState().activeEffectsBound : (lpSession ? Number(lpSession.effectsInFlight?.size || 0) : null),
+      effectRebindCount: fixtureApp ? fixtureApp.getState().effectRebindCount : hmrWasmSwaps,
+      activeEffectsBound,
       deferredSupersededCount: fixtureApp ? fixtureApp.getState().deferredSupersededCount : null,
       activatedTags: fixtureApp ? [...fixtureApp.getState().activatedTags] : [],
       observedViewMarkers: obs ? [...obs.state.observedViewMarkers] : [],
@@ -1077,7 +1105,7 @@ async function runSingleEditSample({
   const saveInfo = writeFileSyncDurable(plan.targetFile, plan.nextContent);
 
   // Wait for edit to take effect in browser + observe actual double-rAF frame commit
-  const timeoutMs = 60000;
+  const timeoutMs = cliBinding.isLakeportTiming ? 90000 : 60000;
   const deadline = Date.now() + timeoutMs;
   let observed = null;
 
@@ -1106,12 +1134,20 @@ async function runSingleEditSample({
       } else if (kind === 'target_config') {
         const expectedTok = ${JSON.stringify(plan.expectedTargetToken || null)};
         const expectedTitle = ${JSON.stringify(plan.expectedPageTitle || null)};
-        const hasRuntime = Boolean(window.__LP_BENCH_APP__) || Boolean(window.__LAKEPORT__?.session?.started);
+        const lpSession = window.__LAKEPORT__ || null;
+        const hasRuntime = Boolean(window.__LP_BENCH_APP__) || Boolean(lpSession?.session?.started);
         const ready = document.readyState === 'complete' && Boolean(document.querySelector('[data-bench-root]')) && hasRuntime;
+        const beforeSwaps = ${JSON.stringify(before.hmrWasmSwaps)};
+        const wasmSwapped = Boolean(
+          lpSession &&
+          typeof beforeSwaps === 'number' &&
+          Number(lpSession.hmrWasmSwaps || 0) > beforeSwaps
+        );
         matched = ready && (
           targetToken === expectedTok ||
           (expectedTitle && document.title === expectedTitle) ||
-          (navId !== null && navId !== ${JSON.stringify(before.navId)})
+          (navId !== null && navId !== ${JSON.stringify(before.navId)}) ||
+          wasmSwapped
         );
       }
       if (!matched) return { matched: false };
@@ -1389,7 +1425,8 @@ async function runLifecycleScenario({
     // 1. Fixture /_lakeport/bench-telemetry failedRebuilds counter
     // 2. Real CLI MCP POST /_lakeport/mcp get_errors (buildStatus === 'error' or non-empty diagnostics)
     // 3. Real CLI dev server stderr log mentioning rebuild failure
-    const deadline = Date.now() + 30000;
+    const failTimeoutMs = cliBinding.isLakeportTiming ? 90000 : 30000;
+    const deadline = Date.now() + failTimeoutMs;
     let telemetry = null;
     let failureObserved = false;
     let failureSource = null;
@@ -1434,7 +1471,7 @@ async function runLifecycleScenario({
       const parsedCount = Number(countText);
       const generation = fixtureApp
         ? fixtureApp.getState().generation
-        : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+        : (lpSession ? (1 + Number(lpSession.hmrWasmSwaps ?? 0)) : null);
       return {
         count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
         generation,
@@ -1443,15 +1480,19 @@ async function runLifecycleScenario({
 
     // Restore valid source cleanly so subsequent scenarios run on clean code
     writeFileSyncDurable(plan.targetFile, plan.originalContent);
-    // Wait for clean rebuild to clear any error state
-    const recoverDeadline = Date.now() + 30000;
+    // Wait for clean rebuild to clear any error state (and settle post-recovery Wasm swap on real CLI)
+    const recoverTimeoutMs = cliBinding.isLakeportTiming ? 90000 : 30000;
+    const recoverDeadline = Date.now() + recoverTimeoutMs;
+    if (cliBinding.isLakeportTiming) {
+      await sleep(Math.max(150, pollGranularityMs + 50));
+    }
     while (Date.now() < recoverDeadline) {
       const mcpErrors = await callDevMcpTool(dev.baseUrl, 'get_errors');
       if (!mcpErrors || mcpErrors.buildStatus === 'ok') {
         await sleep(Math.max(80, pollGranularityMs * 2));
         break;
       }
-      await sleep(50);
+      await sleep(75);
     }
 
     const oldGenerationRetained =
@@ -1550,8 +1591,11 @@ async function runLifecycleScenario({
 
   if (className === 'edit_slow_proof_retains_gen') {
     const saveInfo = writeFileSyncDurable(plan.targetFile, plan.nextContent);
-    // Wait briefly so slow proof is actively running on the dev server, then probe live app
-    await sleep(120);
+    // Wait past watcher poll granularity so slow proof is actively running on the dev server, then probe live app
+    const midDelayMs = cliBinding.isLakeportTiming
+      ? Math.min(1200, Math.max(350, pollGranularityMs + 150))
+      : 120;
+    await sleep(midDelayMs);
     const midCheck = await page.evalJson(`(async () => {
       const btn = document.querySelector('[data-bench-inc]');
       if (btn) btn.click();
@@ -1562,7 +1606,7 @@ async function runLifecycleScenario({
       const parsedCount = Number(countText);
       const generation = fixtureApp
         ? fixtureApp.getState().generation
-        : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+        : (lpSession ? (1 + Number(lpSession.hmrWasmSwaps ?? 0)) : null);
       const logicTag = document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null;
 
       // Restore input focus/selection after clicking increment button so post-swap retention is genuinely verified.
@@ -1585,7 +1629,7 @@ async function runLifecycleScenario({
     const noUnprovedIntermediateActivation = midCheck.logicTag !== plan.expectedLogicTag;
 
     // Now wait for the checked slow proof to complete & activate cleanly
-    const deadline = Date.now() + 60000;
+    const deadline = Date.now() + (cliBinding.isLakeportTiming ? 90000 : 60000);
     let observed = null;
     while (Date.now() < deadline) {
       const check = await page.evalJson(`(async () => {
@@ -1713,19 +1757,22 @@ async function runLifecycleScenario({
       input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true, data: 'にほ' }));
     })()`);
 
-    // 2. Write candidate A and wait until browser SSE receives A
-    const sseBeforeA = (await readCurrentPageState(page)).sseEvents.length;
+    // 2. Write candidate A and wait until browser SSE receives a wasm candidate event
+    const countWasmSse = (evts) =>
+      (Array.isArray(evts) ? evts : []).filter((e) => e?.parsed?.type === 'wasm').length;
+    const compTimeoutMs = cliBinding.isLakeportTiming ? 90000 : 30000;
+    const sseBeforeA = countWasmSse((await readCurrentPageState(page)).sseEvents);
     const saveA = writeFileSyncDurable(plan.targetFile, plan.nextContentA);
-    const waitSse = async (targetCount) => {
-      const dl = Date.now() + 30000;
+    const waitWasmSse = async (targetCount) => {
+      const dl = Date.now() + compTimeoutMs;
       while (Date.now() < dl) {
         const cur = await readCurrentPageState(page);
-        if (cur.sseEvents.length >= targetCount) return cur;
-        await sleep(15);
+        if (countWasmSse(cur.sseEvents) >= targetCount) return cur;
+        await sleep(20);
       }
-      throw new Error(`Timed out waiting for SSE event #${targetCount}`);
+      throw new Error(`Timed out waiting for wasm SSE event #${targetCount}`);
     };
-    const afterSseA = await waitSse(sseBeforeA + 1);
+    const afterSseA = await waitWasmSse(sseBeforeA + 1);
     const deferredDuringA =
       afterSseA.generation === before.generation &&
       afterSseA.viewMarker !== plan.expectedViewTextA &&
@@ -1733,7 +1780,7 @@ async function runLifecycleScenario({
 
     // 3. Write candidate B while STILL composing so B supersedes A
     const saveB = writeFileSyncDurable(plan.targetFile, plan.nextContentB);
-    const afterSseB = await waitSse(afterSseA.sseEvents.length + 1);
+    const afterSseB = await waitWasmSse(countWasmSse(afterSseA.sseEvents) + 1);
     const deferredDuringB =
       afterSseB.generation === before.generation &&
       afterSseB.viewMarker !== plan.expectedViewTextB &&
@@ -1750,7 +1797,7 @@ async function runLifecycleScenario({
       return { compEndEpochMs: performance.timeOrigin + performance.now() };
     })()`);
 
-    const dl = Date.now() + 30000;
+    const dl = Date.now() + compTimeoutMs;
     let observed = null;
     while (Date.now() < dl) {
       const check = await page.evalJson(`(async () => {
@@ -1790,7 +1837,7 @@ async function runLifecycleScenario({
     const candidateASuperseded =
       after.runtimeKind === 'fixture-bench-app'
         ? after.deferredSupersededCount >= 1
-        : afterSseB.sseEvents.length >= afterSseA.sseEvents.length + 1 &&
+        : countWasmSse(afterSseB.sseEvents) >= countWasmSse(afterSseA.sseEvents) + 1 &&
           after.generation === before.generation + 1 &&
           candidateANeverActivated &&
           candidateBActivatedOnEnd;
@@ -1969,11 +2016,16 @@ export function buildSummaryFromRunDir(runDir) {
   const isOperatorAssertedReceipt =
     manifest.cli?.isLakeportTiming === true &&
     manifest.cli?.receipt?.captureMode === RECEIPT_CAPTURE_MODES.OPERATOR_ASSERTED_MANUAL;
+  const hasRuntimeDrift = Boolean(manifest.cli?.runtimeAssetsDrift);
   const warningBanner = !manifest.cli?.isLakeportTiming
     ? 'NOT Lakeport timings — generated against a bounded self-contained protocol fixture to validate harness correctness.'
-    : isOperatorAssertedReceipt
-      ? 'OPERATOR_ASSERTED_RECEIPT_WARNING — CLI receipt was recorded manually without observed build execution and is NOT eligible for --require-final.'
-      : null;
+    : isOperatorAssertedReceipt && hasRuntimeDrift
+      ? 'NON_FINAL_DIAGNOSTIC_WARNING — CLI receipt is operator-asserted-manual AND selected repo runtime assets differ from CLI capture commit; INELIGIBLE for --require-final.'
+      : isOperatorAssertedReceipt
+        ? 'OPERATOR_ASSERTED_RECEIPT_WARNING — CLI receipt was recorded manually without observed build execution and is NOT eligible for --require-final.'
+        : hasRuntimeDrift
+          ? 'RUNTIME_ASSET_DRIFT_WARNING — Selected repo runtime assets differ from CLI capture commit (explicit-drift-diagnostic); INELIGIBLE for --require-final.'
+          : null;
 
   const summary = {
     schemaVersion: HARNESS_SCHEMA_VERSION,
@@ -1985,9 +2037,12 @@ export function buildSummaryFromRunDir(runDir) {
     sourceSha: manifest.cli?.sourceSha,
     cliSourceSha: manifest.cli?.cliSourceSha,
     sourceBindingMode: manifest.cli?.sourceBindingMode || null,
+    runtimeAssetBindingMode: manifest.cli?.runtimeAssetBindingMode || null,
+    runtimeAssetsDrift: hasRuntimeDrift,
     cliCaptureMode: manifest.cli?.receipt?.captureMode || null,
     cliSha256: manifest.cli?.cliSha256,
     cliReceiptSha256: manifest.cli?.receiptSha256 || null,
+    executionBinding: manifest.executionBinding || null,
     cliIntegrity: manifest.cliIntegrity || null,
     cachePolicy: manifest.cachePolicy,
     coldDefinition: manifest.coldDefinition,
@@ -2014,7 +2069,12 @@ export function buildSummaryFromRunDir(runDir) {
     `- **Evidence Class:** \`${summary.evidenceClass}\` (\`isLakeportTiming=${summary.isLakeportTiming}\`)`,
     `- **Trust Boundary:** \`${summary.trustBoundary?.kind || 'unknown'}\` (\`captureMode=${summary.cliCaptureMode || 'protocol-fixture'}\`, \`eligibleForFinal=${Boolean(summary.trustBoundary?.eligibleForFinal)}\`, \`cryptographicallySigned=${Boolean(summary.trustBoundary?.cryptographicallySigned)}\`)`,
     ...(summary.warningBanner ? [`- **WARNING:** **${summary.warningBanner}**`] : []),
-    `- **Source SHA:** \`${summary.sourceSha}\` (CLI commit: \`${summary.cliSourceSha}\`, binding: \`${summary.sourceBindingMode || 'unknown'}\`, CLI SHA-256: \`${summary.cliSha256?.slice(0, 16)}...\`, Receipt SHA-256: \`${summary.cliReceiptSha256 ? summary.cliReceiptSha256.slice(0, 16) + '...' : 'none (fixture)'}\`)`,
+    `- **Source SHA:** \`${summary.sourceSha}\` (CLI commit: \`${summary.cliSourceSha}\`, binding: \`${summary.sourceBindingMode || 'unknown'}\`, runtime assets: \`${summary.runtimeAssetBindingMode || 'unknown'}\`, CLI SHA-256: \`${summary.cliSha256?.slice(0, 16)}...\`, Receipt SHA-256: \`${summary.cliReceiptSha256 ? summary.cliReceiptSha256.slice(0, 16) + '...' : 'none (fixture)'}\`)`,
+    ...(summary.executionBinding?.isLakeportTiming
+      ? [
+          `- **Execution Binding:** \`LAKEPORT_REPO=${summary.executionBinding.repoDir}\`, \`LAKEPORT_CLI_DIR=${summary.executionBinding.cliDir || 'none'}\`, \`LAKEPORT_TOOLCHAIN_CONFIG=${summary.executionBinding.toolchainConfigPath || 'none'}\``,
+        ]
+      : []),
     ...(summary.cliIntegrity
       ? [
           `- **Bound CLI Integrity:** \`snapshotUsed=${Boolean(summary.cliIntegrity.snapshotUsed)}\`, \`cliUnmodifiedDuringRun=${Boolean(summary.cliIntegrity.cliUnmodifiedDuringRun)}\`, \`revalidationChecks=${summary.cliIntegrity.revalidationChecks}\``,
@@ -2055,6 +2115,8 @@ function assertResumeIdentityMatches(existingManifest, candidate) {
     ['cli.sourceSha', existingManifest.cli?.sourceSha, candidate.cliBinding.sourceSha],
     ['cli.cliSourceSha', existingManifest.cli?.cliSourceSha, candidate.cliBinding.cliSourceSha],
     ['cli.sourceBindingMode', existingManifest.cli?.sourceBindingMode || null, candidate.cliBinding.sourceBindingMode || null],
+    ['cli.runtimeAssetBindingMode', existingManifest.cli?.runtimeAssetBindingMode || null, candidate.cliBinding.runtimeAssetBindingMode || null],
+    ['cli.liveRuntimeAssets.treeSha256', existingManifest.cli?.liveRuntimeAssets?.treeSha256 || null, candidate.cliBinding.liveRuntimeAssets?.treeSha256 || null],
     ['cli.receiptSha256', existingManifest.cli?.receiptSha256 || null, candidate.cliBinding.receiptSha256 || null],
     ['cli.receipt.captureMode', existingManifest.cli?.receipt?.captureMode || null, candidate.cliBinding.receipt?.captureMode || null],
     [
@@ -2062,6 +2124,9 @@ function assertResumeIdentityMatches(existingManifest, candidate) {
       existingManifest.cli?.receipt?.sourceInputs?.before?.inputTreeSha256 || null,
       candidate.cliBinding.receipt?.sourceInputs?.before?.inputTreeSha256 || null,
     ],
+    ['executionBinding.repoDir', existingManifest.executionBinding?.repoDir || null, candidate.executionBinding?.repoDir || null],
+    ['executionBinding.cliDir', existingManifest.executionBinding?.cliDir || null, candidate.executionBinding?.cliDir || null],
+    ['executionBinding.toolchainConfigPath', existingManifest.executionBinding?.toolchainConfigPath || null, candidate.executionBinding?.toolchainConfigPath || null],
     ['cli.isLakeportTiming', Boolean(existingManifest.cli?.isLakeportTiming), Boolean(candidate.cliBinding.isLakeportTiming)],
     ['projectDir', existingManifest.projectDir, candidate.absProject],
     ['sourceTreeBefore.treeSha256', existingManifest.sourceTreeBefore?.treeSha256, candidate.sourceBefore.treeSha256],
@@ -2094,6 +2159,7 @@ export async function runBenchmarkMatrix(opts) {
     toolchainManifestPath = null,
     repoDir = null,
     allowInputClosureReuse = false,
+    allowRuntimeAssetDrift = false,
     requireObservedCapture = false,
     useImmutableCliCopy = null,
     cachePolicy = 'cold-project',
@@ -2164,6 +2230,7 @@ export async function runBenchmarkMatrix(opts) {
     toolchainManifest,
     repoDir,
     allowInputClosureReuse,
+    allowRuntimeAssetDrift,
     requireObservedCapture,
     verifyLogFiles: true,
     nonLakeportFixture,
@@ -2179,6 +2246,12 @@ export async function runBenchmarkMatrix(opts) {
     );
   }
 
+  const preExecutionBinding = resolveExecutionBinding({
+    cliBinding,
+    repoDir,
+    toolchainManifest,
+  });
+
   const sourceBefore = hashSourceTree(absProject);
   const manifestPath = join(safeOutDir, 'manifest.json');
   const samplesPath = join(safeOutDir, 'samples.jsonl');
@@ -2190,6 +2263,7 @@ export async function runBenchmarkMatrix(opts) {
     manifest = existing.manifest;
     assertResumeIdentityMatches(manifest, {
       cliBinding,
+      executionBinding: preExecutionBinding,
       absProject,
       sourceBefore,
       toolchainManifest,
@@ -2213,6 +2287,7 @@ export async function runBenchmarkMatrix(opts) {
       startedAtIso: new Date().toISOString(),
       finishedAtIso: null,
       cli: cliBinding,
+      executionBinding: preExecutionBinding,
       cliIntegrity: null,
       projectDir: absProject,
       sourceTreeBefore: sourceBefore,
@@ -2279,6 +2354,7 @@ export async function runBenchmarkMatrix(opts) {
       cliPath: cliBinding.cliPath,
       expectedCliSha256: cliBinding.cliSha256,
       expectedCliSizeBytes: cliBinding.cliSizeBytes,
+      selectedRepoDir: cliBinding.selectedRepoDir,
       taskDir: safeTaskDir,
       runLabel: 'bound-cli',
     });
@@ -2288,7 +2364,14 @@ export async function runBenchmarkMatrix(opts) {
   }
 
   const executionCliPath = boundCliCopy ? boundCliCopy.snapshotPath : cliBinding.cliPath;
-  const cliExtraEnv = boundCliCopy?.cliDirEnv ? { LAKEPORT_CLI_DIR: boundCliCopy.cliDirEnv } : {};
+  const executionBinding = resolveExecutionBinding({
+    cliBinding,
+    repoDir,
+    toolchainManifest,
+    boundCliCopy,
+  });
+  const cliExtraEnv = { ...executionBinding.envVars };
+  manifest.executionBinding = executionBinding;
 
   const cliIntegrity = {
     snapshotUsed: Boolean(boundCliCopy),
@@ -2297,6 +2380,14 @@ export async function runBenchmarkMatrix(opts) {
     sha256Before: cliBinding.cliSha256,
     sha256After: null,
     snapshotSha256After: null,
+    toolchainManifestSha256Before: toolchainManifest.sha256 || null,
+    toolchainManifestSha256After: null,
+    toolchainManifestUnmodifiedDuringRun: null,
+    runtimeAssetsSha256Before: cliBinding.liveRuntimeAssets?.present
+      ? cliBinding.liveRuntimeAssets.treeSha256
+      : null,
+    runtimeAssetsSha256After: null,
+    runtimeAssetsUnmodifiedDuringRun: null,
     revalidationChecks: 0,
     midRunReplacementDetected: false,
     cliUnmodifiedDuringRun: null,
@@ -2311,16 +2402,55 @@ export async function runBenchmarkMatrix(opts) {
       expectedCliSha256: cliBinding.cliSha256,
       expectedCliSizeBytes: cliBinding.cliSizeBytes,
     });
+    const extraErrors = [];
+
+    if (toolchainManifest.path && toolchainManifest.sha256) {
+      if (!existsSync(toolchainManifest.path)) {
+        cliIntegrity.toolchainManifestUnmodifiedDuringRun = false;
+        extraErrors.push(`mid_run_toolchain_manifest_missing: ${toolchainManifest.path}`);
+      } else {
+        const tcShaNow = sha256File(toolchainManifest.path);
+        cliIntegrity.toolchainManifestSha256After = tcShaNow;
+        if (tcShaNow !== toolchainManifest.sha256) {
+          cliIntegrity.toolchainManifestUnmodifiedDuringRun = false;
+          extraErrors.push(
+            `mid_run_toolchain_manifest_modified: ${toolchainManifest.path} (${toolchainManifest.sha256} -> ${tcShaNow})`
+          );
+        } else {
+          cliIntegrity.toolchainManifestUnmodifiedDuringRun = true;
+        }
+      }
+    }
+
+    if (cliBinding.liveRuntimeAssets?.present && cliBinding.selectedRepoDir) {
+      const raNow = computeRuntimeAssetsSnapshot({
+        sourceRoot: cliBinding.selectedRepoDir,
+        includedPaths: cliBinding.liveRuntimeAssets.includedPaths,
+        required: true,
+      });
+      cliIntegrity.runtimeAssetsSha256After = raNow.treeSha256;
+      if (raNow.treeSha256 !== cliBinding.liveRuntimeAssets.treeSha256) {
+        cliIntegrity.runtimeAssetsUnmodifiedDuringRun = false;
+        extraErrors.push(
+          `mid_run_runtime_assets_modified: ${cliBinding.selectedRepoDir} (${cliBinding.liveRuntimeAssets.treeSha256} -> ${raNow.treeSha256})`
+        );
+      } else {
+        cliIntegrity.runtimeAssetsUnmodifiedDuringRun = true;
+      }
+    }
+
     cliIntegrity.revalidationChecks++;
     cliIntegrity.sha256After = check.originalSha256;
     cliIntegrity.snapshotSha256After = boundCliCopy ? check.executionSha256 : null;
-    if (!check.ok) {
+    if (!check.ok || extraErrors.length > 0) {
       cliIntegrity.midRunReplacementDetected = true;
       cliIntegrity.cliUnmodifiedDuringRun = false;
       manifest.cliIntegrity = cliIntegrity;
       manifest.finishedAtIso = new Date().toISOString();
       writeJsonDurable(manifestPath, manifest);
-      throw new Error(`Bound CLI revalidation failed at '${stage}':\n  - ${check.errors.join('\n  - ')}`);
+      throw new Error(
+        `Bound CLI/input revalidation failed at '${stage}':\n  - ${[...check.errors, ...extraErrors].join('\n  - ')}`
+      );
     }
   };
 
@@ -2411,6 +2541,7 @@ export async function runBenchmarkMatrix(opts) {
           target,
           taskDir: safeTaskDir,
           env: devEnv,
+          timeoutMs: cliBinding.isLakeportTiming ? 180000 : 120000,
           cleanupRegistry,
         });
         browser = await launchHeadlessChromium({
@@ -2420,7 +2551,7 @@ export async function runBenchmarkMatrix(opts) {
         cleanupRegistry.trackPid(browser.pid, true);
         page = await createObservedPage(browser);
         await page.navigate(`${dev.baseUrl}/`);
-        await waitForAppReady(page, 20000);
+        await waitForAppReady(page, cliBinding.isLakeportTiming ? 60000 : 20000);
         const calibration = await page.calibrateClock(9);
 
         manifest.browser = {

@@ -18,6 +18,7 @@ import {
   RECEIPT_CAPTURE_MODES,
   RELOAD_CLASSIFICATIONS,
   REQUIRED_ASSERTION_KEYS,
+  RUNTIME_ASSET_BINDING_MODES,
   SOURCE_BINDING_MODES,
   TRUST_BOUNDARY_KINDS,
 } from './schema.mjs';
@@ -480,6 +481,14 @@ export function validateRunData({
       );
     }
 
+    const runtimeAssetBindingMode =
+      manifest.cli.runtimeAssetBindingMode ||
+      (manifest.cli.liveRuntimeAssets?.present
+        ? RUNTIME_ASSET_BINDING_MODES.EXACT_MATCH
+        : RUNTIME_ASSET_BINDING_MODES.UNBOUND_NOT_APPLICABLE);
+    const allowRuntimeAssetDrift =
+      runtimeAssetBindingMode === RUNTIME_ASSET_BINDING_MODES.EXPLICIT_DRIFT_DIAGNOSTIC;
+
     if (!manifest.cli.receiptSha256) {
       errors.push('provenance: real Lakeport run missing CLI build receipt digest (cli.receiptSha256)');
     }
@@ -500,6 +509,13 @@ export function validateRunData({
           ? manifest.cli.liveSourceInputs?.includedPaths || null
           : null,
         allowInputClosureReuse,
+        expectedRuntimeAssetsSha256: manifest.cli.liveRuntimeAssets?.present
+          ? manifest.cli.liveRuntimeAssets.treeSha256
+          : null,
+        expectedRuntimeAssetsPaths: manifest.cli.liveRuntimeAssets?.present
+          ? manifest.cli.liveRuntimeAssets.includedPaths
+          : null,
+        allowRuntimeAssetDrift,
         requireObservedCapture: requireFinal,
         requireFinal,
         verifyLogFiles: false,
@@ -510,6 +526,40 @@ export function validateRunData({
       if (manifest.cli.receipt.captureMode === RECEIPT_CAPTURE_MODES.OPERATOR_ASSERTED_MANUAL) {
         warnings.push(
           'PROVENANCE_WARNING: CLI build receipt is operator-asserted-manual (not observed build capture) and is ineligible for --require-final.'
+        );
+      }
+      const hasRuntimeAssetDrift =
+        manifest.cli.runtimeAssetsDrift === true ||
+        allowRuntimeAssetDrift ||
+        rc.runtimeAssetsDrift === true;
+      if (hasRuntimeAssetDrift) {
+        if (requireFinal) {
+          errors.push(
+            'provenance: --require-final rejects runtime-asset drift between CLI build receipt and selected runtime assets'
+          );
+        } else {
+          warnings.push(
+            'PROVENANCE_WARNING: selected repo runtime assets differ from CLI build receipt (explicit-drift-diagnostic; ineligible for --require-final).'
+          );
+        }
+      }
+    }
+
+    if (manifest.executionBinding && typeof manifest.executionBinding === 'object') {
+      const eb = manifest.executionBinding;
+      const ebEnv = eb.envVars && typeof eb.envVars === 'object' ? eb.envVars : {};
+      if (manifest.cli.selectedRepoDir && ebEnv.LAKEPORT_REPO && ebEnv.LAKEPORT_REPO !== manifest.cli.selectedRepoDir) {
+        errors.push(
+          `provenance: executionBinding.envVars.LAKEPORT_REPO (${ebEnv.LAKEPORT_REPO}) != cli.selectedRepoDir (${manifest.cli.selectedRepoDir})`
+        );
+      }
+      if (
+        manifest.toolchainManifest?.path &&
+        ebEnv.LAKEPORT_TOOLCHAIN_CONFIG &&
+        ebEnv.LAKEPORT_TOOLCHAIN_CONFIG !== manifest.toolchainManifest.path
+      ) {
+        errors.push(
+          `provenance: executionBinding.envVars.LAKEPORT_TOOLCHAIN_CONFIG (${ebEnv.LAKEPORT_TOOLCHAIN_CONFIG}) != toolchainManifest.path (${manifest.toolchainManifest.path})`
         );
       }
     }
@@ -553,6 +603,26 @@ export function validateRunData({
       }
       if (ci.sha256After && ci.sha256After !== manifest.cli.cliSha256) {
         errors.push('provenance: cliIntegrity.sha256After disagrees with manifest.cli.cliSha256');
+      }
+      if (ci.toolchainManifestUnmodifiedDuringRun === false) {
+        errors.push('provenance: cliIntegrity.toolchainManifestUnmodifiedDuringRun is false');
+      }
+      if (
+        ci.toolchainManifestSha256Before &&
+        ci.toolchainManifestSha256After &&
+        ci.toolchainManifestSha256Before !== ci.toolchainManifestSha256After
+      ) {
+        errors.push('provenance: cliIntegrity toolchain manifest digest changed during run');
+      }
+      if (ci.runtimeAssetsUnmodifiedDuringRun === false) {
+        errors.push('provenance: cliIntegrity.runtimeAssetsUnmodifiedDuringRun is false');
+      }
+      if (
+        ci.runtimeAssetsSha256Before &&
+        ci.runtimeAssetsSha256After &&
+        ci.runtimeAssetsSha256Before !== ci.runtimeAssetsSha256After
+      ) {
+        errors.push('provenance: cliIntegrity runtime assets digest changed during run');
       }
     } else if (requireFinal) {
       errors.push(

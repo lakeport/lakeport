@@ -36,9 +36,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { assertDiskBackedPath, DEFAULT_TASK_ROOT, killProcessTree } from './resources.mjs';
 import {
   CLI_RECEIPT_SCHEMA_VERSION,
+  DEFAULT_RUNTIME_ASSET_INPUT_PATHS,
   KNOWN_CLI_BUILD_RECIPES,
   LEGACY_CLI_RECEIPT_SCHEMA_VERSIONS,
   RECEIPT_CAPTURE_MODES,
+  RUNTIME_ASSET_BINDING_MODES,
   SOURCE_BINDING_MODES,
   TRUST_BOUNDARY_KINDS,
 } from './schema.mjs';
@@ -362,6 +364,68 @@ export function computeSourceInputsSnapshot({
 }
 
 /**
+ * Computes a deterministic SHA-256 snapshot of the runtime assets consumed at
+ * app-build / dev-server execution time (e.g. `packages/lakeport-cli/web-runtime`
+ * and `packages/lakeport-web/host`) separately from the compiled CLI binary's
+ * own Lean/C source closure.
+ */
+export function computeRuntimeAssetsSnapshot({
+  sourceRoot,
+  includedPaths = null,
+  required = false,
+}) {
+  if (!sourceRoot || typeof sourceRoot !== 'string') {
+    throw new Error('computeRuntimeAssetsSnapshot requires explicit sourceRoot');
+  }
+  const absRoot = resolve(sourceRoot);
+  if (!existsSync(absRoot)) {
+    throw new Error(`computeRuntimeAssetsSnapshot: sourceRoot does not exist: ${absRoot}`);
+  }
+  const realRoot = realpathSync(absRoot);
+  const explicitPaths = Array.isArray(includedPaths) && includedPaths.length > 0;
+  const candidatePaths = explicitPaths
+    ? includedPaths
+    : DEFAULT_RUNTIME_ASSET_INPUT_PATHS.filter((rel) => existsSync(resolve(realRoot, rel)));
+
+  if (candidatePaths.length === 0) {
+    if (required) {
+      throw new Error(
+        `Required runtime assets not found under ${realRoot} (checked: ${DEFAULT_RUNTIME_ASSET_INPUT_PATHS.join(', ')})`
+      );
+    }
+    const gitState = inspectGitState(realRoot);
+    return {
+      present: false,
+      sourceRoot: realRoot,
+      gitHead: gitState.gitHead || null,
+      includedPaths: [],
+      fileCount: 0,
+      symlinkCount: 0,
+      treeSha256: null,
+      closureDirty: false,
+      dirtyFilesInClosure: [],
+    };
+  }
+
+  const snap = computeSourceInputsSnapshot({
+    sourceRoot: realRoot,
+    includedPaths: candidatePaths,
+    closureKind: 'lakeport-runtime-assets-v1',
+  });
+  return {
+    present: true,
+    sourceRoot: snap.sourceRoot,
+    gitHead: snap.gitHead,
+    includedPaths: snap.includedPaths,
+    fileCount: snap.fileCount,
+    symlinkCount: snap.symlinkCount,
+    treeSha256: snap.inputTreeSha256,
+    closureDirty: snap.closureDirty,
+    dirtyFilesInClosure: snap.dirtyFilesInClosure,
+  };
+}
+
+/**
  * Inspects the state of a declared binary output path before or after a build.
  */
 export function inspectBinarySnapshot(filePath) {
@@ -549,18 +613,26 @@ export function buildTrustBoundary({
   sourceTreeDirty = null,
   closureDirty = null,
   sourceBindingMode = SOURCE_BINDING_MODES.EXACT_COMMIT,
+  runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.EXACT_MATCH,
+  runtimeAssetsDrift = false,
   liveBinaryDigestVerified = false,
   liveLogFilesVerified = false,
 }) {
   const isObserved = captureMode === RECEIPT_CAPTURE_MODES.OBSERVED_BUILD_CAPTURE;
+  const eligibleForFinal = isObserved && !runtimeAssetsDrift;
+  const driftNote = runtimeAssetsDrift
+    ? ' Cross-revision runtime assets differ from CLI capture commit (explicit-drift-diagnostic); explicitly ineligible for --require-final.'
+    : '';
   return {
     kind: isObserved
       ? TRUST_BOUNDARY_KINDS.OBSERVED_LOCAL_BUILD_RECEIPT
       : TRUST_BOUNDARY_KINDS.OPERATOR_ASSERTED_LOCAL_RECEIPT,
     captureMode,
     cryptographicallySigned: false,
-    eligibleForFinal: isObserved,
+    eligibleForFinal,
     sourceBindingMode,
+    runtimeAssetBindingMode,
+    runtimeAssetsDrift: Boolean(runtimeAssetsDrift),
     sourceTreeDirty,
     closureDirty,
     verifies: {
@@ -569,6 +641,7 @@ export function buildTrustBoundary({
       liveLogFilesVerified: Boolean(liveLogFilesVerified),
       sourceHeadMatchesCapturedRepo: isObserved,
       inputClosureUnchangedDuringBuild: isObserved,
+      runtimeAssetsMatchCliCapture: !runtimeAssetsDrift,
       buildCommandObservedExitZero: isObserved,
       compilerExecutablesHashed: isObserved,
     },
@@ -584,9 +657,9 @@ export function buildTrustBoundary({
       'Independent Lean kernel proof replay or formal verification of the compiled CLI executable.',
       'Bit-for-bit deterministic build reproducibility across different hosts or toolchains.',
     ],
-    limitation: isObserved
+    limitation: (isObserved
       ? 'Unsigned local observed-build-capture receipt produced by executing structured argv without shell interpolation and hashing declared source inputs, compiler executables, logs, and output binary. Not a cryptographically signed attestation (SLSA/Sigstore) and does not prove compiler semantics or Lean verification.'
-      : 'Operator-asserted post-hoc manual receipt: the harness did NOT observe execution of the build command. Explicitly ineligible for --require-final benchmark admission.',
+      : 'Operator-asserted post-hoc manual receipt: the harness did NOT observe execution of the build command. Explicitly ineligible for --require-final benchmark admission.') + driftNote,
   };
 }
 
@@ -764,6 +837,10 @@ export async function captureCliBuild({
     );
   }
 
+  const runtimeAssetsBefore = computeRuntimeAssetsSnapshot({
+    sourceRoot: absSourceRoot,
+  });
+
   const outputBefore = inspectBinarySnapshot(effectiveOutputPath);
 
   const captureId = `capture-${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
@@ -879,6 +956,14 @@ export async function captureCliBuild({
     sourceBefore.inputTreeSha256 !== sourceAfter.inputTreeSha256 ||
     JSON.stringify(sourceBefore.dirtyFilesInClosure) !== JSON.stringify(sourceAfter.dirtyFilesInClosure);
 
+  const runtimeAssetsAfter = computeRuntimeAssetsSnapshot({
+    sourceRoot: absSourceRoot,
+    includedPaths: runtimeAssetsBefore.present ? runtimeAssetsBefore.includedPaths : null,
+  });
+  const runtimeAssetsChangedDuringBuild =
+    runtimeAssetsBefore.present !== runtimeAssetsAfter.present ||
+    runtimeAssetsBefore.treeSha256 !== runtimeAssetsAfter.treeSha256;
+
   const outputAfter = inspectBinarySnapshot(effectiveOutputPath);
   let versionOutput = '';
   let versionCheckError = null;
@@ -937,6 +1022,29 @@ export async function captureCliBuild({
       },
       changedDuringBuild,
     },
+    runtimeAssets: runtimeAssetsBefore.present
+      ? {
+          sourceRoot: absSourceRoot,
+          includedPaths: runtimeAssetsBefore.includedPaths,
+          before: {
+            gitHead: runtimeAssetsBefore.gitHead,
+            closureDirty: runtimeAssetsBefore.closureDirty,
+            dirtyFilesInClosure: runtimeAssetsBefore.dirtyFilesInClosure,
+            treeSha256: runtimeAssetsBefore.treeSha256,
+            fileCount: runtimeAssetsBefore.fileCount,
+            symlinkCount: runtimeAssetsBefore.symlinkCount,
+          },
+          after: {
+            gitHead: runtimeAssetsAfter.gitHead,
+            closureDirty: runtimeAssetsAfter.closureDirty,
+            dirtyFilesInClosure: runtimeAssetsAfter.dirtyFilesInClosure,
+            treeSha256: runtimeAssetsAfter.treeSha256,
+            fileCount: runtimeAssetsAfter.fileCount,
+            symlinkCount: runtimeAssetsAfter.symlinkCount,
+          },
+          changedDuringBuild: runtimeAssetsChangedDuringBuild,
+        }
+      : null,
     toolchain: {
       compiler: resolvedCompilerLabel,
       leanVersion: leanCompiler?.versionOutput || tc.content.leanVersion || null,
@@ -999,6 +1107,11 @@ export async function captureCliBuild({
   if (changedDuringBuild) {
     failureReasons.push(
       `source inputs changed during build capture (gitHead ${sourceBefore.gitHead} -> ${sourceAfter.gitHead}, inputTreeSha256 ${sourceBefore.inputTreeSha256} -> ${sourceAfter.inputTreeSha256})`
+    );
+  }
+  if (runtimeAssetsChangedDuringBuild) {
+    failureReasons.push(
+      `runtime assets changed during build capture (${runtimeAssetsBefore.treeSha256} -> ${runtimeAssetsAfter.treeSha256})`
     );
   }
   if (!outputAfter.exists || !outputAfter.isFile) {
@@ -1182,6 +1295,10 @@ export function createCliBuildReceipt({
   const compilerExecutables = Array.isArray(toolchain.compilerExecutables)
     ? toolchain.compilerExecutables
     : [];
+  const runtimeAssetsSnap =
+    resolvedSourceRoot && existsSync(resolvedSourceRoot)
+      ? computeRuntimeAssetsSnapshot({ sourceRoot: resolvedSourceRoot })
+      : { present: false };
 
   return {
     schemaVersion: CLI_RECEIPT_SCHEMA_VERSION,
@@ -1197,6 +1314,22 @@ export function createCliBuildReceipt({
     sourceTreeSha256: resolvedSourceInputs?.before?.inputTreeSha256 || null,
     sourceTreeDirty,
     sourceInputs: resolvedSourceInputs,
+    runtimeAssets: runtimeAssetsSnap.present
+      ? {
+          sourceRoot: runtimeAssetsSnap.sourceRoot,
+          includedPaths: runtimeAssetsSnap.includedPaths,
+          before: {
+            gitHead: runtimeAssetsSnap.gitHead,
+            closureDirty: runtimeAssetsSnap.closureDirty,
+            dirtyFilesInClosure: runtimeAssetsSnap.dirtyFilesInClosure,
+            treeSha256: runtimeAssetsSnap.treeSha256,
+            fileCount: runtimeAssetsSnap.fileCount,
+            symlinkCount: runtimeAssetsSnap.symlinkCount,
+          },
+          after: null,
+          changedDuringBuild: null,
+        }
+      : null,
     toolchain: {
       compiler: typeof toolchain.compiler === 'string' && toolchain.compiler.trim()
         ? toolchain.compiler.trim()
@@ -1287,7 +1420,10 @@ export function validateCliBuildReceipt(
     expectedToolchainManifestSha256 = null,
     expectedInputClosureSha256 = null,
     expectedInputClosurePaths = null,
+    expectedRuntimeAssetsSha256 = null,
+    expectedRuntimeAssetsPaths = null,
     allowInputClosureReuse = false,
+    allowRuntimeAssetDrift = false,
     requireObservedCapture = false,
     requireFinal = false,
     verifyLogFiles = false,
@@ -1299,6 +1435,8 @@ export function validateCliBuildReceipt(
       ok: false,
       errors: ['cli_receipt: receipt must be a JSON object'],
       sourceBindingMode: null,
+      runtimeAssetBindingMode: null,
+      runtimeAssetsDrift: false,
     };
   }
 
@@ -1503,6 +1641,68 @@ export function validateCliBuildReceipt(
     }
     if (si?.before?.closureDirty === true || si?.after?.closureDirty === true) {
       errors.push('cli_receipt: --require-final rejects dirty CLI input closure (closureDirty=true)');
+    }
+  }
+
+  // Runtime assets (web-runtime / host C) hash binding & drift admission/rejection
+  let runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.UNBOUND_NOT_APPLICABLE;
+  let runtimeAssetsDrift = false;
+  const ra = receipt.runtimeAssets;
+  if (ra !== null && ra !== undefined) {
+    if (typeof ra !== 'object' || Array.isArray(ra)) {
+      errors.push('cli_receipt: malformed runtimeAssets object');
+    } else {
+      const recRaSha = ra.before?.treeSha256 || ra.treeSha256 || null;
+      if (typeof recRaSha !== 'string' || !SHA256_RE.test(recRaSha)) {
+        errors.push(`cli_receipt: invalid runtimeAssets.before.treeSha256 (${recRaSha})`);
+      }
+      if (ra.changedDuringBuild === true) {
+        errors.push('cli_receipt: runtimeAssets changed during build (changedDuringBuild=true)');
+      }
+      if (isObserved && ra.after && ra.before?.treeSha256 && ra.after.treeSha256 !== ra.before.treeSha256) {
+        errors.push(
+          `cli_receipt: runtimeAssets changed during observed build (${ra.before.treeSha256} -> ${ra.after.treeSha256})`
+        );
+      }
+      if (requireFinal && (ra.before?.closureDirty === true || ra.after?.closureDirty === true)) {
+        errors.push('cli_receipt: --require-final rejects dirty runtimeAssets closure');
+      }
+      if (typeof expectedRuntimeAssetsSha256 === 'string' && SHA256_RE.test(expectedRuntimeAssetsSha256)) {
+        const pathsMatch =
+          !expectedRuntimeAssetsPaths ||
+          !Array.isArray(ra.includedPaths) ||
+          JSON.stringify([...expectedRuntimeAssetsPaths].sort()) ===
+            JSON.stringify([...ra.includedPaths].sort());
+        if (recRaSha === expectedRuntimeAssetsSha256 && pathsMatch) {
+          runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.EXACT_MATCH;
+        } else if (allowRuntimeAssetDrift === true && !requireFinal) {
+          runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.EXPLICIT_DRIFT_DIAGNOSTIC;
+          runtimeAssetsDrift = true;
+        } else {
+          errors.push(
+            `cli_receipt: runtime assets digest mismatch — live repo runtime assets (${expectedRuntimeAssetsSha256}) != receipt runtime assets (${recRaSha})` +
+              (requireFinal
+                ? ' (--require-final forbids cross-revision runtime-asset drift; rebuild CLI on the exact target commit)'
+                : ' (pass --allow-runtime-asset-drift only for explicitly non-final diagnostic bootstrap runs)')
+          );
+        }
+      } else if (typeof recRaSha === 'string' && SHA256_RE.test(recRaSha)) {
+        runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.EXACT_MATCH;
+      }
+    }
+  } else if (
+    sourceBindingMode === SOURCE_BINDING_MODES.EXACT_INPUT_CLOSURE_REUSE &&
+    typeof expectedRuntimeAssetsSha256 === 'string' &&
+    SHA256_RE.test(expectedRuntimeAssetsSha256)
+  ) {
+    // Receipt predates runtimeAssets capture while executing on a different commit with live runtime assets.
+    if (allowRuntimeAssetDrift === true && !requireFinal) {
+      runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.EXPLICIT_DRIFT_DIAGNOSTIC;
+      runtimeAssetsDrift = true;
+    } else {
+      errors.push(
+        'cli_receipt: input-closure reuse across commits with live runtime assets requires receipt.runtimeAssets digest match (pass --allow-runtime-asset-drift only for non-final diagnostic runs; --require-final requires exact runtime-asset binding)'
+      );
     }
   }
 
@@ -1718,19 +1918,23 @@ export function validateCliBuildReceipt(
     ok: errors.length === 0,
     errors,
     sourceBindingMode,
+    runtimeAssetBindingMode,
+    runtimeAssetsDrift,
   };
 }
 
 /**
  * Creates a read-only (`0o555`) immutable copy of the bound CLI binary inside
  * the disk-backed task directory, verifies its SHA-256 matches the bound digest,
- * and resolves `LAKEPORT_CLI_DIR` if the original binary sits alongside
- * `web-runtime/boot.mjs`.
+ * and resolves `LAKEPORT_CLI_DIR` from `selectedRepoDir/packages/lakeport-cli`
+ * first (falling back to the original CLI's sibling `web-runtime/boot.mjs` only
+ * when `selectedRepoDir` is not supplied or lacks `web-runtime/boot.mjs`).
  */
 export function createImmutableBoundCliCopy({
   cliPath,
   expectedCliSha256,
   expectedCliSizeBytes = null,
+  selectedRepoDir = null,
   taskDir,
   runLabel = 'run',
 }) {
@@ -1774,10 +1978,24 @@ export function createImmutableBoundCliCopy({
     );
   }
 
-  // If original CLI lives in <cliDir>/bin/<name> with sibling web-runtime/boot.mjs,
-  // export LAKEPORT_CLI_DIR so Toolchain.lean locates web-runtime identically.
-  const maybeCliDir = dirname(dirname(absCli));
-  const cliDirEnv = existsSync(join(maybeCliDir, 'web-runtime', 'boot.mjs')) ? maybeCliDir : null;
+  // Prefer the verified selectedRepoDir's packages/lakeport-cli so reused CLI
+  // binaries do NOT accidentally stage stale web-runtime assets from an older checkout.
+  let cliDirEnv = null;
+  let cliDirSource = null;
+  if (selectedRepoDir) {
+    const repoCliDir = join(resolve(selectedRepoDir), 'packages', 'lakeport-cli');
+    if (existsSync(join(repoCliDir, 'web-runtime', 'boot.mjs'))) {
+      cliDirEnv = realpathSync(repoCliDir);
+      cliDirSource = 'selected-repo-dir';
+    }
+  }
+  if (!cliDirEnv) {
+    const maybeCliDir = dirname(dirname(absCli));
+    if (existsSync(join(maybeCliDir, 'web-runtime', 'boot.mjs'))) {
+      cliDirEnv = realpathSync(maybeCliDir);
+      cliDirSource = 'cli-binary-sibling';
+    }
+  }
 
   return {
     originalCliPath: absCli,
@@ -1786,6 +2004,7 @@ export function createImmutableBoundCliCopy({
     sha256: copiedSha,
     sizeBytes: copiedSize,
     cliDirEnv,
+    cliDirSource,
     cleanup() {
       try {
         if (existsSync(snapshotPath)) chmodSync(snapshotPath, 0o700);

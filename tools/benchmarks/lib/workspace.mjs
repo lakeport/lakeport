@@ -24,12 +24,14 @@ import { assertBoundedJobs, assertDiskBackedPath } from './resources.mjs';
 import {
   CACHE_POLICIES,
   EVIDENCE_CLASSES,
+  RUNTIME_ASSET_BINDING_MODES,
   SOURCE_BINDING_MODES,
   TRUST_BOUNDARY_KINDS,
 } from './schema.mjs';
 import {
   buildTrustBoundary,
   captureCliBuild,
+  computeRuntimeAssetsSnapshot,
   computeSourceInputsSnapshot,
   createCliBuildReceipt,
   createImmutableBoundCliCopy,
@@ -49,6 +51,7 @@ import {
 export {
   buildTrustBoundary,
   captureCliBuild,
+  computeRuntimeAssetsSnapshot,
   computeSourceInputsSnapshot,
   createCliBuildReceipt,
   createImmutableBoundCliCopy,
@@ -68,8 +71,9 @@ export {
 const EXCLUDED_DIRS = new Set(['.git', '.lake', '.lakeport', 'dist', 'node_modules']);
 
 /**
- * Environment variables that could leak caller cache/job/poll policy into a
- * benchmark child process. Always stripped before applying the explicit policy.
+ * Environment variables that could leak caller cache/job/poll/repo/CLI/SDK
+ * policy into a benchmark child process. Always stripped before applying the
+ * explicit verified execution binding and cache policy.
  * Note: XDG_CACHE_HOME is intentionally NOT modified so compile lock identity
  * under ~/.cache/lakeport/locks/* remains intact.
  */
@@ -79,9 +83,24 @@ export const SANITIZED_CACHE_ENV_KEYS = Object.freeze([
   'LAKEPORT_RUNTIME_CACHE_DIR',
   'LAKEPORT_TASK_DIR',
   'EM_CACHE',
+  'EMCC_CORES',
+  'EMSDK',
   'LAKEPORT_LEAN_JOBS',
   'LAKEPORT_JOBS',
   'LAKEPORT_BENCH_POLL_MS',
+  'LAKEPORT_REPO',
+  'LAKEPORT_CLI_DIR',
+  'LAKEPORT_TOOLCHAIN_CONFIG',
+  'LAKEPORT_S3_TASK_CACHE',
+  'LAKEPORT_S3B_TASK_CACHE',
+  'LAKEPORT_OLEAN_BASE_SOURCE',
+  'LAKEPORT_CLOSURE_RELEASE_DIR',
+  'LAKEPORT_CLOSURE_ARCHIVE',
+  'LAKEPORT_STD_ARCHIVE',
+  'LAKEPORT_WEBRT_DIR',
+  'LAKEPORT_LEAN_TC_DIR',
+  'LAKEPORT_EMSDK_DIR',
+  'LAKEPORT_EM_CACHE_SOURCE',
 ]);
 
 /**
@@ -270,6 +289,7 @@ export function verifyCliBinding({
   toolchainManifestSha256 = null,
   repoDir = null,
   allowInputClosureReuse = false,
+  allowRuntimeAssetDrift = false,
   requireObservedCapture = false,
   requireFinal = false,
   verifyLogFiles = true,
@@ -321,7 +341,11 @@ export function verifyCliBinding({
   let receiptSha256 = null;
   let trustBoundary;
   let sourceBindingMode = SOURCE_BINDING_MODES.PROTOCOL_FIXTURE;
+  let runtimeAssetBindingMode = RUNTIME_ASSET_BINDING_MODES.UNBOUND_NOT_APPLICABLE;
+  let runtimeAssetsDrift = false;
   let liveSourceInputs = null;
+  let liveRuntimeAssets = null;
+  let selectedRepoDir = null;
 
   if (!isFixtureCli) {
     if (!cliReceiptPath) {
@@ -340,11 +364,21 @@ export function verifyCliBinding({
     }
     receiptSha256 = sha256File(receiptPath);
 
+    if (repoDir) {
+      const absRepo = resolve(repoDir);
+      if (!existsSync(absRepo)) {
+        throw new Error(`--repo-dir does not exist: ${absRepo}`);
+      }
+      selectedRepoDir = realpathSync(absRepo);
+    } else if (receipt?.sourceRoot && existsSync(receipt.sourceRoot)) {
+      selectedRepoDir = realpathSync(resolve(receipt.sourceRoot));
+    }
+
     let expectedInputClosureSha256 = null;
     let expectedInputClosurePaths = null;
     if (repoDir && receipt?.sourceInputs?.includedPaths?.length > 0) {
       liveSourceInputs = computeSourceInputsSnapshot({
-        sourceRoot: repoDir,
+        sourceRoot: selectedRepoDir,
         includedPaths: receipt.sourceInputs.includedPaths,
         closureKind: receipt.sourceInputs.closureKind || 'custom-paths',
       });
@@ -362,6 +396,17 @@ export function verifyCliBinding({
       expectedInputClosurePaths = liveSourceInputs.includedPaths;
     }
 
+    if (selectedRepoDir) {
+      liveRuntimeAssets = computeRuntimeAssetsSnapshot({
+        sourceRoot: selectedRepoDir,
+      });
+      if (liveRuntimeAssets.present && liveRuntimeAssets.closureDirty) {
+        throw new Error(
+          `Live runtime assets at selected repo (${selectedRepoDir}) have uncommitted dirty files (${liveRuntimeAssets.dirtyFilesInClosure.join(', ')}); commit or clean before binding`
+        );
+      }
+    }
+
     const check = validateCliBuildReceipt(receipt, {
       expectedCliSha256: cliSha256,
       expectedCliSizeBytes: st.size,
@@ -369,7 +414,10 @@ export function verifyCliBinding({
       expectedToolchainManifestSha256: expectedTcSha,
       expectedInputClosureSha256,
       expectedInputClosurePaths,
+      expectedRuntimeAssetsSha256: liveRuntimeAssets?.present ? liveRuntimeAssets.treeSha256 : null,
+      expectedRuntimeAssetsPaths: liveRuntimeAssets?.present ? liveRuntimeAssets.includedPaths : null,
       allowInputClosureReuse,
+      allowRuntimeAssetDrift,
       requireObservedCapture,
       requireFinal,
       verifyLogFiles,
@@ -379,6 +427,8 @@ export function verifyCliBinding({
     }
 
     sourceBindingMode = check.sourceBindingMode;
+    runtimeAssetBindingMode = check.runtimeAssetBindingMode;
+    runtimeAssetsDrift = Boolean(check.runtimeAssetsDrift);
 
     if (cliSourceSha && cliSourceSha.trim() !== receipt.sourceSha.trim()) {
       throw new Error(
@@ -391,6 +441,8 @@ export function verifyCliBinding({
       sourceTreeDirty: receipt.sourceTreeDirty,
       closureDirty: receipt.sourceInputs?.before?.closureDirty ?? receipt.sourceTreeDirty,
       sourceBindingMode,
+      runtimeAssetBindingMode,
+      runtimeAssetsDrift,
       liveBinaryDigestVerified: true,
       liveLogFilesVerified: Boolean(verifyLogFiles && receipt.buildOutput?.logPath),
     });
@@ -401,12 +453,15 @@ export function verifyCliBinding({
       cryptographicallySigned: false,
       eligibleForFinal: false,
       sourceBindingMode: SOURCE_BINDING_MODES.PROTOCOL_FIXTURE,
+      runtimeAssetBindingMode: RUNTIME_ASSET_BINDING_MODES.UNBOUND_NOT_APPLICABLE,
+      runtimeAssetsDrift: false,
       verifies: {
         binaryDigestMatchesReceipt: false,
         liveBinaryDigestVerified: false,
         liveLogFilesVerified: false,
         sourceHeadMatchesCapturedRepo: false,
         inputClosureUnchangedDuringBuild: false,
+        runtimeAssetsMatchCliCapture: false,
         buildCommandObservedExitZero: false,
         compilerExecutablesHashed: false,
       },
@@ -423,7 +478,11 @@ export function verifyCliBinding({
     sourceSha: sourceSha.trim(),
     cliSourceSha: receipt ? receipt.sourceSha.trim() : (cliSourceSha || sourceSha).trim(),
     sourceBindingMode,
+    runtimeAssetBindingMode,
+    runtimeAssetsDrift,
+    selectedRepoDir,
     liveSourceInputs,
+    liveRuntimeAssets,
     receiptPath,
     receiptSha256,
     receipt,
@@ -432,6 +491,95 @@ export function verifyCliBinding({
       ? EVIDENCE_CLASSES.PROTOCOL_FIXTURE
       : EVIDENCE_CLASSES.LAKEPORT_MEASURED,
     isLakeportTiming: !isFixtureCli,
+  };
+}
+
+/**
+ * Computes the explicit, verified child-process execution binding (`LAKEPORT_REPO`,
+ * `LAKEPORT_CLI_DIR`, `LAKEPORT_TOOLCHAIN_CONFIG`) for real Lakeport runs so
+ * disposable app builds and `lakeport dev` never fall back to ambient
+ * `LAKEPORT_REPO`, cached SDK repos, or an older CLI branch's `web-runtime`.
+ */
+export function resolveExecutionBinding({
+  cliBinding,
+  repoDir = null,
+  toolchainManifest = null,
+  boundCliCopy = null,
+}) {
+  if (!cliBinding?.isLakeportTiming) {
+    return {
+      isLakeportTiming: false,
+      repoDir: null,
+      cliDir: null,
+      cliDirSource: null,
+      toolchainConfigPath: null,
+      toolchainManifestSha256: toolchainManifest?.sha256 || null,
+      runtimeAssetBindingMode: RUNTIME_ASSET_BINDING_MODES.UNBOUND_NOT_APPLICABLE,
+      runtimeAssetsDrift: false,
+      runtimeAssets: null,
+      envVars: {},
+    };
+  }
+
+  const selectedRepoDir =
+    cliBinding.selectedRepoDir ||
+    (repoDir && existsSync(resolve(repoDir)) ? realpathSync(resolve(repoDir)) : null) ||
+    (cliBinding.receipt?.sourceRoot && existsSync(cliBinding.receipt.sourceRoot)
+      ? realpathSync(resolve(cliBinding.receipt.sourceRoot))
+      : null);
+
+  if (!selectedRepoDir || !existsSync(selectedRepoDir)) {
+    throw new Error(
+      `Real Lakeport execution requires an existing verified repo checkout (--repo-dir or receipt.sourceRoot); got '${selectedRepoDir}'`
+    );
+  }
+
+  let selectedCliDir = boundCliCopy?.cliDirEnv || null;
+  let cliDirSource = boundCliCopy?.cliDirSource || null;
+  const repoCliDir = join(selectedRepoDir, 'packages', 'lakeport-cli');
+  if (existsSync(join(repoCliDir, 'web-runtime', 'boot.mjs'))) {
+    selectedCliDir = realpathSync(repoCliDir);
+    cliDirSource = 'selected-repo-dir';
+  } else if (!selectedCliDir) {
+    const fallbackCliDir = dirname(dirname(resolve(cliBinding.cliPath)));
+    if (existsSync(join(fallbackCliDir, 'web-runtime', 'boot.mjs'))) {
+      selectedCliDir = realpathSync(fallbackCliDir);
+      cliDirSource = 'cli-binary-sibling';
+    }
+  }
+
+  const toolchainConfigPath =
+    toolchainManifest?.path && existsSync(toolchainManifest.path)
+      ? realpathSync(resolve(toolchainManifest.path))
+      : null;
+
+  const envVars = {
+    LAKEPORT_REPO: selectedRepoDir,
+  };
+  if (selectedCliDir) {
+    envVars.LAKEPORT_CLI_DIR = selectedCliDir;
+  }
+  if (toolchainConfigPath) {
+    envVars.LAKEPORT_TOOLCHAIN_CONFIG = toolchainConfigPath;
+  }
+
+  return {
+    isLakeportTiming: true,
+    repoDir: selectedRepoDir,
+    cliDir: selectedCliDir,
+    cliDirSource,
+    toolchainConfigPath,
+    toolchainManifestSha256: toolchainManifest?.sha256 || null,
+    runtimeAssetBindingMode: cliBinding.runtimeAssetBindingMode || RUNTIME_ASSET_BINDING_MODES.UNBOUND_NOT_APPLICABLE,
+    runtimeAssetsDrift: Boolean(cliBinding.runtimeAssetsDrift),
+    runtimeAssets: cliBinding.liveRuntimeAssets?.present
+      ? {
+          includedPaths: cliBinding.liveRuntimeAssets.includedPaths,
+          fileCount: cliBinding.liveRuntimeAssets.fileCount,
+          treeSha256: cliBinding.liveRuntimeAssets.treeSha256,
+        }
+      : null,
+    envVars,
   };
 }
 
@@ -469,11 +617,12 @@ export function getIsolatedCacheDir(taskDir, runLabel) {
 /**
  * Builds a sanitized child process environment for a given cache policy.
  * Guarantees:
- * - Conflicting caller cache/job/poll env vars are stripped before applying policy
- *   so inherited shell environment cannot silently break cache policy truth.
+ * - Conflicting caller cache/job/poll/repo/CLI/toolchain/SDK env vars are
+ *   stripped before applying verified execution bindings and cache policy so
+ *   inherited shell environment cannot silently hijack repo/SDK/cache truth.
  * - XDG_CACHE_HOME is NOT modified, preserving compile lock identity.
  * - TMPDIR is disk-backed under taskDir/tmp (never /dev/shm).
- * - Compiler jobs capped via LAKEPORT_LEAN_JOBS and LAKEPORT_JOBS <= maxJobs (<= 4).
+ * - Compiler jobs capped via LAKEPORT_LEAN_JOBS, LAKEPORT_JOBS, and EMCC_CORES <= maxJobs (<= 4).
  * - Shared caches are NEVER deleted; cold policies instead disable shared
  *   Lean/Wasm object cache lookups and (for cold-all-isolated) redirect
  *   LAKEPORT_RUNTIME_CACHE_DIR + LAKEPORT_TASK_DIR to disposable subdirs.
@@ -483,6 +632,7 @@ export function buildChildEnv({
   taskDir,
   maxJobs,
   runLabel,
+  isolatedCacheDir = null,
   extraEnv = {},
   baseEnv = process.env,
 }) {
@@ -507,13 +657,14 @@ export function buildChildEnv({
   env.TMP = tmpDir;
   env.LAKEPORT_LEAN_JOBS = String(boundedJobs);
   env.LAKEPORT_JOBS = String(boundedJobs);
+  env.EMCC_CORES = String(boundedJobs);
 
   if (policy.disablesSharedCaches) {
     env.LAKEPORT_NO_SHARED_LEAN_CACHE = '1';
     env.LAKEPORT_NO_SHARED_OBJ_CACHE = '1';
   }
   if (policy.usesIsolatedRuntimeCache) {
-    const isoRoot = getIsolatedCacheDir(safeTaskDir, runLabel);
+    const isoRoot = isolatedCacheDir || getIsolatedCacheDir(safeTaskDir, runLabel);
     const isoRuntime = join(isoRoot, 'runtime-cache');
     const isoTask = join(isoRoot, 'cli-task');
     mkdirSync(isoRuntime, { recursive: true });
