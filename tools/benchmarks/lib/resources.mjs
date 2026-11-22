@@ -182,6 +182,55 @@ export function listDescendantPids(rootPid) {
 }
 
 /**
+ * Terminates a process and all of its descendants (bottom-up), escalating from
+ * SIGTERM to SIGKILL if processes remain alive after graceMs.
+ */
+export async function killProcessTree(rootPid, { graceMs = 2000, detachedGroup = false } = {}) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) return;
+
+  const tryKill = (pid, sig) => {
+    try {
+      process.kill(pid, sig);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const isAlive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const initialPids = listDescendantPids(rootPid).reverse();
+  if (detachedGroup) {
+    tryKill(-rootPid, 'SIGTERM');
+  }
+  for (const pid of initialPids) {
+    tryKill(pid, 'SIGTERM');
+  }
+
+  const deadline = Date.now() + Math.max(50, graceMs);
+  while (Date.now() < deadline) {
+    const alive = listDescendantPids(rootPid).filter(isAlive);
+    if (alive.length === 0) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  const remaining = listDescendantPids(rootPid).reverse();
+  if (detachedGroup) {
+    tryKill(-rootPid, 'SIGKILL');
+  }
+  for (const pid of remaining) {
+    tryKill(pid, 'SIGKILL');
+  }
+}
+
+/**
  * Periodically samples RSS across a root PID and its descendants.
  */
 export function createProcessTreeRssTracker(rootPid, intervalMs = 50) {

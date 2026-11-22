@@ -104,7 +104,12 @@ export function bootFixtureApp(initialCandidate) {
     stateSpan.setAttribute('data-bench-state', 'true');
     stateSpan.textContent = String(state.count);
 
+    const stepSpan = document.createElement('span');
+    stepSpan.setAttribute('data-bench-step-delta', 'true');
+    stepSpan.textContent = String(state.stepDelta);
+
     const input = document.createElement('input');
+    input.id = 'bench-input';
     input.setAttribute('data-bench-id', 'bench-input');
     input.value = prevInteractive ? prevInteractive.inputValue : 'lakeport-state-probe';
     input.addEventListener('compositionstart', () => {
@@ -120,6 +125,7 @@ export function bootFixtureApp(initialCandidate) {
     });
 
     const scroller = document.createElement('div');
+    scroller.id = 'bench-scroll';
     scroller.setAttribute('data-bench-id', 'bench-scroll');
     const inner = document.createElement('div');
     inner.className = 'scroll-inner';
@@ -130,7 +136,7 @@ export function bootFixtureApp(initialCandidate) {
     probe.setAttribute('data-bench-style-probe', 'true');
     probe.textContent = 'probe';
 
-    main.append(viewSpan, logicSpan, btn, stateSpan, input, scroller, probe);
+    main.append(viewSpan, logicSpan, btn, stateSpan, stepSpan, input, scroller, probe);
     root.replaceChildren(main);
     document.documentElement.dataset.lpGen = String(state.generation);
     restoreInteractiveState(prevInteractive);
@@ -140,18 +146,20 @@ export function bootFixtureApp(initialCandidate) {
     const t0 = performance.now();
     const link = document.querySelector('link[data-lakeport-css]');
     const nextHref = `./bundle.css?v=${msg.sha256.slice(0, 12)}-${Date.now()}`;
+    let tAttrDone = t0;
     await new Promise((resolve) => {
       const done = () => resolve();
       link.addEventListener('load', done, { once: true });
       link.addEventListener('error', done, { once: true });
       link.setAttribute('href', nextHref);
+      tAttrDone = performance.now();
     });
-    const t1 = performance.now();
+    const tLoadDone = performance.now();
     window.__LP_BENCH_OBSERVER__?.recordHmrPhase({
       kind: 'css',
-      transferMs: Math.max(0, t1 - t0),
-      publishMs: Math.max(0, t1 - t0),
-      domMutatedEpochMs: performance.timeOrigin + performance.now(),
+      transferMs: Math.max(0, tLoadDone - tAttrDone),
+      publishMs: Math.max(0, tAttrDone - t0),
+      domMutatedEpochMs: performance.timeOrigin + tLoadDone,
       transferBytes: msg.cssBytes || 0,
     });
   }

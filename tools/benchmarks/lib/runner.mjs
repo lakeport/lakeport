@@ -4,8 +4,12 @@
  * - p50/p95 edit-to-render across CSS, view.lp, Lean logic+proof, target-specific
  * - edit failure retains old checked generation
  * - slow proof retains old checked generation (responsive while checking)
- * - IME composition deferral + supersession
+ * - IME composition deferral + supersession (synthetic CDP DOM events, never claimed as physical OS IME)
  * - target restart vs live HMR classification
+ *
+ * Supports BOTH:
+ * - Real Lakeport CLI (`packages/lakeport-cli`) + `window.__LAKEPORT__` (`boot.mjs`)
+ * - Bounded self-contained protocol fixture (`--non-lakeport-fixture`, stamped NOT Lakeport timings)
  *
  * Writes every sample durably to `samples.jsonl` immediately on completion so
  * interrupted runs can resume cleanly via `--resume` without synthetic backfill.
@@ -14,11 +18,11 @@
 import { spawn } from 'node:child_process';
 import {
   appendFileSync,
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
   openSync,
-  fsyncSync,
-  closeSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -35,27 +39,34 @@ import {
   assertDiskBackedPath,
   assertResourceBudgets,
   createProcessTreeRssTracker,
+  killProcessTree,
   measureArtifactBytes,
   measureDirBytes,
   readProcRssKiB,
 } from './resources.mjs';
 import {
   ALL_CLASSES,
+  BROWSER_MEASURABLE_TARGETS,
   BUILD_CLASSES,
   CACHE_POLICIES,
   CANONICAL_PHASES,
   EDIT_CLASSES,
   HARNESS_SCHEMA_VERSION,
+  IME_INPUT_SEMANTICS,
   LIFECYCLE_SCENARIO_CLASSES,
   PRESENTATION_SEMANTICS,
+  REAL_CLI_DEV_POLL_MS,
+  SUPPORTED_TARGETS,
   emptyCacheStats,
   makePhaseEntry,
 } from './schema.mjs';
 import { round3, summarizeDistribution } from './stats.mjs';
 import { loadRunDir, validateRunData } from './validator.mjs';
 import {
+  assertDisjointWorkspacePaths,
   buildChildEnv,
   createDisposableProjectCopy,
+  getIsolatedCacheDir,
   hashSourceTree,
   loadToolchainManifest,
   verifyCliBinding,
@@ -81,14 +92,63 @@ function writeJsonDurable(filePath, obj) {
   writeFileSync(filePath, txt, 'utf8');
 }
 
-function runSubprocess({ cmd, args, cwd, env, timeoutMs = 600000 }) {
+function createCleanupRegistry() {
+  const activePids = new Map();
+  const cleanupHooks = new Set();
+  const disposableDirs = new Set();
+
+  return {
+    trackPid(pid, detachedGroup = true) {
+      if (Number.isInteger(pid) && pid > 1) activePids.set(pid, detachedGroup);
+    },
+    untrackPid(pid) {
+      activePids.delete(pid);
+    },
+    trackDir(dirPath) {
+      if (dirPath) disposableDirs.add(dirPath);
+    },
+    untrackDir(dirPath) {
+      disposableDirs.delete(dirPath);
+    },
+    addHook(fn) {
+      cleanupHooks.add(fn);
+      return () => cleanupHooks.delete(fn);
+    },
+    async cleanupAll() {
+      const hooks = [...cleanupHooks];
+      cleanupHooks.clear();
+      for (const fn of hooks) {
+        try {
+          await fn();
+        } catch {}
+      }
+      const pids = [...activePids.entries()];
+      activePids.clear();
+      await Promise.all(
+        pids.map(([pid, detachedGroup]) =>
+          killProcessTree(pid, { graceMs: 1500, detachedGroup }).catch(() => {})
+        )
+      );
+      for (const dir of [...disposableDirs]) {
+        disposableDirs.delete(dir);
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch {}
+      }
+    },
+  };
+}
+
+function runSubprocess({ cmd, args, cwd, env, timeoutMs = 600000, cleanupRegistry = null }) {
   return new Promise((resolvePromise) => {
     const t0 = nodeMonotonicMs();
     const proc = spawn(cmd, args, {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
     });
+    cleanupRegistry?.trackPid(proc.pid, true);
     const rssTracker = createProcessTreeRssTracker(proc.pid, 40);
     let stdout = '';
     let stderr = '';
@@ -96,14 +156,14 @@ function runSubprocess({ cmd, args, cwd, env, timeoutMs = 600000 }) {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      try { proc.kill('SIGTERM'); } catch {}
-      setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} }, 2000);
+      killProcessTree(proc.pid, { graceMs: 2000, detachedGroup: true }).catch(() => {});
     }, timeoutMs);
 
     proc.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
     proc.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
     proc.on('close', (code, signal) => {
       clearTimeout(timer);
+      cleanupRegistry?.untrackPid(proc.pid);
       const t1 = nodeMonotonicMs();
       const rss = rssTracker.stop();
       resolvePromise({
@@ -131,9 +191,16 @@ function parseBuildManifest(projectDir, target) {
   }
 }
 
-function extractCacheStatsFromBuildManifest(bm) {
+/**
+ * Parses BOTH the real Lakeport CLI `build-manifest.json` schema
+ * (`phases.lean.pruned_obsolete_artifacts`, `phases.object_cache` object with
+ * `{ hits, fast_hits, shared_hits, misses, objects }`, `pipeline.tailwindActive`)
+ * and legacy/fixture fields cleanly without fabricating counts.
+ */
+export function extractCacheStatsFromBuildManifest(bm) {
   const stats = emptyCacheStats();
   if (!bm || typeof bm !== 'object') return stats;
+
   const leanMods = bm.phases?.lean?.modules;
   if (leanMods && typeof leanMods === 'object') {
     for (const [modName, row] of Object.entries(leanMods)) {
@@ -148,35 +215,70 @@ function extractCacheStatsFromBuildManifest(bm) {
       }
     }
   }
-  if (Array.isArray(bm.phases?.lean?.removed_artifacts)) {
+
+  if (Array.isArray(bm.phases?.lean?.pruned_obsolete_artifacts)) {
+    stats.removedArtifacts = bm.phases.lean.pruned_obsolete_artifacts;
+  } else if (Array.isArray(bm.phases?.lean?.removed_artifacts)) {
     stats.removedArtifacts = bm.phases.lean.removed_artifacts;
   }
-  if (bm.objectCache && typeof bm.objectCache === 'object') {
-    stats.objHits = Number(bm.objectCache.hits || 0);
-    stats.objMisses = Number(bm.objectCache.misses || 0);
-  }
-  if (Array.isArray(bm.phases?.object_cache)) {
-    let shared = 0;
-    for (const row of bm.phases.object_cache) {
-      if (row?.shared_runtime_cache) shared++;
+
+  const oc = bm.phases?.object_cache;
+  if (oc && typeof oc === 'object' && !Array.isArray(oc)) {
+    // Real Lakeport CLI schema (WasmCache.lean:415-422, 519-536):
+    // `shared_hits` is a subset of `hits`.
+    const sharedHits = Number(oc.shared_hits || 0);
+    const totalHits = Number(oc.hits || 0);
+    stats.objSharedHits = sharedHits;
+    stats.objHits = Math.max(0, totalHits - sharedHits);
+    stats.objMisses = Number(oc.misses || 0);
+  } else {
+    if (bm.objectCache && typeof bm.objectCache === 'object') {
+      stats.objHits = Number(bm.objectCache.hits || 0);
+      stats.objMisses = Number(bm.objectCache.misses || 0);
     }
-    stats.objSharedHits = shared;
+    if (Array.isArray(oc)) {
+      let shared = 0;
+      for (const row of oc) {
+        if (row?.shared_runtime_cache) shared++;
+      }
+      stats.objSharedHits = shared;
+      stats.objHits = Math.max(0, stats.objHits - shared);
+    }
   }
+
   if (typeof bm.phases?.tailwind?.cached === 'boolean') {
     stats.tailwindHit = bm.phases.tailwind.cached;
+  } else if (typeof bm.pipeline?.tailwindActive === 'boolean') {
+    stats.tailwindHit = bm.pipeline.tailwindActive ? null : false;
   }
   return stats;
 }
 
-function mapBuildManifestPhaseTimings(bm) {
+/**
+ * Real Lakeport CLI emits `phase_timings: [{ phase, duration_ms, detail }]`
+ * (`Build/Common.lean:226`, `WebBuild.lean:1098`).
+ */
+export function mapBuildManifestPhaseTimings(bm) {
   const out = {};
-  if (!bm || !Array.isArray(bm.phaseTimings)) return out;
-  for (const row of bm.phaseTimings) {
+  const list = Array.isArray(bm?.phase_timings)
+    ? bm.phase_timings
+    : Array.isArray(bm?.phaseTimings)
+      ? bm.phaseTimings
+      : [];
+  for (const row of list) {
     if (row && typeof row.phase === 'string' && typeof row.duration_ms === 'number') {
       out[row.phase] = row.duration_ms;
     }
   }
   return out;
+}
+
+function removeDirSafe(dirPath, cleanupRegistry = null) {
+  if (!dirPath) return;
+  cleanupRegistry?.untrackDir(dirPath);
+  try {
+    rmSync(dirPath, { recursive: true, force: true });
+  } catch {}
 }
 
 async function runBuildClass({
@@ -191,119 +293,223 @@ async function runBuildClass({
   profile,
   cachePolicy,
   maxJobs,
+  cleanupRegistry = null,
 }) {
   const isWarm = className === 'warm_build';
-  const effectivePolicy = isWarm
-    ? (cachePolicy === 'cold-all-isolated' ? 'warm-project' : cachePolicy)
-    : cachePolicy;
+  const policyDef = CACHE_POLICIES[cachePolicy];
 
+  // Determine honest per-class policy behavior without silently leaking shared caches:
+  // - cold_build: ALWAYS runs on a fresh disposable project copy per repeat.
+  //   Under cold-project / cold-all-isolated, shared caches are disabled; under
+  //   cold-all-isolated, each repeat gets its own isolated runtime/task cache dir
+  //   that is deleted immediately after the repeat.
+  // - warm_build:
+  //   - warm-shared: unmeasured warmup populates shared caches on a separate copy
+  //     (then deleted); each measured repeat runs on a FRESH disposable project copy
+  //     with shared caches enabled.
+  //   - warm-project: unmeasured warmup builds persistent warmCopyDir; measured repeats
+  //     reuse warmCopyDir + untouched shared caches.
+  //   - cold-project / cold-all-isolated: warm_build uses a persistent warmCopyDir
+  //     with shared caches disabled (and for cold-all-isolated a dedicated per-class
+  //     isolated runtime cache dir shared only between warmup and warm_build repeats,
+  //     deleted right after), recorded transparently as cachePolicy='warm-project' with
+  //     warmScope noting shared caches stayed disabled.
   let warmCopyDir = null;
-  if (isWarm) {
-    warmCopyDir = createDisposableProjectCopy({
-      projectDir,
-      taskDir,
-      label: `${className}-shared-copy`,
-    });
-    // Explicit warmup build before measuring warm repeats.
-    const warmEnv = buildChildEnv({
+  let warmClassIsolatedCacheDir = null;
+  const effectivePolicy = !isWarm
+    ? cachePolicy
+    : cachePolicy === 'warm-shared'
+      ? 'warm-shared'
+      : 'warm-project';
+  const warmDisablesShared = isWarm && policyDef.disablesSharedCaches;
+  const warmUsesIsolatedRuntime = isWarm && policyDef.usesIsolatedRuntimeCache;
+
+  const buildWarmEnv = (runLabel) => {
+    if (warmUsesIsolatedRuntime) {
+      return buildChildEnv({
+        cachePolicy: 'cold-all-isolated',
+        taskDir,
+        maxJobs,
+        runLabel,
+        isolatedCacheDir: warmClassIsolatedCacheDir,
+      });
+    }
+    if (warmDisablesShared) {
+      return buildChildEnv({
+        cachePolicy: 'cold-project',
+        taskDir,
+        maxJobs,
+        runLabel,
+      });
+    }
+    return buildChildEnv({
       cachePolicy: effectivePolicy,
       taskDir,
       maxJobs,
-      runLabel: `${className}-warmup`,
+      runLabel,
     });
-    const warmArgs = ['build', target, warmCopyDir];
-    if (profile === 'release') warmArgs.push('--release');
-    const warmRes = await runSubprocess({
-      cmd: cliBinding.cliPath,
-      args: warmArgs,
-      cwd: warmCopyDir,
-      env: warmEnv,
-    });
-    if (warmRes.exitCode !== 0) {
-      throw new Error(
-        `Warmup build failed (exit=${warmRes.exitCode}): ${warmRes.stderr.slice(-500)}`
-      );
-    }
-  }
+  };
 
-  for (let i = 0; i < repeats; i++) {
-    const key = `${className}:${i}`;
-    if (completedSet.has(key)) continue;
+  try {
+    if (isWarm) {
+      if (warmUsesIsolatedRuntime) {
+        warmClassIsolatedCacheDir = getIsolatedCacheDir(taskDir, `${className}-isolated`);
+        cleanupRegistry?.trackDir(warmClassIsolatedCacheDir);
+      }
 
-    const appDir = isWarm
-      ? warmCopyDir
-      : createDisposableProjectCopy({
+      if (effectivePolicy === 'warm-shared') {
+        const warmupCopyDir = createDisposableProjectCopy({
           projectDir,
           taskDir,
-          label: `${className}-rep-${i}`,
+          label: `${className}-shared-warmup`,
+        });
+        cleanupRegistry?.trackDir(warmupCopyDir);
+        try {
+          const warmEnv = buildWarmEnv(`${className}-shared-warmup`);
+          const warmArgs = ['build', target, warmupCopyDir];
+          if (profile === 'release') warmArgs.push('--release');
+          const warmRes = await runSubprocess({
+            cmd: cliBinding.cliPath,
+            args: warmArgs,
+            cwd: warmupCopyDir,
+            env: warmEnv,
+            cleanupRegistry,
+          });
+          if (warmRes.exitCode !== 0) {
+            throw new Error(
+              `Warmup build (warm-shared) failed (exit=${warmRes.exitCode}): ${warmRes.stderr.slice(-500)}`
+            );
+          }
+        } finally {
+          removeDirSafe(warmupCopyDir, cleanupRegistry);
+        }
+      } else {
+        warmCopyDir = createDisposableProjectCopy({
+          projectDir,
+          taskDir,
+          label: `${className}-persistent-copy`,
+        });
+        cleanupRegistry?.trackDir(warmCopyDir);
+        const warmEnv = buildWarmEnv(`${className}-warmup`);
+        const warmArgs = ['build', target, warmCopyDir];
+        if (profile === 'release') warmArgs.push('--release');
+        const warmRes = await runSubprocess({
+          cmd: cliBinding.cliPath,
+          args: warmArgs,
+          cwd: warmCopyDir,
+          env: warmEnv,
+          cleanupRegistry,
+        });
+        if (warmRes.exitCode !== 0) {
+          throw new Error(
+            `Warmup build failed (exit=${warmRes.exitCode}): ${warmRes.stderr.slice(-500)}`
+          );
+        }
+      }
+    }
+
+    for (let i = 0; i < repeats; i++) {
+      const key = `${className}:${i}`;
+      if (completedSet.has(key)) continue;
+
+      const usesFreshCopy = !isWarm || effectivePolicy === 'warm-shared';
+      const appDir = usesFreshCopy
+        ? createDisposableProjectCopy({
+            projectDir,
+            taskDir,
+            label: `${className}-rep-${i}`,
+          })
+        : warmCopyDir;
+      if (usesFreshCopy) cleanupRegistry?.trackDir(appDir);
+
+      let repeatIsolatedCacheDir = null;
+      if (!isWarm && policyDef.usesIsolatedRuntimeCache) {
+        repeatIsolatedCacheDir = getIsolatedCacheDir(taskDir, `${className}-rep-${i}`);
+        cleanupRegistry?.trackDir(repeatIsolatedCacheDir);
+      }
+
+      try {
+        const env = isWarm
+          ? buildWarmEnv(`${className}-rep-${i}`)
+          : buildChildEnv({
+              cachePolicy: effectivePolicy,
+              taskDir,
+              maxJobs,
+              runLabel: `${className}-rep-${i}`,
+              isolatedCacheDir: repeatIsolatedCacheDir,
+            });
+
+        const args = ['build', target, appDir];
+        if (profile === 'release') args.push('--release');
+        const res = await runSubprocess({
+          cmd: cliBinding.cliPath,
+          args,
+          cwd: appDir,
+          env,
+          cleanupRegistry,
         });
 
-    const env = buildChildEnv({
-      cachePolicy: effectivePolicy,
-      taskDir,
-      maxJobs,
-      runLabel: `${className}-rep-${i}`,
-    });
+        const bm = parseBuildManifest(appDir, target);
+        const cacheStats = extractCacheStatsFromBuildManifest(bm);
+        const phaseTimings = mapBuildManifestPhaseTimings(bm);
+        const distDir = join(appDir, 'dist', target);
+        const dotDir = join(appDir, '.lakeport');
+        const artifacts = measureArtifactBytes(distDir);
+        const dotDirBytes = measureDirBytes(dotDir);
 
-    const args = ['build', target, appDir];
-    if (profile === 'release') args.push('--release');
-    const res = await runSubprocess({
-      cmd: cliBinding.cliPath,
-      args,
-      cwd: appDir,
-      env,
-    });
-
-    const bm = parseBuildManifest(appDir, target);
-    const cacheStats = extractCacheStatsFromBuildManifest(bm);
-    const phaseTimings = mapBuildManifestPhaseTimings(bm);
-    const distDir = join(appDir, 'dist', target);
-    const dotDir = join(appDir, '.lakeport');
-    const artifacts = measureArtifactBytes(distDir);
-    const dotDirBytes = measureDirBytes(dotDir);
-
-    const rec = {
-      schemaVersion: HARNESS_SCHEMA_VERSION,
-      evidenceClass: cliBinding.evidenceClass,
-      isLakeportTiming: cliBinding.isLakeportTiming,
-      className,
-      sampleIndex: i,
-      recordedAtIso: new Date().toISOString(),
-      target,
-      profile,
-      cachePolicy: effectivePolicy,
-      outcome: res.exitCode === 0 ? 'ok' : 'failed',
-      exitCode: res.exitCode,
-      timedOut: res.timedOut,
-      totalWallMs: round3(res.durationMs),
-      cliPhaseTimingsMs: phaseTimings,
-      cache: cacheStats,
-      resources: {
-        peakRssBytes: res.rss.peakRssBytes,
-        peakTreeRssBytes: res.rss.peakTreeRssBytes,
-        peakSingleProcessHwmBytes: res.rss.peakSingleProcessHwmBytes,
-        dotLakeportDiskBytes: dotDirBytes,
-        ...artifacts,
-      },
-      errorSummary: res.exitCode === 0 ? null : (res.stderr || res.stdout).slice(-600),
-      synthetic: false,
-      backfilled: false,
-    };
-    appendJsonlDurable(samplesPath, rec);
-    completedSet.add(key);
-
-    if (!isWarm) {
-      // Clean disposable copy for cold repeat to keep disk bounded while keeping raw JSONL evidence.
-      try { rmSync(appDir, { recursive: true, force: true }); } catch {}
+        const rec = {
+          schemaVersion: HARNESS_SCHEMA_VERSION,
+          evidenceClass: cliBinding.evidenceClass,
+          isLakeportTiming: cliBinding.isLakeportTiming,
+          className,
+          sampleIndex: i,
+          recordedAtIso: new Date().toISOString(),
+          target,
+          profile,
+          requestedCachePolicy: cachePolicy,
+          cachePolicy: effectivePolicy,
+          sharedCachesDisabled: isWarm ? warmDisablesShared : policyDef.disablesSharedCaches,
+          isolatedRuntimeCacheUsed: isWarm ? warmUsesIsolatedRuntime : policyDef.usesIsolatedRuntimeCache,
+          freshProjectCopyUsed: usesFreshCopy,
+          outcome: res.exitCode === 0 ? 'ok' : 'failed',
+          exitCode: res.exitCode,
+          timedOut: res.timedOut,
+          totalWallMs: round3(res.durationMs),
+          cliPhaseTimingsMs: phaseTimings,
+          cache: cacheStats,
+          resources: {
+            peakRssBytes: res.rss.peakRssBytes,
+            peakTreeRssBytes: res.rss.peakTreeRssBytes,
+            peakSingleProcessHwmBytes: res.rss.peakSingleProcessHwmBytes,
+            dotLakeportDiskBytes: dotDirBytes,
+            ...artifacts,
+          },
+          errorSummary: res.exitCode === 0 ? null : (res.stderr || res.stdout).slice(-600),
+          synthetic: false,
+          backfilled: false,
+        };
+        appendJsonlDurable(samplesPath, rec);
+        completedSet.add(key);
+      } finally {
+        if (usesFreshCopy) removeDirSafe(appDir, cleanupRegistry);
+        if (repeatIsolatedCacheDir) removeDirSafe(repeatIsolatedCacheDir, cleanupRegistry);
+      }
     }
-  }
-
-  if (warmCopyDir) {
-    try { rmSync(warmCopyDir, { recursive: true, force: true }); } catch {}
+  } finally {
+    removeDirSafe(warmCopyDir, cleanupRegistry);
+    removeDirSafe(warmClassIsolatedCacheDir, cleanupRegistry);
   }
 }
 
-async function startDevServer({ cliPath, appDir, target, taskDir, env, timeoutMs = 120000 }) {
+async function startDevServer({
+  cliPath,
+  appDir,
+  target,
+  taskDir,
+  env,
+  timeoutMs = 120000,
+  cleanupRegistry = null,
+}) {
   const readyPortFile = join(taskDir, `dev-port-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.txt`);
   const args = [
     'dev',
@@ -322,7 +528,9 @@ async function startDevServer({ cliPath, appDir, target, taskDir, env, timeoutMs
     cwd: appDir,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
   });
+  cleanupRegistry?.trackPid(proc.pid, true);
   const rssTracker = createProcessTreeRssTracker(proc.pid, 50);
 
   let stdout = '';
@@ -343,11 +551,24 @@ async function startDevServer({ cliPath, appDir, target, taskDir, env, timeoutMs
   proc.stdout.on('data', (c) => pushChunk('stdout', c));
   proc.stderr.on('data', (c) => pushChunk('stderr', c));
 
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return rssTracker.stop();
+    stopped = true;
+    const rss = rssTracker.stop();
+    if (proc.exitCode === null) {
+      await killProcessTree(proc.pid, { graceMs: 3000, detachedGroup: true });
+    }
+    cleanupRegistry?.untrackPid(proc.pid);
+    try { rmSync(readyPortFile, { force: true }); } catch {}
+    return rss;
+  };
+
   const deadline = Date.now() + timeoutMs;
   let port = null;
   while (Date.now() < deadline) {
     if (proc.exitCode !== null) {
-      rssTracker.stop();
+      await stop();
       throw new Error(
         `lakeport dev exited prematurely (code=${proc.exitCode}).\nstdout:\n${stdout}\nstderr:\n${stderr}`
       );
@@ -363,28 +584,11 @@ async function startDevServer({ cliPath, appDir, target, taskDir, env, timeoutMs
     await sleep(25);
   }
   if (!port) {
-    try { proc.kill('SIGTERM'); } catch {}
-    rssTracker.stop();
+    await stop();
     throw new Error(`Timed out waiting for lakeport dev ready-port-file (${readyPortFile})`);
   }
 
   const baseUrl = `http://127.0.0.1:${port}`;
-  const stop = async () => {
-    const rss = rssTracker.stop();
-    if (proc.exitCode === null) {
-      await new Promise((done) => {
-        const t = setTimeout(() => {
-          try { proc.kill('SIGKILL'); } catch {}
-          done();
-        }, 3000);
-        proc.once('exit', () => { clearTimeout(t); done(); });
-        try { proc.kill('SIGTERM'); } catch {}
-      });
-    }
-    try { rmSync(readyPortFile, { force: true }); } catch {}
-    return rss;
-  };
-
   return {
     proc,
     pid: proc.pid,
@@ -404,13 +608,84 @@ async function fetchDevTelemetry(baseUrl) {
   return null;
 }
 
+/**
+ * Calls real Lakeport CLI dev server MCP JSON-RPC endpoint (`POST /_lakeport/mcp`,
+ * DevEndpoint.lean:607-676) to query `get_errors` / `get_project_metadata` when
+ * `/_lakeport/bench-telemetry` is absent.
+ */
+async function callDevMcpTool(baseUrl, toolName, args = {}) {
+  try {
+    const res = await fetch(`${baseUrl}/_lakeport/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: toolName, arguments: args },
+      }),
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!res.ok) return null;
+    const payload = await res.json();
+    const text = payload?.result?.content?.[0]?.text;
+    if (typeof text === 'string') {
+      try {
+        return JSON.parse(text);
+      } catch {
+        return { rawText: text };
+      }
+    }
+    return payload?.result || null;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForAppReady(page, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastState = null;
+  while (Date.now() < deadline) {
+    try {
+      const state = await page.evalJson(`(() => {
+        const root = Boolean(document.querySelector('[data-bench-root]'));
+        const input = Boolean(document.querySelector('[data-bench-id="bench-input"]'));
+        const scroller = Boolean(document.querySelector('[data-bench-id="bench-scroll"]'));
+        const stateEl = Boolean(document.querySelector('[data-bench-state]'));
+        const incBtn = Boolean(document.querySelector('[data-bench-inc]'));
+        const styleProbe = Boolean(document.querySelector('[data-bench-style-probe]'));
+        const viewMarker = Boolean(document.querySelector('[data-bench-view-marker]'));
+        const logicTag = Boolean(document.querySelector('[data-bench-logic-tag]'));
+        const hasFixture = Boolean(window.__LP_BENCH_APP__);
+        const hasLakeport = Boolean(window.__LAKEPORT__ && window.__LAKEPORT__.session && window.__LAKEPORT__.session.started);
+        const obs = window.__LP_BENCH_OBSERVER__;
+        if (obs && typeof obs.recordCurrentMarkers === 'function') obs.recordCurrentMarkers();
+        return {
+          readyState: document.readyState,
+          root, input, scroller, stateEl, incBtn, styleProbe, viewMarker, logicTag,
+          hasFixture, hasLakeport,
+          ready: root && input && scroller && stateEl && incBtn && styleProbe && viewMarker && logicTag && (hasFixture || hasLakeport),
+        };
+      })()`);
+      lastState = state;
+      if (state?.ready) return state;
+    } catch {}
+    await sleep(50);
+  }
+  throw new Error(
+    `App did not mount required Lakeport benchmark conformance probes within ${timeoutMs}ms. ` +
+      `Ensure --project points to a conformance fixture (e.g. examples/benchmark-conformance). ` +
+      `Last probe state: ${JSON.stringify(lastState)}`
+  );
+}
+
 async function setupAndSnapshotInteractiveState(page, sampleIndex) {
-  return page.evalJson(`(async () => {
+  const snap = await page.evalJson(`(async () => {
     const incBtn = document.querySelector('[data-bench-inc]');
     if (incBtn) incBtn.click();
-    await new Promise(r => requestAnimationFrame(() => r()));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 
-    const input = document.querySelector('[data-bench-id="bench-input"]') || document.querySelector('input, textarea');
+    const input = document.querySelector('[data-bench-id="bench-input"]');
     if (input) {
       input.focus();
       if (!input.value || input.value.length < 8) {
@@ -420,77 +695,183 @@ async function setupAndSnapshotInteractiveState(page, sampleIndex) {
         input.setSelectionRange(2, 8, 'forward');
       }
     }
-    const scroller = document.querySelector('[data-bench-id="bench-scroll"]') || document.scrollingElement;
+    const scroller = document.querySelector('[data-bench-id="bench-scroll"]');
     const targetScrollTop = 96 + ((${sampleIndex} % 5) * 16);
     if (scroller) {
       scroller.scrollTop = targetScrollTop;
       scroller.scrollLeft = 14;
     }
 
-    const app = window.__LP_BENCH_APP__ || null;
+    const fixtureApp = window.__LP_BENCH_APP__ || null;
+    const lpSession = window.__LAKEPORT__ || null;
+    const runtimeKind = fixtureApp ? 'fixture-bench-app' : (lpSession ? 'lakeport-boot-session' : 'none');
     const obs = window.__LP_BENCH_OBSERVER__ || null;
-    const styleProbe = document.querySelector('[data-bench-style-probe]') || document.body;
+    if (obs && typeof obs.recordCurrentMarkers === 'function') obs.recordCurrentMarkers();
+    const styleProbe = document.querySelector('[data-bench-style-probe]');
     const activeEl = document.activeElement;
+    const rawFocusId = activeEl?.getAttribute?.('data-bench-id') || activeEl?.id || null;
+    const focusId = rawFocusId && rawFocusId !== 'BODY' && rawFocusId !== 'HTML' ? rawFocusId : null;
+
+    const countText = document.querySelector('[data-bench-state]')?.textContent?.trim() ?? '';
+    const parsedCount = Number(countText);
+    const stepText = document.querySelector('[data-bench-step-delta]')?.textContent?.trim() ?? '';
+    const parsedStep = Number(stepText);
+
+    const generation = fixtureApp
+      ? fixtureApp.getState().generation
+      : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+    const isComposing = fixtureApp
+      ? Boolean(fixtureApp.getState().isComposing)
+      : (lpSession && typeof lpSession.renderer?.isComposing === 'function'
+          ? Boolean(lpSession.renderer.isComposing())
+          : null);
+    const staleEffectCallbacks = fixtureApp
+      ? fixtureApp.getState().staleEffectCallbacks
+      : (lpSession ? ((lpSession.terminal || lpSession.lastRefusal) ? 1 : 0) : null);
+
     return {
+      runtimeKind,
+      runtimeDetected: runtimeKind !== 'none',
       navId: obs?.state?.navId || null,
-      count: app ? app.getState().count : Number(document.querySelector('[data-bench-state]')?.textContent || '0'),
-      stepDelta: app ? (app.getState().stepDelta || 1) : 1,
-      generation: app ? app.getState().generation : Number(document.documentElement.dataset.lpGen || '1'),
-      focusId: activeEl?.getAttribute?.('data-bench-id') || activeEl?.id || activeEl?.tagName || null,
+      count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
+      stepDelta: fixtureApp ? (fixtureApp.getState().stepDelta || 1) : (Number.isFinite(parsedStep) && parsedStep > 0 ? parsedStep : 1),
+      generation,
+      focusId,
       selStart: input ? input.selectionStart : null,
       selEnd: input ? input.selectionEnd : null,
       selDir: input ? input.selectionDirection : null,
       inputValue: input ? input.value : null,
-      scrollTop: scroller ? scroller.scrollTop : 0,
-      scrollLeft: scroller ? scroller.scrollLeft : 0,
-      isComposing: app ? Boolean(app.getState().isComposing) : false,
-      staleEffectCallbacks: app ? app.getState().staleEffectCallbacks : 0,
-      effectRebindCount: app ? app.getState().effectRebindCount : 0,
-      activeEffectsBound: app ? app.getState().activeEffectsBound : 0,
+      scrollTop: scroller ? scroller.scrollTop : null,
+      scrollLeft: scroller ? scroller.scrollLeft : null,
+      isComposing,
+      staleEffectCallbacks,
+      effectRebindCount: fixtureApp ? fixtureApp.getState().effectRebindCount : (lpSession ? Number(lpSession.hmrWasmSwaps || 0) : null),
+      activeEffectsBound: fixtureApp ? fixtureApp.getState().activeEffectsBound : (lpSession ? Number(lpSession.effectsInFlight?.size || 0) : null),
       sseCount: obs ? obs.state.sseEvents.length : 0,
       hmrEventCount: obs ? obs.state.hmrEvents.length : 0,
       computedBg: styleProbe ? getComputedStyle(styleProbe).backgroundColor : null,
       viewMarker: document.querySelector('[data-bench-view-marker]')?.textContent?.trim() || null,
       logicTag: document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null,
+      docTitle: document.title || '',
       perfNow: performance.now(),
     };
   })()`);
+
+  if (!snap.runtimeDetected) {
+    throw new Error('Benchmark probe error: neither window.__LAKEPORT__ nor window.__LP_BENCH_APP__ is present');
+  }
+  if (!snap.focusId) {
+    throw new Error('Benchmark probe error: failed to focus [data-bench-id="bench-input"] before edit');
+  }
+  if (!(typeof snap.selStart === 'number' && typeof snap.selEnd === 'number' && snap.selEnd > snap.selStart)) {
+    throw new Error(`Benchmark probe error: failed to establish non-empty selection on bench-input (${snap.selStart}..${snap.selEnd})`);
+  }
+  if (!(typeof snap.scrollTop === 'number' && snap.scrollTop > 0)) {
+    throw new Error(`Benchmark probe error: [data-bench-id="bench-scroll"] is not scrollable (scrollTop=${snap.scrollTop})`);
+  }
+  if (!(typeof snap.count === 'number' && snap.count > 0)) {
+    throw new Error(`Benchmark probe error: clicking [data-bench-inc] did not produce non-zero state count (${snap.count})`);
+  }
+  return snap;
 }
 
 async function readCurrentPageState(page) {
   return page.evalJson(`(() => {
-    const input = document.querySelector('[data-bench-id="bench-input"]') || document.querySelector('input, textarea');
-    const scroller = document.querySelector('[data-bench-id="bench-scroll"]') || document.scrollingElement;
-    const app = window.__LP_BENCH_APP__ || null;
+    const input = document.querySelector('[data-bench-id="bench-input"]');
+    const scroller = document.querySelector('[data-bench-id="bench-scroll"]');
+    const fixtureApp = window.__LP_BENCH_APP__ || null;
+    const lpSession = window.__LAKEPORT__ || null;
+    const runtimeKind = fixtureApp ? 'fixture-bench-app' : (lpSession ? 'lakeport-boot-session' : 'none');
     const obs = window.__LP_BENCH_OBSERVER__ || null;
-    const styleProbe = document.querySelector('[data-bench-style-probe]') || document.body;
+    if (obs && typeof obs.recordCurrentMarkers === 'function') obs.recordCurrentMarkers();
+    const styleProbe = document.querySelector('[data-bench-style-probe]');
     const activeEl = document.activeElement;
+    const rawFocusId = activeEl?.getAttribute?.('data-bench-id') || activeEl?.id || null;
+    const focusId = rawFocusId && rawFocusId !== 'BODY' && rawFocusId !== 'HTML' ? rawFocusId : null;
+
+    const countText = document.querySelector('[data-bench-state]')?.textContent?.trim() ?? '';
+    const parsedCount = Number(countText);
+    const stepText = document.querySelector('[data-bench-step-delta]')?.textContent?.trim() ?? '';
+    const parsedStep = Number(stepText);
+
+    const generation = fixtureApp
+      ? fixtureApp.getState().generation
+      : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+    const isComposing = fixtureApp
+      ? Boolean(fixtureApp.getState().isComposing)
+      : (lpSession && typeof lpSession.renderer?.isComposing === 'function'
+          ? Boolean(lpSession.renderer.isComposing())
+          : null);
+    const staleEffectCallbacks = fixtureApp
+      ? fixtureApp.getState().staleEffectCallbacks
+      : (lpSession ? ((lpSession.terminal || lpSession.lastRefusal) ? 1 : 0) : null);
+
     return {
+      runtimeKind,
+      runtimeDetected: runtimeKind !== 'none',
       navId: obs?.state?.navId || null,
       bootEpochMs: obs?.state?.bootEpochMs || null,
-      count: app ? app.getState().count : Number(document.querySelector('[data-bench-state]')?.textContent || '0'),
-      generation: app ? app.getState().generation : Number(document.documentElement.dataset.lpGen || '1'),
-      focusId: activeEl?.getAttribute?.('data-bench-id') || activeEl?.id || activeEl?.tagName || null,
+      count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
+      stepDelta: fixtureApp ? (fixtureApp.getState().stepDelta || 1) : (Number.isFinite(parsedStep) && parsedStep > 0 ? parsedStep : 1),
+      generation,
+      focusId,
       selStart: input ? input.selectionStart : null,
       selEnd: input ? input.selectionEnd : null,
       selDir: input ? input.selectionDirection : null,
       inputValue: input ? input.value : null,
-      scrollTop: scroller ? scroller.scrollTop : 0,
-      scrollLeft: scroller ? scroller.scrollLeft : 0,
-      isComposing: app ? Boolean(app.getState().isComposing) : false,
-      staleEffectCallbacks: app ? app.getState().staleEffectCallbacks : 0,
-      effectRebindCount: app ? app.getState().effectRebindCount : 0,
-      activeEffectsBound: app ? app.getState().activeEffectsBound : 0,
-      deferredSupersededCount: app ? app.getState().deferredSupersededCount : 0,
-      activatedTags: app ? [...app.getState().activatedTags] : [],
+      scrollTop: scroller ? scroller.scrollTop : null,
+      scrollLeft: scroller ? scroller.scrollLeft : null,
+      isComposing,
+      staleEffectCallbacks,
+      effectRebindCount: fixtureApp ? fixtureApp.getState().effectRebindCount : (lpSession ? Number(lpSession.hmrWasmSwaps || 0) : null),
+      activeEffectsBound: fixtureApp ? fixtureApp.getState().activeEffectsBound : (lpSession ? Number(lpSession.effectsInFlight?.size || 0) : null),
+      deferredSupersededCount: fixtureApp ? fixtureApp.getState().deferredSupersededCount : null,
+      activatedTags: fixtureApp ? [...fixtureApp.getState().activatedTags] : [],
+      observedViewMarkers: obs ? [...obs.state.observedViewMarkers] : [],
+      observedLogicTags: obs ? [...obs.state.observedLogicTags] : [],
       sseEvents: obs ? obs.state.sseEvents : [],
       hmrEvents: obs ? obs.state.hmrEvents : [],
       computedBg: styleProbe ? getComputedStyle(styleProbe).backgroundColor : null,
       viewMarker: document.querySelector('[data-bench-view-marker]')?.textContent?.trim() || null,
       logicTag: document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null,
+      docTitle: document.title || '',
       pageErrors: obs ? obs.state.pageErrors : [],
+      lastRefusal: lpSession?.lastRefusal ? String(lpSession.lastRefusal) : null,
+      terminal: Boolean(lpSession?.terminal),
     };
   })()`);
+}
+
+function makeRetentionEvidence(before, after, extra = {}) {
+  return {
+    runtimeDetected: Boolean(before?.runtimeDetected && after?.runtimeDetected),
+    runtimeKind: after?.runtimeKind || before?.runtimeKind || 'none',
+    countBefore: before?.count ?? null,
+    countAfter: after?.count ?? null,
+    focusBeforeId: before?.focusId ?? null,
+    focusAfterId: after?.focusId ?? null,
+    selectionBefore: {
+      start: before?.selStart ?? null,
+      end: before?.selEnd ?? null,
+      dir: before?.selDir ?? null,
+    },
+    selectionAfter: {
+      start: after?.selStart ?? null,
+      end: after?.selEnd ?? null,
+      dir: after?.selDir ?? null,
+    },
+    scrollBefore: {
+      top: before?.scrollTop ?? null,
+      left: before?.scrollLeft ?? null,
+    },
+    scrollAfter: {
+      top: after?.scrollTop ?? null,
+      left: after?.scrollLeft ?? null,
+    },
+    composingBefore: before?.isComposing ?? null,
+    composingAfter: after?.isComposing ?? null,
+    ...extra,
+  };
 }
 
 function buildCanonicalPhases({
@@ -515,7 +896,7 @@ function buildCanonicalPhases({
     source: 'harness-fsync',
   });
 
-  // Server-side phases from structured dev telemetry (or honest unavailable_from_cli / proxy bounds)
+  // Server-side phases from structured dev telemetry (or honest unavailable_from_cli)
   const srv = serverTelemetry?.lastRebuild || null;
   const detectMs = srv && typeof srv.detectMs === 'number' ? srv.detectMs : null;
   if (detectMs !== null) {
@@ -596,7 +977,7 @@ function buildCanonicalPhases({
     phases.migrate = makePhaseEntry({ durationMs: 0, status: 'not_applicable', source: 'css-fast-path' });
   } else if (isRestart) {
     phases.instantiate = makePhaseEntry({
-      durationMs: round3(Math.max(0, browserHmrEvent?.instantiateMs ?? 0)),
+      durationMs: typeof browserHmrEvent?.instantiateMs === 'number' ? round3(Math.max(0, browserHmrEvent.instantiateMs)) : null,
       status: typeof browserHmrEvent?.instantiateMs === 'number' ? 'measured' : 'unavailable_from_cli',
       source: 'browser-restart-boot',
     });
@@ -692,8 +1073,8 @@ async function runSingleEditSample({
       check = await page.evalJson(`(async () => {
       if (!document.documentElement || !document.body) return { matched: false };
       const obs = window.__LP_BENCH_OBSERVER__;
-      const app = window.__LP_BENCH_APP__;
-      const styleProbe = document.querySelector('[data-bench-style-probe]') || document.body;
+      if (obs && typeof obs.recordCurrentMarkers === 'function') obs.recordCurrentMarkers();
+      const styleProbe = document.querySelector('[data-bench-style-probe]');
       const computedBg = styleProbe ? getComputedStyle(styleProbe).backgroundColor : null;
       const viewMarker = document.querySelector('[data-bench-view-marker]')?.textContent?.trim() || null;
       const logicTag = document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null;
@@ -710,12 +1091,26 @@ async function runSingleEditSample({
         matched = logicTag === ${JSON.stringify(plan.expectedLogicTag || null)};
       } else if (kind === 'target_config') {
         const expectedTok = ${JSON.stringify(plan.expectedTargetToken || null)};
-        const ready = document.readyState === 'complete' && Boolean(document.querySelector('[data-bench-root]') || document.body.children.length > 0);
-        matched = ready && (targetToken === expectedTok || (navId !== null && navId !== ${JSON.stringify(before.navId)}));
+        const expectedTitle = ${JSON.stringify(plan.expectedPageTitle || null)};
+        const hasRuntime = Boolean(window.__LP_BENCH_APP__) || Boolean(window.__LAKEPORT__?.session?.started);
+        const ready = document.readyState === 'complete' && Boolean(document.querySelector('[data-bench-root]')) && hasRuntime;
+        matched = ready && (
+          targetToken === expectedTok ||
+          (expectedTitle && document.title === expectedTitle) ||
+          (navId !== null && navId !== ${JSON.stringify(before.navId)})
+        );
       }
       if (!matched) return { matched: false };
 
-      const domMutatedEpochMs = obs ? obs.nowEpochMs() : (performance.timeOrigin + performance.now());
+      const markerTsKey =
+        kind === 'wasm' && ${JSON.stringify(plan.expectedViewText || null)}
+          ? 'view:' + ${JSON.stringify(plan.expectedViewText || null)}
+          : kind === 'wasm' && ${JSON.stringify(plan.expectedLogicTag || null)}
+            ? 'logic:' + ${JSON.stringify(plan.expectedLogicTag || null)}
+            : null;
+      const observedMarkerTs = markerTsKey ? obs?.state?.markerTimestamps?.[markerTsKey] : null;
+      const domMutatedEpochMs = observedMarkerTs || (obs ? obs.nowEpochMs() : (performance.timeOrigin + performance.now()));
+
       const frame = obs
         ? await obs.awaitDoubleRafFrame()
         : await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -723,7 +1118,6 @@ async function runSingleEditSample({
             res({ raf1EpochMs: t, raf2EpochMs: t, observedEpochMs: t });
           })));
 
-      // Verify rendered state STILL matches after compositor frame commit.
       const postBg = styleProbe ? getComputedStyle(styleProbe).backgroundColor : null;
       const postView = document.querySelector('[data-bench-view-marker]')?.textContent?.trim() || null;
       const postLogic = document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null;
@@ -735,7 +1129,8 @@ async function runSingleEditSample({
         ? obs.state.hmrEvents[obs.state.hmrEvents.length - 1]
         : null;
       const resTiming = obs
-        ? obs.findLatestResourceTiming(kind === 'css' ? 'bundle.css' : 'app_lp2', ${before.perfNow})
+        ? (obs.findLatestResourceTiming(kind === 'css' ? '.css' : '.wasm', ${before.perfNow}) ||
+           obs.findLatestResourceTiming(kind === 'css' ? 'bundle.css' : 'app_lp2', ${before.perfNow}))
         : null;
 
       return {
@@ -776,6 +1171,7 @@ async function runSingleEditSample({
   const telemetry = await fetchDevTelemetry(dev.baseUrl);
   const devRss = readProcRssKiB(dev.pid);
   const dotBytes = measureDirBytes(join(appDir, '.lakeport'));
+  const retentionEvidence = makeRetentionEvidence(before, after);
 
   if (!observed) {
     return {
@@ -797,6 +1193,7 @@ async function runSingleEditSample({
       frameObservedMs: null,
       totalEditToFrameMs: null,
       presentation: PRESENTATION_SEMANTICS,
+      retentionEvidence,
       phases: buildCanonicalPhases({
         saveInfo,
         serverTelemetry: telemetry,
@@ -843,22 +1240,38 @@ async function runSingleEditSample({
     reloadClassification = 'live_hmr_css';
   }
 
-  const stateRetained = wasFullRestart ? false : after.count === before.count;
-  const focusRetained = wasFullRestart ? false : after.focusId === before.focusId;
+  const stateRetained = wasFullRestart
+    ? false
+    : typeof before.count === 'number' && before.count > 0 && after.count === before.count;
+  const focusRetained = wasFullRestart
+    ? false
+    : Boolean(before.focusId) && after.focusId === before.focusId;
   const selectionRetained = wasFullRestart
     ? false
-    : after.selStart === before.selStart && after.selEnd === before.selEnd;
+    : typeof before.selStart === 'number' &&
+      typeof before.selEnd === 'number' &&
+      before.selEnd > before.selStart &&
+      after.selStart === before.selStart &&
+      after.selEnd === before.selEnd;
   const scrollRetained = wasFullRestart
     ? false
-    : Math.abs(after.scrollTop - before.scrollTop) <= 1 &&
-      Math.abs(after.scrollLeft - before.scrollLeft) <= 1;
+    : typeof before.scrollTop === 'number' &&
+      before.scrollTop > 0 &&
+      typeof after.scrollTop === 'number' &&
+      Math.abs(after.scrollTop - before.scrollTop) <= 1 &&
+      Math.abs((after.scrollLeft ?? 0) - (before.scrollLeft ?? 0)) <= 1;
   const imePolicyVerified = after.isComposing === false;
   const effectsReconciled = wasFullRestart
-    ? after.staleEffectCallbacks === 0
+    ? after.staleEffectCallbacks === 0 && !after.terminal && !after.lastRefusal
     : after.staleEffectCallbacks === 0 &&
+      !after.terminal &&
+      !after.lastRefusal &&
       (editClass === 'edit_css'
         ? after.generation === before.generation
-        : after.generation === before.generation + 1 && after.effectRebindCount >= before.effectRebindCount + 1);
+        : after.generation === before.generation + 1 &&
+          (after.runtimeKind === 'fixture-bench-app'
+            ? after.effectRebindCount >= before.effectRebindCount + 1
+            : true));
 
   const allLiveOk =
     stateRetained &&
@@ -866,11 +1279,12 @@ async function runSingleEditSample({
     selectionRetained &&
     scrollRetained &&
     imePolicyVerified &&
-    effectsReconciled;
+    effectsReconciled &&
+    after.pageErrors.length === 0;
 
   const samplePassed =
     editClass === 'edit_target_specific'
-      ? (wasFullRestart ? after.staleEffectCallbacks === 0 : allLiveOk)
+      ? (wasFullRestart ? after.staleEffectCallbacks === 0 && after.pageErrors.length === 0 : allLiveOk)
       : (!wasFullRestart && allLiveOk);
 
   const phases = buildCanonicalPhases({
@@ -911,6 +1325,7 @@ async function runSingleEditSample({
     proxySseLatencyMs: sseReceivedMonoMs !== null ? round3(Math.max(0, sseReceivedMonoMs - saveInfo.startMs)) : null,
     proxyDomMutationLatencyMs: domMutatedMonoMs !== null ? round3(Math.max(0, domMutatedMonoMs - saveInfo.startMs)) : null,
     presentation: PRESENTATION_SEMANTICS,
+    retentionEvidence,
     phases,
     assertions: {
       stateRetained,
@@ -953,37 +1368,113 @@ async function runLifecycleScenario({
 
   if (className === 'edit_failure_retains_gen') {
     const prevFailureCount = (await fetchDevTelemetry(dev.baseUrl))?.failedRebuilds || 0;
+    const prevLogLen = dev.logLines.length;
     const saveInfo = writeFileSyncDurable(plan.targetFile, plan.nextContent);
 
-    // Wait for dev server to record failed rebuild
-    const deadline = Date.now() + 20000;
+    // Wait for dev server to record failed rebuild via either:
+    // 1. Fixture /_lakeport/bench-telemetry failedRebuilds counter
+    // 2. Real CLI MCP POST /_lakeport/mcp get_errors (buildStatus === 'error' or non-empty diagnostics)
+    // 3. Real CLI dev server stderr log mentioning rebuild failure
+    const deadline = Date.now() + 30000;
     let telemetry = null;
+    let failureObserved = false;
+    let failureSource = null;
     while (Date.now() < deadline) {
       telemetry = await fetchDevTelemetry(dev.baseUrl);
-      if (telemetry && telemetry.failedRebuilds > prevFailureCount) break;
-      await sleep(25);
+      if (telemetry && telemetry.failedRebuilds > prevFailureCount) {
+        failureObserved = true;
+        failureSource = 'bench-telemetry';
+        break;
+      }
+      const mcpErrors = await callDevMcpTool(dev.baseUrl, 'get_errors');
+      if (
+        mcpErrors &&
+        (mcpErrors.buildStatus === 'error' ||
+          (Array.isArray(mcpErrors.compilerDiagnostics) && mcpErrors.compilerDiagnostics.length > 0))
+      ) {
+        failureObserved = true;
+        failureSource = 'mcp-get_errors';
+        break;
+      }
+      const newLogs = dev.logLines.slice(prevLogLen);
+      if (newLogs.some((l) => /rebuild failed|\[hmr\].*error|build failed/i.test(l.line))) {
+        failureObserved = true;
+        failureSource = 'dev-stderr';
+        break;
+      }
+      await sleep(35);
     }
 
-    // Exercise old generation interactively to prove it remains alive and responsive!
+    // First snapshot interactive state BEFORE clicking button so focus/selection/scroll
+    // retention across the failed rebuild is genuinely measured (not disturbed by button click).
+    const afterFailPreClick = await readCurrentPageState(page);
+
+    // Now exercise old generation interactively to prove it remains alive and responsive!
     const clickAfterFail = await page.evalJson(`(async () => {
       const btn = document.querySelector('[data-bench-inc]');
       if (btn) btn.click();
-      await new Promise(r => requestAnimationFrame(() => r()));
-      const app = window.__LP_BENCH_APP__;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      const fixtureApp = window.__LP_BENCH_APP__ || null;
+      const lpSession = window.__LAKEPORT__ || null;
+      const countText = document.querySelector('[data-bench-state]')?.textContent?.trim() ?? '';
+      const parsedCount = Number(countText);
+      const generation = fixtureApp
+        ? fixtureApp.getState().generation
+        : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
       return {
-        count: app ? app.getState().count : Number(document.querySelector('[data-bench-state]')?.textContent || '0'),
-        generation: app ? app.getState().generation : Number(document.documentElement.dataset.lpGen || '1'),
+        count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
+        generation,
       };
     })()`);
 
     // Restore valid source cleanly so subsequent scenarios run on clean code
     writeFileSyncDurable(plan.targetFile, plan.originalContent);
-    await sleep(Math.max(80, pollGranularityMs * 2));
+    // Wait for clean rebuild to clear any error state
+    const recoverDeadline = Date.now() + 30000;
+    while (Date.now() < recoverDeadline) {
+      const mcpErrors = await callDevMcpTool(dev.baseUrl, 'get_errors');
+      if (!mcpErrors || mcpErrors.buildStatus === 'ok') {
+        await sleep(Math.max(80, pollGranularityMs * 2));
+        break;
+      }
+      await sleep(50);
+    }
 
-    const oldGenerationRetained = clickAfterFail.generation === before.generation;
+    const oldGenerationRetained =
+      afterFailPreClick.generation === before.generation &&
+      clickAfterFail.generation === before.generation;
     const expectedAfterClick = before.count + (before.stepDelta || 1);
     const oldAppResponsive = clickAfterFail.count === expectedAfterClick;
-    const stateRetained = clickAfterFail.count === expectedAfterClick;
+    const stateRetained = afterFailPreClick.count === before.count && oldAppResponsive;
+    const focusRetained =
+      Boolean(before.focusId) && afterFailPreClick.focusId === before.focusId;
+    const selectionRetained =
+      typeof before.selStart === 'number' &&
+      typeof before.selEnd === 'number' &&
+      before.selEnd > before.selStart &&
+      afterFailPreClick.selStart === before.selStart &&
+      afterFailPreClick.selEnd === before.selEnd;
+    const scrollRetained =
+      typeof before.scrollTop === 'number' &&
+      before.scrollTop > 0 &&
+      typeof afterFailPreClick.scrollTop === 'number' &&
+      Math.abs(afterFailPreClick.scrollTop - before.scrollTop) <= 1;
+    const imePolicyVerified = afterFailPreClick.isComposing === false;
+    const effectsReconciled =
+      afterFailPreClick.staleEffectCallbacks === 0 &&
+      !afterFailPreClick.terminal &&
+      !afterFailPreClick.lastRefusal;
+
+    const scenarioPassed =
+      failureObserved &&
+      oldGenerationRetained &&
+      oldAppResponsive &&
+      stateRetained &&
+      focusRetained &&
+      selectionRetained &&
+      scrollRetained &&
+      imePolicyVerified &&
+      effectsReconciled;
 
     return {
       schemaVersion: HARNESS_SCHEMA_VERSION,
@@ -997,7 +1488,7 @@ async function runLifecycleScenario({
       target,
       profile,
       cachePolicy,
-      outcome: oldGenerationRetained && oldAppResponsive ? 'rejected_activation' : 'failed',
+      outcome: scenarioPassed ? 'rejected_activation' : 'failed',
       reloadClassification: 'retained_old_generation',
       generationBefore: before.generation,
       generationAfter: clickAfterFail.generation,
@@ -1005,6 +1496,10 @@ async function runLifecycleScenario({
       frameObservedMs: null,
       totalEditToFrameMs: null,
       presentation: PRESENTATION_SEMANTICS,
+      retentionEvidence: makeRetentionEvidence(before, afterFailPreClick, {
+        countAfterInteractiveClick: clickAfterFail.count,
+        failureSource,
+      }),
       phases: buildCanonicalPhases({
         saveInfo,
         serverTelemetry: telemetry,
@@ -1022,13 +1517,13 @@ async function runLifecycleScenario({
         oldGenerationRetained,
         oldAppResponsive,
         stateRetained,
-        focusRetained: true,
-        selectionRetained: true,
-        scrollRetained: true,
-        imePolicyVerified: true,
-        effectsReconciled: true,
-        staleEffectCallbacks: 0,
-        rejectedActivationRecorded: Boolean(telemetry && telemetry.failedRebuilds > prevFailureCount),
+        focusRetained,
+        selectionRetained,
+        scrollRetained,
+        imePolicyVerified,
+        effectsReconciled,
+        staleEffectCallbacks: afterFailPreClick.staleEffectCallbacks,
+        rejectedActivationRecorded: failureObserved,
       },
       cache: telemetry?.lastRebuild?.cache || emptyCacheStats(),
       resources: {
@@ -1046,12 +1541,28 @@ async function runLifecycleScenario({
     const midCheck = await page.evalJson(`(async () => {
       const btn = document.querySelector('[data-bench-inc]');
       if (btn) btn.click();
-      await new Promise(r => requestAnimationFrame(() => r()));
-      const app = window.__LP_BENCH_APP__;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      const fixtureApp = window.__LP_BENCH_APP__ || null;
+      const lpSession = window.__LAKEPORT__ || null;
+      const countText = document.querySelector('[data-bench-state]')?.textContent?.trim() ?? '';
+      const parsedCount = Number(countText);
+      const generation = fixtureApp
+        ? fixtureApp.getState().generation
+        : (lpSession ? (1 + Number(lpSession.hostEpoch?.reload ?? lpSession.hmrWasmSwaps ?? 0)) : null);
+      const logicTag = document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null;
+
+      // Restore input focus/selection after clicking increment button so post-swap retention is genuinely verified.
+      const input = document.querySelector('[data-bench-id="bench-input"]');
+      if (input) {
+        input.focus();
+        if (typeof input.setSelectionRange === 'function') {
+          input.setSelectionRange(${before.selStart}, ${before.selEnd}, 'forward');
+        }
+      }
       return {
-        count: app ? app.getState().count : 0,
-        generation: app ? app.getState().generation : 0,
-        logicTag: document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null,
+        count: fixtureApp ? fixtureApp.getState().count : (Number.isFinite(parsedCount) ? parsedCount : null),
+        generation,
+        logicTag,
       };
     })()`);
 
@@ -1060,14 +1571,16 @@ async function runLifecycleScenario({
     const noUnprovedIntermediateActivation = midCheck.logicTag !== plan.expectedLogicTag;
 
     // Now wait for the checked slow proof to complete & activate cleanly
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + 60000;
     let observed = null;
     while (Date.now() < deadline) {
       const check = await page.evalJson(`(async () => {
         const obs = window.__LP_BENCH_OBSERVER__;
+        if (obs && typeof obs.recordCurrentMarkers === 'function') obs.recordCurrentMarkers();
         const tag = document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null;
         if (tag !== ${JSON.stringify(plan.expectedLogicTag)}) return { matched: false };
-        const domMutatedEpochMs = obs.nowEpochMs();
+        const observedMarkerTs = obs?.state?.markerTimestamps?.['logic:' + tag] || null;
+        const domMutatedEpochMs = observedMarkerTs || obs.nowEpochMs();
         const frame = await obs.awaitDoubleRafFrame();
         const latestHmr = obs.state.hmrEvents.length > ${before.hmrEventCount}
           ? obs.state.hmrEvents[obs.state.hmrEvents.length - 1]
@@ -1086,19 +1599,37 @@ async function runLifecycleScenario({
       await sleep(15);
     }
 
+    await sleep(30);
     const after = await readCurrentPageState(page);
     const telemetry = await fetchDevTelemetry(dev.baseUrl);
     const domMutatedMonoMs = observed ? browserEpochToNodeMono(observed.domMutatedEpochMs, calibration) : null;
     const frameObservedMonoMs = observed ? browserEpochToNodeMono(observed.frameObservedEpochMs, calibration) : null;
+
+    const stateRetained = after.count === midCheck.count;
+    const focusRetained = Boolean(before.focusId) && after.focusId === before.focusId;
+    const selectionRetained =
+      after.selStart === before.selStart && after.selEnd === before.selEnd;
+    const scrollRetained =
+      typeof before.scrollTop === 'number' &&
+      before.scrollTop > 0 &&
+      typeof after.scrollTop === 'number' &&
+      Math.abs(after.scrollTop - before.scrollTop) <= 1;
+    const imePolicyVerified = after.isComposing === false;
+    const effectsReconciled =
+      after.staleEffectCallbacks === 0 && !after.terminal && !after.lastRefusal;
 
     const ok =
       Boolean(observed) &&
       oldGenerationActiveDuringSlowCheck &&
       oldAppResponsiveDuringSlowCheck &&
       noUnprovedIntermediateActivation &&
-      after.count === midCheck.count &&
-      after.generation === before.generation + 1 &&
-      after.staleEffectCallbacks === 0;
+      stateRetained &&
+      focusRetained &&
+      selectionRetained &&
+      scrollRetained &&
+      imePolicyVerified &&
+      effectsReconciled &&
+      after.generation === before.generation + 1;
 
     return {
       schemaVersion: HARNESS_SCHEMA_VERSION,
@@ -1121,6 +1652,9 @@ async function runLifecycleScenario({
       frameObservedMs: frameObservedMonoMs !== null ? round3(frameObservedMonoMs) : null,
       totalEditToFrameMs: frameObservedMonoMs !== null ? round3(Math.max(0, frameObservedMonoMs - saveInfo.startMs)) : null,
       presentation: PRESENTATION_SEMANTICS,
+      retentionEvidence: makeRetentionEvidence(before, after, {
+        countDuringSlowCheck: midCheck.count,
+      }),
       phases: buildCanonicalPhases({
         saveInfo,
         serverTelemetry: telemetry,
@@ -1138,12 +1672,12 @@ async function runLifecycleScenario({
         oldGenerationActiveDuringSlowCheck,
         oldAppResponsiveDuringSlowCheck,
         noUnprovedIntermediateActivation,
-        stateRetained: after.count === midCheck.count,
-        focusRetained: after.focusId === before.focusId,
-        selectionRetained: after.selStart === before.selStart && after.selEnd === before.selEnd,
-        scrollRetained: Math.abs(after.scrollTop - before.scrollTop) <= 1,
-        imePolicyVerified: after.isComposing === false,
-        effectsReconciled: after.staleEffectCallbacks === 0,
+        stateRetained,
+        focusRetained,
+        selectionRetained,
+        scrollRetained,
+        imePolicyVerified,
+        effectsReconciled,
         staleEffectCallbacks: after.staleEffectCallbacks,
       },
       cache: telemetry?.lastRebuild?.cache || emptyCacheStats(),
@@ -1156,9 +1690,9 @@ async function runLifecycleScenario({
   }
 
   if (className === 'composition_defer_supersede') {
-    // 1. Start IME composition
+    // 1. Start synthetic CDP DOM IME composition (explicitly tagged non-physical-OS-IME)
     await page.evalJson(`(() => {
-      const input = document.querySelector('[data-bench-id="bench-input"]') || document.querySelector('input');
+      const input = document.querySelector('[data-bench-id="bench-input"]');
       input.focus();
       input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'にほ' }));
       input.value = 'にほ';
@@ -1169,7 +1703,7 @@ async function runLifecycleScenario({
     const sseBeforeA = (await readCurrentPageState(page)).sseEvents.length;
     const saveA = writeFileSyncDurable(plan.targetFile, plan.nextContentA);
     const waitSse = async (targetCount) => {
-      const dl = Date.now() + 20000;
+      const dl = Date.now() + 30000;
       while (Date.now() < dl) {
         const cur = await readCurrentPageState(page);
         if (cur.sseEvents.length >= targetCount) return cur;
@@ -1191,22 +1725,27 @@ async function runLifecycleScenario({
       afterSseB.viewMarker !== plan.expectedViewTextB &&
       afterSseB.isComposing === true;
 
-    // 4. End IME composition -> ONLY candidate B should activate
+    // 4. End synthetic composition -> ONLY candidate B should activate
     const compEndInfo = await page.evalJson(`(async () => {
-      const input = document.querySelector('[data-bench-id="bench-input"]') || document.querySelector('input');
+      const input = document.querySelector('[data-bench-id="bench-input"]');
       input.value = '日本';
+      if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(input.value.length, input.value.length);
+      }
       input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
       return { compEndEpochMs: performance.timeOrigin + performance.now() };
     })()`);
 
-    const dl = Date.now() + 20000;
+    const dl = Date.now() + 30000;
     let observed = null;
     while (Date.now() < dl) {
       const check = await page.evalJson(`(async () => {
         const obs = window.__LP_BENCH_OBSERVER__;
+        if (obs && typeof obs.recordCurrentMarkers === 'function') obs.recordCurrentMarkers();
         const view = document.querySelector('[data-bench-view-marker]')?.textContent?.trim() || null;
         if (view !== ${JSON.stringify(plan.expectedViewTextB)}) return { matched: false };
-        const domMutatedEpochMs = obs.nowEpochMs();
+        const observedMarkerTs = obs?.state?.markerTimestamps?.['view:' + view] || null;
+        const domMutatedEpochMs = observedMarkerTs || obs.nowEpochMs();
         const frame = await obs.awaitDoubleRafFrame();
         const latestHmr = obs.state.hmrEvents[obs.state.hmrEvents.length - 1] || null;
         return {
@@ -1230,16 +1769,47 @@ async function runLifecycleScenario({
     const frameObservedMonoMs = observed ? browserEpochToNodeMono(observed.frameObservedEpochMs, calibration) : null;
 
     const deferredWhileComposing = deferredDuringA && deferredDuringB;
-    const candidateASuperseded = after.deferredSupersededCount >= 1;
-    const candidateANeverActivated = !after.activatedTags.includes(plan.expectedViewTextA);
+    const candidateANeverActivated =
+      !after.activatedTags.includes(plan.expectedViewTextA) &&
+      !after.observedViewMarkers.includes(plan.expectedViewTextA);
     const candidateBActivatedOnEnd = Boolean(observed) && after.viewMarker === plan.expectedViewTextB;
+    const candidateASuperseded =
+      after.runtimeKind === 'fixture-bench-app'
+        ? after.deferredSupersededCount >= 1
+        : afterSseB.sseEvents.length >= afterSseA.sseEvents.length + 1 &&
+          after.generation === before.generation + 1 &&
+          candidateANeverActivated &&
+          candidateBActivatedOnEnd;
+
+    const stateRetained = after.count === before.count;
+    const focusRetained = Boolean(before.focusId) && after.focusId === before.focusId;
+    const selectionRetained =
+      after.inputValue === '日本' &&
+      typeof after.selStart === 'number' &&
+      typeof after.selEnd === 'number' &&
+      after.selStart >= 0 &&
+      after.selEnd >= after.selStart;
+    const scrollRetained =
+      typeof before.scrollTop === 'number' &&
+      before.scrollTop > 0 &&
+      typeof after.scrollTop === 'number' &&
+      Math.abs(after.scrollTop - before.scrollTop) <= 1;
+    const imePolicyVerified = deferredWhileComposing && after.isComposing === false;
+    const effectsReconciled =
+      after.staleEffectCallbacks === 0 && !after.terminal && !after.lastRefusal;
+
     const ok =
       deferredWhileComposing &&
       candidateASuperseded &&
       candidateANeverActivated &&
       candidateBActivatedOnEnd &&
-      after.generation === before.generation + 1 &&
-      after.staleEffectCallbacks === 0;
+      stateRetained &&
+      focusRetained &&
+      selectionRetained &&
+      scrollRetained &&
+      imePolicyVerified &&
+      effectsReconciled &&
+      after.generation === before.generation + 1;
 
     return {
       schemaVersion: HARNESS_SCHEMA_VERSION,
@@ -1266,6 +1836,11 @@ async function runLifecycleScenario({
           ? round3(Math.max(0, frameObservedMonoMs - browserEpochToNodeMono(compEndInfo.compEndEpochMs, calibration)))
           : null,
       presentation: PRESENTATION_SEMANTICS,
+      imeInputSemantics: IME_INPUT_SEMANTICS,
+      retentionEvidence: makeRetentionEvidence(before, after, {
+        committedInputValue: after.inputValue,
+        observedViewMarkersCount: after.observedViewMarkers.length,
+      }),
       phases: buildCanonicalPhases({
         saveInfo: saveB,
         serverTelemetry: telemetry,
@@ -1284,12 +1859,12 @@ async function runLifecycleScenario({
         candidateASuperseded,
         candidateANeverActivated,
         candidateBActivatedOnEnd,
-        stateRetained: after.count === before.count,
-        focusRetained: after.focusId === before.focusId,
-        selectionRetained: true,
-        scrollRetained: Math.abs(after.scrollTop - before.scrollTop) <= 1,
-        imePolicyVerified: deferredWhileComposing && after.isComposing === false,
-        effectsReconciled: after.staleEffectCallbacks === 0,
+        stateRetained,
+        focusRetained,
+        selectionRetained,
+        scrollRetained,
+        imePolicyVerified,
+        effectsReconciled,
         staleEffectCallbacks: after.staleEffectCallbacks,
       },
       cache: telemetry?.lastRebuild?.cache || emptyCacheStats(),
@@ -1382,17 +1957,20 @@ export function buildSummaryFromRunDir(runDir) {
     generatedAtIso: new Date().toISOString(),
     evidenceClass: manifest.cli?.evidenceClass,
     isLakeportTiming: manifest.cli?.isLakeportTiming,
+    trustBoundary: manifest.cli?.trustBoundary || null,
     warningBanner: manifest.cli?.isLakeportTiming
       ? null
       : 'NOT Lakeport timings — generated against a bounded self-contained protocol fixture to validate harness correctness.',
     sourceSha: manifest.cli?.sourceSha,
     cliSourceSha: manifest.cli?.cliSourceSha,
     cliSha256: manifest.cli?.cliSha256,
+    cliReceiptSha256: manifest.cli?.receiptSha256 || null,
     cachePolicy: manifest.cachePolicy,
     coldDefinition: manifest.coldDefinition,
     pollGranularityMs: manifest.pollGranularityMs,
     clockCalibration: manifest.clockCalibration || null,
     presentationSemantics: PRESENTATION_SEMANTICS,
+    imeInputSemantics: IME_INPUT_SEMANTICS,
     sourceTreeUnmodified: manifest.sourceTreeUnmodified,
     completeness: {
       smokeValid: validationSmoke.ok,
@@ -1410,11 +1988,13 @@ export function buildSummaryFromRunDir(runDir) {
     `# Lakeport Benchmark Run Summary`,
     ``,
     `- **Evidence Class:** \`${summary.evidenceClass}\` (\`isLakeportTiming=${summary.isLakeportTiming}\`)`,
+    `- **Trust Boundary:** \`${summary.trustBoundary?.kind || 'unknown'}\` (\`cryptographicallySigned=${Boolean(summary.trustBoundary?.cryptographicallySigned)}\`)`,
     ...(summary.warningBanner ? [`- **WARNING:** **${summary.warningBanner}**`] : []),
-    `- **Source SHA:** \`${summary.sourceSha}\` (CLI binding: \`${summary.cliSourceSha}\`, CLI SHA-256: \`${summary.cliSha256?.slice(0, 16)}...\`)`,
+    `- **Source SHA:** \`${summary.sourceSha}\` (CLI binding: \`${summary.cliSourceSha}\`, CLI SHA-256: \`${summary.cliSha256?.slice(0, 16)}...\`, Receipt SHA-256: \`${summary.cliReceiptSha256 ? summary.cliReceiptSha256.slice(0, 16) + '...' : 'none (fixture)'}\`)`,
     `- **Cache Policy:** \`${summary.cachePolicy}\` — ${summary.coldDefinition}`,
     `- **Poll Granularity:** \`${summary.pollGranularityMs} ms\``,
-    `- **Presentation Semantics:** \`${PRESENTATION_SEMANTICS.method}\` (physical display scanout: \`false\`; physical IME hardware: separate unrun gate)`,
+    `- **Presentation Semantics:** \`${PRESENTATION_SEMANTICS.method}\` (physical display scanout: \`false\`)`,
+    `- **IME Semantics:** \`${IME_INPUT_SEMANTICS.imeInputMethod}\` (physical OS/hardware IME: \`false\` — separate unrun gate)`,
     `- **Final p95 Completeness (\`n >= 100\`):** \`${summary.completeness.finalP95Valid}\``,
     ``,
     `| Class | n (ok) | Rejected | Failed | p50 (ms) | p95 (ms) | min / max (ms) | Classification |`,
@@ -1440,11 +2020,39 @@ export function buildSummaryFromRunDir(runDir) {
   return summary;
 }
 
+function assertResumeIdentityMatches(existingManifest, candidate) {
+  const checks = [
+    ['cli.cliSha256', existingManifest.cli?.cliSha256, candidate.cliBinding.cliSha256],
+    ['cli.sourceSha', existingManifest.cli?.sourceSha, candidate.cliBinding.sourceSha],
+    ['cli.receiptSha256', existingManifest.cli?.receiptSha256 || null, candidate.cliBinding.receiptSha256 || null],
+    ['cli.isLakeportTiming', Boolean(existingManifest.cli?.isLakeportTiming), Boolean(candidate.cliBinding.isLakeportTiming)],
+    ['projectDir', existingManifest.projectDir, candidate.absProject],
+    ['sourceTreeBefore.treeSha256', existingManifest.sourceTreeBefore?.treeSha256, candidate.sourceBefore.treeSha256],
+    ['toolchainManifest.sha256', existingManifest.toolchainManifest?.sha256 || null, candidate.toolchainManifest.sha256 || null],
+    ['cachePolicy', existingManifest.cachePolicy, candidate.cachePolicy],
+    ['target', existingManifest.target, candidate.target],
+    ['profile', existingManifest.profile, candidate.profile],
+    ['seed', existingManifest.seed, candidate.seed],
+    ['pollGranularityMs', existingManifest.pollGranularityMs, candidate.pollGranularityMs],
+    ['editSamples', existingManifest.editSamples, candidate.editSamples],
+    ['buildRepeats', existingManifest.buildRepeats, candidate.buildRepeats],
+    ['requestedClasses', JSON.stringify(existingManifest.requestedClasses || []), JSON.stringify([...candidate.classes])],
+  ];
+  for (const [field, beforeVal, nowVal] of checks) {
+    if (beforeVal !== nowVal) {
+      throw new Error(
+        `--resume refused: run identity field '${field}' changed (${beforeVal} -> ${nowVal}). Start a new --out directory instead.`
+      );
+    }
+  }
+}
+
 export async function runBenchmarkMatrix(opts) {
   const {
     cliPath,
     projectDir,
     sourceSha,
+    cliReceiptPath = null,
     cliSourceSha = null,
     toolchainManifestPath = null,
     cachePolicy = 'cold-project',
@@ -1459,14 +2067,43 @@ export async function runBenchmarkMatrix(opts) {
     maxJobs = 4,
     minMemGiB = 16,
     minDiskGiB = 5,
-    pollGranularityMs = 250,
+    pollGranularityMs = REAL_CLI_DEV_POLL_MS,
     browserBin = null,
     resume = false,
     nonLakeportFixture = false,
   } = opts;
 
+  if (!SUPPORTED_TARGETS.includes(target)) {
+    throw new Error(`Unsupported --target '${target}'. Supported: ${SUPPORTED_TARGETS.join(', ')}`);
+  }
+  if (!CACHE_POLICIES[cachePolicy]) {
+    throw new Error(`Invalid --cache-policy '${cachePolicy}'`);
+  }
+  for (const cls of classes) {
+    if (!ALL_CLASSES.includes(cls)) {
+      throw new Error(`Unknown benchmark class '${cls}'`);
+    }
+  }
+
+  const interactiveClasses = classes.filter(
+    (c) => EDIT_CLASSES.includes(c) || LIFECYCLE_SCENARIO_CLASSES.includes(c)
+  );
+  if (interactiveClasses.length > 0 && !BROWSER_MEASURABLE_TARGETS.includes(target)) {
+    throw new Error(
+      `Target '${target}' cannot run browser edit-to-render/lifecycle classes (${interactiveClasses.join(', ')}). ` +
+        `Native target HMR/rendering requires a native target harness and cannot silently fall back to headless Chromium web.`
+    );
+  }
+
+  const absProject = resolve(projectDir);
   const safeTaskDir = assertDiskBackedPath(taskDir, 'taskDir');
   const safeOutDir = assertDiskBackedPath(outDir, 'outDir');
+  assertDisjointWorkspacePaths({
+    projectDir: absProject,
+    taskDir: safeTaskDir,
+    outDir: safeOutDir,
+  });
+
   mkdirSync(safeTaskDir, { recursive: true });
   mkdirSync(safeOutDir, { recursive: true });
 
@@ -1477,25 +2114,27 @@ export async function runBenchmarkMatrix(opts) {
     maxJobs,
   });
 
-  if (!CACHE_POLICIES[cachePolicy]) {
-    throw new Error(`Invalid --cache-policy '${cachePolicy}'`);
-  }
-  for (const cls of classes) {
-    if (!ALL_CLASSES.includes(cls)) {
-      throw new Error(`Unknown benchmark class '${cls}'`);
-    }
-  }
-
+  const toolchainManifest = loadToolchainManifest(toolchainManifestPath);
   const cliBinding = verifyCliBinding({
     cliPath,
     sourceSha,
+    cliReceiptPath,
     cliSourceSha,
+    toolchainManifestSha256: toolchainManifest.sha256,
     nonLakeportFixture,
   });
-  const toolchainManifest = loadToolchainManifest(toolchainManifestPath);
-  const absProject = resolve(projectDir);
-  const sourceBefore = hashSourceTree(absProject);
 
+  if (
+    cliBinding.isLakeportTiming &&
+    interactiveClasses.length > 0 &&
+    pollGranularityMs !== REAL_CLI_DEV_POLL_MS
+  ) {
+    throw new Error(
+      `Invalid --poll-ms ${pollGranularityMs} for real Lakeport CLI: packages/lakeport-cli DevServer.lean currently hardcodes ${REAL_CLI_DEV_POLL_MS}ms polling and ignores LAKEPORT_BENCH_POLL_MS. Use --poll-ms ${REAL_CLI_DEV_POLL_MS} so reported poll granularity matches reality.`
+    );
+  }
+
+  const sourceBefore = hashSourceTree(absProject);
   const manifestPath = join(safeOutDir, 'manifest.json');
   const samplesPath = join(safeOutDir, 'samples.jsonl');
   const completedSet = new Set();
@@ -1504,16 +2143,20 @@ export async function runBenchmarkMatrix(opts) {
   if (resume && existsSync(manifestPath)) {
     const existing = loadRunDir(safeOutDir);
     manifest = existing.manifest;
-    if (manifest.cli?.cliSha256 !== cliBinding.cliSha256) {
-      throw new Error(
-        `--resume refused: CLI SHA-256 changed (${manifest.cli?.cliSha256} -> ${cliBinding.cliSha256})`
-      );
-    }
-    if (manifest.cli?.sourceSha !== cliBinding.sourceSha) {
-      throw new Error(
-        `--resume refused: source SHA changed (${manifest.cli?.sourceSha} -> ${cliBinding.sourceSha})`
-      );
-    }
+    assertResumeIdentityMatches(manifest, {
+      cliBinding,
+      absProject,
+      sourceBefore,
+      toolchainManifest,
+      cachePolicy,
+      target,
+      profile,
+      seed,
+      pollGranularityMs,
+      editSamples,
+      buildRepeats,
+      classes,
+    });
     for (const r of existing.records) {
       completedSet.add(`${r.className}:${r.sampleIndex}`);
     }
@@ -1543,6 +2186,9 @@ export async function runBenchmarkMatrix(opts) {
       seed,
       maxJobs: budgets.maxJobs,
       pollGranularityMs,
+      pollGranularitySource: cliBinding.isLakeportTiming
+        ? 'real-cli-hardcoded-devServeExt-250ms'
+        : 'protocol-fixture-env-LAKEPORT_BENCH_POLL_MS',
       resourceSnapshotStart: {
         memory: budgets.memory,
         diskAvailMiB: budgets.diskAvailMiB,
@@ -1550,6 +2196,7 @@ export async function runBenchmarkMatrix(opts) {
       browser: null,
       clockCalibration: null,
       presentationSemantics: PRESENTATION_SEMANTICS,
+      imeInputSemantics: IME_INPUT_SEMANTICS,
       resumedCount: 0,
     };
     writeJsonDurable(manifestPath, manifest);
@@ -1560,130 +2207,180 @@ export async function runBenchmarkMatrix(opts) {
     writeJsonDurable(manifestPath, manifest);
   }
 
-  // 1. Run requested build classes
-  for (const cls of classes.filter((c) => BUILD_CLASSES.includes(c))) {
-    await runBuildClass({
-      className: cls,
-      repeats: buildRepeats,
-      completedSet,
-      samplesPath,
-      cliBinding,
-      projectDir: absProject,
-      taskDir: safeTaskDir,
-      target,
-      profile,
-      cachePolicy,
-      maxJobs: budgets.maxJobs,
-    });
-  }
+  const cleanupRegistry = createCleanupRegistry();
+  let signalHandling = false;
+  const onSignal = (sig) => {
+    if (signalHandling) return;
+    signalHandling = true;
+    const code = sig === 'SIGINT' ? 130 : 143;
+    cleanupRegistry
+      .cleanupAll()
+      .catch(() => {})
+      .finally(() => {
+        process.exit(code);
+      });
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
-  // 2. Run requested edit-to-render and lifecycle classes with MAX ONE headless browser
-  const interactiveClasses = classes.filter(
-    (c) => EDIT_CLASSES.includes(c) || LIFECYCLE_SCENARIO_CLASSES.includes(c)
-  );
-  const needsInteractiveWork = interactiveClasses.some((cls) => {
-    const targetN = EDIT_CLASSES.includes(cls) ? editSamples : 1;
-    for (let i = 0; i < targetN; i++) {
-      if (!completedSet.has(`${cls}:${i}`)) return true;
-    }
-    return false;
-  });
-
-  if (needsInteractiveWork) {
-    const devCopyDir = createDisposableProjectCopy({
-      projectDir: absProject,
-      taskDir: safeTaskDir,
-      label: `dev-hmr-copy`,
-    });
-    const devEnv = buildChildEnv({
-      cachePolicy: cachePolicy === 'cold-all-isolated' ? 'warm-project' : cachePolicy,
-      taskDir: safeTaskDir,
-      maxJobs: budgets.maxJobs,
-      runLabel: 'dev-hmr',
-      extraEnv: {
-        LAKEPORT_BENCH_POLL_MS: String(pollGranularityMs),
-      },
-    });
-
-    let dev = null;
-    let browser = null;
-    let page = null;
-    try {
-      dev = await startDevServer({
-        cliPath: cliBinding.cliPath,
-        appDir: devCopyDir,
+  try {
+    // 1. Run requested build classes
+    for (const cls of classes.filter((c) => BUILD_CLASSES.includes(c))) {
+      await runBuildClass({
+        className: cls,
+        repeats: buildRepeats,
+        completedSet,
+        samplesPath,
+        cliBinding,
+        projectDir: absProject,
+        taskDir: safeTaskDir,
         target,
-        taskDir: safeTaskDir,
-        env: devEnv,
+        profile,
+        cachePolicy,
+        maxJobs: budgets.maxJobs,
+        cleanupRegistry,
       });
-      browser = await launchHeadlessChromium({
-        binPath: browserBin,
-        taskDir: safeTaskDir,
-      });
-      page = await createObservedPage(browser);
-      await page.navigate(`${dev.baseUrl}/`);
-      // Wait for initial app mount
-      await sleep(120);
-      const calibration = await page.calibrateClock(9);
-
-      manifest.browser = {
-        chromiumBin: browser.chromiumBin,
-        product: browser.version.product,
-        userAgent: browser.version.userAgent,
-        singleInstanceOnly: true,
-      };
-      manifest.clockCalibration = calibration;
-      writeJsonDurable(manifestPath, manifest);
-
-      for (const cls of interactiveClasses) {
-        const targetN = EDIT_CLASSES.includes(cls) ? editSamples : 1;
-        for (let i = 0; i < targetN; i++) {
-          const key = `${cls}:${i}`;
-          if (completedSet.has(key)) continue;
-
-          const rec = EDIT_CLASSES.includes(cls)
-            ? await runSingleEditSample({
-                page,
-                dev,
-                appDir: devCopyDir,
-                editClass: cls,
-                sampleIndex: i,
-                seed,
-                calibration,
-                pollGranularityMs,
-                cliBinding,
-                target,
-                profile,
-                cachePolicy,
-              })
-            : await runLifecycleScenario({
-                page,
-                dev,
-                appDir: devCopyDir,
-                className: cls,
-                sampleIndex: i,
-                seed,
-                calibration,
-                pollGranularityMs,
-                cliBinding,
-                target,
-                profile,
-                cachePolicy,
-              });
-
-          appendJsonlDurable(samplesPath, rec);
-          completedSet.add(key);
-        }
-      }
-    } finally {
-      if (page) await page.close();
-      if (browser) await browser.close();
-      if (dev) {
-        const devPeak = await dev.stop();
-        manifest.devServerPeakRssBytes = devPeak.peakRssBytes;
-      }
-      try { rmSync(devCopyDir, { recursive: true, force: true }); } catch {}
     }
+
+    // 2. Run requested edit-to-render and lifecycle classes with MAX ONE headless browser
+    const needsInteractiveWork = interactiveClasses.some((cls) => {
+      const targetN = EDIT_CLASSES.includes(cls) ? editSamples : 1;
+      for (let i = 0; i < targetN; i++) {
+        if (!completedSet.has(`${cls}:${i}`)) return true;
+      }
+      return false;
+    });
+
+    if (needsInteractiveWork) {
+      const devCopyDir = createDisposableProjectCopy({
+        projectDir: absProject,
+        taskDir: safeTaskDir,
+        label: `dev-hmr-copy`,
+      });
+      cleanupRegistry.trackDir(devCopyDir);
+
+      let devIsolatedCacheDir = null;
+      if (CACHE_POLICIES[cachePolicy].usesIsolatedRuntimeCache) {
+        devIsolatedCacheDir = getIsolatedCacheDir(safeTaskDir, 'dev-hmr');
+        cleanupRegistry.trackDir(devIsolatedCacheDir);
+      }
+
+      const devEnv = buildChildEnv({
+        cachePolicy,
+        taskDir: safeTaskDir,
+        maxJobs: budgets.maxJobs,
+        runLabel: 'dev-hmr',
+        isolatedCacheDir: devIsolatedCacheDir,
+        extraEnv: cliBinding.isLakeportTiming
+          ? {}
+          : { LAKEPORT_BENCH_POLL_MS: String(pollGranularityMs) },
+      });
+
+      let dev = null;
+      let browser = null;
+      let page = null;
+      const removeDevHook = cleanupRegistry.addHook(async () => {
+        if (page) {
+          await page.close().catch(() => {});
+          page = null;
+        }
+        if (browser) {
+          await browser.close().catch(() => {});
+          browser = null;
+        }
+        if (dev) {
+          await dev.stop().catch(() => {});
+          dev = null;
+        }
+      });
+
+      try {
+        dev = await startDevServer({
+          cliPath: cliBinding.cliPath,
+          appDir: devCopyDir,
+          target,
+          taskDir: safeTaskDir,
+          env: devEnv,
+          cleanupRegistry,
+        });
+        browser = await launchHeadlessChromium({
+          binPath: browserBin,
+          taskDir: safeTaskDir,
+        });
+        cleanupRegistry.trackPid(browser.pid, true);
+        page = await createObservedPage(browser);
+        await page.navigate(`${dev.baseUrl}/`);
+        await waitForAppReady(page, 20000);
+        const calibration = await page.calibrateClock(9);
+
+        manifest.browser = {
+          chromiumBin: browser.chromiumBin,
+          product: browser.version.product,
+          userAgent: browser.version.userAgent,
+          singleInstanceOnly: true,
+        };
+        manifest.clockCalibration = calibration;
+        writeJsonDurable(manifestPath, manifest);
+
+        for (const cls of interactiveClasses) {
+          const targetN = EDIT_CLASSES.includes(cls) ? editSamples : 1;
+          for (let i = 0; i < targetN; i++) {
+            const key = `${cls}:${i}`;
+            if (completedSet.has(key)) continue;
+
+            const rec = EDIT_CLASSES.includes(cls)
+              ? await runSingleEditSample({
+                  page,
+                  dev,
+                  appDir: devCopyDir,
+                  editClass: cls,
+                  sampleIndex: i,
+                  seed,
+                  calibration,
+                  pollGranularityMs,
+                  cliBinding,
+                  target,
+                  profile,
+                  cachePolicy,
+                })
+              : await runLifecycleScenario({
+                  page,
+                  dev,
+                  appDir: devCopyDir,
+                  className: cls,
+                  sampleIndex: i,
+                  seed,
+                  calibration,
+                  pollGranularityMs,
+                  cliBinding,
+                  target,
+                  profile,
+                  cachePolicy,
+                });
+
+            appendJsonlDurable(samplesPath, rec);
+            completedSet.add(key);
+          }
+        }
+      } finally {
+        removeDevHook();
+        if (page) await page.close().catch(() => {});
+        if (browser) {
+          cleanupRegistry.untrackPid(browser.pid);
+          await browser.close().catch(() => {});
+        }
+        if (dev) {
+          const devPeak = await dev.stop().catch(() => ({ peakRssBytes: 0 }));
+          manifest.devServerPeakRssBytes = devPeak.peakRssBytes;
+        }
+        removeDirSafe(devCopyDir, cleanupRegistry);
+        removeDirSafe(devIsolatedCacheDir, cleanupRegistry);
+      }
+    }
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    await cleanupRegistry.cleanupAll();
   }
 
   // Verify original user/repo source tree was NEVER modified

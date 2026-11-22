@@ -1,34 +1,46 @@
 {
-  "schemaVersion": "lakeport-benchmark-run/1",
-  "startedAtIso": "2026-11-22T20:43:08.690Z",
-  "finishedAtIso": "2026-11-22T20:43:14.066Z",
+  "schemaVersion": "lakeport-benchmark-run/2",
+  "startedAtIso": "2026-11-22T21:12:50.507Z",
+  "finishedAtIso": "2026-11-22T21:12:54.857Z",
   "cli": {
-    "cliPath": "/home/ubuntu/.t3/worktrees/lakeport/t3-c1cba26a/tools/benchmarks/fixtures/mock-lakeport-cli.mjs",
-    "cliSha256": "c8bd5e468fea9a321dbd5c94441bea287ca59cb9b210430cf80142c3a95fd355",
-    "cliSizeBytes": 15951,
-    "cliMtimeIso": "2026-11-22T20:36:16.725Z",
+    "cliPath": "/home/ubuntu/.t3/worktrees/lakeport/t3-bf4a836e/tools/benchmarks/fixtures/mock-lakeport-cli.mjs",
+    "cliSha256": "7c65b221302cd281fd4fae3c9be4242261708c6f7bb39a51f6fb944a3bde1a13",
+    "cliSizeBytes": 17804,
+    "cliMtimeIso": "2026-11-22T21:05:46.324Z",
     "versionOutput": "lakeport-protocol-fixture 0.0.0 (PROTOCOL_FIXTURE_NOT_LAKEPORT)",
-    "sourceSha": "549b951692103e63a450c636dbf82fa7d8f0237e",
-    "cliSourceSha": "549b951692103e63a450c636dbf82fa7d8f0237e",
+    "sourceSha": "fixture-protocol-smoke-v2",
+    "cliSourceSha": "fixture-protocol-smoke-v2",
+    "receiptPath": null,
+    "receiptSha256": null,
+    "receipt": null,
+    "trustBoundary": {
+      "kind": "protocol-fixture-non-lakeport",
+      "cryptographicallySigned": false,
+      "verifiesBinaryDigestMatchesReceipt": false,
+      "verifiesSourceShaMatchesReceipt": false,
+      "limitation": "Protocol fixture CLI (NOT Lakeport timings); exercises harness plumbing only."
+    },
     "evidenceClass": "protocol-fixture-NOT-lakeport-timings",
     "isLakeportTiming": false
   },
-  "projectDir": "/home/ubuntu/.t3/worktrees/lakeport/t3-c1cba26a/tools/benchmarks/fixtures/sample-app",
+  "projectDir": "/home/ubuntu/.t3/worktrees/lakeport/t3-bf4a836e/tools/benchmarks/fixtures/sample-app",
   "sourceTreeBefore": {
     "fileCount": 4,
-    "treeSha256": "b61670156c0b9088dbdf061905ad33aca3aea0f68a7132c1d20e8a046f8d51ea"
+    "symlinkCount": 0,
+    "treeSha256": "9652fed48583b7c27dd69abb2ded3f003d1654c5f416e3b91a2ba96f19c9334c"
   },
   "sourceTreeAfter": {
     "fileCount": 4,
-    "treeSha256": "b61670156c0b9088dbdf061905ad33aca3aea0f68a7132c1d20e8a046f8d51ea"
+    "symlinkCount": 0,
+    "treeSha256": "9652fed48583b7c27dd69abb2ded3f003d1654c5f416e3b91a2ba96f19c9334c"
   },
   "sourceTreeUnmodified": true,
   "toolchainManifest": {
-    "path": "/home/ubuntu/.t3/worktrees/lakeport/t3-c1cba26a/tools/benchmarks/fixtures/toolchain-manifest.json",
+    "path": "/home/ubuntu/.t3/worktrees/lakeport/t3-bf4a836e/tools/benchmarks/fixtures/toolchain-manifest.json",
     "sha256": "eed00650a8edc7671e9b50e567b88cccc3fe91eb44d35356c7f93c73af327c8e"
   },
-  "cachePolicy": "cold-project",
-  "coldDefinition": "Fresh disposable project copy with empty project .lakeport/ and dist/; shared toolchain and cross-project caches preserved untouched (never cleared).",
+  "cachePolicy": "cold-all-isolated",
+  "coldDefinition": "Fresh disposable project copy per repeat with LAKEPORT_NO_SHARED_LEAN_CACHE=1, LAKEPORT_NO_SHARED_OBJ_CACHE=1, and fresh per-repeat isolated LAKEPORT_RUNTIME_CACHE_DIR + LAKEPORT_TASK_DIR under disk-backed task dir (removed after each repeat); shared caches are preserved untouched (never cleared). Note: WasmCache.ensureWarmEmCache may still seed prebuilt Emscripten sysroot archives from the installed SDK/runtime archive while zero project .lakeport/.olean/.c/.o artifacts are reused.",
   "target": "web",
   "profile": "dev",
   "requestedClasses": [
@@ -42,18 +54,19 @@
     "edit_slow_proof_retains_gen",
     "composition_defer_supersede"
   ],
-  "editSamples": 5,
+  "editSamples": 3,
   "buildRepeats": 2,
   "seed": 20261122,
   "maxJobs": 4,
   "pollGranularityMs": 20,
+  "pollGranularitySource": "protocol-fixture-env-LAKEPORT_BENCH_POLL_MS",
   "resourceSnapshotStart": {
     "memory": {
-      "hostMemAvailableMiB": 48221,
-      "cgroupHeadroomMiB": 24822,
-      "effectiveHeadroomMiB": 24822
+      "hostMemAvailableMiB": 45050,
+      "cgroupHeadroomMiB": 25801,
+      "effectiveHeadroomMiB": 25801
     },
-    "diskAvailMiB": 59775
+    "diskAvailMiB": 56478
   },
   "browser": {
     "chromiumBin": "/home/ubuntu/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
@@ -62,12 +75,12 @@
     "singleInstanceOnly": true
   },
   "clockCalibration": {
-    "calibratedAtIso": "2026-11-22T20:43:09.984Z",
+    "calibratedAtIso": "2026-11-22T21:12:51.655Z",
     "pings": 9,
-    "minRttMs": 1.331,
-    "medianRttMs": 1.97,
-    "clockUncertaintyMs": 0.665,
-    "browserEpochMinusNodeMonoMs": 1793677827447.1265,
+    "minRttMs": 0.638,
+    "medianRttMs": 1.2,
+    "clockUncertaintyMs": 0.319,
+    "browserEpochMinusNodeMonoMs": 1793677827447.235,
     "monotonicVerified": true
   },
   "presentationSemantics": {
@@ -79,6 +92,12 @@
     "physicalImeHardwareGate": "separate-unrun-gate",
     "description": "Measured in headless Chromium via CDP by awaiting stylesheet/DOM commit, then double requestAnimationFrame (rAF1 pre-paint -> rAF2 post-compositor-commit) plus computed-style/DOM verification. This is an explicit headless compositor-commit upper-bound proxy, NOT physical display scanout or hardware IME latency."
   },
+  "imeInputSemantics": {
+    "imeInputMethod": "synthetic-cdp-dom-composition-events",
+    "isPhysicalOsIme": false,
+    "physicalImeHardwareGate": "separate-unrun-gate",
+    "description": "Composition deferral and supersession are driven via synthetic DOM CompositionEvent/InputEvent dispatch over CDP in headless Chromium. This validates browser-runtime composition deferral semantics only and is NOT physical OS/hardware IME evidence."
+  },
   "resumedCount": 0,
-  "devServerPeakRssBytes": 69353472
+  "devServerPeakRssBytes": 69279744
 }

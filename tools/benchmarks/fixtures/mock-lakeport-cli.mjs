@@ -40,7 +40,9 @@ function sleep(ms) {
 function parseProjectState(projectDir) {
   const cssPath = join(projectDir, 'app.css');
   const lpPath = join(projectDir, 'src/App.lp');
-  const logicPath = join(projectDir, 'src/Logic.lean');
+  const logicPath = existsSync(join(projectDir, 'src/Domain/BenchLaws.lean'))
+    ? join(projectDir, 'src/Domain/BenchLaws.lean')
+    : join(projectDir, 'src/Logic.lean');
   const tomlPath = join(projectDir, 'lakefile.toml');
 
   const css = existsSync(cssPath) ? readFileSync(cssPath, 'utf8') : '';
@@ -53,6 +55,7 @@ function parseProjectState(projectDir) {
   const deltaM = logic.match(/def\s+benchStepDelta\s*:\s*Nat\s*:=\s*(\d+)/);
   const slowM = logic.match(/LP_BENCH_SLOW_PROOF_MS:(\d+)/);
   const targetM = toml.match(/target-specific-rev\s*=\s*"([^"]+)"/);
+  const titleM = toml.match(/^\s*title\s*=\s*"([^"]+)"/m);
 
   const hasError = /\bsorry\b/.test(logic) || logic.includes('INTENTIONAL_BENCH_FAILURE');
   return {
@@ -65,7 +68,8 @@ function parseProjectState(projectDir) {
     logicTag: tagM ? tagM[1] : 'initial-logic',
     stepDelta: deltaM ? Number(deltaM[1]) : 1,
     slowProofMs: slowM ? Number(slowM[1]) : 0,
-    targetToken: targetM ? targetM[1] : 'initial',
+    targetToken: targetM ? targetM[1] : (titleM ? titleM[1] : 'initial'),
+    pageTitle: titleM ? titleM[1] : 'Lakeport Protocol Fixture (NOT Lakeport Timings)',
     hasError,
   };
 }
@@ -80,7 +84,7 @@ function buildHtml(state) {
 <html lang="en" data-lp-gen="1" data-lp-target-token="${state.targetToken}">
 <head>
   <meta charset="utf-8" />
-  <title>Lakeport Protocol Fixture (NOT Lakeport Timings)</title>
+  <title>${state.pageTitle}</title>
   <link rel="stylesheet" data-lakeport-css href="./bundle.css?v=${state.cssSha.slice(0, 12)}" />
 </head>
 <body>
@@ -112,14 +116,34 @@ function cmdBuild(args) {
   const absProj = resolve(projectDir);
   const st = parseProjectState(absProj);
   if (st.hasError) {
-    console.error('mock-lakeport-cli build: FAILED in lean (sorry / proof error)');
+    console.error('mock-lakeport-cli build: FAILED in lean (proof error)');
     process.exit(1);
   }
 
+  const noSharedLean = process.env.LAKEPORT_NO_SHARED_LEAN_CACHE === '1';
+  const noSharedObj = process.env.LAKEPORT_NO_SHARED_OBJ_CACHE === '1';
+  const sharedFixtureDir = process.env.LAKEPORT_FIXTURE_SHARED_CACHE_DIR || null;
+
   const cacheStampPath = join(absProj, '.lakeport', 'cache', 'fixture-stamp.json');
-  const prevStamp = existsSync(cacheStampPath) ? JSON.parse(readFileSync(cacheStampPath, 'utf8')) : null;
-  const leanCached = Boolean(prevStamp && prevStamp.logicSha === st.logicSha && prevStamp.lpSha === st.lpSha);
-  const objCached = leanCached;
+  const prevLocal = existsSync(cacheStampPath) ? JSON.parse(readFileSync(cacheStampPath, 'utf8')) : null;
+  const localLeanHit = Boolean(prevLocal && prevLocal.logicSha === st.logicSha && prevLocal.lpSha === st.lpSha);
+  const localObjHit = localLeanHit;
+
+  const sharedStampPath = sharedFixtureDir ? join(sharedFixtureDir, 'fixture-shared-stamp.json') : null;
+  const prevShared = sharedStampPath && existsSync(sharedStampPath)
+    ? JSON.parse(readFileSync(sharedStampPath, 'utf8'))
+    : null;
+  const sharedLeanHit =
+    !localLeanHit &&
+    !noSharedLean &&
+    Boolean(prevShared && prevShared.logicSha === st.logicSha && prevShared.lpSha === st.lpSha);
+  const sharedObjHit =
+    !localObjHit &&
+    !noSharedObj &&
+    Boolean(prevShared && prevShared.logicSha === st.logicSha && prevShared.lpSha === st.lpSha);
+
+  const leanCached = localLeanHit || sharedLeanHit;
+  const objCached = localObjHit || sharedObjHit;
 
   const distDir = join(absProj, 'dist', target);
   const wasmDir = join(distDir, 'wasm');
@@ -140,31 +164,49 @@ function cmdBuild(args) {
   writeFileSync(join(distDir, 'bundle.lpcss'), Buffer.from('LPCSS_FIXTURE_V1'));
   writeFileSync(join(wasmDir, 'app_lp2.js'), `export default () => (${candidateJson});\n`, 'utf8');
   writeFileSync(join(wasmDir, 'app_lp2.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
-  writeFileSync(cacheStampPath, JSON.stringify({ logicSha: st.logicSha, lpSha: st.lpSha, cssSha: st.cssSha }), 'utf8');
+  const stampPayload = JSON.stringify({ logicSha: st.logicSha, lpSha: st.lpSha, cssSha: st.cssSha });
+  writeFileSync(cacheStampPath, stampPayload, 'utf8');
+  if (sharedStampPath && (!noSharedLean || !noSharedObj)) {
+    mkdirSync(sharedFixtureDir, { recursive: true });
+    writeFileSync(sharedStampPath, stampPayload, 'utf8');
+  }
 
+  // Matches real Lakeport CLI build-manifest.json schema (WebBuild.lean:1084-1110, WasmCache.lean:519-536)
   const manifest = {
-    schema: 'lakeport-fixture-build-manifest/1',
+    schema: 'lakeport-fixture-build-manifest/2',
     profile: release ? 'release' : 'debug',
     release,
-    phaseTimings: [
-      { phase: 'analyze', duration_ms: 2 },
-      { phase: 'lean', duration_ms: leanCached ? 1 : 12 },
-      { phase: 'wasm_link', duration_ms: objCached ? 1 : 8 },
+    pipeline: {
+      tailwindActive: false,
+    },
+    phase_timings: [
+      { phase: 'analyze', duration_ms: 2, detail: 'fixture' },
+      { phase: 'lean', duration_ms: leanCached ? 1 : 12, detail: 'fixture' },
+      { phase: 'wasm_link', duration_ms: objCached ? 1 : 8, detail: 'fixture' },
     ],
     phases: {
       lean: {
         modules: {
-          Logic: { cached: leanCached, shared_cache: false },
-          App: { cached: leanCached, shared_cache: false },
+          Logic: { cached: leanCached, shared_cache: sharedLeanHit },
+          App: { cached: leanCached, shared_cache: sharedLeanHit },
         },
-        removed_artifacts: [],
+        pruned_obsolete_artifacts: [],
       },
-      object_cache: [{ key: 'fixture-obj', cached: objCached, shared_runtime_cache: false }],
-      tailwind: { cached: Boolean(prevStamp && prevStamp.cssSha === st.cssSha) },
-    },
-    objectCache: {
-      hits: objCached ? 1 : 0,
-      misses: objCached ? 0 : 1,
+      object_cache: {
+        dir: join(absProj, '.lakeport', 'cache', 'obj'),
+        shared_dir: sharedFixtureDir || '',
+        hits: objCached ? 1 : 0,
+        fast_hits: localObjHit ? 1 : 0,
+        shared_hits: sharedObjHit ? 1 : 0,
+        misses: objCached ? 0 : 1,
+        objects: {
+          'fixture-obj': {
+            cached: objCached,
+            shared_runtime_cache: sharedObjHit,
+          },
+        },
+      },
+      tailwind: { cached: Boolean(prevLocal && prevLocal.cssSha === st.cssSha) },
     },
     wasmBytes: 8,
   };

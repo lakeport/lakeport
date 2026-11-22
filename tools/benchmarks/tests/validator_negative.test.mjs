@@ -1,28 +1,57 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CANONICAL_PHASES,
   EVIDENCE_CLASSES,
+  HARNESS_SCHEMA_VERSION,
+  IME_INPUT_SEMANTICS,
   PRESENTATION_SEMANTICS,
+  TRUST_BOUNDARY_KINDS,
   makePhaseEntry,
 } from '../lib/schema.mjs';
 import {
+  DEFAULT_TASK_ROOT,
   assertBoundedJobs,
   assertDiskBackedPath,
   assertResourceBudgets,
 } from '../lib/resources.mjs';
+import {
+  extractCacheStatsFromBuildManifest,
+  mapBuildManifestPhaseTimings,
+  runBenchmarkMatrix,
+} from '../lib/runner.mjs';
 import { summarizeDistribution } from '../lib/stats.mjs';
 import { validateRunData } from '../lib/validator.mjs';
-import { buildChildEnv, verifyCliBinding } from '../lib/workspace.mjs';
-import { createEditPlan } from '../lib/edits.mjs';
+import {
+  assertDisjointWorkspacePaths,
+  buildChildEnv,
+  createCliBuildReceipt,
+  createDisposableProjectCopy,
+  hashSourceTree,
+  verifyCliBinding,
+} from '../lib/workspace.mjs';
+import {
+  computeSlowProofExpected,
+  createEditPlan,
+  discoverEditableFiles,
+} from '../lib/edits.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_DIR = join(HERE, '../fixtures');
 const MOCK_CLI = join(FIXTURE_DIR, 'mock-lakeport-cli.mjs');
 const SAMPLE_APP = join(FIXTURE_DIR, 'sample-app');
+const REPO_ROOT = join(HERE, '../../..');
+const CONFORMANCE_APP = join(REPO_ROOT, 'examples/benchmark-conformance');
 
 function makeValidPhases(baseMs = 1000) {
   const out = {};
@@ -41,9 +70,28 @@ function makeValidPhases(baseMs = 1000) {
   return { phases: out, endMs: cursor };
 }
 
+function makeValidRetentionEvidence(overrides = {}) {
+  return {
+    runtimeDetected: true,
+    runtimeKind: 'fixture-bench-app',
+    countBefore: 1,
+    countAfter: 1,
+    focusBeforeId: 'bench-input',
+    focusAfterId: 'bench-input',
+    selectionBefore: { start: 2, end: 8, dir: 'forward' },
+    selectionAfter: { start: 2, end: 8, dir: 'forward' },
+    scrollBefore: { top: 96, left: 14 },
+    scrollAfter: { top: 96, left: 14 },
+    composingBefore: false,
+    composingAfter: false,
+    ...overrides,
+  };
+}
+
 function makeValidManifest(overrides = {}) {
   return {
-    schemaVersion: 'lakeport-benchmark-run/1',
+    schemaVersion: HARNESS_SCHEMA_VERSION,
+    target: 'web',
     cli: {
       cliPath: MOCK_CLI,
       cliSha256: 'a'.repeat(64),
@@ -51,9 +99,13 @@ function makeValidManifest(overrides = {}) {
       cliSourceSha: '549b9516deadbeef',
       evidenceClass: EVIDENCE_CLASSES.PROTOCOL_FIXTURE,
       isLakeportTiming: false,
+      trustBoundary: {
+        kind: TRUST_BOUNDARY_KINDS.PROTOCOL_FIXTURE,
+        cryptographicallySigned: false,
+      },
     },
     cachePolicy: 'cold-project',
-    coldDefinition: 'Fresh disposable copy; shared caches untouched.',
+    coldDefinition: 'Fresh disposable copy; shared caches disabled and untouched.',
     requestedClasses: ['edit_css', 'edit_view_lp'],
     editSamples: 2,
     buildRepeats: 1,
@@ -86,6 +138,7 @@ function makeValidEditRecord(className, sampleIndex, overrides = {}) {
     frameObservedMs: endMs,
     totalEditToFrameMs: endMs - saveStart,
     presentation: { ...PRESENTATION_SEMANTICS },
+    retentionEvidence: makeValidRetentionEvidence(),
     phases,
     assertions: {
       stateRetained: true,
@@ -103,7 +156,7 @@ function makeValidEditRecord(className, sampleIndex, overrides = {}) {
 }
 
 describe('benchmark harness validator & negative fixture checks', () => {
-  test('accepts a valid calibrated, phase-complete, state-retaining record set', () => {
+  test('accepts a valid calibrated, phase-complete, non-vacuous state-retaining record set', () => {
     const manifest = makeValidManifest();
     const records = [
       makeValidEditRecord('edit_css', 0),
@@ -115,12 +168,12 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.equal(res.ok, true, `Expected valid run, got errors: ${res.errors.join('; ')}`);
   });
 
-  test('NEGATIVE: bad clock (non-monotonic calibration, negative phase duration, frame before DOM mutation) fails', () => {
+  test('NEGATIVE: bad clock (non-monotonic, excessive uncertainty, mismatched total, phase-sum overflow) fails', () => {
     const badCalManifest = makeValidManifest({
       clockCalibration: {
         pings: 9,
-        minRttMs: -1,
-        clockUncertaintyMs: -0.5,
+        minRttMs: 140,
+        clockUncertaintyMs: 70,
         browserEpochMinusNodeMonoMs: 0,
         monotonicVerified: false,
       },
@@ -130,17 +183,26 @@ describe('benchmark harness validator & negative fixture checks', () => {
     badRec.phases.frame.endMs = badRec.phases.frame.startMs - 5;
     badRec.frameObservedMs = badRec.domMutatedMs - 2;
 
+    const badTotalRec = makeValidEditRecord('edit_view_lp', 0);
+    badTotalRec.totalEditToFrameMs = 9999;
+
+    const badSumRec = makeValidEditRecord('edit_view_lp', 1);
+    badSumRec.phases.compile.durationMs = 500;
+
     const res = validateRunData({
       manifest: badCalManifest,
-      records: [badRec, makeValidEditRecord('edit_css', 1), makeValidEditRecord('edit_view_lp', 0), makeValidEditRecord('edit_view_lp', 1)],
+      records: [badRec, makeValidEditRecord('edit_css', 1), badTotalRec, badSumRec],
       requireFinal: false,
       minEditSamples: 2,
     });
     assert.equal(res.ok, false);
     assert.ok(res.errors.some((e) => e.includes('bad_clock: clockCalibration.monotonicVerified')));
+    assert.ok(res.errors.some((e) => e.includes('exceeds max allowed')));
     assert.ok(res.errors.some((e) => e.includes('bad_clock: edit_css#0.compile')));
     assert.ok(res.errors.some((e) => e.includes('bad_clock: edit_css#0.frame')));
     assert.ok(res.errors.some((e) => e.includes('frameObservedMs') && e.includes('precedes domMutatedMs')));
+    assert.ok(res.errors.some((e) => e.includes('disagrees with frameObservedMs-saveStartMs')));
+    assert.ok(res.errors.some((e) => e.includes('sum of measured phases')));
   });
 
   test('NEGATIVE: missing canonical phase (migrate / frame) fails validation', () => {
@@ -160,7 +222,7 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.ok(res.errors.some((e) => e.includes("missing canonical phase 'frame'")));
   });
 
-  test('NEGATIVE: claiming presentation from SSE or DOM mutation fails validation', () => {
+  test('NEGATIVE: claiming presentation from SSE or DOM mutation or physical scanout fails validation', () => {
     const manifest = makeValidManifest();
     const rec = makeValidEditRecord('edit_css', 0);
     rec.phases.frame.source = 'sse';
@@ -179,7 +241,67 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.ok(res.errors.some((e) => e.includes('physical display scanout')));
   });
 
-  test('NEGATIVE: incorrect state retention (focus, selection, scroll, stale effect, silent restart) fails', () => {
+  test('NEGATIVE: vacuous retention probes (BODY focus, null selection, scrollTop=0, missing evidence) fail validation', () => {
+    const manifest = makeValidManifest();
+    const missingEv = makeValidEditRecord('edit_css', 0);
+    delete missingEv.retentionEvidence;
+
+    const vacuousBody = makeValidEditRecord('edit_css', 1, {
+      retentionEvidence: makeValidRetentionEvidence({
+        runtimeDetected: false,
+        countBefore: 0,
+        countAfter: 0,
+        focusBeforeId: 'BODY',
+        focusAfterId: 'BODY',
+        selectionBefore: { start: null, end: null, dir: null },
+        selectionAfter: { start: null, end: null, dir: null },
+        scrollBefore: { top: 0, left: 0 },
+        scrollAfter: { top: 0, left: 0 },
+      }),
+    });
+
+    const res = validateRunData({
+      manifest,
+      records: [missingEv, vacuousBody, makeValidEditRecord('edit_view_lp', 0), makeValidEditRecord('edit_view_lp', 1)],
+      requireFinal: false,
+      minEditSamples: 2,
+    });
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('missing_retention_evidence')));
+    assert.ok(res.errors.some((e) => e.includes('runtimeDetected is not true')));
+    assert.ok(res.errors.some((e) => e.includes("focusBeforeId='BODY'")));
+    assert.ok(res.errors.some((e) => e.includes('requires numeric selectionBefore/selectionAfter')));
+    assert.ok(res.errors.some((e) => e.includes('scrollBefore.top > 0')));
+    assert.ok(res.errors.some((e) => e.includes('non-zero countBefore')));
+  });
+
+  test('NEGATIVE: synthetic CDP IME cannot claim physical OS IME', () => {
+    const manifest = makeValidManifest({ requestedClasses: ['composition_defer_supersede'] });
+    const badIme = makeValidEditRecord('composition_defer_supersede', 0, {
+      imeInputSemantics: {
+        ...IME_INPUT_SEMANTICS,
+        isPhysicalOsIme: true,
+      },
+      assertions: {
+        deferredWhileComposing: true,
+        candidateASuperseded: true,
+        candidateANeverActivated: true,
+        candidateBActivatedOnEnd: true,
+        stateRetained: true,
+        focusRetained: true,
+        selectionRetained: true,
+        scrollRetained: true,
+        imePolicyVerified: true,
+        effectsReconciled: true,
+        staleEffectCallbacks: 0,
+      },
+    });
+    const res = validateRunData({ manifest, records: [badIme], requireFinal: false, minEditSamples: 1 });
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('invalid_ime_claim') && e.includes('isPhysicalOsIme')));
+  });
+
+  test('NEGATIVE: incorrect state retention and silent restart fail validation', () => {
     const manifest = makeValidManifest();
     const badFocus = makeValidEditRecord('edit_view_lp', 0, {
       assertions: {
@@ -210,16 +332,19 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.ok(res.errors.some((e) => e.includes('target_restart_full_reload instead of live HMR')));
   });
 
-  test('NEGATIVE: incomplete percentile data (n < 100 for final, synthetic backfill, tampered summary) fails', () => {
+  test('NEGATIVE: incomplete percentile data, censored failed samples, and tampered summary fail', () => {
     const manifest = makeValidManifest({ editSamples: 100 });
+    const failedSample = makeValidEditRecord('edit_view_lp', 1, { outcome: 'failed' });
     const records = [
       makeValidEditRecord('edit_css', 0),
       makeValidEditRecord('edit_css', 1, { synthetic: true }),
       makeValidEditRecord('edit_view_lp', 0),
+      failedSample,
     ];
     const tamperedSummary = {
       classes: {
-        edit_css: { latency: { n: 2, p50Ms: 0.01, p95Ms: 0.02 } },
+        edit_css: { latency: { n: 2, p50Ms: 0.01, p95Ms: 0.02 }, failedCount: 0, rejectedActivationCount: 0 },
+        edit_view_lp: { latency: { n: 1, p50Ms: 28.5, p95Ms: 28.5 }, failedCount: 0, rejectedActivationCount: 0 },
       },
     };
     const res = validateRunData({
@@ -232,46 +357,155 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.equal(res.ok, false);
     assert.ok(res.errors.some((e) => e.includes('synthetic_data')));
     assert.ok(res.errors.some((e) => e.includes('incomplete_percentile_data') && e.includes('edit_css')));
-    assert.ok(res.errors.some((e) => e.includes('incomplete_percentile_data') && e.includes('edit_view_lp')));
-    assert.ok(res.errors.some((e) => e.includes('summary_mismatch')));
+    assert.ok(res.errors.some((e) => e.includes('censored_samples') && e.includes('edit_view_lp')));
+    assert.ok(res.errors.some((e) => e.includes('summary_mismatch') && e.includes('failedCount')));
     assert.ok(res.errors.some((e) => e.includes('--require-final rejects non-Lakeport protocol fixture')));
   });
 
-  test('NEGATIVE: stale/mismatched CLI-to-source binding and unlabeled fixture CLI fail closed', () => {
-    // Fixture CLI without --non-lakeport-fixture must fail
-    assert.throws(
-      () => verifyCliBinding({ cliPath: MOCK_CLI, sourceSha: '549b9516', nonLakeportFixture: false }),
-      /PROTOCOL_FIXTURE_NOT_LAKEPORT/
-    );
+  test('NEGATIVE: replayable CLI build receipt required, rejects modified binary, mismatched SHA, or false signed claim', () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-receipt-test-${process.pid}`);
+    mkdirSync(workDir, { recursive: true });
+    try {
+      // Fixture CLI without --non-lakeport-fixture must fail
+      assert.throws(
+        () => verifyCliBinding({ cliPath: MOCK_CLI, sourceSha: '549b9516', nonLakeportFixture: false }),
+        /PROTOCOL_FIXTURE_NOT_LAKEPORT/
+      );
 
-    // Mismatched cliSourceSha != sourceSha in manifest must fail validator
-    const staleManifest = makeValidManifest({
-      cli: {
-        cliPath: '/fake/old/lakeport',
-        cliSha256: 'b'.repeat(64),
-        sourceSha: '549b9516',
-        cliSourceSha: '0b182784',
-        evidenceClass: EVIDENCE_CLASSES.LAKEPORT_MEASURED,
-        isLakeportTiming: true,
-      },
-    });
-    const res = validateRunData({
-      manifest: staleManifest,
-      records: [
-        makeValidEditRecord('edit_css', 0),
-        makeValidEditRecord('edit_css', 1),
-        makeValidEditRecord('edit_view_lp', 0),
-        makeValidEditRecord('edit_view_lp', 1),
-      ],
-      requireFinal: false,
-      minEditSamples: 2,
-    });
-    assert.equal(res.ok, false);
-    assert.ok(res.errors.some((e) => e.includes('stale/mismatched CLI binding')));
+      // Fake real binary (prints non-fixture version) without receipt must fail
+      const fakeBin = join(workDir, 'fake-lakeport');
+      writeFileSync(fakeBin, '#!/bin/sh\necho "lakeport 0.1.0"\n', { mode: 0o755 });
+      assert.throws(
+        () => verifyCliBinding({ cliPath: fakeBin, sourceSha: 'deadbeef1234', nonLakeportFixture: false }),
+        /--cli-receipt PATH is required/
+      );
+
+      // Valid receipt created via createCliBuildReceipt succeeds with explicit unsigned trust boundary
+      const receipt = createCliBuildReceipt({
+        cliPath: fakeBin,
+        sourceSha: 'deadbeef1234',
+        sourceTreeDirty: false,
+        toolchain: {
+          compiler: 'lean 4.35.0-rc2 + emcc',
+          manifestPath: join(FIXTURE_DIR, 'toolchain-manifest.json'),
+          manifestSha256: 'c'.repeat(64),
+        },
+        buildCommand: 'lake build lakeport',
+        buildOutput: {
+          exitCode: 0,
+          summary: `Built ${fakeBin}`,
+        },
+      });
+      const receiptPath = join(workDir, 'cli-receipt.json');
+      writeFileSync(receiptPath, JSON.stringify(receipt, null, 2), 'utf8');
+
+      const binding = verifyCliBinding({
+        cliPath: fakeBin,
+        sourceSha: 'deadbeef1234',
+        cliReceiptPath: receiptPath,
+        toolchainManifestSha256: receipt.toolchain.manifestSha256,
+        nonLakeportFixture: false,
+      });
+      assert.equal(binding.isLakeportTiming, true);
+      assert.equal(binding.trustBoundary.kind, TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT);
+      assert.equal(binding.trustBoundary.cryptographicallySigned, false);
+
+      // Mismatched sourceSha fails
+      assert.throws(
+        () =>
+          verifyCliBinding({
+            cliPath: fakeBin,
+            sourceSha: 'different9999',
+            cliReceiptPath: receiptPath,
+            nonLakeportFixture: false,
+          }),
+        /source SHA mismatch/
+      );
+
+      // Mutating binary after receipt creation MUST fail (binary SHA-256 mismatch)
+      writeFileSync(fakeBin, '#!/bin/sh\necho "lakeport 0.1.0-tampered"\n', { mode: 0o755 });
+      assert.throws(
+        () =>
+          verifyCliBinding({
+            cliPath: fakeBin,
+            sourceSha: 'deadbeef1234',
+            cliReceiptPath: receiptPath,
+            nonLakeportFixture: false,
+          }),
+        /binary digest mismatch/
+      );
+
+      // False cryptographicallySigned=true claim fails validator
+      const signedLieManifest = makeValidManifest({
+        cli: {
+          ...binding,
+          trustBoundary: { ...binding.trustBoundary, cryptographicallySigned: true },
+        },
+      });
+      const res = validateRunData({
+        manifest: signedLieManifest,
+        records: [
+          makeValidEditRecord('edit_css', 0),
+          makeValidEditRecord('edit_css', 1),
+          makeValidEditRecord('edit_view_lp', 0),
+          makeValidEditRecord('edit_view_lp', 1),
+        ],
+        requireFinal: false,
+        minEditSamples: 2,
+      });
+      assert.equal(res.ok, false);
+      assert.ok(res.errors.some((e) => e.includes('cryptographicallySigned=true')));
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
   });
 
-  test('NEGATIVE: resource guards reject /dev/shm, > 4 jobs, and < 16 GiB headroom', () => {
-    const guardDir = `/home/ubuntu/.cache/lakeport/tasks/bench-unit-guard-check-${process.pid}`;
+  test('NEGATIVE: native target fails closed for browser classes (both runner and validator)', async () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-native-reject-${process.pid}`);
+    try {
+      await assert.rejects(
+        () =>
+          runBenchmarkMatrix({
+            cliPath: MOCK_CLI,
+            projectDir: SAMPLE_APP,
+            sourceSha: 'fixture-rev',
+            cachePolicy: 'cold-project',
+            taskDir: join(workDir, 'task'),
+            outDir: join(workDir, 'out'),
+            target: 'linux',
+            classes: ['edit_css'],
+            editSamples: 1,
+            nonLakeportFixture: true,
+          }),
+        /cannot run browser edit-to-render\/lifecycle classes/
+      );
+
+      const nativeManifest = makeValidManifest({ target: 'linux' });
+      const res = validateRunData({
+        manifest: nativeManifest,
+        records: [
+          makeValidEditRecord('edit_css', 0),
+          makeValidEditRecord('edit_css', 1),
+          makeValidEditRecord('edit_view_lp', 0),
+          makeValidEditRecord('edit_view_lp', 1),
+        ],
+        requireFinal: false,
+        minEditSamples: 2,
+      });
+      assert.equal(res.ok, false);
+      assert.ok(res.errors.some((e) => e.includes('target_mismatch')));
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test('NEGATIVE: env leakage sanitization, cold-cache violation detection, and resource guards', () => {
+    const guardDir = join(DEFAULT_TASK_ROOT, `bench-unit-guard-check-${process.pid}`);
+    const savedEnv = {
+      LAKEPORT_NO_SHARED_LEAN_CACHE: process.env.LAKEPORT_NO_SHARED_LEAN_CACHE,
+      LAKEPORT_NO_SHARED_OBJ_CACHE: process.env.LAKEPORT_NO_SHARED_OBJ_CACHE,
+      LAKEPORT_RUNTIME_CACHE_DIR: process.env.LAKEPORT_RUNTIME_CACHE_DIR,
+    };
     try {
       assert.throws(() => assertDiskBackedPath('/dev/shm/lakeport-bench', 'taskDir'), /\/dev\/shm/);
       assert.throws(() => assertBoundedJobs(8), /1\.\.4/);
@@ -288,29 +522,182 @@ describe('benchmark harness validator & negative fixture checks', () => {
         /Insufficient memory headroom/
       );
 
-      const env = buildChildEnv({
-        cachePolicy: 'cold-all-isolated',
-        taskDir: guardDir,
-        maxJobs: 4,
-        runLabel: 'unit-cold',
-      });
-      assert.equal(env.LAKEPORT_NO_SHARED_LEAN_CACHE, '1');
-      assert.equal(env.LAKEPORT_NO_SHARED_OBJ_CACHE, '1');
-      assert.equal(env.LAKEPORT_LEAN_JOBS, '4');
-      assert.ok(!env.TMPDIR.startsWith('/dev/shm'));
-      assert.ok(env.LAKEPORT_RUNTIME_CACHE_DIR.includes('isolated-caches'));
+      // Inject leaky inherited cache env vars and verify warm-project strips them
+      process.env.LAKEPORT_NO_SHARED_LEAN_CACHE = '1';
+      process.env.LAKEPORT_NO_SHARED_OBJ_CACHE = '1';
+      process.env.LAKEPORT_RUNTIME_CACHE_DIR = '/tmp/leaky-cache';
+
+      const warmEnv = buildChildEnv({ cachePolicy: 'warm-project', taskDir: guardDir, maxJobs: 4, runLabel: 'w' });
+      assert.equal(warmEnv.LAKEPORT_NO_SHARED_LEAN_CACHE, undefined);
+      assert.equal(warmEnv.LAKEPORT_NO_SHARED_OBJ_CACHE, undefined);
+      assert.equal(warmEnv.LAKEPORT_RUNTIME_CACHE_DIR, undefined);
+
+      const coldProjEnv = buildChildEnv({ cachePolicy: 'cold-project', taskDir: guardDir, maxJobs: 4, runLabel: 'cp' });
+      assert.equal(coldProjEnv.LAKEPORT_NO_SHARED_LEAN_CACHE, '1');
+      assert.equal(coldProjEnv.LAKEPORT_NO_SHARED_OBJ_CACHE, '1');
+      assert.equal(coldProjEnv.LAKEPORT_RUNTIME_CACHE_DIR, undefined);
+
+      const coldIsoEnv = buildChildEnv({ cachePolicy: 'cold-all-isolated', taskDir: guardDir, maxJobs: 4, runLabel: 'ci' });
+      assert.equal(coldIsoEnv.LAKEPORT_NO_SHARED_LEAN_CACHE, '1');
+      assert.equal(coldIsoEnv.LAKEPORT_NO_SHARED_OBJ_CACHE, '1');
+      assert.ok(coldIsoEnv.LAKEPORT_RUNTIME_CACHE_DIR.includes('isolated-caches'));
+      assert.ok(!coldIsoEnv.TMPDIR.startsWith('/dev/shm'));
+      assert.equal(coldIsoEnv.XDG_CACHE_HOME, process.env.XDG_CACHE_HOME);
+
+      // Cold build recording shared cache hit MUST fail validation
+      const buildManifest = makeValidManifest({ requestedClasses: ['cold_build'], buildRepeats: 1 });
+      const badColdRec = {
+        className: 'cold_build',
+        sampleIndex: 0,
+        cachePolicy: 'cold-project',
+        outcome: 'ok',
+        totalWallMs: 500,
+        resources: { peakRssBytes: 1024 * 1024 },
+        cache: { leanHits: 0, leanSharedHits: 2, leanMisses: 0, objHits: 0, objSharedHits: 0, objMisses: 1 },
+        synthetic: false,
+        backfilled: false,
+      };
+      const valRes = validateRunData({ manifest: buildManifest, records: [badColdRec], minBuildRepeats: 1 });
+      assert.equal(valRes.ok, false);
+      assert.ok(valRes.errors.some((e) => e.includes('cache_policy_violation')));
     } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
       rmSync(guardDir, { recursive: true, force: true });
     }
   });
 
-  test('deterministic edit seeds and exact percentile math', () => {
-    const a1 = createEditPlan({ projectDir: SAMPLE_APP, editClass: 'edit_css', sampleIndex: 7, seed: 20261122 });
-    const a2 = createEditPlan({ projectDir: SAMPLE_APP, editClass: 'edit_css', sampleIndex: 7, seed: 20261122 });
-    const b1 = createEditPlan({ projectDir: SAMPLE_APP, editClass: 'edit_css', sampleIndex: 8, seed: 20261122 });
-    assert.equal(a1.nextContent, a2.nextContent);
-    assert.notEqual(a1.nextContent, b1.nextContent);
+  test('NEGATIVE: symlink escape and overlapping workspace/outDir/taskDir hazards fail closed', () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-hazard-test-${process.pid}`);
+    const projDir = join(workDir, 'proj');
+    const outsideFile = join(workDir, 'secret-outside.txt');
+    mkdirSync(projDir, { recursive: true });
+    writeFileSync(outsideFile, 'outside', 'utf8');
+    writeFileSync(join(projDir, 'app.css'), 'body {}', 'utf8');
+    try {
+      assert.throws(
+        () =>
+          assertDisjointWorkspacePaths({
+            projectDir: projDir,
+            taskDir: join(workDir, 'task'),
+            outDir: join(projDir, 'nested-out'),
+          }),
+        /Destination hazard/
+      );
+      assert.throws(
+        () =>
+          assertDisjointWorkspacePaths({
+            projectDir: projDir,
+            taskDir: join(projDir, 'nested-task'),
+            outDir: join(workDir, 'out'),
+          }),
+        /Destination hazard/
+      );
 
+      // Intra-project symlink is allowed and preserved
+      symlinkSync('app.css', join(projDir, 'link-inside.css'));
+      const h1 = hashSourceTree(projDir);
+      assert.equal(h1.fileCount, 1);
+      assert.equal(h1.symlinkCount, 1);
+
+      // Escaping symlink MUST fail closed in both hashSourceTree and createDisposableProjectCopy
+      symlinkSync(outsideFile, join(projDir, 'escape-link.txt'));
+      assert.throws(() => hashSourceTree(projDir), /resolves outside project root/);
+      assert.throws(
+        () => createDisposableProjectCopy({ projectDir: projDir, taskDir: join(workDir, 'task'), label: 'esc' }),
+        /resolves outside project root/
+      );
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test('real CLI build-manifest.json schema parser handles phase_timings, pruned_obsolete_artifacts, and object_cache object', () => {
+    const realStyleManifest = {
+      pipeline: { tailwindActive: true },
+      phase_timings: [
+        { phase: 'lean', duration_ms: 142.5, detail: '2 modules' },
+        { phase: 'wasm_link', duration_ms: 88.2, detail: 'emcc' },
+      ],
+      phases: {
+        lean: {
+          modules: {
+            'Domain.BenchState': { cached: true, shared_cache: true },
+            App: { cached: false, shared_cache: false },
+          },
+          pruned_obsolete_artifacts: ['OldMod.olean'],
+        },
+        object_cache: {
+          dir: '/proj/.lakeport/cache/obj',
+          shared_dir: '/home/ubuntu/.cache/lakeport/obj',
+          hits: 5,
+          fast_hits: 2,
+          shared_hits: 3,
+          misses: 1,
+          objects: { a: { cached: true, shared_runtime_cache: true } },
+        },
+      },
+    };
+    const cache = extractCacheStatsFromBuildManifest(realStyleManifest);
+    assert.equal(cache.leanHits, 0);
+    assert.equal(cache.leanSharedHits, 1);
+    assert.equal(cache.leanMisses, 1);
+    assert.deepEqual(cache.invalidatedModules, ['App']);
+    assert.deepEqual(cache.removedArtifacts, ['OldMod.olean']);
+    assert.equal(cache.objSharedHits, 3);
+    assert.equal(cache.objHits, 2); // 5 total - 3 shared = 2 local (no double count!)
+    assert.equal(cache.objMisses, 1);
+
+    const timings = mapBuildManifestPhaseTimings(realStyleManifest);
+    assert.equal(timings.lean, 142.5);
+    assert.equal(timings.wasm_link, 88.2);
+  });
+
+  test('deterministic distinct edits work on both sample-app and real examples/benchmark-conformance', () => {
+    assert.ok(existsSync(CONFORMANCE_APP), 'examples/benchmark-conformance must exist');
+    const discovered = discoverEditableFiles(CONFORMANCE_APP);
+    assert.ok(discovered.cssFile.endsWith('examples/benchmark-conformance/app.css'));
+    assert.ok(discovered.lpFile.endsWith('examples/benchmark-conformance/src/App.lp'));
+    assert.ok(discovered.leanLogicFile.endsWith('examples/benchmark-conformance/src/Domain/BenchState.lean'));
+    assert.ok(discovered.targetConfigFile.endsWith('examples/benchmark-conformance/lakefile.toml'));
+
+    for (const cls of [
+      'edit_css',
+      'edit_view_lp',
+      'edit_lean_logic_proof',
+      'edit_target_specific',
+      'edit_failure_retains_gen',
+      'edit_slow_proof_retains_gen',
+      'composition_defer_supersede',
+    ]) {
+      const p0 = createEditPlan({ projectDir: CONFORMANCE_APP, editClass: cls, sampleIndex: 0, seed: 20261122 });
+      const p1 = createEditPlan({ projectDir: CONFORMANCE_APP, editClass: cls, sampleIndex: 1, seed: 20261122 });
+      if (cls === 'composition_defer_supersede') {
+        assert.notEqual(p0.nextContentA, p0.originalContent);
+        assert.notEqual(p0.nextContentB, p0.nextContentA);
+        assert.notEqual(p0.nextContentB, p1.nextContentB);
+      } else {
+        assert.notEqual(p0.nextContent, p0.originalContent);
+        assert.notEqual(p0.nextContent, p1.nextContent);
+      }
+      if (cls === 'edit_failure_retains_gen') {
+        // Must be a real Lean proof error (not warning-only `sorry`)!
+        assert.ok(!/\bsorry\b/.test(p0.nextContent));
+        assert.ok(p0.nextContent.includes('def benchStepDelta : Nat := 0'));
+        assert.ok(p0.nextContent.includes('by decide'));
+      }
+      if (cls === 'edit_slow_proof_retains_gen') {
+        assert.equal(p0.slowProofExpected, computeSlowProofExpected(p0.slowProofSteps, p0.slowProofSeed));
+        assert.ok(p0.nextContent.includes('theorem benchSlowProof_check'));
+      }
+      if (cls === 'edit_target_specific') {
+        assert.ok(p0.expectedPageTitle && p0.expectedPageTitle.includes(p0.token));
+      }
+    }
+
+    // Also check exact percentile math
     const dist = summarizeDistribution([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
     assert.equal(dist.n, 10);
     assert.equal(dist.minMs, 10);
@@ -319,5 +706,6 @@ describe('benchmark harness validator & negative fixture checks', () => {
     assert.equal(dist.p50NearestRankMs, 50);
     assert.equal(dist.p95Ms, 95.5);
     assert.equal(dist.p95NearestRankMs, 100);
+    void copyFileSync;
   });
 });

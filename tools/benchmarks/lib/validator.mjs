@@ -1,23 +1,31 @@
 /**
  * Strict completeness, clock-integrity, phase-schema, state-retention,
- * percentile-data, and provenance validator for benchmark runs.
+ * non-vacuous probe evidence, percentile-data, build-receipt, and provenance
+ * validator for benchmark runs.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  BROWSER_MEASURABLE_TARGETS,
   BUILD_CLASSES,
   CANONICAL_PHASES,
+  CLI_RECEIPT_SCHEMA_VERSION,
   EDIT_CLASSES,
   EVIDENCE_CLASSES,
+  IME_INPUT_SEMANTICS,
   LIFECYCLE_SCENARIO_CLASSES,
   RELOAD_CLASSIFICATIONS,
   REQUIRED_ASSERTION_KEYS,
+  TRUST_BOUNDARY_KINDS,
 } from './schema.mjs';
 import { summarizeDistribution } from './stats.mjs';
+import { validateCliBuildReceipt } from './workspace.mjs';
 
 const VALID_PHASE_STATUSES = new Set(['measured', 'not_applicable', 'unavailable_from_cli']);
 const FORBIDDEN_FRAME_SOURCES = new Set(['sse', 'sse-receipt', 'dom-mutation', 'dom_mutation']);
+const INVALID_FOCUS_IDS = new Set(['', 'BODY', 'HTML', 'DOCUMENT', '#document']);
+const MAX_CLOCK_UNCERTAINTY_MS = 50;
 
 function isFiniteNum(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -36,6 +44,10 @@ export function validateClockCalibration(cal, errors) {
   }
   if (!isFiniteNum(cal.clockUncertaintyMs) || cal.clockUncertaintyMs < 0) {
     errors.push(`bad_clock: invalid clockCalibration.clockUncertaintyMs (${cal.clockUncertaintyMs})`);
+  } else if (cal.clockUncertaintyMs > MAX_CLOCK_UNCERTAINTY_MS) {
+    errors.push(
+      `bad_clock: clockCalibration.clockUncertaintyMs (${cal.clockUncertaintyMs}ms) exceeds max allowed ${MAX_CLOCK_UNCERTAINTY_MS}ms`
+    );
   }
   if (!isFiniteNum(cal.browserEpochMinusNodeMonoMs)) {
     errors.push('bad_clock: invalid clockCalibration.browserEpochMinusNodeMonoMs');
@@ -45,7 +57,120 @@ export function validateClockCalibration(cal, errors) {
   }
 }
 
-export function validateEditSample(rec, errors) {
+function validateNonVacuousRetentionEvidence(rec, errors) {
+  const id = `${rec.className}#${rec.sampleIndex}`;
+  const a = rec.assertions || {};
+  const ev = rec.retentionEvidence;
+
+  // For full restart, live interactive retention is not expected to be true.
+  const isRestart = rec.reloadClassification === 'target_restart_full_reload';
+  if (isRestart) return;
+
+  const claimsAnyRetention =
+    a.stateRetained === true ||
+    a.focusRetained === true ||
+    a.selectionRetained === true ||
+    a.scrollRetained === true ||
+    a.imePolicyVerified === true;
+
+  if (!claimsAnyRetention) return;
+
+  if (!ev || typeof ev !== 'object') {
+    errors.push(`missing_retention_evidence: ${id} claims retention assertions without retentionEvidence payload`);
+    return;
+  }
+
+  if (ev.runtimeDetected !== true) {
+    errors.push(`vacuous_probe: ${id} claims retention assertions while retentionEvidence.runtimeDetected is not true`);
+  }
+
+  if (a.stateRetained === true) {
+    if (!isFiniteNum(ev.countBefore) || ev.countBefore <= 0 || !isFiniteNum(ev.countAfter)) {
+      errors.push(
+        `vacuous_probe: ${id} stateRetained=true requires non-zero countBefore (${ev.countBefore}) and finite countAfter (${ev.countAfter})`
+      );
+    } else if (
+      rec.className !== 'edit_failure_retains_gen' &&
+      rec.className !== 'edit_slow_proof_retains_gen' &&
+      ev.countAfter !== ev.countBefore
+    ) {
+      errors.push(
+        `state_retention: ${id} stateRetained=true contradicts countBefore=${ev.countBefore} vs countAfter=${ev.countAfter}`
+      );
+    }
+  }
+
+  if (a.focusRetained === true) {
+    const beforeId = typeof ev.focusBeforeId === 'string' ? ev.focusBeforeId.trim() : '';
+    const afterId = typeof ev.focusAfterId === 'string' ? ev.focusAfterId.trim() : '';
+    if (!beforeId || INVALID_FOCUS_IDS.has(beforeId.toUpperCase())) {
+      errors.push(
+        `vacuous_probe: ${id} focusRetained=true with invalid/vacuous focusBeforeId='${ev.focusBeforeId}'`
+      );
+    } else if (beforeId !== afterId) {
+      errors.push(
+        `state_retention: ${id} focusRetained=true contradicts focusBeforeId='${beforeId}' vs focusAfterId='${afterId}'`
+      );
+    }
+  }
+
+  if (a.selectionRetained === true) {
+    const sb = ev.selectionBefore;
+    const sa = ev.selectionAfter;
+    const validNums =
+      sb &&
+      sa &&
+      isFiniteNum(sb.start) &&
+      isFiniteNum(sb.end) &&
+      isFiniteNum(sa.start) &&
+      isFiniteNum(sa.end);
+    if (!validNums) {
+      errors.push(`vacuous_probe: ${id} selectionRetained=true requires numeric selectionBefore/selectionAfter`);
+    } else if (rec.className === 'composition_defer_supersede') {
+      // After synthetic compositionend commits text, selection/caret must be valid within committed input value
+      if (sa.start < 0 || sa.end < sa.start) {
+        errors.push(`state_retention: ${id} invalid post-composition caret (${sa.start}..${sa.end})`);
+      }
+    } else {
+      if (sb.end <= sb.start) {
+        errors.push(
+          `vacuous_probe: ${id} selectionRetained=true requires non-empty selection range before edit (got ${sb.start}..${sb.end})`
+        );
+      }
+      if (sa.start !== sb.start || sa.end !== sb.end) {
+        errors.push(
+          `state_retention: ${id} selectionRetained=true contradicts before=${sb.start}..${sb.end} vs after=${sa.start}..${sa.end}`
+        );
+      }
+    }
+  }
+
+  if (a.scrollRetained === true) {
+    const scb = ev.scrollBefore;
+    const sca = ev.scrollAfter;
+    if (!scb || !sca || !isFiniteNum(scb.top) || !isFiniteNum(sca.top)) {
+      errors.push(`vacuous_probe: ${id} scrollRetained=true requires numeric scrollBefore/scrollAfter`);
+    } else if (scb.top <= 0) {
+      errors.push(
+        `vacuous_probe: ${id} scrollRetained=true requires non-zero scrollBefore.top > 0 (got ${scb.top})`
+      );
+    } else if (Math.abs(sca.top - scb.top) > 1) {
+      errors.push(
+        `state_retention: ${id} scrollRetained=true contradicts scrollBefore.top=${scb.top} vs scrollAfter.top=${sca.top}`
+      );
+    }
+  }
+
+  if (a.imePolicyVerified === true) {
+    if (typeof ev.composingAfter !== 'boolean' || ev.composingAfter !== false) {
+      errors.push(
+        `vacuous_probe: ${id} imePolicyVerified=true requires explicit composingAfter=false (got ${ev.composingAfter})`
+      );
+    }
+  }
+}
+
+export function validateEditSample(rec, errors, { clockUncertaintyMs = 0 } = {}) {
   const id = `${rec.className}#${rec.sampleIndex}`;
 
   if (rec.synthetic === true || rec.backfilled === true) {
@@ -57,6 +182,7 @@ export function validateEditSample(rec, errors) {
   }
 
   // 1. Validate all 11 canonical phases exist and have monotonic timestamps/durations.
+  let measuredNonOverlappingSum = 0;
   if (!rec.phases || typeof rec.phases !== 'object') {
     errors.push(`missing_phase: ${id} missing phases object`);
   } else {
@@ -76,6 +202,9 @@ export function validateEditSample(rec, errors) {
       if (p.status === 'measured') {
         if (!isFiniteNum(p.durationMs) || p.durationMs < 0) {
           errors.push(`bad_clock: ${id}.${phaseName} has invalid negative/non-finite durationMs (${p.durationMs})`);
+        } else if (phaseName !== 'detect') {
+          // detect can overlap with save fsync boundary on some watchers; sum remaining sequential phases
+          measuredNonOverlappingSum += p.durationMs;
         }
         if (p.startMs !== null && p.endMs !== null) {
           if (!isFiniteNum(p.startMs) || !isFiniteNum(p.endMs)) {
@@ -83,7 +212,6 @@ export function validateEditSample(rec, errors) {
           } else if (p.endMs < p.startMs) {
             errors.push(`bad_clock: ${id}.${phaseName} endMs (${p.endMs}) < startMs (${p.startMs})`);
           } else if (p.startMs < prevEndMs - 0.5) {
-            // Allow sub-0.5ms clock calibration tolerance only when crossing Node/Browser boundary
             const tol = phaseName === 'transfer' || phaseName === 'detect' ? 5.0 : 0.05;
             if (p.startMs < prevEndMs - tol) {
               errors.push(
@@ -114,12 +242,30 @@ export function validateEditSample(rec, errors) {
     if (isFiniteNum(rec.saveStartMs) && isFiniteNum(rec.frameObservedMs)) {
       if (rec.frameObservedMs < rec.saveStartMs) {
         errors.push(`bad_clock: ${id} frameObservedMs (${rec.frameObservedMs}) < saveStartMs (${rec.saveStartMs})`);
+      } else if (isFiniteNum(rec.totalEditToFrameMs)) {
+        const expectedTotal = rec.frameObservedMs - rec.saveStartMs;
+        if (Math.abs(rec.totalEditToFrameMs - expectedTotal) > 0.25) {
+          errors.push(
+            `bad_clock: ${id} totalEditToFrameMs (${rec.totalEditToFrameMs}) disagrees with frameObservedMs-saveStartMs (${expectedTotal.toFixed(3)})`
+          );
+        }
       }
     }
     if (isFiniteNum(rec.domMutatedMs) && isFiniteNum(rec.frameObservedMs)) {
       if (rec.frameObservedMs < rec.domMutatedMs - 0.05) {
         errors.push(`bad_clock: ${id} frameObservedMs (${rec.frameObservedMs}) precedes domMutatedMs (${rec.domMutatedMs})`);
       }
+    }
+    // Note: in composition_defer_supersede, totalEditToFrameMs starts at saveB while
+    // browser transfer/instantiate/publish may include post-composition deferral; skip tight phase-sum check there.
+    if (
+      rec.className !== 'composition_defer_supersede' &&
+      isFiniteNum(rec.totalEditToFrameMs) &&
+      measuredNonOverlappingSum > rec.totalEditToFrameMs + Math.max(5, clockUncertaintyMs * 2) + 2.0
+    ) {
+      errors.push(
+        `bad_clock: ${id} sum of measured phases (${measuredNonOverlappingSum.toFixed(2)}ms) exceeds totalEditToFrameMs (${rec.totalEditToFrameMs}ms) beyond uncertainty margin`
+      );
     }
   }
 
@@ -145,6 +291,8 @@ export function validateEditSample(rec, errors) {
     return;
   }
 
+  validateNonVacuousRetentionEvidence(rec, errors);
+
   if (rec.outcome === 'ok' && EDIT_CLASSES.includes(rec.className)) {
     if (rec.className !== 'edit_target_specific') {
       for (const k of REQUIRED_ASSERTION_KEYS) {
@@ -159,7 +307,6 @@ export function validateEditSample(rec, errors) {
         errors.push(`state_retention: ${id} performed target_restart_full_reload instead of live HMR`);
       }
     } else {
-      // Target-specific edits must explicitly classify live HMR vs full restart.
       if (rec.reloadClassification === 'target_restart_full_reload') {
         if (a.restartExplicitlyClassified !== true) {
           errors.push(`state_retention: ${id} target restart was not explicitly classified`);
@@ -186,6 +333,9 @@ export function validateEditSample(rec, errors) {
     }
     if (a.stateRetained !== true) {
       errors.push(`state_retention: ${id} app state was lost on failed edit`);
+    }
+    if (a.rejectedActivationRecorded !== true) {
+      errors.push(`state_retention: ${id} dev server failed-rebuild rejection was not actually observed`);
     }
   }
 
@@ -217,10 +367,24 @@ export function validateEditSample(rec, errors) {
     if (a.effectsReconciled !== true || a.staleEffectCallbacks !== 0) {
       errors.push(`state_retention: ${id} effects were not reconciled cleanly after composition deferral`);
     }
+    // Enforce synthetic CDP IME honesty — never allow headless CDP to claim physical OS IME!
+    const ime = rec.imeInputSemantics;
+    if (!ime || typeof ime !== 'object') {
+      errors.push(`invalid_ime_claim: ${id} missing imeInputSemantics metadata`);
+    } else {
+      if (ime.isPhysicalOsIme !== false) {
+        errors.push(`invalid_ime_claim: ${id} synthetic CDP composition test cannot claim isPhysicalOsIme=true`);
+      }
+      if (ime.imeInputMethod !== IME_INPUT_SEMANTICS.imeInputMethod) {
+        errors.push(
+          `invalid_ime_claim: ${id} imeInputMethod must be '${IME_INPUT_SEMANTICS.imeInputMethod}' (got '${ime.imeInputMethod}')`
+        );
+      }
+    }
   }
 }
 
-export function validateBuildSample(rec, errors) {
+export function validateBuildSample(rec, errors, warnings = []) {
   const id = `${rec.className}#${rec.sampleIndex}`;
   if (rec.synthetic === true || rec.backfilled === true) {
     errors.push(`synthetic_data: ${id} is marked synthetic/backfilled`);
@@ -231,6 +395,28 @@ export function validateBuildSample(rec, errors) {
     }
     if (!rec.resources || !isFiniteNum(rec.resources.peakRssBytes) || rec.resources.peakRssBytes <= 0) {
       errors.push(`missing_resource: ${id} missing valid peakRssBytes`);
+    }
+    if (
+      rec.className === 'cold_build' &&
+      (rec.cachePolicy === 'cold-project' || rec.cachePolicy === 'cold-all-isolated') &&
+      rec.cache
+    ) {
+      const unexpectedHits =
+        (rec.cache.leanHits || 0) +
+        (rec.cache.leanSharedHits || 0) +
+        (rec.cache.objHits || 0) +
+        (rec.cache.objSharedHits || 0);
+      if (unexpectedHits > 0) {
+        errors.push(
+          `cache_policy_violation: ${id} under '${rec.cachePolicy}' recorded ${unexpectedHits} unexpected cache hit(s)`
+        );
+      }
+    }
+    if (rec.className === 'warm_build' && rec.cachePolicy === 'warm-project' && rec.cache) {
+      const totalHits = (rec.cache.leanHits || 0) + (rec.cache.objHits || 0);
+      if (totalHits === 0 && (rec.cache.leanMisses || 0) + (rec.cache.objMisses || 0) > 0) {
+        warnings.push(`cache_policy_warning: ${id} under 'warm-project' recorded 0 local cache hits`);
+      }
     }
   }
 }
@@ -250,12 +436,17 @@ export function validateRunData({
     return { ok: false, errors: ['missing_manifest: manifest.json missing or invalid'], warnings, counts: {} };
   }
 
-  // Provenance & binding checks
+  // Provenance, build receipt & trust-boundary checks
   if (!manifest.cli || !manifest.cli.cliSha256 || !manifest.cli.cliPath) {
     errors.push('provenance: manifest missing cli.cliPath / cli.cliSha256');
   }
   if (!manifest.cli?.sourceSha) {
     errors.push('provenance: manifest missing cli.sourceSha');
+  }
+  if (manifest.cli?.trustBoundary?.cryptographicallySigned === true) {
+    errors.push(
+      'provenance: manifest falsely claims trustBoundary.cryptographicallySigned=true without signed attestation support'
+    );
   }
   if (manifest.cli?.isLakeportTiming === true) {
     if (manifest.cli.evidenceClass !== EVIDENCE_CLASSES.LAKEPORT_MEASURED) {
@@ -264,6 +455,29 @@ export function validateRunData({
     if (manifest.cli.cliSourceSha !== manifest.cli.sourceSha) {
       errors.push(
         `provenance: stale/mismatched CLI binding (cliSourceSha=${manifest.cli.cliSourceSha} != sourceSha=${manifest.cli.sourceSha})`
+      );
+    }
+    if (!manifest.cli.receipt || !manifest.cli.receiptSha256) {
+      errors.push(
+        'provenance: real Lakeport run missing replayable CLI build receipt (cli.receipt / cli.receiptSha256)'
+      );
+    } else {
+      const rc = validateCliBuildReceipt(manifest.cli.receipt, {
+        expectedCliSha256: manifest.cli.cliSha256,
+        expectedCliSizeBytes: manifest.cli.cliSizeBytes ?? null,
+        expectedSourceSha: manifest.cli.sourceSha,
+        expectedToolchainManifestSha256: manifest.toolchainManifest?.sha256 || null,
+      });
+      if (!rc.ok) {
+        for (const e of rc.errors) errors.push(`provenance: ${e}`);
+      }
+      if (requireFinal && manifest.cli.receipt.sourceTreeDirty === true) {
+        errors.push('provenance: --require-final rejects CLI built from a dirty source tree (sourceTreeDirty=true)');
+      }
+    }
+    if (manifest.cli.trustBoundary?.kind !== TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT) {
+      errors.push(
+        `provenance: real Lakeport run must declare trustBoundary.kind='${TRUST_BOUNDARY_KINDS.LOCAL_BUILD_RECEIPT}'`
       );
     }
   } else if (requireFinal) {
@@ -286,8 +500,17 @@ export function validateRunData({
     (c) => EDIT_CLASSES.includes(c) || LIFECYCLE_SCENARIO_CLASSES.includes(c)
   );
   if (hasBrowserClasses) {
+    if (manifest.target && !BROWSER_MEASURABLE_TARGETS.includes(manifest.target)) {
+      errors.push(
+        `target_mismatch: target '${manifest.target}' cannot claim headless-browser edit-to-render/lifecycle measurements`
+      );
+    }
     validateClockCalibration(manifest.clockCalibration, errors);
   }
+
+  const clockUncertaintyMs = isFiniteNum(manifest.clockCalibration?.clockUncertaintyMs)
+    ? manifest.clockCalibration.clockUncertaintyMs
+    : 0;
 
   // Record-level checks & deduplication
   const seenKeys = new Set();
@@ -315,11 +538,11 @@ export function validateRunData({
     bucket.all.push(rec);
 
     if (BUILD_CLASSES.includes(rec.className)) {
-      validateBuildSample(rec, errors);
+      validateBuildSample(rec, errors, warnings);
       if (rec.outcome === 'ok') bucket.ok.push(rec);
       else bucket.failed.push(rec);
     } else if (EDIT_CLASSES.includes(rec.className) || LIFECYCLE_SCENARIO_CLASSES.includes(rec.className)) {
-      validateEditSample(rec, errors);
+      validateEditSample(rec, errors, { clockUncertaintyMs });
       if (rec.outcome === 'ok') bucket.ok.push(rec);
       else if (rec.outcome === 'rejected_activation' || rec.outcome === 'retained_old_generation') {
         bucket.rejected.push(rec);
@@ -331,7 +554,7 @@ export function validateRunData({
     }
   }
 
-  // Completeness & percentile data checks
+  // Completeness, censored-sample & percentile data checks
   const effectiveMinEdit = requireFinal ? Math.max(100, minEditSamples) : minEditSamples;
   const counts = {};
 
@@ -351,6 +574,11 @@ export function validateRunData({
           `incomplete_data: build class '${cls}' has ${bucket.ok.length} ok samples < required ${Math.max(minBuildRepeats, targetN)}`
         );
       }
+      if (requireFinal && bucket.failed.length > 0) {
+        errors.push(
+          `censored_samples: build class '${cls}' has ${bucket.failed.length} failed repeat(s); final runs cannot ignore failed repeats`
+        );
+      }
     } else if (EDIT_CLASSES.includes(cls)) {
       const targetN = requireFinal ? effectiveMinEdit : (manifest.editSamples ?? effectiveMinEdit);
       if (bucket.ok.length < targetN) {
@@ -362,33 +590,56 @@ export function validateRunData({
       if (requireFinal && bucket.ok.length < 100) {
         errors.push(`incomplete_percentile_data: edit class '${cls}' has n=${bucket.ok.length} < 100 for final p95`);
       }
+      if (requireFinal && (bucket.failed.length > 0 || bucket.rejected.length > 0)) {
+        errors.push(
+          `censored_samples: edit class '${cls}' has failed=${bucket.failed.length}, rejected=${bucket.rejected.length}; final runs cannot silently censor failed/rejected samples`
+        );
+      }
     } else if (LIFECYCLE_SCENARIO_CLASSES.includes(cls)) {
       const validLifecycle = cls === 'edit_failure_retains_gen' ? bucket.rejected.length : bucket.ok.length;
       if (validLifecycle < 1) {
         errors.push(`incomplete_data: lifecycle class '${cls}' has 0 passing verification records`);
       }
+      if (bucket.failed.length > 0) {
+        errors.push(`censored_samples: lifecycle class '${cls}' has ${bucket.failed.length} failed record(s)`);
+      }
     }
   }
 
-  // Cross-check summary.json against raw JSONL if present
+  // Cross-check summary.json against raw JSONL (including failed/rejected counts so nothing is hidden)
   if (summary && typeof summary === 'object' && summary.classes) {
-    for (const cls of EDIT_CLASSES) {
-      if (!summary.classes[cls]) continue;
-      const bucket = byClass.get(cls);
-      if (!bucket) continue;
-      const rawVals = bucket.ok.map((r) => r.totalEditToFrameMs);
-      const recomputed = summarizeDistribution(rawVals);
-      const reported = summary.classes[cls].latency;
-      if (!reported || reported.n !== recomputed.n) {
+    for (const [cls, bucket] of byClass.entries()) {
+      const repCls = summary.classes[cls];
+      if (!repCls) continue;
+      if (typeof repCls.failedCount === 'number' && repCls.failedCount !== bucket.failed.length) {
         errors.push(
-          `summary_mismatch: ${cls} reported n=${reported?.n} != recomputed raw ok n=${recomputed.n}`
+          `summary_mismatch: ${cls} reported failedCount=${repCls.failedCount} != raw failed=${bucket.failed.length}`
         );
-      } else if (recomputed.n > 0) {
-        if (Math.abs(reported.p50Ms - recomputed.p50Ms) > 0.01) {
-          errors.push(`summary_mismatch: ${cls} reported p50Ms=${reported.p50Ms} != recomputed ${recomputed.p50Ms}`);
-        }
-        if (Math.abs(reported.p95Ms - recomputed.p95Ms) > 0.01) {
-          errors.push(`summary_mismatch: ${cls} reported p95Ms=${reported.p95Ms} != recomputed ${recomputed.p95Ms}`);
+      }
+      if (
+        !BUILD_CLASSES.includes(cls) &&
+        typeof repCls.rejectedActivationCount === 'number' &&
+        repCls.rejectedActivationCount !== bucket.rejected.length
+      ) {
+        errors.push(
+          `summary_mismatch: ${cls} reported rejectedActivationCount=${repCls.rejectedActivationCount} != raw rejected=${bucket.rejected.length}`
+        );
+      }
+      if (EDIT_CLASSES.includes(cls)) {
+        const rawVals = bucket.ok.map((r) => r.totalEditToFrameMs);
+        const recomputed = summarizeDistribution(rawVals);
+        const reported = repCls.latency;
+        if (!reported || reported.n !== recomputed.n) {
+          errors.push(
+            `summary_mismatch: ${cls} reported n=${reported?.n} != recomputed raw ok n=${recomputed.n}`
+          );
+        } else if (recomputed.n > 0) {
+          if (Math.abs(reported.p50Ms - recomputed.p50Ms) > 0.01) {
+            errors.push(`summary_mismatch: ${cls} reported p50Ms=${reported.p50Ms} != recomputed ${recomputed.p50Ms}`);
+          }
+          if (Math.abs(reported.p95Ms - recomputed.p95Ms) > 0.01) {
+            errors.push(`summary_mismatch: ${cls} reported p95Ms=${reported.p95Ms} != recomputed ${recomputed.p95Ms}`);
+          }
         }
       }
     }
@@ -403,6 +654,10 @@ export function validateRunData({
     errors,
     warnings,
     counts,
+    evidenceClass: manifest.cli?.evidenceClass || 'unknown',
+    isLakeportTiming: Boolean(manifest.cli?.isLakeportTiming),
+    receiptSchemaVersion: manifest.cli?.receipt?.schemaVersion || null,
+    expectedReceiptSchemaVersion: CLI_RECEIPT_SCHEMA_VERSION,
   };
 }
 
@@ -411,22 +666,21 @@ export function loadRunDir(runDir) {
   const samplesPath = join(runDir, 'samples.jsonl');
   const summaryPath = join(runDir, 'summary.json');
 
-  if (!existsSync(manifestPath)) {
-    throw new Error(`Missing manifest.json in ${runDir}`);
-  }
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const manifest = existsSync(manifestPath)
+    ? JSON.parse(readFileSync(manifestPath, 'utf8'))
+    : null;
+  const summary = existsSync(summaryPath)
+    ? JSON.parse(readFileSync(summaryPath, 'utf8'))
+    : null;
   const records = [];
   if (existsSync(samplesPath)) {
-    const lines = readFileSync(samplesPath, 'utf8').split('\n').filter((l) => l.trim().length > 0);
-    for (let i = 0; i < lines.length; i++) {
-      try {
-        records.push(JSON.parse(lines[i]));
-      } catch (err) {
-        throw new Error(`Invalid JSON on line ${i + 1} of ${samplesPath}: ${err.message}`);
-      }
+    const raw = readFileSync(samplesPath, 'utf8');
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      records.push(JSON.parse(trimmed));
     }
   }
-  const summary = existsSync(summaryPath) ? JSON.parse(readFileSync(summaryPath, 'utf8')) : null;
   return { manifest, records, summary };
 }
 

@@ -1,0 +1,59 @@
+.bench-shell {
+  font-family: system-ui, -apple-system, sans-serif;
+  padding: 20px;
+  color: #18181b;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bench-header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.bench-btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  background-color: #25496d;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.bench-input {
+  padding: 8px 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  width: 320px;
+}
+
+.bench-scroll {
+  height: 160px;
+  width: 320px;
+  overflow: auto;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+}
+
+.bench-scroll-inner {
+  height: 960px;
+  width: 640px;
+  padding: 12px;
+}
+
+.bench-probe {
+  width: 96px;
+  height: 32px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+/* LP_BENCH_CSS_START */
+:root { --lp-bench-accent: rgb(37, 73, 109); --lp-bench-token: "initial"; }
+[data-bench-style-probe] { background-color: rgb(37, 73, 109) !important; }
+/* LP_BENCH_CSS_END */

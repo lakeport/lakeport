@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { assertDiskBackedPath, DEFAULT_TASK_ROOT } from './resources.mjs';
+import { assertDiskBackedPath, DEFAULT_TASK_ROOT, killProcessTree } from './resources.mjs';
 
 export function nodeMonotonicMs() {
   return Number(process.hrtime.bigint()) / 1e6;
@@ -135,55 +135,66 @@ export async function launchHeadlessChromium({ binPath, taskDir }) {
   const proc = spawn(chromiumBin, args, {
     stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, TMPDIR: browserTmpDir },
-  });
-  const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
-    let stderrBuf = '';
-    const timer = setTimeout(() => {
-      rejectUrl(new Error(`Timed out waiting for Chromium DevTools URL. stderr:\n${stderrBuf}`));
-    }, 15000);
-
-    proc.once('exit', (code, sig) => {
-      clearTimeout(timer);
-      rejectUrl(new Error(`Chromium exited prematurely (code=${code}, sig=${sig}). stderr:\n${stderrBuf}`));
-    });
-    proc.stderr.on('data', (chunk) => {
-      stderrBuf += chunk.toString('utf8');
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolveUrl(m[1]);
-      }
-    });
+    detached: true,
   });
 
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolveOpen, rejectOpen) => {
-    const timer = setTimeout(() => rejectOpen(new Error('Timed out opening CDP WebSocket')), 10000);
-    ws.addEventListener('open', () => { clearTimeout(timer); resolveOpen(); }, { once: true });
-    ws.addEventListener('error', (err) => { clearTimeout(timer); rejectOpen(err); }, { once: true });
-  });
-
-  const cdp = new CdpConnection(ws);
-  const version = await cdp.send('Browser.getVersion');
-
-  const close = async () => {
-    try { await cdp.send('Browser.close'); } catch {}
-    cdp.close();
-    if (proc.exitCode === null) {
-      await new Promise((done) => {
-        const killTimer = setTimeout(() => {
-          try { proc.kill('SIGKILL'); } catch {}
-          done();
-        }, 3000);
-        proc.once('exit', () => { clearTimeout(killTimer); done(); });
-        try { proc.kill('SIGTERM'); } catch {}
-      });
-    }
+  const cleanupDirs = () => {
     try { rmSync(userDataDir, { recursive: true, force: true }); } catch {}
     try { rmSync(browserTmpDir, { recursive: true, force: true }); } catch {}
   };
 
-  return { proc, pid: proc.pid, cdp, version, chromiumBin, userDataDir, close };
+  let cdp = null;
+  let version = null;
+  try {
+    const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
+      let stderrBuf = '';
+      const timer = setTimeout(() => {
+        rejectUrl(new Error(`Timed out waiting for Chromium DevTools URL. stderr:\n${stderrBuf}`));
+      }, 15000);
+
+      proc.once('exit', (code, sig) => {
+        clearTimeout(timer);
+        rejectUrl(new Error(`Chromium exited prematurely (code=${code}, sig=${sig}). stderr:\n${stderrBuf}`));
+      });
+      proc.stderr.on('data', (chunk) => {
+        stderrBuf += chunk.toString('utf8');
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[1]);
+        }
+      });
+    });
+
+    const ws = new WebSocket(wsUrl);
+    await new Promise((resolveOpen, rejectOpen) => {
+      const timer = setTimeout(() => rejectOpen(new Error('Timed out opening CDP WebSocket')), 10000);
+      ws.addEventListener('open', () => { clearTimeout(timer); resolveOpen(); }, { once: true });
+      ws.addEventListener('error', (err) => { clearTimeout(timer); rejectOpen(err); }, { once: true });
+    });
+
+    cdp = new CdpConnection(ws);
+    version = await cdp.send('Browser.getVersion');
+  } catch (err) {
+    try { cdp?.close(); } catch {}
+    await killProcessTree(proc.pid, { graceMs: 1500, detachedGroup: true });
+    cleanupDirs();
+    throw err;
+  }
+
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    try { await cdp.send('Browser.close'); } catch {}
+    cdp.close();
+    if (proc.exitCode === null) {
+      await killProcessTree(proc.pid, { graceMs: 3000, detachedGroup: true });
+    }
+    cleanupDirs();
+  };
+
+  return { proc, pid: proc.pid, cdp, version, chromiumBin, userDataDir, browserTmpDir, close };
 }
 
 /**
@@ -191,6 +202,7 @@ export async function launchHeadlessChromium({ binPath, taskDir }) {
  * - Page navigation instance id (distinguishes live HMR from full page reload)
  * - SSE /__lakeport_hmr message timestamps (explicitly labeled proxy, not presentation)
  * - CSS/Wasm/DOM publication timestamps + double-rAF compositor-commit observation
+ * - DOM-observed view/logic markers via MutationObserver (works on real boot.mjs without app hooks)
  * - PerformanceResourceTiming transfer timings for reloaded assets
  */
 export const PAGE_OBSERVER_SCRIPT = `(() => {
@@ -201,6 +213,9 @@ export const PAGE_OBSERVER_SCRIPT = `(() => {
     bootEpochMs: performance.timeOrigin + performance.now(),
     sseEvents: [],
     hmrEvents: [],
+    observedViewMarkers: [],
+    observedLogicTags: [],
+    markerTimestamps: {},
     lastCssSwap: null,
     lastWasmSwap: null,
     lastFrameObservedEpochMs: null,
@@ -214,6 +229,44 @@ export const PAGE_OBSERVER_SCRIPT = `(() => {
   window.addEventListener('unhandledrejection', (e) => {
     state.pageErrors.push(String(e?.reason?.message || e?.reason || 'unhandledrejection'));
   });
+
+  function nowEpochMs() {
+    return performance.timeOrigin + performance.now();
+  }
+
+  function recordCurrentMarkers() {
+    try {
+      const vm = document.querySelector('[data-bench-view-marker]')?.textContent?.trim() || null;
+      const lt = document.querySelector('[data-bench-logic-tag]')?.textContent?.trim() || null;
+      const ts = nowEpochMs();
+      if (vm && state.observedViewMarkers[state.observedViewMarkers.length - 1] !== vm) {
+        state.observedViewMarkers.push(vm);
+        state.markerTimestamps['view:' + vm] = ts;
+      }
+      if (lt && state.observedLogicTags[state.observedLogicTags.length - 1] !== lt) {
+        state.observedLogicTags.push(lt);
+        state.markerTimestamps['logic:' + lt] = ts;
+      }
+    } catch {}
+  }
+
+  function installMutationObserver() {
+    if (!document.documentElement) return;
+    recordCurrentMarkers();
+    const mo = new MutationObserver(() => recordCurrentMarkers());
+    mo.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+  }
+
+  if (document.documentElement) {
+    installMutationObserver();
+  } else {
+    document.addEventListener('DOMContentLoaded', installMutationObserver, { once: true });
+  }
 
   // Wrap EventSource to observe /__lakeport_hmr SSE receipts without modifying semantics.
   const NativeEventSource = window.EventSource;
@@ -237,10 +290,6 @@ export const PAGE_OBSERVER_SCRIPT = `(() => {
       }
     }
     window.EventSource = ObservedEventSource;
-  }
-
-  function nowEpochMs() {
-    return performance.timeOrigin + performance.now();
   }
 
   function awaitDoubleRafFrame() {
@@ -283,6 +332,7 @@ export const PAGE_OBSERVER_SCRIPT = `(() => {
     nowEpochMs,
     awaitDoubleRafFrame,
     findLatestResourceTiming,
+    recordCurrentMarkers,
     recordHmrPhase(ev) {
       state.hmrEvents.push({ ...ev, recordedEpochMs: nowEpochMs() });
     },
