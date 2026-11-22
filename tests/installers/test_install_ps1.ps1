@@ -116,14 +116,20 @@ function New-ValidRelease {
   }
 }
 
+$script:HostPsExe = if ($PSVersionTable.PSEdition -eq "Core") {
+  (Get-Process -Id $PID).Path
+} else {
+  Join-Path $PSHOME "powershell.exe"
+}
+Write-Host "Running install.ps1 test suite with engine: $script:HostPsExe (PS $($PSVersionTable.PSVersion))"
+
 function Invoke-Installer {
   param([string[]]$ArgsList)
-  $psExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { "pwsh" } else { "powershell.exe" }
   $allArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $ScriptPath) + $ArgsList
   $prev = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
   try {
-    $output = (& $psExe @allArgs 2>&1 | Out-String)
+    $output = (& $script:HostPsExe @allArgs 2>&1 | Out-String)
     $rc = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $prev
@@ -425,6 +431,117 @@ try {
     Assert-True ($r2.Output -match "lib/librequired-missing\.dll") "Expected missing manifest lib error: $($r2.Output)"
     Assert-True ((Get-Sha256 (Join-Path $prefix "bin\lakeport.exe")) -eq $origCli) "CLI mutated"
     Assert-True ((Get-Sha256 (Join-Path $prefix "lib\libfixture.dll")) -eq $origLib) "Lib mutated"
+  }
+
+  # 9. Empty lib/ directory accepted for self-contained PE + Windows ReparsePoint ZIP bit (0x0400) rejected
+  Run-Test "empty_lib_and_win_reparse_zip_attr" {
+    $exeBytes = [System.IO.File]::ReadAllBytes($peV1)
+    $relEmpty = Join-Path $ScratchBase "rel-empty-lib\v1"
+    $zEmpty = Join-Path $relEmpty "lakeport-v1-win32-x64.zip"
+    $sEmpty = New-ZipFromSpec -ZipPath $zEmpty -Entries @(
+      @{ Name = "bin/"; Bytes = $null },
+      @{ Name = "bin/lakeport.exe"; Bytes = $exeBytes },
+      @{ Name = "lib/"; Bytes = $null }
+    )
+    Set-Content -LiteralPath (Join-Path $relEmpty "SHA256SUMS.txt") -Value "$sEmpty  lakeport-v1-win32-x64.zip" -Encoding UTF8
+    $emptyPrefix = Join-Path $ScratchBase "prefix-empty-lib"
+    $rOk = Invoke-Installer @("-Version", "v1", "-InstallRoot", $emptyPrefix, "-ReleaseBaseUrl", ([System.Uri]::new((Split-Path -Parent $relEmpty))).AbsoluteUri, "-NoModifyPath")
+    Assert-True ($rOk.ExitCode -eq 0) "Empty lib/ with self-contained PE should succeed: $($rOk.Output)"
+    Assert-True ((Get-Sha256 (Join-Path $emptyPrefix "bin\lakeport.exe")) -eq (Get-Sha256 $peV1)) "Empty-lib CLI hash mismatch"
+    Assert-NoOrphans $emptyPrefix
+
+    $relReparse = Join-Path $ScratchBase "rel-win-reparse\v1"
+    $zReparse = Join-Path $relReparse "lakeport-v1-win32-x64.zip"
+    $sReparse = New-ZipFromSpec -ZipPath $zReparse -Entries @(
+      @{ Name = "bin/"; Bytes = $null },
+      @{ Name = "bin/lakeport.exe"; Bytes = $exeBytes },
+      @{ Name = "lib/"; Bytes = $null },
+      @{ Name = "lib/evil-reparse"; Bytes = [Text.Encoding]::UTF8.GetBytes("x"); ExternalAttributes = 0x0400 }
+    )
+    Set-Content -LiteralPath (Join-Path $relReparse "SHA256SUMS.txt") -Value "$sReparse  lakeport-v1-win32-x64.zip" -Encoding UTF8
+    $rBad = Invoke-Installer @("-Version", "v1", "-InstallRoot", $emptyPrefix, "-ReleaseBaseUrl", ([System.Uri]::new((Split-Path -Parent $relReparse))).AbsoluteUri, "-NoModifyPath")
+    Assert-True ($rBad.ExitCode -ne 0) "Windows reparse point ZIP entry should fail"
+    Assert-True ($rBad.Output -match "reparse point") "Expected reparse point error: $($rBad.Output)"
+  }
+
+  # 10. Interrupted steady-swap preserves oldPrevTarget + custom InstallDir journal recovery & foreign file preservation
+  Run-Test "steady_old_prev_and_custom_dir_recovery" {
+    $relRoot = Join-Path $ScratchBase "releases-rec10"
+    $v1 = New-ValidRelease -ReleaseDir (Join-Path $relRoot "v1.0.0") -Version "v1.0.0" -ExeSource $peV1 -LibBytes ([Text.Encoding]::UTF8.GetBytes("REC-v1`n"))
+    $v2 = New-ValidRelease -ReleaseDir (Join-Path $relRoot "v2.0.0") -Version "v2.0.0" -ExeSource $peV2 -LibBytes ([Text.Encoding]::UTF8.GetBytes("REC-v2`n"))
+    $fileBase = ([System.Uri]::new($relRoot)).AbsoluteUri
+
+    $prefix = Join-Path $ScratchBase "prefix-steady-rec"
+    Assert-True ((Invoke-Installer @("-Version", "v1.0.0", "-InstallRoot", $prefix, "-ReleaseBaseUrl", $fileBase, "-NoModifyPath")).ExitCode -eq 0) "v1 install failed"
+    Assert-True ((Invoke-Installer @("-Version", "v2.0.0", "-InstallRoot", $prefix, "-ReleaseBaseUrl", $fileBase, "-NoModifyPath")).ExitCode -eq 0) "v2 upgrade failed"
+
+    $curItem = Get-Item -LiteralPath (Join-Path $prefix "current") -Force
+    $prevItem = Get-Item -LiteralPath (Join-Path $prefix "previous") -Force
+    $v2Gen = if ($curItem.Target -is [System.Array]) { [string]$curItem.Target[0] } else { [string]$curItem.Target }
+    $v1Gen = if ($prevItem.Target -is [System.Array]) { [string]$prevItem.Target[0] } else { [string]$prevItem.Target }
+
+    # Simulate crash AFTER current flipped to v3-orphan AND previous overwritten to v2Gen
+    $v3Orphan = Join-Path $prefix "releases\v3-orphan"
+    New-Item -ItemType Directory -Path (Join-Path $v3Orphan "bin") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $v3Orphan "lib") -Force | Out-Null
+    [System.IO.Directory]::Delete((Join-Path $prefix "current"), $false)
+    New-Item -ItemType Junction -Path (Join-Path $prefix "current") -Target $v3Orphan | Out-Null
+    [System.IO.Directory]::Delete((Join-Path $prefix "previous"), $false)
+    New-Item -ItemType Junction -Path (Join-Path $prefix "previous") -Target $v2Gen | Out-Null
+    @{
+      mode          = "steady-swap"
+      genDir        = $v3Orphan
+      prevTarget    = $v2Gen
+      oldPrevTarget = $v1Gen
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $prefix ".tx-journal.json") -Encoding UTF8
+
+    # -Rollback recovers journal first (restoring current->v2, previous->v1, deleting v3-orphan), then rolls back to v1!
+    $rb = Invoke-Installer @("-Rollback", "-InstallRoot", $prefix, "-NoModifyPath")
+    Assert-True ($rb.ExitCode -eq 0) "Steady-swap crash recovery + rollback failed: $($rb.Output)"
+    Assert-True ($rb.Output -match "recovering interrupted prior transaction") "Missing recovery warning"
+    Assert-True (-not (Test-Path -LiteralPath $v3Orphan)) "Orphan v3 gen not removed"
+    Assert-True ((Get-Sha256 (Join-Path $prefix "bin\lakeport.exe")) -eq $v1.CliSha) "Rollback CLI hash should be v1"
+    Assert-True ((Get-Sha256 (Join-Path $prefix "lib\libfixture.dll")) -eq $v1.LibSha) "Rollback lib hash should be v1"
+    Assert-NoOrphans $prefix
+
+    # Custom InstallDir with foreign file + simulated custom-dir journal crash recovery
+    $custRoot = Join-Path $ScratchBase "prefix-cust-root"
+    $custBin = Join-Path $ScratchBase "shared-custom-bin"
+    New-Item -ItemType Directory -Path $custBin -Force | Out-Null
+    $foreign = Join-Path $custBin "foreign-tool.txt"
+    Set-Content -LiteralPath $foreign -Value "keep-me-intact" -Encoding UTF8
+    $foreignSha = Get-Sha256 $foreign
+
+    $rc1 = Invoke-Installer @("-Version", "v1.0.0", "-InstallRoot", $custRoot, "-InstallDir", $custBin, "-ReleaseBaseUrl", $fileBase, "-NoModifyPath")
+    Assert-True ($rc1.ExitCode -eq 0) "Custom-dir v1 failed: $($rc1.Output)"
+    Assert-True ((Get-Sha256 $foreign) -eq $foreignSha) "Foreign file touched"
+
+    $cCurItem = Get-Item -LiteralPath (Join-Path $custRoot "current") -Force
+    $cV1Gen = if ($cCurItem.Target -is [System.Array]) { [string]$cCurItem.Target[0] } else { [string]$cCurItem.Target }
+    $cOrphan = Join-Path $custRoot "releases\v2-custom-orphan"
+    New-Item -ItemType Directory -Path $cOrphan -Force | Out-Null
+    $bakExe = Join-Path $custBin ".lakeport.exe.bak.99999"
+    Move-Item -LiteralPath (Join-Path $custBin "lakeport.exe") -Destination $bakExe -Force
+    Copy-Item -LiteralPath $peV2 -Destination (Join-Path $custBin "lakeport-init.exe") -Force
+    @{
+      mode          = "custom-dir"
+      installDir    = $custBin
+      genDir        = $cOrphan
+      prevTarget    = $cV1Gen
+      oldPrevTarget = $null
+      bakExe        = $bakExe
+      bakInit       = $null
+      hadInit       = $false
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $custRoot ".tx-journal.json") -Encoding UTF8
+
+    $rc2 = Invoke-Installer @("-Version", "v2.0.0", "-InstallRoot", $custRoot, "-InstallDir", $custBin, "-ReleaseBaseUrl", $fileBase, "-NoModifyPath")
+    Assert-True ($rc2.ExitCode -eq 0) "Custom-dir crash recovery + upgrade failed: $($rc2.Output)"
+    Assert-True ($rc2.Output -match "recovering interrupted prior transaction") "Missing custom-dir recovery warning"
+    Assert-True (-not (Test-Path -LiteralPath $cOrphan)) "Custom-dir orphan gen not removed"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $custBin "lakeport-init.exe"))) "Stale lakeport-init.exe not cleaned during custom-dir recovery"
+    Assert-True ((Get-Sha256 $foreign) -eq $foreignSha) "Foreign file mutated during custom-dir recovery"
+    Assert-True ((Get-Sha256 (Join-Path $custBin "lakeport.exe")) -eq $v2.CliSha) "Custom-dir v2 CLI mismatch"
+    Assert-NoOrphans $custRoot
   }
 
   Write-Host ""

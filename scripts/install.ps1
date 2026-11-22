@@ -248,10 +248,13 @@ function Expand-VerifiedZip {
         throw "Lakeport install: unsafe zip path rejected: $rawName"
       }
 
-      # Reject Unix symlink / special file types stored in ZIP ExternalAttributes
+      # Reject Unix symlink / special file types and Windows ReparsePoint bit in ZIP ExternalAttributes
       $unixType = ($entry.ExternalAttributes -shr 16) -band 0xF000
       if ($unixType -ne 0 -and $unixType -ne 0x8000 -and $unixType -ne 0x4000) {
         throw ("Lakeport install: unsafe zip symlink or special file entry rejected (mode=0x{0:X4}): {1}" -f $unixType, $rawName)
+      }
+      if (($entry.ExternalAttributes -band 0x0400) -ne 0) {
+        throw ("Lakeport install: unsafe zip Windows reparse point entry rejected (attr=0x{0:X8}): {1}" -f $entry.ExternalAttributes, $rawName)
       }
 
       while ($norm.StartsWith("./")) { $norm = $norm.Substring(2) }
@@ -322,23 +325,38 @@ function Expand-VerifiedZip {
 
 function Assert-PeX64Binary {
   param([string]$Path)
-  $bytes = [System.IO.File]::ReadAllBytes($Path)
-  if ($bytes.Length -lt 64) {
-    throw "Lakeport install: binary '$Path' is too small to be a valid Windows PE executable"
-  }
-  if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
-    throw "Lakeport install: binary '$Path' is not a Windows PE executable (missing MZ header)"
-  }
-  $peOffset = [System.BitConverter]::ToInt32($bytes, 60)
-  if ($peOffset -lt 0 -or ($peOffset + 6) -gt $bytes.Length) {
-    throw "Lakeport install: binary '$Path' has invalid PE header offset"
-  }
-  if ($bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or $bytes[$peOffset + 2] -ne 0x00 -or $bytes[$peOffset + 3] -ne 0x00) {
-    throw "Lakeport install: binary '$Path' is missing PE signature"
-  }
-  $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
-  if ($machine -ne 0x8664) {
-    throw ("Lakeport install: binary '{0}' PE machine 0x{1:X4} does not match win32-x64 (expected 0x8664)" -f $Path, $machine)
+  $fs = [System.IO.File]::OpenRead($Path)
+  try {
+    if ($fs.Length -lt 64) {
+      throw "Lakeport install: binary '$Path' is too small to be a valid Windows PE executable"
+    }
+    $dos = New-Object byte[] 64
+    $readDos = $fs.Read($dos, 0, 64)
+    if ($readDos -lt 64) {
+      throw "Lakeport install: binary '$Path' is too small to be a valid Windows PE executable"
+    }
+    if ($dos[0] -ne 0x4D -or $dos[1] -ne 0x5A) {
+      throw "Lakeport install: binary '$Path' is not a Windows PE executable (missing MZ header)"
+    }
+    $peOffset = [System.BitConverter]::ToInt32($dos, 60)
+    if ($peOffset -lt 64 -or ([int64]$peOffset + 6) -gt $fs.Length) {
+      throw "Lakeport install: binary '$Path' has invalid PE header offset"
+    }
+    [void]$fs.Seek([int64]$peOffset, [System.IO.SeekOrigin]::Begin)
+    $peHdr = New-Object byte[] 6
+    $readPe = $fs.Read($peHdr, 0, 6)
+    if ($readPe -lt 6) {
+      throw "Lakeport install: binary '$Path' is truncated before PE header"
+    }
+    if ($peHdr[0] -ne 0x50 -or $peHdr[1] -ne 0x45 -or $peHdr[2] -ne 0x00 -or $peHdr[3] -ne 0x00) {
+      throw "Lakeport install: binary '$Path' is missing PE signature"
+    }
+    $machine = [System.BitConverter]::ToUInt16($peHdr, 4)
+    if ($machine -ne 0x8664) {
+      throw ("Lakeport install: binary '{0}' PE machine 0x{1:X4} does not match win32-x64 (expected 0x8664)" -f $Path, $machine)
+    }
+  } finally {
+    $fs.Dispose()
   }
 }
 
@@ -419,13 +437,21 @@ function Test-InArchiveManifests {
 }
 
 function Invoke-SmokeVersion {
-  param([string]$ExePath)
+  param(
+    [string]$ExePath,
+    [switch]$CleanPath
+  )
   $prevPref = $ErrorActionPreference
+  $prevPath = $env:PATH
   $ErrorActionPreference = "Continue"
   try {
+    if ($CleanPath -and $env:SystemRoot) {
+      $env:PATH = "$(Join-Path $env:SystemRoot 'System32');$env:SystemRoot"
+    }
     $out = (& $ExePath --version 2>&1 | Out-String).Trim()
     $rc = $LASTEXITCODE
   } finally {
+    $env:PATH = $prevPath
     $ErrorActionPreference = $prevPref
   }
   if ($rc -ne 0) {
@@ -435,6 +461,29 @@ function Invoke-SmokeVersion {
     throw "Lakeport install: smoke test failed ('$ExePath --version' produced empty output)"
   }
   return $out
+}
+
+function Invoke-SmokeInitHelp {
+  param(
+    [string]$InitPath,
+    [switch]$CleanPath
+  )
+  $prevPref = $ErrorActionPreference
+  $prevPath = $env:PATH
+  $ErrorActionPreference = "Continue"
+  try {
+    if ($CleanPath -and $env:SystemRoot) {
+      $env:PATH = "$(Join-Path $env:SystemRoot 'System32');$env:SystemRoot"
+    }
+    & $InitPath --help *> $null
+    $initRc = $LASTEXITCODE
+  } finally {
+    $env:PATH = $prevPath
+    $ErrorActionPreference = $prevPref
+  }
+  if ($initRc -ne 0) {
+    throw "Lakeport install: candidate smoke test failed ('$InitPath --help' exited $initRc)"
+  }
 }
 
 function Test-CandidateInventoryAndSmoke {
@@ -475,19 +524,11 @@ function Test-CandidateInventoryAndSmoke {
     Assert-PeX64Binary -Path $candInit
   }
 
-  $verOut = Invoke-SmokeVersion -ExePath $candExe
+  # Windows PE loader enforces required DLL dependencies at launch; clean PATH
+  # prevents stale DLLs from an older installed prefix masking missing deps.
+  $verOut = Invoke-SmokeVersion -ExePath $candExe -CleanPath
   if (Test-Path -LiteralPath $candInit -PathType Leaf) {
-    $prevPref = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-      & $candInit --help *> $null
-      $initRc = $LASTEXITCODE
-    } finally {
-      $ErrorActionPreference = $prevPref
-    }
-    if ($initRc -ne 0) {
-      throw "Lakeport install: candidate smoke test failed ('bin/lakeport-init.exe --help' exited $initRc)"
-    }
+    Invoke-SmokeInitHelp -InitPath $candInit -CleanPath
   }
   return $verOut
 }
@@ -544,6 +585,23 @@ function Test-HasForeignBinFiles {
   return $false
 }
 
+function Get-JsonProp {
+  param($Obj, [string]$Name)
+  if ($null -eq $Obj) { return $null }
+  $prop = $Obj.PSObject.Properties[$Name]
+  if ($null -eq $prop) { return $null }
+  return $prop.Value
+}
+
+function Restore-PreviousPointer {
+  param([string]$PrevPath, [string]$OldPrevTarget)
+  if ($OldPrevTarget -and (Test-Path -LiteralPath $OldPrevTarget -PathType Container)) {
+    Set-JunctionPoint -LinkPath $PrevPath -TargetPath $OldPrevTarget
+  } elseif (Test-IsReparseDir $PrevPath) {
+    Remove-ReparseDir $PrevPath
+  }
+}
+
 function Restore-InterruptedTransaction {
   param([string]$Root)
   $relRoot = Join-Path $Root "releases"
@@ -557,44 +615,90 @@ function Restore-InterruptedTransaction {
   if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) { return }
 
   Write-Warning "Lakeport install: recovering interrupted prior transaction from $journalPath"
-  try {
-    $j = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
-    if ($j.mode -eq "legacy-migration") {
-      $binPath = Join-Path $Root "bin"
-      $libPath = Join-Path $Root "lib"
-      if ($j.backupBin -and (Test-Path -LiteralPath $j.backupBin -PathType Container)) {
-        if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
-        if (-not (Test-Path -LiteralPath $binPath)) {
-          Move-Item -LiteralPath $j.backupBin -Destination $binPath -Force
-        }
-      }
-      if ($j.backupLib -and (Test-Path -LiteralPath $j.backupLib -PathType Container)) {
-        if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
-        if (-not (Test-Path -LiteralPath $libPath)) {
-          Move-Item -LiteralPath $j.backupLib -Destination $libPath -Force
-        }
-      }
-      $curPath = Join-Path $Root "current"
-      $prevPath = Join-Path $Root "previous"
-      if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
-      if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
-      if ($j.genDir -and (Test-Path -LiteralPath $j.genDir)) {
-        Remove-Item -LiteralPath $j.genDir -Recurse -Force -ErrorAction SilentlyContinue
-      }
-      if ($j.legacySnap -and (Test-Path -LiteralPath $j.legacySnap)) {
-        Remove-Item -LiteralPath $j.legacySnap -Recurse -Force -ErrorAction SilentlyContinue
-      }
-    } elseif ($j.mode -eq "steady-swap" -and $j.prevTarget -and (Test-Path -LiteralPath $j.prevTarget -PathType Container)) {
-      Set-JunctionPoint -LinkPath (Join-Path $Root "current") -TargetPath $j.prevTarget
-      Set-JunctionPoint -LinkPath (Join-Path $Root "bin") -TargetPath (Join-Path $j.prevTarget "bin")
-      Set-JunctionPoint -LinkPath (Join-Path $Root "lib") -TargetPath (Join-Path $j.prevTarget "lib")
-      if ($j.genDir -and ($j.genDir -ne $j.prevTarget) -and (Test-Path -LiteralPath $j.genDir)) {
-        Remove-Item -LiteralPath $j.genDir -Recurse -Force -ErrorAction SilentlyContinue
+  $j = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+  $mode = [string](Get-JsonProp $j "mode")
+  $genDir = [string](Get-JsonProp $j "genDir")
+  $prevTarget = [string](Get-JsonProp $j "prevTarget")
+  $oldPrevTarget = [string](Get-JsonProp $j "oldPrevTarget")
+  $curPath = Join-Path $Root "current"
+  $prevPath = Join-Path $Root "previous"
+  $binPath = Join-Path $Root "bin"
+  $libPath = Join-Path $Root "lib"
+
+  if ($mode -eq "legacy-migration") {
+    $backupBin = [string](Get-JsonProp $j "backupBin")
+    $backupLib = [string](Get-JsonProp $j "backupLib")
+    $legacySnap = [string](Get-JsonProp $j "legacySnap")
+    if ($backupBin -and (Test-Path -LiteralPath $backupBin -PathType Container)) {
+      if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
+      if (-not (Test-Path -LiteralPath $binPath)) {
+        Move-Item -LiteralPath $backupBin -Destination $binPath -Force
       }
     }
-  } finally {
-    Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+    if ($backupLib -and (Test-Path -LiteralPath $backupLib -PathType Container)) {
+      if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+      if (-not (Test-Path -LiteralPath $libPath)) {
+        Move-Item -LiteralPath $backupLib -Destination $libPath -Force
+      }
+    }
+    if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
+    if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
+    if ($genDir -and (Test-Path -LiteralPath $genDir)) {
+      Remove-Item -LiteralPath $genDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($legacySnap -and (Test-Path -LiteralPath $legacySnap)) {
+      Remove-Item -LiteralPath $legacySnap -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } elseif ($mode -eq "steady-swap" -and $prevTarget -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
+    Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
+    Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $prevTarget "bin")
+    Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
+    Restore-PreviousPointer -PrevPath $prevPath -OldPrevTarget $oldPrevTarget
+    $curAfter = Get-ReparseTarget $curPath
+    if ($genDir -and ($genDir -ne $prevTarget) -and ($curAfter -ne $genDir) -and (Test-Path -LiteralPath $genDir)) {
+      Remove-Item -LiteralPath $genDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } elseif ($mode -eq "custom-dir") {
+    $jInstallDir = [string](Get-JsonProp $j "installDir")
+    $bakExe = [string](Get-JsonProp $j "bakExe")
+    $bakInit = [string](Get-JsonProp $j "bakInit")
+    $hadInit = [bool](Get-JsonProp $j "hadInit")
+    if ($jInstallDir) {
+      $dstExe = Join-Path $jInstallDir "lakeport.exe"
+      $dstInit = Join-Path $jInstallDir "lakeport-init.exe"
+      if ($bakExe -and (Test-Path -LiteralPath $bakExe -PathType Leaf)) {
+        Move-Item -LiteralPath $bakExe -Destination $dstExe -Force
+      } elseif (-not $prevTarget -and (Test-Path -LiteralPath $dstExe -PathType Leaf)) {
+        Remove-Item -LiteralPath $dstExe -Force -ErrorAction SilentlyContinue
+      }
+      if ($bakInit -and (Test-Path -LiteralPath $bakInit -PathType Leaf)) {
+        Move-Item -LiteralPath $bakInit -Destination $dstInit -Force
+      } elseif (-not $hadInit -and (Test-Path -LiteralPath $dstInit -PathType Leaf)) {
+        Remove-Item -LiteralPath $dstInit -Force -ErrorAction SilentlyContinue
+      }
+    }
+    if ($prevTarget -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
+      Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
+    } elseif (Test-IsReparseDir $curPath) {
+      Remove-ReparseDir $curPath
+    }
+    Restore-PreviousPointer -PrevPath $prevPath -OldPrevTarget $oldPrevTarget
+    $curAfter = Get-ReparseTarget $curPath
+    if ($genDir -and ($genDir -ne $prevTarget) -and ($curAfter -ne $genDir) -and (Test-Path -LiteralPath $genDir)) {
+      Remove-Item -LiteralPath $genDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } elseif ($mode -eq "fresh") {
+    if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
+    if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+    if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
+    if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
+    if ($genDir -and (Test-Path -LiteralPath $genDir)) {
+      Remove-Item -LiteralPath $genDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
+
+  # Only remove the journal once recovery has completed without throwing.
+  Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
 }
 
 function Remove-OldGenerations {
@@ -678,7 +782,12 @@ if ($Rollback) {
       throw "Lakeport install: previous generation is missing bin\lakeport.exe: $prevTarget"
     }
     Assert-PeX64Binary -Path $prevExe
-    $null = Invoke-SmokeVersion -ExePath $prevExe
+    $null = Invoke-SmokeVersion -ExePath $prevExe -CleanPath
+    $prevInit = Join-Path (Join-Path $prevTarget "bin") "lakeport-init.exe"
+    if (Test-Path -LiteralPath $prevInit -PathType Leaf) {
+      Assert-PeX64Binary -Path $prevInit
+      Invoke-SmokeInitHelp -InitPath $prevInit -CleanPath
+    }
 
     $curTarget = Get-ReparseTarget (Join-Path $InstallRoot "current")
     $binPath = Join-Path $InstallRoot "bin"
@@ -690,9 +799,11 @@ if ($Rollback) {
       Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
     } elseif ($InstallDir -ne $binPath -or -not (Test-IsReparseDir $binPath)) {
       Copy-Item -LiteralPath $prevExe -Destination (Join-Path $InstallDir "lakeport.exe") -Force
-      $prevInit = Join-Path (Join-Path $prevTarget "bin") "lakeport-init.exe"
+      $dstInit = Join-Path $InstallDir "lakeport-init.exe"
       if (Test-Path -LiteralPath $prevInit -PathType Leaf) {
-        Copy-Item -LiteralPath $prevInit -Destination (Join-Path $InstallDir "lakeport-init.exe") -Force
+        Copy-Item -LiteralPath $prevInit -Destination $dstInit -Force
+      } elseif (Test-Path -LiteralPath $dstInit -PathType Leaf) {
+        Remove-Item -LiteralPath $dstInit -Force
       }
     }
     if ($curTarget -and ($curTarget -ne $prevTarget) -and (Test-Path -LiteralPath $curTarget -PathType Container)) {
@@ -784,7 +895,7 @@ try {
   } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stageGen ".lakeport-gen.json") -Encoding UTF8
 
   Move-Item -LiteralPath $stageGen -Destination $finalGen -Force
-  $null = Invoke-SmokeVersion -ExePath (Join-Path (Join-Path $finalGen "bin") "lakeport.exe")
+  $null = Invoke-SmokeVersion -ExePath (Join-Path (Join-Path $finalGen "bin") "lakeport.exe") -CleanPath
 
   $binPath = Join-Path $InstallRoot "bin"
   $libPath = Join-Path $InstallRoot "lib"
@@ -792,6 +903,7 @@ try {
   $prevPath = Join-Path $InstallRoot "previous"
   $journalPath = Join-Path $InstallRoot ".tx-journal.json"
   $prevTarget = Get-ReparseTarget $curPath
+  $oldPrevTarget = Get-ReparseTarget $prevPath
 
   $useCustomMode = $false
   if (-not $InstallDir.Equals($binPath, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -807,11 +919,22 @@ try {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $bakExe = Join-Path $InstallDir ".lakeport.exe.bak.$PID"
     $bakInit = Join-Path $InstallDir ".lakeport-init.exe.bak.$PID"
+    $dstExe = Join-Path $InstallDir "lakeport.exe"
+    $dstInit = Join-Path $InstallDir "lakeport-init.exe"
+    $hadInit = Test-Path -LiteralPath $dstInit -PathType Leaf
+    @{
+      mode          = "custom-dir"
+      installDir    = $InstallDir
+      genDir        = $finalGen
+      prevTarget    = $prevTarget
+      oldPrevTarget = $oldPrevTarget
+      bakExe        = $bakExe
+      bakInit       = $bakInit
+      hadInit       = $hadInit
+    } | ConvertTo-Json | Set-Content -LiteralPath $journalPath -Encoding UTF8
     try {
-      $dstExe = Join-Path $InstallDir "lakeport.exe"
-      $dstInit = Join-Path $InstallDir "lakeport-init.exe"
       if (Test-Path -LiteralPath $dstExe -PathType Leaf) { Move-Item -LiteralPath $dstExe -Destination $bakExe -Force }
-      if (Test-Path -LiteralPath $dstInit -PathType Leaf) { Move-Item -LiteralPath $dstInit -Destination $bakInit -Force }
+      if ($hadInit) { Move-Item -LiteralPath $dstInit -Destination $bakInit -Force }
       Set-JunctionPoint -LinkPath $curPath -TargetPath $finalGen
       if ($prevTarget -and ($prevTarget -ne $finalGen) -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
         Set-JunctionPoint -LinkPath $prevPath -TargetPath $prevTarget
@@ -822,24 +945,46 @@ try {
         Copy-Item -LiteralPath $genInit -Destination $dstInit -Force
       }
       $installedVer = Invoke-SmokeVersion -ExePath $dstExe
-      Remove-Item -LiteralPath $bakExe, $bakInit -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $bakExe, $bakInit, $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
-      if (Test-Path -LiteralPath $bakExe) { Move-Item -LiteralPath $bakExe -Destination (Join-Path $InstallDir "lakeport.exe") -Force -ErrorAction SilentlyContinue }
-      if (Test-Path -LiteralPath $bakInit) { Move-Item -LiteralPath $bakInit -Destination (Join-Path $InstallDir "lakeport-init.exe") -Force -ErrorAction SilentlyContinue }
-      if ($prevTarget -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
-        Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
-      } elseif (Test-IsReparseDir $curPath) {
-        Remove-ReparseDir $curPath
+      $rbOk = $true
+      try {
+        if (Test-Path -LiteralPath $bakExe -PathType Leaf) {
+          Move-Item -LiteralPath $bakExe -Destination $dstExe -Force
+        } elseif (-not $prevTarget -and (Test-Path -LiteralPath $dstExe -PathType Leaf)) {
+          Remove-Item -LiteralPath $dstExe -Force
+        }
+        if (Test-Path -LiteralPath $bakInit -PathType Leaf) {
+          Move-Item -LiteralPath $bakInit -Destination $dstInit -Force
+        } elseif (-not $hadInit -and (Test-Path -LiteralPath $dstInit -PathType Leaf)) {
+          Remove-Item -LiteralPath $dstInit -Force
+        }
+        if ($prevTarget -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
+          Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
+        } elseif (Test-IsReparseDir $curPath) {
+          Remove-ReparseDir $curPath
+        }
+        Restore-PreviousPointer -PrevPath $prevPath -OldPrevTarget $oldPrevTarget
+      } catch {
+        $rbOk = $false
+        Write-Warning "Lakeport install: rollback encountered an error; preserving $journalPath for recovery on next run: $_"
       }
-      Remove-Item -LiteralPath $finalGen -Recurse -Force -ErrorAction SilentlyContinue
+      if ($rbOk) {
+        $curAfter = Get-ReparseTarget $curPath
+        if ($curAfter -ne $finalGen -and (Test-Path -LiteralPath $finalGen)) {
+          Remove-Item -LiteralPath $finalGen -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+      }
       throw
     }
   } elseif ((Test-IsReparseDir $curPath) -and (Test-IsReparseDir $binPath) -and (Test-IsReparseDir $libPath)) {
     # Steady-state managed junction swap with journal + rollback on error
     @{
-      mode       = "steady-swap"
-      genDir     = $finalGen
-      prevTarget = $prevTarget
+      mode          = "steady-swap"
+      genDir        = $finalGen
+      prevTarget    = $prevTarget
+      oldPrevTarget = $oldPrevTarget
     } | ConvertTo-Json | Set-Content -LiteralPath $journalPath -Encoding UTF8
     try {
       Set-JunctionPoint -LinkPath $curPath -TargetPath $finalGen
@@ -851,27 +996,55 @@ try {
       $installedVer = Invoke-SmokeVersion -ExePath (Join-Path $InstallDir "lakeport.exe")
       Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
-      if ($prevTarget -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
-        Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
-        Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $prevTarget "bin")
-        Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
+      $rbOk = $true
+      try {
+        if ($prevTarget -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
+          Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
+          Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $prevTarget "bin")
+          Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
+        }
+        Restore-PreviousPointer -PrevPath $prevPath -OldPrevTarget $oldPrevTarget
+      } catch {
+        $rbOk = $false
+        Write-Warning "Lakeport install: rollback encountered an error; preserving $journalPath for recovery on next run: $_"
       }
-      Remove-Item -LiteralPath $finalGen -Recurse -Force -ErrorAction SilentlyContinue
-      Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+      if ($rbOk) {
+        $curAfter = Get-ReparseTarget $curPath
+        if ($curAfter -ne $finalGen -and (Test-Path -LiteralPath $finalGen)) {
+          Remove-Item -LiteralPath $finalGen -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+      }
       throw
     }
   } elseif ((-not (Test-Path -LiteralPath $binPath)) -and (-not (Test-Path -LiteralPath $libPath))) {
-    # Fresh managed install
+    # Fresh managed install with journal so SIGKILL/interruption cleans up cleanly
+    @{
+      mode   = "fresh"
+      genDir = $finalGen
+    } | ConvertTo-Json | Set-Content -LiteralPath $journalPath -Encoding UTF8
     try {
       Set-JunctionPoint -LinkPath $curPath -TargetPath $finalGen
       Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $finalGen "bin")
       Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $finalGen "lib")
       $installedVer = Invoke-SmokeVersion -ExePath (Join-Path $InstallDir "lakeport.exe")
+      Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
-      if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
-      if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
-      if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
-      Remove-Item -LiteralPath $finalGen -Recurse -Force -ErrorAction SilentlyContinue
+      $rbOk = $true
+      try {
+        if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
+        if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+        if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
+      } catch {
+        $rbOk = $false
+        Write-Warning "Lakeport install: rollback encountered an error; preserving $journalPath for recovery on next run: $_"
+      }
+      if ($rbOk) {
+        if (Test-Path -LiteralPath $finalGen) {
+          Remove-Item -LiteralPath $finalGen -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+      }
       throw
     }
   } else {
@@ -911,13 +1084,21 @@ try {
       $installedVer = Invoke-SmokeVersion -ExePath (Join-Path $InstallDir "lakeport.exe")
       Remove-Item -LiteralPath $backupBin, $backupLib, $journalPath -Recurse -Force -ErrorAction SilentlyContinue
     } catch {
-      if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
-      if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
-      if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
-      if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
-      if (Test-Path -LiteralPath $backupBin) { Move-Item -LiteralPath $backupBin -Destination $binPath -Force -ErrorAction SilentlyContinue }
-      if (Test-Path -LiteralPath $backupLib) { Move-Item -LiteralPath $backupLib -Destination $libPath -Force -ErrorAction SilentlyContinue }
-      Remove-Item -LiteralPath $finalGen, $legacySnap, $journalPath -Recurse -Force -ErrorAction SilentlyContinue
+      $rbOk = $true
+      try {
+        if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
+        if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+        if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
+        if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
+        if (Test-Path -LiteralPath $backupBin) { Move-Item -LiteralPath $backupBin -Destination $binPath -Force }
+        if (Test-Path -LiteralPath $backupLib) { Move-Item -LiteralPath $backupLib -Destination $libPath -Force }
+      } catch {
+        $rbOk = $false
+        Write-Warning "Lakeport install: rollback encountered an error; preserving $journalPath for recovery on next run: $_"
+      }
+      if ($rbOk) {
+        Remove-Item -LiteralPath $finalGen, $legacySnap, $journalPath -Recurse -Force -ErrorAction SilentlyContinue
+      }
       throw
     }
   }
