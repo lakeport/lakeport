@@ -1,0 +1,28 @@
+body {
+  font-family: sans-serif;
+  margin: 0;
+  padding: 16px;
+}
+
+[data-bench-id="bench-scroll"] {
+  height: 120px;
+  width: 260px;
+  overflow: auto;
+  border: 1px solid #ccc;
+}
+
+.scroll-inner {
+  height: 600px;
+  width: 600px;
+}
+
+[data-bench-style-probe] {
+  width: 120px;
+  height: 40px;
+  background-color: rgb(32, 64, 96);
+}
+
+/* LP_BENCH_CSS_START */
+:root { --lp-bench-accent: rgb(32, 64, 96); --lp-bench-token: "initial"; }
+[data-bench-style-probe] { background-color: rgb(32, 64, 96) !important; }
+/* LP_BENCH_CSS_END */

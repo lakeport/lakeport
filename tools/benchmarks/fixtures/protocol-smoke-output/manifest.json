@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "lakeport-benchmark-run/1",
+  "startedAtIso": "2026-11-22T20:43:08.690Z",
+  "finishedAtIso": "2026-11-22T20:43:14.066Z",
+  "cli": {
+    "cliPath": "/home/ubuntu/.t3/worktrees/lakeport/t3-c1cba26a/tools/benchmarks/fixtures/mock-lakeport-cli.mjs",
+    "cliSha256": "c8bd5e468fea9a321dbd5c94441bea287ca59cb9b210430cf80142c3a95fd355",
+    "cliSizeBytes": 15951,
+    "cliMtimeIso": "2026-11-22T20:36:16.725Z",
+    "versionOutput": "lakeport-protocol-fixture 0.0.0 (PROTOCOL_FIXTURE_NOT_LAKEPORT)",
+    "sourceSha": "549b951692103e63a450c636dbf82fa7d8f0237e",
+    "cliSourceSha": "549b951692103e63a450c636dbf82fa7d8f0237e",
+    "evidenceClass": "protocol-fixture-NOT-lakeport-timings",
+    "isLakeportTiming": false
+  },
+  "projectDir": "/home/ubuntu/.t3/worktrees/lakeport/t3-c1cba26a/tools/benchmarks/fixtures/sample-app",
+  "sourceTreeBefore": {
+    "fileCount": 4,
+    "treeSha256": "b61670156c0b9088dbdf061905ad33aca3aea0f68a7132c1d20e8a046f8d51ea"
+  },
+  "sourceTreeAfter": {
+    "fileCount": 4,
+    "treeSha256": "b61670156c0b9088dbdf061905ad33aca3aea0f68a7132c1d20e8a046f8d51ea"
+  },
+  "sourceTreeUnmodified": true,
+  "toolchainManifest": {
+    "path": "/home/ubuntu/.t3/worktrees/lakeport/t3-c1cba26a/tools/benchmarks/fixtures/toolchain-manifest.json",
+    "sha256": "eed00650a8edc7671e9b50e567b88cccc3fe91eb44d35356c7f93c73af327c8e"
+  },
+  "cachePolicy": "cold-project",
+  "coldDefinition": "Fresh disposable project copy with empty project .lakeport/ and dist/; shared toolchain and cross-project caches preserved untouched (never cleared).",
+  "target": "web",
+  "profile": "dev",
+  "requestedClasses": [
+    "cold_build",
+    "warm_build",
+    "edit_css",
+    "edit_view_lp",
+    "edit_lean_logic_proof",
+    "edit_target_specific",
+    "edit_failure_retains_gen",
+    "edit_slow_proof_retains_gen",
+    "composition_defer_supersede"
+  ],
+  "editSamples": 5,
+  "buildRepeats": 2,
+  "seed": 20261122,
+  "maxJobs": 4,
+  "pollGranularityMs": 20,
+  "resourceSnapshotStart": {
+    "memory": {
+      "hostMemAvailableMiB": 48221,
+      "cgroupHeadroomMiB": 24822,
+      "effectiveHeadroomMiB": 24822
+    },
+    "diskAvailMiB": 59775
+  },
+  "browser": {
+    "chromiumBin": "/home/ubuntu/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
+    "product": "Chrome/159.0.8154.6",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+    "singleInstanceOnly": true
+  },
+  "clockCalibration": {
+    "calibratedAtIso": "2026-11-22T20:43:09.984Z",
+    "pings": 9,
+    "minRttMs": 1.331,
+    "medianRttMs": 1.97,
+    "clockUncertaintyMs": 0.665,
+    "browserEpochMinusNodeMonoMs": 1793677827447.1265,
+    "monotonicVerified": true
+  },
+  "presentationSemantics": {
+    "method": "headless-chromium-double-raf-commit-upper-bound-proxy",
+    "sseIsPresentation": false,
+    "domMutationIsPresentation": false,
+    "isPhysicalDisplayScanout": false,
+    "physicalDisplayGate": "separate-unrun-gate",
+    "physicalImeHardwareGate": "separate-unrun-gate",
+    "description": "Measured in headless Chromium via CDP by awaiting stylesheet/DOM commit, then double requestAnimationFrame (rAF1 pre-paint -> rAF2 post-compositor-commit) plus computed-style/DOM verification. This is an explicit headless compositor-commit upper-bound proxy, NOT physical display scanout or hardware IME latency."
+  },
+  "resumedCount": 0,
+  "devServerPeakRssBytes": 69353472
+}

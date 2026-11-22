@@ -1,0 +1,10 @@
+name = "bench-sample-app"
+version = "0.1.0"
+
+[lakeport]
+entry = "src/App.lp"
+css = "app.css"
+
+# LP_BENCH_TARGET_START
+# target-specific-rev = "initial"
+# LP_BENCH_TARGET_END
