@@ -1,0 +1,20 @@
+/* Native CSS parity fixture (Wave 2 Thread 3, Android): compiled by packages/lakeport-cli compile-lpcss so the
+   host suite also proves the LPCS v1 keyframes table written by the production compiler decodes here. */
+@keyframes grow {
+  from { width: 10px; opacity: 0; }
+  to { width: 200px; opacity: 0.5; background-color: #ff0000; }
+}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+@keyframes slide { from { transform: translateX(0); } to { transform: translateX(40px); } }
+.fill-fwd { width: 50px; opacity: 1; animation: grow 1s linear forwards; }
+.fill-both { width: 50px; animation: grow 1s 2 alternate both; }
+.fill-none { width: 50px; animation: grow 1s; }
+.fill-back { width: 50px; animation-name: grow; animation-duration: 1s; animation-fill-mode: backwards; }
+.fill-inf { width: 50px; animation: grow 1s infinite forwards; }
+.fill-rev { width: 50px; animation: grow 1s reverse forwards; }
+.fill-imp { width: 50px !important; animation: grow 1s forwards; }
+.pulse { animation: pulse 2s ease-in-out infinite; }
+.slide { animation: slide 300ms ease-out 100ms both; }
+.vis-hidden { visibility: hidden; }
+.vis-visible { visibility: visible; }
+.sticky { position: sticky; top: 8px; }

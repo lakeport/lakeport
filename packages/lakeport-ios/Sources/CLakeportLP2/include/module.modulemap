@@ -1,0 +1,6 @@
+module CLakeportLP2 {
+  header "lp2_native_instance.h"
+  header "lp2_native_model.h"
+  header "lp2_native_paint.h"
+  export *
+}

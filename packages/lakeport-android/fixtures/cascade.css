@@ -1,0 +1,114 @@
+/* Host-test fixture for the native CSS cascade (packages/lakeport-android, test CascadeSuite).
+ * Each block states the CSS Cascade 5 / Variables 1 behaviour the test asserts. */
+@layer base, components, utilities;
+
+:root {
+  --space: 10px;
+  --brand: #2563eb;
+  --a: var(--b);
+  --b: var(--a);
+  --self: var(--self);
+  --chain-1: var(--chain-2);
+  --chain-2: 6px;
+  color: #111111;
+  font-size: 16px;
+}
+
+/* 1. Unlayered normal (earlier, lower specificity) beats a later, more specific @layer rule. */
+.t-layer { color: #0000ff; }
+@layer utilities { div.t-layer.x { color: #ff0000; } }
+
+/* 2. !important inverts layer order: the earliest layer wins, unlayered !important is the weakest important. */
+@layer base { .t-imp { color: #010101 !important; } }
+@layer utilities { .t-imp { color: #020202 !important; } }
+.t-imp { color: #030303 !important; }
+.t-imp.x.y { color: #040404; }
+.t-imp2 { color: #050505 !important; }
+@layer utilities { .t-imp2.x { color: #060606; } }
+
+/* 3. Same layer: specificity first, then source order. */
+@layer components {
+  .t-spec.y { color: #0a0a0a; }
+  .t-spec { color: #0b0b0b; }
+  .t-order { color: #0c0c0c; }
+  .t-order { color: #0d0d0d; }
+}
+@layer base { .t-laylow { color: #0e0e01; } }
+@layer components { .t-laylow { color: #0e0e02; } }
+
+/* 4. Custom properties: inheritance, fallbacks, nested fallbacks, chains, cycles, inline (LPST) vars. */
+.t-var { --space: 20px; padding-top: var(--space); padding-left: var(--missing, 7px);
+         padding-right: var(--missing, var(--space)); margin-top: var(--chain-1); }
+.t-var-child { padding-bottom: var(--space); }
+.t-cycle { width: var(--a, 33px); height: var(--self, 44px); min-width: var(--a); }
+.t-inline { --badge: #ff0000; background-color: var(--badge); }
+.t-inline-imp { --badge: #ff00ff !important; background-color: var(--badge); }
+.t-gap { --g: 3px; padding: var(--g) calc(var(--g) * 2); }
+
+/* 5. Typography inheritance and CSS-wide keywords. */
+.t-type { color: #123456; font-size: 18px; font-weight: 700; text-align: center; line-height: 1.5;
+          letter-spacing: 0.1em; text-transform: uppercase; }
+.t-type-pct { line-height: 150%; }
+.t-small { font-size: 10px; }
+.t-em { font-size: 1.5em; }
+.t-inherit { color: inherit; }
+.t-initial { font-size: initial; color: initial; }
+.t-unset { font-weight: unset; }
+.t-bg-inherit { background-color: #fafafa; }
+.t-bg-inherit-child { background-color: inherit; }
+
+/* 6. Attribute selectors. */
+.card[data-priority="high"] { border-left-width: 4px; border-left-style: solid; border-left-color: #ef4444; }
+.card[data-priority] { padding-top: 3px; }
+.card[data-priority="low"] { padding-top: 9px; }
+
+/* 7. Pseudo-classes. */
+.btn { background-color: #2563eb; }
+.btn:active { background-color: #1d4ed8; }
+.btn:disabled { opacity: 0.5; }
+.btn:hover { color: #ffffff; }
+.field:focus { border-top-color: #2563eb; }
+
+/* 8. Media queries. */
+.t-media { width: 100px; }
+@media (min-width: 900px) { .t-media { width: 300px; } }
+@media (max-width: 899px) { .t-media { width: 200px; } }
+@media (prefers-color-scheme: dark) { .t-media { color: #eeeeee; } :root { --brand: #93c5fd; } }
+@media (prefers-color-scheme: light) { .t-media { background-color: #fffffe; } }
+@media (min-width: 900px) and (prefers-color-scheme: dark) { .t-media { height: 50px; } }
+.t-brand { color: var(--brand); }
+
+/* 9. Shorthands and value grammar. */
+.t-short { padding: 1px 2px 3px; margin: 4px auto; border: 2px dashed rgba(255, 0, 0, 0.5);
+           border-radius: 8px 4px / 2px; flex: 2; gap: 12px 6px; }
+.t-short2 { flex: none; padding-inline: 5px 6px; margin-block: 7px; border-bottom: 1px solid; color: #00ff00; }
+.t-inset { position: fixed; inset: 0 10% auto 5px; z-index: 40; }
+.t-bg { background: linear-gradient(135deg, #ff0000, #0000ff 80%); }
+.t-bg2 { background: #fdfdfd linear-gradient(to right, #000000, #ffffff); }
+.t-shadow { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), inset 0 1px 0 #ffffff; }
+.t-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.t-grid2 { display: grid; grid-template-columns: 200px 1fr 2fr; }
+.t-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.t-units { font-size: 20px; width: 2rem; height: 50vh; min-height: 10vw; max-width: calc(100% - 32px); margin-left: 1.5em; }
+.t-colors { color: #abc; background-color: hsl(120, 100%, 25%); border-top-color: rebeccapurple;
+            border-right-color: #11223344; border-bottom-color: transparent; border-left-color: oklch(62.8% 0.2577 29.23);
+            outline-color: red; }
+.t-tw { background-color: color-mix(in oklab, #000000 40%, transparent); color: rgb(37 99 235 / 50%); }
+.t-unsupported { transform: rotate(3deg); filter: blur(2px); }
+
+/* 10. An invalid declaration is dropped at parse time, so the lower-priority one applies. */
+.t-invalid { color: #00aa00; }
+.t-invalid.x { color: not-a-color; }
+
+/* 11. Child vs descendant combinators. */
+.outer > .direct { color: #0e0e0e; }
+.outer .deep { color: #0f0f0f; }
+
+/* 12. Display defaults / blockification. */
+.t-flex { display: flex; }
+
+/* 13. Motion & pseudo-elements. */
+.t-motion { transform: translate(12px, -50%) scale(1.25) rotate(15deg);
+            transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out 40ms; }
+.t-pseudo { position: relative; padding: 16px; }
+.t-pseudo::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; background: #10b981; }

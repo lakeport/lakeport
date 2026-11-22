@@ -1,0 +1,24 @@
+.box { display: block; }
+.outer { container-type: inline-size; container-name: card; width: 400px; }
+.narrow { container: card / inline-size; width: 200px; }
+.inner { padding-left: 1px; zoom: 2; }
+@container card (width >= 300px) { .inner { padding-left: 10px; } }
+@container card (width < 300px) { .inner { padding-left: 20px; } }
+@container other (width > 1px) { .inner { margin-left: 99px; } }
+@container (width > 100px) { .inner { padding-right: 5px; } }
+@container (height > 1px) { .inner { padding-top: 66px; } }
+.size { container-type: size; width: 300px; }
+.size2 { container-type: size; width: 300px; height: 100px; }
+@container (height > 10px) { .sz { padding-bottom: 3px; } }
+@container (orientation: landscape) and (aspect-ratio > 2) { .sz { margin-top: 4px; } }
+.row { display: flex; flex-direction: row; align-items: flex-start; }
+.cflex { container-type: inline-size; flex: 0 0 auto; padding-left: 2px; padding-right: 2px; }
+.emc { font-size: 20px; container-type: inline-size; width: 400px; }
+@container (width >= 20em) { .em1 { padding-left: 1px; } }
+@container (width > 20em) { .em2 { padding-left: 2px; } }
+@container (width >= 25rem) { .em3 { padding-left: 3px; } }
+.c { container-type: inline-size; width: 50px; }
+.c0 { width: 100px; }
+@container (width >= 100px) { .c { width: 100px; } }
+.leaf { margin-left: 0px; }
+@container (width >= 100px) { .leaf { margin-left: 7px; } }

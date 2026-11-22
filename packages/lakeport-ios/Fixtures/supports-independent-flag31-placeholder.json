@@ -1,0 +1,16 @@
+{
+  "scope": "Independent additive flag16 encoding over existing emitted flag15 fixture; every rule guarded by a true color declaration query",
+  "source": "/home/ubuntu/.cache/lakeport/tasks/css-placeholder/placeholder.lpcss",
+  "sourceSha256": "d66caa9fee955483340de7efe7583476b7125857b6ba8ed9bb7e75324381cbce",
+  "outputSha256": "3cfa99831b2dc9ca35e99946b9bd86e49ae3884fe473c62ecd1de655dd537ba9",
+  "rules": 8,
+  "flags": 31,
+  "program": [
+    {
+      "opcode": 1,
+      "property": "color",
+      "value": "#111111"
+    }
+  ],
+  "expected": "Same cascade and paint as source when capability evaluates true; not a whole-app parity claim"
+}

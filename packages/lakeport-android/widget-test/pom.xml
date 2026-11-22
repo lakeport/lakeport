@@ -1,0 +1,15 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>dev.lakeport</groupId><artifactId>widget-regression</artifactId><version>1</version>
+<repositories><repository><id>google</id><url>https://dl.google.com/dl/android/maven2/</url></repository></repositories>
+<dependencies>
+<dependency><groupId>org.robolectric</groupId><artifactId>robolectric</artifactId><version>4.14.1</version><scope>test</scope></dependency>
+<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+<dependency><groupId>org.robolectric</groupId><artifactId>android-all</artifactId><version>15-robolectric-12650502</version><scope>provided</scope></dependency>
+</dependencies>
+<properties><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+<build><directory>${widget.task}/target</directory><sourceDirectory>${widget.task}/source/java</sourceDirectory><testSourceDirectory>${widget.task}/source/test</testSourceDirectory>
+<plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version><configuration><release>17</release></configuration></plugin>
+<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version><configuration>
+<argLine>-Djava.io.tmpdir=${widget.task}/tmp -Duser.home=${widget.task}/home</argLine>
+<systemPropertyVariables><lp2.lib>${widget.task}/build/host/liblakeport_lp2_host_jni.so</lp2.lib><widget.task>${widget.task}</widget.task><robolectric.dependency.repo.url>https://repo.maven.apache.org/maven2</robolectric.dependency.repo.url></systemPropertyVariables>
+<additionalClasspathElements><additionalClasspathElement>${widget.task}/aar/monitor</additionalClasspathElement><additionalClasspathElement>${widget.task}/aar/espresso</additionalClasspathElement></additionalClasspathElements>
+</configuration></plugin></plugins></build></project>

@@ -1,0 +1,10 @@
+{
+  global:
+    JNI_OnLoad;
+    JNI_OnUnload;
+    Java_dev_lakeport_runtime_Lp2Native_*;
+    Java_dev_lakeport_runtime_NativeWire_*;
+    Java_dev_lakeport_runtime_NativeStyleFrame_*;
+  local:
+    *;
+};

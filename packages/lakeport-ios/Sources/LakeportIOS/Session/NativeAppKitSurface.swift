@@ -1,0 +1,875 @@
+#if canImport(CoreGraphics) && canImport(CoreText)
+import CLakeportLP2
+import CoreGraphics
+import CoreText
+import Foundation
+import QuartzCore
+
+// MARK: - macOS Hybrid AppKit Surface
+
+#if canImport(AppKit) && !canImport(UIKit)
+import AppKit
+
+/// Hybrid canonical-frame AppKit surface: GPU-composited `CALayer` ABI5 CoreGraphics
+/// CSS paint with CoreAnimation scroll-offset compositing, `NSView.displayLink` /
+/// `CVDisplayLink` frame clock (active only during animations/transitions/scroll refresh),
+/// disambiguated AppKit gesture recognition, keyed native controls
+/// (`NSTextField`/`NSSecureTextField`, `NSTextView`, `NSButton`, per-instance `<native-view>`),
+/// CSS scroll-snap, CSS `NSCursor` mapping, `:hover`/`:active`/`:focus` pseudo-classes,
+/// and `NSAccessibility`.
+@MainActor
+public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFieldDelegate, NSTextViewDelegate {
+    public weak var session: NativeRuntimeSession?
+    public private(set) var viewport: NativeViewport
+    public let viewRegistry: NativeAppleViewRegistry
+    public var onLongPress: (@MainActor (_ nodeId: UInt32, _ point: CGPoint) -> Void)?
+    public var onRotation: (@MainActor (_ nodeId: UInt32, _ point: CGPoint, _ rotation: CGFloat) -> Void)?
+
+    private let text: NativeCoreTextBackend
+    private let rasterizer = NativeBitmapRasterizer()
+    private var displayClock: NativeDisplayClock!
+    private var gestureCoordinator: NativeAppKitGestureCoordinator!
+    private var pendingViewport: NativeViewport?
+    private var active: NativeBitmapPresentation?
+    private var gesture: NativeBitmapGesture?
+    private var nextPointer: UInt64 = 1
+
+    private var textFields: [UInt32: NSTextField] = [:]
+    private var textViewScrolls: [UInt32: (scroll: NSScrollView, textView: LakeportNSTextView)] = [:]
+    private var inputHosts: [UInt32: LakeportNSClipHostView] = [:]
+    private var errorLabels: [UInt32: (label: NSTextField, baseFrame: CGRect, enclosingScrollIds: [UInt32])] = [:]
+    private var buttons: [UInt32: LakeportNSButton] = [:]
+    private var buttonHosts: [UInt32: LakeportNSClipHostView] = [:]
+    private var nativeViewHosts: [UInt32: (host: LakeportNSClipHostView, view: NSView, viewType: String)] = [:]
+    private var mountedNativeIds: Set<UInt32> = []
+    private var pendingNativeMountSync = false
+    private var accessibleNodes: [Any] = []
+
+    private var trackingArea: NSTrackingArea?
+    private var hoveredNodeId: Int64 = -1
+    private var activeNodeId: Int64 = -1
+    private var focusedNodeId: Int64 = -1
+    private var activeCursor: NSCursor = .arrow
+
+    public var hasTransientInteraction: Bool {
+        if gesture != nil || gestureCoordinator.hasActiveGesture { return true }
+        for field in textFields.values {
+            if let ctrl = field as? LakeportNSTextControl, ctrl.activeComposition { return true }
+            if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() { return true }
+        }
+        for pair in textViewScrolls.values {
+            if pair.textView.activeComposition || pair.textView.hasMarkedText() { return true }
+        }
+        return false
+    }
+
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { true }
+
+    public init(viewport: NativeViewport,
+                text: NativeCoreTextBackend,
+                viewRegistry: NativeAppleViewRegistry = NativeAppleViewRegistry()) {
+        self.viewport = viewport
+        self.text = text
+        self.viewRegistry = viewRegistry
+        super.init(frame: NSRect(x: 0, y: 0, width: CGFloat(viewport.width), height: CGFloat(viewport.height)))
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.contentsGravity = .topLeft
+
+        self.displayClock = NativeDisplayClock { [weak self] timestamp in
+            self?.handleDisplayTick(timestamp: timestamp)
+        }
+        self.gestureCoordinator = NativeAppKitGestureCoordinator(
+            surface: self,
+            activePresentation: { [weak self] in self?.active },
+            onLongPressBegan: { [weak self] nodeId, point in
+                self?.handleLongPressBegan(nodeId: nodeId, point: point)
+            },
+            onRotationChanged: { [weak self] nodeId, point, rotation in
+                self?.onRotation?(nodeId, point, rotation)
+            }
+        )
+        updateTrackingAreas()
+    }
+
+    @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("use init(viewport:text:viewRegistry:)") }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            displayClock.suspend()
+        } else {
+            displayClock.attach(to: self)
+            updateDisplayClockActivity()
+        }
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    public override func accessibilityChildren() -> [Any]? {
+        accessibleNodes
+    }
+
+    // MARK: - DisplayLink Frame Clock
+
+    private var shouldRunDisplayClock: Bool {
+        guard let session, session.isStarted, !session.isClosed else { return false }
+        if active?.bitmap.assets.frame.animationsRunning == true { return true }
+        if rasterizer.hasPendingWork { return true }
+        return false
+    }
+
+    private func updateDisplayClockActivity() {
+        displayClock.setActive(shouldRunDisplayClock)
+    }
+
+    private func handleDisplayTick(timestamp: CFTimeInterval) {
+        guard let session, session.isStarted, !session.isClosed else {
+            displayClock.setActive(false)
+            return
+        }
+        let animating = active?.bitmap.assets.frame.animationsRunning == true
+        let (shouldScrollRelayout, didSettle) = rasterizer.consumeTickRefresh(timestamp: timestamp)
+
+        var publishedViaScrollEvent = false
+        if animating || shouldScrollRelayout || didSettle {
+            publishedViaScrollEvent = flushPendingScrollEvents()
+        }
+
+        if (animating || shouldScrollRelayout) && !publishedViaScrollEvent {
+            try? session.relayoutInteraction()
+        }
+        if didSettle {
+            rasterizer.clearScrollComposites()
+            applyActiveScrollDeltasToOverlays()
+        }
+        updateDisplayClockActivity()
+    }
+
+    @discardableResult
+    private func flushPendingScrollEvents() -> Bool {
+        let events = rasterizer.drainPendingScrollEvents()
+        guard !events.isEmpty else { return false }
+        var published = false
+        for ev in events {
+            guard let active,
+                  let node = active.bitmap.assets.frame.node(Int64(ev.nodeId)),
+                  node.subscribes(to: 9) else { continue }
+            if active.events.element(
+                ev.nodeId,
+                .scroll(
+                    x: NativeBitmapPointer.milli(CGFloat(ev.x)),
+                    y: NativeBitmapPointer.milli(CGFloat(ev.y)),
+                    deltaX: NativeBitmapPointer.milli(CGFloat(ev.deltaX)),
+                    deltaY: NativeBitmapPointer.milli(CGFloat(ev.deltaY))
+                )
+            ) {
+                published = true
+            }
+        }
+        return published
+    }
+
+    // MARK: - NativePresentationHost
+
+    public func prepare(frame: NativeFrame, events: NativeEventSink) throws -> any NativePreparedPresentation {
+        let assets = try NativePaintAssets(frame: frame, viewport: pendingViewport ?? viewport, text: text)
+        let bitmap = try NativeCoreGraphicsFrame(assets: assets, nativeInputControls: true, nativeViewAdopter: true)
+        let snapshot = NativeHybridSceneSnapshot(assets: assets)
+        return NativeBitmapPresentation(
+            bitmap: bitmap,
+            events: events,
+            snapshot: snapshot,
+            publish: { [weak self] in self?.publish($0) },
+            retire: { [weak self] in self?.retire($0) }
+        )
+    }
+
+    public func replaceViewport(_ value: NativeViewport) throws {
+        guard let session, pendingViewport == nil else {
+            throw NativeRuntimeClient.Failure("surface viewport owner/reentry refused")
+        }
+        pendingViewport = value
+        defer { pendingViewport = nil }
+        try session.updateViewport(value)
+    }
+
+    private func publish(_ value: NativeBitmapPresentation) {
+        active = value
+        viewport = value.bitmap.assets.viewport
+        if let gesture,
+           value.bitmap.assets.frame.epoch != gesture.epoch || value.bitmap.assets.frame.node(Int64(gesture.serial)) == nil {
+            self.gesture = nil
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let hostLayer = layer {
+            rasterizer.commitPresentation(value, on: hostLayer)
+        }
+        reconcileHybridControls(presentation: value)
+        if rasterizer.hasActiveScrollComposite {
+            applyActiveScrollDeltasToOverlays()
+        }
+        CATransaction.commit()
+        updateDisplayClockActivity()
+    }
+
+    private func retire(_ value: NativeBitmapPresentation) {
+        if active === value {
+            active = nil
+            displayClock.setActive(false)
+            rasterizer.reset(on: layer)
+            gesture = nil
+            accessibleNodes.removeAll()
+            clearAllMountedControls()
+        }
+    }
+
+    private func clearAllMountedControls() {
+        for v in inputHosts.values { v.removeFromSuperview() }
+        inputHosts.removeAll()
+        textFields.removeAll()
+        textViewScrolls.removeAll()
+        for entry in errorLabels.values { entry.label.removeFromSuperview() }
+        errorLabels.removeAll()
+        for v in buttonHosts.values { v.removeFromSuperview() }
+        buttonHosts.removeAll()
+        buttons.removeAll()
+        for entry in nativeViewHosts.values { entry.host.removeFromSuperview() }
+        nativeViewHosts.removeAll()
+        mountedNativeIds.removeAll()
+    }
+
+    private func applyActiveScrollDeltasToOverlays() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for host in inputHosts.values where !host.enclosingScrollIds.isEmpty {
+            host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
+        }
+        for entry in errorLabels.values where !entry.enclosingScrollIds.isEmpty {
+            let delta = rasterizer.cumulativeScrollDelta(for: entry.enclosingScrollIds)
+            entry.label.frame = entry.baseFrame.offsetBy(dx: -delta.x, dy: -delta.y)
+        }
+        for host in buttonHosts.values where !host.enclosingScrollIds.isEmpty {
+            host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
+        }
+        for entry in nativeViewHosts.values where !entry.host.enclosingScrollIds.isEmpty {
+            entry.host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: entry.host.enclosingScrollIds))
+        }
+        CATransaction.commit()
+    }
+
+    private func reconcileHybridControls(presentation: NativeBitmapPresentation) {
+        let snap = presentation.snapshot
+
+        // 1. Native AppKit text inputs (NSTextField / NSSecureTextField / NSTextView)
+        var liveInputIds = Set<UInt32>()
+        var liveErrorIds = Set<UInt32>()
+        for desc in snap.inputs {
+            liveInputIds.insert(desc.nodeId)
+            let host: LakeportNSClipHostView
+            if let existing = inputHosts[desc.nodeId] {
+                host = existing
+            } else {
+                host = LakeportNSClipHostView(frame: desc.clipRect)
+                addSubview(host)
+                inputHosts[desc.nodeId] = host
+            }
+            host.apply(clipRect: desc.clipRect, contentFrame: desc.contentFrame, world: desc.world,
+                       opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 1000,
+                       enclosingScrollIds: desc.enclosingScrollIds)
+
+            let font = nsFont(size: desc.fontSize, weight: desc.fontWeight, italic: desc.italic)
+            let fgColor = nsColor(argb: desc.textColorARGB)
+            let phColor = nsColor(argb: desc.placeholderColorARGB)
+            let caretColor = (desc.caretColorARGB >> 24) > 0 ? nsColor(argb: desc.caretColorARGB) : fgColor
+            let align = nsTextAlignment(desc.textAlign)
+
+            if desc.isMultiline {
+                if let oldField = textFields.removeValue(forKey: desc.nodeId) { oldField.removeFromSuperview() }
+                let pair: (scroll: NSScrollView, textView: LakeportNSTextView)
+                if let existing = textViewScrolls[desc.nodeId] {
+                    pair = existing
+                } else {
+                    let sv = NSScrollView(frame: host.contentView.bounds)
+                    sv.drawsBackground = false
+                    sv.borderType = .noBorder
+                    sv.hasVerticalScroller = true
+                    sv.autohidesScrollers = true
+                    let tv = LakeportNSTextView(nodeId: desc.nodeId)
+                    tv.delegate = self
+                    let nodeId = desc.nodeId
+                    tv.onFocusChanged = { [weak self] focused in
+                        self?.handleTextViewFocus(nodeId: nodeId, focused: focused)
+                    }
+                    sv.documentView = tv
+                    host.contentView.addSubview(sv)
+                    pair = (scroll: sv, textView: tv)
+                    textViewScrolls[desc.nodeId] = pair
+                }
+                pair.scroll.frame = host.contentView.bounds
+                let tv = pair.textView
+                tv.minSize = NSSize(width: 0, height: host.contentView.bounds.height)
+                tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                tv.frame.size.width = max(1, host.contentView.bounds.width)
+                tv.font = font
+                tv.textColor = fgColor
+                tv.insertionPointColor = caretColor
+                tv.alignment = align
+                tv.isEditable = desc.enabled && !desc.readOnly
+                tv.isSelectable = true
+                tv.maxLength = desc.maxLength
+                tv.isReadOnly = desc.readOnly
+                tv.dataSubmit = desc.dataSubmit
+                tv.placeholderStringValue = desc.placeholderText
+                tv.placeholderColor = phColor
+                if let sc = desc.spellcheck?.lowercased() {
+                    tv.isContinuousSpellCheckingEnabled = !(sc == "false" || sc == "off")
+                } else {
+                    tv.isContinuousSpellCheckingEnabled = true
+                }
+                tv.setAccessibilityLabel(desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text area" : desc.placeholderText))
+
+                if !tv.hasMarkedText() && !tv.activeComposition && tv.string != desc.rawText {
+                    let saved = tv.selectedRange()
+                    tv.isSyncing = true
+                    tv.string = desc.rawText
+                    let utf16Len = (desc.rawText as NSString).length
+                    let loc = min(saved.location, utf16Len)
+                    let len = min(saved.length, max(0, utf16Len - loc))
+                    tv.setSelectedRange(NSRange(location: loc, length: len))
+                    tv.lastObservedText = desc.rawText
+                    tv.isSyncing = false
+                }
+            } else {
+                if let oldTv = textViewScrolls.removeValue(forKey: desc.nodeId) { oldTv.scroll.removeFromSuperview() }
+                let wantsSecure = (desc.inputType == "password")
+                let needsRecreate: Bool
+                if let existing = textFields[desc.nodeId] {
+                    needsRecreate = (existing is NSSecureTextField) != wantsSecure
+                } else {
+                    needsRecreate = true
+                }
+                let field: NSTextField
+                if !needsRecreate, let existing = textFields[desc.nodeId] {
+                    field = existing
+                } else {
+                    if let old = textFields.removeValue(forKey: desc.nodeId) { old.removeFromSuperview() }
+                    field = wantsSecure ? LakeportNSSecureTextField(nodeId: desc.nodeId) : LakeportNSTextField(nodeId: desc.nodeId)
+                    field.delegate = self
+                    host.contentView.addSubview(field)
+                    textFields[desc.nodeId] = field
+                }
+                field.frame = host.contentView.bounds
+                field.font = font
+                field.textColor = fgColor
+                field.alignment = align
+                field.isEnabled = desc.enabled
+                field.isEditable = desc.enabled && !desc.readOnly
+                field.isSelectable = true
+                if let ctrl = field as? LakeportNSTextControl {
+                    ctrl.maxLength = desc.maxLength
+                    ctrl.isReadOnly = desc.readOnly
+                    ctrl.dataSubmit = desc.dataSubmit
+                }
+                if !desc.placeholderText.isEmpty {
+                    field.placeholderAttributedString = NSAttributedString(
+                        string: desc.placeholderText,
+                        attributes: [.foregroundColor: phColor, .font: font]
+                    )
+                } else {
+                    field.placeholderAttributedString = nil
+                }
+                field.setAccessibilityLabel(desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text field" : desc.placeholderText))
+
+                let editor = field.currentEditor() as? NSTextView
+                let hasMarked = editor?.hasMarkedText() ?? false
+                let activeComp = (field as? LakeportNSTextControl)?.activeComposition ?? false
+                if !hasMarked && !activeComp && field.stringValue != desc.rawText {
+                    let saved = editor?.selectedRange()
+                    (field as? LakeportNSTextControl)?.isSyncing = true
+                    field.stringValue = desc.rawText
+                    if let editor, let saved {
+                        let utf16Len = (desc.rawText as NSString).length
+                        let loc = min(saved.location, utf16Len)
+                        let len = min(saved.length, max(0, utf16Len - loc))
+                        editor.setSelectedRange(NSRange(location: loc, length: len))
+                        editor.insertionPointColor = caretColor
+                    }
+                    (field as? LakeportNSTextControl)?.lastObservedText = desc.rawText
+                    (field as? LakeportNSTextControl)?.isSyncing = false
+                }
+            }
+
+            if let errRect = desc.errorFrame {
+                liveErrorIds.insert(desc.nodeId)
+                let label: NSTextField
+                if let existing = errorLabels[desc.nodeId] {
+                    label = existing.label
+                } else {
+                    label = NSTextField(labelWithString: "")
+                    label.textColor = .systemRed
+                    label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+                    label.wantsLayer = true
+                    addSubview(label)
+                }
+                label.frame = errRect
+                label.stringValue = desc.errorText
+                label.layer?.zPosition = CGFloat(desc.order + 1001)
+                errorLabels[desc.nodeId] = (label: label, baseFrame: errRect, enclosingScrollIds: desc.enclosingScrollIds)
+            }
+        }
+        for (id, host) in inputHosts where !liveInputIds.contains(id) {
+            host.removeFromSuperview()
+            inputHosts.removeValue(forKey: id)
+            textFields.removeValue(forKey: id)
+            textViewScrolls.removeValue(forKey: id)
+        }
+        for (id, entry) in errorLabels where !liveErrorIds.contains(id) {
+            entry.label.removeFromSuperview()
+            errorLabels.removeValue(forKey: id)
+        }
+
+        // 2. Transparent NSButton overlays over ABI5 CSS paint
+        var liveButtonIds = Set<UInt32>()
+        for desc in snap.buttons {
+            guard desc.frame.width > 0.5 && desc.frame.height > 0.5 else { continue }
+            liveButtonIds.insert(desc.nodeId)
+            let host: LakeportNSClipHostView
+            let btn: LakeportNSButton
+            if let existingHost = buttonHosts[desc.nodeId], let existingBtn = buttons[desc.nodeId] {
+                host = existingHost
+                btn = existingBtn
+            } else {
+                host = LakeportNSClipHostView(frame: desc.clipRect)
+                btn = LakeportNSButton(nodeId: desc.nodeId)
+                btn.target = self
+                btn.action = #selector(handleButtonClick(_:))
+                host.contentView.addSubview(btn)
+                addSubview(host)
+                buttonHosts[desc.nodeId] = host
+                buttons[desc.nodeId] = btn
+            }
+            host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
+                       opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 500,
+                       enclosingScrollIds: desc.enclosingScrollIds)
+            btn.frame = host.contentView.bounds
+            btn.isEnabled = desc.enabled
+            btn.setAccessibilityLabel(desc.label.isEmpty ? "Button" : desc.label)
+        }
+        for (id, host) in buttonHosts where !liveButtonIds.contains(id) {
+            host.removeFromSuperview()
+            buttonHosts.removeValue(forKey: id)
+            buttons.removeValue(forKey: id)
+        }
+
+        // 3. Native embedded <native-view> subviews via per-instance viewRegistry
+        var liveNativeIds = Set<UInt32>()
+        for desc in snap.nativeViews {
+            if let existing = nativeViewHosts[desc.nodeId], existing.viewType == desc.viewType {
+                liveNativeIds.insert(desc.nodeId)
+                viewRegistry.updateView(existing.view, viewType: desc.viewType, attributes: desc.attributes)
+                existing.host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
+                                    opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
+                                    enclosingScrollIds: desc.enclosingScrollIds)
+                existing.view.frame = existing.host.contentView.bounds
+            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, attributes: desc.attributes) {
+                if let stale = nativeViewHosts.removeValue(forKey: desc.nodeId) {
+                    stale.host.removeFromSuperview()
+                }
+                liveNativeIds.insert(desc.nodeId)
+                let host = LakeportNSClipHostView(frame: desc.clipRect)
+                host.contentView.addSubview(created)
+                addSubview(host)
+                host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
+                           opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
+                           enclosingScrollIds: desc.enclosingScrollIds)
+                created.frame = host.contentView.bounds
+                nativeViewHosts[desc.nodeId] = (host: host, view: created, viewType: desc.viewType)
+            }
+        }
+        for (id, entry) in nativeViewHosts where !liveNativeIds.contains(id) {
+            entry.host.removeFromSuperview()
+            nativeViewHosts.removeValue(forKey: id)
+        }
+        if liveNativeIds != mountedNativeIds {
+            mountedNativeIds = liveNativeIds
+            scheduleNativeMountSync(Array(liveNativeIds).sorted())
+        }
+
+        // 4. Unified NSAccessibility tree
+        let errLabelMap = errorLabels.mapValues(\.label)
+        accessibleNodes = buildAppKitAccessibilityElements(
+            parent: self,
+            snapshot: snap,
+            events: presentation.events,
+            buttons: buttons,
+            textFields: textFields,
+            textViewScrolls: textViewScrolls,
+            errorLabels: errLabelMap,
+            nativeViewHosts: nativeViewHosts
+        )
+    }
+
+    private func scheduleNativeMountSync(_ ids: [UInt32]) {
+        guard !pendingNativeMountSync else { return }
+        pendingNativeMountSync = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.pendingNativeMountSync = false
+            guard let session = self.session, session.isStarted, !session.isClosed else { return }
+            if session.setNativeMounts(ids) {
+                try? session.relayoutInteraction()
+            }
+        }
+    }
+
+    // MARK: - NSButton Action
+
+    @objc private func handleButtonClick(_ sender: LakeportNSButton) {
+        guard let active, let node = active.bitmap.assets.frame.node(Int64(sender.nodeId)),
+              node.enabled, node.subscribes(to: 0) else { return }
+        _ = active.events.element(sender.nodeId, .click)
+    }
+
+    // MARK: - NSTextFieldDelegate & NSTextInputClient IME Handling
+
+    public func controlTextDidBeginEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl else { return }
+        focusedNodeId = Int64(ctrl.nodeId)
+        if let active {
+            _ = active.events.element(ctrl.nodeId, .focus(true))
+        }
+        if let session, session.setInteraction(hover: hoveredNodeId, active: activeNodeId, focus: focusedNodeId) {
+            try? session.relayoutInteraction()
+        }
+    }
+
+    public func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl,
+              !ctrl.isSyncing, let active else { return }
+        var current = field.stringValue
+        if let maxLen = ctrl.maxLength, maxLen >= 0, current.count > maxLen {
+            current = String(current.prefix(maxLen))
+            ctrl.isSyncing = true
+            field.stringValue = current
+            ctrl.isSyncing = false
+        }
+        let hasMarked = (field.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
+        if hasMarked {
+            if !ctrl.activeComposition {
+                ctrl.compositionSeq &+= 1
+                if ctrl.compositionSeq == 0 { ctrl.compositionSeq = 1 }
+                ctrl.activeComposition = true
+                _ = active.events.text(ctrl.nodeId, .init(.compositionStart, sequence: ctrl.compositionSeq, text: ctrl.lastObservedText))
+            }
+            _ = active.events.text(ctrl.nodeId, .init(.compositionUpdate, sequence: ctrl.compositionSeq, text: current))
+        } else {
+            if ctrl.activeComposition {
+                let seq = ctrl.compositionSeq
+                ctrl.activeComposition = false
+                _ = active.events.text(ctrl.nodeId, .init(.compositionEnd, sequence: seq, text: current))
+                _ = active.events.input(ctrl.nodeId, current, sequence: seq)
+            } else {
+                _ = active.events.input(ctrl.nodeId, current)
+            }
+        }
+        ctrl.lastObservedText = current
+    }
+
+    public func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl else { return }
+        if ctrl.activeComposition, let active {
+            let seq = ctrl.compositionSeq
+            ctrl.activeComposition = false
+            _ = active.events.text(ctrl.nodeId, .init(.compositionEnd, sequence: seq, text: field.stringValue))
+        }
+        if focusedNodeId == Int64(ctrl.nodeId) { focusedNodeId = -1 }
+        if let active {
+            _ = active.events.element(ctrl.nodeId, .focus(false))
+        }
+        if let session, session.setInteraction(hover: hoveredNodeId, active: activeNodeId, focus: focusedNodeId) {
+            try? session.relayoutInteraction()
+        }
+    }
+
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard let ctrl = control as? LakeportNSTextControl else { return false }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            if let active {
+                _ = active.events.element(ctrl.nodeId, .key(down: true, key: "Enter", code: "Enter", repeatKey: false, modifiers: .init()))
+                _ = active.events.element(ctrl.nodeId, .key(down: false, key: "Enter", code: "Enter", repeatKey: false, modifiers: .init()))
+            }
+            return true
+        }
+        return false
+    }
+
+    // MARK: - NSTextViewDelegate (Multiline + IME)
+
+    private func handleTextViewFocus(nodeId: UInt32, focused: Bool) {
+        if focused {
+            focusedNodeId = Int64(nodeId)
+        } else if focusedNodeId == Int64(nodeId) {
+            focusedNodeId = -1
+        }
+        if let active {
+            _ = active.events.element(nodeId, .focus(focused))
+        }
+        if let session, session.setInteraction(hover: hoveredNodeId, active: activeNodeId, focus: focusedNodeId) {
+            try? session.relayoutInteraction()
+        }
+    }
+
+    public func textDidChange(_ notification: Notification) {
+        guard let tv = notification.object as? LakeportNSTextView, !tv.isSyncing, let active else { return }
+        tv.needsDisplay = true
+        var current = tv.string
+        if let maxLen = tv.maxLength, maxLen >= 0, current.count > maxLen {
+            current = String(current.prefix(maxLen))
+            tv.isSyncing = true
+            tv.string = current
+            tv.isSyncing = false
+        }
+        let hasMarked = tv.hasMarkedText()
+        if hasMarked {
+            if !tv.activeComposition {
+                tv.compositionSeq &+= 1
+                if tv.compositionSeq == 0 { tv.compositionSeq = 1 }
+                tv.activeComposition = true
+                _ = active.events.text(tv.nodeId, .init(.compositionStart, sequence: tv.compositionSeq, text: tv.lastObservedText))
+            }
+            _ = active.events.text(tv.nodeId, .init(.compositionUpdate, sequence: tv.compositionSeq, text: current))
+        } else {
+            if tv.activeComposition {
+                let seq = tv.compositionSeq
+                tv.activeComposition = false
+                _ = active.events.text(tv.nodeId, .init(.compositionEnd, sequence: seq, text: current))
+                _ = active.events.input(tv.nodeId, current, sequence: seq)
+            } else {
+                _ = active.events.input(tv.nodeId, current)
+            }
+        }
+        tv.lastObservedText = current
+    }
+
+    // MARK: - Mouse, Hover, NSCursor & GPU-Composited Trackpad Scroll
+
+    private func handleLongPressBegan(nodeId: UInt32, point: CGPoint) {
+        if let currentGesture = gesture {
+            gesture = nil
+            NativeBitmapPointer.send(.cancel, point: point, gesture: currentGesture, current: active)
+            if activeNodeId != -1 {
+                activeNodeId = -1
+                if let session, session.setInteraction(hover: hoveredNodeId, active: -1, focus: focusedNodeId) {
+                    try? session.relayoutInteraction()
+                }
+            }
+        }
+        onLongPress?(nodeId, point)
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        guard let active else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let node = active.bitmap.assets.frame.hitTest(x: Float(pt.x), y: Float(pt.y), interactive: false)
+        let nextHover = node?.id ?? -1
+        let cursor = node.map { nsCursor(for: $0.cursorRawValue, nodeKind: $0.kind) } ?? .arrow
+        if cursor !== activeCursor {
+            activeCursor = cursor
+            cursor.set()
+        }
+        if nextHover != hoveredNodeId {
+            hoveredNodeId = nextHover
+            if let session, session.setInteraction(hover: hoveredNodeId, active: activeNodeId, focus: focusedNodeId) {
+                try? session.relayoutInteraction()
+            }
+        }
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        if activeCursor !== NSCursor.arrow {
+            activeCursor = .arrow
+            NSCursor.arrow.set()
+        }
+        if hoveredNodeId != -1 {
+            hoveredNodeId = -1
+            if let session, session.setInteraction(hover: -1, active: activeNodeId, focus: focusedNodeId) {
+                try? session.relayoutInteraction()
+            }
+        }
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        guard let active, let session,
+              let doc = lp_native_frame_document(active.bitmap.assets.frame.pointer) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let isGestureEnd = (event.phase == .ended || event.phase == .cancelled) && event.momentumPhase.isEmpty
+        let isMomentumEnd = (event.momentumPhase == .ended || event.momentumPhase == .cancelled)
+        let isSettling = isGestureEnd || isMomentumEnd
+
+        let pt = convert(event.locationInWindow, from: nil)
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 28.0
+        let dx = Float(-event.scrollingDeltaX * scale)
+        let dy = Float(-event.scrollingDeltaY * scale)
+
+        guard abs(dx) > 0.01 || abs(dy) > 0.01 else {
+            if isSettling && (rasterizer.hasActiveScrollComposite || rasterizer.hasPendingWork) {
+                let publishedViaEvent = flushPendingScrollEvents()
+                rasterizer.markAllScrollsSettled()
+                if !publishedViaEvent {
+                    try? session.relayoutInteraction()
+                }
+                updateDisplayClockActivity()
+            }
+            return
+        }
+
+        let settleSnap = isSettling || !event.hasPreciseScrollingDeltas
+        guard let step = rasterizer.resolveMacScrollStep(
+            doc: doc,
+            point: pt,
+            deltaX: dx,
+            deltaY: dy,
+            settleSnap: settleSnap
+        ) else {
+            if isSettling && (rasterizer.hasActiveScrollComposite || rasterizer.hasPendingWork) {
+                let publishedViaEvent = flushPendingScrollEvents()
+                rasterizer.markAllScrollsSettled()
+                if !publishedViaEvent {
+                    try? session.relayoutInteraction()
+                }
+                updateDisplayClockActivity()
+            }
+            return
+        }
+
+        let movedId = step.nodeId
+        // 1. Update canonical scroll offset in C11 model (O(1), no full-screen CPU redraw per tick).
+        _ = session.setScroll(nodeId: movedId, x: step.x, y: step.y)
+
+        let validNodeId = movedId >= 0 && movedId <= Int64(UInt32.max)
+        if validNodeId,
+           let fnode = active.bitmap.assets.frame.node(movedId),
+           fnode.subscribes(to: 9) {
+            rasterizer.enqueueScrollEvent(
+                nodeId: UInt32(movedId),
+                x: step.x,
+                y: step.y,
+                deltaX: step.x - step.prevX,
+                deltaY: step.y - step.prevY
+            )
+        }
+
+        if isSettling {
+            let publishedViaEvent = flushPendingScrollEvents()
+            if validNodeId {
+                rasterizer.markScrollSettled(nodeId: UInt32(movedId))
+            } else {
+                rasterizer.clearScrollComposites()
+            }
+            if !publishedViaEvent {
+                try? session.relayoutInteraction()
+            }
+            updateDisplayClockActivity()
+            return
+        }
+
+        // 2. Composite scroll offset smoothly via CoreAnimation CALayer transform + overlay shift.
+        if validNodeId, let hostLayer = layer {
+            rasterizer.applyScrollOffset(
+                nodeId: UInt32(movedId),
+                offset: CGPoint(x: CGFloat(step.x), y: CGFloat(step.y)),
+                on: hostLayer,
+                scheduleWheelSettle: !event.hasPreciseScrollingDeltas
+            )
+            applyActiveScrollDeltasToOverlays()
+        } else {
+            try? session.relayoutInteraction()
+        }
+        updateDisplayClockActivity()
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        guard let active, focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max),
+              let node = active.bitmap.assets.frame.node(focusedNodeId), node.enabled else {
+            super.keyDown(with: event)
+            return
+        }
+        let key = event.charactersIgnoringModifiers ?? ""
+        let mods = nsModifiers(from: event.modifierFlags)
+        if node.subscribes(to: 5) {
+            _ = active.events.element(UInt32(focusedNodeId), .key(down: true, key: key, code: key, repeatKey: event.isARepeat, modifiers: mods))
+        }
+        if (key == " " || key == "\r") && node.kind == LP_LN_BUTTON.rawValue && node.subscribes(to: 0) {
+            _ = active.events.element(UInt32(focusedNodeId), .click)
+        }
+    }
+
+    public override func keyUp(with event: NSEvent) {
+        guard let active, focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max),
+              let node = active.bitmap.assets.frame.node(focusedNodeId), node.enabled, node.subscribes(to: 6) else {
+            super.keyUp(with: event)
+            return
+        }
+        let key = event.charactersIgnoringModifiers ?? ""
+        _ = active.events.element(UInt32(focusedNodeId), .key(down: false, key: key, code: key, repeatKey: false, modifiers: nsModifiers(from: event.modifierFlags)))
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let pt = convert(event.locationInWindow, from: nil)
+        guard gesture == nil, nextPointer < UInt64.max, let active,
+              let node = NativeBitmapPointer.target(active, point: pt),
+              node.id >= 0, node.id <= Int64(UInt32.max), node.enabled else { return }
+        let next = NativeBitmapGesture(epoch: active.bitmap.assets.frame.epoch, serial: UInt32(node.id), pointer: nextPointer)
+        nextPointer += 1
+        gesture = next
+        activeNodeId = node.id
+        if let session, session.setInteraction(hover: hoveredNodeId, active: activeNodeId, focus: focusedNodeId) {
+            try? session.relayoutInteraction()
+        }
+        NativeBitmapPointer.send(.down, point: pt, gesture: next, current: self.active, modifiers: nsModifiers(from: event.modifierFlags))
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        guard let gesture else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        NativeBitmapPointer.send(.move, point: pt, gesture: gesture, current: active, modifiers: nsModifiers(from: event.modifierFlags))
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        guard let gesture else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        defer {
+            self.gesture = nil
+            if activeNodeId != -1 {
+                activeNodeId = -1
+                if let session, session.setInteraction(hover: hoveredNodeId, active: -1, focus: focusedNodeId) {
+                    try? session.relayoutInteraction()
+                }
+            }
+        }
+        NativeBitmapPointer.send(.up, point: pt, gesture: gesture, current: active, modifiers: nsModifiers(from: event.modifierFlags))
+        if !gestureCoordinator.isLongPressActive {
+            NativeBitmapPointer.click(point: pt, gesture: gesture, current: active)
+        }
+    }
+}
+#endif
+#endif

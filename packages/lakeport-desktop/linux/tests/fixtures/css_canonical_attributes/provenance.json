@@ -1,0 +1,11 @@
+{
+  "scope": "224 Chrome156 attribute values from 16 real DomRenderer instances; no replacement renderer or emulated DOM",
+  "captureTask": "/home/ubuntu/.cache/lakeport/tasks/css-canonical-attributes-v1",
+  "browserHarnessAdaptation": "Actual element.mjs data import; exact dom-renderer.mjs with module import bound to that module and export keywords removed for browser evaluation",
+  "syntheticWire": "Actual structural C codec encoded schema3 complete element fixtures; canonical C decodes/adopts before native tests",
+  "sha256": {
+    "vectors.pub": "eaed365627cd8339f0a7c741aac912a3ac7603526f24fd3acb448e8e66cff82a",
+    "nul-svg.pub": "cd6f59f29b556ff56598987fcc1d4541ee414498ef712af15d89cf4d9592bb2a",
+    "browser-reference.json": "a8eec3e8268c71cbfc64c84ad5a8d1a91d9b4fd5f6ed08cd1208e797bae25d81"
+  }
+}

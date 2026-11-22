@@ -1,0 +1,276 @@
+{
+  "schema": "lakeport.selector-reference-input/1",
+  "scope": "Independent DOM matching/cascade oracle; native standard-attribute context must be supplied explicitly",
+  "nodes": [
+    {
+      "id": 1,
+      "name": "root",
+      "tag": "div",
+      "parent": null,
+      "classes": [
+        "scope"
+      ],
+      "data": {
+        "theme": "dark",
+        "mode": "dark-mode",
+        "words": "alpha beta"
+      },
+      "attributes": {
+        "dir": "rtl"
+      }
+    },
+    {
+      "id": 2,
+      "name": "outer",
+      "tag": "div",
+      "parent": 1,
+      "classes": [
+        "outer"
+      ],
+      "data": {},
+      "attributes": {}
+    },
+    {
+      "id": 3,
+      "name": "anchor",
+      "tag": "div",
+      "parent": 2,
+      "classes": [
+        "card",
+        "group"
+      ],
+      "data": {
+        "label": "AbC",
+        "data-x": "double",
+        "word": "É",
+        "É": "case-name",
+        "vt": "alpha\u000bbeta",
+        "nbsp": "alpha beta"
+      },
+      "attributes": {
+        "aria-expanded": "true",
+        "hidden": "until-found",
+        "title": "Example"
+      }
+    },
+    {
+      "id": 4,
+      "name": "raw-before",
+      "tag": "#text",
+      "parent": 3,
+      "text": "prefix"
+    },
+    {
+      "id": 5,
+      "name": "child",
+      "tag": "span",
+      "parent": 3,
+      "classes": [
+        "choice",
+        "first"
+      ],
+      "data": {
+        "open": "true"
+      },
+      "attributes": {}
+    },
+    {
+      "id": 6,
+      "name": "raw-between",
+      "tag": "#text",
+      "parent": 3,
+      "text": "between"
+    },
+    {
+      "id": 7,
+      "name": "tail",
+      "tag": "span",
+      "parent": 3,
+      "classes": [
+        "last"
+      ],
+      "data": {
+        "open": "false",
+        "empty": "",
+        "dash": "-edge"
+      },
+      "attributes": {}
+    },
+    {
+      "id": 8,
+      "name": "peer",
+      "tag": "div",
+      "parent": 2,
+      "classes": [
+        "peer"
+      ],
+      "data": {
+        "code": "a-b"
+      },
+      "attributes": {}
+    },
+    {
+      "id": 9,
+      "name": "peer-child",
+      "tag": "span",
+      "parent": 8,
+      "classes": [
+        "deep",
+        "token"
+      ],
+      "data": {},
+      "attributes": {}
+    },
+    {
+      "id": 10,
+      "name": "later",
+      "tag": "div",
+      "parent": 2,
+      "classes": [
+        "card",
+        "later"
+      ],
+      "data": {
+        "values": "alpha\tBETA\nγ"
+      },
+      "attributes": {
+        "hidden": ""
+      }
+    },
+    {
+      "id": 11,
+      "name": "later-child",
+      "tag": "span",
+      "parent": 10,
+      "classes": [
+        "deep"
+      ],
+      "data": {},
+      "attributes": {}
+    },
+    {
+      "id": 12,
+      "name": "enabled",
+      "tag": "button",
+      "parent": 2,
+      "classes": [
+        "probe",
+        "enabled"
+      ],
+      "data": {
+        "tone": "teal"
+      },
+      "attributes": {
+        "type": "button"
+      },
+      "enabled": true
+    },
+    {
+      "id": 13,
+      "name": "disabled",
+      "tag": "button",
+      "parent": 2,
+      "classes": [
+        "probe",
+        "disabled"
+      ],
+      "data": {},
+      "attributes": {
+        "disabled": "",
+        "type": "button"
+      },
+      "enabled": false
+    },
+    {
+      "id": 14,
+      "name": "foreign",
+      "tag": "div",
+      "parent": 1,
+      "classes": [
+        "foreign"
+      ],
+      "data": {},
+      "attributes": {}
+    },
+    {
+      "id": 15,
+      "name": "outside-leaf",
+      "tag": "span",
+      "parent": 14,
+      "classes": [
+        "choice"
+      ],
+      "data": {},
+      "attributes": {}
+    }
+  ],
+  "selectors": [
+    ".outer > .card:is(.scope .card)",
+    ".scope > .outer > .card:is(.group, .later:not(.off))",
+    ":is(.outer .choice, .peer > .deep)",
+    "div:not(.group, .peer)",
+    ":not(.scope .card)",
+    ":where(.card > .choice, .peer > .deep)",
+    ":is(.group, .later):not([data-open=\"false\"])",
+    ".card:has(> .choice[data-open=true])",
+    ".card:has(.choice + .last)",
+    ".card:has(+ .peer)",
+    ".card:has(~ .later > .deep)",
+    ".card:has(+ .peer > .deep)",
+    ".card:has(+ .peer + .later)",
+    ".peer:has(~ .later > .deep)",
+    ".card:not(:has(> .off))",
+    ".card:has(> :not(.off))",
+    ".card:not(:has(> .choice))",
+    ".card:is(:has(.choice), .later)",
+    ":is(:not(.off), .off)",
+    ".probe:not(:disabled)",
+    ".probe:not([disabled])",
+    ".probe[disabled]",
+    ":disabled",
+    ":is()",
+    ":where()",
+    ":is(.group, > .bad)",
+    ":where(.peer, ??bad)",
+    ":not(.group, > .bad)",
+    ":has()",
+    ":has(> .choice,)",
+    ".peer:has(+ .later:has(> .deep))",
+    "[data-label=\"abc\" i]",
+    "[data-label=\"abc\"]",
+    "[data-label=\"AbC\" s]",
+    "[DATA-LABEL=\"abc\" i]",
+    "[data-words~=beta]",
+    "[data-values~=\"BETA\"]",
+    "[data-values~=\"alpha BETA\"]",
+    "[data-values~=\"\"]",
+    "[data-vt~=alpha]",
+    "[data-nbsp~=alpha]",
+    "[data-mode|=dark]",
+    "[data-mode^=dark]",
+    "[data-mode$=mode]",
+    "[data-mode*=ark-mo]",
+    "[data-mode^=\"\"]",
+    "[data-mode$=\"\"]",
+    "[data-mode*=\"\"]",
+    "[data-empty|=\"\"]",
+    "[data-dash|=\"\"]",
+    "[data-word=\"é\" i]",
+    "[data-word=\"É\" i]",
+    "[data-É]",
+    "[data-é]",
+    "[data-data-x=\"double\"]",
+    "#anchor",
+    "[aria-expanded=true]",
+    "[hidden]:not([hidden=until-found])",
+    ":not([hidden=until-found])",
+    ":is([data-theme=dark], [data-theme=dark] *)",
+    ".outer > .probe:where([data-theme=dark], [data-theme=dark] *)",
+    ".outer > .probe:not(.scope > .outer > .disabled)",
+    ":is(.choice:first-child, .last:last-child)",
+    ".card:has(> .choice):not(:last-child)",
+    ".card:has(~ .disabled)",
+    "div:has(+ button)"
+  ],
+  "stylesheet": "\n.probe { --where-specificity: class; color: rgb(17,34,51); }\n:where(.probe) { --where-specificity: zero; }\n#enabled { --is-specificity: id; }\n.probe:is(.enabled, #disabled) { --is-specificity: function; }\n.probe:not(.missing, #never) { --not-specificity: function; }\n#enabled { --not-specificity: id-later; }\n.card:has(> .choice, #no-such) { --has-specificity: function; }\n#anchor { --has-specificity: id-later; }\n.probe:not(:disabled)::before { content: \"M\"; color: rgb(0,170,0); }\n.probe:is(.disabled)::before { content: \"M\"; color: rgb(170,0,0); }\n"
+}

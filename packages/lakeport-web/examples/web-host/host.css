@@ -1,0 +1,22 @@
+:root { color-scheme: light; font: 16px/1.45 system-ui, sans-serif; }
+body { margin: 0; background: #f6f8fa; color: #182334; }
+main { max-width: 48rem; margin: 2rem auto; padding: 0 1rem 3rem; }
+h1 { margin-bottom: .15rem; }
+header p { margin-top: 0; color: #506174; }
+#lakeport-root { display: grid; gap: .75rem; }
+[data-lp-kind="group"] { display: grid; gap: .65rem; padding: .8rem;
+  border: 1px solid #d5dce4; border-radius: .5rem; background: white; }
+[data-lp-kind="text"] { white-space: pre-wrap; }
+[data-lp-kind="button"] { justify-self: start; padding: .45rem .8rem;
+  font: inherit; border: 1px solid #6a7d91; border-radius: .3rem;
+  color: #172b40; background: #f3f8fc; cursor: pointer; }
+[data-lp-kind="button"]:disabled { opacity: .55; cursor: default; }
+.lp-input-node { display: grid; gap: .2rem; }
+.lp-input-node label { font-weight: 600; }
+.lp-input-node input { min-width: 0; padding: .4rem; font: inherit;
+  border: 1px solid #718299; border-radius: .25rem; }
+.lp-input-node input[aria-invalid="true"] { border-color: #ad273b; }
+.lp-input-node span:not([hidden]) { color: #9a2335; }
+#lakeport-status { display: block; min-height: 1.4rem; margin-top: 1rem;
+  color: #46596b; font-size: .85rem; }
+.lp-retired { padding: .8rem; border: 1px solid #ad273b; color: #9a2335; }

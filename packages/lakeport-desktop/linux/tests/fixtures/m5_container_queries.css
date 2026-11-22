@@ -1,0 +1,99 @@
+@property --cq-pad {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.c-inline-400 { container-type: inline-size; container-name: sidebar; width: 400px; height: 200px; font-size: 24px; }
+.c-inline-300 { container-type: inline-size; container-name: card; width: 300px; height: 200px; font-size: 16px; }
+.c-inline-250 { container-type: inline-size; width: 250px; height: 200px; }
+.c-inline-120 { container-type: inline-size; width: 120px; height: 200px; }
+.c-size-600x150 { container-type: size; width: 600px; height: 150px; }
+.c-size-300x50 { container-type: size; width: 300px; height: 50px; }
+.c-size-zero { container-type: size; width: 300px; }
+.plain-wrap { width: 300px; height: 200px; }
+
+/* 1. Disjunction (or) — flag 2048 */
+@container (width > 350px) or (width < 150px) {
+  .q-or { padding-left: 11px; }
+}
+
+/* 2. Disjunction with ineligible axis (Kleene 3-valued):
+ *    Single <container-condition> requires ONE container supporting BOTH width and height.
+ *    Inside inline-size only => UNKNOWN => FALSE.
+ *    Inside size(600x150) > inline-size(300x200) => skips inline-size, picks outer size => TRUE. */
+@container (width > 100px) or (height > 100px) {
+  .q-or-axis { padding-left: 13px; }
+}
+
+/* 3. Comma-separated <container-condition># — each branch selects its container independently.
+ *    Inside inline-size(300x200) => branch 1 matches => TRUE. */
+@container (width > 100px), (height > 100px) {
+  .q-comma-axis { padding-left: 15px; }
+}
+
+/* 4. Comma-separated per-branch named queries */
+@container sidebar (width >= 350px), card (width >= 280px) {
+  .q-comma-named { padding-left: 17px; }
+}
+
+/* 5. Compound negation (range + De Morgan nested parens) */
+@container not (200px <= width <= 350px) {
+  .q-not-range { padding-left: 19px; }
+}
+@container not ((width > 350px) or (width < 200px)) {
+  .q-not-or { padding-left: 21px; }
+}
+
+/* 6. Negation of ineligible axis: not(UNKNOWN) = UNKNOWN => FALSE */
+@container not (height > 100px) {
+  .q-not-height { padding-left: 23px; }
+}
+
+/* 7. Nested @container rules (outer flag 512 + inner flag 2048) */
+@container (width >= 200px) {
+  @container (width >= 350px) or (width <= 260px) {
+    .q-nested { padding-left: 29px; }
+  }
+}
+
+/* 8. ch and rch units in @container (resolved against container ch_px vs root ch_px) */
+/* In our deterministic test measurer: ch = 0.5 * font_size (8px at 16px root, 12px at 24px container).
+ * For c-inline-400 (width=400, font=24 => ch=12px, rch=8px):
+ *   30ch = 360px <= 400 => TRUE; 35ch = 420px > 400 => FALSE;
+ *   45rch = 360px <= 400 => TRUE; 55rch = 440px > 400 => FALSE. */
+@container (width >= 30ch) {
+  .q-ch-lo { padding-left: 31px; }
+}
+@container (width >= 35ch) {
+  .q-ch-hi { padding-right: 33px; }
+}
+@container (width >= 45rch) {
+  .q-rch-lo { padding-top: 35px; }
+}
+@container (width >= 55rch) {
+  .q-rch-hi { padding-bottom: 37px; }
+}
+
+/* 9. Container query length units (cqw, cqh, cqi, cqb, cqmin, cqmax) */
+.u-basic {
+  width: 50cqw;
+  height: 50cqh;
+  padding-left: 10cqi;
+  padding-top: 10cqb;
+  margin-left: 25cqmin;
+  margin-right: 25cqmax;
+}
+.u-math {
+  width: calc(20cqw + 10px);
+  font-size: clamp(12px, 5cqw, 24px);
+  --cq-pad: 10cqw;
+  padding-left: var(--cq-pad);
+  background-image: linear-gradient(90deg, #ff0000 25cqw, #0000ff 75cqw);
+}
+@supports (width: 50cqw) {
+  .u-supports { margin-top: 7px; }
+}
+
+/* 10. Diagnostic test node for pass-driver replay check */
+.diag-node { zoom: 2; }

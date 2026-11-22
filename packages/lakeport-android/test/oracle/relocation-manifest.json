@@ -1,0 +1,243 @@
+[
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssCascadeResolver.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssCascadeResolver.java",
+    "old_sha256": "39dae8f702f21f1214d560aa24974b04d56c0242a6edbb712ef6fcd1b7a79865",
+    "new_sha256": "865c01382118d93c7d40778b1388969818ec639a83a981b3f11e15709a20fed3"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/LpCssStylesheet.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/LpCssStylesheet.java",
+    "old_sha256": "e6fe5bc3d8e1cee8b5b23f997eeca7295aaee9f89e2d9d82524856b9948d1116",
+    "new_sha256": "e6fe5bc3d8e1cee8b5b23f997eeca7295aaee9f89e2d9d82524856b9948d1116"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssStylesheetCompiler.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssStylesheetCompiler.java",
+    "old_sha256": "27a1fff5e078cffc6fbbbe7e016607ce04bb3c5b2e1569e945c7018dd7d7fda1",
+    "new_sha256": "10340c4bbb364f847fb2ff63c7f59a8fa95ed1782af0706d9c349b9fa0099ae6"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CustomProperties.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CustomProperties.java",
+    "old_sha256": "6c29449d5bca71909d274bc8e6f851a0602509b1047aedc0f789f268a7b46a6e",
+    "new_sha256": "6c29449d5bca71909d274bc8e6f851a0602509b1047aedc0f789f268a7b46a6e"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssProperties.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssProperties.java",
+    "old_sha256": "a2bfb1d572083c6ad78b20bd24eca7dcd043e41aed25cecc4d14a672e08b0442",
+    "new_sha256": "966ce4044ec89f365ad84cdf22bd4f696560dbaf42a183215e33b681c648a7d0"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/GridTemplate.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/GridTemplate.java",
+    "old_sha256": "c02b181eb314e090f0d97d5f328a7941b46742cf0bd08f74f59fadf8fbf51686",
+    "new_sha256": "1f3ef28e35cbe7677fa8f0b970cc5308afa7d415f245e6a2f388f68df633b9e5"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssSelector.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssSelector.java",
+    "old_sha256": "15ebf4958c0c416f09681090007c66fe957526cb439b7204a14bafe864261505",
+    "new_sha256": "15ebf4958c0c416f09681090007c66fe957526cb439b7204a14bafe864261505"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssSupports.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssSupports.java",
+    "old_sha256": "50813d9acd4ddad44c5a092bcbbfb17560a342f4db2fcb15a671f164b1e6e6f0",
+    "new_sha256": "50813d9acd4ddad44c5a092bcbbfb17560a342f4db2fcb15a671f164b1e6e6f0"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/ValueParser.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/ValueParser.java",
+    "old_sha256": "0faa7e29db72eb93ab5a955c5dbf4d3d46d49f38848cc01510c403967b064c08",
+    "new_sha256": "bc0b405bea50ec99816ed01b08d3738d4175e2203d246bdbcb6fa4f1ab9800f2"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssLength.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssLength.java",
+    "old_sha256": "03c738d22feed4e2a57a7bc55fcd4aee0cb8ef9ad5da1a2f0874992c7a526422",
+    "new_sha256": "72c345011b55b7a6fc32e7b22cb176b19a2bb2e4708f9b280179d9875924da30"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/StyleComputer.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/StyleComputer.java",
+    "old_sha256": "a511403b99bd60828f726848e33561aa0d1f9c91190de6dfc4f677fdd2d530f3",
+    "new_sha256": "e1f25ae2a6f254e7c94488028f95c6490fbebadc08f231b30eb67e7b18062d7d"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssMathEvaluator.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssMathEvaluator.java",
+    "old_sha256": "f8cc7e98f726f123fcc7b9ca08ff701b3a1350c382e66e3db5c53cb1f672c9d6",
+    "new_sha256": "b26f11bc0b3839e78e96f5c572301fac1d088ca188f40adabeae42b07e91decc"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssShadow.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssShadow.java",
+    "old_sha256": "af93f2e60f2e2750bf3c7feca01c571bd69d5dd292cc6865a98379c5ac8f1368",
+    "new_sha256": "765fdd3f041b444bbd643713dc871ab3d6db91bc526c84c70719f5988e3045f0"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/TagKind.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/TagKind.java",
+    "old_sha256": "a9a6b5860d8c9b00bdff498f2e8d108681ebe8ed2d2dd46e12b21faaeb0273f6",
+    "new_sha256": "a9a6b5860d8c9b00bdff498f2e8d108681ebe8ed2d2dd46e12b21faaeb0273f6"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssGradient.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssGradient.java",
+    "old_sha256": "c9bac512454fcc77d4f6e354290ca030bea944e23cc37a7fae16342d61e0669d",
+    "new_sha256": "6b23afc5ef83418b38fd3ed103c881f39a7fdf8d5ac92018374fbf814fceb289"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssAnimation.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssAnimation.java",
+    "old_sha256": "0c649ca6f06fe3e39779bf1e048cb38e651782b6eec45cc37b9a282be0860eff",
+    "new_sha256": "0c649ca6f06fe3e39779bf1e048cb38e651782b6eec45cc37b9a282be0860eff"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/ComputedStyle.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/ComputedStyle.java",
+    "old_sha256": "79688405634b6881e4ab13328f9197c0a74a118b998a95a5a88f170aafb10be1",
+    "new_sha256": "c4a3234900c96c7bd1abb13f6a62373c396d27995f41f8e10ce084f9a9f8d256"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/StyledNode.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/StyledNode.java",
+    "old_sha256": "96d1b49038d17226f50d82f3673cbfb02f83c3523c9f7c9952a16046e7aaaf34",
+    "new_sha256": "96d1b49038d17226f50d82f3673cbfb02f83c3523c9f7c9952a16046e7aaaf34"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssInteractionState.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssInteractionState.java",
+    "old_sha256": "34fbb10f3434e56d8f02e216db38255eeed19facedd0cc99aad1f22e7952a8d7",
+    "new_sha256": "34fbb10f3434e56d8f02e216db38255eeed19facedd0cc99aad1f22e7952a8d7"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/GridAreas.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/GridAreas.java",
+    "old_sha256": "ee4b3b38bfa72ee9b032619ac56024c8eb6c557177a697c7257e96179ddcfe27",
+    "new_sha256": "ee4b3b38bfa72ee9b032619ac56024c8eb6c557177a697c7257e96179ddcfe27"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssTransform.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/CssTransform.java",
+    "old_sha256": "ec2ffa783de2a74bd0525af64384a36730297938d71571100700c375163fdd1e",
+    "new_sha256": "71e825ee390eaf2490498d09b077289bb9a4b04e7d361883efe3a631a7282384"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/StickyMath.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/StickyMath.java",
+    "old_sha256": "4a2b779eae14d58fa20d2e535c4ab1f8740cb3fdb382820f585a06db99b65cca",
+    "new_sha256": "4a2b779eae14d58fa20d2e535c4ab1f8740cb3fdb382820f585a06db99b65cca"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/MonospaceTextMeasurer.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/MonospaceTextMeasurer.java",
+    "old_sha256": "dabeeef5416ffb0ca4ab60445eaa40319db8ba4abc5aa8470b1926f2128cb27a",
+    "new_sha256": "dabeeef5416ffb0ca4ab60445eaa40319db8ba4abc5aa8470b1926f2128cb27a"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/FlexGridLayoutEngine.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/FlexGridLayoutEngine.java",
+    "old_sha256": "5e2a5e57f5411582385c5814073e710c9fc1fdff769856bae70c802508848f9a",
+    "new_sha256": "5e2a5e57f5411582385c5814073e710c9fc1fdff769856bae70c802508848f9a"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/ViewportCuller.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/ViewportCuller.java",
+    "old_sha256": "cb7757eb98b8aace59d4a32761e046048359c39012c20edfe996220670e986e2",
+    "new_sha256": "cb7757eb98b8aace59d4a32761e046048359c39012c20edfe996220670e986e2"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/TextMeasureCache.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/TextMeasureCache.java",
+    "old_sha256": "b0fdb31eb59335d351ef0952633de6138c97137028071d6be90382629a7f12f2",
+    "new_sha256": "b0fdb31eb59335d351ef0952633de6138c97137028071d6be90382629a7f12f2"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/TextTransform.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/TextTransform.java",
+    "old_sha256": "3c874b22f4e24e0be100cf1ff7594afc5bb43256987a559e28c8b0657ac98f0e",
+    "new_sha256": "3c874b22f4e24e0be100cf1ff7594afc5bb43256987a559e28c8b0657ac98f0e"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/TextEllipsis.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/TextEllipsis.java",
+    "old_sha256": "ff2095e9927509bcf90fbca60ae888ac70647d5fecb2198dd5dc2f0ce97bc35b",
+    "new_sha256": "ff2095e9927509bcf90fbca60ae888ac70647d5fecb2198dd5dc2f0ce97bc35b"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/AndroidTextMeasurer.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/AndroidTextMeasurer.java",
+    "old_sha256": "2b22d2e53aee24b41da3650d1097bbd3859796be7b5ce4a3a19d2730486f437a",
+    "new_sha256": "2b22d2e53aee24b41da3650d1097bbd3859796be7b5ce4a3a19d2730486f437a"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/LayoutNode.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/LayoutNode.java",
+    "old_sha256": "6f8fec4afb424bc5093248f3ec52b18af0c30a102b6490ea197423009d2d27f3",
+    "new_sha256": "6f8fec4afb424bc5093248f3ec52b18af0c30a102b6490ea197423009d2d27f3"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/layout/TextMeasurer.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/layout/TextMeasurer.java",
+    "old_sha256": "37e16c59564bca185f112a40b7b12f8c17829b221629c209d8562be57f1d9de2",
+    "new_sha256": "37e16c59564bca185f112a40b7b12f8c17829b221629c209d8562be57f1d9de2"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/oracle/OracleCssCompiler.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/oracle/OracleCssCompiler.java",
+    "old_sha256": "b6e837883d0def15dd369526498b8b4b99dfb13c5486b953ef152601686214e5",
+    "new_sha256": "487780766b27918f2a7c1c44753e0df35ffb137e4424e26dbc45e9c4aff80750"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/oracle/LayoutOracleMain.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/oracle/LayoutOracleMain.java",
+    "old_sha256": "b4276e8c64377b6bc1df2aad025af155630496356a114e08073efb8b4b94580a",
+    "new_sha256": "a01ed38ce842f3418ac07701c0d5f8a8a135a33f9ac5969f2df349b51a6c9537"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/ui/StyledDocument.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/ui/StyledDocument.java",
+    "old_sha256": "7c9f61d7b27347f3401c66f8e39fe50eeeda7d2d4bcca29b1ce75c2030a70636",
+    "new_sha256": "7c9f61d7b27347f3401c66f8e39fe50eeeda7d2d4bcca29b1ce75c2030a70636"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/ui/ElementPresentation.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/ui/ElementPresentation.java",
+    "old_sha256": "1995d6ebc5fe9bf58fa04d373d41da5dea54c07ed0101e2c837e4d34368ba1d1",
+    "new_sha256": "1995d6ebc5fe9bf58fa04d373d41da5dea54c07ed0101e2c837e4d34368ba1d1"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/ui/PlaceholderPainter.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/ui/PlaceholderPainter.java",
+    "old_sha256": "53392e86263e3acee15dc88b7edfd861e7c2332b55c45c0cba07cb55b85657ef",
+    "new_sha256": "53392e86263e3acee15dc88b7edfd861e7c2332b55c45c0cba07cb55b85657ef"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/ui/CssDecorations.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/ui/CssDecorations.java",
+    "old_sha256": "e5ab98c1fa29616e5d203329dc1a4a624ba808535aa959b7e1312f4e08aba917",
+    "new_sha256": "e5ab98c1fa29616e5d203329dc1a4a624ba808535aa959b7e1312f4e08aba917"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/ui/DragDropController.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/ui/DragDropController.java",
+    "old_sha256": "17c0e2627ab9bfd6e4d3c2e97fe3a62e36650c4cc371ed6a3904971420059b87",
+    "new_sha256": "17c0e2627ab9bfd6e4d3c2e97fe3a62e36650c4cc371ed6a3904971420059b87"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/ui/SemanticElement.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/ui/SemanticElement.java",
+    "old_sha256": "5b62ee46429732dc2eac44fa14c1c7f796eba980c771e0f965b9d8f23f308fe5",
+    "new_sha256": "5b62ee46429732dc2eac44fa14c1c7f796eba980c771e0f965b9d8f23f308fe5"
+  },
+  {
+    "old": "packages/lakeport-android/java/dev/lakeport/runtime/css/CssParse.java",
+    "new": "packages/lakeport-android/test/oracle/dev/lakeport/runtime/css/OracleCssParse.java",
+    "old_sha256": "a27d316c0b4f89f19255684c9d3a49652faed9ec17f9eed03c5c1d04d74d4061",
+    "classification": "length evaluation extracted; production retains shared paint tokenization",
+    "new_sha256": "bce50d5c2de50092dbcb0624a477de28039ff5fa1e7c47661ea03420e8c8f4a2"
+  }
+]

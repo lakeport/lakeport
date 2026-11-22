@@ -1,0 +1,4 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+.scroller { position: relative; overflow: hidden; width: 160px; height: 64px; }
+.pull { height: 0; margin-bottom: -64px; }
+.header { position: sticky; top: 0; width: 160px; height: 64px; }

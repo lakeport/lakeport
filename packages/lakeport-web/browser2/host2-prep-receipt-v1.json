@@ -1,0 +1,526 @@
+{
+ "receipt": "host2-prep-receipt-v1",
+ "date": "2026-11-11",
+ "scope": "LP2 Stage 4 prep: browser2 (lp2-abi.mjs, wire2.mjs, host2.mjs + support), tests2, demo2. Pure JS/HTML/CSS + node --test only.",
+ "not_claimed": [
+  "runtime conformance of lp2_shim.c or any Wasm module (none exists; ABI tests run against the JS spec model lp2-mock-module.mjs)",
+  "kernel or runtime evidence from the demo vectors (they are Lean interpreter evaluations; matching them is codec agreement)",
+  "browser execution of demo2 (exercised only through a Node DOM shim)"
+ ],
+ "discipline": {
+  "commands_run": [
+   "node --test",
+   "node --check",
+   "node (scratch quick check)",
+   "python3 (this receipt)",
+   "sha256sum"
+  ],
+  "not_run": [
+   "lean",
+   "lake",
+   "emcc",
+   "clang",
+   "gcc"
+  ],
+  "tmpdir": "/home/ubuntu/.cache/lakeport/tasks/renderer/host2-js-prep/tmp",
+  "dev_shm_writes": 0,
+  "bare_metal_access": false,
+  "modified_outside_allowed_paths": 0
+ },
+ "abi_naming_decision": "Implements frozen lp2.h / status-table-v2.json names and numerals (lp2_glue_abi, lp2_in_cap, lp2_in_buf, lp2_call_token; lifecycle 0 UNINIT,1 READY,2 DISPOSED,3 INIT_FAILED,4 RETIRED). Brief/Report-129-Release-A names (lp2_abi_version, lp2_max_input_bytes, lp2_input_ptr, lp2_token, TERMINAL, CONTEXT_FAILED) are not in the frozen ABI.",
+ "node": "v22.23.4",
+ "test_command": "node --test packages/lakeport-web/tests2/*.test.mjs",
+ "test_exit_code": 0,
+ "test_summary": {
+  "tests": 64,
+  "suites": 0,
+  "pass": 64,
+  "fail": 0,
+  "cancelled": 0,
+  "skipped": 0,
+  "todo": 0
+ },
+ "tests": [
+  {
+   "result": "ok",
+   "name": "demo2 replay mode: full recorded scenario through the rendered controls"
+  },
+  {
+   "result": "ok",
+   "name": "demo2 default mode without a Wasm bundle: \"Wasm bundle pending Stage 3 link\", nothing substituted"
+  },
+  {
+   "result": "ok",
+   "name": "Host2 drives the full 33-step canonical trace through UI-level actions with automatic plumbing"
+  },
+  {
+   "result": "ok",
+   "name": "manual plumbing: every Ack / Drain is an explicit step and the trace is identical"
+  },
+  {
+   "result": "ok",
+   "name": "automatic capacity retry: max(default, need) caps; the refused step is never consumed"
+  },
+  {
+   "result": "ok",
+   "name": "off-trace request: the replay root refuses to invent output"
+  },
+  {
+   "result": "ok",
+   "name": "host invariants: a reply with the wrong sequence, epoch or phase code stops and disposes"
+  },
+  {
+   "result": "ok",
+   "name": "gate (replay-mode UI) blocks dispatch of off-trace bytes without touching the instance"
+  },
+  {
+   "result": "ok",
+   "name": "preflight statuses surface without consuming or advancing the session"
+  },
+  {
+   "result": "ok",
+   "name": "the client surface matches the frozen 18-function table and status numerals"
+  },
+  {
+   "result": "ok",
+   "name": "attach: exact-equality version checks precede lifecycle; missing exports are named"
+  },
+  {
+   "result": "ok",
+   "name": "UNINIT: dispatch -1 unchanged; token stays 0 (never valid)"
+  },
+  {
+   "result": "ok",
+   "name": "lp2_init single-shot: OK \u2192 READY, then -5 unchanged"
+  },
+  {
+   "result": "ok",
+   "name": "lp2_init failures are sticky INIT_FAILED with -4 / -12 / -13"
+  },
+  {
+   "result": "ok",
+   "name": "installed (2) and refused (1) packets: sizes, token checks, owned copies"
+  },
+  {
+   "result": "ok",
+   "name": "preflight -2 / -3: token advances first, previous packet invalidated, context untouched"
+  },
+  {
+   "result": "ok",
+   "name": "ALLOW_MEMORY_GROWTH: buffer detached mid-lp2_dispatch; client re-reads HEAPU8 and copies correctly"
+  },
+  {
+   "result": "ok",
+   "name": "growth between input copy and step: the request is read from the live buffer"
+  },
+  {
+   "result": "ok",
+   "name": "contract violations retire with -8; terminal kind with (0,0) retires with -11; later calls -7"
+  },
+  {
+   "result": "ok",
+   "name": "token exhaustion: dispatch at UINT32_MAX retires once with -10, then -7; never wraps"
+  },
+  {
+   "result": "ok",
+   "name": "reentry mid-dispatch retires the instance (-7 wins over every other outcome)"
+  },
+  {
+   "result": "ok",
+   "name": "a trapped call faults the client and retires the instance"
+  },
+  {
+   "result": "ok",
+   "name": "dispose: OK \u2192 DISPOSED; afterwards init/dispatch/dispose return -6"
+  },
+  {
+   "result": "ok",
+   "name": "host contract checks: output_status mismatch before/after copy, pointer rules"
+  },
+  {
+   "result": "ok",
+   "name": "raw WebAssembly-style exports (lp2_* names + memory) are accepted"
+  },
+  {
+   "result": "ok",
+   "name": "vectors file is the frozen b297e75b\u2026 document with 33 steps"
+  },
+  {
+   "result": "ok",
+   "name": "step 0: S1 initialize: pending -> live remount"
+  },
+  {
+   "result": "ok",
+   "name": "step 1: S1 ack remount"
+  },
+  {
+   "result": "ok",
+   "name": "step 2: S2 press Add (parent counter 1 -> 2)"
+  },
+  {
+   "result": "ok",
+   "name": "step 3: S2 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 4: S2 drain parent observer reaction"
+  },
+  {
+   "result": "ok",
+   "name": "step 5: S2 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 6: S3 press Mount (owned child incarnation 0)"
+  },
+  {
+   "result": "ok",
+   "name": "step 7: S3 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 8: S4 press child Request (fetch effect, pending serial 1)"
+  },
+  {
+   "result": "ok",
+   "name": "step 9: S4 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 10: S4 completion named txn 11 (incarnation 0, serial 1, value 7)"
+  },
+  {
+   "result": "ok",
+   "name": "step 11: S4 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 12: S4 drain child observer reaction (re-request, pending serial 2)"
+  },
+  {
+   "result": "ok",
+   "name": "step 13: S4 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 14: S5 press Unmount (retire incarnation 0)"
+  },
+  {
+   "result": "ok",
+   "name": "step 15: S5 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 16: S5 stale child press (retired Request serial 7) while unmounted"
+  },
+  {
+   "result": "ok",
+   "name": "step 17: S5 press Mount again (fresh incarnation 1)"
+  },
+  {
+   "result": "ok",
+   "name": "step 18: S5 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 19: S5 stale child press (incarnation-0 serial 7) after remount"
+  },
+  {
+   "result": "ok",
+   "name": "step 20: S5 stale completion for retired incarnation 0 (serial 2)"
+  },
+  {
+   "result": "ok",
+   "name": "step 21: S5 press live child Request (incarnation 1, pending serial 1)"
+  },
+  {
+   "result": "ok",
+   "name": "step 22: S5 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 23: S5 live completion (incarnation 1, serial 1, value 5)"
+  },
+  {
+   "result": "ok",
+   "name": "step 24: S5 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 25: S5 drain child observer reaction"
+  },
+  {
+   "result": "ok",
+   "name": "step 26: S5 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 27: S6 press Add with publicCap 52 (public capacity refusal)"
+  },
+  {
+   "result": "ok",
+   "name": "step 28: S6 retry identical bytes with heldCap 0 (held capacity refusal)"
+  },
+  {
+   "result": "ok",
+   "name": "step 29: S6 retry identical bytes with full caps (commits)"
+  },
+  {
+   "result": "ok",
+   "name": "step 30: S6 ack"
+  },
+  {
+   "result": "ok",
+   "name": "step 31: S6 drain parent observer reaction"
+  },
+  {
+   "result": "ok",
+   "name": "step 32: S6 ack"
+  },
+  {
+   "result": "ok",
+   "name": "verifyCanonicalTrace (browser-side verifier) passes all 33 steps"
+  },
+  {
+   "result": "ok",
+   "name": "verifyCanonicalTrace detects a single flipped byte"
+  },
+  {
+   "result": "ok",
+   "name": "named payload encoders: unit (id 0) and completion (id 11)"
+  },
+  {
+   "result": "ok",
+   "name": "Raw / Pack / Request2 decoder errors follow Lean precedence"
+  },
+  {
+   "result": "ok",
+   "name": "Reply2 repr: wrong-layer error on a RejectX frame is Reply2.Error.invalidHeader"
+  }
+ ],
+ "test_output_file": {
+  "path": "/home/ubuntu/.cache/lakeport/tasks/renderer/host2-js-prep/node-test-output.txt",
+  "sha256": "b72bf26c2a66e65e145a337aa883d7a3b351cb2799eb44e8c78825420e91da87"
+ },
+ "vector_replay": {
+  "steps": 33,
+  "request_hex_exact_from_structured_params": 33,
+  "public_repr_match": 33,
+  "held_repr_match": 33,
+  "rejectx_word_split_match": 4
+ },
+ "produced": [
+  {
+   "path": "packages/lakeport-web/browser2/HOST2-PREP-REPORT.md",
+   "sha256": "b90b6484bac33d39b52f74d8edae85813bacfb4c70b20342bd4d6c14a15346bf",
+   "bytes": 9847
+  },
+  {
+   "path": "packages/lakeport-web/browser2/host2.mjs",
+   "sha256": "a6c9f1d5a48cdb3e0eac06222257a7658def2dabfd38c17e2eb817efe6cb19c0",
+   "bytes": 26812
+  },
+  {
+   "path": "packages/lakeport-web/browser2/lp2-abi.mjs",
+   "sha256": "010e5cf8a9e74ab60a0f384b7adde46512ce15b0a179b61385cae6c689891ebd",
+   "bytes": 16827
+  },
+  {
+   "path": "packages/lakeport-web/browser2/lp2-mock-module.mjs",
+   "sha256": "419be285fb0cf3f31fec7ff774c410f60809c6ec2c3c788418d1d211741b2eea",
+   "bytes": 7434
+  },
+  {
+   "path": "packages/lakeport-web/browser2/trace.mjs",
+   "sha256": "6fe24b49b729260486c362961b1886fa0a9d140a35a7f8d915b6e2a15c64087f",
+   "bytes": 6889
+  },
+  {
+   "path": "packages/lakeport-web/browser2/vector-root.mjs",
+   "sha256": "270c475012826921501f2fa05f57dced310a3980c2ef82b42affc2d261e2767b",
+   "bytes": 3578
+  },
+  {
+   "path": "packages/lakeport-web/browser2/view-mirror.mjs",
+   "sha256": "24a2b89edeeb0df3a64cfb800938bde2cab7d77e559765d73c5a3171b749afec",
+   "bytes": 3897
+  },
+  {
+   "path": "packages/lakeport-web/browser2/wire2.mjs",
+   "sha256": "5358fe2034af3034091f5252c2e8ce13a267104a7ce3307cf69f47999c167ad8",
+   "bytes": 54610
+  },
+  {
+   "path": "packages/lakeport-web/tests2/demo2-smoke.test.mjs",
+   "sha256": "0eb34eb020e95106659cf040e00a81080cbfe997668b31dfae0cb281bc4f3e1c",
+   "bytes": 7703
+  },
+  {
+   "path": "packages/lakeport-web/tests2/dom-shim.mjs",
+   "sha256": "f05bd7f27c6312e2d23a987a986db79c530654010725c72de92c1a74b81b1ea0",
+   "bytes": 2543
+  },
+  {
+   "path": "packages/lakeport-web/tests2/host2-replay.test.mjs",
+   "sha256": "d6f5ac27289cdefbba73cc6937c3595e5942fe8f628837b54e0aa4cc8e1501e5",
+   "bytes": 13082
+  },
+  {
+   "path": "packages/lakeport-web/tests2/lp2-abi.test.mjs",
+   "sha256": "1299025bd389deb9762f30a972f4fb688ba4db086f16b71a73d8ce7f32af0163",
+   "bytes": 15534
+  },
+  {
+   "path": "packages/lakeport-web/tests2/vectors.mjs",
+   "sha256": "de203407a1fd924e7a6d6b9c1180eeffa3e413f67c3ddb69ad4249b1481dba0a",
+   "bytes": 562
+  },
+  {
+   "path": "packages/lakeport-web/tests2/wire2-vectors.test.mjs",
+   "sha256": "2e94883fedbc0cf5e45c3620e0d12338b48eeb05a5c42bf9a515ed89215a39f4",
+   "bytes": 9381
+  },
+  {
+   "path": "packages/lakeport-web/demo2/app.mjs",
+   "sha256": "7eda3fe1a669e123d4d219d96322020a0079a9cecafc1e3db577ee47b7ce083b",
+   "bytes": 17894
+  },
+  {
+   "path": "packages/lakeport-web/demo2/index.html",
+   "sha256": "959d9900f324680f2e09736adf80932c5bb7d4cf061b2483f4d8ac609a881200",
+   "bytes": 4428
+  },
+  {
+   "path": "packages/lakeport-web/demo2/styles.css",
+   "sha256": "a15ce90cf1a68f557d44565360fed453b5a9fb6871ba240b84308c82940ff15f",
+   "bytes": 12669
+  }
+ ],
+ "inputs_read_only": [
+  {
+   "path": "docs/implementation/128-lp2-abi-v4-and-production-root-disposition.md",
+   "sha256": "76dd4d26ed46c60ddfadc78bac010ceef57ba75155481e21ce34adffb55ade24",
+   "modified": false,
+   "pinned": "76dd4d26ed46c60ddfadc78bac010ceef57ba75155481e21ce34adffb55ade24",
+   "matches_pin": true
+  },
+  {
+   "path": "docs/implementation/129-lp2-stage1-verification-and-stage2-3-release.md",
+   "sha256": "73da92943781874ed77df1bf55c813847ed6409c7c05750fba2256b9de4ac9b9",
+   "modified": false,
+   "pinned": "73da92943781874ed77df1bf55c813847ed6409c7c05750fba2256b9de4ac9b9",
+   "matches_pin": true
+  },
+  {
+   "path": "packages/lakeport-web/host/lp2.h",
+   "sha256": "6033d2db2af52c9db3ef46d9330ef7f3027194b12791836c0fde5e5fd205aa6d",
+   "modified": false,
+   "pinned": "6033d2db2af52c9db3ef46d9330ef7f3027194b12791836c0fde5e5fd205aa6d",
+   "matches_pin": true
+  },
+  {
+   "path": "packages/lakeport-web/wire2-pure/entry2-c-layout-preparation-v1/status-table-v2.json",
+   "sha256": "ab8b308f56c169006472a4d066367f541d7f3fd26ef00f0e808c182a1f215e82",
+   "modified": false,
+   "pinned": "ab8b308f56c169006472a4d066367f541d7f3fd26ef00f0e808c182a1f215e82",
+   "matches_pin": true
+  },
+  {
+   "path": "experiments/component-view-producer/entry2-root/interactive-demo-vectors-v1.json",
+   "sha256": "b297e75b1c1f586eb27949eb8abd38bc0ee433769732e670451b8657dd941d1f",
+   "modified": false,
+   "pinned": "b297e75b1c1f586eb27949eb8abd38bc0ee433769732e670451b8657dd941d1f",
+   "matches_pin": true
+  },
+  {
+   "path": "experiments/component-view-producer/entry2-root/COMPONENT-ENTRY2-ROOT.md",
+   "sha256": "a3cbaba87bc4c86ff8ddf9fee0b6e076a62c6ba493f6a566012cef8481ebf5bd",
+   "modified": false
+  },
+  {
+   "path": "experiments/component-view-producer/entry2-root/ComponentEntry2Root.lean",
+   "sha256": "13b0cce5e6ae27f012c28d6fb7f9412498d925b7b3d1e51d5be3d00eff9c8a1a",
+   "modified": false
+  },
+  {
+   "path": "experiments/component-view-producer/entry2-root/ComponentEntry2RootFixtures.lean",
+   "sha256": "0a25632a8092210249e8f023cb2b180d8372daf35227e5542831b43281fdb907",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire/Raw.lean",
+   "sha256": "5c4c7afa9e7663eb87909c4d1c558e03ee4a16946e354f4fed0077d59550d457",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/Pack.lean",
+   "sha256": "4d87f54122ce1ee7314ff3f00e0ce10ec6a2d066493cc49fbfaea6e238b61946",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/Request2.lean",
+   "sha256": "08dc32f8d6b71265935a32fe8497a74abbdad6486ecee2c77b0c22847a2499e3",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/Reply2.lean",
+   "sha256": "62b85ea73b7c9a9e55d7f06fa27ef74c7cbc21a23ac35ba200087e105efbb257",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/ReplyDecode.lean",
+   "sha256": "13a3aaa49a0b015ef7a9e2051a5e937e0f1fc030efd60a81d6544ab93048c46b",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/Snapshot.lean",
+   "sha256": "3cedc4f813790d37288379a009f0c2944aa95d8b3cf382286573e64ab31adf75",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/SnapshotDecode.lean",
+   "sha256": "cfb2339731e6db25b88b20b7d40d3eb53bbdc8a46dabf93dffd61dcdcae1af2c",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/Reject.lean",
+   "sha256": "9baffd3433116377b42adc3e4295b4a1d83ff32a614623319bc21dec093d808b",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-web/LakeportWeb/Wire2/RejectX.lean",
+   "sha256": "2b5ca92e9376f4fc1d8b27764a6481dfb4ac85096e879974f0a06156f2912362",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-data-codec/LakeportDataCodec/Payload.lean",
+   "sha256": "502533de6f572e8f18c483d6355359d341ee7607b6a08eb193b8570a5d20bf13",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-data-codec/LakeportDataCodec/Term.lean",
+   "sha256": "39095817bd870efb86e6b1d5cceaa907786709a95e3bae396db86c45c90b340c",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-data-codec/LakeportDataCodec/Code.lean",
+   "sha256": "c22c897251717e71640d501174ec3fc4d698f8fee52d430c44acda0bfd2a6a3f",
+   "modified": false
+  },
+  {
+   "path": "packages/lakeport-data-codec/LakeportDataCodec/Length.lean",
+   "sha256": "5ed6da3597ed9b0d04d04250e8c3c7635096a85f69ae4bc9f1597c819e374342",
+   "modified": false
+  },
+  {
+   "path": "experiments/component-embedding/sources/DomainOperations.lean",
+   "sha256": "ebdccd9b1340f1d8b099e4e57473b81e9d301d71ee6efd0e8aa5cf239934eb67",
+   "modified": false
+  },
+  {
+   "path": "experiments/component-embedding/sources/ResourceCodec.lean",
+   "sha256": "ac4877381bf8658d1779bbba6438cfc9fa81fe85dc9e601f10a17577cc54f0e4",
+   "modified": false
+  }
+ ]
+}

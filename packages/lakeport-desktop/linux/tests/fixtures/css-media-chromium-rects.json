@@ -1,0 +1,11 @@
+{
+  "schema": "lakeport.pinned-media-rectangles.v1",
+  "origin": "/home/ubuntu/.cache/lakeport/tasks/pre-release-unfreeze/windows-frame-closure/oracle/run/suite/chromium-results.json",
+  "originSha256": "9ca9007fa04500970f8f550c3c43de4ee356c7d5e013a7a00d207f43a8efae59",
+  "browser": "Chrome/158.0.8127.18",
+  "columns": "caseId viewportWidth viewportHeight dark root(x y width height) panel-1(x y width height) panel-2(x y width height) panel-3(x y width height)",
+  "tree": "root div.layout with three empty div.panel children",
+  "stylesheet": "packages/lakeport-cli/tests/fixtures/css-media/gallery.css",
+  "stylesheetSha256": "b743e0c314cd3d5a21752269c4d85aac79a82e78428c6d9f66dec461f0681de2",
+  "scope": "Seven pinned browser rectangle subjects, not a new browser execution or font/paint conformance claim"
+}

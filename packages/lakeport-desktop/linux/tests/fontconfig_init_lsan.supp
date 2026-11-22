@@ -1,0 +1,7 @@
+# Narrow LSan suppression for upstream libfontconfig process-global FcInit() cache.
+# On Ubuntu, PangoFT2's fontconfig initialization thread allocates 320 bytes in 3
+# process-lifetime objects inside libfontconfig.so.1 via FcInit() (reproduced with
+# zero Lakeport code in packages/lakeport-desktop/linux/tests/fontconfig_init_leak_repro.c).
+# Keeping detect_leaks=1 with this targeted suppression continues to catch every
+# Lakeport, Cairo, Pango, and GLib allocation leak.
+leak:FcInit

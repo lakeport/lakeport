@@ -1,0 +1,84 @@
+good-uf-missing	--uf		73px	0px	20px	DefaultingParent	0
+good-uf-cycle	--uf		73px	0px	20px	DefaultingParent	0
+good-uf-initial	--uf	5px	5px	0px	20px	DefaultingParent	0
+good-uf-inherit	--uf	17px	17px	0px	20px	DefaultingParent	0
+good-uf-unset	--uf	5px	5px	0px	20px	DefaultingParent	0
+good-uf-empty	--uf		200px	0px	20px	DefaultingParent	0
+good-uf-implicit	--uf	5px	5px	0px	20px	DefaultingParent	0
+good-ut-missing	--ut		73px	0px	20px	DefaultingParent	0
+good-ut-cycle	--ut		73px	0px	20px	DefaultingParent	0
+good-ut-initial	--ut	7px	7px	0px	20px	DefaultingParent	0
+good-ut-inherit	--ut	19px	19px	0px	20px	DefaultingParent	0
+good-ut-unset	--ut	19px	19px	0px	20px	DefaultingParent	0
+good-ut-empty	--ut		200px	0px	20px	DefaultingParent	0
+good-ut-implicit	--ut	19px	19px	0px	20px	DefaultingParent	0
+good-ef-missing	--ef		73px	0px	20px	DefaultingParent	0
+good-ef-cycle	--ef		73px	0px	20px	DefaultingParent	0
+good-ef-initial	--ef		73px	0px	20px	DefaultingParent	0
+good-ef-inherit	--ef	23px	23px	0px	20px	DefaultingParent	0
+good-ef-unset	--ef		73px	0px	20px	DefaultingParent	0
+good-ef-empty	--ef		200px	0px	20px	DefaultingParent	0
+good-ef-implicit	--ef		73px	0px	20px	DefaultingParent	0
+good-et-missing	--et		73px	0px	20px	DefaultingParent	0
+good-et-cycle	--et		73px	0px	20px	DefaultingParent	0
+good-et-initial	--et		73px	0px	20px	DefaultingParent	0
+good-et-inherit	--et	29px	29px	0px	20px	DefaultingParent	0
+good-et-unset	--et	29px	29px	0px	20px	DefaultingParent	0
+good-et-empty	--et		200px	0px	20px	DefaultingParent	0
+good-et-implicit	--et	29px	29px	0px	20px	DefaultingParent	0
+good-tf-missing	--tf	3px	3px	0px	20px	DefaultingParent	0
+good-tf-cycle	--tf	3px	3px	0px	20px	DefaultingParent	0
+good-tf-initial	--tf	3px	3px	0px	20px	DefaultingParent	0
+good-tf-inherit	--tf	11px	11px	0px	20px	DefaultingParent	0
+good-tf-unset	--tf	3px	3px	0px	20px	DefaultingParent	0
+good-tf-empty	--tf	3px	3px	0px	20px	DefaultingParent	0
+good-tf-implicit	--tf	3px	3px	0px	20px	DefaultingParent	0
+good-tt-missing	--tt	13px	13px	0px	20px	DefaultingParent	0
+good-tt-cycle	--tt	13px	13px	0px	20px	DefaultingParent	0
+good-tt-initial	--tt	4px	4px	0px	20px	DefaultingParent	0
+good-tt-inherit	--tt	13px	13px	0px	20px	DefaultingParent	0
+good-tt-unset	--tt	13px	13px	0px	20px	DefaultingParent	0
+good-tt-empty	--tt	13px	13px	0px	20px	DefaultingParent	0
+good-tt-implicit	--tt	13px	13px	0px	20px	DefaultingParent	0
+bad-uf-missing	--uf		73px	0px	20px	DefaultingParent	0
+bad-uf-cycle	--uf		73px	0px	20px	DefaultingParent	0
+bad-uf-initial	--uf	5px	5px	0px	20px	DefaultingParent	0
+bad-uf-inherit	--uf		73px	0px	20px	DefaultingParent	0
+bad-uf-unset	--uf	5px	5px	0px	20px	DefaultingParent	0
+bad-uf-empty	--uf		200px	0px	20px	DefaultingParent	0
+bad-uf-implicit	--uf	5px	5px	0px	20px	DefaultingParent	0
+bad-ut-missing	--ut		73px	0px	20px	DefaultingParent	0
+bad-ut-cycle	--ut		73px	0px	20px	DefaultingParent	0
+bad-ut-initial	--ut	7px	7px	0px	20px	DefaultingParent	0
+bad-ut-inherit	--ut		73px	0px	20px	DefaultingParent	0
+bad-ut-unset	--ut		73px	0px	20px	DefaultingParent	0
+bad-ut-empty	--ut		200px	0px	20px	DefaultingParent	0
+bad-ut-implicit	--ut		73px	0px	20px	DefaultingParent	0
+bad-ef-missing	--ef		73px	0px	20px	DefaultingParent	0
+bad-ef-cycle	--ef		73px	0px	20px	DefaultingParent	0
+bad-ef-initial	--ef		73px	0px	20px	DefaultingParent	0
+bad-ef-inherit	--ef		73px	0px	20px	DefaultingParent	0
+bad-ef-unset	--ef		73px	0px	20px	DefaultingParent	0
+bad-ef-empty	--ef		200px	0px	20px	DefaultingParent	0
+bad-ef-implicit	--ef		73px	0px	20px	DefaultingParent	0
+bad-et-missing	--et		73px	0px	20px	DefaultingParent	0
+bad-et-cycle	--et		73px	0px	20px	DefaultingParent	0
+bad-et-initial	--et		73px	0px	20px	DefaultingParent	0
+bad-et-inherit	--et		73px	0px	20px	DefaultingParent	0
+bad-et-unset	--et		73px	0px	20px	DefaultingParent	0
+bad-et-empty	--et		200px	0px	20px	DefaultingParent	0
+bad-et-implicit	--et		73px	0px	20px	DefaultingParent	0
+bad-tf-missing	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tf-cycle	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tf-initial	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tf-inherit	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tf-unset	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tf-empty	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tf-implicit	--tf	3px	3px	0px	20px	DefaultingParent	0
+bad-tt-missing	--tt	4px	4px	0px	20px	DefaultingParent	0
+bad-tt-cycle	--tt	4px	4px	0px	20px	DefaultingParent	0
+bad-tt-initial	--tt	4px	4px	0px	20px	DefaultingParent	0
+bad-tt-inherit	--tt	4px	4px	0px	20px	DefaultingParent	0
+bad-tt-unset	--tt	4px	4px	0px	20px	DefaultingParent	0
+bad-tt-empty	--tt	4px	4px	0px	20px	DefaultingParent	0
+bad-tt-implicit	--tt	4px	4px	0px	20px	DefaultingParent	0

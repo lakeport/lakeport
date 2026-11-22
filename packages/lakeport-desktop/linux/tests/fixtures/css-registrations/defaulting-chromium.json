@@ -1,0 +1,21 @@
+{
+  "schema": "lakeport.registration-defaulting-browser-vectors.v1",
+  "origin": "/home/ubuntu/.cache/lakeport/tasks/css-registration-types/defaulting-browser-final.json",
+  "originSha256": "eda2aa80e97065e3cb7c24d28b29019d7fa5365033b4c4ef09648df3dbd0fa01",
+  "fixture": "packages/lakeport-cli/tests/fixtures/css-registrations/defaulting.css",
+  "fixtureSha256": "74a899a0766adaf92ba4a08c8402b124101fbef5a0a0f4ce351b39097d8fa407",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+  "DPR": 2,
+  "subjects": 84,
+  "columns": [
+    "className",
+    "property",
+    "computedCustomValue",
+    "usedWidth",
+    "marginLeft",
+    "fontSize",
+    "fontFamily",
+    "backgroundArgb"
+  ],
+  "scope": "Computed metadata; AUTO widths use the known200px containing box; no glyph or whole-image claim"
+}

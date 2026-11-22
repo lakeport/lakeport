@@ -1,0 +1,42 @@
+name = "lakeport-web"
+version = "0.1.0"
+description = "Lakeport Wire3/ABI5 Wasm/Native runtime entry, Session2 state machine, and Wire2/Schema3 codecs"
+keywords = ["lakeport", "web", "wasm", "wire", "session"]
+license = "Apache-2.0"
+defaultTargets = ["LakeportWeb"]
+
+[[require]]
+name = "lakeportCore"
+path = "../lakeport-core"
+
+[[require]]
+name = "lakeportHost"
+path = "../lakeport-host"
+
+[[require]]
+name = "lakeportCodec"
+path = "../lakeport-codec"
+
+[[require]]
+name = "lakeportSignals"
+path = "../lakeport-signals"
+
+[[require]]
+name = "lakeport-data-codec"
+path = "../lakeport-data-codec"
+
+[[require]]
+name = "lakeport-producer"
+path = "../lakeport-producer"
+
+[[require]]
+name = "lakeport-command-bytes"
+path = "../lakeport-command-bytes"
+
+[[lean_lib]]
+name = "LakeportWeb"
+srcDir = "."
+roots = ["LakeportWeb.Entry2.Root"]
+
+[lakeport]
+kind = "core"
