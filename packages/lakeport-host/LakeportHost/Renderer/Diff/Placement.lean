@@ -1,4 +1,4 @@
-import LakeportHost.Renderer.Diff.Setters
+import LakeportHost.Renderer.Diff.FastPlacement
 
 namespace Lakeport.Host.Renderer
 open HostForest
@@ -620,13 +620,40 @@ theorem finishPlacement (target s : HState)
         rfl
   exact ⟨ops, by simpa [hstate] using hrun⟩
 
+/-- Reference left-to-right placement path (retained as proved fallback and oracle). -/
+def placeReference (base target : HState) : Except Host.HostErr (HState × List Host.Op) := do
+  let (afterChildren, childOps) ← fixChildren base target.forest
+  let (done, rootOps) ← fixList afterChildren none 0 target.forest.rootIds
+  pure (done, childOps ++ rootOps)
+
+/-- Validated placement wrapper parameterized over any candidate planner.
+    Only batches admitted by `validatePlacement` are issued; any rejected batch
+    falls back to the proved Lean reference `placeReference`. -/
+def placeWithFallbackWith (planner : HState → HState → List Host.Op)
+    (base target : HState) : Except Host.HostErr (HState × List Host.Op) :=
+  let cand := planner base target
+  match validatePlacement base target cand with
+  | some done => .ok (done, cand)
+  | none => placeReference base target
+
+/-- Active placement path using the indexed/LIS planner gated by `validatePlacement`. -/
+def placeFast (base target : HState) : Except Host.HostErr (HState × List Host.Op) :=
+  placeWithFallbackWith planPlacement base target
+
+/-- Reference diff emitter using left-to-right placement (oracle/fallback reference). -/
+def emitReference (old new : HState) : Except Host.HostErr (List Host.Op) := do
+  let initial := removeAbsent old.forest new.forest ++
+    createFresh old.forest new.forest ++ setKept old.forest new.forest
+  let afterBase ← runBatch old initial
+  let (_, placeOps) ← placeReference afterBase new
+  pure (initial ++ placeOps)
+
 def emit (old new : HState) : Except Host.HostErr (List Host.Op) := do
   let initial := removeAbsent old.forest new.forest ++
     createFresh old.forest new.forest ++ setKept old.forest new.forest
   let afterBase ← runBatch old initial
-  let (afterChildren, childOps) ← fixChildren afterBase new.forest
-  let (_, rootOps) ← fixList afterChildren none 0 new.forest.rootIds
-  pure (initial ++ childOps ++ rootOps)
+  let (_, placeOps) ← placeFast afterBase new
+  pure (initial ++ placeOps)
 
 /-- The list planner records the exact operations it successfully simulated. -/
 theorem fixList_trace (s done : HState) (parent : Option NodeId)
@@ -771,6 +798,152 @@ theorem fixChildren_only_places (s done : HState) (target : HostForest)
             · exact hk afterOwn afterKids kidOps hc op hkids
             · exact hr afterKids done restOps hr' op hrest
 
+theorem placeReference_trace (base target done : HState) (ops : List Host.Op)
+    (h : placeReference base target = .ok (done, ops)) :
+    runBatch base ops = .ok done := by
+  unfold placeReference at h
+  cases hc : fixChildren base target.forest with
+  | error e => simp [hc, bind, Except.bind] at h
+  | ok child =>
+    obtain ⟨afterChildren, childOps⟩ := child
+    cases hr : fixList afterChildren none 0 target.forest.rootIds with
+    | error e => simp [hc, hr, bind, Except.bind] at h
+    | ok root =>
+      obtain ⟨res, rootOps⟩ := root
+      simp [hc, hr, bind, Except.bind, pure, Pure.pure] at h
+      rcases h with ⟨rfl, rfl⟩
+      have hh := fixChildren_trace base afterChildren target.forest childOps hc
+      have hrr := fixList_trace afterChildren done none 0 target.forest.rootIds rootOps hr
+      rw [runBatch_append, hh]
+      simpa [Except.bind] using hrr
+
+theorem placeReference_only_places (base target done : HState) (ops : List Host.Op)
+    (h : placeReference base target = .ok (done, ops)) :
+    ∀ op ∈ ops, IsPlace op := by
+  unfold placeReference at h
+  cases hc : fixChildren base target.forest with
+  | error e => simp [hc, bind, Except.bind] at h
+  | ok child =>
+    obtain ⟨afterChildren, childOps⟩ := child
+    cases hr : fixList afterChildren none 0 target.forest.rootIds with
+    | error e => simp [hc, hr, bind, Except.bind] at h
+    | ok root =>
+      obtain ⟨res, rootOps⟩ := root
+      simp [hc, hr, bind, Except.bind, pure, Pure.pure] at h
+      rcases h with ⟨rfl, rfl⟩
+      intro op hop
+      rcases List.mem_append.mp hop with hchild | hroot
+      · exact fixChildren_only_places base afterChildren target.forest childOps hc op hchild
+      · exact fixList_only_places afterChildren done none 0 target.forest.rootIds rootOps hr op hroot
+
+theorem placeReference_success (base target : HState)
+    (htargetValid : HValid target) (hinv : PlacementInvariant base target) :
+    ∃ ops, placeReference base target = .ok (target, ops) := by
+  obtain ⟨children, childOps, hchildren, hinvChildren, hkids⟩ :=
+    fixChildren_success target base htargetValid hinv
+  obtain ⟨rootOps, hroot⟩ :=
+    finishPlacement target children htargetValid hinvChildren hkids
+  refine ⟨childOps ++ rootOps, ?_⟩
+  unfold placeReference
+  simp [hchildren, hroot, bind, Except.bind, Except.pure, pure, Pure.pure]
+
+theorem placeWithFallbackWith_trace (planner : HState → HState → List Host.Op)
+    (base target done : HState) (ops : List Host.Op)
+    (h : placeWithFallbackWith planner base target = .ok (done, ops)) :
+    runBatch base ops = .ok done := by
+  unfold placeWithFallbackWith at h
+  dsimp at h
+  cases hv : validatePlacement base target (planner base target) with
+  | some res =>
+    simp [hv] at h
+    rcases h with ⟨rfl, rfl⟩
+    exact (validatePlacement_sound base target res (planner base target) hv).2.1
+  | none =>
+    simp [hv] at h
+    exact placeReference_trace base target done ops h
+
+theorem placeWithFallbackWith_only_places (planner : HState → HState → List Host.Op)
+    (base target done : HState) (ops : List Host.Op)
+    (h : placeWithFallbackWith planner base target = .ok (done, ops)) :
+    ∀ op ∈ ops, IsPlace op := by
+  unfold placeWithFallbackWith at h
+  dsimp at h
+  cases hv : validatePlacement base target (planner base target) with
+  | some res =>
+    simp [hv] at h
+    rcases h with ⟨rfl, rfl⟩
+    exact (validatePlacement_sound base target res (planner base target) hv).1
+  | none =>
+    simp [hv] at h
+    exact placeReference_only_places base target done ops h
+
+theorem placeWithFallbackWith_reject_eq_reference
+    (planner : HState → HState → List Host.Op) (base target : HState)
+    (hrej : validatePlacement base target (planner base target) = none) :
+    placeWithFallbackWith planner base target = placeReference base target := by
+  unfold placeWithFallbackWith
+  simp [hrej]
+
+/-- For ANY untrusted candidate planner (including adversarial planners),
+    `placeWithFallbackWith` always succeeds from a valid `PlacementInvariant`
+    base state and reaches the exact `target` state using only `IsPlace` ops. -/
+theorem placeWithFallbackWith_success (planner : HState → HState → List Host.Op)
+    (base target : HState)
+    (htargetValid : HValid target) (hinv : PlacementInvariant base target) :
+    ∃ ops, placeWithFallbackWith planner base target = .ok (target, ops) ∧
+      runBatch base ops = .ok target ∧ (∀ op ∈ ops, IsPlace op) := by
+  cases hv : validatePlacement base target (planner base target) with
+  | some res =>
+    have hsound := validatePlacement_sound base target res (planner base target) hv
+    have heq : res = target :=
+      validatePlacement_eq_target base target res (planner base target)
+        hinv.1 htargetValid hinv.2.1 hinv.2.2.1 hinv.2.2.2.1 hinv.2.2.2.2.2.1 hv
+    subst res
+    refine ⟨planner base target, ?_, hsound.2.1, hsound.1⟩
+    unfold placeWithFallbackWith
+    simp [hv]
+  | none =>
+    obtain ⟨ops, href⟩ := placeReference_success base target htargetValid hinv
+    refine ⟨ops, ?_, placeReference_trace base target target ops href,
+      placeReference_only_places base target target ops href⟩
+    rw [placeWithFallbackWith_reject_eq_reference planner base target hv]
+    exact href
+
+theorem placeFast_trace (base target done : HState) (ops : List Host.Op)
+    (h : placeFast base target = .ok (done, ops)) :
+    runBatch base ops = .ok done :=
+  placeWithFallbackWith_trace planPlacement base target done ops h
+
+theorem placeFast_only_places (base target done : HState) (ops : List Host.Op)
+    (h : placeFast base target = .ok (done, ops)) :
+    ∀ op ∈ ops, IsPlace op :=
+  placeWithFallbackWith_only_places planPlacement base target done ops h
+
+theorem placeFast_success (base target : HState)
+    (htargetValid : HValid target) (hinv : PlacementInvariant base target) :
+    ∃ ops, placeFast base target = .ok (target, ops) ∧
+      runBatch base ops = .ok target ∧ (∀ op ∈ ops, IsPlace op) :=
+  placeWithFallbackWith_success planPlacement base target htargetValid hinv
+
+theorem compatible_emitReference_correct (old new : HState)
+    (hc : Compatible old new) :
+    ∃ ops, emitReference old new = .ok ops ∧ runBatch old ops = .ok new := by
+  let initial := removeAbsent old.forest new.forest ++
+    createFresh old.forest new.forest ++ setKept old.forest new.forest
+  obtain ⟨base, hbase, _, _, _, _, _, _, _⟩ :=
+    compatible_base_setters_success old new hc
+  have hinv : PlacementInvariant base new :=
+    compatible_base_invariant old new base hc hbase
+  obtain ⟨placeOps, hplace⟩ := placeReference_success base new hc.2.1 hinv
+  refine ⟨initial ++ placeOps, ?_, ?_⟩
+  · unfold emitReference
+    dsimp
+    rw [hbase]
+    simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
+  · have hpBatch := placeReference_trace base new new placeOps hplace
+    rw [runBatch_append, hbase]
+    simpa [Except.bind] using hpBatch
+
 theorem emit_trace (old new : HState) (ops : List Host.Op)
     (h : emit old new = .ok ops) :
     ∃ done, runBatch old ops = .ok done := by
@@ -788,27 +961,18 @@ theorem emit_trace (old new : HState) (ops : List Host.Op)
     unfold emit at h
     dsimp at h
     rw [hb] at h
-    cases hc : fixChildren base new.forest with
-    | error e => simp [hc, bind, Except.bind] at h
-    | ok child =>
-      obtain ⟨afterChildren, childOps⟩ := child
-      cases hr : fixList afterChildren none 0 new.forest.rootIds with
-      | error e => simp [hc, hr, bind, Except.bind] at h
-      | ok root =>
-        obtain ⟨done, rootOps⟩ := root
-        simp [hc, hr, bind, Except.bind, pure, Pure.pure] at h
-        change Except.ok (removeAbsent old.forest new.forest ++
-          (createFresh old.forest new.forest ++
-          (setKept old.forest new.forest ++ (childOps ++ rootOps)))) = .ok ops at h
-        injection h with hops
-        subst ops
-        refine ⟨done, ?_⟩
-        have hh := fixChildren_trace base afterChildren new.forest childOps hc
-        have hrr := fixList_trace afterChildren done none 0 new.forest.rootIds rootOps hr
-        have hbatch : runBatch old (initial ++ (childOps ++ rootOps)) = .ok done := by
-          rw [runBatch_append, hb]
-          simp [runBatch_append, hh, hrr, Except.bind]
-        simpa [initial, List.append_assoc] using hbatch
+    cases hp : placeFast base new with
+    | error e => simp [hp, bind, Except.bind] at h
+    | ok pair =>
+      obtain ⟨done, placeOps⟩ := pair
+      simp [hp, bind, Except.bind, Except.pure, pure, Pure.pure] at h
+      subst ops
+      refine ⟨done, ?_⟩
+      have hplace := placeFast_trace base new done placeOps hp
+      have hbatch : runBatch old (initial ++ placeOps) = .ok done := by
+        rw [runBatch_append, hb]
+        simpa [Except.bind] using hplace
+      simpa [initial, List.append_assoc] using hbatch
 
 theorem compatible_emit_correct (old new : HState)
     (hc : Compatible old new) :
@@ -819,22 +983,24 @@ theorem compatible_emit_correct (old new : HState)
     compatible_base_setters_success old new hc
   have hinv : PlacementInvariant base new :=
     compatible_base_invariant old new base hc hbase
-  obtain ⟨children, childOps, hchildren, hinvChildren, hkids⟩ :=
-    fixChildren_success new base hc.2.1 hinv
-  obtain ⟨rootOps, hroot⟩ :=
-    finishPlacement new children hc.2.1 hinvChildren hkids
-  refine ⟨initial ++ childOps ++ rootOps, ?_, ?_⟩
+  obtain ⟨placeOps, hplace, hpBatch, _⟩ := placeFast_success base new hc.2.1 hinv
+  refine ⟨initial ++ placeOps, ?_, ?_⟩
   · unfold emit
     dsimp
     rw [hbase]
-    simp [hchildren, hroot, bind, Except.bind, Except.pure,
-      pure, Pure.pure, initial, List.append_assoc]
-  · have hchildBatch := fixChildren_trace base children new.forest childOps hchildren
-    have hrootBatch := fixList_trace children new none 0 new.forest.rootIds
-      rootOps hroot
-    change runBatch old (initial ++ childOps ++ rootOps) = .ok new
-    rw [List.append_assoc, runBatch_append, hbase]
-    simp [runBatch_append, hchildBatch, hrootBatch, Except.bind]
+    simp [hplace, bind, Except.bind, Except.pure, pure, Pure.pure, initial]
+  · rw [runBatch_append, hbase]
+    simpa [Except.bind] using hpBatch
+
+theorem emit_refines_reference (old new : HState) (hc : Compatible old new) :
+    ∃ optOps refOps,
+      emit old new = .ok optOps ∧
+      emitReference old new = .ok refOps ∧
+      runBatch old optOps = .ok new ∧
+      runBatch old refOps = .ok new := by
+  obtain ⟨optOps, hopt, hoptRun⟩ := compatible_emit_correct old new hc
+  obtain ⟨refOps, href, hrefRun⟩ := compatible_emitReference_correct old new hc
+  exact ⟨optOps, refOps, hopt, href, hoptRun, hrefRun⟩
 
 theorem emit_success_valid (old new : HState) (ops : List Host.Op)
     (hv : HValid old) (h : emit old new = .ok ops) :
@@ -847,3 +1013,4 @@ theorem emit_success_valid (old new : HState) (ops : List Host.Op)
   cases p <;> simp [propsDiff]
 
 end Lakeport.Host.Renderer
+
