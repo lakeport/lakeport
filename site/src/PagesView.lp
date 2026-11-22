@@ -173,15 +173,15 @@ def ecosystemPage : V :=
       {packageGroup "First-Party Device Plugins"
         [ packageRow "lakeport-plugin-transport" "All 6 targets" "HTTP, SSE, WebSockets, binary and multipart uploads, progress tracking, and cookies."
         , packageRow "lakeport-plugin-storage" "All 6 targets" "OS Keychain/Keystore secure credentials, local SQLite databases, and typed file or key-value storage."
-        , packageRow "lakeport-plugin-media-device" "All 6 targets" "Camera capture, audio/video playback, 2D canvas, and embedded WebView adapters."
-        , packageRow "lakeport-plugin-device-platform" "All 6 targets" "Runtime permissions, biometrics, geolocation, haptics, share sheets, deep links, and notifications."
-        , packageRow "lakeport-plugin-on-device-ai" "All 6 targets" "Typed bridge for local on-device inference runtimes."
+        , packageRow "lakeport-plugin-media-device" "Host-dependent" "Camera capture, audio/video playback, 2D canvas, and embedded WebView adapters."
+        , packageRow "lakeport-plugin-device-platform" "Host-dependent" "Runtime permissions, biometrics, geolocation, haptics, share sheets, deep links, and notifications."
+        , packageRow "lakeport-plugin-on-device-ai" "Host-dependent" "Typed bridge for local on-device inference runtimes."
         ]}
 
       {packageGroup "CLI, Build Plugins & Editor Tooling"
-        [ packageRow "create-lakeport" "CLI scaffolder" "Project scaffolder (npx create-lakeport) with standard CSS, mobile, blank, and --template tailwind starters."
+        [ packageRow "create-lakeport" "CLI scaffolder" "Project scaffolder with standard CSS, mobile, blank, and --template tailwind starters."
         , packageRow "lakeport-cli" "CLI & build pipeline" "Vite-style build pipeline, toolchain setup, bundle size reports, SwiftPM and Maven dependency management, 6-target hot reload, and MCP server."
-        , packageRow "@lakeport/plugin-tailwind" "Optional build plugin" "First-party build plugin that runs Tailwind CSS during lakeport dev and build with compile-time class validation."
+        , packageRow "Tailwind CSS integration" "Optional build plugin" "First-party build plugin that runs Tailwind CSS during lakeport dev and build with compile-time class validation."
         , packageRow "lakeport-lsp & extensions" "VS Code, Cursor, Zed" "Editor extensions connecting .lp files to the Lean compiler with inline diagnostics, go-to-definition, and CSS class completions."
         ]}
 
@@ -228,7 +228,7 @@ def showcasePage : V :=
             Real apps across Web, mobile, and desktop.
           </h1>
           <p class="mt-5 text-base leading-relaxed text-stone-700 sm:text-lg dark:text-foam/80">
-            Inspect how Lakeport builds this documentation site, verifies W3C CSS pixel parity against Chrome across native platforms, compiles a 34-component Tailwind UI suite via the build plugin, and drives 120Hz virtualized lists.
+            Inspect how Lakeport builds this documentation site, compares native CSS fixtures with Chrome, compiles a 34-component Tailwind UI suite via the build plugin, and drives 120Hz virtualized lists.
           </p>
         </div>
       </div>
@@ -238,8 +238,8 @@ def showcasePage : V :=
       <div class="divide-y divide-stone-200 dark:divide-stone-800">
         {showcaseItem
           "CSS conformance gallery"
-          "Web + iOS, Android, macOS, Windows, Linux · Full Baseline W3C CSS parity"
-          "Tests the full 3-browser Baseline W3C CSS surface (subgrid, container queries, @scope, :lang(), anchor positioning, scroll-driven animations, view transitions, ruby layout, COLRv1 color fonts, multi-locale hyphenation, OKLCH relative colors, SVG filter and mask references, 3D transforms, and full Tailwind v4 output), diffed pixel-for-pixel against Chrome across Linux, Windows, and Apple renderers."
+          "Browser reference renders and native fixtures"
+          "Exercises layout, cascade, typography, effects and interaction with browser reference fixtures and per-case results."
           "Read: Styling, CSS engine, and Tailwind plugin"
           "/docs/styling-and-lpcss"}
 

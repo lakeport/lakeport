@@ -17,6 +17,8 @@ Start with `packages/lakeport-cli/src/LakeportCli/` for compiler work, `packages
 
 Keep evidence precise. Record the command, toolchain, target, and result for build and runtime checks. Use **proved** only for a kernel-checked theorem. Keep trusted dependencies and unknown or failed gates visible. Do not turn a modeled guarantee into a claim about the browser, native host, or remote service.
 
+The [CLI source guide](https://github.com/lakeport/lakeport/tree/main/packages/lakeport-cli) covers local toolchain configuration. Repository access is required.
+
 For an app change, run `lakeport check .` and the project's own tests. For a compiler or host change, run the relevant framework tests and verify the affected consumers and targets. The CLI exposes `lakeport test` with an optional `-k` filter; inspect its test names before choosing a subset.
 
 This manual does not prescribe a fixed interface redesign or claim a measured count of duplicated host code. Establish a reproducible issue against the current source before proposing a refactor.

@@ -1,5 +1,21 @@
 # Current implementation evidence
 
+The integrated framework combines the shared ABI 5 / Schema 3 native hosts,
+the Lean compiler and semantic packages, and the native CSS milestones. Start
+with the [project README](../../README.md), [native CSS milestones](258-css-native-pathway.md),
+[hybrid controls](259-hybrid-native-controls-and-input-hardening.md) and
+[native dependency packaging](native-dependency-packaging.md). The dated records
+below apply to the snapshots they name. Physical-device and release gates
+require their own evidence.
+
+The integration checks rebuilt the CLI and the 219-module runtime closure.
+Linux passed the native CSS suite and 546 checked layout allocation faults
+in plain and sanitized runs. The GTK smoke test exercised native text controls
+under Xvfb. Android passed 2,024 host checks and the API 24 DEX check.
+MSVC checked the Win32 and Direct2D sources. Xcode compiled the macOS and
+arm64 iOS Simulator targets. Web boundary and heap stability tests exercised
+1,600 mounts with no retained heap growth in the measured window.
+
 [Page-load and progressive hydration](page-load-progressive-hydration.md) records
 the eager startup regression and loader preload, with compiler-directed Wasm
 partitioning and scheduling retained as explicit future gates.

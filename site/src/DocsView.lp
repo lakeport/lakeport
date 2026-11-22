@@ -123,7 +123,7 @@ def docsArticlePage (s : AppState) (slug : DocSlug) : V :=
   let (prevOpt, nextOpt) := neighbors slug
   <div class="mx-auto max-w-7xl px-6 py-10 sm:px-8 lg:py-12">
     <div class="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-8">
-      <aside class="lg:col-span-3">
+      <aside class="hidden lg:col-span-3 lg:block">
         <div class="lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:pr-4">
           <div class="mb-6 flex items-center gap-2 rounded border border-stone-300 bg-white px-3 py-2 dark:border-stone-700 dark:bg-deep">
             <input
@@ -154,6 +154,10 @@ def docsArticlePage (s : AppState) (slug : DocSlug) : V :=
       </aside>
 
       <main class="min-w-0 lg:col-span-7">
+        <button
+          class="mb-5 cursor-pointer font-mono text-xs text-lake hover:underline lg:hidden dark:text-shallows"
+          onClick={UiEvent.nav "/docs"}
+        >{"← All chapters"}</button>
         <div class="mb-4 flex flex-wrap items-center gap-3 font-mono text-xs text-stone-600 dark:text-stone-300">
           <span class="text-lake dark:text-shallows">{slug.sectionName}</span>
           <span>{"·"}</span>

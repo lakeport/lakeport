@@ -3,12 +3,12 @@
     {
       "identifier": "urn:air:lakeport.dev:docs:skills",
       "displayName": "Lakeport Documentation and Contributor Guide",
-      "description": "Apps your agents can prove: documentation for .lp views, near-complete W3C CSS across 6 targets, optional @lakeport/plugin-tailwind build plugin, real native OS controls, accessible primitives, copy-owned Tailwind UI templates, virtualized lists, 120Hz motion, SwiftPM/Maven native SDK dependencies, Vite-style build plugins, editor extensions, and lakeport mcp.",
+      "description": "Lakeport documentation for .lp views, native CSS coverage, Tailwind CSS integration, typed effects, Gradle and SwiftPM dependencies, and Lean proofs.",
       "type": "text/markdown; profile=\"urn:air:agent-skills\"",
       "url": "https://lakeport.dev/llms.txt",
       "representativeQueries": [
-        "How does Lakeport's native CSS engine compare to Chrome, Firefox, and Safari?",
-        "How do I configure the optional @lakeport/plugin-tailwind build plugin in lakeport.json?",
+        "Which features do Lakeport's native CSS fixtures cover?",
+        "How do I use Tailwind CSS with Lakeport?",
         "How do lakeport mcp, editor extensions, and Lean 4 proofs work with Claude Code and Cursor?"
       ]
     }

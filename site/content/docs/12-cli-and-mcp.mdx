@@ -14,7 +14,7 @@ The `lakeport` CLI drives scaffolding, toolchain setup, Vite-style development s
 ## Core commands
 
 ```sh
-npx create-lakeport my-app                     # scaffold a CSS-first project (--template tailwind for Tailwind)
+lakeport init my-app                     # scaffold a CSS-first project (--template tailwind for Tailwind)
 lakeport init my-app --template mobile         # scaffold via installed CLI
 lakeport setup                                 # install pinned toolchains & closures
 lakeport doctor                                # validate Lean, Wasm & native SDKs
@@ -31,8 +31,8 @@ Configure build plugins, environment variables, path aliases, and dev proxies in
 
 - **Hookable plugin lifecycle:** Ordered `pre` → `normal` → `post` hooks across `config`, `configResolved`, `resolveId`, `load`, `transform`, `cssTransform`, `configureServer`, `optimizeBundle`, `generateBundle`, `writeBundle`, and `handleHotUpdate`, including external JSON-RPC 2.0 plugins.
 - **Built-in core hooks:** `lakeport:env-define` (`.env*` loading with strict `LAKEPORT_PUBLIC_*` client isolation), `lakeport:alias-resolve` (`@/`, `@components`), `lakeport:asset-query` (`?url`, `?raw`, `?inline`, custom font bundling), `lakeport:css-import`, `lakeport:hmr-router`, and `lakeport:dev-proxy` (HTTP/1.1 chunked-aware reverse proxy).
-- **Optional CSS plugins (Tailwind, PostCSS, Lightning CSS):** Add `@lakeport/plugin-tailwind` (or other CSS plugins) in `lakeport.json` to run Tailwind during `lakeport dev` and `lakeport build`.
-- **6-platform HMR:** Edits to CSS hot-swap in milliseconds without recompiling Lean; edits to `.lp`/`.lean` rebuild incrementally and swap live sessions while preserving focus, selection, scroll, and active text input state.
+- **Optional CSS plugins (Tailwind, PostCSS, Lightning CSS):** Install the Tailwind CLI and import `tailwindcss` in your entry stylesheet to run Tailwind during `lakeport dev` and `lakeport build`.
+- **Development reload:** CSS-only edits can update the stylesheet without recompiling Lean. App edits rebuild changed modules. State preservation depends on the host and the app checkpoint.
 
 ## MCP gateway (`lakeport mcp`)
 

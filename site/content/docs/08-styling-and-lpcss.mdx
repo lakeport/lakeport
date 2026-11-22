@@ -1,6 +1,6 @@
 ---
 title: "Styling, CSS engine, and Tailwind plugin"
-summary: "Full 3-browser Baseline W3C CSS across all six targets, scoped CSS modules, and an optional Tailwind build plugin."
+summary: "Standard CSS on Web and native targets, native conformance fixtures, scoped modules, and optional Tailwind CSS."
 section: "Modules and capabilities"
 order: 8
 readingMinutes: 4
@@ -9,45 +9,30 @@ updated: "2026-11-22"
 
 # Styling, CSS engine, and Tailwind plugin
 
-Style Lakeport apps with **standard W3C CSS**. All five native targets (iOS, Android, macOS, Windows, Linux) share one built-in native CSS and layout engine with **full 3-browser Baseline parity** (matching Chrome, Firefox, and Safari) plus Chrome-leading CSS Level 5 and 6 features, verified pixel-for-pixel against Chrome. Web uses the browser's CSS engine directly.
+Write ordinary stylesheets or scoped CSS modules. Web uses the browser's CSS engine. iOS, Android, macOS, Windows and Linux share Lakeport's native CSS and layout engine.
 
-Write ordinary `.css` stylesheets, scoped CSS modules (`import_css`), or add external CSS tools such as Tailwind CSS, PostCSS, or Lightning CSS through `lakeport.json`.
+## Native CSS coverage
 
-## W3C CSS specification coverage vs. browsers
+The native engine has conformance fixtures for these feature families. Support can depend on the specific value, interaction, or platform control.
 
-Lakeport Native implements the full 3-browser Baseline W3C CSS specification plus newer CSS Level 5 and 6 modules directly in its shared native engine. As of November 2026:
+- **Layout** covers flexbox, grid, subgrid, tables, multicolumn layout, vertical writing modes and ruby.
+- **Selectors and containment** cover container queries, `@scope`, `:has()`, `:lang()` and registered custom properties.
+- **Motion** covers anchor positioning, scroll-driven animations and same-document view transitions.
+- **Paint and type** cover OKLCH, image sets, in-document SVG paint references, font palettes and language-aware hyphenation.
 
-| W3C CSS Module / Feature | Lakeport | Chrome | Firefox | Safari |
-| --- | --- | --- | --- | --- |
-| Layout, Grid 2 (`subgrid`), tables, multicol, floats, Writing Modes 4, Ruby Layout | Supported | Supported | Supported | Supported |
-| `@container` size & `style()` queries, `cq*` units, `contain-intrinsic-size`, `content-visibility`, `@scope`, `:has()`, `:lang()`, `@property` | Supported | Supported | Supported | Supported |
-| Anchor Positioning (`anchor()`, `@position-try`), Scroll-Driven Animations (`scroll()`, `view()`), View Transitions (`@view-transition`), `@starting-style` | Supported | Supported | Supported | Supported |
-| CSS Color 5 (OKLCH, relative `from <color>`), Images 4 (`image-set()`, `cross-fade()`), SVG `<filter>`/`<mask>`/`<clipPath>` refs, `backdrop-filter`, 16 blend modes, 3D transforms | Supported | Supported | Supported | Supported |
-| Fonts 4 (`@font-face`, COLRv1, `@font-palette-values`, `font-size-adjust`), Text 3/4 (multi-locale `hyphens: auto`, `hyphenate-character`, `text-combine-upright`, `unicode-bidi`, `text-emphasis`, `text-wrap`, `line-break`) | Supported | Supported | Supported | Supported |
-| Form styling (`accent-color`, `appearance`, `field-sizing`), `scrollbar-gutter`, `scrollbar-color`, `overscroll-behavior` | Supported | Supported | Supported | Supported |
-| Values 5 typed `attr()` & `sibling-index()` / `sibling-count()` | Supported | Supported | Supported | Preview (`attr()`) |
-| `calc-size()` & `interpolate-size: allow-keywords` | Supported | Supported | Unsupported | Preview |
-| `@container scroll-state()` & inline `if()` | Supported | Supported | Unsupported | Unsupported |
+The visual suites compare selected Linux, Windows and Apple renders against Chrome. The milestone reports record per-fixture differences and thresholds. Android coverage includes separate NDK, JNI and host checks.
 
-## Using Tailwind CSS (optional build plugin)
+[CSS milestones, fixtures and open checks](https://github.com/lakeport/lakeport/blob/main/docs/implementation/258-css-native-pathway.md)
 
-Because Lakeport implements full 3-browser Baseline W3C CSS (covering all 284 Tailwind CSS v4.3.5 properties with zero warnings), you can use Tailwind CSS across Web, mobile, and desktop by adding Lakeport's optional build plugin to `lakeport.json`:
+## Using Tailwind CSS
 
-```json
-{
-  "plugins": [
-    { "package": "@lakeport/plugin-tailwind" }
-  ]
-}
+Install the Tailwind version used by the Lakeport fixtures in your project:
+
+```sh
+npm install -D tailwindcss@4.3.5 @tailwindcss/cli@4.3.5
 ```
 
-When enabled in a project, the plugin hooks into the build pipeline to:
-
-1. Scan `.lp` and `.lean` sources for utility classes and run your project's Tailwind CLI during `lakeport dev` and `lakeport build`.
-2. Cache compiled CSS by content hash and feed standard CSS into Lakeport's Web and native stylesheet bundles.
-3. Validate static class names at compile time during `lakeport check` and hot-swap CSS edits in milliseconds without recompiling Lean.
-
-The same `cssTransform` plugin hook works for PostCSS, Lightning CSS, or any custom CSS preprocessor.
+Add `@import "tailwindcss";` to the entry stylesheet. The Lakeport CLI detects that import, scans `.lp` and `.lean` files, and caches the Tailwind output by content. It bundles the resulting CSS for Web and compiles the supported rules for native targets. `lakeport check` reports invalid static class references.
 
 ## Standard CSS & scoped modules (`import_css`)
 

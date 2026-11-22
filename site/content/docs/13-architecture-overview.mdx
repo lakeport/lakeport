@@ -25,7 +25,7 @@ Lakeport separates formally verified Lean application logic from thin, shared ho
 
 ## Hybrid native controls + unified W3C CSS engine
 
-Across all five native platforms, a single C11 engine (`lpcss_native.c`, `layout_native.c`, `native_style_engine.c`) computes the full 3-browser Baseline W3C CSS cascade (plus Chrome-leading Level 5 and 6 specs): box geometry, subgrid, ruby layout, container/style/scroll-state queries, `:lang()`, anchor positioning, scroll-driven animations, view transitions, transforms, gradients, SVG filter/mask/clip-path paint servers, COLRv1 color fonts, multi-locale hyphenation, and typography as the single source of truth. External CSS tools such as Tailwind attach via optional build plugins in `lakeport.json`.
+The five native hosts use a shared C11 engine for the CSS cascade and layout. The hosts paint that layout with their platform graphics APIs and mount native widgets for controls such as text inputs.
 
 On top of those computed native frames (`ABI5`), interactive elements mount **real platform controls** instead of flat bitmaps:
 

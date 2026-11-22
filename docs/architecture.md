@@ -3,10 +3,11 @@
 Current implementation authority: [214 — pre-release unfreeze](implementation/214-pre-release-unfreeze-plan.md).
 Before 1.0, interfaces and host runtimes remain open to redesign. The current
 view model is anonymous text or a typed element with addressed children; shared
-C owns canonical host decoding/mirror state and the shared Linux/Android/Windows
-style/layout machinery, while Lean owns semantic transitions and renderer proofs.
-Apple adoption remains deferred. Historical research
-status below is not a current build restriction or a renewed runtime receipt.
+C owns canonical host decoding, mirror state, styling and layout across the
+native hosts. Lean owns semantic transitions and renderer proofs. See the
+[implementation evidence](implementation/README.md) for current integration
+status and dated verification. The research gates below apply to their original
+snapshots.
 
 Status: 2026-11-10. Staged research architecture, not production readiness. Completed 05/06/09/10 are integrated: the stock Lean 4.35 contract spike is bounded executable evidence; Exact/NSH is a pinned static source audit; 09 factual corrections are resolved; 10 supplies a proposed HMR protocol, not delivered reload. **11 state composition and 12 independent experiment review are integrated. 07 Wasm source audit is integrated; final counsel is integrated; parent delivery verification is complete. The [completion audit](research/13-completion-audit.md) records G-R research completion with future gates; G-F and G-P are unpassed.**
 

@@ -2,29 +2,44 @@
 
 # Lakeport
 
-Lakeport is a cross-platform UI application framework written in Lean 4.35 with shared ABI5 / Schema3 runtime contracts across Web (Wasm), Linux (GTK4), Windows (Win32 + Direct2D/DirectWrite), macOS (AppKit + CoreGraphics/CoreText), iOS (UIKit + CoreGraphics/CoreText), and Android (JNI + Android Views/Canvas).
+Lakeport is a Lean 4 framework in development for Web, iOS, Android, macOS,
+Windows and Linux. Write views in `.lp`, style them with CSS, and use Lean
+theorems to check guarantees about the app logic they refer to.
 
-Application releases follow the [frontend-first contract release strategy](docs/release-strategy.md): shared versioned contracts, frontend compatibility before backend rollout, and backend-advertised capabilities before enabling new features.
+- Web runs compiled Lean WebAssembly and renders through the DOM. Native hosts
+  share a C11 wire, CSS and layout engine and mount platform widgets for text
+  editing. See the [native CSS milestones](docs/implementation/258-css-native-pathway.md)
+  for coverage and verification limits.
+- The SDK includes reactive state, typed effects and routes, accessible
+  primitives, virtual lists and gesture springs. Device plugins expose
+  host-dependent capabilities.
+- The CLI handles compilation, development reload, native packaging and MCP.
+  Native dependency configuration can delegate graph resolution to Gradle or
+  SwiftPM. See [native dependency packaging](docs/implementation/native-dependency-packaging.md).
 
-## Architecture Overview
+## Build the CLI from source
 
-- **Pure Lean Core & Reactive Layer** (`packages/lakeport-core`, `lakeport-codec`, `lakeport-signals`, `lakeport-memo`, `lakeport-app`, `lakeport-app-memo`, `lakeport-producer`, `lakeport-view`, `lakeport-style`): Fine-grained reactive DAG and memo engine wired into `StyledApp`, `ComponentStore` lifecycle/refs/error boundaries, typed `A11yProps` and extended DOM/pointer/IME/undo-redo event IR, recycled `NodeId` allocation with `Authority.compact` and `IdentityTable.prune`, and zero-`sorry` kernel proofs verified by `tools/lean-verify/VerifyPackages.lean`.
-- **Primitives & Component System** (`packages/lakeport-primitives`, `lakeport-shadcn`): Accessible headless primitives with first-class `A11yProps` projection, `FocusScope`/`Popper`/`PortalStack`, semantic HTML elements, continuous `Slider`, exact basis-point `Progress`, kernel-checked `LakeportPrimitives.Laws`, and a 36-component `lakeport-shadcn` registry.
-- **Shared C11 ABI5 / Schema3 Engine** (`packages/lakeport-web/host`, `packages/lakeport-host/native`): Thread-safe per-instance `lakeport_runtime.c` with quarantine reclamation, canonical `lp2_wire_native.{c,h}` wire codec, `setjmp`-free checked layout construction, and lockstep 27-event / 15-element semantic projection across Lean, C, JS, Java, and Swift.
-- **Platform Hosts**:
-  - **Web** (`packages/lakeport-cli/web-runtime`, `packages/lakeport-web`): Multi-instance Wasm embedding, full 27-event DOM projection, Binaryen `wasm-split` code splitting, reduced-motion FLIP guards.
-  - **Linux** (`packages/lakeport-desktop/linux`): Modular GTK4 host (`linux/host/*.{h,inc}`) with hybrid `GtkText`/`GtkTextView` controls, AT-SPI2 accessibility, grouped gestures, and dirty-flag frame rendering.
-  - **Windows** (`packages/lakeport-desktop/windows`): Modular Win32 + Direct2D/DirectWrite host (`windows/host/*.{h,inc}`) with hybrid `EDIT` HWNDs, UIA provider tree, event-driven frame scheduling, and multi-window refcounting.
-  - **Apple (iOS & macOS)** (`packages/lakeport-ios`, `packages/lakeport-desktop/macos`): Swift 6 ABI5 session host (`NativeDisplayClock`, `NativeBitmapRasterizer` CA scroll compositing, `NativeGestureCoordinator`, `NativeAccessibilityBridge`, `NativeHybridOverlayHost`), per-slot `pthread_t` C ownership, and ABI5 macOS `.app` packaging.
-  - **Android** (`packages/lakeport-android`): JNI mutex-backed native runtime (`LpCssStylesheet` cache, `JniCache`, per-slot `pthread_t` ownership), scoped `LakeportPluginRegistry`, zero-allocation `NativeBackgroundDrawable`, `NativeSemantic.A11y` -> `AccessibilityNodeInfo` projection, and dirty-geometry layout updates.
-- **CLI, LSP, MCP & Plugins** (`packages/lakeport-cli`, `tools/lakeport-lsp`, `packages/lakeport-motion`, `packages/lakeport-virtual`, `packages/lakeport-plugin-*`): Unified `lakeport` CLI with shared CLI/LSP TSX schema (`--dump-tsx-schema`), ABI5/Schema3 MCP tooling, portable `build.sh` / `build.ps1`, real Binaryen `wasm-split`, deduplicated `lp_gesture_spring` physics, and Gradle/SwiftPM native dependency delegation.
+With Lean 4.35.0 and a C compiler available, run:
 
-## Documentation & Evidence
+```sh
+bash packages/lakeport-cli/build.sh
+packages/lakeport-cli/bin/lakeport doctor
+```
 
-- [Architecture](docs/architecture.md) and [Implementation Roadmap](docs/implementation-roadmap.md)
-- [Implementation Evidence Index](docs/implementation/README.md) — dated verification receipts, platform boundaries, and open gates
-- [Research Archive (LP-001–017)](docs/research/README.md) and [Decisions & Counsel](docs/research/08-decisions-and-counsel.md)
+See the [CLI guide](packages/lakeport-cli/README.md) for local toolchain setup and
+build commands. Example projects live in [examples](examples/), including
+[Lakeport Chat](examples/lakeport-chat/) and the
+[CSS conformance gallery](examples/css-conformance-gallery/).
 
-## Status & Boundaries
+## Architecture and verification
 
-All six platform families are implemented on ABI5 / Schema3 and covered by automated Lean proof checks, sanitizer-backed C/JNI/GTK/Node test suites, and packager pipelines. Physical-device sign-off, App Store / Play Store signing and release distribution, and full 3-browser CSS conformance parity remain tracked in dedicated verification gates rather than claimed complete here.
+- [Architecture](docs/architecture.md), [implementation roadmap](docs/implementation-roadmap.md),
+  and [decisions and counsel](docs/research/08-decisions-and-counsel.md).
+- [Implementation evidence](docs/implementation/README.md) records tested
+  configurations, proof scopes and open gates.
+- [Frontend-first release strategy](docs/release-strategy.md) describes shared
+  versioned contracts and how clients negotiate backend capabilities.
+
+Production readiness, physical-device coverage and distribution have separate
+verification gates. The native and Web hosts and external services remain
+trusted dependencies of checked Lean app logic.

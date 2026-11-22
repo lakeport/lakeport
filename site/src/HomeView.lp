@@ -49,7 +49,7 @@ private def belowWaterlineSrc : String :=
     ]
 
 private def quickstartCmd : String :=
-  "npx create-lakeport my-app && cd my-app && lakeport setup && lakeport dev"
+  "lakeport init my-app && cd my-app && lakeport dev"
 
 private def checkOutputRow (area summary ruleName : String) : V :=
   <div class="py-2.5">
@@ -76,7 +76,7 @@ private def heroBand (s : AppState) : V :=
           </h1>
 
           <p class="mt-6 max-w-xl text-base leading-relaxed text-foam/85 sm:text-lg">
-            An open-source Lean 4 framework for Web, iOS, Android, macOS, Windows, and Linux. Write screens in <span class="font-mono text-foam">.lp</span> with full 3-browser Baseline W3C CSS (or add Tailwind via a build plugin), put your critical rules in Lean so the compiler verifies them on every build, and render real native OS controls on every platform.
+            A Lean 4 framework in development for Web, iOS, Android, macOS, Windows, and Linux. Write screens in <span class="font-mono text-foam">.lp</span> with CSS and express app rules as theorems that Lean checks at build time.
           </p>
 
           <div class="mt-9 flex flex-wrap items-center gap-4 sm:gap-5">
@@ -242,38 +242,10 @@ private def targetLine (target surface : String) : V :=
     <span class="text-right font-mono text-stone-600 dark:text-stone-300">{surface}</span>
   </div>
 
-private def cssCell (val : String) : V :=
-  if val == "●" then
-    <span class="font-mono text-xs text-proved dark:text-proved-dark">●</span>
-  else if val == "◐" then
-    <span class="font-mono text-xs text-trusted dark:text-trusted-dark">◐</span>
-  else
-    <span class="font-mono text-xs text-stone-400 dark:text-stone-600">○</span>
-
-private def cssSpecRow (spec detail lp chrome firefox safari : String) : V :=
-  <div class="grid grid-cols-1 gap-2 py-3 sm:grid-cols-12 sm:items-baseline sm:gap-3">
-    <div class="sm:col-span-6">
-      <div class="font-display text-sm font-semibold text-deep dark:text-foam">{spec}</div>
-      <div class="mt-0.5 font-mono text-[11px] text-stone-600 dark:text-stone-300">{detail}</div>
-    </div>
-    <div class="grid grid-cols-4 gap-2 sm:col-span-6 sm:text-center">
-      <div>
-        <span class="mr-1.5 font-mono text-xs text-stone-500 sm:hidden">Lakeport:</span>
-        {cssCell lp}
-      </div>
-      <div>
-        <span class="mr-1.5 font-mono text-xs text-stone-500 sm:hidden">Chrome:</span>
-        {cssCell chrome}
-      </div>
-      <div>
-        <span class="mr-1.5 font-mono text-xs text-stone-500 sm:hidden">Firefox:</span>
-        {cssCell firefox}
-      </div>
-      <div>
-        <span class="mr-1.5 font-mono text-xs text-stone-500 sm:hidden">Safari:</span>
-        {cssCell safari}
-      </div>
-    </div>
+private def cssSpecRow (spec detail : String) : V :=
+  <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-12 sm:gap-3">
+    <span class="font-display text-sm font-semibold text-deep sm:col-span-4 dark:text-foam">{spec}</span>
+    <span class="text-xs leading-relaxed text-stone-600 sm:col-span-8 dark:text-stone-300">{detail}</span>
   </div>
 
 private def platformsSection : V :=
@@ -282,13 +254,13 @@ private def platformsSection : V :=
       <div class="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="lg:col-span-5">
           <h2 class="font-display text-3xl font-semibold tracking-tight text-deep dark:text-foam">
-            Full Baseline W3C CSS with real native OS controls
+            Standard CSS and native controls
           </h2>
           <p class="mt-4 text-sm leading-relaxed text-stone-700 dark:text-foam/80">
-            Write standard W3C CSS once. All five native platforms share one built-in CSS and layout engine with full 3-browser Baseline parity (Chrome, Firefox, and Safari) plus newer CSS Level 5 and 6 specs, verified pixel-for-pixel against Chrome. Web uses the browser directly. Add Lakeport's optional Tailwind build plugin in <span class="font-mono text-deep dark:text-foam">lakeport.json</span> if your project uses Tailwind.
+            The five native targets share a CSS and layout engine. Web uses the browser's CSS engine. Lakeport can run your project's Tailwind CLI during the build.
           </p>
           <p class="mt-3 text-sm leading-relaxed text-stone-700 dark:text-foam/80">
-            Interactive inputs mount real platform widgets with native text editing, scrolling, accessibility, and an escape hatch for custom native views, without a WebView or JavaScript bridge.
+            Native hosts mount platform widgets for text editing and expose accessibility semantics through the OS. Apps can also embed custom native views.
           </p>
 
           <div class="mt-6 divide-y divide-stone-200 border-y border-stone-200 dark:divide-stone-800 dark:border-stone-800">
@@ -313,38 +285,17 @@ private def platformsSection : V :=
         </div>
 
         <div class="lg:col-span-7">
-          <div class="flex flex-wrap items-baseline justify-between gap-2 pb-3">
-            <h3 class="font-display text-base font-semibold text-deep dark:text-foam">
-              Lakeport CSS engine vs. Chrome, Firefox, and Safari
-            </h3>
-            <span class="font-mono text-[11px] text-stone-600 dark:text-stone-300">
-              ● Full · ◐ Partial · ○ None (Nov 2026)
-            </span>
+          <h3 class="pb-3 font-display text-base font-semibold text-deep dark:text-foam">
+            Features covered by Lakeport's CSS fixtures
+          </h3>
+          <div class="divide-y divide-stone-200 border-y border-stone-200 dark:divide-stone-800 dark:border-stone-800">
+            {cssSpecRow "Layout" "Flexbox, grid, subgrid, tables, vertical writing modes and ruby"}
+            {cssSpecRow "Selectors and containment" "Container queries, @scope, :has(), :lang() and @property"}
+            {cssSpecRow "Motion" "Anchor positioning, scroll-driven animations and same-document view transitions"}
+            {cssSpecRow "Paint and type" "OKLCH, image sets, SVG references, font palettes and multi-locale hyphenation"}
           </div>
-
-          <div class="hidden border-y border-stone-300 py-2 font-mono text-xs text-stone-600 sm:grid sm:grid-cols-12 sm:gap-3 dark:border-stone-700 dark:text-stone-300">
-            <span class="sm:col-span-6">W3C CSS Module</span>
-            <div class="grid grid-cols-4 gap-2 text-center sm:col-span-6">
-              <span>Lakeport</span>
-              <span>Chrome</span>
-              <span>Firefox</span>
-              <span>Safari</span>
-            </div>
-          </div>
-
-          <div class="divide-y divide-stone-200 border-b border-stone-200 dark:divide-stone-800 dark:border-stone-800">
-            {cssSpecRow "Layout, Grid 2, Ruby & Writing Modes" "flex, grid, subgrid, tables, multicol, floats, ruby, vertical-rl" "●" "●" "●" "●"}
-            {cssSpecRow "Containment 3 & Cascade 6" "@container size & style(), cq*, @scope, :has(), :lang(), @property" "●" "●" "●" "●"}
-            {cssSpecRow "Anchor, Scroll & View Transitions" "anchor(), position-area, @position-try, scroll(), view(), @view-transition" "●" "●" "●" "●"}
-            {cssSpecRow "Color 5, Images 4 & SVG Paint" "OKLCH, from <color>, image-set(), cross-fade(), SVG filter/mask/clip" "●" "●" "●" "●"}
-            {cssSpecRow "Fonts 4 & Text 3/4" "@font-face, COLRv1, @font-palette-values, hyphens, font-size-adjust, bidi" "●" "●" "●" "●"}
-            {cssSpecRow "Typed attr() & sibling-index()" "Values 5 typed attr(), sibling-index(), sibling-count()" "●" "●" "●" "◐"}
-            {cssSpecRow "calc-size() & interpolate-size" "Intrinsic keyword sizing and allow-keywords transitions" "●" "●" "○" "◐"}
-            {cssSpecRow "scroll-state() & CSS if()" "@container scroll-state(stuck/snapped/scrollable), inline if()" "●" "●" "○" "○"}
-          </div>
-
           <p class="mt-3 text-xs leading-relaxed text-stone-600 dark:text-stone-300">
-            Full 3-browser Baseline parity across Chrome, Firefox, and Safari. All 284 Tailwind CSS v4.3.5 properties compile with zero warnings via the optional Tailwind build plugin.
+            The visual suites compare selected Linux, Windows and Apple renders with Chrome. The Tailwind fixtures use v4.3.5.
           </p>
         </div>
       </div>
@@ -431,7 +382,7 @@ private def toolingSection : V :=
 
         <div class="lg:col-span-7">
           <div class="border-t border-stone-200 divide-y divide-stone-200 dark:border-stone-800 dark:divide-stone-800">
-            {commandRow "npx create-lakeport" "Creates a new starter app (default CSS, mobile, blank, or --template tailwind) with example proofs."}
+            {commandRow "lakeport init" "Creates a new starter app (default CSS, mobile, blank, or --template tailwind) with example proofs."}
             {commandRow "lakeport setup" "Installs the pinned Lean compiler, WebAssembly toolchain, and prebuilt runtime caches."}
             {commandRow "lakeport dev" "Runs the local dev server with instant stylesheet reloads, dev proxies, and 6-target live updates."}
             {commandRow "lakeport check" "Type-checks views, validates CSS classes, and verifies every proof across your project."}

@@ -1,29 +1,29 @@
 # Lakeport
 
-> Apps your agents can prove. An open-source Lean 4 framework for Web, iOS, Android, macOS, Windows, and Linux with full 3-browser Baseline W3C CSS, optional Tailwind CSS via @lakeport/plugin-tailwind, real native OS controls, 120Hz motion, and compiler-checked proofs.
+> Apps your agents can prove. A Lean 4 framework in development for Web, iOS, Android, macOS, Windows, and Linux with standard CSS, optional Tailwind CSS, real native OS controls, 120Hz motion, and compiler-checked proofs.
 
 ## Site Pages
 
-- [Overview](https://lakeport.dev/): An open-source Lean 4 app framework with full 3-browser Baseline W3C CSS, real native OS controls, optional Tailwind plugin support, 120Hz native motion, and compiler-checked state proofs across Web, iOS, Android, macOS, Windows, and Linux.
+- [Overview](https://lakeport.dev/): A Lean 4 framework in development with standard CSS, native text controls, optional Tailwind plugin support, 120Hz native motion, and compiler-checked state proofs across Web, iOS, Android, macOS, Windows, and Linux.
 - [Why Lean](https://lakeport.dev/why-lean): Why coding agents write Lean proofs while builders review the rules.
-- [Packages](https://lakeport.dev/ecosystem): Accessible primitives, optional @lakeport/plugin-tailwind, copy-owned Tailwind UI templates, virtualized lists, 120Hz motion, 6-target device plugins, and editor extensions.
+- [Packages](https://lakeport.dev/ecosystem): Accessible primitives, Tailwind CSS integration, copy-owned Tailwind UI templates, virtualized lists, 120Hz motion, host-dependent device plugins, and editor extensions.
 - [Examples](https://lakeport.dev/showcase): CSS conformance gallery, Tailwind component showcase, 120Hz virtualized lists, Lakeport Chat, and lakeport.dev.
 - [Documentation Index](https://lakeport.dev/docs): Complete four-part developer and contributor manual.
 
 ## Documentation Chapters
 
-- [Introduction](https://lakeport.dev/docs/introduction): Lakeport is an open-source Lean 4 framework for native and web apps: Web, iOS, Android, macOS, Windows, and Linux from one project.
-- [Installation and project layout](https://lakeport.dev/docs/installation): Install the Lakeport CLI, scaffold a project with create-lakeport, bootstrap toolchains with lakeport setup, and wire up IDE support.
+- [Introduction](https://lakeport.dev/docs/introduction): Lakeport is a Lean 4 framework in development for native and web apps: Web, iOS, Android, macOS, Windows, and Linux from one project.
+- [Installation and project layout](https://lakeport.dev/docs/installation): Build the Lakeport CLI from source, scaffold a project, and configure the target toolchains.
 - [Your first verified app](https://lakeport.dev/docs/getting-started): Run the dev server with CSS-only HMR, verify your state laws with lakeport check, and watch a broken transition stop the build.
 - [Client state and proofs](https://lakeport.dev/docs/pure-core-and-proofs): Keep app state transitions in pure Lean functions so theorems can refer to the executed definitions.
 - [Versioned contracts at the edge](https://lakeport.dev/docs/versioned-contracts): Keep response versions in an app union and release consumers before producers.
 - [Frontend-first releases](https://lakeport.dev/docs/frontend-first-releases): Release app support for a new response shape before a service starts returning it.
 - [Views, components, and .lp syntax](https://lakeport.dev/docs/views-and-tsx): Semantic HTML and form elements, 6-target accessibility, unstyled primitives, optional Tailwind component templates, and virtualized lists.
-- [Styling, CSS engine, and Tailwind plugin](https://lakeport.dev/docs/styling-and-lpcss): Full 3-browser Baseline W3C CSS across all six targets, scoped CSS modules, and an optional Tailwind build plugin.
+- [Styling, CSS engine, and Tailwind plugin](https://lakeport.dev/docs/styling-and-lpcss): Standard CSS on Web and native targets, native conformance fixtures, scoped modules, and optional Tailwind CSS.
 - [Routing, typed URLs, and static sites](https://lakeport.dev/docs/routing-and-ssg): Verified URL round-trip parsing, semantic links and document titles, native stack/sheet/tab chrome, and static-site pre-rendering.
-- [Effects, device plugins, and native SDKs](https://lakeport.dev/docs/effects-and-offline): Typed side effects, offline retry queues, 6-target device plugins, and declarative SwiftPM and Maven dependency management.
+- [Effects, device plugins, and native SDKs](https://lakeport.dev/docs/effects-and-offline): Typed effects, runtime device capabilities, and native dependencies resolved with Gradle or SwiftPM.
 - [Bundle size and WebAssembly downloads](https://lakeport.dev/docs/reservoir-and-bundle-size): Zero-byte proof erasure, cached runtime builds, size reports with lakeport size, and progressive WebAssembly hydration.
 - [CLI, IDE, and MCP reference](https://lakeport.dev/docs/cli-and-mcp): Command reference for create-lakeport, lakeport setup, doctor, check, dev, build, size, mcp, and the lakeport-lsp editor extensions.
 - [Architecture overview](https://lakeport.dev/docs/architecture-overview): How the Lean core, shared native CSS and animation engines, real OS controls, and 6-target build pipeline fit together.
-- [Compiler pipeline and runtime internals](https://lakeport.dev/docs/compiler-and-runtime): Inside Lakeport's build pipeline, .lp compilation, native/Wasm runtime protocol, cached builds, and 6-platform hot reload.
+- [Compiler pipeline and runtime internals](https://lakeport.dev/docs/compiler-and-runtime): Inside the .lp compiler, native and Wasm runtimes, cached builds, and development reload.
 - [Code quality and contributor guide](https://lakeport.dev/docs/contributor-guide): Review executed code, theorem statements, host behavior, and reproducible evidence.

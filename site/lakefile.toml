@@ -22,7 +22,7 @@ nodeCapacity = 65536
 
 [lakeport.web]
 title = "Lakeport | Apps your agents can prove"
-description = "An open-source Lean 4 app framework with full 3-browser Baseline W3C CSS, real native OS controls, optional Tailwind plugin support, 120Hz native motion, and compiler-checked state proofs across Web, iOS, Android, macOS, Windows, and Linux."
+description = "Lakeport is a Lean 4 framework in development for Web, iOS, Android, macOS, Windows, and Linux. Write views with standard CSS and check app rules as Lean theorems."
 mode = "ssg"
 themeColor = "#00181B"
 siteOrigin = "https://lakeport.dev"
@@ -61,7 +61,7 @@ description = "You do not have to write Lean proofs by hand. Your coding agent w
 [[lakeport.web.routes]]
 route = "/ecosystem"
 title = "Packages & SDKs | Lakeport"
-description = "Lakeport packages for W3C CSS styling, unstyled accessible primitives, optional Tailwind plugin and component templates, virtualized lists, 120Hz motion, 6-target device plugins, and editor extensions."
+description = "Lakeport packages for W3C CSS styling, unstyled accessible primitives, optional Tailwind plugin and component templates, virtualized lists, 120Hz motion, host-dependent device plugins, and editor extensions."
 
 [[lakeport.web.routes]]
 route = "/showcase"
@@ -76,12 +76,12 @@ description = "Four-part manual covering create-lakeport, Lakeport's W3C CSS eng
 [[lakeport.web.routes]]
 route = "/docs/introduction"
 title = "Introduction | Lakeport Docs"
-description = "Lakeport is an open-source Lean 4 framework for native and web apps: Web, iOS, Android, macOS, Windows, and Linux from one project."
+description = "Lakeport is a Lean 4 framework in development for native and web apps: Web, iOS, Android, macOS, Windows, and Linux from one project."
 
 [[lakeport.web.routes]]
 route = "/docs/installation"
 title = "Installation and project layout | Lakeport Docs"
-description = "Install the Lakeport CLI, scaffold a project with create-lakeport, bootstrap toolchains with lakeport setup, and wire up IDE support."
+description = "Build the Lakeport CLI from source, scaffold a project, and configure the target toolchains."
 
 [[lakeport.web.routes]]
 route = "/docs/getting-started"
@@ -111,7 +111,7 @@ description = "Semantic HTML and form elements, 6-target accessibility, unstyled
 [[lakeport.web.routes]]
 route = "/docs/styling-and-lpcss"
 title = "Styling, CSS engine, and Tailwind plugin | Lakeport Docs"
-description = "Full 3-browser Baseline W3C CSS across all six targets, scoped CSS modules, and an optional Tailwind build plugin."
+description = "Standard CSS on Web and native targets, native conformance fixtures, scoped modules, and optional Tailwind CSS."
 
 [[lakeport.web.routes]]
 route = "/docs/routing-and-ssg"
@@ -121,7 +121,7 @@ description = "Verified URL round-trip parsing, semantic links and document titl
 [[lakeport.web.routes]]
 route = "/docs/effects-and-offline"
 title = "Effects, device plugins, and native SDKs | Lakeport Docs"
-description = "Typed side effects, offline retry queues, 6-target device plugins, and declarative SwiftPM and Maven dependency management."
+description = "Typed effects, runtime device capabilities, and native dependencies resolved with Gradle or SwiftPM."
 
 [[lakeport.web.routes]]
 route = "/docs/reservoir-and-bundle-size"
@@ -141,7 +141,7 @@ description = "How the Lean core, shared native CSS and animation engines, real 
 [[lakeport.web.routes]]
 route = "/docs/compiler-and-runtime"
 title = "Compiler pipeline and runtime internals | Lakeport Docs"
-description = "Inside Lakeport's build pipeline, .lp compilation, native/Wasm runtime protocol, cached builds, and 6-platform hot reload."
+description = "Inside the .lp compiler, native and Wasm runtimes, cached builds, and development reload."
 
 [[lakeport.web.routes]]
 route = "/docs/contributor-guide"

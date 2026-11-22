@@ -12,7 +12,7 @@ open LakeportStyle LakeportMdx Site Site.Docs
 abbrev V := StyledView UiEvent Nat
 
 def claudePrompt : String :=
-  "Scaffold this app with npx create-lakeport (github.com/lakeport/lakeport), using standard CSS (or add @lakeport/plugin-tailwind if using Tailwind) and lakeport mcp. Put the state model and the rules it must obey in a verified Lean 4 module so lakeport check fails on any invalid transition."
+  "Build the Lakeport CLI from github.com/lakeport/lakeport and scaffold an app with lakeport init. Use CSS for the views and lakeport mcp to inspect the project. State the app invariants as Lean theorems and run lakeport check."
 
 def isDocsRoute (r : SiteRoute) : Bool :=
   match r with
@@ -205,7 +205,7 @@ def siteFooter (s : AppState) : V :=
             />
           </button>
           <p class="mt-4 max-w-xs text-sm leading-relaxed text-stone-600 dark:text-stone-300">
-            Apps your agents can prove. An open-source Lean 4 framework for native and web applications.
+            Apps your agents can prove. A Lean 4 framework in development for native and web applications.
           </p>
           <div class="mt-4">
             {extLink "https://github.com/lakeport/lakeport" "github.com/lakeport/lakeport"

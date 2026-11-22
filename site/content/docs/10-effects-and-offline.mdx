@@ -1,6 +1,6 @@
 ---
 title: "Effects, device plugins, and native SDKs"
-summary: "Typed side effects, offline retry queues, 6-target device plugins, and declarative SwiftPM and Maven dependency management."
+summary: "Typed effects, runtime device capabilities, and native dependencies resolved with Gradle or SwiftPM."
 section: "Modules and capabilities"
 order: 10
 readingMinutes: 4
@@ -11,9 +11,9 @@ updated: "2026-11-20"
 
 Pure state transitions never perform I/O directly. Instead, reducers return typed `EffectReq` commands executed by the host, and receive correlated `EffectResp` events back into the state machine.
 
-## First-party 6-target plugin packages
+## First-party plugin packages
 
-Lakeport includes five first-party plugin packages with typed Lean APIs and native adapters across Web, iOS, Android, macOS, Windows, and Linux:
+These packages expose typed Lean APIs. Query the host's capabilities before offering a feature such as camera capture, biometrics or on-device inference. Availability depends on the target and device.
 
 | Plugin package | Capability ID | Capabilities |
 | --- | --- | --- |
@@ -27,8 +27,8 @@ Lakeport includes five first-party plugin packages with typed Lean APIs and nati
 
 Plugins and apps declare native third-party SDKs, permissions, and entitlements in `lakeport.json` (schema `lakeport.native-deps/2`):
 
-- **Android (Maven/AAR):** Resolves transitive Maven packages with highest-version mediation, unpacks `.aar` resources and native `.so` libraries, and merges `AndroidManifest.xml` cleanly with `${applicationId}` placeholders and `tools:node` conflict rules.
-- **iOS & macOS (SwiftPM & XCFramework):** Selects `.xcframework` slices, pins SwiftPM revisions, stages resource bundles, and merges `Info.plist`, `.entitlements`, and Apple `PrivacyInfo.xcprivacy`.
+- **Android (Maven/AAR):** Set `android.resolver` to `"gradle"` to resolve the dependency graph with Gradle. The built-in resolver also handles basic Maven POMs. Lakeport stages the artifacts and merges Android manifests.
+- **iOS & macOS (SwiftPM & XCFramework):** Set `ios.resolver` or `macos.resolver` to `"swiftpm"` to resolve dependencies with SwiftPM. Lakeport pins resolved revisions, selects XCFramework slices, stages resources and merges Apple metadata.
 - **Linux & Windows:** Resolves `pkg-config` system libraries and stages SHA-256-verified bundled `.so` and `.dll` files.
 - **Reproducible lockfile (`lakeport.native.lock`):** Pins every resolved native artifact by SHA-256 and verifies digests during `lakeport build`.
 

@@ -119,20 +119,20 @@ def main() -> None:
 
     site_origin = "https://lakeport.dev"
     default_desc = (
-        "An open-source Lean 4 app framework with full 3-browser Baseline W3C CSS, real native OS controls, "
+        "A Lean 4 framework in development with standard CSS, native text controls, "
         "optional Tailwind plugin support, 120Hz native motion, and compiler-checked state proofs "
         "across Web, iOS, Android, macOS, Windows, and Linux."
     )
     llms_lines = [
         "# Lakeport",
         "",
-        "> Apps your agents can prove. An open-source Lean 4 framework for Web, iOS, Android, macOS, Windows, and Linux with full 3-browser Baseline W3C CSS, optional Tailwind CSS via @lakeport/plugin-tailwind, real native OS controls, 120Hz motion, and compiler-checked proofs.",
+        "> Apps your agents can prove. A Lean 4 framework in development for Web, iOS, Android, macOS, Windows, and Linux with standard CSS, optional Tailwind CSS, real native OS controls, 120Hz motion, and compiler-checked proofs.",
         "",
         "## Site Pages",
         "",
         f"- [Overview]({site_origin}/): {default_desc}",
         f"- [Why Lean]({site_origin}/why-lean): Why coding agents write Lean proofs while builders review the rules.",
-        f"- [Packages]({site_origin}/ecosystem): Accessible primitives, optional @lakeport/plugin-tailwind, copy-owned Tailwind UI templates, virtualized lists, 120Hz motion, 6-target device plugins, and editor extensions.",
+        f"- [Packages]({site_origin}/ecosystem): Accessible primitives, Tailwind CSS integration, copy-owned Tailwind UI templates, virtualized lists, 120Hz motion, host-dependent device plugins, and editor extensions.",
         f"- [Examples]({site_origin}/showcase): CSS conformance gallery, Tailwind component showcase, 120Hz virtualized lists, Lakeport Chat, and lakeport.dev.",
         f"- [Documentation Index]({site_origin}/docs): Complete four-part developer and contributor manual.",
         "",

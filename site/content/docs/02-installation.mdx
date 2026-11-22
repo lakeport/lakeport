@@ -1,6 +1,6 @@
 ---
 title: "Installation and project layout"
-summary: "Install the Lakeport CLI, scaffold a project with create-lakeport, bootstrap toolchains with lakeport setup, and wire up IDE support."
+summary: "Build the Lakeport CLI from source, scaffold a project, and configure the target toolchains."
 section: "Getting started"
 order: 2
 readingMinutes: 3
@@ -9,54 +9,38 @@ updated: "2026-11-20"
 
 # Installation and project layout
 
-Lakeport provides a single onboarding path across macOS, Linux, and Windows: scaffold a project with `npx create-lakeport`, install the CLI via npm or the shell/PowerShell installer, and bootstrap pinned toolchains with `lakeport setup`.
+Lakeport is in development. If you have access to the Lakeport repository, build the CLI from source with Lean 4.35.0 and a C compiler available. The contributor guide in the repository covers the toolchain inputs required by each target.
 
-## Install the CLI
-
-Install via npm (dispatches to the SHA-256 verified binary for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, or `win32-x64`):
+## Build the CLI
 
 ```sh
-npm install -g lakeport
-```
-
-Or install directly with the standalone shell / PowerShell installers:
-
-```sh
-# macOS / Linux
-curl -fsSL https://lakeport.dev/install.sh | sh
-
-# Windows (PowerShell)
-irm https://lakeport.dev/install.ps1 | iex
+git clone https://github.com/lakeport/lakeport.git
+cd lakeport
+bash packages/lakeport-cli/build.sh
+export PATH="$PWD/packages/lakeport-cli/bin:$PATH"
 ```
 
 ## Scaffold a project
 
-Run the zero-dependency scaffolder interactively or pick a starter template (`default`, `mobile`, `blank`, or `--template tailwind`):
+From the directory where you keep your apps, run:
 
 ```sh
-npx create-lakeport my-app
+lakeport init my-app
 cd my-app
 ```
-
-You can also scaffold with the standalone CLI command `lakeport init my-app`.
 
 | Template | What it includes |
 | --- | --- |
 | `default` | `.lp` views, standard CSS, `LakeportRouter` (`RouterShell` / `NavTabs`), Counter & Todo with proved invariants (`AppLaws.lean`). |
 | `mobile` | Tabbed mobile shell with safe-area CSS insets, `RouterState` stack navigation (`StackHeader` / `NavTabs`), native plugin bridge scaffold, and `RouteLaws.lean`. |
 | `blank` | Minimal `.lp` Counter starter with standard CSS, `CounterLaws.lean`, and `Hmr.lean`. |
-| `tailwind` | Optional Tailwind template wiring `@lakeport/plugin-tailwind`, 34 copy-owned OKLCH light/dark components, `ThemeLaws.lean`, and `Hmr.lean`. |
+| `tailwind` | Optional Tailwind template with 34 copy-owned OKLCH light/dark components, `ThemeLaws.lean`, and `Hmr.lean`. |
 
 ## Bootstrap toolchains & check readiness
 
-Run `lakeport setup` to install pinned Lean 4.35, Emscripten 3.1.44, and prebuilt runtime closures into `~/.cache/lakeport/toolchains`, then verify with `lakeport doctor`:
+Use `lakeport doctor` to check the toolchains and runtime artifacts for your target. The source checkout supports a local `.lakeport/toolchain.json`. Package-based automatic setup depends on published release artifacts.
 
-```sh
-lakeport setup
-lakeport doctor
-```
-
-Pass `--targets web,ios,android` to scope setup to specific platforms, or `--check` / `--dry-run` in CI. Native iOS and macOS builds require Xcode on macOS; Android builds use pinned SDK 35 and NDK 28.2. Projects that opt into Tailwind install Tailwind and the optional Lakeport Tailwind build plugin as project dependencies rather than bundled core binaries.
+Native iOS and macOS builds require Xcode on macOS; Android builds use pinned SDK 35 and NDK 28.2. Projects that opt into Tailwind install `tailwindcss` and `@tailwindcss/cli` as project dependencies.
 
 ## Project layout
 
@@ -65,7 +49,7 @@ A generated project keeps views, configuration, state, and proofs clearly separa
 - `lakefile.toml`: Lean package manifest, local/remote dependencies, and `[lakeport]` target settings.
 - `lakeport.json`: Vite-style build pipeline config (`plugins`, `define`, `alias`, `css`, `dev.proxy`) and declarative native dependencies (`android`, `ios`, `macos`, `linux`, `windows`).
 - `src/App.lp`: Root view and `StyledApp` wiring authored in `.lp`.
-- `src/app.css`: Entry CSS stylesheet (standard W3C CSS, custom properties, `@import`, or Tailwind when using the optional Tailwind plugin).
+- `src/app.css`: Entry CSS stylesheet (standard W3C CSS, custom properties, `@import`, or Tailwind when using the Tailwind integration).
 - `src/*Proofs.lean` / `src/*Laws.lean` (optional): Theorems can live in any `.lean` or `.lp` file (`lakeport check` verifies all of them and Lean erases proofs before binary emission). Putting proofs in a separate `.lean` file is an optional convention that keeps UI edits fast to rebuild.
 - `AGENTS.md`: Instructions for Claude Code, Codex, Cursor, and other coding agents covering `check`, `dev`, `build`, `size`, and `mcp`.
 - `.lakeport/` and `dist/`: Build caches and target outputs (ignored by git).

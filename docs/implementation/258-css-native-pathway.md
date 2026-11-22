@@ -1,11 +1,13 @@
 # Native CSS: state, gaps and pathway
 
-Status: 2026-11-18, end of the long-running CSS lane ("Lakeport CSS: full Tailwind v4 +
-spec coverage on native"). This page says what is live, what is staged but not
-promoted, and what is missing, and it gives the recommended order for the next
-work. The goal stays as set: standards-based CSS across all six targets, with
-Tailwind v4 as the minimum. It is **not complete**. Evidence follows the usual
-discipline: proved, trusted, unknown or failed. A compile is not a runtime pass.
+The M1–M9f milestone implementations are in the tree. Their receipts cover
+specific Tailwind v4.3.5 inputs, native host builds and rendering fixtures.
+The recorded visual comparisons use selected Chrome reference renders and
+publish their tolerances and pixel differences. Claims about entire browser
+engines, all property/value combinations, and physical devices need separate
+evidence. The combined tree passed the Android host schema goldens. Windows host-path
+sanitizers and the cold-cache CLI integration gate still have separate evidence
+requirements.
 
 ## 1. Live in the tree
 
@@ -35,7 +37,7 @@ browser and the same CSS.
 | Android raster upload fix; Android scroll-wrapper fix | 244 (Android sections) |
 | Root/html/body identities, root units, root canvas, used-overflow (`clip` vs `hidden`), BODY→viewport propagation, `.lpcss` flags 128 & 256 (`0x03FF`) across all four native painters (Linux GTK Cairo, Windows Direct2D, Android Skia w/ fading overlay scrollbars, Apple CoreGraphics) | 244, `css-root-overflow-rebase-v1/receipt.json` |
 
-**Shared CLI binary:** `6b6e2870`, built from the current tree (`.lpcss` mask `0xFFFF`, including extended pseudo-element code `6` `::file-selector-button` and `7..11` `::view-transition*`, predicate `11` `:lang(<language-range>#)`, bit-15 `0x8000` extensible `u32 ext_flags` trailer with `LP_EXT_FLAG_SCOPE = 1`, `LP_EXT_FLAG_STARTING_STYLE = 2`, `LP_EXT_FLAG_SCROLL_STATE = 4`, `LP_EXT_FLAG_COUNTER_STYLE = 8`, `LP_EXT_FLAG_POSITION_TRY = 16`, `LP_EXT_FLAG_FONT_FEATURE_VALUES = 32`, `LP_EXT_FLAG_FONT_PALETTE_VALUES = 64`, `LP_EXT_FLAG_VIEW_TRANSITION = 128`, `LP_EXT_FLAG_LANG = 256`, `LP_EXT_FLAGS_KNOWN = 0x1FFu`, flag `16384` / `0x4000` `@container style()`, flag `8192` / `0x2000` extended pseudo-elements, flag `4096` / `0x1000` `@font-face`, flag `2048` extended `<container-condition>#`, `:checked`/`:dir()` flag `1024`, `@property`/root flags `128`/`256`, modern ABI5 iOS & macOS packagers, and all M1–M9f consumers), promoted on 2026-11-21 (`css-m9f-baseline-v1/receipt.json`).
+**Historical M9f CLI binary:** `6b6e2870`, built from the M9f snapshot (`.lpcss` mask `0xFFFF`, including extended pseudo-element code `6` `::file-selector-button` and `7..11` `::view-transition*`, predicate `11` `:lang(<language-range>#)`, bit-15 `0x8000` extensible `u32 ext_flags` trailer with `LP_EXT_FLAG_SCOPE = 1`, `LP_EXT_FLAG_STARTING_STYLE = 2`, `LP_EXT_FLAG_SCROLL_STATE = 4`, `LP_EXT_FLAG_COUNTER_STYLE = 8`, `LP_EXT_FLAG_POSITION_TRY = 16`, `LP_EXT_FLAG_FONT_FEATURE_VALUES = 32`, `LP_EXT_FLAG_FONT_PALETTE_VALUES = 64`, `LP_EXT_FLAG_VIEW_TRANSITION = 128`, `LP_EXT_FLAG_LANG = 256`, `LP_EXT_FLAGS_KNOWN = 0x1FFu`, flag `16384` / `0x4000` `@container style()`, flag `8192` / `0x2000` extended pseudo-elements, flag `4096` / `0x1000` `@font-face`, flag `2048` extended `<container-condition>#`, `:checked`/`:dir()` flag `1024`, `@property`/root flags `128`/`256`, modern ABI5 iOS & macOS packagers, and all M1–M9f consumers), promoted on 2026-11-21 (`css-m9f-baseline-v1/receipt.json`).
 
 ## 2. Staged, verified, not promoted
 
@@ -43,11 +45,11 @@ All staged candidates from the 2026-11-18 lane are now promoted:
 - All root/canvas/used-overflow candidates (`css-root-overflow-rebase-v1/receipt.json`, 2026-11-19).
 - `tab-size` (doc 246), promoted together with `field-sizing: content` and `ch`/`rch` units on 2026-11-19 (`css-m4e-field-ch-tab-v1/receipt.json`) with `0.00px–0.50px` DPR 2 parity vs Chrome 156 across Linux Pango/Cairo, Windows DirectWrite/Direct2D, and Apple CoreText/CoreGraphics (plus Android Skia/JNI API 24+).
 
-## 3. Missing CSS and Tailwind features
+## 3. Historical pre-M3 CSS and Tailwind gap inventory
 
 Measured on the broad real-Tailwind fixture (`css-tw-diag-20261118`; 68
 diagnostics per mode after container queries), plus the consumption audit
-(215). Every item below is an explicit diagnostic today, not a silent drop.
+(215). This section preserves the starting inventory. Later milestones in §5 supersede these entries.
 
 **Selectors and pseudo-classes** (`lpcss_native.c` matcher, `CssParser.lean`):
 
@@ -164,4 +166,4 @@ diagnostics per mode after container queries), plus the consumption audit
 - Shared CLI publish: `f424fb34` replaced `e451`; 40/41 full suite; the MCP e2e
   cold-cache gate is unknown (see §4). Record and backup:
   `~/.cache/lakeport/tasks/css-shared-cli-publish-v1/receipt.json`.
-- Nothing is committed.
+- The original lane close-out preceded promotion. See the later milestone entries for the promoted work.
