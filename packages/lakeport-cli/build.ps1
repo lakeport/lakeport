@@ -43,13 +43,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $BuildDir "olean\LakeportCl
 
 $LeanExe = Join-Path $Tc "bin\lean.exe"
 $LeancExe = Join-Path $Tc "bin\leanc.exe"
-$CcExe = if ($env:CC) {
-  $env:CC
-} elseif (Test-Path (Join-Path $Tc "bin\clang.exe")) {
-  Join-Path $Tc "bin\clang.exe"
-} else {
-  "clang"
-}
+# leanc supplies Lean's MinGW sysroot and Clang headers on Windows.
+if ($env:CC) { $env:LEAN_CC = $env:CC }
 
 $Modules = @(
   "Ffi",
@@ -128,7 +123,6 @@ foreach ($Mod in $Modules) {
 if ($LASTEXITCODE -ne 0) { throw "lean failed compiling Main" }
 
 $ObjFiles = New-Object System.Collections.Generic.List[string]
-$TcInclude = Join-Path $Tc "include"
 
 foreach ($Mod in ($Modules + @("Main"))) {
   $ModRel = $Mod -replace '/', '\'
@@ -139,7 +133,7 @@ foreach ($Mod in ($Modules + @("Main"))) {
   $Sha = (Get-FileHash -Algorithm SHA256 -Path $CPath).Hash.ToLowerInvariant()
   $PrevSha = if (Test-Path $StampPath) { (Get-Content -Raw -Path $StampPath).Trim() } else { "" }
   if (-not (Test-Path $OPath) -or ($PrevSha -ne $Sha)) {
-    & $CcExe -O2 -ffunction-sections -fdata-sections "-I$TcInclude" -c $CPath -o $OPath
+    & $LeancExe -O2 -ffunction-sections -fdata-sections -c $CPath -o $OPath
     if ($LASTEXITCODE -ne 0) { throw "C compiler failed on $CPath" }
     Set-Content -Path $StampPath -Value $Sha -NoNewline
   }
@@ -148,20 +142,27 @@ foreach ($Mod in ($Modules + @("Main"))) {
 
 $FfiObj = Join-Path $BuildDir "obj\cli_ffi.o"
 $FfiSrc = Join-Path $CliDir "c\cli_ffi.c"
-$ZlibIncludeFlags = @()
-if ($env:ZLIB_INCLUDE_DIR) { $ZlibIncludeFlags += "-I$($env:ZLIB_INCLUDE_DIR)" }
-& $CcExe -O2 -ffunction-sections -fdata-sections "-I$TcInclude" @ZlibIncludeFlags -c $FfiSrc -o $FfiObj
+# The standalone Clang supplies its matching intrinsics and C11 headers for Win32 APIs.
+$FfiCc = if ($env:CC) { $env:CC } else { (Get-Command clang -ErrorAction Stop).Source }
+$FfiFlags = @("--target=x86_64-w64-windows-gnu", "-I", (Join-Path $Tc "include"))
+if ($env:ZLIB_INCLUDE_DIR) { $FfiFlags += @("-isystem", $env:ZLIB_INCLUDE_DIR) }
+& $FfiCc -O2 -ffunction-sections -fdata-sections @FfiFlags -c $FfiSrc -o $FfiObj
 if ($LASTEXITCODE -ne 0) { throw "C compiler failed on $FfiSrc" }
 $ObjFiles.Add($FfiObj)
 
 $OutExeNew = Join-Path $CliDir "bin\lakeport.exe.new"
 $OutExe = Join-Path $CliDir "bin\lakeport.exe"
-$TcLib = Join-Path $Tc "lib"
-$LinkExtra = @("-L$TcLib", "-lz", "-lws2_32")
+$ZlibLink = if ($env:ZLIB_LIB_DIR) {
+  $archive = Join-Path $env:ZLIB_LIB_DIR "libz.a"
+  if (-not (Test-Path $archive)) { throw "Missing static zlib archive: $archive" }
+  $archive
+} else {
+  "-lz"
+}
+$LinkExtra = @($ZlibLink, "-lws2_32")
 if ($env:ZLIB_LIB_DIR) { $LinkExtra = @("-L$($env:ZLIB_LIB_DIR)") + $LinkExtra }
-
-$env:LEAN_CC = $CcExe
-& $LeancExe -O2 -Wl,--gc-sections @($ObjFiles.ToArray()) @LinkExtra -o $OutExeNew
+$LinkArgs = @("-O2", "-Wl,--gc-sections") + $ObjFiles.ToArray() + $LinkExtra + @("-o", $OutExeNew)
+& $LeancExe @LinkArgs
 if ($LASTEXITCODE -ne 0) { throw "leanc failed linking $OutExeNew" }
 
 Move-Item -Force $OutExeNew $OutExe

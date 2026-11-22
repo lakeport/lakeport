@@ -186,6 +186,11 @@ jobs:
           bash packages/lakeport-cli/build.sh
           packages/lakeport-cli/bin/lakeport --version
 
+      - name: Prepare MinGW headers and static zlib (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/release/windows-cli-deps.ps1 -OutDir (Join-Path $env:RUNNER_TEMP "lakeport-zlib")
+
       - name: Build CLI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

@@ -15,6 +15,20 @@ lakeport verify-stage3b [--no-node] [--no-stage3] [--strict]
 lakeport test [-k PATTERN]
 ```
 
+## Windows source build
+
+Use Lean 4.35 and a standalone Clang on PATH. From the repository root,
+prepare the MinGW headers and static zlib in a local build directory, then
+build the Windows CLI in the same PowerShell session:
+
+```powershell
+./scripts/release/windows-cli-deps.ps1 -OutDir "$env:LOCALAPPDATA/lakeport/tasks/cli-deps"
+./packages/lakeport-cli/build.ps1
+```
+
+`ZLIB_INCLUDE_DIR` and `ZLIB_LIB_DIR` can also point to an existing MinGW UCRT
+installation with `libz.a`.
+
 ## Project model (Doc 135)
 
 A project is a stock Lake package: a `lakefile.toml` and an optional `lake-manifest.json`. The `[lakeport]` table holds the Lakeport settings, and Lake ignores it.

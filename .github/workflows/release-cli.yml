@@ -140,6 +140,11 @@ jobs:
           "$SMOKE/install/bin/lakeport" doctor --json > "$SMOKE/doctor.json"
           "$SMOKE/install/bin/lakeport" setup --web --dry-run --json > "$SMOKE/setup.json"
 
+      - name: Prepare MinGW headers and static zlib (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/release/windows-cli-deps.ps1 -OutDir (Join-Path $env:RUNNER_TEMP "lakeport-zlib")
+
       - name: Build and package CLI (Windows x64)
         if: runner.os == 'Windows'
         shell: pwsh

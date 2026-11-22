@@ -8,8 +8,12 @@
  *   4. ZIP / APK reader, verifier & builder via zlib (-lz): lp_zip_read_entries, lp_zip_extract_entry, lp_zip_build_apk
  *   5. POSIX TCP IPv4 HTTP/1.1 static + SPA server with SSE HMR (/ __lakeport_hmr) & 250ms Lean poll loop
  */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
+#endif
 
 #include <lean/lean.h>
 #include <zlib.h>
@@ -1236,7 +1240,7 @@ static void handle_http_client(int cfd, const char *root_dir, bool enable_hmr,
         return;
     }
 
-    /* Route /_lakeport/*, plugin middleware, and dev.proxy requests into the Lean HTTP callback when present.
+    /* Route Lakeport endpoints, plugin middleware, and dev.proxy requests to the Lean HTTP callback when present.
      * Returning sentinel status `000\n\n` falls through cleanly to static/SPA serving. */
     if (on_http != NULL && !(enable_hmr && strcmp(clean_path, "/__lakeport_hmr") == 0)) {
         const char *line_end = strstr(req, "\r\n");
