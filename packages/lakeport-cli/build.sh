@@ -83,6 +83,7 @@ MODULES=(
   DesktopPackager
   VerifyStage3b
   Build/Common
+  Build/LeanScheduler
   Build/LeanCompile
   Build/WebBuild
   Build/NativeBuild

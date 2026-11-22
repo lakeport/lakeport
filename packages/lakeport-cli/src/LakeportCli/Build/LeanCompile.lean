@@ -16,6 +16,7 @@ import LakeportCli.Tailwind
 import LakeportCli.PluginHooks
 import LakeportCli.Pipeline
 import LakeportCli.Build.Common
+import LakeportCli.Build.LeanScheduler
 
 namespace LakeportCli.Build
 
@@ -532,7 +533,7 @@ private partial def stepGraph (st0 : PipelineState) : IO (Except CliError Pipeli
     let mut ds : Array String := #[]
     for (imp, l, c) in imps do
       if allm.contains imp then
-        if imp != name && !ds.contains imp then
+        if !ds.contains imp then
           ds := ds.push imp
       else if !st.base.contains imp then
         let disp ← relDisplay m.source
@@ -701,25 +702,102 @@ private def isProofOnlyLeanText (raw : String) : Bool := Id.run do
     return false
   return true
 
-/-- Partition topologically ordered `order` into minimum-depth dependency waves. -/
-private def computeDagWaves (order : Array String) (deps : Std.HashMap String (Array String)) : Array (Array String) := Id.run do
-  let mut levelMap : Std.HashMap String Nat := {}
-  let mut maxLvl : Nat := 0
-  for name in order do
-    let mut lvl : Nat := 0
-    for d in deps.getD name #[] do
-      let dl := levelMap.getD d 0
-      if dl + 1 > lvl then lvl := dl + 1
-    levelMap := levelMap.insert name lvl
-    if lvl > maxLvl then maxLvl := lvl
-  if order.isEmpty then return #[]
-  let mut waves : Array (Array String) := Array.replicate (maxLvl + 1) #[]
-  for name in order do
-    let l := levelMap.getD name 0
-    waves := waves.set! l ((waves[l]!).push name)
-  return waves.filter fun w => !w.isEmpty
+/-- Best-effort, explicitly unproved parser for Linux `/proc/meminfo` `MemAvailable:` (MiB). -/
+private def parseMemInfoAvailableMiB (text : String) : Option Nat :=
+  (text.splitOn "\n").findSome? fun line =>
+    if !line.startsWith "MemAvailable:" then
+      none
+    else
+      let rest := strDrop line "MemAvailable:".length
+      let toks := (rest.splitOn " ").filter fun tok => !(strTrim tok).isEmpty
+      match toks with
+      | first :: _ => (LeanScheduler.parseAsciiNat first).map (· / 1024)
+      | [] => none
 
-private def leanWaveParallelism : Nat := 8
+/-- Best-effort, explicitly unproved parser for Linux cgroup v2 path from `/proc/self/cgroup`. -/
+private def parseCgroupV2RelPath (text : String) : Option String :=
+  (text.splitOn "\n").findSome? fun line =>
+    if line.startsWith "0::" then
+      some (strTrim (strDrop line 3))
+    else
+      none
+
+/-- Best-effort, explicitly unproved host memory headroom probe (MiB).
+    Returns `none` on non-Linux hosts or if `/proc/meminfo` is unavailable. -/
+private def probeHostMemAvailableMiB : IO (Option Nat) := do
+  try
+    let p : System.FilePath := "/proc/meminfo"
+    if !(← p.pathExists) then return none
+    return parseMemInfoAvailableMiB (← IO.FS.readFile p)
+  catch _ =>
+    return none
+
+/-- Best-effort, explicitly unproved Linux cgroup v2 ancestor headroom probe (MiB).
+    Checks the process cgroup and every ancestor up to `/sys/fs/cgroup`, returning the
+    minimum finite `(memory.max - memory.current) / 1048576` when present, or `none`
+    on non-Linux hosts / unbounded cgroups. -/
+private def probeCgroupHeadroomMiB : IO (Option Nat) := do
+  try
+    let procCg : System.FilePath := "/proc/self/cgroup"
+    let cgRoot : System.FilePath := "/sys/fs/cgroup"
+    if !(← procCg.pathExists) || !(← cgRoot.pathExists) then return none
+    let some rel := parseCgroupV2RelPath (← IO.FS.readFile procCg) | return none
+    let segs : Array String := ((rel.splitOn "/").filter fun s => !s.isEmpty).toArray
+    let mut minHeadroom : Option Nat := none
+    for depth in [0:segs.size + 1] do
+      let mut dir := cgRoot
+      for idx in [0:depth] do
+        dir := dir / segs[idx]!
+      let maxPath := dir / "memory.max"
+      let curPath := dir / "memory.current"
+      if (← maxPath.pathExists) && (← curPath.pathExists) then
+        let maxRaw ← IO.FS.readFile maxPath
+        let curRaw ← IO.FS.readFile curPath
+        if let (some maxBytes, some curBytes) :=
+            (LeanScheduler.parseAsciiNat maxRaw, LeanScheduler.parseAsciiNat curRaw) then
+          let headroomMiB := (maxBytes - curBytes) / 1048576
+          minHeadroom := match minHeadroom with
+            | none => some headroomMiB
+            | some prev => some (Nat.min prev headroomMiB)
+    return minHeadroom
+  catch _ =>
+    return none
+
+/-- Best-effort, explicitly unproved memory headroom hint (MiB) combining host `MemAvailable`
+    and any finite Linux cgroup v2 ancestor limit. All Lean worker-budget theorems quantify
+    universally over `Option Nat` and do not depend on OS telemetry accuracy. -/
+private def probeMemoryHeadroomMiB : IO (Option Nat) := do
+  let host ← probeHostMemAvailableMiB
+  let cg ← probeCgroupHeadroomMiB
+  match host, cg with
+  | some h, some c => return some (Nat.min h c)
+  | some h, none => return some h
+  | none, some c => return some c
+  | none, none => return none
+
+/-- Resolve the bounded Lean compiler worker concurrency using the proved pure function
+    `LeanScheduler.resolveWorkerBudget`. Fails with a clear diagnostic on invalid
+    `LAKEPORT_LEAN_JOBS` values before any subprocess is launched. -/
+private def resolveLeanWorkerBudget :
+    IO (Except CliError (LeanScheduler.WorkerBudgetDecision × Option Nat)) := do
+  let explicitRaw ← IO.getEnv "LAKEPORT_LEAN_JOBS"
+  let memHeadroomMiB ← probeMemoryHeadroomMiB
+  let input : LeanScheduler.WorkerBudgetInput := { explicitRaw, memHeadroomMiB }
+  match LeanScheduler.resolveWorkerBudget LeanScheduler.defaultWorkerBudgetPolicy input with
+  | .ok decision => return .ok (decision, memHeadroomMiB)
+  | .error err => return .error (.toolError err.toMessage)
+
+/-- Plan and validate dependency waves via `LeanScheduler.scheduleValidatedWaves`.
+    Guarded by the kernel-proved validator before any artifact mutation or subprocess launch. -/
+private def planAndValidateLeanWaves (st : PipelineState) :
+    Except CliError (Array (Array String)) :=
+  match LeanScheduler.scheduleValidatedWaves
+      st.order
+      (fun name => st.deps.getD name #[])
+      st.base
+      (fun name => st.allModules.contains name) with
+  | .ok waves => .ok waves
+  | .error err => .error (.toolError err.toMessage)
 
 private def leanCompanions (olean : System.FilePath) (splitModule : Bool) : Array System.FilePath :=
   if !splitModule then #[] else
@@ -741,14 +819,14 @@ private def pruneModuleArtifacts (st : PipelineState) (stampsDir : System.FilePa
   let mut sources : Array String := #[]
   let mut stamps : Array String := #[]
   for name in st.order do
-    let m := st.allModules.get! name
-    let (root, rel) := moduleSourceLoc st m
-    let source ← IO.FS.readFile (root / rel)
-    let split := ((stripLeanComments source).splitOn "\n").any (fun line => strTrim line == "module")
-    let olean := System.FilePath.mk (m.rel ++ ".olean")
-    oleans := oleans ++ ((#[olean, System.FilePath.mk (m.rel ++ ".ilean")] ++ leanCompanions olean split).map (·.toString))
-    sources := sources.push (name ++ ".c")
-    stamps := stamps.push (name ++ ".json")
+    if let some m := st.allModules.get? name then
+      let (root, rel) := moduleSourceLoc st m
+      let source ← IO.FS.readFile (root / rel)
+      let split := ((stripLeanComments source).splitOn "\n").any (fun line => strTrim line == "module")
+      let olean := System.FilePath.mk (m.rel ++ ".olean")
+      oleans := oleans ++ ((#[olean, System.FilePath.mk (m.rel ++ ".ilean")] ++ leanCompanions olean split).map (·.toString))
+      sources := sources.push (name ++ ".c")
+      stamps := stamps.push (name ++ ".json")
   let mut removed : Array String := #[]
   for (dir, allowed) in #[(st.oleanDir, oleans), (st.cDir, sources), (stampsDir, stamps)] do
     for rel in (← listFilesRelSorted dir) do
@@ -774,7 +852,16 @@ private structure PendingLeanJob where
   proofOnly : Bool
   splitModule : Bool
 
-private def stepCompileLean (st0 : PipelineState) : IO (Except CliError PipelineState) := Toolchain.withCompileLocks do
+private def stepCompileLean (st0 : PipelineState) : IO (Except CliError PipelineState) := do
+  -- Enforce proved worker budget and checked dependency-wave validation BEFORE acquiring
+  -- compile locks, pruning artifacts, or launching any Lean subprocess.
+  let (workerBudget, memHeadroomHintMiB) ← match ← resolveLeanWorkerBudget with
+    | .ok res => pure res
+    | .error e => return .error e
+  let waves ← match planAndValidateLeanWaves st0 with
+    | .ok ws => pure ws
+    | .error e => return .error e
+  Toolchain.withCompileLocks do
   let t0 ← Ffi.nowMs
   let mut st := st0
   let oleanBase ← Toolchain.ensureInputs
@@ -807,7 +894,6 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
 
   let linkClosure : Array String :=
     if st.rootMod.isSome then computeClosure st rootModuleName else #[]
-  let waves := computeDagWaves st.order st.deps
 
   let mut rowMap : Std.HashMap String Lean.Json := {}
   let mut proofOnlyNames : Array String := #[]
@@ -820,7 +906,9 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
   for wave in waves do
     let mut misses : Array PendingLeanJob := #[]
     for name in wave do
-      let m := st.allModules.get! name
+      let m ← match st.allModules.get? name with
+        | some m => pure m
+        | none => return .error (.toolError s!"validated wave references unknown module: {name}")
       let (root, rel) := moduleSourceLoc st m
       let src := root / rel
       let olean := st.oleanDir / (m.rel ++ ".olean")
@@ -839,12 +927,19 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       let mut depPairs : Array (String × Lean.Json) := #[]
       let mut depBuildPairs : Array (String × Lean.Json) := #[]
       for d in st.deps.getD name #[] do
-        let dm := st.allModules.get! d
-        let dh ← Ffi.sha256File (st.oleanDir / (dm.rel ++ ".olean")).toString
-        depPairs := depPairs.push (d, .str dh)
-        match dependencyBuildKeys.get? d with
-        | some key => depBuildPairs := depBuildPairs.push (d, .str key)
-        | none => return .error (.toolError s!"missing dependency compilation identity: {name} imports {d}")
+        match st.allModules.get? d with
+        | none =>
+          -- Authorized external/base dependencies are covered by `runtime_base_sha256`.
+          if st.base.contains d then
+            continue
+          else
+            return .error (.toolError s!"missing dependency module metadata: {name} imports {d}")
+        | some dm =>
+          let dh ← Ffi.sha256File (st.oleanDir / (dm.rel ++ ".olean")).toString
+          depPairs := depPairs.push (d, .str dh)
+          match dependencyBuildKeys.get? d with
+          | some key => depBuildPairs := depBuildPairs.push (d, .str key)
+          | none => return .error (.toolError s!"missing dependency compilation identity: {name} imports {d}")
 
       let srcSha ← Ffi.sha256File src.toString
       let stamp := Lean.Json.mkObj [
@@ -937,11 +1032,10 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         name, mod := m, root, rel, olean, ilean, cfile, sp, stamp, cacheKey, proofOnly, splitModule
       }
 
-    -- Compile cache misses in this topological wave in parallel batches
-    let mut cursor : Nat := 0
-    while cursor < misses.size do
-      let batchEnd := Nat.min (cursor + leanWaveParallelism) misses.size
-      let batch := misses.extract cursor batchEnd
+    -- Compile cache misses in this validated topological wave in bounded parallel batches.
+    -- Exact `chunkArray` and `resolveWorkerBudget` functions are kernel-proved to keep
+    -- every batch size in `1..workerBudget.workers` (<= `defaultWorkerBudgetPolicy.hardMax`).
+    for batch in LeanScheduler.chunkArray misses workerBudget.workers do
       let mut tasks : Array (PendingLeanJob × Task (Except IO.Error Toolchain.RunLeanResult)) := #[]
       for job in batch do
         let args :=
@@ -1021,8 +1115,6 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         let tag := if job.proofOnly then " [proof-only, 0 B C]" else ""
         logLine st s!"  lean {padName} {runRes.seconds}s{tag}"
 
-      cursor := batchEnd
-
   let mut rows : Array (String × Lean.Json) := #[]
   for name in st.order do
     if let some rj := rowMap.get? name then
@@ -1041,6 +1133,12 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
     ("modules", Lean.Json.mkObj rows.toList),
     ("order", .arr (st.order.map Lean.Json.str)),
     ("waves", .arr (waves.map fun w => .arr (w.map Lean.Json.str))),
+    ("wave_plan_validated", .bool true),
+    ("worker_budget", .num workerBudget.workers),
+    ("worker_budget_source", .str workerBudget.source.toLabel),
+    ("worker_budget_default_max", .num LeanScheduler.defaultWorkerBudgetPolicy.defaultMax),
+    ("worker_budget_hard_max", .num LeanScheduler.defaultWorkerBudgetPolicy.hardMax),
+    ("memory_headroom_hint_mib", match memHeadroomHintMiB with | some m => .num m | none => .null),
     ("proof_only_modules", .arr (proofOnlyNames.map Lean.Json.str)),
     ("pins", pinsJson),
     ("pins_after", Lean.Json.mkObj (pinsAfterPairs.toList.map fun (k, v) => (k, Lean.Json.str v))),
