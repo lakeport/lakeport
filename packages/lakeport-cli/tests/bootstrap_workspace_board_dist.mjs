@@ -11,13 +11,14 @@
  * - Copies `em-cache` into the scratch workspace and writes a coherent private
  *   `toolchain.json` pinning the explicit closure archive SHA-256.
  * - Executes sequentially (`LAKEPORT_BUILD_JOBS=1`, `LEAN_NUM_THREADS=1`,
- *   `EMCC_CORES=1`) and verifies host `MemAvailable >= 16 GiB` before building.
- * - Fails closed if the real CLI, closure archive, or resulting compiled Lean
- *   Wasm outputs (`index.html`, `bundle.css`, `wasm/app_lp2.js`,
- *   `wasm/app_lp2.wasm`, `runtime/dom-renderer.mjs`, `runtime/boot.mjs`) are
- *   missing or fail digest/magic checks.
+ *   `EMCC_CORES=1`) and verifies host `MemAvailable >= 16 GiB` and cgroup v2
+ *   headroom `>= 16 GiB` before building.
+ * - Fails closed if the real CLI, closure archive, manifests, receipt, or
+ *   resulting compiled Lean Wasm outputs (`index.html`, `bundle.css`,
+ *   `wasm/app_lp2.js`, `wasm/app_lp2.wasm`, `runtime/*.mjs`) are missing or
+ *   fail digest/magic checks.
  * - Emits `bootstrap-receipt.json` recording separate component input digests
- *   (CLI binary vs checkout C runtime vs web-runtime JS vs 177-module closure).
+ *   (CLI binary vs checkout C runtime vs web-runtime JS vs closure archive).
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -25,9 +26,9 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -57,6 +58,18 @@ export function readMemAvailableGiB() {
   return Number(m[1]) / (1024 * 1024);
 }
 
+export function readCgroupHeadroomGiB() {
+  const maxPath = '/sys/fs/cgroup/memory.max';
+  const curPath = '/sys/fs/cgroup/memory.current';
+  if (!existsSync(maxPath) || !existsSync(curPath)) return null;
+  const rawMax = readFileSync(maxPath, 'utf8').trim();
+  if (rawMax === 'max') return null;
+  const maxBytes = Number(rawMax);
+  const curBytes = Number(readFileSync(curPath, 'utf8').trim());
+  if (!Number.isFinite(maxBytes) || !Number.isFinite(curBytes)) return null;
+  return Math.max(0, maxBytes - curBytes) / (1024 * 1024 * 1024);
+}
+
 export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_REPO } = {}) {
   const required = [
     'index.html',
@@ -75,6 +88,8 @@ export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_
   if (wasmBuf.length < 65536 || !wasmBuf.subarray(0, 4).equals(WASM_MAGIC)) {
     throw new Error(`Invalid or stub app_lp2.wasm at ${wasmPath} (${wasmBuf.length} bytes; expected compiled Lean Wasm >= 64 KiB)`);
   }
+  const gluePath = join(distDir, 'wasm/app_lp2.js');
+  const glueBuf = readFileSync(gluePath);
   const html = readFileSync(join(distDir, 'index.html'), 'utf8');
   if (!html.includes('id="lakeport-config"')) {
     throw new Error(`index.html at ${distDir} is missing #lakeport-config`);
@@ -82,25 +97,160 @@ export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_
   if (expectSpa && html.includes('data-lp-ssg-route')) {
     throw new Error(`index.html at ${distDir} is pre-rendered SSG rather than a pristine SPA shell`);
   }
-  const bundledRenderer = sha256File(join(distDir, 'runtime/dom-renderer.mjs'));
-  const repoRendererPath = join(repoDir, 'packages/lakeport-cli/web-runtime/dom-renderer.mjs');
-  const repoRenderer = existsSync(repoRendererPath) ? sha256File(repoRendererPath) : null;
-  const bundledBoot = sha256File(join(distDir, 'runtime/boot.mjs'));
-  const repoBootPath = join(repoDir, 'packages/lakeport-cli/web-runtime/boot.mjs');
-  const repoBoot = existsSync(repoBootPath) ? sha256File(repoBootPath) : null;
+
+  const wasmSha256 = sha256File(wasmPath);
+  const glueSha256 = sha256File(gluePath);
+  const cssSha256 = sha256File(join(distDir, 'bundle.css'));
+  const indexSha256 = sha256File(join(distDir, 'index.html'));
+
+  // Verify hydration-manifest.json digests against actual bytes on disk when present.
+  const hydrationManifestPath = join(distDir, 'hydration-manifest.json');
+  let hydrationManifestChecked = false;
+  if (existsSync(hydrationManifestPath)) {
+    const hm = JSON.parse(readFileSync(hydrationManifestPath, 'utf8'));
+    if (expectSpa && hm.web_mode && hm.web_mode !== 'spa') {
+      throw new Error(`hydration-manifest.json web_mode mismatch (${hm.web_mode} != spa)`);
+    }
+    const core = hm.core_chunk;
+    if (!core || typeof core !== 'object') {
+      throw new Error(`hydration-manifest.json at ${hydrationManifestPath} is missing core_chunk`);
+    }
+    if (core.wasm_sha256 && core.wasm_sha256 !== wasmSha256) {
+      throw new Error(`hydration-manifest.json wasm_sha256 mismatch (${core.wasm_sha256} != ${wasmSha256})`);
+    }
+    if (typeof core.wasm_raw_bytes === 'number' && core.wasm_raw_bytes !== wasmBuf.length) {
+      throw new Error(`hydration-manifest.json wasm_raw_bytes mismatch (${core.wasm_raw_bytes} != ${wasmBuf.length})`);
+    }
+    if (core.js_sha256 && core.js_sha256 !== glueSha256) {
+      throw new Error(`hydration-manifest.json js_sha256 mismatch (${core.js_sha256} != ${glueSha256})`);
+    }
+    if (typeof core.js_raw_bytes === 'number' && core.js_raw_bytes !== glueBuf.length) {
+      throw new Error(`hydration-manifest.json js_raw_bytes mismatch (${core.js_raw_bytes} != ${glueBuf.length})`);
+    }
+    hydrationManifestChecked = true;
+  }
+
+  // Verify asset-manifest.json declared font/asset files against actual disk bytes when present.
+  const assetManifestPath = join(distDir, 'asset-manifest.json');
+  let assetManifestChecked = false;
+  if (existsSync(assetManifestPath)) {
+    const am = JSON.parse(readFileSync(assetManifestPath, 'utf8'));
+    for (const font of am.fonts ?? []) {
+      if (!font?.file) continue;
+      const fp = join(distDir, font.file);
+      if (!existsSync(fp)) {
+        throw new Error(`asset-manifest.json font file missing: ${font.file}`);
+      }
+      const fBuf = readFileSync(fp);
+      if (typeof font.bytes === 'number' && fBuf.length !== font.bytes) {
+        throw new Error(`asset-manifest.json font bytes mismatch for ${font.file} (${font.bytes} != ${fBuf.length})`);
+      }
+      if (font.sha256) {
+        const fSha = sha256File(fp);
+        if (fSha !== font.sha256) {
+          throw new Error(`asset-manifest.json font sha256 mismatch for ${font.file} (${font.sha256} != ${fSha})`);
+        }
+      }
+    }
+    assetManifestChecked = true;
+  }
+
+  const runtimeDir = join(distDir, 'runtime');
+  const repoWebRuntimeDir = join(repoDir, 'packages/lakeport-cli/web-runtime');
+  const runtimeFiles = {};
+  const driftedRuntimeFiles = [];
+  for (const name of readdirSync(runtimeDir).filter((f) => f.endsWith('.mjs')).sort()) {
+    const distSha = sha256File(join(runtimeDir, name));
+    const repoFile = join(repoWebRuntimeDir, name);
+    const repoSha = existsSync(repoFile) ? sha256File(repoFile) : null;
+    const matchesRepo = repoSha !== null && distSha === repoSha;
+    runtimeFiles[name] = { sha256: distSha, matchesRepo };
+    if (!matchesRepo) driftedRuntimeFiles.push(name);
+  }
+
+  const bundledRenderer = runtimeFiles['dom-renderer.mjs'].sha256;
+  const bundledBoot = runtimeFiles['boot.mjs'].sha256;
 
   return {
     distDir: resolve(distDir),
     wasmBytes: wasmBuf.length,
-    wasmSha256: sha256File(wasmPath),
-    glueSha256: sha256File(join(distDir, 'wasm/app_lp2.js')),
-    cssSha256: sha256File(join(distDir, 'bundle.css')),
-    indexSha256: sha256File(join(distDir, 'index.html')),
+    glueBytes: glueBuf.length,
+    wasmSha256,
+    glueSha256,
+    cssSha256,
+    indexSha256,
     domRendererSha256: bundledRenderer,
-    domRendererMatchesRepo: repoRenderer !== null && bundledRenderer === repoRenderer,
+    domRendererMatchesRepo: runtimeFiles['dom-renderer.mjs'].matchesRepo,
     bootSha256: bundledBoot,
-    bootMatchesRepo: repoBoot !== null && bundledBoot === repoBoot,
+    bootMatchesRepo: runtimeFiles['boot.mjs'].matchesRepo,
+    runtimeFiles,
+    driftedRuntimeFiles,
+    allRuntimeJsMatchesRepo: driftedRuntimeFiles.length === 0,
+    hydrationManifestChecked,
+    assetManifestChecked,
   };
+}
+
+function verifyReceiptAgainstDist(receipt, validation, repoDir) {
+  const outputs = receipt?.outputs;
+  if (!outputs || typeof outputs !== 'object') {
+    throw new Error('bootstrap-receipt.json is missing outputs object');
+  }
+  const outputChecks = [
+    ['wasmSha256', outputs.wasmSha256, validation.wasmSha256],
+    ['wasmBytes', outputs.wasmBytes, validation.wasmBytes],
+    ['glueSha256', outputs.glueSha256, validation.glueSha256],
+    ['cssSha256', outputs.cssSha256, validation.cssSha256],
+    ['indexSha256', outputs.indexSha256, validation.indexSha256],
+    ['domRendererSha256', outputs.domRendererSha256, validation.domRendererSha256],
+    ['bootSha256', outputs.bootSha256, validation.bootSha256],
+  ];
+  for (const [field, expected, actual] of outputChecks) {
+    if (expected !== undefined && expected !== null && expected !== actual) {
+      throw new Error(`bootstrap-receipt.json outputs.${field} mismatch (${expected} != ${actual})`);
+    }
+  }
+  const compJs = receipt?.components?.webRuntimeJs;
+  if (compJs) {
+    if (compJs.dom_renderer_mjs && compJs.dom_renderer_mjs !== validation.domRendererSha256) {
+      throw new Error(`bootstrap-receipt.json components.webRuntimeJs.dom_renderer_mjs mismatch (${compJs.dom_renderer_mjs} != ${validation.domRendererSha256})`);
+    }
+    if (compJs.boot_mjs && compJs.boot_mjs !== validation.bootSha256) {
+      throw new Error(`bootstrap-receipt.json components.webRuntimeJs.boot_mjs mismatch (${compJs.boot_mjs} != ${validation.bootSha256})`);
+    }
+  }
+
+  // Report (non-silently) any drift between receipt component digests and current checkout files.
+  const runtimeCMap = {
+    lakeport_runtime_c: 'packages/lakeport-web/host/lakeport_runtime.c',
+    web_host_c: 'packages/lakeport-host/native/web_host.c',
+    web_projection_c: 'packages/lakeport-host/native/web_projection.c',
+    lp2_wire_native_c: 'packages/lakeport-desktop/linux/lp2_wire_native.c',
+  };
+  const runtimeCDrift = [];
+  for (const [key, rel] of Object.entries(runtimeCMap)) {
+    const expected = receipt?.components?.runtimeC?.[key];
+    const abs = join(repoDir, rel);
+    if (expected && existsSync(abs)) {
+      const actual = sha256File(abs);
+      if (actual !== expected) runtimeCDrift.push({ key, rel, receiptSha256: expected, repoSha256: actual });
+    }
+  }
+  const webRuntimeJsMap = {
+    dom_renderer_mjs: 'packages/lakeport-cli/web-runtime/dom-renderer.mjs',
+    boot_mjs: 'packages/lakeport-cli/web-runtime/boot.mjs',
+    ssg_prerender_mjs: 'packages/lakeport-cli/web-runtime/ssg-prerender.mjs',
+  };
+  const webRuntimeJsDrift = [];
+  for (const [key, rel] of Object.entries(webRuntimeJsMap)) {
+    const expected = receipt?.components?.webRuntimeJs?.[key];
+    const abs = join(repoDir, rel);
+    if (expected && existsSync(abs)) {
+      const actual = sha256File(abs);
+      if (actual !== expected) webRuntimeJsDrift.push({ key, rel, receiptSha256: expected, repoSha256: actual });
+    }
+  }
+  return { runtimeCDrift, webRuntimeJsDrift };
 }
 
 function discoverBaseToolchain(repoDir) {
@@ -141,11 +291,21 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   if (opts.checkOnly) {
     const validation = validateRealDist(outDir, { expectSpa: mode === 'spa', repoDir });
     const receiptPath = join(dirname(outDir), 'bootstrap-receipt.json');
-    const receipt = existsSync(receiptPath) ? JSON.parse(readFileSync(receiptPath, 'utf8')) : null;
-    if (receipt && receipt.outputs?.wasmSha256 && receipt.outputs.wasmSha256 !== validation.wasmSha256) {
-      throw new Error(`bootstrap-receipt.json wasmSha256 mismatch (${receipt.outputs.wasmSha256} != ${validation.wasmSha256})`);
+    const hasReceipt = existsSync(receiptPath);
+    if (opts.requireReceipt && !hasReceipt) {
+      throw new Error(`Missing bootstrap-receipt.json at ${receiptPath}`);
     }
-    return { checked: true, validation, receiptPath: receipt ? receiptPath : null };
+    const receipt = hasReceipt ? JSON.parse(readFileSync(receiptPath, 'utf8')) : null;
+    const repoDrift = receipt ? verifyReceiptAgainstDist(receipt, validation, repoDir) : { runtimeCDrift: [], webRuntimeJsDrift: [] };
+    if (opts.requireRepoParity) {
+      if (!validation.allRuntimeJsMatchesRepo) {
+        throw new Error(`Bundled runtime JS differs from repo checkout: ${validation.driftedRuntimeFiles.join(', ')}`);
+      }
+      if (repoDrift.runtimeCDrift.length > 0) {
+        throw new Error(`Receipt runtime C differs from repo checkout: ${repoDrift.runtimeCDrift.map((d) => d.rel).join(', ')}`);
+      }
+    }
+    return { checked: true, validation, receiptPath: receipt ? receiptPath : null, receipt, repoDrift };
   }
 
   const cliBin = opts.cliBin ?? process.env.LAKEPORT_CLI_BIN ?? join(repoDir, 'packages/lakeport-cli/bin/lakeport');
@@ -154,7 +314,7 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   }
   const closureDir = opts.closureDir ?? process.env.LAKEPORT_CLOSURE_DIR;
   if (!closureDir || !existsSync(closureDir)) {
-    throw new Error(`Real 177-module closure directory not found (${closureDir ?? 'unset'}); pass --closure-dir or set LAKEPORT_CLOSURE_DIR`);
+    throw new Error(`Real closure directory not found (${closureDir ?? 'unset'}); pass --closure-dir or set LAKEPORT_CLOSURE_DIR`);
   }
   const closureArchive = join(closureDir, 'archives/libComponentEntry2Closure.a');
   const closureOleans = join(closureDir, 'lib');
@@ -170,6 +330,10 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
     const availGiB = readMemAvailableGiB();
     if (availGiB !== null && availGiB < 16) {
       throw new Error(`Refusing compile/link: MemAvailable=${availGiB.toFixed(2)} GiB is below 16 GiB safety floor`);
+    }
+    const cgroupGiB = readCgroupHeadroomGiB();
+    if (cgroupGiB !== null && cgroupGiB < 16) {
+      throw new Error(`Refusing compile/link: cgroup headroom=${cgroupGiB.toFixed(2)} GiB is below 16 GiB safety floor`);
     }
   }
 
@@ -254,9 +418,9 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   cpSync(builtWebDir, outDir, { recursive: true });
 
   const validation = validateRealDist(outDir, { expectSpa: mode === 'spa', repoDir });
-  if (!validation.domRendererMatchesRepo || !validation.bootMatchesRepo) {
+  if (!validation.allRuntimeJsMatchesRepo) {
     throw new Error(
-      `Bundled web-runtime mismatch: domRendererMatchesRepo=${validation.domRendererMatchesRepo}, bootMatchesRepo=${validation.bootMatchesRepo}`,
+      `Bundled web-runtime mismatch: driftedRuntimeFiles=${validation.driftedRuntimeFiles.join(', ')}`,
     );
   }
 
@@ -310,6 +474,8 @@ function parseCliArgs(argv) {
     else if (a === '--repo-dir') opts.repoDir = argv[++i];
     else if (a === '--mode') opts.mode = argv[++i];
     else if (a === '--check-only') opts.checkOnly = true;
+    else if (a === '--require-receipt') opts.requireReceipt = true;
+    else if (a === '--require-repo-parity') opts.requireRepoParity = true;
     else if (a === '--skip-mem-check') opts.skipMemCheck = true;
     else throw new Error(`Unknown argument: ${a}`);
   }

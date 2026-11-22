@@ -6,7 +6,8 @@
   - Runtime/codec thread-safety (`2b22b6e0`, [264-runtime-codec-thread-safety-evidence.md](264-runtime-codec-thread-safety-evidence.md)) + C fixes (`29c96834`, [266-runtime-renderer-integration-validation.md](266-runtime-renderer-integration-validation.md))
   - Keyed-placement renderer (`77b6516b`, [265-keyed-placement-optimization.md](265-keyed-placement-optimization.md))
   - CLI `3e7aca69` binary (borrowed read-only for `workspace-board` fixture bootstrap; not rebuilt from HEAD)
-- **Disposition**: **ACCEPTED FOR LINUX WEB PUBLICATION / SSG / CHROMIUM 159 + FIREFOX 159** within bounded owned web scope. Safari/WebKit (macOS/iOS), physical OS IMEs, Windows Edge/WebView2, Android WebView, and non-Linux native runtimes remain explicitly **unrun**; this note does not claim all-platform promotion.
+- **Disposition**: **ACCEPTED FOR LINUX WEB PUBLICATION / SSG / CHROMIUM 159 + FIREFOX 159** within bounded owned web scope (pre-review `22:02Z` dist snapshot). Safari/WebKit (macOS/iOS), physical OS IMEs, Windows Edge/WebView2, Android WebView, and non-Linux native runtimes remain explicitly **unrun**; this note does not claim all-platform promotion.
+- **Post-Review Update**: Independent review & repair ([review-web-dom-composition-bootstrap.md](review-web-dom-composition-bootstrap.md)) fixed 7 `dom-renderer.mjs` preflight/runtime bugs, tightened `bootstrap_workspace_board_dist.mjs` receipt/manifest/cgroup verification, and fixed Blocker 2 (`wireHmrEventSource` newest-candidate supersession during IME composition). Digests in §3 and browser runs in §5 below record the pre-review `22:02Z` snapshot; CLI dist refresh and Chromium/Firefox reruns against the repaired checkout JS are still required.
 
 ---
 
@@ -36,8 +37,8 @@ In [266-runtime-renderer-integration-validation.md](266-runtime-renderer-integra
    - Separate runtime refusal: `moveBefore-rejected` means atomic `moveBefore` threw during commit on a composing node that cannot be relocated without detachment. Earlier operations in the batch may already have mutated DOM; `domMayBePartial` is then true. Preflight cannot predict arbitrary host-method exceptions.
    - Removed silent `node.composing = false` drops and fabricated `#pendingCompositionEnds` callbacks on detachment.
 4. **Fail-closed `LakeportSession` wiring ([boot.mjs](../../packages/lakeport-cli/web-runtime/boot.mjs))**:
-   - `#installed` passes `{ remounting: h.outcome === 'remounting' }` into `this.renderer?.preflight(applied, ...)`.
-   - On preflight refusal, `LakeportSession` records `canonicalDomFailure` with `{ code, reason, domMayBePartial: false }`, queues zero commands/acks, mutates zero DOM nodes, preserves the in-flight browser composition untouched, and fails closed via `#invariant('dom', e)`. This terminates the session; it is not deferred publication or a guarantee that the previous Lean generation remains runnable. Runtime host exceptions after commit starts have a separate partial-DOM boundary.
+   - `#installed` passes `{ remounting: h.outcome === 'remounting' }` into `this.renderer?.preflight(applied, ...)` and `{ preflighted: true }` into the subsequent `commit()` call so preflight runs once.
+   - On preflight refusal, `DomRenderer.preflight()` mutates zero DOM nodes and throws before `commit()`, and `LakeportSession` records `canonicalDomFailure` with `{ code, reason, domMayBePartial: false }` and queues zero commands/acks before invoking `#invariant('dom', e)`. `#invariant('dom', e)` marks the session terminal and, when `client.lifecycle() === READY`, calls `dispose('hostInvariant:dom')` → `renderer.dispose()` → `reset()` (tearing down and clearing `root`; under `mount()`, `onChange` also transitions the shell to `fail()`). This is a fail-closed terminal teardown boundary — **not** deferred publication, live in-place DOM/composition retention across the failure, or a guarantee that the previous Lean generation remains runnable. Runtime host exceptions after `commit()` starts have a separate partial-DOM boundary (`domMayBePartial: true`).
 
 ---
 
@@ -67,9 +68,9 @@ Each input provenance class is recorded separately (in particular, the borrowed 
 |---|---|---|
 | Borrowed `lakeport` CLI binary (`3e7aca69`) | Read-only from `/home/ubuntu/.t3/worktrees/lakeport/t3-678fff31/packages/lakeport-cli/bin/lakeport` (0 diff in `packages/lakeport-cli/src/` vs `b666cb9c`) | `3378f0680f14114bf0e757611afaaa568b68a79ac87e81bb6002bb2cdf39cc71` |
 | `packages/lakeport-web/host/lakeport_runtime.c` | Checkout (`29c96834`/HEAD, untouched) | `a89c14ebd304fc5cd62cf61e583a90f1fa8273df8a4e4bb271dd5388d4d63e53` |
-| `packages/lakeport-web/host/web_host.c` | Checkout (`29c96834`/HEAD, untouched) | `ffc866a319f44f723a8dc54cba81d2ba43e49d65c7ea6f8851f74aa53344eed9` |
-| `packages/lakeport-web/host/web_projection.c` | Checkout (`29c96834`/HEAD, untouched) | `302ece838a9fcf023b57b3d781cc82271bc7e3b6849657dd1ef5492bba19aad4` |
-| `packages/lakeport-web/host/lp2_wire_native.c` | Checkout (`29c96834`/HEAD, untouched) | `909c450f1d23347f45bf2487accfab1912270bbd96d89d725d5d42f2c3f1a040` |
+| `packages/lakeport-host/native/web_host.c` | Checkout (`29c96834`/HEAD, untouched) | `ffc866a319f44f723a8dc54cba81d2ba43e49d65c7ea6f8851f74aa53344eed9` |
+| `packages/lakeport-host/native/web_projection.c` | Checkout (`29c96834`/HEAD, untouched) | `302ece838a9fcf023b57b3d781cc82271bc7e3b6849657dd1ef5492bba19aad4` |
+| `packages/lakeport-desktop/linux/lp2_wire_native.c` | Checkout (`29c96834`/HEAD, untouched) | `909c450f1d23347f45bf2487accfab1912270bbd96d89d725d5d42f2c3f1a040` |
 | [dom-renderer.mjs](../../packages/lakeport-cli/web-runtime/dom-renderer.mjs) | Owned edit (this branch) | `8fc407035f63bce867ca0f2608d5c4b396fb9dac57cf6fdc544fbd7cc8ab317e` |
 | [boot.mjs](../../packages/lakeport-cli/web-runtime/boot.mjs) | Owned narrow edit (this branch) | `1aa76abfbaf01d379e6bab16e6654f6d9be2d1c046add34bc11e537c96397a5c` |
 | [dom_reorder_composition.test.mjs](../../packages/lakeport-cli/tests/dom_reorder_composition.test.mjs) | New owned test suite | `c3b1e5cad93700db284b18dbb3601004e98ed5bc296d4c045647cb91b0ce5455` |

@@ -357,85 +357,172 @@ export class DomRenderer {
     if (composingNodes.length === 0) return;
 
     const FOREIGN_PARENT = Symbol('foreign-parent');
-    const simParentOf = new Map();
-    const simChildrenOf = new Map();
-    const simNativeMounted = new Map();
-    const simTag = new Map();
+    const DETACHED_PARENT = Symbol('detached-parent');
+    const NO_ROOT_NODE = Symbol('no-root-node');
+    const containerProto = this.container ? Object.getPrototypeOf(this.container) : null;
+    const protoHasMoveBefore = typeof containerProto?.moveBefore === 'function';
+    const protoHasGetRootNode = typeof containerProto?.getRootNode === 'function';
+    const rootOf = (el) => (el && typeof el.getRootNode === 'function') ? el.getRootNode() : NO_ROOT_NODE;
+    const ownerDocOf = (el) => el?.ownerDocument ?? null;
+
+    const simExists = new Set();
     const created = new Set();
     const liveComposing = new Set(composingNodes.map(n => n.id));
+    const simLpParentOf = new Map();
+    const simLpChildrenOf = new Map();
+    const simDomParentOf = new Map();
+    const simDomChildrenOf = new Map();
+    const simNativeMounted = new Map();
+    const simTag = new Map();
+    const simConnected = new Map();
+    const simHasGetRootNode = new Map();
+    const simRoot = new Map();
+    const simOwnerDoc = new Map();
 
-    simChildrenOf.set(null, Array.from(this.container.childNodes ?? []).map(c => this.identities.get(c)?.id ?? c));
+    simConnected.set(null, Boolean(this.container?.isConnected));
+    simHasGetRootNode.set(null, typeof this.container?.getRootNode === 'function');
+    simRoot.set(null, rootOf(this.container));
+    simOwnerDoc.set(null, ownerDocOf(this.container));
+    simDomChildrenOf.set(null, Array.from(this.container?.childNodes ?? []).map(c => this.identities.get(c)?.id ?? c));
+
     for (const n of this.nodes.values()) {
-      let actualParent = n.parentId;
+      simExists.add(n.id);
+      simLpParentOf.set(n.id, n.parentId ?? null);
+      simLpChildrenOf.set(n.id, n.lpChildren.slice());
       const pEl = n.el?.parentNode ?? null;
-      if (pEl === this.container) actualParent = null;
+      let domParent = DETACHED_PARENT;
+      if (pEl === this.container) domParent = null;
       else if (pEl !== null) {
         const pNode = this.identities.get(pEl);
-        actualParent = (pNode && this.nodes.get(pNode.id) === pNode) ? pNode.id : FOREIGN_PARENT;
+        domParent = (pNode && this.nodes.get(pNode.id) === pNode) ? pNode.id : FOREIGN_PARENT;
       }
-      simParentOf.set(n.id, actualParent);
+      simDomParentOf.set(n.id, domParent);
       simNativeMounted.set(n.id, Boolean(n.nativeMounted));
       simTag.set(n.id, n.tag);
+      simConnected.set(n.id, Boolean(n.el?.isConnected));
+      simHasGetRootNode.set(n.id, typeof n.el?.getRootNode === 'function');
+      simRoot.set(n.id, rootOf(n.el));
+      simOwnerDoc.set(n.id, ownerDocOf(n.el));
       if (n.kind === 'element' && !n.nativeMounted && n.tag !== 'img' && n.tag !== 'hr') {
-        simChildrenOf.set(n.id, Array.from(n.el.childNodes ?? []).map(c => this.identities.get(c)?.id ?? c));
+        simDomChildrenOf.set(n.id, Array.from(n.el?.childNodes ?? []).map(c => this.identities.get(c)?.id ?? c));
       } else {
-        simChildrenOf.set(n.id, n.lpChildren.slice());
+        simDomChildrenOf.set(n.id, []);
       }
     }
 
+    const isNonDomContainer = (id) => id !== null && Boolean(
+      simNativeMounted.get(id) || simTag.get(id) === 'img' || simTag.get(id) === 'hr',
+    );
+    const hasMoveBefore = (parentId) => {
+      if (parentId === null) return typeof this.container?.moveBefore === 'function';
+      if (created.has(parentId)) return protoHasMoveBefore;
+      return typeof this.nodes.get(parentId)?.el?.moveBefore === 'function';
+    };
+    const propagateDomTreeState = (rootId, connected, rootVal) => {
+      const stack = [rootId];
+      const seen = new Set();
+      while (stack.length) {
+        const id = stack.pop();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        simConnected.set(id, connected);
+        simRoot.set(id, simHasGetRootNode.get(id) ? rootVal : NO_ROOT_NODE);
+        const kids = simDomChildrenOf.get(id);
+        if (kids) {
+          for (const k of kids) if (typeof k === 'number') stack.push(k);
+        }
+      }
+    };
     const subtreeContainsComposing = (rootId) => {
       for (const cid of liveComposing) {
         let cur = cid;
         const seen = new Set();
-        while (cur !== undefined && cur !== null && cur !== FOREIGN_PARENT && !seen.has(cur)) {
+        while (cur !== undefined && cur !== null && cur !== FOREIGN_PARENT && cur !== DETACHED_PARENT && !seen.has(cur)) {
           if (cur === rootId) return true;
           seen.add(cur);
-          cur = simParentOf.get(cur);
+          cur = simDomParentOf.get(cur);
         }
       }
       return false;
     };
-
-    const isDescendant = (candidateId, ancestorId) => {
+    const isDomDescendant = (candidateId, ancestorId) => {
       let cur = candidateId;
       const seen = new Set();
-      while (cur !== undefined && cur !== null && cur !== FOREIGN_PARENT && !seen.has(cur)) {
+      while (cur !== undefined && cur !== null && cur !== FOREIGN_PARENT && cur !== DETACHED_PARENT && !seen.has(cur)) {
         if (cur === ancestorId) return true;
         seen.add(cur);
-        cur = simParentOf.get(cur);
+        cur = simDomParentOf.get(cur);
       }
       return false;
+    };
+    const simCanMoveBefore = (targetParentId, childId) => {
+      if (!hasMoveBefore(targetParentId)) return false;
+      if (!simConnected.get(childId) || !simConnected.get(targetParentId)) return false;
+      if (simDomParentOf.get(childId) === DETACHED_PARENT || childId === targetParentId) return false;
+      if (targetParentId !== null && isDomDescendant(targetParentId, childId)) return false;
+      if (!simHasGetRootNode.get(childId) || !simHasGetRootNode.get(targetParentId)) return false;
+      return simRoot.get(childId) === simRoot.get(targetParentId);
+    };
+    const detachFromDomParent = (id) => {
+      const prevDomParent = simDomParentOf.get(id);
+      if (prevDomParent !== undefined && prevDomParent !== FOREIGN_PARENT && prevDomParent !== DETACHED_PARENT) {
+        const prevKids = simDomChildrenOf.get(prevDomParent);
+        if (prevKids) {
+          const idx = prevKids.indexOf(id);
+          if (idx >= 0) prevKids.splice(idx, 1);
+        }
+      }
+    };
+    const detachFromLpParent = (id) => {
+      const prevLpParent = simLpParentOf.get(id);
+      if (prevLpParent !== undefined && prevLpParent !== null) {
+        const lpKids = simLpChildrenOf.get(prevLpParent);
+        if (lpKids) {
+          const idx = lpKids.indexOf(id);
+          if (idx >= 0) lpKids.splice(idx, 1);
+        }
+      }
     };
 
     const removeSimSubtree = (rootId) => {
-      const prevParent = simParentOf.get(rootId);
-      if (prevParent !== undefined && prevParent !== FOREIGN_PARENT) {
-        const kids = simChildrenOf.get(prevParent);
-        if (kids) {
-          const idx = kids.indexOf(rootId);
-          if (idx >= 0) kids.splice(idx, 1);
-        }
-      }
+      if (!simExists.has(rootId)) return;
+      detachFromLpParent(rootId);
+      detachFromDomParent(rootId);
+      const toRemove = new Set();
       const stack = [rootId];
-      const visited = new Set();
       while (stack.length) {
         const id = stack.pop();
-        if (visited.has(id)) continue;
-        visited.add(id);
-        const kids = simChildrenOf.get(id);
-        if (kids) {
-          for (const k of kids) if (typeof k === 'number') stack.push(k);
+        if (toRemove.has(id) || !simExists.has(id)) continue;
+        toRemove.add(id);
+        const lpKids = simLpChildrenOf.get(id);
+        if (lpKids) {
+          for (const k of lpKids) stack.push(k);
         }
-        const live = this.nodes.get(id);
-        if (live) {
-          for (const k of live.lpChildren) stack.push(k);
+      }
+      for (const id of toRemove) {
+        detachFromDomParent(id);
+        const domKids = simDomChildrenOf.get(id);
+        if (domKids) {
+          for (const k of domKids) {
+            if (typeof k === 'number' && !toRemove.has(k) && simExists.has(k)) {
+              simDomParentOf.set(k, DETACHED_PARENT);
+              propagateDomTreeState(k, false, Symbol('detached-root'));
+            }
+          }
         }
+        simExists.delete(id);
+        created.delete(id);
         liveComposing.delete(id);
-        simParentOf.delete(id);
-        simChildrenOf.delete(id);
+        simLpParentOf.delete(id);
+        simLpChildrenOf.delete(id);
+        simDomParentOf.delete(id);
+        simDomChildrenOf.delete(id);
         simNativeMounted.delete(id);
         simTag.delete(id);
-        created.delete(id);
+        simConnected.delete(id);
+        simHasGetRootNode.delete(id);
+        simRoot.delete(id);
+        simOwnerDoc.delete(id);
       }
     };
 
@@ -446,19 +533,32 @@ export class DomRenderer {
         continue;
       }
       if (op.type === 'createElement' || op.type === 'createText') {
+        if (simExists.has(op.id)) {
+          detachFromLpParent(op.id);
+          detachFromDomParent(op.id);
+        }
+        simExists.add(op.id);
         created.add(op.id);
         liveComposing.delete(op.id);
-        simParentOf.set(op.id, null);
-        simChildrenOf.get(null).push(op.id);
-        simChildrenOf.set(op.id, []);
+        simLpParentOf.set(op.id, null);
+        simLpChildrenOf.set(op.id, []);
+        simDomParentOf.set(op.id, null);
+        simDomChildrenOf.get(null).push(op.id);
+        simDomChildrenOf.set(op.id, []);
         simTag.set(op.id, this.#tagFor(CREATE_KIND[op.type], null, op.props));
         simNativeMounted.set(
           op.id,
           Boolean(op.props?.content?.kind === 'nativeView' && op.props.content.viewType && this.#resolveNativeView(op.props.content.viewType)),
         );
+        simConnected.set(op.id, Boolean(simConnected.get(null)));
+        simHasGetRootNode.set(op.id, protoHasGetRootNode);
+        simRoot.set(op.id, protoHasGetRootNode ? simRoot.get(null) : NO_ROOT_NODE);
+        simOwnerDoc.set(op.id, this.document ?? simOwnerDoc.get(null));
         continue;
       }
       if (op.type === 'setElement') {
+        if (!simExists.has(op.id)) continue;
+        const wasNative = Boolean(simNativeMounted.get(op.id));
         const willMountNative = Boolean(
           op.props?.content?.kind === 'nativeView' &&
           op.props.content.viewType &&
@@ -472,98 +572,132 @@ export class DomRenderer {
           );
         }
         simNativeMounted.set(op.id, willMountNative);
+        if (willMountNative) {
+          const domKids = simDomChildrenOf.get(op.id) ?? [];
+          for (const k of domKids) {
+            if (typeof k === 'number' && simExists.has(k)) {
+              simDomParentOf.set(k, DETACHED_PARENT);
+              propagateDomTreeState(k, false, Symbol('detached-root'));
+            }
+          }
+          simDomChildrenOf.set(op.id, []);
+        } else if (wasNative && op.props?.content?.kind === 'nativeView' && simTag.get(op.id) !== 'img') {
+          const restored = [];
+          for (const cid of simLpChildrenOf.get(op.id) ?? []) {
+            if (!simExists.has(cid)) continue;
+            detachFromDomParent(cid);
+            simDomParentOf.set(cid, op.id);
+            restored.push(cid);
+            propagateDomTreeState(cid, Boolean(simConnected.get(op.id)), simRoot.get(op.id));
+          }
+          simDomChildrenOf.set(op.id, restored);
+        }
         continue;
       }
       if (op.type === 'place') {
-        if (!this.nodes.has(op.id) && !created.has(op.id)) continue;
+        if (!simExists.has(op.id)) continue;
         const targetParentId = op.parent;
-        if (targetParentId !== null && !this.nodes.has(targetParentId) && !created.has(targetParentId)) continue;
-        const curParentId = simParentOf.get(op.id);
+        if (targetParentId !== null && !simExists.has(targetParentId)) continue;
+        const curDomParentId = simDomParentOf.get(op.id);
         const hasComposing = subtreeContainsComposing(op.id);
         if (hasComposing) {
-          if (targetParentId !== null && isDescendant(targetParentId, op.id)) {
+          if (targetParentId !== null && isDomDescendant(targetParentId, op.id)) {
             throw this.#compositionRefusal(
               'ancestor-cycle-unsupported',
               op,
               'Cannot move an actively composing subtree into its own descendant',
             );
           }
-          if (targetParentId !== null && (simNativeMounted.get(targetParentId) || simTag.get(targetParentId) === 'img' || simTag.get(targetParentId) === 'hr')) {
+          if (isNonDomContainer(targetParentId)) {
             throw this.#compositionRefusal(
               'native-or-void-container',
               op,
               'Cannot place an actively composing subtree into a native-mounted or void container',
             );
           }
-          const targetKids = simChildrenOf.get(targetParentId) ?? [];
+          const targetKids = simDomChildrenOf.get(targetParentId) ?? [];
           const clamped = Math.max(0, op.index);
-          const curPos = curParentId === targetParentId ? targetKids.indexOf(op.id) : -1;
+          const curPos = curDomParentId === targetParentId ? targetKids.indexOf(op.id) : -1;
           if (curPos >= 0) {
             const targetIdx = Math.min(clamped, targetKids.length - 1);
-            if (targetIdx !== curPos) {
-              const el = this.nodes.get(op.id)?.el ?? null;
-              const parentEl = targetParentId === null ? this.container : (this.nodes.get(targetParentId)?.el ?? null);
-              const canAtomic = Boolean(el && parentEl && this.#canUseMoveBefore(parentEl, el, null))
-                || Boolean(created.has(targetParentId) && el && this.#canUseMoveBefore(this.container, el, null));
-              if (!canAtomic) {
-                const start = curPos < targetIdx ? curPos + 1 : targetIdx;
-                const end = curPos < targetIdx ? targetIdx : curPos - 1;
-                for (let i = start; i <= end; i++) {
-                  const sibId = targetKids[i];
-                  if (typeof sibId === 'number' && subtreeContainsComposing(sibId)) {
-                    throw this.#compositionRefusal(
-                      'conflicting-composing-siblings',
-                      op,
-                      'Cannot reorder two simultaneously composing siblings without Element.prototype.moveBefore',
-                    );
-                  }
+            if (targetIdx !== curPos && !simCanMoveBefore(targetParentId, op.id)) {
+              const start = curPos < targetIdx ? curPos + 1 : targetIdx;
+              const end = curPos < targetIdx ? targetIdx : curPos - 1;
+              for (let i = start; i <= end; i++) {
+                const sib = targetKids[i];
+                const sibComposing = typeof sib === 'number'
+                  ? subtreeContainsComposing(sib)
+                  : this.#subtreeHasComposing(sib);
+                if (sibComposing) {
+                  throw this.#compositionRefusal(
+                    'conflicting-composing-siblings',
+                    op,
+                    'Cannot reorder two simultaneously composing siblings without Element.prototype.moveBefore',
+                  );
                 }
               }
             }
           } else {
-            const el = this.nodes.get(op.id)?.el ?? this.container;
-            const parentEl = targetParentId === null
-              ? this.container
-              : (this.nodes.get(targetParentId)?.el ?? (created.has(targetParentId) ? this.container : null));
-            const sameRoot = (typeof el?.getRootNode === 'function' && typeof parentEl?.getRootNode === 'function')
-              ? el.getRootNode() === parentEl.getRootNode()
-              : (el?.ownerDocument ?? null) === (parentEl?.ownerDocument ?? null);
-            if (!sameRoot) {
+            const bothConnected = Boolean(simConnected.get(op.id) && simConnected.get(targetParentId) && curDomParentId !== DETACHED_PARENT);
+            const hasBothGetRoot = Boolean(simHasGetRootNode.get(op.id) && simHasGetRootNode.get(targetParentId));
+            const sameRoot = hasBothGetRoot
+              ? simRoot.get(op.id) === simRoot.get(targetParentId)
+              : simOwnerDoc.get(op.id) === simOwnerDoc.get(targetParentId);
+            if (bothConnected && !sameRoot) {
               throw this.#compositionRefusal(
                 'cross-root-no-moveBefore',
                 op,
                 'Cannot reparent an actively composing subtree across different root trees',
               );
             }
-            if (typeof parentEl?.moveBefore !== 'function') {
+            if (!hasMoveBefore(targetParentId)) {
               throw this.#compositionRefusal(
                 'cross-parent-no-moveBefore',
                 op,
                 'Cannot reparent an actively composing subtree across parents without Element.prototype.moveBefore',
               );
             }
-            if (!el?.isConnected || !parentEl?.isConnected) {
+            if (!bothConnected) {
               throw this.#compositionRefusal(
                 'disconnected-moveBefore-unavailable',
                 op,
                 'Cannot reparent an actively composing subtree while disconnected without atomic moveBefore',
               );
             }
+            if (!hasBothGetRoot) {
+              throw this.#compositionRefusal(
+                'cross-root-no-moveBefore',
+                op,
+                'Cannot verify same-root moveBefore preconditions without Node.prototype.getRootNode',
+              );
+            }
           }
         }
-        if (curParentId !== undefined && curParentId !== FOREIGN_PARENT) {
-          const prevKids = simChildrenOf.get(curParentId);
-          if (prevKids) {
-            const prevIdx = prevKids.indexOf(op.id);
-            if (prevIdx >= 0) prevKids.splice(prevIdx, 1);
-          }
+        const prevLpParent = simLpParentOf.get(op.id);
+        if (prevLpParent !== undefined && prevLpParent !== null && prevLpParent !== targetParentId) {
+          detachFromLpParent(op.id);
         }
-        simParentOf.set(op.id, targetParentId);
-        if (targetParentId === null || !(simNativeMounted.get(targetParentId) || simTag.get(targetParentId) === 'img' || simTag.get(targetParentId) === 'hr')) {
-          let targetKids = simChildrenOf.get(targetParentId);
-          if (!targetKids) { targetKids = []; simChildrenOf.set(targetParentId, targetKids); }
+        simLpParentOf.set(op.id, targetParentId);
+        if (targetParentId !== null) {
+          let lpKids = simLpChildrenOf.get(targetParentId);
+          if (!lpKids) { lpKids = []; simLpChildrenOf.set(targetParentId, lpKids); }
+          const curLpIdx = lpKids.indexOf(op.id);
+          if (curLpIdx >= 0) lpKids.splice(curLpIdx, 1);
+          const lpInsertIdx = Math.min(Math.max(0, op.index), lpKids.length);
+          lpKids.splice(lpInsertIdx, 0, op.id);
+        }
+
+        detachFromDomParent(op.id);
+        if (isNonDomContainer(targetParentId)) {
+          simDomParentOf.set(op.id, DETACHED_PARENT);
+          propagateDomTreeState(op.id, false, Symbol('detached-root'));
+        } else {
+          simDomParentOf.set(op.id, targetParentId);
+          let targetKids = simDomChildrenOf.get(targetParentId);
+          if (!targetKids) { targetKids = []; simDomChildrenOf.set(targetParentId, targetKids); }
           const insertIdx = Math.min(Math.max(0, op.index), targetKids.length);
           targetKids.splice(insertIdx, 0, op.id);
+          propagateDomTreeState(op.id, Boolean(simConnected.get(targetParentId)), simRoot.get(targetParentId));
         }
       }
     }
@@ -589,8 +723,8 @@ export class DomRenderer {
     }
     if (!options?.remounting) this.#preflightCompositionSafety(applied);
   }
-  commit(applied) {
-    this.preflight(applied);
+  commit(applied, options = null) {
+    if (!options?.preflighted) this.preflight(applied, options);
     if(this.stats.commits===0 && this.ssgRoute()!==null) return this.hydrate(applied);
     const before=this.#snapshotFlip();
     this.#pendingFocus.length = 0;
@@ -1209,6 +1343,23 @@ export class DomRenderer {
       }
       case 'place': {
         const n = this.#need(op.id);
+        if (op.parent === null) {
+          this.#moveDomChild(this.container, n.el, op.index);
+        } else {
+          const pNode = this.#need(op.parent);
+          if (pNode.nativeMounted || pNode.tag === 'img' || pNode.tag === 'hr') {
+            if (this.#subtreeHasComposing(n.el)) {
+              throw this.#compositionRefusal(
+                'native-or-void-container',
+                op,
+                'Cannot place an actively composing subtree into a native-mounted or void container',
+              );
+            }
+            if (n.el.parentNode) n.el.remove();
+          } else {
+            this.#moveDomChild(pNode.el, n.el, op.index);
+          }
+        }
         if (n.parentId !== undefined && n.parentId !== null && n.parentId !== op.parent) {
           const prevParent = this.nodes.get(n.parentId);
           if (prevParent) {
@@ -1217,18 +1368,13 @@ export class DomRenderer {
           }
         }
         n.parentId = op.parent;
-        if (op.parent === null) {
-          this.#moveDomChild(this.container, n.el, op.index);
-        } else {
-          const pNode = this.#need(op.parent);
-          const curIdx = pNode.lpChildren.indexOf(n.id);
-          if (curIdx >= 0) pNode.lpChildren.splice(curIdx, 1);
-          const insertIdx = Math.min(Math.max(0, op.index), pNode.lpChildren.length);
-          pNode.lpChildren.splice(insertIdx, 0, n.id);
-          if (pNode.nativeMounted || pNode.tag === 'img' || pNode.tag === 'hr') {
-            if (n.el.parentNode) n.el.remove();
-          } else {
-            this.#moveDomChild(pNode.el, n.el, op.index);
+        if (op.parent !== null) {
+          const pNode = this.nodes.get(op.parent);
+          if (pNode) {
+            const curIdx = pNode.lpChildren.indexOf(n.id);
+            if (curIdx >= 0) pNode.lpChildren.splice(curIdx, 1);
+            const insertIdx = Math.min(Math.max(0, op.index), pNode.lpChildren.length);
+            pNode.lpChildren.splice(insertIdx, 0, n.id);
           }
         }
         break;
@@ -1356,9 +1502,11 @@ export class DomRenderer {
 
       if (elHasComposing && interveningHasComposing) {
         throw this.#compositionRefusal(
-          'conflicting-composing-siblings',
+          moveBeforeRejected ? 'moveBefore-rejected' : 'conflicting-composing-siblings',
           { type: 'place', index },
-          'Cannot reorder two simultaneously composing siblings without Element.prototype.moveBefore',
+          moveBeforeRejected
+            ? 'Element.prototype.moveBefore threw during composing same-parent move and anchored fallback is blocked by another composing sibling'
+            : 'Cannot reorder two simultaneously composing siblings without Element.prototype.moveBefore',
         );
       }
 
@@ -1397,16 +1545,20 @@ export class DomRenderer {
     }
 
     if (elHasComposing && el.parentNode !== null) {
-      const sameRoot = (typeof el.getRootNode === 'function' && typeof parent.getRootNode === 'function')
+      const bothConnected = Boolean(el.isConnected && parent.isConnected);
+      const hasBothGetRoot = typeof el.getRootNode === 'function' && typeof parent.getRootNode === 'function';
+      const sameRoot = hasBothGetRoot
         ? el.getRootNode() === parent.getRootNode()
         : (el.ownerDocument ?? null) === (parent.ownerDocument ?? null);
       const reason = moveBeforeRejected
         ? 'moveBefore-rejected'
-        : (!sameRoot
+        : ((bothConnected && !sameRoot)
           ? 'cross-root-no-moveBefore'
           : (typeof parent.moveBefore !== 'function'
             ? 'cross-parent-no-moveBefore'
-            : 'disconnected-moveBefore-unavailable'));
+            : (!bothConnected
+              ? 'disconnected-moveBefore-unavailable'
+              : 'cross-root-no-moveBefore')));
       throw this.#compositionRefusal(
         reason,
         { type: 'place', index },
@@ -1679,6 +1831,13 @@ export class DomRenderer {
     }
     const rawProps = n.props.wire;
     const props = n.props.content.properties;
+    if (this.#subtreeHasComposing(n.el)) {
+      throw this.#compositionRefusal(
+        'native-view-mount-detaches-composing',
+        { type: 'setElement', id: n.id },
+        'Cannot mount a native view over an actively composing input without detaching it',
+      );
+    }
     if (n.nativeMounted && (n.nativeMounted.viewType !== viewType || n.nativeMounted.def !== viewDef)) {
       this.#unmountNativeView(n, false);
     }

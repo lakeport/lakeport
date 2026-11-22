@@ -611,6 +611,416 @@ describe('[unit / synthetic DOM + canonical C host] prior-publication refusal fo
     assert.equal(session.renderer.stats.commits, commitsBefore, 'preflight refusal must happen before commit()');
     assert.equal(session.renderer.stats.moved, movedBefore, 'preflight refusal must execute ZERO DOM moves');
     assert.ok(session.terminal?.reason?.startsWith('hostInvariant:dom:'));
+    assert.equal(session.disposed, true, 'terminal #invariant(dom) disposes the session');
+    assert.equal(root.childNodes.length, 0, 'dispose() clears container (fail-closed teardown, not in-place retention)');
+    assert.equal(inputEl.isConnected, false, 'session disposal detaches DOM after preflight refusal');
     assert.equal(inputEl.value, 'abcかな', 'unreported composing draft is never overwritten');
+  });
+
+  test('mid-commit nativeViews registry mutation cannot silently detach a composing input, and preflight never invokes native view factories', () => {
+    const { doc, root } = makeDocAndContainer();
+    const views = createNativeViewRegistry();
+    let triggerMounts = 0;
+    let lateMounts = 0;
+    let compEnds = 0;
+    const renderer = new DomRenderer(root, {
+      document: doc,
+      nativeViews: views,
+      onCompositionEnd: () => { compEnds++; },
+    });
+
+    renderer.commit([
+      { op: { type: 'createElement', id: 1, props: nativeViewProps('trigger-widget', 'w0') } },
+      { op: { type: 'createElement', id: 2, props: nativeViewProps('late-widget', 'w0') } },
+      { op: { type: 'createElement', id: 3, props: inputProps('draft') } },
+      { op: { type: 'place', id: 1, parent: null, index: 0 } },
+      { op: { type: 'place', id: 2, parent: null, index: 1 } },
+      { op: { type: 'place', id: 3, parent: 2, index: 0 } },
+    ]);
+    // Register trigger-widget AFTER initial commit; late-widget is still unregistered so preflight sees null for node 2.
+    views.register('trigger-widget', {
+      mount() {
+        triggerMounts++;
+        // Mutate registry mid-commit after preflight already ran.
+        views.register('late-widget', {
+          mount() { lateMounts++; },
+        });
+      },
+    });
+    assert.equal(triggerMounts, 0);
+    assert.equal(lateMounts, 0);
+
+    const inp = renderer.element(3);
+    inp.focus();
+    inp.dispatchEvent(createEvent('compositionstart'));
+
+    // First verify preflight alone on a valid nativeView never invokes mount().
+    renderer.preflight([
+      { op: { type: 'setElement', id: 1, props: nativeViewProps('trigger-widget', 'w1'), valueWrite: [0] } },
+    ]);
+    assert.equal(triggerMounts, 0, 'preflight must never call native view mount()');
+
+    // Now commit: op 1 mounts trigger-widget which registers late-widget; op 2 tries to mount late-widget over composing input 3.
+    assert.throws(
+      () => renderer.commit([
+        { op: { type: 'setElement', id: 1, props: nativeViewProps('trigger-widget', 'w1'), valueWrite: [0] } },
+        { op: { type: 'setElement', id: 2, props: nativeViewProps('late-widget', 'w2'), valueWrite: [0] } },
+      ]),
+      (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'native-view-mount-detaches-composing',
+    );
+    assert.equal(triggerMounts, 1);
+    assert.equal(lateMounts, 0, 'late-widget mount must be refused before detaching composing child');
+    assert.equal(inp.parentNode, renderer.element(2), 'composing input stays attached');
+    assert.equal(renderer.node(3).composing, true);
+    assert.equal(compEnds, 0);
+
+    // Also guard place() into a parent that became nativeMounted mid-commit.
+    const views2 = createNativeViewRegistry();
+    const { doc: doc2, root: root2 } = makeDocAndContainer();
+    const ren2 = new DomRenderer(root2, { document: doc2, nativeViews: views2 });
+    ren2.commit([
+      { op: { type: 'createElement', id: 1, props: nativeViewProps('trigger-b', 'w0') } },
+      { op: { type: 'createElement', id: 2, props: nativeViewProps('late-container', 'w0') } },
+      { op: { type: 'createElement', id: 3, props: divProps() } },
+      { op: { type: 'createElement', id: 4, props: inputProps('x') } },
+      { op: { type: 'place', id: 1, parent: null, index: 0 } },
+      { op: { type: 'place', id: 2, parent: null, index: 1 } },
+      { op: { type: 'place', id: 3, parent: null, index: 2 } },
+      { op: { type: 'place', id: 4, parent: 3, index: 0 } },
+    ]);
+    views2.register('trigger-b', {
+      mount() {
+        views2.register('late-container', { mount() {} });
+      },
+    });
+    const inp2 = ren2.element(4);
+    inp2.dispatchEvent(createEvent('compositionstart'));
+    const p2 = ren2.element(2);
+    for (const el of [root2, ren2.element(1), p2, ren2.element(3), inp2]) el.getRootNode = () => doc2;
+    p2.moveBefore = function (child, ref) { this.insertBefore(child, ref); };
+    assert.throws(
+      () => ren2.commit([
+        { op: { type: 'setElement', id: 1, props: nativeViewProps('trigger-b', 'w1'), valueWrite: [0] } },
+        { op: { type: 'setElement', id: 2, props: nativeViewProps('late-container', 'w2'), valueWrite: [0] } },
+        { op: { type: 'place', id: 4, parent: 2, index: 0 } },
+      ]),
+      (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'native-or-void-container',
+    );
+    assert.equal(inp2.parentNode, ren2.element(3), 'composing input must not be removed into late native container');
+    assert.equal(ren2.node(4).parentId, 3);
+  });
+
+  test('preflight counterexamples: place-out-then-remove-old-parent, ID reuse after remove+create, dynamic disconnect/reconnect, created parent, and getRootNode mismatch', () => {
+    const installMoveBefore = (el, rootObj) => {
+      el.getRootNode = () => rootObj;
+      el.moveBefore = function (child, ref) { this.insertBefore(child, ref); };
+    };
+
+    // Counterexample 1 (D2): place composing input 3 out of div 1 into div 2, then remove(1), then place(3, img 4).
+    // Previously removeSimSubtree(1) read stale live.lpChildren and erased 3 from liveComposing, falsely admitting op 3.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: divProps() } },
+        { op: { type: 'createElement', id: 3, props: inputProps('x') } },
+        { op: { type: 'createElement', id: 4, props: imgProps() } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: null, index: 1 } },
+        { op: { type: 'place', id: 4, parent: null, index: 2 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+      ]);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3), ren.element(4)]) el.getRootNode = () => doc;
+      installMoveBefore(ren.element(2), doc);
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      assert.throws(
+        () => ren.commit([
+          { op: { type: 'place', id: 3, parent: 2, index: 0 } },
+          { op: { type: 'remove', id: 1 } },
+          { op: { type: 'place', id: 3, parent: 4, index: 0 } },
+        ]),
+        (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'native-or-void-container',
+      );
+      assert.ok(ren.node(1), 'div 1 must NOT be removed because preflight refused before DOM mutation');
+      assertTreeMatchesDom(ren, 1, [3]);
+      assertTreeMatchesDom(ren, 2, []);
+    }
+
+    // Counterexample 2 (D3): remove(2) (had moveBefore) + createElement(2) (no prototype moveBefore) + place(3, 2).
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: divProps() } },
+        { op: { type: 'createElement', id: 3, props: inputProps('x') } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: null, index: 1 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+      ]);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3)]) el.getRootNode = () => doc;
+      installMoveBefore(ren.element(2), doc);
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      const oldDiv2 = ren.element(2);
+      assert.throws(
+        () => ren.commit([
+          { op: { type: 'remove', id: 2 } },
+          { op: { type: 'createElement', id: 2, props: divProps() } },
+          { op: { type: 'place', id: 3, parent: 2, index: 0 } },
+        ]),
+        (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'cross-parent-no-moveBefore',
+      );
+      assert.equal(ren.element(2), oldDiv2, 'preflight must refuse before removing/recreating id 2');
+      assertTreeMatchesDom(ren, 1, [3]);
+    }
+
+    // Counterexample 3 (D4 false admission): div 2 is disconnected under img 4 in op 1, then composing input 3 placed into div 2 in op 2.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: divProps() } },
+        { op: { type: 'createElement', id: 3, props: inputProps('x') } },
+        { op: { type: 'createElement', id: 4, props: imgProps() } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: null, index: 1 } },
+        { op: { type: 'place', id: 4, parent: null, index: 2 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+      ]);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3), ren.element(4)]) el.getRootNode = () => doc;
+      installMoveBefore(ren.element(2), doc);
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      assert.throws(
+        () => ren.commit([
+          { op: { type: 'place', id: 2, parent: 4, index: 0 } },
+          { op: { type: 'place', id: 3, parent: 2, index: 0 } },
+        ]),
+        (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'disconnected-moveBefore-unavailable',
+      );
+      assert.equal(ren.element(2).isConnected, true, 'div 2 must stay connected (zero DOM mutation before refusal)');
+      assertTreeMatchesDom(ren, 1, [3]);
+    }
+
+    // Counterexample 4 (D4 false refusal): div 2 starts disconnected under img 4, op 1 reconnects div 2 into root, op 2 moves composing input 3 into div 2 via moveBefore.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: divProps() } },
+        { op: { type: 'createElement', id: 3, props: inputProps('x') } },
+        { op: { type: 'createElement', id: 4, props: imgProps() } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 4, parent: null, index: 1 } },
+        { op: { type: 'place', id: 2, parent: 4, index: 0 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+      ]);
+      assert.equal(ren.element(2).isConnected, false);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3), ren.element(4)]) {
+        el.getRootNode = () => (el.isConnected ? doc : el);
+      }
+      ren.element(2).moveBefore = function (child, ref) { this.insertBefore(child, ref); };
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      ren.commit([
+        { op: { type: 'place', id: 2, parent: null, index: 2 } },
+        { op: { type: 'place', id: 3, parent: 2, index: 0 } },
+      ]);
+      assert.equal(ren.element(2).isConnected, true);
+      assertTreeMatchesDom(ren, 2, [3]);
+      assert.equal(ren.stats.movedAtomic, 1);
+      assert.equal(ren.node(3).composing, true);
+    }
+
+    // Counterexample 5 (D4 getRootNode mismatch): moveBefore exists on parent and both connected, but getRootNode is absent -> preflight must refuse BEFORE commit.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: divProps() } },
+        { op: { type: 'createElement', id: 3, props: inputProps('x') } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: null, index: 1 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+      ]);
+      ren.element(2).moveBefore = function (child, ref) { this.insertBefore(child, ref); };
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      const commitsBefore = ren.stats.commits;
+      assert.throws(
+        () => ren.commit([
+          { op: { type: 'createElement', id: 9, props: divProps() } },
+          { op: { type: 'place', id: 3, parent: 2, index: 0 } },
+        ]),
+        (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'cross-root-no-moveBefore',
+      );
+      assert.equal(ren.node(9), null, 'preflight must refuse before executing earlier ops when getRootNode is absent');
+      assert.equal(ren.stats.commits, commitsBefore);
+    }
+  });
+
+  test('runtime moveBefore throw: preserves lpChildren/parentId, falls back safely on same-parent non-conflicting move, reports moveBefore-rejected on same-parent conflicting move, and sets domMayBePartial=true in LakeportSession', () => {
+    // 1. Same-parent throw without conflicting composing sibling -> anchored fallback succeeds without detach.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: inputProps('a') } },
+        { op: { type: 'createElement', id: 3, props: divProps() } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: 1, index: 0 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 1 } },
+      ]);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3)]) el.getRootNode = () => doc;
+      ren.element(1).moveBefore = () => { throw new Error('HierarchyRequestError'); };
+      ren.element(2).dispatchEvent(createEvent('compositionstart'));
+
+      ren.commit([{ op: { type: 'place', id: 2, parent: 1, index: 1 } }]);
+      assertTreeMatchesDom(ren, 1, [3, 2]);
+      assert.equal(ren.stats.movedFallbackAnchored, 1);
+      assert.equal(ren.node(2).composing, true);
+    }
+
+    // 2. Same-parent throw WITH conflicting composing sibling -> throws moveBefore-rejected and keeps lpChildren/DOM consistent.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: inputProps('a') } },
+        { op: { type: 'createElement', id: 3, props: inputProps('b') } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: 1, index: 0 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 1 } },
+      ]);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3)]) el.getRootNode = () => doc;
+      ren.element(1).moveBefore = () => { throw new Error('HierarchyRequestError'); };
+      ren.element(2).dispatchEvent(createEvent('compositionstart'));
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      assert.throws(
+        () => ren.commit([{ op: { type: 'place', id: 2, parent: 1, index: 1 } }]),
+        (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'moveBefore-rejected',
+      );
+      assertTreeMatchesDom(ren, 1, [2, 3]);
+    }
+
+    // 3. Cross-parent throw in single op leaves parentId and lpChildren completely unmutated (D5).
+    {
+      const { doc, root } = makeDocAndContainer();
+      const ren = new DomRenderer(root, { document: doc });
+      ren.commit([
+        { op: { type: 'createElement', id: 1, props: divProps() } },
+        { op: { type: 'createElement', id: 2, props: divProps() } },
+        { op: { type: 'createElement', id: 3, props: inputProps('x') } },
+        { op: { type: 'place', id: 1, parent: null, index: 0 } },
+        { op: { type: 'place', id: 2, parent: null, index: 1 } },
+        { op: { type: 'place', id: 3, parent: 1, index: 0 } },
+      ]);
+      for (const el of [root, ren.element(1), ren.element(2), ren.element(3)]) el.getRootNode = () => doc;
+      ren.element(2).moveBefore = () => { throw new Error('HierarchyRequestError'); };
+      ren.element(3).dispatchEvent(createEvent('compositionstart'));
+
+      assert.throws(
+        () => ren.commit([{ op: { type: 'place', id: 3, parent: 2, index: 0 } }]),
+        (err) => err.code === 'ERR_COMPOSITION_MOVE_UNSUPPORTED' && err.reason === 'moveBefore-rejected',
+      );
+      assertTreeMatchesDom(ren, 1, [3]);
+      assertTreeMatchesDom(ren, 2, []);
+    }
+
+    // 4. Multi-op batch in LakeportSession where op 1 mutates DOM and op 2 hits runtime moveBefore-rejected -> domMayBePartial=true.
+    {
+      const { doc, root } = makeDocAndContainer();
+      const epoch = { owner: 42, lifetime: 1, reload: 1 };
+      function encodeReply(ops, seq, gen) {
+        const header = {
+          tag: W.TAG.header,
+          numbers: [1, 0, epoch.owner, epoch.lifetime, epoch.reload, gen, gen, seq + 1, 1, 0, 1, gen, 0, 0, 0, 0, 1, 0],
+          texts: [],
+        };
+        return {
+          pub: W.encodeRawFrame({ schemaVersion: W.SCHEMA_VERSION, records: [header, ...ops.map(opRecord)] }),
+          held: emptyHeld(seq, gen),
+        };
+      }
+      const mod = createMockRuntime({
+        root: {
+          create: () => ({ ok: true, ctx: { gen: 0 } }),
+          step(ctx, reqBytes) {
+            const req = fixtureRequest(reqBytes);
+            const seq = req.transportSeq;
+            const gen = ctx.gen + 1;
+            if (req.payload.type === 'initialize') {
+              return {
+                kind: 3,
+                next: { gen },
+                ...encodeReply([
+                  { type: 'createElement', id: 1, props: dto([0, 0]) },
+                  { type: 'createElement', id: 2, props: dto([0, 0]) },
+                  { type: 'createElement', id: 3, props: dto([2, 'abc', null, '', 0]) },
+                  { type: 'createText', id: 4, value: 'before' },
+                  { type: 'place', id: 1, parent: null, index: 0 },
+                  { type: 'place', id: 2, parent: null, index: 1 },
+                  { type: 'place', id: 3, parent: 1, index: 0 },
+                  { type: 'place', id: 4, parent: 1, index: 1 },
+                ], seq, gen),
+              };
+            }
+            if (req.payload.type === 'named') {
+              return {
+                kind: 3,
+                next: { gen },
+                ...encodeReply([
+                  { type: 'setText', id: 4, value: 'mutated-before-throw' },
+                  { type: 'place', id: 3, parent: 2, index: 0 },
+                ], seq, gen),
+              };
+            }
+            const header = {
+              tag: W.TAG.header,
+              numbers: [2, 0, epoch.owner, epoch.lifetime, epoch.reload, ctx.gen, ctx.gen, seq + 1, 0, ctx.gen, 0, 0, 0, 0, 0, 0, 1, 0],
+              texts: [],
+            };
+            return {
+              kind: 3,
+              next: ctx,
+              pub: W.encodeRawFrame({ schemaVersion: W.SCHEMA_VERSION, records: [header] }),
+              held: new Uint8Array(0),
+            };
+          },
+        },
+      });
+      const session = new LakeportSession({
+        client: modelAttachRuntime(mod),
+        container: root,
+        document: doc,
+        config: { hostEpoch: epoch },
+      });
+      assert.equal(session.start().class, 'installed');
+      const p1 = session.renderer.element(1);
+      const p2 = session.renderer.element(2);
+      const inp = session.renderer.element(3);
+      const txt = session.renderer.element(4);
+      for (const el of [root, p1, p2, inp, txt]) el.getRootNode = () => doc;
+      p2.moveBefore = () => { throw new Error('HierarchyRequestError'); };
+      inp.dispatchEvent(createEvent('compositionstart'));
+
+      const r = session.send({ type: 'named', messageId: 7, bytes: new Uint8Array(0) });
+      assert.equal(r.class, 'hostInvariant');
+      assert.equal(r.kind, 'dom');
+      assert.equal(session.canonicalDomFailure.domMayBePartial, true, 'runtime moveBefore throw occurs during commit after op 1 ran');
+      assert.equal(session.canonicalDomFailure.reason, 'moveBefore-rejected');
+      assert.equal(txt.nodeValue, 'mutated-before-throw', 'op 1 visibly executed before op 2 threw');
+      assert.equal(session.stats.commands, 0);
+      assert.equal(session.disposed, true);
+    }
   });
 });
