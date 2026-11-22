@@ -58,6 +58,7 @@ import {
 
 import {
   createStreamingWasmHook,
+  instantiateWasmModule,
   HydrationScheduler,
   validateHydrationPlan,
 } from './hydration-scheduler.mjs';
@@ -77,6 +78,7 @@ export {
   registerNativeView,
   unregisterNativeView,
   createStreamingWasmHook,
+  instantiateWasmModule,
   HydrationScheduler,
   validateHydrationPlan,
 };
@@ -282,6 +284,7 @@ export function buildMountCommit(mirror) {
 
 let nextInstanceSeq = 0;
 const sessionsByContainer = new WeakMap();
+const pendingMountsByContainer = new WeakMap();
 const sessionsById = new Map();
 const activeSessions = new Set();
 
@@ -310,6 +313,13 @@ export function listSessions() {
 }
 
 export function unmount(target, reason = 'unmount') {
+  if (target && typeof target === 'object' && !(target instanceof LakeportSession)) {
+    const pending = pendingMountsByContainer.get(target);
+    if (pending) {
+      pendingMountsByContainer.delete(target);
+      pending.abort('unmount', reason);
+    }
+  }
   const session = target instanceof LakeportSession ? target : getSession(target);
   if (!session) return null;
   return session.dispose(reason);
@@ -677,6 +687,7 @@ export class LakeportSession {
     }
     this.#closeHmrEventSource();
     this.#cancelPendingEffects();
+    try { this.hydrationScheduler?.dispose?.(); } catch { /* ignore scheduler dispose errors */ }
     const cleanups = this.#cleanups.splice(0);
     for (const fn of cleanups) {
       try { fn(); } catch { /* ignore cleanup errors */ }
@@ -1997,7 +2008,21 @@ export async function mount(options = {}) {
   const doc = options.document ?? globalThis.document;
   const cfgEl = doc?.getElementById?.('lakeport-config');
   const domCfg = cfgEl?.textContent ? JSON.parse(cfgEl.textContent) : {};
-  const { document: _d, container: optContainer, wasmFactory, EventSourceImpl, forceHmr, ...overrides } = options;
+  const {
+    document: _d,
+    container: optContainer,
+    wasmFactory,
+    EventSourceImpl,
+    forceHmr,
+    signal: externalSignal,
+    wasmBinaryUrl: optWasmBinaryUrl,
+    instantiateWasm: optInstantiateWasm,
+    fetch: optFetch,
+    WebAssembly: optWebAssembly,
+    onError: optOnError,
+    logError: optLogError,
+    ...overrides
+  } = options;
   const cfg = { ...domCfg, ...overrides };
   if (domCfg.hmr === false && !forceHmr) cfg.hmr = false;
   const root = optContainer ?? doc?.getElementById?.('lakeport-root') ?? null;
@@ -2008,20 +2033,53 @@ export async function mount(options = {}) {
     status.textContent = text ?? '';
     if (state) status.setAttribute('data-state', state); else status.removeAttribute('data-state');
   };
-  const fail = () => { root?.replaceChildren?.(); show(cfg.failure, 'error'); };
-  let factory = wasmFactory ?? (typeof cfg.wasm === 'function' ? cfg.wasm : null);
-  if (!factory) {
-    try {
-      const href = doc?.baseURI ? new URL(cfg.wasm, doc.baseURI).href : cfg.wasm;
-      factory = (await import(href)).default;
-      if (typeof factory !== 'function') throw new Error('bad bundle');
-    } catch { fail(); return null; }
+  const failureMessage = () => (
+    typeof cfg.failure === 'string' && cfg.failure.length > 0 ? cfg.failure : 'Failed to load application.'
+  );
+  const fail = (err) => {
+    root?.replaceChildren?.();
+    show(failureMessage(), 'error');
+    if (typeof optOnError === 'function' && err) {
+      try { optOnError(err); } catch {}
+    }
+  };
+
+  if (externalSignal?.aborted) {
+    return null;
   }
+
+  const mountController = typeof AbortController === 'function' ? new AbortController() : null;
+  let cancelKind = null; // null | 'superseded' | 'unmount' | 'aborted'
+  const abortMount = (kind, reason) => {
+    if (!cancelKind) cancelKind = kind;
+    if (mountController && !mountController.signal.aborted) {
+      const err = reason instanceof Error
+        ? reason
+        : new Error(`mount ${kind}${reason ? `: ${String(reason)}` : ''}`);
+      if (!err.name || err.name === 'Error') err.name = 'AbortError';
+      err.code = kind === 'superseded' ? 'LAKEPORT_MOUNT_SUPERSEDED' : 'LAKEPORT_MOUNT_ABORTED';
+      mountController.abort(err);
+    }
+  };
+
+  let removeExternalAbort = null;
+  if (externalSignal && typeof externalSignal.addEventListener === 'function') {
+    const onExtAbort = () => abortMount('aborted', externalSignal.reason);
+    externalSignal.addEventListener('abort', onExtAbort, { once: true });
+    removeExternalAbort = () => {
+      try { externalSignal.removeEventListener('abort', onExtAbort); } catch {}
+    };
+  }
+
+  const mountEntry = { abort: abortMount };
   if (root) {
-    const previous = sessionsByContainer.get(root);
-    if (previous) previous.dispose('remount');
+    const priorPending = pendingMountsByContainer.get(root);
+    if (priorPending) priorPending.abort('superseded', 'remount');
+    pendingMountsByContainer.set(root, mountEntry);
   }
+
   let session;
+  let streamingHook = null;
   let lastSyncedUrl = null;
   let syncingPop = false;
   const win = doc?.defaultView ?? globalThis;
@@ -2040,12 +2098,57 @@ export async function mount(options = {}) {
       else win?.history?.pushState?.({ lpUrl: u }, '', u);
     } catch { /* file:// or sandboxed origins ignore history URL rewrites */ }
   };
+  const disposeLateRawModule = (mod) => {
+    if (!mod || typeof mod !== 'object') return;
+    if (typeof mod.dispose === 'function' && !mod._lp_dispatch && !mod.lp_dispatch) {
+      try { disposeClient(mod); } catch {}
+    }
+  };
+
   try {
-    const wasmBinaryUrl = typeof cfg.wasm === 'string' ? cfg.wasm.replace(/\.js(\?.*)?$/, '.wasm$1') : null;
-    const instantiateWasm = wasmFactory ? undefined : createStreamingWasmHook(wasmBinaryUrl);
+    let factory = wasmFactory ?? (typeof cfg.wasm === 'function' ? cfg.wasm : null);
+    if (!factory) {
+      const href = doc?.baseURI ? new URL(cfg.wasm, doc.baseURI).href : cfg.wasm;
+      factory = (await import(href)).default;
+      if (cancelKind || mountController?.signal?.aborted) return null;
+      if (typeof factory !== 'function') throw new Error('bad bundle');
+    }
+    if (cancelKind || mountController?.signal?.aborted) return null;
+    if (root) {
+      const previous = sessionsByContainer.get(root);
+      if (previous) previous.dispose('remount');
+    }
+
+    const wasmBinaryUrl = optWasmBinaryUrl ?? (
+      typeof cfg.wasm === 'string' ? cfg.wasm.replace(/\.m?js([?#].*)?$/, '.wasm$1') : null
+    );
+    const baseUrl = doc?.baseURI ?? win?.location?.href;
+    const hookOpts = {
+      window: win,
+      baseUrl,
+      signal: mountController?.signal,
+    };
+    if (optFetch !== undefined) hookOpts.fetch = optFetch;
+    if (optWebAssembly !== undefined) hookOpts.WebAssembly = optWebAssembly;
+    if (optLogError !== undefined) hookOpts.logError = optLogError;
+
+    streamingHook = optInstantiateWasm ?? (
+      (!wasmFactory || optWasmBinaryUrl)
+        ? createStreamingWasmHook(wasmBinaryUrl, hookOpts)
+        : undefined
+    );
+
     const factoryOpts = { print: () => {}, printErr: () => {} };
-    if (instantiateWasm) factoryOpts.instantiateWasm = instantiateWasm;
-    const rawModule = await factory(factoryOpts);
+    const rawModule = await instantiateWasmModule(factory, factoryOpts, {
+      streamingHook,
+      signal: mountController?.signal,
+      onLateModule: disposeLateRawModule,
+    });
+    if (cancelKind || mountController?.signal?.aborted) {
+      disposeLateRawModule(rawModule);
+      return null;
+    }
+
     const client = (rawModule && typeof rawModule.dispatch === 'function' && typeof rawModule.init === 'function' &&
       typeof rawModule.dispose === 'function' && !rawModule._lp_dispatch && !rawModule.lp_dispatch)
       ? rawModule
@@ -2064,6 +2167,10 @@ export async function mount(options = {}) {
     if (root) sessionsByContainer.set(root, session);
     syncPrimaryGlobals();
     await session.loadConfiguredPlugins();
+    if (cancelKind || mountController?.signal?.aborted) {
+      try { session.dispose(cancelKind === 'superseded' ? 'remount' : cancelKind); } catch {}
+      return null;
+    }
     const r = session.start();
     if (r.class !== 'installed' || session.terminal) throw new Error(session.terminal?.reason ?? r.class);
     const routed = session.currentUrl() !== null;
@@ -2097,10 +2204,19 @@ export async function mount(options = {}) {
       session.addCleanup(() => win?.removeEventListener?.('popstate', onPopState));
     }
     wireHmrEventSource(session, cfg, { EventSourceImpl });
-  } catch {
+  } catch (err) {
+    try { streamingHook?.abort?.(err); } catch {}
     try { session?.dispose?.('mountFailed'); } catch {}
-    fail();
+    if (cancelKind === 'superseded' || cancelKind === 'unmount' || cancelKind === 'aborted') {
+      return null;
+    }
+    fail(err);
     return null;
+  } finally {
+    if (removeExternalAbort) removeExternalAbort();
+    if (root && pendingMountsByContainer.get(root) === mountEntry) {
+      pendingMountsByContainer.delete(root);
+    }
   }
   show(null);
   return session;
