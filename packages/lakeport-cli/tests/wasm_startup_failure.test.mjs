@@ -30,6 +30,7 @@ import {
   instantiateWasmModule,
 } from '../web-runtime/hydration-scheduler.mjs';
 import {
+  boot,
   mount,
   unmount,
   getSession,
@@ -504,6 +505,77 @@ describe('[unit] createStreamingWasmHook and instantiateWasmModule contract', ()
     );
     assert.equal(hook.state, 'aborted');
     assert.equal(fetchSignal?.aborted, true);
+  });
+
+  test('reusing an already-pending or ready streamingHook rejects immediately instead of hanging', async () => {
+    let releaseFetch;
+    const pendingHook = createStreamingWasmHook('/wasm/slow.wasm', {
+      location: { protocol: 'http:', href: 'http://127.0.0.1/' },
+      fetch: () => new Promise((r) => { releaseFetch = r; }),
+      logError: false,
+    });
+    const first = instantiateWasmModule(makeEmscriptenContractFactory(), {}, { streamingHook: pendingHook });
+    assert.equal(pendingHook.state, 'pending');
+
+    await assert.rejects(
+      withTimeout(instantiateWasmModule(makeEmscriptenContractFactory(), {}, { streamingHook: pendingHook }), 500, 'reuse pending hook'),
+      /already in state 'pending'/,
+    );
+    pendingHook.abort('cleanup');
+    await assert.rejects(first);
+    releaseFetch?.(new Response(EMPTY_VALID_WASM, { status: 200, headers: { 'content-type': 'application/wasm' } }));
+
+    const readyHook = createStreamingWasmHook('/wasm/ok.wasm', {
+      location: { protocol: 'http:', href: 'http://127.0.0.1/' },
+      fetch: async () => new Response(EMPTY_VALID_WASM, { status: 200, headers: { 'content-type': 'application/wasm' } }),
+      logError: false,
+    });
+    await withTimeout(instantiateWasmModule(makeEmscriptenContractFactory(), {}, { streamingHook: readyHook }), 1000, 'first ready');
+    assert.equal(readyHook.state, 'ready');
+    await assert.rejects(
+      withTimeout(instantiateWasmModule(makeEmscriptenContractFactory(), {}, { streamingHook: readyHook }), 500, 'reuse ready hook'),
+      /already in state 'ready'/,
+    );
+  });
+
+  test('abort after receiveInstance before factory resolves settles aborted and invokes onLateModule', async () => {
+    const ac = new AbortController();
+    let resolveFactory;
+    let receivedInstance = false;
+    const lateModules = [];
+    const hook = createStreamingWasmHook('/wasm/ok.wasm', {
+      location: { protocol: 'http:', href: 'http://127.0.0.1/' },
+      fetch: async () => new Response(EMPTY_VALID_WASM, { status: 200, headers: { 'content-type': 'application/wasm' } }),
+      logError: false,
+    });
+
+    const factory = (opts) => new Promise((resolve) => {
+      resolveFactory = resolve;
+      opts.instantiateWasm({}, (inst) => {
+        receivedInstance = !!inst;
+      });
+    });
+
+    const p = instantiateWasmModule(factory, {}, {
+      streamingHook: hook,
+      signal: ac.signal,
+      onLateModule: (m) => lateModules.push(m),
+    });
+
+    // Wait until receiveInstance has fired (hook becomes ready) while factory stays pending.
+    await withTimeout(hook.settled, 1000, 'hook ready before abort');
+    assert.equal(receivedInstance, true);
+    assert.equal(hook.state, 'ready');
+    assert.equal(hook.deliverCount, 1);
+
+    ac.abort(new Error('cancelled after receiveInstance'));
+    await assert.rejects(withTimeout(p, 500, 'abort after receiveInstance'), /cancelled after receiveInstance/);
+
+    const fakeLate = { id: 'late-mod', disposed: false, dispose() { this.disposed = true; } };
+    resolveFactory(fakeLate);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(lateModules.length, 1);
+    assert.equal(lateModules[0], fakeLate);
   });
 });
 
@@ -1028,4 +1100,224 @@ describe('[real compiled Lean wasm + HTTP + virtual DOM] boot.mjs mount() startu
     assert.equal(sB, null);
     assert.equal(getSession(rootB), null);
   });
+
+  test('independent mounts with explicit containers do not supersede each other or touch #lakeport-status', async (t) => {
+    if (!guardReal(t)) return;
+    const html = [
+      '<!doctype html><html><head><meta charset="utf-8">',
+      '<script type="application/json" id="lakeport-config" data-manual-mount>{"wasm":"/wasm/app_lp2.js","hmr":false}</script>',
+      '</head><body>',
+      '<div id="slot-a"></div>',
+      '<div id="slot-b"></div>',
+      '<div id="lakeport-status" role="status">Shared shell status</div>',
+      '</body></html>',
+    ].join('');
+    const doc = loadPage(html, { url: `${baseUrl}/` });
+    const elA = doc.getElementById('slot-a');
+    const elB = doc.getElementById('slot-b');
+    const status = doc.getElementById('lakeport-status');
+
+    const [sA, sB] = await withTimeout(
+      Promise.all([
+        mount({
+          document: doc,
+          container: elA,
+          wasmFactory: leanFactory,
+          wasmBinaryUrl: '/wasm/app_lp2.wasm',
+          hmr: false,
+          logError: false,
+        }),
+        mount({
+          document: doc,
+          container: elB,
+          wasmFactory: leanFactory,
+          wasmBinaryUrl: '/wasm/app_lp2_octet.wasm',
+          hmr: false,
+          logError: false,
+        }),
+      ]),
+      5000,
+      'independent mounts',
+    );
+
+    assert.ok(sA, 'first independent mount succeeded');
+    assert.ok(sB, 'second independent mount succeeded');
+    try {
+      assert.equal(getSession(elA), sA);
+      assert.equal(getSession(elB), sB);
+      assert.notEqual(sA, sB);
+      assert.equal(status.textContent, 'Shared shell status', 'independent mounts must not clobber #lakeport-status');
+      assert.equal(status.hidden, false);
+
+      // A failing mount on a third container must also not clobber #lakeport-status or live sessions.
+      const elC = doc.createElement('div');
+      doc.body.appendChild(elC);
+      const errs = [];
+      const sC = await withTimeout(
+        mount({
+          document: doc,
+          container: elC,
+          wasmFactory: leanFactory,
+          wasmBinaryUrl: '/wasm/missing.wasm',
+          hmr: false,
+          logError: false,
+          onError: (e) => errs.push(e),
+        }),
+        3000,
+        'independent failing mount',
+      );
+      assert.equal(sC, null);
+      assert.equal(errs.length, 1);
+      assert.equal(status.textContent, 'Shared shell status');
+      assert.equal(getSession(elA), sA);
+      assert.equal(getSession(elB), sB);
+    } finally {
+      sA.dispose('test');
+      sB.dispose('test');
+    }
+  });
 });
+
+/* ========================================================================= *
+ * 4. Virtual DOM boot.mjs config, plugin-cancel, SSG cleanup & init fail    *
+ * ========================================================================= */
+
+describe('[virtual DOM] boot.mjs config parse, plugin cancellation, SSG cleanup and init failure isolation', () => {
+  function makeStubClient({ initOk = false, initStatusName = 'bad_init' } = {}) {
+    let disposed = false;
+    return {
+      get disposed() { return disposed; },
+      codec: {
+        encodeRawFrame() { return new Uint8Array(); },
+        decodeRawFrame() { return { ops: [] }; },
+        encodeDataPayload() { return new Uint8Array(); },
+        decodeDataPayload() { return null; },
+      },
+      init() {
+        return { ok: initOk, statusName: initStatusName };
+      },
+      dispatch() {
+        return { ok: false, statusName: 'disposed' };
+      },
+      dispose() {
+        disposed = true;
+      },
+    };
+  }
+
+  test('malformed JSON, non-object JSON, and missing cfg.wasm fail visibly without unhandled rejections', async () => {
+    const cases = [
+      { label: 'malformed JSON', raw: '{not-json', match: SyntaxError },
+      { label: 'JSON null', raw: 'null', match: TypeError },
+      { label: 'JSON array', raw: '[1,2,3]', match: TypeError },
+      { label: 'missing cfg.wasm', raw: '{"app":"x","hmr":false,"failure":"No wasm configured."}', match: /missing wasm bundle/ },
+    ];
+    for (const c of cases) {
+      const html = [
+        '<!doctype html><html><head><meta charset="utf-8">',
+        `<script type="application/json" id="lakeport-config" data-manual-mount>${c.raw}</script>`,
+        '</head><body>',
+        '<div id="lakeport-root"><p>stale</p></div>',
+        '<div id="lakeport-status" role="status">Loading…</div>',
+        '</body></html>',
+      ].join('');
+      const doc = loadPage(html, { url: 'http://127.0.0.1/' });
+      const seen = [];
+      const res = await withTimeout(
+        boot({ document: doc, logError: false, onError: (e) => seen.push(e) }),
+        1000,
+        c.label,
+      );
+      assert.equal(res, null, `${c.label}: boot returns null`);
+      assert.equal(seen.length, 1, `${c.label}: onError called once`);
+      if (typeof c.match === 'function') assert.ok(seen[0] instanceof c.match, `${c.label}: error type`);
+      else assert.match(seen[0].message, c.match, `${c.label}: error message`);
+      const status = doc.getElementById('lakeport-status');
+      assert.equal(status.hidden, false, `${c.label}: error banner visible`);
+      assert.equal(status.getAttribute('data-state'), 'error', `${c.label}: data-state=error`);
+      assert.ok(status.textContent.length > 0, `${c.label}: non-empty banner text`);
+      assert.equal(doc.getElementById('lakeport-root').childNodes.length, 0, `${c.label}: root cleared`);
+    }
+  });
+
+  test('unmount() cancels stalled loadConfiguredPlugins() cleanly in SSG mode without leaking sessionsByContainer', async () => {
+    // Use a data: URL with top-level await on a never-resolving promise so import() stays pending.
+    const stalledPluginSpec = 'data:text/javascript,export default await new Promise(() => {});';
+    const html = [
+      '<!doctype html><html><head><meta charset="utf-8">',
+      `<script type="application/json" id="lakeport-config" data-manual-mount>${JSON.stringify({
+        wasm: '/wasm/app_lp2.js',
+        hmr: false,
+        plugins: [{ id: 'stalled-plugin', module: stalledPluginSpec }],
+      })}</script>`,
+      '</head><body>',
+      '<div id="lakeport-root" data-lp-ssg-route="/demo"><p>SSG markup</p></div>',
+      '<div id="lakeport-status" role="status">Loading…</div>',
+      '</body></html>',
+    ].join('');
+    const doc = loadPage(html, { url: 'http://127.0.0.1/demo' });
+    const root = doc.getElementById('lakeport-root');
+    const stubClient = makeStubClient();
+
+    const p = mount({
+      document: doc,
+      wasmFactory: async () => stubClient,
+      hmr: false,
+      logError: false,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    unmount(root, 'cancel-during-plugins');
+    const res = await withTimeout(p, 1000, 'cancel stalled plugin loading');
+    assert.equal(res, null);
+    assert.equal(getSession(root), null, 'SSG container must not retain disposed session');
+    assert.equal(stubClient.disposed, true, 'underlying client disposed on cancel');
+    assert.equal(root.childNodes.length, 1, 'cancelled SSG mount must not wipe SSR markup');
+  });
+
+  test('startup session.start() failure reports onError once and constructor failure disposes client', async () => {
+    const doc = makeShellDoc({ url: 'http://127.0.0.1/', failure: 'Init refused.' });
+    const errs = [];
+    const failingClient = makeStubClient({ initOk: false, initStatusName: 'bad_init' });
+    const s = await withTimeout(
+      mount({
+        document: doc,
+        wasmFactory: async () => failingClient,
+        hmr: false,
+        logError: false,
+        onError: (e) => errs.push(e),
+      }),
+      1000,
+      'init failure',
+    );
+    assert.equal(s, null);
+    assert.equal(errs.length, 1, 'fail()/onError must fire exactly once on startup init failure');
+    assert.equal(failingClient.disposed, true);
+    const status = doc.getElementById('lakeport-status');
+    assert.equal(status.hidden, false);
+    assert.equal(status.getAttribute('data-state'), 'error');
+    assert.equal(status.textContent, 'Init refused.');
+
+    // If LakeportSession constructor throws (e.g. bad codec), client must still be disposed.
+    const docBad = makeShellDoc({ url: 'http://127.0.0.1/', failure: 'Codec bad.' });
+    let badDisposed = false;
+    const badClient = {
+      codec: {},
+      init() { return { ok: true }; },
+      dispatch() { return { ok: true }; },
+      dispose() { badDisposed = true; },
+    };
+    const sBad = await withTimeout(
+      mount({
+        document: docBad,
+        wasmFactory: async () => badClient,
+        hmr: false,
+        logError: false,
+      }),
+      1000,
+      'constructor failure disposes client',
+    );
+    assert.equal(sBad, null);
+    assert.equal(badDisposed, true, 'client must be disposed if LakeportSession constructor throws');
+  });
+});
+

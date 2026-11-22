@@ -312,8 +312,13 @@ export async function instantiateWasmModule(factory, factoryOpts = {}, options =
     try { streamingHook?.abort?.(err); } catch {}
     throw err;
   }
-  if (streamingHook && (streamingHook.state === 'failed' || streamingHook.state === 'aborted')) {
-    throw streamingHook.error ?? normalizeAbortError();
+  if (streamingHook) {
+    if (streamingHook.state === 'failed' || streamingHook.state === 'aborted') {
+      throw streamingHook.error ?? normalizeAbortError();
+    }
+    if (streamingHook.state && streamingHook.state !== 'idle') {
+      throw new Error(`streamingHook already in state '${streamingHook.state}' and cannot be reused`);
+    }
   }
 
   const opts = { ...factoryOpts };
