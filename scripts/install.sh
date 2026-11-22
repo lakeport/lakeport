@@ -7,10 +7,16 @@ set -eu
 #   curl -fsSL https://lakeport.dev/install.sh | sh -s -- --version v1.0.0 --setup
 #   sh scripts/install.sh --rollback --dir ~/.lakeport
 #
-# Trust note:
-#   SHA256SUMS.txt downloaded from the same release authority verifies archive
-#   byte integrity (detecting corruption/truncation), not independent publisher
-#   cryptographic authenticity (detached signature verification is not yet active).
+# Trust & atomicity notes:
+#   - SHA256SUMS.txt downloaded from the same release authority verifies archive
+#     byte integrity (detecting corruption/truncation), not independent publisher
+#     cryptographic authenticity (detached signature verification is not yet active).
+#   - Atomic steady-state symlink swap via rename(2) requires GNU mv -T (Linux),
+#     perl, or python3. If none is available, this installer fails closed before
+#     mutating any active generation (no silent fallback to non-atomic ln -sfn).
+#   - Runtime dynamic loader environment overrides (LD_LIBRARY_PATH, LD_PRELOAD,
+#     DYLD_LIBRARY_PATH, etc.) and host OS/system libraries remain part of the
+#     execution trust boundary and are not excluded by the installer.
 
 DEFAULT_RELEASE_BASE_URL="https://github.com/lakeport/lakeport/releases"
 
@@ -32,6 +38,7 @@ SETUP_ARGS="--web"
 STAGING=""
 LOCK_DIR=""
 LOCK_HELD=0
+ATOMIC_SYMLINK_TOOL=""
 TX_JOURNAL=""
 TX_ACTIVE=0
 TX_GEN_DIR=""
@@ -39,8 +46,13 @@ TX_LEGACY_SNAPSHOT=""
 TX_BACKUP_BIN=""
 TX_BACKUP_LIB=""
 TX_PREV_TARGET=""
+TX_OLD_PREV_TARGET=""
 TX_MODE=""
-TX_MODEB_BACKUPS=""
+TX_CREATED_LIB_LINK=0
+TX_MODEB_BAK_LAKEPORT=""
+TX_MODEB_BAK_INIT=""
+TX_MODEB_CREATED_LAKEPORT=0
+TX_MODEB_CREATED_INIT=0
 CLEANUP_DONE=0
 
 usage() {
@@ -68,9 +80,13 @@ Options:
 Environment variables:
   LAKEPORT_VERSION, LAKEPORT_INSTALL_ROOT, LAKEPORT_INSTALL_DIR, LAKEPORT_RELEASE_BASE_URL
 
-Trust boundary:
-  SHA256SUMS.txt from the release host verifies download byte integrity only;
-  independent publisher signature verification is not performed by this script.
+Trust & atomicity boundary:
+  - SHA256SUMS.txt from the release host verifies download byte integrity only;
+    independent publisher signature verification is not performed by this script.
+  - Atomic rename(2) symlink activation requires GNU mv -T, perl, or python3;
+    if unavailable, the installer fails closed rather than falling back to ln -sfn.
+  - System/kernel libraries and runtime LD_LIBRARY_PATH / DYLD_* environment
+    variables remain outside installer cryptographic exclusion.
 EOF
 }
 
@@ -94,6 +110,23 @@ strip_trailing_slashes() {
     esac
   done
   printf '%s' "$_sts_val"
+}
+
+to_abs_path() {
+  _tap_p="$1"
+  case "$_tap_p" in
+    /*) ;;
+    *) _tap_p="$(pwd)/$_tap_p" ;;
+  esac
+  # Normalize repeated slashes and /./ segments without touching disk
+  _tap_p="$(printf '%s' "$_tap_p" | awk '{
+    gsub(/\/+/, "/")
+    while (gsub(/\/\.\//, "/")) {}
+    sub(/\/\.$/, "")
+    if ($0 == "") print "/"
+    else print $0
+  }')"
+  strip_trailing_slashes "$_tap_p"
 }
 
 validate_version_token() {
@@ -214,12 +247,12 @@ parse_args() {
 
   validate_version_token "$LAKEPORT_VERSION"
   [ -n "$LAKEPORT_INSTALL_ROOT" ] || die_usage "install root cannot be empty"
-  LAKEPORT_INSTALL_ROOT="$(strip_trailing_slashes "$LAKEPORT_INSTALL_ROOT")"
+  LAKEPORT_INSTALL_ROOT="$(to_abs_path "$LAKEPORT_INSTALL_ROOT")"
   [ "$LAKEPORT_INSTALL_ROOT" != "/" ] || die_usage "refusing '/' as install root"
   if [ "$LAKEPORT_INSTALL_DIR_WAS_SET" -eq 0 ]; then
     LAKEPORT_INSTALL_DIR="$LAKEPORT_INSTALL_ROOT/bin"
   else
-    LAKEPORT_INSTALL_DIR="$(strip_trailing_slashes "$LAKEPORT_INSTALL_DIR")"
+    LAKEPORT_INSTALL_DIR="$(to_abs_path "$LAKEPORT_INSTALL_DIR")"
   fi
   [ -n "$LAKEPORT_INSTALL_DIR" ] && [ "$LAKEPORT_INSTALL_DIR" != "/" ] || die_usage "invalid install dir"
 }
@@ -398,6 +431,7 @@ parse_expected_sha256() {
   _matches_file="$STAGING/sha-matches.txt"
 
   awk -v name="$_target_name" '
+    { sub(/\r$/, "") }
     /^[[:space:]]*$/ { next }
     /^[[:space:]]*#/ { next }
     {
@@ -578,9 +612,47 @@ extract_tar_safely() {
   fi
 }
 
+validate_macho_relative_deps() {
+  _bin="$1"
+  _extract_dir="$2"
+  command -v otool >/dev/null 2>&1 || return 0
+
+  _otool_deps="$STAGING/otool-deps.txt"
+  if ! otool -L "$_bin" > "$_otool_deps" 2>/dev/null; then
+    die "failed to inspect Mach-O dynamic dependencies via otool -L: $_bin"
+  fi
+
+  # Skip line 1 (binary path header); inspect every relative loader dependency.
+  # System libraries under /usr/lib and /System/Library belong to the host OS trust boundary.
+  _line_no=0
+  while IFS= read -r _oline; do
+    _line_no=$((_line_no + 1))
+    [ "$_line_no" -gt 1 ] || continue
+    _dep="$(printf '%s' "$_oline" | awk '{print $1}')"
+    [ -n "$_dep" ] || continue
+    case "$_dep" in
+      @executable_path/*|@loader_path/*)
+        _rel="${_dep#@executable_path/}"
+        _rel="${_rel#@loader_path/}"
+        _resolved="$_extract_dir/bin/$_rel"
+        if [ ! -f "$_resolved" ] || [ ! -s "$_resolved" ]; then
+          die "staged Mach-O binary '$_bin' has unresolved relative dependency '$_dep' (expected at $_resolved)"
+        fi
+        ;;
+      @rpath/*)
+        _rel="${_dep#@rpath/}"
+        if [ ! -f "$_extract_dir/lib/$_rel" ] && [ ! -f "$_extract_dir/bin/$_rel" ]; then
+          die "staged Mach-O binary '$_bin' has unresolved @rpath dependency '$_dep' (not found in staged lib/ or bin/)"
+        fi
+        ;;
+    esac
+  done < "$_otool_deps"
+}
+
 validate_binary_format() {
   _bin="$1"
   _target="$2"
+  _extract_dir="$3"
 
   _hdr="$(head -c 20 "$_bin" | od -An -tx1 | tr '\n' ' ' | awk '{
     for (i = 1; i <= NF; i++) {
@@ -596,6 +668,10 @@ validate_binary_format() {
       linux-*) ;;
       *) die "ELF binary in archive does not match target platform '$_target'" ;;
     esac
+    _ei_class="$(printf '%s' "$_hdr" | awk '{print $5}')"
+    _ei_data="$(printf '%s' "$_hdr" | awk '{print $6}')"
+    [ "$_ei_class" = "02" ] || die "ELF class ($_ei_class) is not ELF64 for target $_target"
+    [ "$_ei_data" = "01" ] || die "ELF endianness ($_ei_data) is not little-endian for target $_target"
     _em18="$(printf '%s' "$_hdr" | awk '{print $19}')"
     _em19="$(printf '%s' "$_hdr" | awk '{print $20}')"
     _em_pair="${_em18} ${_em19}"
@@ -608,7 +684,9 @@ validate_binary_format() {
         ;;
     esac
     if command -v ldd >/dev/null 2>&1; then
-      _ldd_out="$(ldd "$_bin" 2>&1 || true)"
+      # Clear LD_LIBRARY_PATH during staging verification so caller env cannot mask
+      # a missing bundled library; host kernel/system libraries remain trusted boundary.
+      _ldd_out="$( (unset LD_LIBRARY_PATH; ldd "$_bin") 2>&1 || true )"
       if printf '%s\n' "$_ldd_out" | grep -q 'not found'; then
         die "staged binary '$_bin' has unresolved shared library dependencies: $(printf '%s\n' "$_ldd_out" | grep 'not found' | tr '\n' '; ')"
       fi
@@ -641,6 +719,7 @@ validate_binary_format() {
           esac
         fi
       fi
+      validate_macho_relative_deps "$_bin" "$_extract_dir"
       return 0
       ;;
   esac
@@ -648,18 +727,25 @@ validate_binary_format() {
   if [ "$_b12" = "4d 5a" ]; then
     die "Windows PE binary in archive cannot be installed on '$_target'"
   fi
+
+  # Allow POSIX #! executable scripts (wrappers / test fixtures); reject unknown binary garbage.
+  if [ "$_b12" = "23 21" ]; then
+    return 0
+  fi
+
+  die "unsupported or corrupt binary format in '$_bin' (magic: $_b14)"
 }
 
 validate_in_archive_manifests() {
   _extract_dir="$1"
   _target="$2"
   _ver="$3"
-  MANIFEST_ALLOWS_EMPTY_LIB=0
 
   # 1. Optional MANIFEST.sha256 inside archive: "<64-hex>  <relpath>"
   if [ -f "$_extract_dir/MANIFEST.sha256" ]; then
     _m_count=0
     while IFS= read -r _mline; do
+      _mline="$(printf '%s' "$_mline" | tr -d '\r')"
       case "$_mline" in
         ""|"#"*) continue ;;
       esac
@@ -683,31 +769,57 @@ validate_in_archive_manifests() {
 
   # 2. Optional checksums.json inside archive (lakeport.cli-checksums/1 format)
   if [ -f "$_extract_dir/checksums.json" ]; then
-    _c_target="$(awk -F'"' '/"target"[[:space:]]*:/ { print $4; exit }' "$_extract_dir/checksums.json")"
+    _c_entries="$STAGING/checksums-json-entries.txt"
+    _c_meta="$STAGING/checksums-json-meta.txt"
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import json' >/dev/null 2>&1; then
+      python3 - "$_extract_dir/checksums.json" "$_c_meta" "$_c_entries" <<'PY' \
+        || die "invalid JSON in archive checksums.json"
+import json, sys
+doc = json.loads(open(sys.argv[1], encoding="utf-8").read())
+if not isinstance(doc, dict):
+    raise SystemExit("not an object")
+with open(sys.argv[2], "w", encoding="utf-8") as mf:
+    for k in ("target", "status", "version"):
+        v = doc.get(k, "")
+        if v is None:
+            v = ""
+        mf.write(f"{k}={v}\n")
+files = doc.get("files")
+if not isinstance(files, dict):
+    raise SystemExit("missing files map")
+with open(sys.argv[3], "w", encoding="utf-8") as ef:
+    for rel, sha in files.items():
+        ef.write(f"{rel}\t{str(sha).lower()}\n")
+PY
+      _c_target="$(awk -F= '$1=="target" {print substr($0, 8); exit}' "$_c_meta")"
+      _c_status="$(awk -F= '$1=="status" {print substr($0, 8); exit}' "$_c_meta")"
+      _c_version="$(awk -F= '$1=="version" {print substr($0, 9); exit}' "$_c_meta")"
+    else
+      _c_target="$(awk -F'"' '{sub(/\r$/,"")} /"target"[[:space:]]*:/ { print $4; exit }' "$_extract_dir/checksums.json")"
+      _c_status="$(awk -F'"' '{sub(/\r$/,"")} /"status"[[:space:]]*:/ { print $4; exit }' "$_extract_dir/checksums.json")"
+      _c_version="$(awk -F'"' '{sub(/\r$/,"")} /"version"[[:space:]]*:/ { print $4; exit }' "$_extract_dir/checksums.json")"
+      awk -F'"' '
+        { sub(/\r$/, "") }
+        /"files"[[:space:]]*:/ { in_files = 1; next }
+        in_files && /\}/ { in_files = 0; next }
+        in_files && NF >= 4 {
+          printf "%s\t%s\n", $2, tolower($4)
+        }
+      ' "$_extract_dir/checksums.json" > "$_c_entries"
+    fi
+
     if [ -n "$_c_target" ] && [ "$_c_target" != "$_target" ]; then
       die "archive checksums.json target '$_c_target' does not match host target '$_target'"
     fi
-    _c_status="$(awk -F'"' '/"status"[[:space:]]*:/ { print $4; exit }' "$_extract_dir/checksums.json")"
     if [ -n "$_c_status" ] && [ "$_c_status" != "built" ]; then
       die "archive checksums.json status is '$_c_status' (refusing unbuilt artifact)"
     fi
-    _c_version="$(awk -F'"' '/"version"[[:space:]]*:/ { print $4; exit }' "$_extract_dir/checksums.json")"
     if [ "$_ver" != "latest" ] && [ -n "$_c_version" ] && [ "$_c_version" != "$_ver" ]; then
       die "archive checksums.json version '$_c_version' does not match requested version '$_ver'"
     fi
 
-    _c_entries="$STAGING/checksums-json-entries.txt"
-    awk -F'"' '
-      /"files"[[:space:]]*:/ { in_files = 1; next }
-      in_files && /\}/ { in_files = 0; next }
-      in_files && NF >= 4 {
-        print $2 " " tolower($4)
-      }
-    ' "$_extract_dir/checksums.json" > "$_c_entries"
-
     _c_file_count=0
-    _c_lib_count=0
-    while IFS=' ' read -r _cpath _csha; do
+    while IFS='	' read -r _cpath _csha; do
       [ -n "$_cpath" ] || continue
       case "$_cpath" in
         /*|*".."*|*"\\"*) die "unsafe path in checksums.json: $_cpath" ;;
@@ -719,14 +831,8 @@ validate_in_archive_manifests() {
       [ "$_cactual" = "$_csha" ] \
         || die "SHA-256 mismatch for $_cpath against archive checksums.json"
       _c_file_count=$((_c_file_count + 1))
-      case "$_cpath" in
-        lib/*) _c_lib_count=$((_c_lib_count + 1)) ;;
-      esac
     done < "$_c_entries"
     [ "$_c_file_count" -gt 0 ] || die "archive checksums.json declares no files"
-    if [ "$_c_lib_count" -eq 0 ]; then
-      MANIFEST_ALLOWS_EMPTY_LIB=1
-    fi
   fi
 }
 
@@ -749,28 +855,15 @@ validate_candidate_inventory_and_smoke() {
     chmod 755 "$_extract_dir/bin/lakeport-init"
   fi
 
-  # Required lib/ directory inventory
+  # Required lib/ directory (may legitimately be empty depending on target/static linking;
+  # actual missing dynamic dependencies are caught by ELF/Mach-O loader checks & smoke tests).
   if [ ! -d "$_extract_dir/lib" ] || [ -L "$_extract_dir/lib" ]; then
     die "archive is missing required lib/ directory inventory"
   fi
 
   validate_in_archive_manifests "$_extract_dir" "$_target" "$_ver"
 
-  # On Linux, package-cli.sh bundles runtime shared libraries into lib/ (e.g. libz.so.1, libgcc_s.so.1).
-  # Reject archives with an empty Linux lib/ directory unless a verified in-archive checksums.json
-  # explicitly declares zero library files.
-  case "$_target" in
-    linux-*)
-      if [ "$MANIFEST_ALLOWS_EMPTY_LIB" -eq 0 ]; then
-        _so_found="$(find "$_extract_dir/lib" -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*' \) -size +0c -print | head -n 1)"
-        if [ -z "$_so_found" ]; then
-          die "archive is missing required Linux shared library inventory in lib/ (no non-empty *.so* found)"
-        fi
-      fi
-      ;;
-  esac
-
-  # Ensure all lib/ files are regular, non-empty, readable files
+  # Ensure all lib/ entries are regular files or directories (no symlinks/specials)
   _bad_lib="$(find "$_extract_dir/lib" -mindepth 1 \( -type l -o \( ! -type f ! -type d \) \) -print | head -n 1)"
   if [ -n "$_bad_lib" ]; then
     die "archive lib/ contains unsupported entry: $_bad_lib"
@@ -778,14 +871,16 @@ validate_candidate_inventory_and_smoke() {
   find "$_extract_dir/lib" -type f -exec chmod 644 {} +
 
   # Platform / binary format & dynamic linker checks BEFORE executing
-  validate_binary_format "$_extract_dir/bin/lakeport" "$_target"
+  validate_binary_format "$_extract_dir/bin/lakeport" "$_target" "$_extract_dir"
   if [ -f "$_extract_dir/bin/lakeport-init" ]; then
-    validate_binary_format "$_extract_dir/bin/lakeport-init" "$_target"
+    validate_binary_format "$_extract_dir/bin/lakeport-init" "$_target" "$_extract_dir"
   fi
 
-  # Candidate smoke verification inside isolated staging BEFORE touching installed prefix
+  # Candidate smoke verification inside isolated staging BEFORE touching installed prefix.
+  # Unset loader search-path overrides during staging smoke so caller env cannot hide a
+  # missing bundled library.
   _smoke_err="$STAGING/smoke-err.txt"
-  if ! CAND_VERSION_OUT="$("$_extract_dir/bin/lakeport" --version 2>"$_smoke_err")"; then
+  if ! CAND_VERSION_OUT="$( (unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH; "$_extract_dir/bin/lakeport" --version) 2>"$_smoke_err" )"; then
     die "candidate smoke test failed ('bin/lakeport --version' exited non-zero): $(cat "$_smoke_err")"
   fi
   if [ -z "$CAND_VERSION_OUT" ]; then
@@ -793,37 +888,63 @@ validate_candidate_inventory_and_smoke() {
   fi
 
   if [ -f "$_extract_dir/bin/lakeport-init" ]; then
-    if ! "$_extract_dir/bin/lakeport-init" --help >/dev/null 2>"$_smoke_err"; then
+    if ! (unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH; "$_extract_dir/bin/lakeport-init" --help) >/dev/null 2>"$_smoke_err"; then
       die "candidate smoke test failed ('bin/lakeport-init --help' exited non-zero): $(cat "$_smoke_err")"
     fi
   fi
+}
+
+select_atomic_symlink_tool() {
+  if [ -n "$ATOMIC_SYMLINK_TOOL" ]; then
+    return 0
+  fi
+
+  if [ "$(uname -s)" = "Linux" ] && mv --help 2>&1 | grep -q -- '--no-target-directory'; then
+    ATOMIC_SYMLINK_TOOL="mv"
+    return 0
+  fi
+
+  # Prefer perl before python3 on Darwin/BSD: macOS ships /usr/bin/perl natively
+  # without Xcode Command Line Tools, whereas /usr/bin/python3 can be an unusable stub.
+  if command -v perl >/dev/null 2>&1 && perl -e 'exit 0' >/dev/null 2>&1; then
+    ATOMIC_SYMLINK_TOOL="perl"
+    return 0
+  fi
+
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import os' >/dev/null 2>&1; then
+    ATOMIC_SYMLINK_TOOL="python3"
+    return 0
+  fi
+
+  die "atomic symlink replacement via rename(2) requires GNU mv -T, perl, or python3; refusing non-atomic ln -sfn fallback"
 }
 
 atomic_replace_symlink() {
   _src_link="$1"
   _dst_link="$2"
 
-  if [ "$(uname -s)" = "Linux" ] && mv --help 2>&1 | grep -q -- '--no-target-directory'; then
-    mv -Tf "$_src_link" "$_dst_link"
-    return $?
+  if [ -z "$ATOMIC_SYMLINK_TOOL" ]; then
+    select_atomic_symlink_tool
   fi
 
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_src_link" "$_dst_link"
-    return $?
-  fi
-
-  if command -v perl >/dev/null 2>&1; then
-    perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$_src_link" "$_dst_link"
-    return $?
-  fi
-
-  # Fallback when neither GNU mv -T, python3, nor perl is available:
-  # ln -sfn is non-atomic on some platforms (brief unlink/symlink window).
-  _target_val="$(readlink "$_src_link")" || return 1
-  ln -sfn "$_target_val" "$_dst_link" || return 1
-  rm -f "$_src_link"
-  return 0
+  case "$ATOMIC_SYMLINK_TOOL" in
+    mv)
+      mv -Tf "$_src_link" "$_dst_link"
+      return $?
+      ;;
+    perl)
+      perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$_src_link" "$_dst_link"
+      return $?
+      ;;
+    python3)
+      python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_src_link" "$_dst_link"
+      return $?
+      ;;
+    *)
+      printf 'lakeport install: internal error: unknown atomic symlink tool %s\n' "$ATOMIC_SYMLINK_TOOL" >&2
+      return 1
+      ;;
+  esac
 }
 
 pid_is_alive() {
@@ -840,12 +961,22 @@ pid_is_alive() {
   return 1
 }
 
+write_lock_metadata() {
+  _lhost="$(uname -n 2>/dev/null || printf 'unknown')"
+  printf '%s\n' "$$" > "$LOCK_DIR/.pid.tmp" || return 1
+  mv -f "$LOCK_DIR/.pid.tmp" "$LOCK_DIR/pid" || return 1
+  printf '%s\n' "$_lhost" > "$LOCK_DIR/.host.tmp" || return 1
+  mv -f "$LOCK_DIR/.host.tmp" "$LOCK_DIR/host" || return 1
+  return 0
+}
+
 acquire_lock() {
   mkdir -p "$LAKEPORT_INSTALL_ROOT" || die "cannot create install root: $LAKEPORT_INSTALL_ROOT"
   LOCK_DIR="$LAKEPORT_INSTALL_ROOT/.install.lock"
+  _my_host="$(uname -n 2>/dev/null || printf 'unknown')"
 
   if mkdir "$LOCK_DIR" 2>/dev/null; then
-    printf '%s\n' "$$" > "$LOCK_DIR/pid"
+    write_lock_metadata || { rm -rf "$LOCK_DIR"; die "failed to write lock metadata in $LOCK_DIR"; }
     LOCK_HELD=1
     return 0
   fi
@@ -862,27 +993,99 @@ acquire_lock() {
     _tries=$((_tries + 1))
   done
 
-  if [ -n "$_lock_pid" ]; then
-    if pid_is_alive "$_lock_pid"; then
-      die "another installation is in progress for $LAKEPORT_INSTALL_ROOT (lock held by PID $_lock_pid)"
-    fi
-    printf 'lakeport install: recovering stale lock from dead PID %s\n' "$_lock_pid" >&2
-    rm -rf "$LOCK_DIR"
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      printf '%s\n' "$$" > "$LOCK_DIR/pid"
-      LOCK_HELD=1
-      return 0
+  if [ -z "$_lock_pid" ]; then
+    die "another installation is in progress or lock metadata is incomplete (refusing to remove $LOCK_DIR)"
+  fi
+
+  case "$_lock_pid" in
+    *[!0-9]*)
+      die "invalid lock PID '$_lock_pid' in $LOCK_DIR (refusing to remove unknown lock)"
+      ;;
+  esac
+
+  if [ -f "$LOCK_DIR/host" ]; then
+    _lock_host="$(head -n 1 "$LOCK_DIR/host" 2>/dev/null || true)"
+    if [ -n "$_lock_host" ] && [ "$_lock_host" != "$_my_host" ]; then
+      die "lock in $LOCK_DIR belongs to another host '$_lock_host' (PID $_lock_pid); refusing unsafe stale-lock removal"
     fi
   fi
 
+  if pid_is_alive "$_lock_pid"; then
+    die "another installation is in progress for $LAKEPORT_INSTALL_ROOT (lock held by live PID $_lock_pid; if a prior installer crashed and PID $_lock_pid was reused by an unrelated process, verify no installer is running and remove $LOCK_DIR manually)"
+  fi
+
+  # Serialize stale-lock recovery via a brief secondary recovery directory mutex so two
+  # contenders seeing the same dead PID cannot delete each other's newly created lock.
+  _recover_mutex="$LAKEPORT_INSTALL_ROOT/.install.lock.recover"
+  if ! mkdir "$_recover_mutex" 2>/dev/null; then
+    die "another installation is recovering the lock for $LAKEPORT_INSTALL_ROOT (retry shortly)"
+  fi
+
+  _recheck_pid="$(head -n 1 "$LOCK_DIR/pid" 2>/dev/null || true)"
+  if [ "$_recheck_pid" != "$_lock_pid" ] || pid_is_alive "$_recheck_pid"; then
+    rmdir "$_recover_mutex" 2>/dev/null || true
+    die "another installation acquired $LOCK_DIR during stale-lock recovery"
+  fi
+
+  printf 'lakeport install: recovering stale lock from dead PID %s\n' "$_lock_pid" >&2
+  rm -rf "$LOCK_DIR"
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    if write_lock_metadata; then
+      LOCK_HELD=1
+      rmdir "$_recover_mutex" 2>/dev/null || true
+      return 0
+    fi
+    rm -rf "$LOCK_DIR"
+  fi
+
+  rmdir "$_recover_mutex" 2>/dev/null || true
   die "another installation is in progress (lock directory exists: $LOCK_DIR)"
 }
 
 release_lock() {
   if [ "$LOCK_HELD" -eq 1 ] && [ -n "$LOCK_DIR" ] && [ -d "$LOCK_DIR" ]; then
-    rm -rf "$LOCK_DIR"
+    _held_pid="$(head -n 1 "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -z "$_held_pid" ] || [ "$_held_pid" = "$$" ]; then
+      rm -rf "$LOCK_DIR"
+    fi
     LOCK_HELD=0
   fi
+}
+
+restore_symlink_pointer() {
+  _rsp_link="$1"
+  _rsp_target="$2"
+  if [ -n "$_rsp_target" ]; then
+    _rsp_tmp="$(dirname "$_rsp_link")/.$(basename "$_rsp_link").restore.$$"
+    rm -f "$_rsp_tmp"
+    ln -s "$_rsp_target" "$_rsp_tmp" 2>/dev/null || return 1
+    if ! atomic_replace_symlink "$_rsp_tmp" "$_rsp_link" 2>/dev/null; then
+      rm -f "$_rsp_tmp"
+      return 1
+    fi
+    return 0
+  fi
+  if [ -L "$_rsp_link" ]; then
+    rm -f "$_rsp_link" 2>/dev/null || return 1
+  fi
+  return 0
+}
+
+restore_modeb_entry() {
+  _rme_dst="$1"
+  _rme_bak="$2"
+  _rme_created="$3"
+  if [ -n "$_rme_bak" ] && { [ -e "$_rme_bak" ] || [ -L "$_rme_bak" ]; }; then
+    if [ -L "$_rme_bak" ]; then
+      atomic_replace_symlink "$_rme_bak" "$_rme_dst" 2>/dev/null && return 0
+    fi
+    mv -f "$_rme_bak" "$_rme_dst" 2>/dev/null && return 0
+    return 1
+  fi
+  if [ "$_rme_created" = "1" ] && [ -L "$_rme_dst" ]; then
+    rm -f "$_rme_dst" 2>/dev/null || return 1
+  fi
+  return 0
 }
 
 recover_interrupted_transaction() {
@@ -890,7 +1093,9 @@ recover_interrupted_transaction() {
   # Remove any leftover staging directories or temp symlinks from crashed runs
   rm -rf "$LAKEPORT_INSTALL_ROOT"/releases/.staging.* \
          "$LAKEPORT_INSTALL_ROOT"/.current.next.* \
+         "$LAKEPORT_INSTALL_ROOT"/.current.restore.* \
          "$LAKEPORT_INSTALL_ROOT"/.previous.next.* \
+         "$LAKEPORT_INSTALL_ROOT"/.previous.restore.* \
          "$LAKEPORT_INSTALL_ROOT"/.bin.next.* \
          "$LAKEPORT_INSTALL_ROOT"/.lib.next.* 2>/dev/null || true
 
@@ -898,60 +1103,114 @@ recover_interrupted_transaction() {
 
   printf 'lakeport install: recovering interrupted prior transaction from %s\n' "$_journal" >&2
   _j_mode=""
+  _j_install_dir="$LAKEPORT_INSTALL_DIR"
   _j_backup_bin=""
   _j_backup_lib=""
   _j_gen_dir=""
   _j_legacy_snap=""
   _j_prev_target=""
+  _j_old_prev_target=""
+  _j_bak_lakeport=""
+  _j_bak_init=""
+  _j_created_lakeport="0"
+  _j_created_init="0"
+  _j_created_lib_link="0"
   while IFS='=' read -r _jk _jv; do
     case "$_jk" in
       MODE) _j_mode="$_jv" ;;
+      INSTALL_DIR) [ -n "$_jv" ] && _j_install_dir="$_jv" ;;
       BACKUP_BIN) _j_backup_bin="$_jv" ;;
       BACKUP_LIB) _j_backup_lib="$_jv" ;;
       GEN_DIR) _j_gen_dir="$_jv" ;;
       LEGACY_SNAP) _j_legacy_snap="$_jv" ;;
       PREV_TARGET) _j_prev_target="$_jv" ;;
+      OLD_PREV_TARGET) _j_old_prev_target="$_jv" ;;
+      BAK_LAKEPORT) _j_bak_lakeport="$_jv" ;;
+      BAK_INIT) _j_bak_init="$_jv" ;;
+      CREATED_LAKEPORT) _j_created_lakeport="$_jv" ;;
+      CREATED_INIT) _j_created_init="$_jv" ;;
+      CREATED_LIB_LINK) _j_created_lib_link="$_jv" ;;
     esac
   done < "$_journal"
 
+  _rec_ok=1
   if [ "$_j_mode" = "legacy-migration" ]; then
     # Restore legacy real directories if backups are still present
     if [ -n "$_j_backup_bin" ] && [ -d "$_j_backup_bin" ]; then
       if [ -L "$LAKEPORT_INSTALL_ROOT/bin" ] || [ ! -e "$LAKEPORT_INSTALL_ROOT/bin" ]; then
-        rm -f "$LAKEPORT_INSTALL_ROOT/bin"
-        mv "$_j_backup_bin" "$LAKEPORT_INSTALL_ROOT/bin"
+        rm -f "$LAKEPORT_INSTALL_ROOT/bin" 2>/dev/null || true
+        mv "$_j_backup_bin" "$LAKEPORT_INSTALL_ROOT/bin" || _rec_ok=0
       fi
     fi
     if [ -n "$_j_backup_lib" ] && [ -d "$_j_backup_lib" ]; then
       if [ -L "$LAKEPORT_INSTALL_ROOT/lib" ] || [ ! -e "$LAKEPORT_INSTALL_ROOT/lib" ]; then
-        rm -f "$LAKEPORT_INSTALL_ROOT/lib"
-        mv "$_j_backup_lib" "$LAKEPORT_INSTALL_ROOT/lib"
+        rm -f "$LAKEPORT_INSTALL_ROOT/lib" 2>/dev/null || true
+        mv "$_j_backup_lib" "$LAKEPORT_INSTALL_ROOT/lib" || _rec_ok=0
       fi
     fi
-    if [ -z "$_j_prev_target" ]; then
-      rm -f "$LAKEPORT_INSTALL_ROOT/current" "$LAKEPORT_INSTALL_ROOT/previous"
+    if [ "$_rec_ok" -eq 1 ]; then
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "$_j_prev_target" || _rec_ok=0
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/previous" "$_j_old_prev_target" || _rec_ok=0
     fi
-    if [ -n "$_j_gen_dir" ] && [ -d "$_j_gen_dir" ]; then
-      rm -rf "$_j_gen_dir"
-    fi
-    if [ -n "$_j_legacy_snap" ] && [ -d "$_j_legacy_snap" ]; then
-      rm -rf "$_j_legacy_snap"
+    if [ "$_rec_ok" -eq 1 ]; then
+      if [ -n "$_j_gen_dir" ] && [ -d "$_j_gen_dir" ]; then
+        rm -rf "$_j_gen_dir"
+      fi
+      if [ -n "$_j_legacy_snap" ] && [ -d "$_j_legacy_snap" ]; then
+        rm -rf "$_j_legacy_snap"
+      fi
     fi
   elif [ "$_j_mode" = "steady-swap" ]; then
     if [ -n "$_j_prev_target" ] && [ -d "$LAKEPORT_INSTALL_ROOT/$_j_prev_target" ]; then
-      _tmp_cur="$LAKEPORT_INSTALL_ROOT/.current.recover.$$"
-      rm -f "$_tmp_cur"
-      ln -s "$_j_prev_target" "$_tmp_cur"
-      atomic_replace_symlink "$_tmp_cur" "$LAKEPORT_INSTALL_ROOT/current" || rm -f "$_tmp_cur"
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "$_j_prev_target" || _rec_ok=0
     fi
-    if [ -n "$_j_gen_dir" ] && [ -d "$_j_gen_dir" ]; then
+    if [ "$_rec_ok" -eq 1 ]; then
+      if [ -z "$_j_old_prev_target" ] || [ -d "$LAKEPORT_INSTALL_ROOT/$_j_old_prev_target" ]; then
+        restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/previous" "$_j_old_prev_target" || _rec_ok=0
+      fi
+    fi
+    if [ "$_rec_ok" -eq 1 ] && [ -n "$_j_gen_dir" ] && [ -d "$_j_gen_dir" ]; then
       _cur_now="$(readlink "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || true)"
       if [ "$LAKEPORT_INSTALL_ROOT/$_cur_now" != "$_j_gen_dir" ]; then
         rm -rf "$_j_gen_dir"
       fi
     fi
+  elif [ "$_j_mode" = "custom-dir" ]; then
+    rm -f "$_j_install_dir"/.lakeport.next.* "$_j_install_dir"/.lakeport-init.next.* 2>/dev/null || true
+    if [ -n "$_j_prev_target" ] && [ -d "$LAKEPORT_INSTALL_ROOT/$_j_prev_target" ]; then
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "$_j_prev_target" || _rec_ok=0
+    else
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "" || _rec_ok=0
+    fi
+    if [ "$_rec_ok" -eq 1 ]; then
+      if [ -z "$_j_old_prev_target" ] || [ -d "$LAKEPORT_INSTALL_ROOT/$_j_old_prev_target" ]; then
+        restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/previous" "$_j_old_prev_target" || _rec_ok=0
+      fi
+    fi
+    restore_modeb_entry "$_j_install_dir/lakeport" "$_j_bak_lakeport" "$_j_created_lakeport" || _rec_ok=0
+    restore_modeb_entry "$_j_install_dir/lakeport-init" "$_j_bak_init" "$_j_created_init" || _rec_ok=0
+    if [ "$_j_created_lib_link" = "1" ] && [ -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then
+      rm -f "$LAKEPORT_INSTALL_ROOT/lib" || _rec_ok=0
+    fi
+    if [ "$_rec_ok" -eq 1 ]; then
+      _cur_now="$(readlink "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || true)"
+      if [ -n "$_j_gen_dir" ] && [ -d "$_j_gen_dir" ] && [ "$LAKEPORT_INSTALL_ROOT/$_cur_now" != "$_j_gen_dir" ]; then
+        rm -rf "$_j_gen_dir"
+      fi
+      if [ -n "$_j_legacy_snap" ] && [ -d "$_j_legacy_snap" ] && [ "$LAKEPORT_INSTALL_ROOT/$_cur_now" != "$_j_legacy_snap" ]; then
+        rm -rf "$_j_legacy_snap"
+      fi
+    fi
+  elif [ "$_j_mode" = "fresh" ]; then
+    rm -f "$LAKEPORT_INSTALL_ROOT/bin" "$LAKEPORT_INSTALL_ROOT/lib" "$LAKEPORT_INSTALL_ROOT/current" || _rec_ok=0
+    if [ "$_rec_ok" -eq 1 ] && [ -n "$_j_gen_dir" ] && [ -d "$_j_gen_dir" ]; then
+      rm -rf "$_j_gen_dir"
+    fi
   fi
 
+  if [ "$_rec_ok" -ne 1 ]; then
+    die "failed to recover interrupted transaction cleanly; preserved journal at $_journal"
+  fi
   rm -f "$_journal"
 }
 
@@ -961,58 +1220,80 @@ rollback_active_transaction() {
   fi
   TX_ACTIVE=0
   printf 'lakeport install: rolling back failed activation...\n' >&2
+  _rb_ok=1
 
   if [ "$TX_MODE" = "legacy-migration" ]; then
-    if [ -L "$LAKEPORT_INSTALL_ROOT/bin" ]; then rm -f "$LAKEPORT_INSTALL_ROOT/bin"; fi
-    if [ -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then rm -f "$LAKEPORT_INSTALL_ROOT/lib"; fi
+    if [ -L "$LAKEPORT_INSTALL_ROOT/bin" ]; then rm -f "$LAKEPORT_INSTALL_ROOT/bin" 2>/dev/null || _rb_ok=0; fi
+    if [ -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then rm -f "$LAKEPORT_INSTALL_ROOT/lib" 2>/dev/null || _rb_ok=0; fi
     if [ -n "$TX_BACKUP_BIN" ] && [ -d "$TX_BACKUP_BIN" ] && [ ! -e "$LAKEPORT_INSTALL_ROOT/bin" ]; then
-      mv "$TX_BACKUP_BIN" "$LAKEPORT_INSTALL_ROOT/bin" || true
+      mv "$TX_BACKUP_BIN" "$LAKEPORT_INSTALL_ROOT/bin" 2>/dev/null || _rb_ok=0
     fi
     if [ -n "$TX_BACKUP_LIB" ] && [ -d "$TX_BACKUP_LIB" ] && [ ! -e "$LAKEPORT_INSTALL_ROOT/lib" ]; then
-      mv "$TX_BACKUP_LIB" "$LAKEPORT_INSTALL_ROOT/lib" || true
+      mv "$TX_BACKUP_LIB" "$LAKEPORT_INSTALL_ROOT/lib" 2>/dev/null || _rb_ok=0
     fi
-    rm -f "$LAKEPORT_INSTALL_ROOT/current" "$LAKEPORT_INSTALL_ROOT/previous"
-    if [ -n "$TX_LEGACY_SNAPSHOT" ] && [ -d "$TX_LEGACY_SNAPSHOT" ]; then
-      rm -rf "$TX_LEGACY_SNAPSHOT" || true
+    if [ "$_rb_ok" -eq 1 ]; then
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "$TX_PREV_TARGET" || _rb_ok=0
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/previous" "$TX_OLD_PREV_TARGET" || _rb_ok=0
+    fi
+    if [ "$_rb_ok" -eq 1 ] && [ -n "$TX_LEGACY_SNAPSHOT" ] && [ -d "$TX_LEGACY_SNAPSHOT" ]; then
+      rm -rf "$TX_LEGACY_SNAPSHOT" 2>/dev/null || true
     fi
   elif [ "$TX_MODE" = "fresh" ]; then
-    rm -f "$LAKEPORT_INSTALL_ROOT/bin" "$LAKEPORT_INSTALL_ROOT/lib" "$LAKEPORT_INSTALL_ROOT/current"
+    rm -f "$LAKEPORT_INSTALL_ROOT/bin" "$LAKEPORT_INSTALL_ROOT/lib" "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || _rb_ok=0
   elif [ "$TX_MODE" = "steady-swap" ]; then
     if [ -n "$TX_PREV_TARGET" ] && [ -d "$LAKEPORT_INSTALL_ROOT/$TX_PREV_TARGET" ]; then
-      _tmp_rb="$LAKEPORT_INSTALL_ROOT/.current.rollback.$$"
-      rm -f "$_tmp_rb"
-      if ln -s "$TX_PREV_TARGET" "$_tmp_rb" 2>/dev/null; then
-        atomic_replace_symlink "$_tmp_rb" "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || rm -f "$_tmp_rb"
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "$TX_PREV_TARGET" || _rb_ok=0
+    fi
+    if [ "$_rb_ok" -eq 1 ]; then
+      if [ -z "$TX_OLD_PREV_TARGET" ] || [ -d "$LAKEPORT_INSTALL_ROOT/$TX_OLD_PREV_TARGET" ]; then
+        restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/previous" "$TX_OLD_PREV_TARGET" || _rb_ok=0
       fi
     fi
   elif [ "$TX_MODE" = "custom-dir" ]; then
     if [ -n "$TX_PREV_TARGET" ] && [ -d "$LAKEPORT_INSTALL_ROOT/$TX_PREV_TARGET" ]; then
-      _tmp_rb="$LAKEPORT_INSTALL_ROOT/.current.rollback.$$"
-      rm -f "$_tmp_rb"
-      if ln -s "$TX_PREV_TARGET" "$_tmp_rb" 2>/dev/null; then
-        atomic_replace_symlink "$_tmp_rb" "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || rm -f "$_tmp_rb"
-      fi
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "$TX_PREV_TARGET" || _rb_ok=0
     else
-      rm -f "$LAKEPORT_INSTALL_ROOT/current"
+      restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/current" "" || _rb_ok=0
     fi
-    for _bname in lakeport lakeport-init; do
-      _bak="$LAKEPORT_INSTALL_DIR/.${_bname}.lakeport-bak.$$"
-      if [ -e "$_bak" ] || [ -L "$_bak" ]; then
-        rm -f "$LAKEPORT_INSTALL_DIR/$_bname"
-        mv "$_bak" "$LAKEPORT_INSTALL_DIR/$_bname" || true
+    if [ "$_rb_ok" -eq 1 ]; then
+      if [ -z "$TX_OLD_PREV_TARGET" ] || [ -d "$LAKEPORT_INSTALL_ROOT/$TX_OLD_PREV_TARGET" ]; then
+        restore_symlink_pointer "$LAKEPORT_INSTALL_ROOT/previous" "$TX_OLD_PREV_TARGET" || _rb_ok=0
       fi
-    done
+    fi
+    restore_modeb_entry "$LAKEPORT_INSTALL_DIR/lakeport" "$TX_MODEB_BAK_LAKEPORT" "$TX_MODEB_CREATED_LAKEPORT" || _rb_ok=0
+    restore_modeb_entry "$LAKEPORT_INSTALL_DIR/lakeport-init" "$TX_MODEB_BAK_INIT" "$TX_MODEB_CREATED_INIT" || _rb_ok=0
+    if [ "$TX_CREATED_LIB_LINK" -eq 1 ] && [ -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then
+      rm -f "$LAKEPORT_INSTALL_ROOT/lib" 2>/dev/null || _rb_ok=0
+    fi
+    if [ "$_rb_ok" -eq 1 ] && [ -n "$TX_LEGACY_SNAPSHOT" ] && [ -d "$TX_LEGACY_SNAPSHOT" ]; then
+      _cur_now="$(readlink "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || true)"
+      if [ "$LAKEPORT_INSTALL_ROOT/$_cur_now" != "$TX_LEGACY_SNAPSHOT" ]; then
+        rm -rf "$TX_LEGACY_SNAPSHOT" 2>/dev/null || true
+      fi
+    fi
   fi
 
-  if [ -n "$TX_GEN_DIR" ] && [ -d "$TX_GEN_DIR" ]; then
-    rm -rf "$TX_GEN_DIR" || true
-  fi
   rm -f "$LAKEPORT_INSTALL_ROOT"/.current.next.* \
+        "$LAKEPORT_INSTALL_ROOT"/.current.restore.* \
         "$LAKEPORT_INSTALL_ROOT"/.previous.next.* \
+        "$LAKEPORT_INSTALL_ROOT"/.previous.restore.* \
         "$LAKEPORT_INSTALL_ROOT"/.bin.next.* \
-        "$LAKEPORT_INSTALL_ROOT"/.lib.next.* 2>/dev/null || true
-  if [ -n "$TX_JOURNAL" ] && [ -f "$TX_JOURNAL" ]; then
-    rm -f "$TX_JOURNAL" || true
+        "$LAKEPORT_INSTALL_ROOT"/.lib.next.* \
+        "$LAKEPORT_INSTALL_DIR"/.lakeport.next.* \
+        "$LAKEPORT_INSTALL_DIR"/.lakeport-init.next.* 2>/dev/null || true
+
+  # CRITICAL: Never delete the candidate generation if `current` still points to it,
+  # and never delete `.tx-journal` if rollback did not complete cleanly.
+  if [ "$_rb_ok" -eq 1 ]; then
+    _cur_after="$(readlink "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || true)"
+    if [ -n "$TX_GEN_DIR" ] && [ -d "$TX_GEN_DIR" ] && [ "$LAKEPORT_INSTALL_ROOT/$_cur_after" != "$TX_GEN_DIR" ]; then
+      rm -rf "$TX_GEN_DIR" 2>/dev/null || true
+    fi
+    if [ -n "$TX_JOURNAL" ] && [ -f "$TX_JOURNAL" ]; then
+      rm -f "$TX_JOURNAL" 2>/dev/null || true
+    fi
+  else
+    printf 'lakeport install: rollback was incomplete; preserved active generation and journal at %s for subsequent recovery\n' "$TX_JOURNAL" >&2
   fi
 }
 
@@ -1094,6 +1375,8 @@ run_rollback() {
     exit 0
   fi
 
+  select_atomic_symlink_tool
+
   trap cleanup EXIT
   trap on_signal INT TERM HUP
 
@@ -1112,7 +1395,7 @@ run_rollback() {
   fi
 
   # Verify previous generation passes smoke test BEFORE swapping back
-  if ! _prev_ver="$("$_prev_abs/bin/lakeport" --version 2>/dev/null)" || [ -z "$_prev_ver" ]; then
+  if ! _prev_ver="$( (unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH; "$_prev_abs/bin/lakeport" --version) 2>/dev/null )" || [ -z "$_prev_ver" ]; then
     die "previous generation failed smoke check: $_prev_abs/bin/lakeport --version"
   fi
 
@@ -1176,6 +1459,19 @@ update_shell_profile() {
   fi
 }
 
+backup_modeb_existing() {
+  _bme_src="$1"
+  _bme_bak="$2"
+  rm -f "$_bme_bak"
+  if [ -L "$_bme_src" ]; then
+    _bme_t="$(readlink "$_bme_src")" || return 1
+    ln -s "$_bme_t" "$_bme_bak" || return 1
+  else
+    cp -p "$_bme_src" "$_bme_bak" || return 1
+  fi
+  return 0
+}
+
 main() {
   parse_args "$@"
 
@@ -1202,6 +1498,9 @@ main() {
     printf '%s\n' "  Mode:          dry-run (no files downloaded or modified)"
     exit 0
   fi
+
+  # Verify atomic rename(2) symlink capability BEFORE downloading or mutating anything
+  select_atomic_symlink_tool
 
   trap cleanup EXIT
   trap on_signal INT TERM HUP
@@ -1268,7 +1567,7 @@ main() {
   TX_GEN_DIR="$FINAL_GEN"
 
   # Re-verify smoke from the committed immutable generation directory on the target filesystem
-  if ! "$FINAL_GEN/bin/lakeport" --version >/dev/null 2>&1; then
+  if ! (unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH; "$FINAL_GEN/bin/lakeport" --version) >/dev/null 2>&1; then
     rm -rf "$FINAL_GEN"
     TX_GEN_DIR=""
     die "immutable generation smoke check failed after staging into $FINAL_GEN"
@@ -1276,6 +1575,7 @@ main() {
 
   TX_JOURNAL="$LAKEPORT_INSTALL_ROOT/.tx-journal"
   TX_PREV_TARGET="$(readlink "$LAKEPORT_INSTALL_ROOT/current" 2>/dev/null || true)"
+  TX_OLD_PREV_TARGET="$(readlink "$LAKEPORT_INSTALL_ROOT/previous" 2>/dev/null || true)"
 
   # Decide activation mode:
   # - Standard managed root (bin -> current/bin, lib -> current/lib) when install dir is <root>/bin
@@ -1299,39 +1599,99 @@ main() {
     # Snapshot legacy binaries if no current symlink exists yet
     if [ -z "$TX_PREV_TARGET" ] && [ -f "$LAKEPORT_INSTALL_DIR/lakeport" ] && [ ! -L "$LAKEPORT_INSTALL_DIR/lakeport" ]; then
       _leg_id="legacy-$$"
-      _leg_dir="$LAKEPORT_INSTALL_ROOT/releases/$_leg_id"
-      mkdir -p "$_leg_dir/bin" "$_leg_dir/lib"
-      cp -p "$LAKEPORT_INSTALL_DIR/lakeport" "$_leg_dir/bin/lakeport"
+      TX_LEGACY_SNAPSHOT="$LAKEPORT_INSTALL_ROOT/releases/$_leg_id"
+      mkdir -p "$TX_LEGACY_SNAPSHOT/bin" "$TX_LEGACY_SNAPSHOT/lib"
+      cp -p "$LAKEPORT_INSTALL_DIR/lakeport" "$TX_LEGACY_SNAPSHOT/bin/lakeport"
       if [ -f "$LAKEPORT_INSTALL_DIR/lakeport-init" ] && [ ! -L "$LAKEPORT_INSTALL_DIR/lakeport-init" ]; then
-        cp -p "$LAKEPORT_INSTALL_DIR/lakeport-init" "$_leg_dir/bin/lakeport-init"
+        cp -p "$LAKEPORT_INSTALL_DIR/lakeport-init" "$TX_LEGACY_SNAPSHOT/bin/lakeport-init"
       fi
       if [ -d "$LAKEPORT_INSTALL_ROOT/lib" ] && [ ! -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then
         for _olf in "$LAKEPORT_INSTALL_ROOT/lib"/*; do
           [ -f "$_olf" ] || continue
-          cp -p "$_olf" "$_leg_dir/lib/$(basename "$_olf")"
+          cp -p "$_olf" "$TX_LEGACY_SNAPSHOT/lib/$(basename "$_olf")"
         done
       fi
       TX_PREV_TARGET="releases/$_leg_id"
     fi
+
+    # Prepare Mode B backups BEFORE mutating any active binary or symlink
+    _want_lakeport_target="$LAKEPORT_INSTALL_ROOT/current/bin/lakeport"
+    _need_replace_lakeport=1
+    if [ -L "$LAKEPORT_INSTALL_DIR/lakeport" ] && [ "$(readlink "$LAKEPORT_INSTALL_DIR/lakeport" 2>/dev/null || true)" = "$_want_lakeport_target" ]; then
+      _need_replace_lakeport=0
+    elif [ -e "$LAKEPORT_INSTALL_DIR/lakeport" ] || [ -L "$LAKEPORT_INSTALL_DIR/lakeport" ]; then
+      TX_MODEB_BAK_LAKEPORT="$LAKEPORT_INSTALL_DIR/.lakeport.lakeport-bak.$$"
+      backup_modeb_existing "$LAKEPORT_INSTALL_DIR/lakeport" "$TX_MODEB_BAK_LAKEPORT" \
+        || die "failed to back up existing $LAKEPORT_INSTALL_DIR/lakeport"
+    else
+      TX_MODEB_CREATED_LAKEPORT=1
+    fi
+
+    _want_init_target="$LAKEPORT_INSTALL_ROOT/current/bin/lakeport-init"
+    _need_replace_init=0
+    _need_remove_init=0
+    if [ -x "$FINAL_GEN/bin/lakeport-init" ]; then
+      if [ -L "$LAKEPORT_INSTALL_DIR/lakeport-init" ] && [ "$(readlink "$LAKEPORT_INSTALL_DIR/lakeport-init" 2>/dev/null || true)" = "$_want_init_target" ]; then
+        _need_replace_init=0
+      else
+        _need_replace_init=1
+        if [ -e "$LAKEPORT_INSTALL_DIR/lakeport-init" ] || [ -L "$LAKEPORT_INSTALL_DIR/lakeport-init" ]; then
+          TX_MODEB_BAK_INIT="$LAKEPORT_INSTALL_DIR/.lakeport-init.lakeport-bak.$$"
+          backup_modeb_existing "$LAKEPORT_INSTALL_DIR/lakeport-init" "$TX_MODEB_BAK_INIT" \
+            || die "failed to back up existing $LAKEPORT_INSTALL_DIR/lakeport-init"
+        else
+          TX_MODEB_CREATED_INIT=1
+        fi
+      fi
+    elif [ -L "$LAKEPORT_INSTALL_DIR/lakeport-init" ] && [ "$(readlink "$LAKEPORT_INSTALL_DIR/lakeport-init" 2>/dev/null || true)" = "$_want_init_target" ]; then
+      _need_remove_init=1
+      TX_MODEB_BAK_INIT="$LAKEPORT_INSTALL_DIR/.lakeport-init.lakeport-bak.$$"
+      backup_modeb_existing "$LAKEPORT_INSTALL_DIR/lakeport-init" "$TX_MODEB_BAK_INIT" \
+        || die "failed to back up existing $LAKEPORT_INSTALL_DIR/lakeport-init"
+    fi
+
+    if [ "$LAKEPORT_INSTALL_DIR" = "$LAKEPORT_INSTALL_ROOT/bin" ] \
+      && [ ! -e "$LAKEPORT_INSTALL_ROOT/lib" ] && [ ! -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then
+      TX_CREATED_LIB_LINK=1
+    fi
+
+    {
+      printf 'MODE=custom-dir\n'
+      printf 'INSTALL_DIR=%s\n' "$LAKEPORT_INSTALL_DIR"
+      printf 'GEN_DIR=%s\n' "$FINAL_GEN"
+      printf 'PREV_TARGET=%s\n' "$TX_PREV_TARGET"
+      printf 'OLD_PREV_TARGET=%s\n' "$TX_OLD_PREV_TARGET"
+      printf 'LEGACY_SNAP=%s\n' "$TX_LEGACY_SNAPSHOT"
+      printf 'BAK_LAKEPORT=%s\n' "$TX_MODEB_BAK_LAKEPORT"
+      printf 'BAK_INIT=%s\n' "$TX_MODEB_BAK_INIT"
+      printf 'CREATED_LAKEPORT=%s\n' "$TX_MODEB_CREATED_LAKEPORT"
+      printf 'CREATED_INIT=%s\n' "$TX_MODEB_CREATED_INIT"
+      printf 'CREATED_LIB_LINK=%s\n' "$TX_CREATED_LIB_LINK"
+    } > "$TX_JOURNAL"
 
     _tmp_cur="$LAKEPORT_INSTALL_ROOT/.current.next.$$"
     rm -f "$_tmp_cur"
     ln -s "$REL_GEN" "$_tmp_cur"
     atomic_replace_symlink "$_tmp_cur" "$LAKEPORT_INSTALL_ROOT/current"
 
-    if [ "$LAKEPORT_INSTALL_DIR" = "$LAKEPORT_INSTALL_ROOT/bin" ] \
-      && [ ! -e "$LAKEPORT_INSTALL_ROOT/lib" ] && [ ! -L "$LAKEPORT_INSTALL_ROOT/lib" ]; then
+    if [ "$TX_CREATED_LIB_LINK" -eq 1 ]; then
       ln -s "current/lib" "$LAKEPORT_INSTALL_ROOT/lib"
     fi
 
-    for _bname in lakeport lakeport-init; do
-      if [ -e "$LAKEPORT_INSTALL_DIR/$_bname" ] || [ -L "$LAKEPORT_INSTALL_DIR/$_bname" ]; then
-        mv "$LAKEPORT_INSTALL_DIR/$_bname" "$LAKEPORT_INSTALL_DIR/.${_bname}.lakeport-bak.$$"
-      fi
-      if [ -x "$FINAL_GEN/bin/$_bname" ]; then
-        ln -s "$LAKEPORT_INSTALL_ROOT/current/bin/$_bname" "$LAKEPORT_INSTALL_DIR/$_bname"
-      fi
-    done
+    if [ "$_need_replace_lakeport" -eq 1 ]; then
+      _tmp_b="$LAKEPORT_INSTALL_DIR/.lakeport.next.$$"
+      rm -f "$_tmp_b"
+      ln -s "$_want_lakeport_target" "$_tmp_b"
+      atomic_replace_symlink "$_tmp_b" "$LAKEPORT_INSTALL_DIR/lakeport"
+    fi
+    if [ "$_need_replace_init" -eq 1 ]; then
+      _tmp_bi="$LAKEPORT_INSTALL_DIR/.lakeport-init.next.$$"
+      rm -f "$_tmp_bi"
+      ln -s "$_want_init_target" "$_tmp_bi"
+      atomic_replace_symlink "$_tmp_bi" "$LAKEPORT_INSTALL_DIR/lakeport-init"
+    elif [ "$_need_remove_init" -eq 1 ]; then
+      rm -f "$LAKEPORT_INSTALL_DIR/lakeport-init"
+    fi
 
     if [ -n "$TX_PREV_TARGET" ] && [ "$TX_PREV_TARGET" != "$REL_GEN" ]; then
       _tmp_prev="$LAKEPORT_INSTALL_ROOT/.previous.next.$$"
@@ -1343,9 +1703,12 @@ main() {
     INSTALLED_VERSION="$("$LAKEPORT_INSTALL_DIR/lakeport" --version)" \
       || die "post-activation verification failed"
 
-    for _bname in lakeport lakeport-init; do
-      rm -f "$LAKEPORT_INSTALL_DIR/.${_bname}.lakeport-bak.$$"
-    done
+    [ -n "$TX_MODEB_BAK_LAKEPORT" ] && rm -f "$TX_MODEB_BAK_LAKEPORT"
+    [ -n "$TX_MODEB_BAK_INIT" ] && rm -f "$TX_MODEB_BAK_INIT"
+    rm -f "$TX_JOURNAL"
+    TX_MODEB_BAK_LAKEPORT=""
+    TX_MODEB_BAK_INIT=""
+    TX_LEGACY_SNAPSHOT=""
     TX_ACTIVE=0
     TX_GEN_DIR=""
 
@@ -1357,6 +1720,7 @@ main() {
       printf 'MODE=steady-swap\n'
       printf 'GEN_DIR=%s\n' "$FINAL_GEN"
       printf 'PREV_TARGET=%s\n' "$TX_PREV_TARGET"
+      printf 'OLD_PREV_TARGET=%s\n' "$TX_OLD_PREV_TARGET"
     } > "$TX_JOURNAL"
 
     _tmp_cur="$LAKEPORT_INSTALL_ROOT/.current.next.$$"
@@ -1383,6 +1747,11 @@ main() {
     # Fresh managed install
     TX_MODE="fresh"
     TX_ACTIVE=1
+    {
+      printf 'MODE=fresh\n'
+      printf 'GEN_DIR=%s\n' "$FINAL_GEN"
+    } > "$TX_JOURNAL"
+
     ln -s "$REL_GEN" "$LAKEPORT_INSTALL_ROOT/current"
     ln -s "current/bin" "$LAKEPORT_INSTALL_ROOT/bin"
     ln -s "current/lib" "$LAKEPORT_INSTALL_ROOT/lib"
@@ -1390,6 +1759,7 @@ main() {
     INSTALLED_VERSION="$("$LAKEPORT_INSTALL_DIR/lakeport" --version)" \
       || die "post-activation verification failed"
 
+    rm -f "$TX_JOURNAL"
     TX_ACTIVE=0
     TX_GEN_DIR=""
 
@@ -1424,6 +1794,7 @@ main() {
       printf 'GEN_DIR=%s\n' "$FINAL_GEN"
       printf 'LEGACY_SNAP=%s\n' "$TX_LEGACY_SNAPSHOT"
       printf 'PREV_TARGET=%s\n' "$TX_PREV_TARGET"
+      printf 'OLD_PREV_TARGET=%s\n' "$TX_OLD_PREV_TARGET"
     } > "$TX_JOURNAL"
 
     if [ -e "$LAKEPORT_INSTALL_ROOT/bin" ] || [ -L "$LAKEPORT_INSTALL_ROOT/bin" ]; then

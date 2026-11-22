@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import socketserver
 import stat
 import struct
@@ -242,14 +243,16 @@ class InstallShTestCase(unittest.TestCase):
         shell: str = "sh",
         extra_env: dict[str, str] | None = None,
         via_stdin: bool = False,
+        cwd: pathlib.Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = self._base_env(extra_env)
+        cwd_str = str(cwd) if cwd is not None else None
         if via_stdin:
             script_text = INSTALL_SH.read_text(encoding="utf-8")
             cmd = [shell, "-s", "--", *args]
-            return subprocess.run(cmd, input=script_text, capture_output=True, text=True, env=env, timeout=30)
+            return subprocess.run(cmd, input=script_text, capture_output=True, text=True, env=env, cwd=cwd_str, timeout=30)
         cmd = [shell, str(INSTALL_SH), *args]
-        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=30)
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd_str, timeout=30)
 
     def assert_no_orphan_temps(self, prefix: pathlib.Path) -> None:
         leftovers = []
@@ -563,26 +566,27 @@ class InstallShTestCase(unittest.TestCase):
         self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), old_cli_sha)
         self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), old_lib_sha)
 
-        # Case B: archive has empty lib/ on Linux (missing required *.so* shared library inventory)
-        if HOST_TARGET.startswith("linux-"):
-            rel_b = self.root / "rel-empty-lib" / "v2"
-            arch_b = rel_b / f"lakeport-v2-{HOST_TARGET}.tar.gz"
-            sha_b = build_tar_gz(
-                arch_b,
-                [
-                    ("bin", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
-                    ("bin/lakeport", make_cli_script("2.0", expected_lib_token=None), {"type": tarfile.REGTYPE, "mode": 0o755}),
-                    ("lib", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
-                ],
-            )
-            (rel_b / "SHA256SUMS.txt").write_text(f"{sha_b}  {arch_b.name}\n", encoding="utf-8")
-            rb = self.run_installer(
-                ["--version", "v2", "--dir", str(prefix), "--base-url", f"file://{self.root}/rel-empty-lib", "--no-modify-path"]
-            )
-            self.assertNotEqual(rb.returncode, 0)
-            self.assertIn("shared library inventory", rb.stderr)
-            self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), old_cli_sha)
-            self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), old_lib_sha)
+        # Case B: archive with empty lib/ and a self-contained binary MUST succeed
+        # (no arbitrary non-empty lib/*.so* heuristic; real dynamic deps are enforced by ldd/otool/smoke)
+        empty_lib_prefix = self.root / "empty-lib-ok-prefix"
+        rel_b = self.root / "rel-empty-lib" / "v2"
+        arch_b = rel_b / f"lakeport-v2-{HOST_TARGET}.tar.gz"
+        empty_cli = make_cli_script("2.0-empty-lib", expected_lib_token=None)
+        sha_b = build_tar_gz(
+            arch_b,
+            [
+                ("bin", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("bin/lakeport", empty_cli, {"type": tarfile.REGTYPE, "mode": 0o755}),
+                ("lib", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+            ],
+        )
+        (rel_b / "SHA256SUMS.txt").write_text(f"{sha_b}  {arch_b.name}\n", encoding="utf-8")
+        rb = self.run_installer(
+            ["--version", "v2", "--dir", str(empty_lib_prefix), "--base-url", f"file://{self.root}/rel-empty-lib", "--no-modify-path"]
+        )
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        self.assertEqual(sha256_file(empty_lib_prefix / "bin" / "lakeport"), sha256_bytes(empty_cli))
+        self.assert_no_orphan_temps(empty_lib_prefix)
 
         # Case C: MANIFEST.sha256 declares a missing required library
         rel_c = self.root / "rel-manifest-missing-lib" / "v2"
@@ -661,6 +665,26 @@ class InstallShTestCase(unittest.TestCase):
         )
         self.assertNotEqual(re_res.returncode, 0)
         self.assertIn("ELF", re_res.stderr)
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), old_cli_sha)
+        self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), old_lib_sha)
+
+        # Case F: unknown binary format garbage is rejected fail-closed before execution
+        rel_f = self.root / "rel-unknown-bin" / "v2"
+        arch_f = rel_f / f"lakeport-v2-{HOST_TARGET}.tar.gz"
+        sha_f = build_tar_gz(
+            arch_f,
+            [
+                ("bin", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("bin/lakeport", b"NOT-A-VALID-BINARY-OR-SCRIPT-HEADER-0123456789\n", {"type": tarfile.REGTYPE, "mode": 0o755}),
+                ("lib", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+            ],
+        )
+        (rel_f / "SHA256SUMS.txt").write_text(f"{sha_f}  {arch_f.name}\n", encoding="utf-8")
+        rf_res = self.run_installer(
+            ["--version", "v2", "--dir", str(prefix), "--base-url", f"file://{self.root}/rel-unknown-bin", "--no-modify-path"]
+        )
+        self.assertNotEqual(rf_res.returncode, 0)
+        self.assertIn("unsupported or corrupt binary format", rf_res.stderr)
         self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), old_cli_sha)
         self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), old_lib_sha)
         self.assert_no_orphan_temps(prefix)
@@ -912,7 +936,8 @@ class InstallShTestCase(unittest.TestCase):
         self.assertEqual(sha256_file(leg_prefix / "lib" / "libfixture.so"), old_lib_sha)
         self.assert_no_orphan_temps(leg_prefix)
 
-        # Part B: Fault-inject mv -Tf failure during steady-state atomic swap of `current`
+        # Part B: Fault-inject atomic symlink swap failure during steady-state swap of `current`
+        # Wrap mv (Linux GNU mv -T), perl, and python3 (Darwin/BSD rename(2)) so the fault fires on all POSIX OSes.
         steady_prefix = self.root / "fault-steady-prefix"
         r1 = self.run_installer(
             ["--version", "v1.0.0", "--dir", str(steady_prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
@@ -920,20 +945,23 @@ class InstallShTestCase(unittest.TestCase):
         self.assertEqual(r1.returncode, 0, r1.stderr)
         fault_bin2 = self.root / "fault-bin-steady"
         fault_bin2.mkdir()
-        (fault_bin2 / "mv").write_text(
-            f"#!/bin/sh\n"
-            f'for a in "$@"; do\n'
-            f'  case "$a" in\n'
-            f'    *.current.next.*)\n'
-            f'      echo "injected failure swapping current symlink" >&2\n'
-            f'      exit 1\n'
-            f'      ;;\n'
-            f'  esac\n'
-            f'done\n'
-            f'exec "{real_mv}" "$@"\n',
-            encoding="utf-8",
-        )
-        (fault_bin2 / "mv").chmod(0o755)
+        for tool_name in ("mv", "perl", "python3"):
+            real_tool = shutil.which(tool_name)
+            if real_tool:
+                (fault_bin2 / tool_name).write_text(
+                    f"#!/bin/sh\n"
+                    f'for a in "$@"; do\n'
+                    f'  case "$a" in\n'
+                    f'    *.current.next.*)\n'
+                    f'      echo "injected failure swapping current symlink via {tool_name}" >&2\n'
+                    f'      exit 1\n'
+                    f'      ;;\n'
+                    f'  esac\n'
+                    f'done\n'
+                    f'exec "{real_tool}" "$@"\n',
+                    encoding="utf-8",
+                )
+                (fault_bin2 / tool_name).chmod(0o755)
         r_fs = self.run_installer(
             ["--version", "v2.0.0", "--dir", str(steady_prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"],
             extra_env={"PATH": f"{fault_bin2}:{os.environ.get('PATH', '/usr/bin:/bin')}"},
@@ -1184,6 +1212,550 @@ class InstallShTestCase(unittest.TestCase):
         self.assertEqual(chk.returncode, 0)
         self.assertIn("1.0.0-setup-fail", chk.stdout)
         self.assert_no_orphan_temps(prefix_fail)
+
+    # 17. Fault AFTER current flips (before previous update) + rollback-failure safety & recovery
+    def test_fault_after_current_before_previous_and_rollback_failure_safety(self) -> None:
+        rel_root = self.root / "rel-post-cur"
+        v1 = write_valid_release(
+            rel_root / "v1.0.0",
+            version="v1.0.0",
+            version_label="1.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v1\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v1",
+        )
+        v2 = write_valid_release(
+            rel_root / "v2.0.0",
+            version="v2.0.0",
+            version_label="2.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v2\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v2",
+        )
+        v3 = write_valid_release(
+            rel_root / "v3.0.0",
+            version="v3.0.0",
+            version_label="3.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v3\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v3",
+        )
+
+        prefix = self.root / "post-cur-prefix"
+        self.assertEqual(
+            self.run_installer(["--version", "v1.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]).returncode,
+            0,
+        )
+        self.assertEqual(
+            self.run_installer(["--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]).returncode,
+            0,
+        )
+        orig_cur = os.readlink(prefix / "current")
+        orig_prev = os.readlink(prefix / "previous")
+        self.assertNotEqual(orig_cur, orig_prev)
+
+        # Part A: Fail ONLY on `.previous.next.*` (AFTER `current` already flipped to v3!).
+        # Rollback must restore BOTH `current` -> v2 AND `previous` -> v1 (not self-referential).
+        fault_prev = self.root / "fault-prev-only"
+        fault_prev.mkdir()
+        for tool_name in ("mv", "perl", "python3"):
+            real_tool = shutil.which(tool_name)
+            if real_tool:
+                (fault_prev / tool_name).write_text(
+                    f"#!/bin/sh\n"
+                    f'for a in "$@"; do\n'
+                    f'  case "$a" in\n'
+                    f'    *.previous.next.*)\n'
+                    f'      if [ ! -f "{fault_prev}/fired" ]; then\n'
+                    f'        : > "{fault_prev}/fired"\n'
+                    f'        echo "injected failure updating previous after current flipped" >&2\n'
+                    f'        exit 1\n'
+                    f'      fi\n'
+                    f'      ;;\n'
+                    f'  esac\n'
+                    f'done\n'
+                    f'exec "{real_tool}" "$@"\n',
+                    encoding="utf-8",
+                )
+                (fault_prev / tool_name).chmod(0o755)
+
+        r_prev = self.run_installer(
+            ["--version", "v3.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"],
+            extra_env={"PATH": f"{fault_prev}:{os.environ.get('PATH', '/usr/bin:/bin')}"},
+        )
+        self.assertNotEqual(r_prev.returncode, 0)
+        self.assertTrue((fault_prev / "fired").exists(), "Fault on .previous.next.* did not trigger")
+        self.assertEqual(os.readlink(prefix / "current"), orig_cur, "current must roll back to v2")
+        self.assertEqual(os.readlink(prefix / "previous"), orig_prev, "previous must remain v1 (not overwritten/removed)")
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), v2["cli_sha"])
+        self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), v2["lib_sha"])
+        self.assert_no_orphan_temps(prefix)
+
+        # Part B: Fail on `.previous.next.*` AND ALSO fail on the rollback attempt to flip `.current.restore.*`!
+        # Installer must NOT delete TX_GEN_DIR while `current` still points to it and must keep `.tx-journal`
+        # so the next invocation recovers cleanly.
+        fault_rb = self.root / "fault-rb-fail"
+        fault_rb.mkdir()
+        for tool_name in ("mv", "perl", "python3"):
+            real_tool = shutil.which(tool_name)
+            if real_tool:
+                (fault_rb / tool_name).write_text(
+                    f"#!/bin/sh\n"
+                    f'for a in "$@"; do\n'
+                    f'  case "$a" in\n'
+                    f'    *.previous.next.*)\n'
+                    f'      : > "{fault_rb}/phase2"\n'
+                    f'      echo "injected previous failure" >&2\n'
+                    f'      exit 1\n'
+                    f'      ;;\n'
+                    f'    *.current.restore.*)\n'
+                    f'      if [ -f "{fault_rb}/phase2" ]; then\n'
+                    f'        echo "injected rollback failure on current" >&2\n'
+                    f'        exit 1\n'
+                    f'      fi\n'
+                    f'      ;;\n'
+                    f'  esac\n'
+                    f'done\n'
+                    f'exec "{real_tool}" "$@"\n',
+                    encoding="utf-8",
+                )
+                (fault_rb / tool_name).chmod(0o755)
+
+        r_rbf = self.run_installer(
+            ["--version", "v3.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"],
+            extra_env={"PATH": f"{fault_rb}:{os.environ.get('PATH', '/usr/bin:/bin')}"},
+        )
+        self.assertNotEqual(r_rbf.returncode, 0)
+        self.assertIn("rollback was incomplete", r_rbf.stderr)
+        self.assertTrue((prefix / ".tx-journal").is_file(), ".tx-journal must be preserved when rollback fails")
+        # Critical invariant: `current` MUST NOT be dangling!
+        self.assertTrue((prefix / "current" / "bin" / "lakeport").is_file(), "current became dangling after rollback failure!")
+
+        # Next normal invocation (e.g. --rollback) recovers .tx-journal first (back to v2/v1), then rolls back to v1!
+        r_rec = self.run_installer(["--rollback", "--dir", str(prefix), "--no-modify-path"])
+        self.assertEqual(r_rec.returncode, 0, r_rec.stderr)
+        self.assertIn("recovering interrupted prior transaction", r_rec.stderr)
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), v1["cli_sha"])
+        self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), v1["lib_sha"])
+        self.assert_no_orphan_temps(prefix)
+
+    # 18. Mode B custom-dir fault injection, SIGKILL journal recovery, and relative --dir path
+    def test_mode_b_custom_dir_fault_crash_and_relative_path(self) -> None:
+        rel_root = self.root / "rel-mode-b"
+        v1 = write_valid_release(
+            rel_root / "v1.0.0",
+            version="v1.0.0",
+            version_label="1.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v1\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v1",
+        )
+        v2 = write_valid_release(
+            rel_root / "v2.0.0",
+            version="v2.0.0",
+            version_label="2.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v2\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v2",
+        )
+
+        # Part A: Fault-inject Mode B replacement of a legacy real binary in a shared bin/ with a foreign file
+        mig_prefix = self.root / "mode-b-legacy-fault"
+        old_cli_sha, _ = self.seed_legacy_prefix(mig_prefix)
+        mig_foreign = mig_prefix / "bin" / "keep-tool"
+        mig_foreign.write_text("#!/bin/sh\necho keep\n", encoding="utf-8")
+        mig_foreign.chmod(0o755)
+        mig_foreign_sha = sha256_file(mig_foreign)
+
+        fault_b = self.root / "fault-mode-b"
+        fault_b.mkdir()
+        for tool_name in ("mv", "perl", "python3"):
+            real_tool = shutil.which(tool_name)
+            if real_tool:
+                (fault_b / tool_name).write_text(
+                    f"#!/bin/sh\n"
+                    f'for a in "$@"; do\n'
+                    f'  case "$a" in\n'
+                    f'    *.lakeport.next.*)\n'
+                    f'      if [ ! -f "{fault_b}/fired" ]; then\n'
+                    f'        : > "{fault_b}/fired"\n'
+                    f'        echo "injected Mode B symlink failure" >&2\n'
+                    f'        exit 1\n'
+                    f'      fi\n'
+                    f'      ;;\n'
+                    f'  esac\n'
+                    f'done\n'
+                    f'exec "{real_tool}" "$@"\n',
+                    encoding="utf-8",
+                )
+                (fault_b / tool_name).chmod(0o755)
+
+        r_fb = self.run_installer(
+            ["--version", "v2.0.0", "--dir", str(mig_prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"],
+            extra_env={"PATH": f"{fault_b}:{os.environ.get('PATH', '/usr/bin:/bin')}"},
+        )
+        self.assertNotEqual(r_fb.returncode, 0)
+        self.assertTrue((fault_b / "fired").exists(), "Mode B fault did not trigger")
+        self.assertEqual(sha256_file(mig_foreign), mig_foreign_sha)
+        self.assertEqual(sha256_file(mig_prefix / "bin" / "lakeport"), old_cli_sha)
+        self.assert_no_orphan_temps(mig_prefix)
+
+        # Part B: Relative --dir path with a foreign file in bin/
+        prefix = self.root / "rel-custom-prefix"
+        (prefix / "bin").mkdir(parents=True)
+        foreign = prefix / "bin" / "foreign-tool"
+        foreign.write_text("#!/bin/sh\necho foreign\n", encoding="utf-8")
+        foreign.chmod(0o755)
+        foreign_sha = sha256_file(foreign)
+
+        r1 = self.run_installer(
+            ["--version", "v1.0.0", "--dir", "./rel-custom-prefix", "--base-url", f"file://{rel_root}"],
+            cwd=self.root,
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual(sha256_file(foreign), foreign_sha)
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), v1["cli_sha"])
+        # Profile must contain the resolved ABSOLUTE path, not "./rel-custom-prefix/bin"
+        prof_txt = (self.iso_home / ".profile").read_text(encoding="utf-8")
+        self.assertIn(str((prefix / "bin").resolve()), prof_txt)
+        self.assertNotIn("./rel-custom-prefix", prof_txt)
+
+        # Part C: Simulated SIGKILL leaving a custom-dir .tx-journal + orphan generation
+        cur_v1 = os.readlink(prefix / "current")
+        orphan_gen = prefix / "releases" / "v2-custom-orphan"
+        orphan_gen.mkdir(parents=True)
+        (prefix / ".tx-journal").write_text(
+            f"MODE=custom-dir\nINSTALL_DIR={prefix / 'bin'}\nGEN_DIR={orphan_gen}\nPREV_TARGET={cur_v1}\nOLD_PREV_TARGET=\n"
+            f"LEGACY_SNAP=\nBAK_LAKEPORT=\nBAK_INIT=\nCREATED_LAKEPORT=0\nCREATED_INIT=0\nCREATED_LIB_LINK=0\n",
+            encoding="utf-8",
+        )
+        r_rec = self.run_installer(
+            ["--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
+        )
+        self.assertEqual(r_rec.returncode, 0, r_rec.stderr)
+        self.assertIn("recovering interrupted prior transaction", r_rec.stderr)
+        self.assertFalse(orphan_gen.exists())
+        self.assertEqual(sha256_file(foreign), foreign_sha)
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), v2["cli_sha"])
+        self.assert_no_orphan_temps(prefix)
+
+    # 19. SIGTERM mid-activation rollback & stale-lock edge cases (foreign host, corrupt PID)
+    def test_sigterm_and_stale_lock_edge_cases(self) -> None:
+        rel_root = self.root / "rel-sigterm"
+        v1 = write_valid_release(
+            rel_root / "v1.0.0",
+            version="v1.0.0",
+            version_label="1.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v1\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v1",
+        )
+        v2 = write_valid_release(
+            rel_root / "v2.0.0",
+            version="v2.0.0",
+            version_label="2.0.0",
+            lib_bytes=b"LIBFIXTURE-TOKEN-v2\n",
+            expected_lib_token="LIBFIXTURE-TOKEN-v2",
+        )
+        prefix = self.root / "sigterm-prefix"
+        self.assertEqual(
+            self.run_installer(["--version", "v1.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]).returncode,
+            0,
+        )
+
+        # Edge case A: foreign-host lock MUST be refused (not stolen)
+        lock_dir = prefix / ".install.lock"
+        lock_dir.mkdir()
+        (lock_dir / "pid").write_text("9999999\n", encoding="utf-8")
+        (lock_dir / "host").write_text("other-host-xyz.invalid\n", encoding="utf-8")
+        r_host = self.run_installer(
+            ["--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
+        )
+        self.assertNotEqual(r_host.returncode, 0)
+        self.assertIn("another host", r_host.stderr)
+        self.assertTrue(lock_dir.is_dir())
+
+        # Edge case B: corrupt non-numeric PID on same host MUST be refused safely
+        (lock_dir / "host").unlink()
+        (lock_dir / "pid").write_text("not-a-pid\n", encoding="utf-8")
+        r_badpid = self.run_installer(
+            ["--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
+        )
+        self.assertNotEqual(r_badpid.returncode, 0)
+        self.assertIn("invalid lock PID", r_badpid.stderr)
+        self.assertTrue(lock_dir.is_dir())
+        shutil.rmtree(lock_dir)
+
+        # Edge case C: SIGTERM delivered right as steady-swap is about to flip `current`
+        slow_bin = self.root / "slow-sigterm-bin"
+        slow_bin.mkdir()
+        ready_flag = self.root / "sigterm-ready"
+        for tool_name in ("mv", "perl", "python3"):
+            real_tool = shutil.which(tool_name)
+            if real_tool:
+                (slow_bin / tool_name).write_text(
+                    f"#!/bin/sh\n"
+                    f'for a in "$@"; do\n'
+                    f'  case "$a" in\n'
+                    f'    *.current.next.*)\n'
+                    f'      if [ ! -f "{ready_flag}" ]; then\n'
+                    f'        : > "{ready_flag}"\n'
+                    f'        sleep 5\n'
+                    f'      fi\n'
+                    f'      ;;\n'
+                    f'  esac\n'
+                    f'done\n'
+                    f'exec "{real_tool}" "$@"\n',
+                    encoding="utf-8",
+                )
+                (slow_bin / tool_name).chmod(0o755)
+
+        env = self._base_env({"PATH": f"{slow_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+        proc = subprocess.Popen(
+            ["sh", str(INSTALL_SH), "--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        deadline = time.time() + 10.0
+        while time.time() < deadline and not ready_flag.exists():
+            time.sleep(0.05)
+        self.assertTrue(ready_flag.exists(), "Installer did not reach activation window in time")
+        proc.send_signal(signal.SIGTERM)
+        _, err = proc.communicate(timeout=15)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), v1["cli_sha"], f"v1 CLI corrupted on SIGTERM: {err}")
+        self.assertEqual(sha256_file(prefix / "lib" / "libfixture.so"), v1["lib_sha"])
+        self.assert_no_orphan_temps(prefix)
+
+    # 20. Fail-closed when no atomic symlink rename tool exists + CRLF SHA256SUMS & compact checksums.json
+    def test_atomic_symlink_tool_fail_closed_crlf_and_compact_json(self) -> None:
+        rel_root = self.root / "rel-crlf"
+        rel_dir = rel_root / "v1.0.0"
+        cli_bytes = make_cli_script("1.0.0-crlf", expected_lib_token="CRLF-LIB")
+        lib_bytes = b"CRLF-LIB\n"
+        compact_json = json.dumps(
+            {
+                "schema": "lakeport.cli-checksums/1",
+                "target": HOST_TARGET,
+                "status": "built",
+                "files": {"bin/lakeport": sha256_bytes(cli_bytes), "lib/libfixture.so": sha256_bytes(lib_bytes)},
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+        arch_name = f"lakeport-v1.0.0-{HOST_TARGET}.tar.gz"
+        arch_sha = build_tar_gz(
+            rel_dir / arch_name,
+            [
+                ("bin", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("bin/lakeport", cli_bytes, {"type": tarfile.REGTYPE, "mode": 0o755}),
+                ("lib", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("lib/libfixture.so", lib_bytes, {"type": tarfile.REGTYPE, "mode": 0o644}),
+                ("checksums.json", compact_json, {"type": tarfile.REGTYPE, "mode": 0o644}),
+            ],
+        )
+        # Write SHA256SUMS.txt with Windows CRLF line endings
+        (rel_dir / "SHA256SUMS.txt").write_bytes(f"{arch_sha}  {arch_name}\r\n".encode("utf-8"))
+
+        # Part A: Restricted PATH with non-GNU mv (no --no-target-directory) and NO perl or python3 -> MUST fail closed preflight
+        no_atomic_bin = self.root / "no-atomic-bin"
+        no_atomic_bin.mkdir()
+        for tool in (
+            "sh", "tar", "gzip", "mkdir", "rm", "cp", "ln", "chmod", "awk", "sed", "grep", "sort",
+            "od", "tr", "head", "cat", "wc", "dirname", "basename", "uname", "hostname",
+            "readlink", "sha256sum", "shasum", "openssl", "mktemp", "pwd", "ls", "find",
+        ):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, no_atomic_bin / tool)
+        real_mv = shutil.which("mv")
+        assert real_mv is not None
+        (no_atomic_bin / "mv").write_text(
+            f"#!/bin/sh\n"
+            f'for a in "$@"; do\n'
+            f'  case "$a" in\n'
+            f'    --help) echo "usage: mv [-f | -i | -n] source target" >&2; exit 64 ;;\n'
+            f'    -T|-Tf|-fT) exit 1 ;;\n'
+            f'  esac\n'
+            f'done\n'
+            f'exec "{real_mv}" "$@"\n',
+            encoding="utf-8",
+        )
+        (no_atomic_bin / "mv").chmod(0o755)
+
+        uncreated_prefix = self.root / "no-atomic-prefix"
+        r_noatom = self.run_installer(
+            ["--version", "v1.0.0", "--dir", str(uncreated_prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"],
+            extra_env={"PATH": str(no_atomic_bin)},
+        )
+        self.assertNotEqual(r_noatom.returncode, 0, "Installer must fail closed when no atomic symlink rename tool exists")
+        self.assertIn("refusing non-atomic ln -sfn fallback", r_noatom.stderr)
+        self.assertFalse(uncreated_prefix.exists(), "Preflight fail-closed must not create prefix")
+
+        # Part B: Normal PATH installs CRLF SHA256SUMS.txt + compact single-line checksums.json cleanly
+        ok_prefix = self.root / "crlf-ok-prefix"
+        r_ok = self.run_installer(
+            ["--version", "v1.0.0", "--dir", str(ok_prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
+        )
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        self.assertEqual(sha256_file(ok_prefix / "bin" / "lakeport"), sha256_bytes(cli_bytes))
+        self.assert_no_orphan_temps(ok_prefix)
+
+    # 21. Real native compiled C dynamic-loader fixture ($ORIGIN/../lib ELF or @executable_path/../lib Mach-O):
+    #     rejects missing dynamic dep via real ldd/otool AND proves concurrent v1/v2 generation isolation.
+    def test_real_native_dynamic_loader_origin_missing_dep_and_concurrency(self) -> None:
+        cc = shutil.which("cc")
+        if cc is None:
+            self.skipTest("cc compiler not available for native ELF/Mach-O loader fixture")
+
+        is_darwin = HOST_TARGET.startswith("darwin-")
+        lib_name = "libprobe.dylib" if is_darwin else "libprobe.so"
+        build_dir = self.root / "native-fixture-build"
+        build_dir.mkdir()
+
+        main_c = build_dir / "main.c"
+        main_c.write_text(
+            '#include <stdio.h>\n'
+            '#include <string.h>\n'
+            '#include <unistd.h>\n'
+            'extern const char* probe_token(void);\n'
+            'int main(int argc, char** argv) {\n'
+            '  if (argc >= 2 && strcmp(argv[1], "--version") == 0) {\n'
+            '    printf("lakeport-native-fixture %s\\n", probe_token());\n'
+            '    return 0;\n'
+            '  }\n'
+            '  if (argc >= 4 && strcmp(argv[1], "--hold") == 0) {\n'
+            '    FILE* rf = fopen(argv[2], "w");\n'
+            '    if (rf) { fprintf(rf, "%s\\n", probe_token()); fclose(rf); }\n'
+            '    for (int i = 0; i < 200; ++i) {\n'
+            '      if (access(argv[3], F_OK) == 0) break;\n'
+            '      usleep(25000);\n'
+            '    }\n'
+            '    printf("held-done %s\\n", probe_token());\n'
+            '    return 0;\n'
+            '  }\n'
+            '  return 1;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+
+        def build_native_pair(tag: str) -> tuple[bytes, bytes]:
+            sub = build_dir / tag
+            sub.mkdir()
+            (sub / "bin").mkdir()
+            (sub / "lib").mkdir()
+            lib_c = sub / "probe.c"
+            lib_c.write_text(f'const char* probe_token(void) {{ return "probe-{tag}"; }}\n', encoding="utf-8")
+            lib_out = sub / "lib" / lib_name
+            bin_out = sub / "bin" / "lakeport"
+            if is_darwin:
+                subprocess.run(
+                    [cc, "-shared", "-fPIC", "-install_name", f"@executable_path/../lib/{lib_name}", str(lib_c), "-o", str(lib_out)],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    [cc, str(main_c), str(lib_out), "-Wl,-rpath,@executable_path/../lib", "-o", str(bin_out)],
+                    check=True,
+                    capture_output=True,
+                )
+            else:
+                subprocess.run(
+                    [cc, "-shared", "-fPIC", "-Wl,-soname," + lib_name, str(lib_c), "-o", str(lib_out)],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    [cc, str(main_c), "-L", str(sub / "lib"), "-lprobe", "-Wl,-rpath,$ORIGIN/../lib", "-o", str(bin_out)],
+                    check=True,
+                    capture_output=True,
+                )
+            return bin_out.read_bytes(), lib_out.read_bytes()
+
+        v1_bin, v1_lib = build_native_pair("v1")
+        v2_bin, v2_lib = build_native_pair("v2")
+
+        rel_root = self.root / "rel-native"
+        for ver, b_bytes, l_bytes in (("v1.0.0", v1_bin, v1_lib), ("v2.0.0", v2_bin, v2_lib)):
+            d = rel_root / ver
+            a_name = f"lakeport-{ver}-{HOST_TARGET}.tar.gz"
+            a_sha = build_tar_gz(
+                d / a_name,
+                [
+                    ("bin", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                    ("bin/lakeport", b_bytes, {"type": tarfile.REGTYPE, "mode": 0o755}),
+                    ("lib", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                    (f"lib/{lib_name}", l_bytes, {"type": tarfile.REGTYPE, "mode": 0o644}),
+                ],
+            )
+            (d / "SHA256SUMS.txt").write_text(f"{a_sha}  {a_name}\n", encoding="utf-8")
+
+        # Install v1 native fixture
+        prefix = self.root / "native-prefix"
+        r1 = self.run_installer(
+            ["--version", "v1.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        out1 = subprocess.run([str(prefix / "bin" / "lakeport"), "--version"], capture_output=True, text=True, check=True)
+        self.assertIn("probe-v1", out1.stdout)
+
+        # Missing dynamic dep archive (valid bin/lakeport ELF/Mach-O, empty lib/) MUST be rejected by real ldd/otool!
+        rel_miss = self.root / "rel-native-missing-dep" / "v2.0.0"
+        miss_name = f"lakeport-v2.0.0-{HOST_TARGET}.tar.gz"
+        miss_sha = build_tar_gz(
+            rel_miss / miss_name,
+            [
+                ("bin", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("bin/lakeport", v2_bin, {"type": tarfile.REGTYPE, "mode": 0o755}),
+                ("lib", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+            ],
+        )
+        (rel_miss / "SHA256SUMS.txt").write_text(f"{miss_sha}  {miss_name}\n", encoding="utf-8")
+        r_miss = self.run_installer(
+            ["--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{self.root}/rel-native-missing-dep", "--no-modify-path"]
+        )
+        self.assertNotEqual(r_miss.returncode, 0, "Binary missing dynamic library MUST fail loader verification")
+        self.assertIn(lib_name, r_miss.stderr)
+        # Existing v1 prefix must remain untouched!
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), sha256_bytes(v1_bin))
+        self.assertEqual(sha256_file(prefix / "lib" / lib_name), sha256_bytes(v1_lib))
+
+        # Concurrent process isolation: hold v1 process running while upgrading v1 -> v2!
+        ready_p = self.root / "native-hold-ready"
+        go_p = self.root / "native-hold-go"
+        held = subprocess.Popen(
+            [str(prefix / "bin" / "lakeport"), "--hold", str(ready_p), str(go_p)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            deadline = time.time() + 5.0
+            while time.time() < deadline and not ready_p.exists():
+                time.sleep(0.02)
+            self.assertTrue(ready_p.exists(), "Held v1 native process did not start")
+
+            # Upgrade v1 -> v2 while v1 process is active
+            r2 = self.run_installer(
+                ["--version", "v2.0.0", "--dir", str(prefix), "--base-url", f"file://{rel_root}", "--no-modify-path"]
+            )
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            out2 = subprocess.run([str(prefix / "bin" / "lakeport"), "--version"], capture_output=True, text=True, check=True)
+            self.assertIn("probe-v2", out2.stdout)
+
+            # Release held v1 process; it must complete cleanly with probe-v1
+            go_p.write_text("go\n", encoding="utf-8")
+            held_out, held_err = held.communicate(timeout=10)
+            self.assertEqual(held.returncode, 0, held_err)
+            self.assertIn("held-done probe-v1", held_out)
+        finally:
+            if held.poll() is None:
+                held.kill()
+                held.wait(timeout=5)
+
+        # Rollback restores v1 cleanly
+        r_rb = self.run_installer(["--rollback", "--dir", str(prefix), "--no-modify-path"])
+        self.assertEqual(r_rb.returncode, 0, r_rb.stderr)
+        out_rb = subprocess.run([str(prefix / "bin" / "lakeport"), "--version"], capture_output=True, text=True, check=True)
+        self.assertIn("probe-v1", out_rb.stdout)
+        self.assertEqual(sha256_file(prefix / "bin" / "lakeport"), sha256_bytes(v1_bin))
+        self.assertEqual(sha256_file(prefix / "lib" / lib_name), sha256_bytes(v1_lib))
+        self.assert_no_orphan_temps(prefix)
 
 
 if __name__ == "__main__":
