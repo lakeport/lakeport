@@ -14,6 +14,8 @@ require their own evidence. No platform family has a production release gate pas
 
 ## Follow-up audit branch evidence (2026-11-22)
 
+The [audit integration status](audit-integration-status.md) separates accepted receipts, pending gates, and the prioritized implementation sequence.
+
 These records describe the revisions and artifacts named in each receipt. Their
 presence in this index does not establish promotion to `main` or production readiness.
 

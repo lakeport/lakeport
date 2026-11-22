@@ -1,0 +1,65 @@
+# Audit integration status — 2026-11-22
+
+This is an acceptance register for the follow-up work, not a release certificate.
+Its source snapshot is audit branch `82f12d24`. The last checked local and remote
+`main` was `81f921691853256f62bb54bacbbd05b221df047d`; the original audit baseline
+remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
+
+The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
+the full scope. An accepted component receipt does not establish that every
+consumer was rebuilt, that an installed client was upgraded, or that a physical
+device behaves like a simulator. No production deployment or package publication
+has been performed by this follow-up.
+
+## Evidence and promotion
+
+| Work | What the receipts establish | Remaining acceptance gate |
+| --- | --- | --- |
+| Startup failure settlement and CI foundation, promoted through `main` `81f92169` | [Independent startup/CI review](review-startup-and-ci-gates.md) records executable loader failures, cancellation, real Chromium checks, and local workflow-script checks. [CI docs hygiene](ci-docs-hygiene-gate.md) adds negative link/fragment/baseline fixtures. | Hosted runner execution and publication behavior must be checked on each promoted revision. Local shell evaluation is not GitHub Actions runtime parity. Firefox/Safari are separate gates. |
+| Runtime atomics, codec pinning, retirement — audit branch | [Runtime repair](264-runtime-codec-thread-safety-evidence.md) and [integration challenge](266-runtime-renderer-integration-validation.md) cover Linux sanitizer/thread tests, Windows console tests at their named revision, and fresh compiled-Lean Wasm codec execution. | Call-duration pinning does not lease returned raw pointers. Callers must serialize mutation/disposal while using borrowed buffers. Later C repairs need corresponding Windows/Apple/Android consumer verification. |
+| Keyed placement — audit branch | [Optimization](265-keyed-placement-optimization.md) and [integration validation](266-runtime-renderer-integration-validation.md) bind actual Lean placement definitions, validator/refinement theorems, native benchmarks, and a freshly linked Wasm browser fixture. | The planner is not universally proved optimal; the executed validator admits a correct candidate or uses the proved Lean reference path. DOM/OS behavior is outside the logical forest theorem. Browser fallback IME preservation and complete app/SSG rebuilding remain separate work. |
+| Compiler scheduling — audit branch, independent acceptance pending | The scheduling tranche records pure budget/DAG theorems, a rebuilt CLI, failure/slow-sibling settling and lock checks, native/web build checks, and transitive-cache HMR checks. | Independent review is checking actual subprocess consumers, proof admission, cache-hit policy, adaptive MCP timeout, and a source-bound observed build receipt. The duplicate new `264` CLI evidence filename must be resolved before docs CI passes. |
+| Apple hybrid host — audit branch | [Independent Apple review](apple-hybrid-input-conformance.md) records 68 unit checks, 51 AppKit checks, and live iOS Simulator input checks. Fresh Swift/C host outputs use hash-verified retained Lean C and archives; seven app transition proofs retain their stated logical scope. | Styled validation-error text still overlaps the following field. Shared layout repair is in progress. Physical ARM64, hardware CJK IME, provisioning, and interactive VoiceOver speech/gestures remain unrun. AX node presence is not screen-reader usability. |
+| Windows host — separate unaccepted branch | Commits `0968f6e3` and `689b06b6` author host repairs and a compiled-Lean test suite. Local non-compiler checks and remote RAM/closure preflight were run. | No Windows compiler or authored Lean proof replay ran in that tranche. RAM fell below its 3 GiB guard and the Windows archive was stale. Independent review must bind actual COFF archive bytes and complete dependency/toolchain provenance before compilation and one-process DLL reload tests. |
+| Android input/effects/HMR | Existing historical receipts remain scoped to their revisions. A new Android owner is checking composition deferral, rejected activation, effect ownership and accessibility. | New completion evidence has not been received. Emulator checks cannot establish hardware plugins, physical IME or TalkBack usability. |
+| Installer transactions — audit branch, independent acceptance pending | [Installer repair](installer-transaction-repair.md) records actual POSIX/PowerShell scripts against synthetic archives, malformed-package refusals, rollback hashes and fault injection. Parent independently reproduced the old partial-install defect and its new refusal. | Actual released-layout packages and native macOS loader/upgrade behavior need verification. Same-authority checksums establish integrity, not independently authenticated publisher identity. Windows junction transactions and first legacy migrations are journaled multi-step operations. |
+| Benchmark tooling — audit branch | [Harness protocol](benchmark-harness-and-measurement-protocol.md) and [capture hardening](benchmark-provenance-capture-hardening.md) test protocol fixtures, negative admission, actual structured child-process capture, source closure binding and immutable CLI snapshots. | Protocol-fixture timings are not Lakeport timings. The real Lean fixture, source-bound current CLI capture, actual build matrix and at least 100 samples per edit class remain required before a final p50/p95 claim. |
+| Full proof replay | Per-tranche axiom audits cover the exact subjects named in their receipts, using only the stated standard Lean axioms. | All-package kernel replay and independent checker/source-export binding are active work. Static theorem counts do not establish checked artifacts. Lean proofs do not cover trusted C/JS/Swift/Java/OS implementations automatically. |
+
+## Priorities and measurable gates
+
+Effort labels are planning estimates: **S** is a bounded component repair, **M**
+spans a subsystem and its consumers, and **L** spans hosts or deployment boundaries.
+They are not elapsed-time promises. Baselines precede performance budgets.
+
+| Priority / work | User impact and effort | Dependencies, risk and acceptance |
+| --- | --- | --- |
+| P0: proof admission and compiler failure settling | Prevent proof-erased or stale unchecked artifacts from reaching linking/activation; M. | Review exact compiled `.olean` subjects and transitive axiom closure, including cache hits. Reject `sorry`, imported forbidden axioms and forbidden compiler-trust proofs without rejecting harmless comments/strings. Preserve the previous generation after a failed edit; all launched siblings settle before compile locks are released. Productive valid-app witnesses prevent an admission policy that merely rejects everything. |
+| P0: host input and lifecycle conformance | Avoid lost drafts, plaintext password leakage, broken readonly behavior and stale callbacks; M–L. | Finish shared error-row geometry, Android effect/IME admission, Windows compilation and browser fallback composition work. Check state, focus, selection, scroll, native-view identity and pending effects on successful, refused and superseded updates. Record synthetic events, simulator and physical input separately. |
+| P0: artifact provenance and installer acceptance | Avoid mixed binary/library generations and claims based on stale archives; M. | Bind source/dependency/toolchain inputs and actual final output digests. Tampered logs, binaries, archives, mismatched receipts and partial install packages must fail closed. Exercise upgrade, interrupted migration, recovery and rollback with actual package layout. Preserve foreign files and unrelated processes. |
+| P1: actual cold/warm and edit-to-present measurements | Establish where developer time is spent; M. | Follow the [measurement matrix](263-completion-register-and-plan.md#5-baseline-p50p95-edit-to-present-measurement-plan-compile--hmr-latency). Run isolated cold and warm policies without deleting shared caches. Collect at least 100 CSS, view, Lean and target-specific edits with raw samples and phase availability. A double-rAF proxy is not physical scanout; synthetic composition is not hardware IME. Report failures, censored samples, polling granularity and clock uncertainty. |
+| P1: cache correctness and automatic work reduction | Reduce redundant compilation/runtime work without app edits; M–L. | The [research register](../research/15-compiler-runtime-wasm-performance.md) separates hypotheses from measurements. Challenge initializer side effects/order/failure against the no-tree-shake reference, header/compiler/environment invalidation and corrupt outputs before enabling more reuse. Profile native style rebuilding, projection copying and remaining quadratic renderer work. Require semantic refinement or explicit trusted differential evidence for each optimization. |
+| P1: split-Wasm execution | Potentially reduce startup bytes and main-thread work; L, unmeasured. | Current `boot.mjs` has no split-manifest/chunk loading path. `WebBuild.lean` converts manifest errors to null, and individual `WebAssembly.compile` checks do not establish joint instantiation. Implement strict typed manifest admission, digest/import/memory/table/epoch checks, asynchronous settlement and actual compiled-Lean split execution before claiming a startup win. Explicit required splitting must expose failures. No JS or remote semantic fallback. |
+| P1: distribution intent and compatibility | Make optimized development artifacts distinguishable from verified distribution artifacts; L. | CLI `--release` currently denotes optimization. APK debug-key verification and Apple ad-hoc signing do not establish production authority. A separate distribution decision must bind final bytes, target and verified signer/provisioning evidence through trusted host verifiers. Exercise the [frontend-first old/new contract matrix](../release-strategy.md), withdrawal, reconnect and rollback. Do not turn an optimized benchmark into an implicit publication request. |
+| P2: platform/tooling breadth and cleanup | Make supported paths discoverable and unsupported capabilities explicit; M–L. | Extend CI with actual host/runtime execution where feasible. Inventory hardware adapters and explicit unsupported paths. Keep the [current framework comparison](../research/current-framework-comparison.md) pinned and separate framework gaps from ecosystem breadth. Resolve new doc-ID collisions; never baseline them away. Delete only obsolete owned, unleased artifacts after preserving required receipts. |
+
+The demonstrated automatic placement improvement is narrower than an application
+frame-rate improvement: fewer admitted `place` operations and faster measured
+native Lean diff workloads do not establish end-to-end UI latency. Full diff
+initialization still contains expensive forest scans. Compilation and HMR have
+their own critical paths and correctness gates; neither inherits the placement
+benchmark's speedup.
+
+## Resource and trust boundary
+
+Local heavy jobs require both host `MemAvailable` and cgroup headroom of at least
+16 GiB. At 22:14:24 UTC, cgroup headroom was 15.55 GiB despite 41.56 GiB host
+availability, so all active delegates were directed to stop launching new local
+heavy jobs, settle current work and release idle owned processes. The historical
+OOM-kill count remained 11 with zero newly observed kills. Remote Windows/macOS
+guards apply independently. No VM resources or bare-metal host settings were changed.
+
+Lean kernel statements cover their actual definitions and assumptions. Runtime
+conformance additionally trusts compilation, the selected artifacts, FFI glue,
+host APIs and the OS. Sanitizers, browser checks, source hashes and independent
+checkers each reduce specific uncertainty; none alone establishes every layer.
