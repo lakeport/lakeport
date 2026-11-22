@@ -22,6 +22,7 @@ User authority: Exact = **https://github.com/expo/exact**. Web priority = **comp
 | [12 independent experiment review](12-experiment-review.md) | Reproduced 05/11: exact 10/29 named audits and five/two negative failures; sole low comment finding corrected, historical report preserved |
 | [13 completion audit](13-completion-audit.md) | Requirement-by-requirement research completion audit; feasibility/release gates explicitly open |
 | [14 agent-app benchmark](14-agent-app-benchmark.md) | 2026-11-15 preliminary investigation; desired delivery metrics and proposed Lakeport/React Native/NSH study; unrun |
+| [15 compiler/runtime/Wasm performance](15-compiler-runtime-wasm-performance.md) | 2026-11-22 primary-source synthesis & codebase audit (`1c475467`); unvalidated Track A (app execution) and Track B (compile/HMR) hypotheses, Lean `4.35.0` vs. `4.36.0` isolated evaluation, Dan Romik `leanopt.pdf` audit, and `lake check`/`comparator --paranoid` replay gate; no benchmarks run, no delivered wins claimed (delegated renderer optimization active/unproven) |
 | [Architecture](../architecture.md) / [Roadmap](../implementation-roadmap.md) | Staged hypotheses and future gated work, not production readiness |
 
 ## Draft requirement traceability
