@@ -173,3 +173,11 @@ preserved read-only. Seven cache fixture groups plus the existing command and
 resource tests pass (22 total). Actual Lean cold/warm/tamper rebuild and fresh
 logical replay remain pending, using a new writable cache rather than upgrading
 historical metadata in place.
+
+The [next placement-validation experiment](../research/renderer-placement-validation-next-experiment.md)
+reconciles the original performance research with the current indexed renderer.
+Parent reverified all 44 retained native/Wasm comparison rows and raw medians,
+without launching another benchmark. The proposed same-parent planner proof
+could avoid repeated reference replay; it is unimplemented. The note also
+distinguishes configured Emscripten data-stack bounds from VM call-stack limits;
+the retained recursive failure does not identify which stack exhausted.

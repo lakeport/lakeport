@@ -1,5 +1,12 @@
 # 15. Compiler, Runtime, Wasm, and Incremental-UI Performance Research
 
+Current audit follow-up (2026-11-23): the historical baseline and citations below
+retain their original scope. The later [221-module acceptance](../implementation/renderer-indexed-base-diff-replay-and-sdk-acceptance.md)
+includes indexed base construction, six-kernel replay and actual Wasm/browser
+evidence. Its open recursive stress failure and remaining placement-validator
+cost motivate the [next placement experiment](renderer-placement-validation-next-experiment.md).
+That proposal is unimplemented and adds no performance or proof pass.
+
 - **Research date:** `2026-11-22 UTC` (narrow factual corrections applied `2026-11-22 UTC` against audit head `31a8062e`)
 - **Codebase commit provenance:** Initial Doc 15 audit baseline is `1c475467` (matching `main` `81f92169` for diff/placement and Emscripten/Lean pins: pinned Lean `4.35.0` at `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, `packages/lakeport-cli/src/LakeportCli/Toolchain.lean:94`; pinned Emscripten `3.1.44` at `Toolchain.lean:287`). Static local file/line citations below refer to baseline `1c475467` / `main` `81f92169` unless explicitly pinned to unpromoted audit branch head `31a8062e` (which includes unpromoted commits `b0e14590`, `2b22b6e0`, `77b6516b`, and `31a8062e`).
 - **Status:** Research synthesis & **explicit future hypotheses only** — no runtime, compiler, workflow, or brand edits; no heavy builds; no benchmarks executed by this document; and **no `main`-shipped performance wins claimed**.
