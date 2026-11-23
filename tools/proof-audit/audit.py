@@ -8,7 +8,7 @@ Core guarantees:
   `/home/ubuntu/.cache/lakeport/locks/lean-build.lock` in exact protocol order using non-blocking
   `flock -E 75 -n` (bounded refusal on contention, zero wait/poll loops).
 - Enforces host MemAvailable >= 16 GiB, raw cgroup headroom >= 16 GiB, oom_kill unchanged, disk >= 10 GiB.
-- Enforces per-process-group RSS limit (default 3072 MiB, tracking child processes under flock) and walltime
+- Enforces owned-process-tree RSS limit (default 3072 MiB, tracking child processes under flock) and walltime
   timeout; records budget refusals explicitly and NEVER claims PASS on refusal/timeout/crash.
 - All scratch/olean/export/log/TMPDIR paths are disk-backed under `/home/ubuntu/.cache/lakeport/tasks/...`
   (NEVER `/dev/shm`).
@@ -327,14 +327,26 @@ def probe_bwrap() -> dict[str, Any]:
     }
 
 
-def _read_proc_rss_mb(pid: int) -> float:
+def _read_proc_rss_mb(pid: int, *, strict: bool = False) -> float:
     try:
         with open(f"/proc/{pid}/status", "r", encoding="utf-8") as f:
             for line in f:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) / 1024.0
+    except FileNotFoundError:
+        return 0.0
     except OSError:
-        pass
+        if strict:
+            raise
+        return 0.0
+    if strict:
+        try:
+            text = pathlib.Path(f"/proc/{pid}/stat").read_text()
+        except FileNotFoundError:
+            return 0.0
+        state = text[text.rfind(")") + 2:].split()[0]
+        if state not in ("Z", "X"):
+            raise OSError(f"owned process {pid} has no VmRSS observation")
     return 0.0
 
 
@@ -367,6 +379,77 @@ def _read_pgid_rss_mb(pgid: int) -> float:
     if not found_any:
         return _read_proc_rss_mb(pgid)
     return total_mb
+
+
+class OwnedProcessTree:
+    """Track observed descendants by PID + start time, including new sessions.
+
+    This is a trusted-build watchdog, not a sandbox against hostile fork/exit races.
+    Never signal a reused PID or infer ownership from a command/name match.
+    """
+    def __init__(self, root_pid: int):
+        self.root_pid = root_pid
+        self.identities: dict[int, int] = {}
+
+    @staticmethod
+    def snapshot() -> dict[int, tuple[int, int, str]]:
+        result = {}
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                text = pathlib.Path(entry.path, "stat").read_text()
+                fields = text[text.rfind(")") + 2:].split()
+                result[int(entry.name)] = (int(fields[1]), int(fields[19]), fields[0])
+            except (OSError, ValueError, IndexError):
+                continue
+        return result
+
+    def observe(self) -> dict[int, tuple[int, int, str]]:
+        rows = self.snapshot()
+        if not self.identities and self.root_pid in rows:
+            self.identities[self.root_pid] = rows[self.root_pid][1]
+        # Existing identities survive reparenting, but never PID reuse.
+        owned = {pid for pid, start in self.identities.items()
+                 if pid in rows and rows[pid][1] == start}
+        changed = True
+        while changed:
+            changed = False
+            for pid, (parent, start, _state) in rows.items():
+                if parent in owned and pid not in owned:
+                    self.identities[pid] = start
+                    owned.add(pid)
+                    changed = True
+        return {pid: rows[pid] for pid in owned}
+
+    def rss_mb(self) -> float:
+        rows = self.observe()
+        if self.root_pid not in self.identities:
+            raise OSError("cannot establish owned process identity")
+        return sum(_read_proc_rss_mb(pid, strict=True) for pid, row in rows.items() if row[2] != "Z")
+
+    def signal_all(self, sig: int) -> None:
+        rows = self.observe()
+        for pid in reversed(list(self.identities)):
+            row = rows.get(pid)
+            if row is None or row[2] == "Z":
+                continue
+            # Revalidate immediately before signaling. The kernel's pidfd API
+            # avoids the stat-to-signal PID reuse interval where available.
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            try:
+                current = self.snapshot().get(pid)
+                if current is not None and current[1] == self.identities[pid]:
+                    signal.pidfd_send_signal(fd, sig)
+            finally:
+                os.close(fd)
+
+    def live_descendants(self) -> list[int]:
+        return [pid for pid, row in self.observe().items()
+                if pid != self.root_pid and row[2] != "Z"]
 
 
 _LOCK_HOLD_DEPTH = 0
@@ -450,13 +533,15 @@ def run_bounded(
     preserve_stack_limit: bool = False,
     resource_guard: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Run a single owned subprocess with walltime + process-group RSS watchdog and os.wait4 peak RSS.
+    """Run a single owned subprocess with walltime + owned-process-tree RSS watchdog and os.wait4 peak RSS.
     Uses disk-backed temporary files under TMPDIR instead of pipes to prevent >64 KiB pipe deadlocks."""
     import resource
     import tempfile
 
     if not math.isfinite(rss_limit_mb) or not 0 < rss_limit_mb <= MAX_RSS_LIMIT_MB:
         raise ValueError("RSS limit must be finite, positive and at most 3072 MiB")
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise RuntimeError("owned-process watchdog requires Linux pidfd support")
     if resource_guard is not None and not resource_guard():
         raise ResourceGuardHalt("per-command resource guard refused before launch")
     t0 = time.monotonic()
@@ -479,11 +564,21 @@ def run_bounded(
             pass
 
     proc: subprocess.Popen[bytes] | None = None
+    tree: OwnedProcessTree | None = None
+
+    def terminate_owned(sig: int) -> None:
+        if tree is not None:
+            tree.signal_all(sig)
+        elif proc is not None:
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                pass
 
     def _on_signal(signum: int, _frame: Any) -> None:
         if proc is not None and proc.poll() is None:
             try:
-                os.killpg(proc.pid, signal.SIGTERM)
+                terminate_owned(signal.SIGTERM)
             except ProcessLookupError:
                 pass
         raise SystemExit(128 + signum)
@@ -500,6 +595,8 @@ def run_bounded(
             stderr=stderr_f,
             preexec_fn=_child_setup,
         )
+        tree = OwnedProcessTree(proc.pid)
+        tree.observe()
         killed_reason: str | None = None
         peak_sampled_rss = 0.0
         while True:
@@ -507,20 +604,25 @@ def run_bounded(
             if pid != 0:
                 break
             elapsed = time.monotonic() - t0
-            rss = _read_pgid_rss_mb(proc.pid)
+            observation_reason = None
+            try:
+                rss = max(tree.rss_mb(), _read_pgid_rss_mb(proc.pid))
+            except OSError:
+                rss = 0.0
+                observation_reason = "owned_process_observation_failed"
             if rss > peak_sampled_rss:
                 peak_sampled_rss = rss
             if elapsed > timeout_s:
                 killed_reason = f"walltime_timeout_{timeout_s}s"
                 try:
-                    os.killpg(proc.pid, signal.SIGTERM)
+                    terminate_owned(signal.SIGTERM)
                     time.sleep(0.5)
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    terminate_owned(signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 pid, status, rusage = os.wait4(proc.pid, 0)
                 break
-            guard_reason = None
+            guard_reason = observation_reason
             if resource_guard is not None:
                 try:
                     if not resource_guard():
@@ -530,14 +632,19 @@ def run_bounded(
             if rss > rss_limit_mb or guard_reason is not None:
                 killed_reason = guard_reason or f"rss_limit_{int(rss_limit_mb)}MB_exceeded_{int(rss)}MB"
                 try:
-                    os.killpg(proc.pid, signal.SIGTERM)
+                    terminate_owned(signal.SIGTERM)
                     time.sleep(0.5)
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    terminate_owned(signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 pid, status, rusage = os.wait4(proc.pid, 0)
                 break
             time.sleep(0.15)
+        if tree.live_descendants():
+            killed_reason = killed_reason or "owned_descendants_outlived_root"
+            terminate_owned(signal.SIGTERM)
+            time.sleep(0.5)
+            terminate_owned(signal.SIGKILL)
         dt = time.monotonic() - t0
         out_txt = ""
         if stdout_path is None:
@@ -571,12 +678,23 @@ def run_bounded(
             "wall_s": round(dt, 3),
             "peak_rss_mb": round(peak_rss_mb, 1),
             "rss_limit_mb": rss_limit_mb,
+            "rss_scope": "observed_owned_descendants_with_pid_start_identity",
+            "observed_owned_processes": len(tree.identities),
             "preserve_stack_limit": preserve_stack_limit,
             "resource_guard_checked_after_exit": post_exit_guard_checked,
             "stdout": out_txt,
             "stderr": err_txt,
         }
     finally:
+        if proc is not None and proc.returncode is None:
+            # An unexpected observation/IO exception must not abandon the child.
+            try:
+                terminate_owned(signal.SIGTERM)
+                time.sleep(0.05)
+                terminate_owned(signal.SIGKILL)
+                proc.wait(timeout=1)
+            except (ProcessLookupError, ChildProcessError):
+                pass
         signal.signal(signal.SIGTERM, prev_term)
         signal.signal(signal.SIGINT, prev_int)
         stdout_f.close()

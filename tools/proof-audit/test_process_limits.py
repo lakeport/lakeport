@@ -34,6 +34,84 @@ class ProcessLimitTests(unittest.TestCase):
         self.assertEqual(result["rss_limit_mb"], 3072)
         self.assertEqual(result["killed_reason"], "rss_limit_3072MB_exceeded_3500MB")
 
+    def test_detached_descendant_rss_is_bounded_and_terminated(self):
+        # Small allocation only; a new session previously escaped group RSS.
+        code = ("import subprocess,sys,time; "
+                "p=subprocess.Popen([sys.executable,'-c',"
+                "'import os,time; x=bytearray(32*1024*1024); print(os.getpid(),flush=True); time.sleep(20)'],"
+                "start_new_session=True); time.sleep(20)")
+        result = self.run_child(code, rss_limit_mb=24)
+        self.assertFalse(result["ok"])
+        self.assertIn("rss_limit_24MB_exceeded", result["killed_reason"])
+        self.assertGreaterEqual(result["observed_owned_processes"], 2)
+        for line in result["stdout"].splitlines():
+            if line.isdigit():
+                stat = Path('/proc') / line / 'stat'
+                if stat.exists():
+                    self.assertEqual(stat.read_text().rsplit(')', 1)[1].split()[0], 'Z')
+
+    def test_detached_descendant_walltime_is_bounded(self):
+        code = ("import subprocess,sys,time; "
+                "p=subprocess.Popen([sys.executable,'-c',"
+                "'import os,time; print(os.getpid(),flush=True); time.sleep(20)'],"
+                "start_new_session=True); time.sleep(20)")
+        result = self.run_child(code)
+        self.assertEqual(result["killed_reason"], "walltime_timeout_2s")
+        self.assertGreaterEqual(result["observed_owned_processes"], 2)
+        for line in result["stdout"].splitlines():
+            if line.isdigit():
+                stat = Path('/proc') / line / 'stat'
+                if stat.exists():
+                    self.assertEqual(stat.read_text().rsplit(')', 1)[1].split()[0], 'Z')
+
+    def test_owned_rss_read_cannot_silently_be_zero_on_permission_failure(self):
+        with patch('builtins.open', side_effect=PermissionError('controlled')):
+            with self.assertRaises(PermissionError):
+                audit._read_proc_rss_mb(os.getpid(), strict=True)
+            self.assertEqual(audit._read_proc_rss_mb(os.getpid()), 0)
+
+    def test_unreadable_owned_rss_fails_closed(self):
+        with patch.object(audit.OwnedProcessTree, 'rss_mb', side_effect=OSError('controlled')):
+            result = self.run_child()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['killed_reason'], 'owned_process_observation_failed')
+
+    def test_root_exit_cannot_leave_observed_detached_child(self):
+        code = ("import subprocess,sys,time; "
+                "p=subprocess.Popen([sys.executable,'-c',"
+                "'import os,time; print(os.getpid(),flush=True); time.sleep(20)'],"
+                "start_new_session=True); time.sleep(0.5)")
+        result = self.run_child(code)
+        self.assertEqual(result['killed_reason'], 'owned_descendants_outlived_root')
+        for line in result['stdout'].splitlines():
+            if line.isdigit():
+                stat = Path('/proc') / line / 'stat'
+                if stat.exists():
+                    self.assertEqual(stat.read_text().rsplit(')', 1)[1].split()[0], 'Z')
+
+    def test_unexpected_observation_exception_reaps_owned_root(self):
+        original = audit.subprocess.Popen
+        children = []
+        def spawn(*args, **kwargs):
+            child = original(*args, **kwargs)
+            children.append(child)
+            return child
+        with patch.object(audit.subprocess, 'Popen', side_effect=spawn), \
+             patch.object(audit, '_read_pgid_rss_mb', side_effect=ValueError('controlled')):
+            with self.assertRaises(ValueError):
+                self.run_child()
+        self.assertEqual(len(children), 1)
+        self.assertIsNotNone(children[0].poll())
+
+    def test_reused_pid_is_never_signaled(self):
+        tree = audit.OwnedProcessTree(100)
+        tree.identities = {100: 7, 101: 8}
+        rows = {100: (1, 70, 'S'), 101: (100, 80, 'S')}
+        with patch.object(tree, 'snapshot', return_value=rows), \
+             patch.object(audit.os, 'pidfd_open') as opened:
+            tree.signal_all(audit.signal.SIGKILL)
+        opened.assert_not_called()
+
     def test_invalid_limits_refused_before_child_or_output_creation(self):
         for limit in (0, -1, float("nan"), float("inf"), 3072.01, 4096):
             with self.subTest(limit=limit), patch.object(audit.subprocess, "Popen") as spawn:
