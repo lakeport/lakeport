@@ -1,4 +1,5 @@
 import LakeportCli.InitCParser
+import LakeportCli.InitObjectAudit
 import LakeportCli.Toolchain
 
 namespace LakeportCli.InitArtifactBridge
@@ -83,6 +84,16 @@ private def cleanEnvironment (a : Authority) : Array (String × Option String) :
      ("OMP_NUM_THREADS", some "1"), ("OPENBLAS_NUM_THREADS", some "1"),
      ("PYTHONNOUSERSITE", some "1"), ("PYTHONDONTWRITEBYTECODE", some "1"),
      ("CCACHE_DISABLE", some "1") ]
+
+/-- Invocation paths are recorded separately. Their empty/private roles, selected
+tool bytes and actual output bytes determine association identity. -/
+private def environmentIdentity (a : Authority) (tools : List (String × String)) : String :=
+  let slots := (cleanEnvironment a).map fun (k, v) =>
+    if k == "HOME" then (k, some "$fresh-empty-home")
+    else if ["TMPDIR", "TEMP", "TMP"].contains k then (k, some "$private-scratch")
+    else if k == "EM_CACHE" then (k, some "$cache-with-literal-output-check")
+    else (k, v)
+  Ffi.sha256Str (reprStr ("lakeport-observed-producer-env/1", slots, tools))
 
 private def run (a : Authority) (name : String) (cmd : System.FilePath)
     (args : Array String) : IO String := do
@@ -202,7 +213,7 @@ def observe (a : Authority) (producer : Producer) (unitName : String)
       pinnedLeanHeaderPath := headerReal.toString
       pinnedLeanHeaderSha256 := headerHash
       allowedHeaderPrefixes := []
-      cleanEnvKeyDigest := Ffi.sha256Str (reprStr (cleanEnvironment a))
+      cleanEnvKeyDigest := environmentIdentity a before
       cSha256 := Ffi.sha256Bytes cBytes
       objSha256 := Ffi.sha256Bytes observed
       parserVersion := currentParserVersion
@@ -221,11 +232,54 @@ def observe (a : Authority) (producer : Producer) (unitName : String)
       ("pinned_lean_header_sha256", .str recipe.pinnedLeanHeaderSha256),
       ("dependencies", pairsJson deps), ("selected_tools", pairsJson before),
       ("clean_environment_sha256", .str recipe.cleanEnvKeyDigest),
+      ("actual_environment", .arr ((cleanEnvironment a).map fun (k, v) =>
+        .arr #[.str k, v.map Lean.Json.str |>.getD .null])),
       ("parser_version", .str parsed.parserVersion),
       ("before_depfile_sha256", .str (← Ffi.sha256File (a.work / "before.d").toString)),
       ("after_depfile_sha256", .str (← Ffi.sha256File (a.work / "after.d").toString))
     ]
     IO.FS.writeFile (a.work / "observation.json") record.compress
     return { parsed, recipe, selectedTools := before, objectPath := output }
+
+/-- Join physical association and actual metadata inspection. The external inspector
+is executed and pinned; the Lean byte inspector additionally checks nested Wasm
+metadata and ELF initialization types. Symbol/descriptor cross-checking remains
+the planner's responsibility. No externally reported recipe is consumed. -/
+def observeForPlanner (a : Authority) (producer : Producer) (unitName : String)
+    (cBytes memberBytes : ByteArray) : IO (Association × VerifiedMemberReceipt) := do
+  let observed ← observe a producer unitName cBytes memberBytes
+  let sections ← exceptIO <| match producer with
+    | .linuxAmd64 => InitObjectAudit.inspectElf memberBytes
+    | .wasmO3 => InitObjectAudit.inspectWasm memberBytes
+  let tool ← IO.FS.realPath (match producer with
+    | .linuxAmd64 => System.FilePath.mk "/usr/bin/readelf"
+    | .wasmO3 => a.emsdk / "upstream/bin/llvm-readobj")
+  let before ← pin #[tool]
+  let output ← run a "object-metadata" tool (match producer with
+    | .linuxAmd64 => #["-SW", observed.objectPath.toString]
+    | .wasmO3 => #["--all", observed.objectPath.toString])
+  unless !output.trimAscii.toString.isEmpty do fail "empty external object inspection"
+  unless before == (← pin #[tool]) do fail "object inspector changed during invocation"
+  unless memberBytes == (← IO.FS.readBinFile observed.objectPath) do fail "object changed during metadata inspection"
+  let audit : ObservedSectionAudit := {
+    objFormat := match producer with | .linuxAmd64 => "elf64-rel" | .wasmO3 => "wasm32-obj"
+    sections
+    auditToolPath := tool.toString
+    auditToolSha256 := ← Ffi.sha256File tool.toString
+    objSha256 := Ffi.sha256Bytes memberBytes
+  }
+  let receipt ← exceptIO <| buildVerifiedMemberReceipt Ffi.sha256Str observed.recipe audit
+  let record := Lean.Json.mkObj [
+    ("schema", .str "lakeport-observed-member-admission/1"),
+    ("object_sha256", .str receipt.objSha256),
+    ("recipe_sha256", .str receipt.compileRecipeSha256),
+    ("section_audit_sha256", .str receipt.sectionAuditSha256),
+    ("audit_tool_path", .str audit.auditToolPath),
+    ("audit_tool_sha256", .str audit.auditToolSha256),
+    ("external_report_sha256", .str (Ffi.sha256Str output)),
+    ("sections", .arr (sections.toArray.map .str))
+  ]
+  IO.FS.writeFile (a.work / "member-admission.json") record.compress
+  return (observed, receipt)
 
 end LakeportCli.InitArtifactBridge

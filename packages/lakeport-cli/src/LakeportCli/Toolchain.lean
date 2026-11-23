@@ -850,11 +850,15 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
   let mut i : Nat := 8
   let mut longnames := ByteArray.empty
   let mut out : Array (String × ByteArray) := #[]
-  while i + 60 <= data.size do
+  while i < data.size do
+    if i + 60 > data.size then
+      throw <| IO.userError s!"trailing or truncated ar header at {i} in {path}"
     if data.get! (i + 58) != 0x60 || data.get! (i + 59) != 0x0a then
       throw <| IO.userError s!"bad ar header at {i} in {path}"
     let rawName := trimRightSpaces (sliceAscii data i (i + 16))
     let sizeStr := strTrim (sliceAscii data (i + 48) (i + 58))
+    if sizeStr.isEmpty || !sizeStr.all (fun c => c >= '0' && c <= '9') then
+      throw <| IO.userError s!"nondecimal ar member size at {i} in {path}"
     let sz ← match sizeStr.toNat? with
       | some n => pure n
       | none => throw <| IO.userError s!"bad ar member size '{sizeStr}' in {path}"
@@ -863,6 +867,8 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
     if bodyEnd > data.size then
       throw <| IO.userError s!"truncated ar member at {i} in {path}"
     let body := data.extract bodyStart bodyEnd
+    if sz % 2 == 1 && (bodyEnd >= data.size || data[bodyEnd]! != 0x0a) then
+      throw <| IO.userError s!"missing or invalid ar padding at {bodyEnd} in {path}"
     i := bodyEnd + (sz % 2)
     if rawName == "/" || rawName == "/SYM64/" then
       continue
@@ -870,19 +876,33 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
       longnames := body
       continue
     if rawName.startsWith "#1/" then
-      if let some n := (strDrop rawName 3).toNat? then
-        let mname := trimRightSpaces (sliceAscii body 0 n)
+      let some n := (strDrop rawName 3).toNat?
+        | throw <| IO.userError s!"invalid BSD ar name length in {path}"
+      if n == 0 || n > body.size then
+        throw <| IO.userError s!"BSD ar name exceeds member in {path}"
+      let some text := String.fromUTF8? (body.extract 0 n)
+        | throw <| IO.userError s!"invalid UTF-8 BSD ar name in {path}"
+      let mname := trimRightSpaces text
+      if mname.isEmpty then throw <| IO.userError s!"empty BSD ar name in {path}"
+      if !mname.startsWith "__.SYMDEF" then
         out := out.push (mname, body.extract n body.size)
       continue
     let afterSlash := strDrop rawName 1
     if rawName.startsWith "/" && !afterSlash.isEmpty && afterSlash.all Char.isDigit then
       if let some off := afterSlash.toNat? then
-        let endIdx := (findByteFrom longnames 0x0a off).getD longnames.size
+        if off >= longnames.size || (off > 0 && longnames[off - 1]! != 0x0a) then
+          throw <| IO.userError s!"invalid GNU ar long-name offset in {path}"
+        let some endIdx := findByteFrom longnames 0x0a off
+          | throw <| IO.userError s!"unterminated GNU ar long name in {path}"
+        let some _ := String.fromUTF8? (longnames.extract off endIdx)
+          | throw <| IO.userError s!"invalid UTF-8 GNU ar name in {path}"
         let mname := strDropRightWhile (sliceAscii longnames off endIdx) (· == '/')
+        if mname.isEmpty then throw <| IO.userError s!"empty GNU ar name in {path}"
         out := out.push (mname, body)
       continue
     let cleanName := strDropRightWhile rawName (· == '/')
-    out := out.push (cleanName, body)
+    if cleanName.isEmpty then throw <| IO.userError s!"empty ar member name in {path}"
+    if !cleanName.startsWith "__.SYMDEF" then out := out.push (cleanName, body)
   pure out
 
 end LakeportCli.Toolchain

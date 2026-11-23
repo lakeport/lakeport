@@ -78,6 +78,11 @@ MODULES=(
   Types
   Toolchain
   Build/LeanScheduler
+  InitSemanticSpec
+  InitCParser
+  InitObjectAudit
+  InitArtifactBridge
+  InitSemanticPlanner
   WasmCache
   NativeOpt
   SizeReport

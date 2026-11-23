@@ -1276,11 +1276,16 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
             ("Init", Toolchain.libLeanDir / "libInit.a"),
             ("leanrt", Toolchain.libLeanDir / "libleanrt.a")
           ]
-          let tsObjs : Array String ← match ← NativeOpt.buildNativeInitTreeshake
+          let (tsObjs, tsInputPins) ← match ← NativeOpt.buildNativeInitTreeshakeDetailed
               s!"linux-{linuxProfile}" (System.FilePath.mk "nm") "/usr/bin/cc" genFlags
               appObjPaths linuxArchives workDir tmpDir with
-            | .ok (some p) => pure #[p.toString]
-            | _ => pure #[]
+            | .ok outcome =>
+              match outcome.stubObj with
+              | some p => pure (#[p.toString], outcome.inputPins)
+              | none => pure (#[], [])
+            | .error err =>
+              IO.eprintln s!"initializer optimization skipped: {err}"
+              pure (#[], [])
           let gccLinkArgs := #["-pie", "-Wl,--gc-sections"] ++
             hostObjs ++ pluginObjs ++ #[shimObj.toString] ++ genObjs ++ tsObjs ++ #[
               closureArchive.toString,
@@ -1290,11 +1295,13 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
               "-Wl,-Bstatic", "-luv", "-lgmp", "-lc++", "-lc++abi", "-Wl,-Bdynamic"
             ] ++ gtkLibs ++ pluginLibs ++ desktopDeps.ldflags ++ desktopDeps.rpaths ++
             #["-lpthread", "-ldl", "-lrt", "-lm", "-o", linkedBinary.toString]
+          WasmCache.verifyInputPins tsInputPins
           let lRes ← IO.Process.output {
             cmd := "/usr/bin/cc"
             args := gccLinkArgs
             env := #[("TMPDIR", some tmpDir.toString), ("LC_ALL", some "C")]
           }
+          WasmCache.verifyInputPins tsInputPins
           if lRes.exitCode == 0 then
             linkedOk := true
           else

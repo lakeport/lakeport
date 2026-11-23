@@ -635,17 +635,22 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let outcome ← match ← WasmCache.compileObjectsFast cacheDir profile jobs none (logLine stNat) with
       | .ok o => pure o
       | .error e => return .error e
-    let (tsObjs, tsJson) ← match ← WasmCache.buildWasmInitTreeshake cacheDir profile outcome.objects release with
-      | .ok (some ts) => pure (#[ts.stubObj.toString], ts.json)
-      | .ok none => pure (#[], Lean.Json.mkObj [("enabled", .bool false)])
+    let (tsObjs, tsJson, tsInputPins) ← match ← WasmCache.buildWasmInitTreeshake cacheDir profile outcome.objects release (release && lto) with
+      | .ok (some ts) =>
+        match ts.stubObj with
+        | some objPath => pure (#[objPath.toString], ts.json, ts.inputPins)
+        | none => pure (#[], ts.json, [])
+      | .ok none => pure (#[], Lean.Json.mkObj [("enabled", .bool false), ("decision", .str "fallback_reference")], [])
       | .error err =>
         logLine stNat s!"  warning: init tree-shaker skipped ({headStr err 200})"
-        pure (#[], Lean.Json.mkObj [("enabled", .bool false), ("error", .str err)])
+        pure (#[], Lean.Json.mkObj [("enabled", .bool false), ("decision", .str "rejected"), ("error", .str err)], [])
     removeDirRecursiveIfExists wasmDir
     IO.FS.createDirAll wasmDir
     let ld := (if release then Toolchain.ldflagsWasmRelease lto else WasmCache.ldflagsWasmDev)
     let linkArgs := ld ++ #[expArg] ++ (outcome.objects.map (·.toString)) ++ tsObjs ++ (Toolchain.baseLibs.map (·.toString)) ++ #["-o", outJs.toString]
+    WasmCache.verifyInputPins tsInputPins
     let linkRes ← Toolchain.runEm Toolchain.emxxBin linkArgs
+    WasmCache.verifyInputPins tsInputPins
     if linkRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := "link", line := 1, col := 1, message := "em++ link failed: " ++ summarizeStderr linkRes.stderr 2000 }] "link")
     return .ok (outcome, linkRes, tsJson)

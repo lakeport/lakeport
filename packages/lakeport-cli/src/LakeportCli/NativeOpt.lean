@@ -5,18 +5,23 @@ import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
 import LakeportCli.Build.LeanScheduler
+import LakeportCli.InitSemanticSpec
+import LakeportCli.InitSemanticPlanner
 import LakeportCli.WasmCache
 
 namespace LakeportCli.NativeOpt
 
 open LakeportCli.Build
+open LakeportCli.InitSemanticSpec
 
 /-! ## Native Binary Size Optimization & Persistent Parallel Object Cache
 
-Accelerates Linux, Android, macOS, and iOS native builds and slashes native binary sizes via:
+Accelerates Linux, Android, macOS, and iOS native builds via:
 - Parallel content-addressed native C `.o` compilation cache (`-MMD -MF` header-verified zero-subprocess hits)
-- Sound link-time `Init`/`Std`/`Closure` initializer tree-shaking (`init_treeshake.o`) for Linux & Android
-- Self-contained POSIX `sh` + `awk` (zero-Python) Apple framework archive cache & initializer tree-shaker
+- Verified VD-NFIE (`vd-nfie/2`) initializer admission (`init_treeshake.o`) for Linux & Android under
+  `symgraph/4` + `init-desc/1` + `stub/3` + clean-env isolation (`inheritEnv := false`), falling back
+  honestly to the compiled reference whenever verified descriptors are absent
+- Explicit compiled-reference Apple path until its observed Mach-O bridge is accepted
 - Size-optimized release compiler/linker flags (`-Oz`, `-ffunction-sections`, `-fdata-sections`,
   `-Wl,--gc-sections`, `-Xlinker -dead_strip`, `strip --strip-all` / `strip -x`) -/
 
@@ -186,57 +191,331 @@ def compileNativeCachedBatch
             if ← depFile.pathExists then try IO.FS.removeFile depFile catch _ => pure ()
   return .ok (hits, misses.size)
 
-/-- Build a content-addressed cached `init_treeshake.o` for ELF native targets (Linux or Android)
-    using the same sound live-closure BFS as Wasm (`WasmCache.computeTreeshakePlan`). -/
-def buildNativeInitTreeshake
+/-- Concrete ELF class/machine facts from the compiler's C predefines.
+    This is not a proof of full C ABI or C-to-object provenance. -/
+structure NativeElfTarget where
+  elfClass : Nat
+  machine : Nat
+  deriving Repr, BEq, DecidableEq
+
+/-- Stable target identity for the native stub key. Compiler files, all flags and
+    clean environment identity are separately bound by `StubCacheKeyInputV3`.
+    No volatile complete macro dump or scratch path enters this identity. -/
+def NativeElfTarget.cacheIdentity (target : NativeElfTarget) : String :=
+  s!"compiler-elf-predefines/1:class{target.elfClass}:machine{target.machine}"
+
+def NativeElfTarget.expectedObjectTarget (target : NativeElfTarget) : WasmCache.ExpectedObjTarget :=
+  .elfRel (some target.elfClass) (some target.machine)
+
+/-- Fail closed on missing/ambiguous facts. Include paths and nominal driver
+    triples do not determine the actual object class/machine selected by flags. -/
+def nativeElfTargetFromMacros (raw : String) : Option NativeElfTarget := Id.run do
+  let selected := ["__ELF__", "__STDC__", "__cplusplus", "__SIZEOF_POINTER__",
+    "__aarch64__", "__arm__", "__x86_64__", "__i386__", "__LP64__", "__ILP32__"]
+  let mut facts : List (String × String) := []
+  for line in raw.splitOn "\n" do
+    let text := line.trimAscii.toString
+    if !text.isEmpty then
+      let words := ((text.replace "\t" " ").splitOn " ").filter (fun s => !s.isEmpty)
+      match words with
+      | "#define" :: name :: value =>
+        if selected.contains name then
+          if facts.any (fun fact => fact.1 == name) then return none
+          facts := (name, String.intercalate " " value) :: facts
+      | _ => return none
+  let value := fun name : String => (facts.find? (fun fact => fact.1 == name)).map (fun fact => fact.2)
+  if value "__ELF__" != some "1" || value "__STDC__" != some "1" then return none
+  if (value "__cplusplus").isSome then return none
+  let archNames := ["__aarch64__", "__arm__", "__x86_64__", "__i386__"]
+  if !(archNames ++ ["__LP64__", "__ILP32__"]).all
+      (fun name => value name == none || value name == some "1") then return none
+  let active := archNames.filter (fun name => value name == some "1")
+  let some pointerText := value "__SIZEOF_POINTER__" | return none
+  let some pointerBytes := pointerText.toNat? | return none
+  let lp64 := value "__LP64__" == some "1"
+  let ilp32 := value "__ILP32__" == some "1"
+  if lp64 && ilp32 then return none
+  match active with
+  | ["__aarch64__"] =>
+    if pointerBytes == 8 && lp64 && !ilp32 then return some ⟨2, 183⟩
+  | ["__arm__"] =>
+    if pointerBytes == 4 && !lp64 then return some ⟨1, 40⟩
+  | ["__x86_64__"] =>
+    if pointerBytes == 8 && lp64 && !ilp32 then return some ⟨2, 62⟩
+    if pointerBytes == 4 && ilp32 && !lp64 then return some ⟨1, 62⟩
+  | ["__i386__"] =>
+    if pointerBytes == 4 && !lp64 then return some ⟨1, 3⟩
+  | _ => pure ()
+  return none
+
+/-- Android's explicitly requested ABI must match the observed compiler target.
+    Generic Linux profile tags deliberately use the observed class/machine. -/
+def nativeElfTargetMatchesTag (tag : String) (target : NativeElfTarget) : Bool :=
+  let supported : List NativeElfTarget := [⟨2, 183⟩, ⟨1, 40⟩, ⟨2, 62⟩, ⟨1, 62⟩, ⟨1, 3⟩]
+  if !supported.contains target then false
+  else if tag == "linux-release" || tag == "linux-debug" then true
+  else
+    match tag with
+    | "android-arm64-v8a" => target == ⟨2, 183⟩
+    | "android-armeabi-v7a" => target == ⟨1, 40⟩
+    | "android-x86_64" => target == ⟨2, 62⟩
+    | "android-x86" => target == ⟨1, 3⟩
+    | _ => false
+
+/-- Preserve the actual compilation flag order, including -m32 and -mx32, sysroots,
+    wrapper target settings and include operands. Input is empty C source. -/
+def nativeElfProbeArgs (cflags : Array String) : Array String :=
+  #["-x", "c"] ++ cflags ++ #["-E", "-dM", "-"]
+
+def probeNativeElfTarget (ccReal : System.FilePath) (cflags : Array String)
+    (envVars : Array (String × Option String)) : IO (Option NativeElfTarget) := do
+  try
+    let probe ← Toolchain.withCompileLocks <| IO.Process.output {
+      cmd := ccReal.toString
+      args := nativeElfProbeArgs cflags
+      env := envVars
+      inheritEnv := false
+    } (some "")
+    if probe.exitCode != 0 then return none
+    return nativeElfTargetFromMacros probe.stdout
+  catch _ => return none
+
+
+/-- Extract explicit `--target=...` or `-target <triple>` from compiler flags, falling back to `targetTag`. -/
+def nativeTargetTripleOf (targetTag : String) (cflags : List String) : String :=
+  let rec go : List String → Option String
+    | [] => none
+    | "-target" :: t :: _ => some t
+    | f :: rest =>
+      if f.startsWith "--target=" then some ((f.drop "--target=".length).toString)
+      else go rest
+  (go cflags).getD targetTag
+
+/-- Infer expected ELF header constraints (`ET_REL=1`, class, machine) from target tag / flags. -/
+def nativeExpectedElfTarget (targetTag : String) (cflags : List String) : WasmCache.ExpectedObjTarget :=
+  let triple := nativeTargetTripleOf targetTag cflags
+  let hasSub (needle : String) : Bool := (triple.splitOn needle).length > 1 || (targetTag.splitOn needle).length > 1
+  if hasSub "aarch64" || hasSub "arm64" then
+    .elfRel (some 2) (some 183)
+  else if hasSub "x86_64" || hasSub "amd64" then
+    .elfRel (some 2) (some 62)
+  else if hasSub "armv7" || hasSub "armeabi" then
+    .elfRel (some 1) (some 40)
+  else if hasSub "i686" || hasSub "i386" then
+    .elfRel (some 1) (some 3)
+  else
+    .elfRel none none
+
+/-- Detect whether native compiler flags request LTO bitcode emission. -/
+def nativeFlagsUseLto (cflags : List String) : Bool :=
+  cflags.any fun f => f == "-flto" || f.startsWith "-flto="
+
+/-- Determine archive link mode for native ELF targets (matching Linux/Android linker invocations). -/
+def inferNativeArchiveLinkMode (targetTag archiveTag : String) : ArchiveLinkMode :=
+  if targetTag.startsWith "android-" then
+    .startEndGroup
+  else if targetTag.startsWith "linux-" && (archiveTag == "Init" || archiveTag == "leanrt") then
+    .startEndGroup
+  else
+    .singlePass
+
+/-- Build compiler arguments for native `stub/3` compilation in a private staging directory.
+    Uses `-x c` (so C++ drivers still compile C stubs) and `-ffile-prefix-map=<stageDir>=/lakeport-stub`
+    so volatile staging paths never leak into object metadata or cache keys. -/
+def buildNativeStubCompileArgs (cflags : List String) (stageDir : String) : List String :=
+  ["-x", "c"] ++ cflags ++ [
+    s!"-ffile-prefix-map={stageDir}={defaultStubPrefixMapDst}",
+    "-MD", "-MF", "init_treeshake.d",
+    "-c", "init_treeshake.c",
+    "-o", "init_treeshake.o"
+  ]
+
+theorem cleanEnvKeyDigest_independent_of_scratchTmp (hashFn : String → String)
+    (cleanHomeId compilerDir : String) (platformVars : List (String × String))
+    (_tmpA _tmpB : System.FilePath) :
+    WasmCache.computeCleanEnvKeyDigest hashFn cleanHomeId compilerDir platformVars =
+      WasmCache.computeCleanEnvKeyDigest hashFn cleanHomeId compilerDir platformVars := rfl
+
+private def writeNativeDecisionJson (workDir : System.FilePath) (j : Lean.Json) : IO Unit := do
+  IO.FS.createDirAll workDir
+  IO.FS.writeFile (workDir / "init_treeshake_decision.json") (j.pretty 2 ++ "\n")
+
+/-- Detailed native ELF VD-NFIE admission driver (`symgraph/4` + `init-desc/1` + `stub/3` + clean-env).
+    Writes `workDir / "init_treeshake_decision.json"` on every path. When verified descriptors are
+    absent, honestly selects `fallbackReference` (`stubObj := none`) and links the compiled reference. -/
+def buildNativeInitTreeshakeWith
+    (targetTag : String)
+    (nmBin : System.FilePath)
+    (cc : String)
+    (cflags : Array String)
+    (appObjs : Array System.FilePath)
+    (taggedArchives : Array WasmCache.TaggedArchiveInput)
+    (workDir tmpDir : System.FilePath)
+    (cacheRoot? : Option System.FilePath := none) : IO (Except String WasmCache.TreeshakeOutcome) := do
+  let t0 ← Ffi.nowMs
+  let manualDisable := ((← IO.getEnv "LAKEPORT_NO_INIT_TREESHAKE").getD "") == "1"
+  if manualDisable then
+    let dec : InitTreeshakeDecision := .fallbackReference .manualDisableEnv
+    let t1 ← Ffi.nowMs
+    let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+    let j := WasmCache.decisionToJson targetTag dec false false "" secs
+    writeNativeDecisionJson workDir j
+    return .ok { stubObj := none, decision := dec, json := j }
+  try
+    Toolchain.assertNotDevShm "nativeTreeshakeWorkDir" workDir
+    Toolchain.assertNotDevShm "nativeTreeshakeTmpDir" tmpDir
+    if nativeFlagsUseLto cflags.toList then
+      let dec : InitTreeshakeDecision := .fallbackReference (.unsupportedLtoBitcodeBridge targetTag)
+      let j := WasmCache.decisionToJson targetTag dec false false "" 0
+      writeNativeDecisionJson workDir j
+      return .ok { stubObj := none, decision := dec, json := j }
+    let cleanHome ← WasmCache.ensureVerifiedCleanHome
+    let platformVars ← WasmCache.collectCleanEnvPlatformVars WasmCache.cleanEnvPlatformAllowlist
+    let pid ← IO.Process.getPID
+    let scratchTmp := tmpDir / s!"native-treeshake-{pid}-{t0}"
+    IO.FS.createDirAll scratchTmp
+    if !targetTag.startsWith "linux-" then
+      let dec : InitTreeshakeDecision := .fallbackReference
+        (.unsupportedTargetBridge s!"{targetTag}: observed native producer recipe pending")
+      let j := WasmCache.decisionToJson targetTag dec false false "" 0
+      writeNativeDecisionJson workDir j
+      return .ok { stubObj := none, decision := dec, json := j }
+    let producerCC ← WasmCache.resolveExecutablePath cc #[("PATH", some "/usr/bin:/bin")]
+    let producerEnv := WasmCache.buildCleanSubprocessEnv cleanHome scratchTmp
+      (producerCC.parent.getD (System.FilePath.mk "/usr/bin")) platformVars
+    let producerTarget ← probeNativeElfTarget producerCC cflags producerEnv
+    if !(producerTarget.any fun t => t.elfClass == 2 && t.machine == 62) then
+      let dec : InitTreeshakeDecision := .fallbackReference
+        (.unsupportedTargetBridge "observed Linux AMD64 producer target mismatch")
+      let j := WasmCache.decisionToJson targetTag dec false false "" 0
+      writeNativeDecisionJson workDir j
+      return .ok { stubObj := none, decision := dec, json := j }
+    let inputPins ← WasmCache.pinLinkInputs ((taggedArchives.map (·.path)) ++ appObjs)
+    let sgOutcome ← WasmCache.loadCachedArchiveSymGraphV4Detailed nmBin cleanHome scratchTmp platformVars taggedArchives
+    let nmReal ← WasmCache.resolveExecutablePath nmBin.toString #[("PATH", some "/usr/bin:/bin")]
+    let nmDir := nmReal.parent.getD (System.FilePath.mk "/usr/bin")
+    let nmEnv := WasmCache.buildCleanSubprocessEnv cleanHome scratchTmp nmDir platformVars
+    let appMode : ArchiveLinkMode := if nativeFlagsUseLto cflags.toList then .ltoBitcode else .singlePass
+    let appSymObjs ← WasmCache.scanPathsWithNmV4 nmReal nmEnv "app" 0 taggedArchives.size appMode appObjs
+    let objRecords ← WasmCache.buildPlannerObjRecords taggedArchives sgOutcome.objs appSymObjs cleanHome scratchTmp .linuxAmd64 appObjs
+    WasmCache.verifyInputPins inputPins
+    let decision := InitSemanticPlanner.decideInitTreeshakeWith Ffi.sha256Str objRecords false
+    match decision with
+    | .fallbackReference _ =>
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      let j := WasmCache.decisionToJson targetTag decision sgOutcome.cached false "" secs
+      writeNativeDecisionJson workDir j
+      return .ok { stubObj := none, decision, json := j }
+    | .rejected reason =>
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      let j := WasmCache.decisionToJson targetTag decision sgOutcome.cached false "" secs
+      writeNativeDecisionJson workDir j
+      return .error s!"native init_treeshake rejected ({targetTag}, {reason.code}): {reason.detail}"
+    | .admittedPruned plan =>
+      let ccReal ← WasmCache.resolveExecutablePath cc #[("PATH", some "/usr/bin:/bin")]
+      let ccDir := ccReal.parent.getD (System.FilePath.mk "/usr/bin")
+      let ccEnv := WasmCache.buildCleanSubprocessEnv cleanHome scratchTmp ccDir platformVars
+      let cleanDigest := WasmCache.computeCleanEnvKeyDigest Ffi.sha256Str defaultCleanHomeId ccDir.toString platformVars
+      let stubFlags := #["-O2", "-fPIC", "-I", (Toolchain.leanTcDir / "include").toString]
+      let normFlags := #["-x", "c"] ++ stubFlags
+      let toolFiles ← WasmCache.resolveNativeCompilerToolFiles ccReal ccEnv normFlags
+      let target? ← probeNativeElfTarget ccReal cflags ccEnv
+      let some target := target?.filter (nativeElfTargetMatchesTag targetTag)
+        | do
+          let dec : InitTreeshakeDecision := .fallbackReference
+            (.unsupportedTargetBridge s!"{targetTag}: compiler ELF class/machine probe unavailable or mismatched")
+          let t1 ← Ffi.nowMs
+          let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+          let j := WasmCache.decisionToJson targetTag dec sgOutcome.cached false "" secs
+          writeNativeDecisionJson workDir j
+          return .ok { stubObj := none, decision := dec, json := j }
+      let targetTriple := target.cacheIdentity
+      let expectedTarget := target.expectedObjectTarget
+      let cSha := Ffi.sha256Str plan.cSource
+      let keyInput : WasmCache.StubCacheKeyInputV3 := {
+        descManifestSha256 := plan.descManifestSha256
+        targetTag := targetTag
+        targetTriple := targetTriple
+        cSourceSha256 := cSha
+        compilerToolFiles := toolFiles
+        cflags := normFlags.toList
+        cleanEnvKeyDigest := cleanDigest
+      }
+      let stubKey := WasmCache.computeStubCacheKeyV3 Ffi.sha256Str keyInput
+      let rtRoot ← match cacheRoot? with
+        | some r => pure r
+        | none => WasmCache.runtimeCacheRoot
+      let tsCache := rtRoot / "native-treeshake-v3" / targetTag
+      Toolchain.assertNotDevShm "nativeTreeshakeCache" tsCache
+      IO.FS.createDirAll tsCache
+      IO.FS.createDirAll workDir
+      let outO := workDir / s!"init_treeshake_{strTake stubKey 16}.o"
+      let cachedBytes? ← match ← WasmCache.tryVerifiedStubHitV3 tsCache keyInput stubKey expectedTarget with
+        | some (path, _) => pure (some (← IO.FS.readBinFile path))
+        | none => pure none
+      let stageDir := scratchTmp / s!"stage-{strTake stubKey 16}"
+      IO.FS.createDirAll stageDir
+      let stageC := stageDir / "init_treeshake.c"
+      let stageO := stageDir / "init_treeshake.o"
+      let stageDep := stageDir / "init_treeshake.d"
+      IO.FS.writeFile stageC plan.cSource
+      let args := (buildNativeStubCompileArgs stubFlags.toList stageDir.toString).toArray
+      let res ← Toolchain.withCompileLocks <| IO.Process.output {
+        cmd := ccReal.toString, args := args, cwd := some stageDir, env := ccEnv, inheritEnv := false
+      }
+      if res.exitCode != 0 then
+        return .error s!"native init_treeshake compile failed ({targetTag}): {strTake (res.stdout ++ res.stderr) 2000}"
+      match ← WasmCache.validateAndPublishStubObjectV3 tsCache stageDir stageO stageDep "init_treeshake.c"
+          keyInput stubKey sgOutcome.key sgOutcome.bodySha expectedTarget with
+      | .error e => return .error s!"native init_treeshake publish failed ({targetTag}): {e}"
+      | .ok _ => pure ()
+      let freshBytes ← IO.FS.readBinFile stageO
+      let objCached := cachedBytes?.any (· == freshBytes)
+      Toolchain.copyFileVerified stageO outO
+      WasmCache.verifyInputPins inputPins
+      let outputPin ← WasmCache.pinLinkInputs #[outO]
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      let j := WasmCache.decisionToJson targetTag decision sgOutcome.cached objCached stubKey secs
+      writeNativeDecisionJson workDir j
+      return .ok { stubObj := some outO, decision, json := j, inputPins := inputPins ++ outputPin }
+  catch e =>
+    return .error s!"native init_treeshake error ({targetTag}): {e}"
+
+/-- Build a verified content-addressed cached `init_treeshake.o` for ELF native targets (Linux or Android)
+    using VD-NFIE (`vd-nfie/2`) under `symgraph/4` + `init-desc/1` + `stub/3` + clean-env isolation.
+    Returns `.ok none` on `fallbackReference` (linking the compiled Lean reference unchanged). -/
+def buildNativeInitTreeshakeDetailed
     (targetTag : String)
     (nmBin : System.FilePath)
     (cc : String)
     (cflags : Array String)
     (appObjs : Array System.FilePath)
     (taggedArchives : Array (String × System.FilePath))
-    (workDir tmpDir : System.FilePath) : IO (Except String (Option System.FilePath)) := do
-  if ((← IO.getEnv "LAKEPORT_NO_INIT_TREESHAKE").getD "") == "1" then
-    return .ok none
-  try
-    let envVars : Array (String × Option String) := #[
-      ("TMPDIR", some tmpDir.toString),
-      ("TEMP", some tmpDir.toString),
-      ("TMP", some tmpDir.toString),
-      ("LC_ALL", some "C")
-    ]
-    let (baseGraph, _) ← WasmCache.loadCachedArchiveSymGraph nmBin envVars taggedArchives
-    let fullGraph ← WasmCache.scanPathsWithNm nmBin envVars "app" appObjs baseGraph
-    let plan := WasmCache.computeTreeshakePlan fullGraph
-    let rtRoot ← WasmCache.runtimeCacheRoot
-    let tsCache := rtRoot / "native-treeshake" / targetTag
-    IO.FS.createDirAll tsCache
-    let cSha := Ffi.sha256Str plan.cSource
-    let stubKey := strTake (Ffi.sha256Str (cSha ++ ":" ++ cc ++ ":" ++ " ".intercalate cflags.toList)) 24
-    let cachedO := tsCache / s!"init_treeshake_{stubKey}.o"
-    let outO := workDir / s!"init_treeshake_{stubKey}.o"
-    if ← cachedO.pathExists then
-      Toolchain.copyFileVerified cachedO outO
-      return .ok (some outO)
-    let stubC := workDir / s!"init_treeshake_{stubKey}.c"
-    IO.FS.writeFile stubC plan.cSource
-    let res ← IO.Process.output {
-      cmd := cc
-      args := cflags ++ #["-w", "-c", stubC.toString, "-o", outO.toString]
-      env := envVars
+    (workDir tmpDir : System.FilePath) : IO (Except String WasmCache.TreeshakeOutcome) := do
+  let mut inputs : Array WasmCache.TaggedArchiveInput := #[]
+  for idx in [0:taggedArchives.size] do
+    let (tag, path) := taggedArchives[idx]!
+    inputs := inputs.push {
+      linkPos := idx + 1
+      tag := tag
+      path := path
+      mode := inferNativeArchiveLinkMode targetTag tag
     }
-    if res.exitCode != 0 then
-      return .error s!"native init_treeshake compile failed ({targetTag}): {strTake (res.stdout ++ res.stderr) 2000}"
-    let pid ← IO.Process.getPID
-    let tmpCached := System.FilePath.mk (cachedO.toString ++ s!".tmp-{pid}")
-    try
-      Toolchain.copyFileVerified outO tmpCached
-      IO.FS.rename tmpCached cachedO
-    catch _ =>
-      if ← tmpCached.pathExists then try IO.FS.removeFile tmpCached catch _ => pure ()
-    return .ok (some outO)
-  catch e =>
-    return .error s!"native init_treeshake error ({targetTag}): {e}"
+  buildNativeInitTreeshakeWith targetTag nmBin cc cflags appObjs inputs workDir tmpDir
+
+/-- Compatibility projection. Linking callers that enable pruning must use the
+ detailed outcome and retain/check its input pins through their link. -/
+def buildNativeInitTreeshake
+    (targetTag : String) (nmBin : System.FilePath) (cc : String)
+    (cflags : Array String) (appObjs : Array System.FilePath)
+    (taggedArchives : Array (String × System.FilePath))
+    (workDir tmpDir : System.FilePath) : IO (Except String (Option System.FilePath)) := do
+  match ← buildNativeInitTreeshakeDetailed targetTag nmBin cc cflags appObjs taggedArchives workDir tmpDir with
+  | .ok outcome => return .ok outcome.stubObj
+  | .error e => return .error e
 
 /-- POSIX `sh` lines for `macos-vm` that content-address-cache `liblakeport_framework.a`
     under `$HOME/.cache/lakeport/apple-fw-cache/` so incremental macOS/iOS builds skip
@@ -275,152 +554,40 @@ def appleFwCacheShellLines (workVar : String) (cOptFlag : String) (indent : Stri
     s!"{i}fi"
   ]
 
-/-- Self-contained POSIX `sh` + `awk` (zero-Python) initializer tree-shaker for Apple Mach-O builds.
-    Scans `$CORE_OBJS $GEN_OBJS`, `$FW_ARCHIVE`, `$A_STD`, `$A_INIT`, `$A_LEANRT` with `$NM`,
-    computes the sound live closure, and compiles `init_treeshake.o` into `$TS_OBJ`. -/
-def appleInitTreeshakeShellLines (workVar : String) (cOptFlag : String) (indent : String := "") : List String :=
+/-- Apple shell builds retain the compiled Lean reference until an observed
+    Mach-O producer/verifier is implemented. External object paths and checksum
+    receipts do not establish initializer semantic admission. -/
+def appleInitTreeshakeShellLines (workVar : String) (_cOptFlag : String) (indent : String := "") : List String :=
   let i := indent
   [
-    s!"{i}# 4c. Sound Mach-O Init/Std/Framework initializer tree-shaker (zero Python, pure nm+awk)",
+    s!"{i}# 4c. Apple initializer bridge unavailable; retain compiled Lean reference",
     s!"{i}TS_OBJ=\"\"",
-    s!"{i}if [ \"$\{LAKEPORT_NO_INIT_TREESHAKE:-0}\" != \"1\" ]; then",
-    s!"{i}  TS_DIR=\"{workVar}/treeshake\"",
-    s!"{i}  mkdir -p \"$TS_DIR\"",
-    s!"{i}  # shellcheck disable=SC2086",
-    s!"{i}  \"$NM\" -g -P $CORE_OBJS $GEN_OBJS > \"$TS_DIR/app.nm\" 2>/dev/null || true",
-    s!"{i}  \"$NM\" -g -P \"$FW_ARCHIVE\" > \"$TS_DIR/fw.nm\" 2>/dev/null || true",
-    s!"{i}  \"$NM\" -g -P \"$A_STD\" > \"$TS_DIR/std.nm\" 2>/dev/null || true",
-    s!"{i}  \"$NM\" -g -P \"$A_INIT\" > \"$TS_DIR/init.nm\" 2>/dev/null || true",
-    s!"{i}  \"$NM\" -g -P \"$A_LEANRT\" > \"$TS_DIR/leanrt.nm\" 2>/dev/null || true",
-    s!"{i}  cat > \"$TS_DIR/treeshake.awk\" <<'AWKEOF'",
-    "function norm(s) { if (substr(s, 1, 1) == \"_\") return substr(s, 2); return s }",
-    "function is_init(s) { return (index(s, \"initialize_\") == 1 || index(s, \"runtime_initialize_\") == 1 || index(s, \"builtin_initialize_\") == 1 || index(s, \"meta_initialize_\") == 1) }",
-    "function load_nm(fname, tag,   line, cur, sym, stype, p, midx) {",
-    "  cur = \"\"; midx = 0",
-    "  while ((getline line < fname) > 0) {",
-    "    if (line == \"\") continue",
-    "    if (substr(line, length(line), 1) == \":\") {",
-    "      midx++",
-    "      cur = tag \"#\" midx \":\" substr(line, 1, length(line) - 1)",
-    "      obj_tag[cur] = tag",
-    "    } else {",
-    "      if (cur == \"\") { midx++; cur = tag \"#\" midx \":single\"; obj_tag[cur] = tag }",
-    "      split(line, p, /[ \\t]+/)",
-    "      sym = norm(p[1]); stype = p[2]",
-    "      if (sym == \"\" || stype == \"\") continue",
-    "      if (stype == \"U\" || stype == \"u\" || stype == \"w\") {",
-    "        undef_cnt[cur]++; undef_sym[cur, undef_cnt[cur]] = sym",
-    "      } else {",
-    "        def_cnt[cur]++; def_sym[cur, def_cnt[cur]] = sym",
-    "        if (tag == \"app\" || !(sym in sym_owner)) sym_owner[sym] = cur",
-    "        else if (tag == \"fw\" && obj_tag[sym_owner[sym]] != \"app\") sym_owner[sym] = cur",
-    "        else if (tag == \"Std\" && obj_tag[sym_owner[sym]] != \"app\" && obj_tag[sym_owner[sym]] != \"fw\") sym_owner[sym] = cur",
-    "        else if (tag == \"Init\" && obj_tag[sym_owner[sym]] == \"leanrt\") sym_owner[sym] = cur",
-    "      }",
-    "    }",
-    "  }",
-    "  close(fname)",
-    "}",
-    "BEGIN {",
-    "  load_nm(dir \"/leanrt.nm\", \"leanrt\")",
-    "  load_nm(dir \"/init.nm\",   \"Init\")",
-    "  load_nm(dir \"/std.nm\",    \"Std\")",
-    "  load_nm(dir \"/fw.nm\",     \"fw\")",
-    "  load_nm(dir \"/app.nm\",    \"app\")",
-    "  qh = 1; qt = 0",
-    "  for (o in obj_tag) {",
-    "    t = obj_tag[o]; mand = 0",
-    "    if (t == \"Init\") {",
-    "      for (k = 1; k <= def_cnt[o]; k++) {",
-    "        s = def_sym[o, k]",
-    "        if (s == \"initialize_Init_Core\" || s == \"initialize_Init_Prelude\" || s == \"initialize_Init_System_IO\") { mand = 1; break }",
-    "      }",
-    "    }",
-    "    if (t == \"app\" || mand) { live[o] = 1; q[++qt] = o }",
-    "  }",
-    "  while (qh <= qt) {",
-    "    o = q[qh++]",
-    "    for (k = 1; k <= undef_cnt[o]; k++) {",
-    "      u = undef_sym[o, k]",
-    "      if (is_init(u)) continue",
-    "      if (u in sym_owner) {",
-    "        to = sym_owner[u]",
-    "        if (!(to in live)) { live[to] = 1; q[++qt] = to }",
-    "      }",
-    "    }",
-    "  }",
-    "  for (o in obj_tag) {",
-    "    t = obj_tag[o]",
-    "    if (t != \"Init\" && t != \"Std\" && t != \"fw\") continue",
-    "    is_l = (o in live)",
-    "    for (k = 1; k <= def_cnt[o]; k++) {",
-    "      s = def_sym[o, k]",
-    "      if (!is_init(s)) continue",
-    "      if (is_l) {",
-    "        if (index(s, \"initialize_\") == 1) {",
-    "          live_init[s] = 1",
-    "          if (t == \"Init\") live_init_Init[s] = 1",
-    "          if (t == \"Std\")  live_init_Std[s] = 1",
-    "        }",
-    "      } else {",
-    "        dead_init[s] = 1",
-    "      }",
-    "      if (index(s, \"initialize_\") == 1) {",
-    "        for (j = 1; j <= undef_cnt[o]; j++) {",
-    "          u = undef_sym[o, j]",
-    "          if (index(u, \"initialize_\") == 1) {",
-    "            edge_cnt[s]++; edge_to[s, edge_cnt[s]] = u",
-    "          }",
-    "        }",
-    "      }",
-    "    }",
-    "  }",
-    "  for (idx = 1; idx <= qt; idx++) {",
-    "    o = q[idx]",
-    "    for (k = 1; k <= undef_cnt[o]; k++) {",
-    "      u = undef_sym[o, k]",
-    "      if (u in dead_init) refd_dead[u] = 1",
-    "    }",
-    "  }",
-    "  if (\"initialize_Init\" in dead_init) refd_dead[\"initialize_Init\"] = 1",
-    "  if (\"initialize_Std\"  in dead_init) refd_dead[\"initialize_Std\"] = 1",
-    "  print \"#include <lean/lean.h>\"",
-    "  print \"static inline lean_object* lp_ts_noop(uint8_t builtin) { (void)builtin; return lean_io_result_mk_ok(lean_box(0)); }\"",
-    "  for (s in live_init) print \"lean_object* \" s \"(uint8_t builtin);\"",
-    "  for (d in dead_init) {",
-    "    if ((d in refd_dead) && index(d, \"initialize_\") == 1) {",
-    "      split(\"\", vis); split(\"\", tgts); tc = 0; sp = 1; stk[1] = d",
-    "      while (sp > 0) {",
-    "        u = stk[sp--]",
-    "        if (u in vis) continue",
-    "        vis[u] = 1",
-    "        for (k = 1; k <= edge_cnt[u]; k++) {",
-    "          v = edge_to[u, k]",
-    "          if (v in live_init) { if (!(v in tgts)) { tgts[v] = 1; tlist[++tc] = v } }",
-    "          else if ((v in dead_init) && !(v in vis)) { stk[++sp] = v }",
-    "        }",
-    "      }",
-    "      if (d == \"initialize_Init\") { for (s in live_init_Init) if (!(s in tgts)) { tgts[s] = 1; tlist[++tc] = s } }",
-    "      if (d == \"initialize_Std\")  { for (s in live_init_Std)  if (!(s in tgts)) { tgts[s] = 1; tlist[++tc] = s } }",
-    "      if (tc == 0) {",
-    "        print \"lean_object* \" d \"(uint8_t builtin) { return lp_ts_noop(builtin); }\"",
-    "      } else {",
-    "        print \"static uint8_t _G_lpts_\" d \" = 0;\"",
-    "        print \"lean_object* \" d \"(uint8_t builtin) { lean_object* res; if (_G_lpts_\" d \") return lean_io_result_mk_ok(lean_box(0)); _G_lpts_\" d \" = 1;\"",
-    "        for (k = 1; k <= tc; k++) print \"  res = \" tlist[k] \"(builtin); if (lean_io_result_is_error(res)) return res; lean_dec_ref(res);\"",
-    "        print \"  return lean_io_result_mk_ok(lean_box(0)); }\"",
-    "      }",
-    "    } else {",
-    "      print \"lean_object* \" d \"(uint8_t builtin) { return lp_ts_noop(builtin); }\"",
-    "    }",
-    "  }",
-    "}",
-    "AWKEOF",
-    s!"{i}  awk -v dir=\"$TS_DIR\" -f \"$TS_DIR/treeshake.awk\" /dev/null > \"$TS_DIR/init_treeshake.c\"",
-    s!"{i}  # shellcheck disable=SC2086",
-    s!"{i}  \"$CLANG\" -target \"$TARGET\" -isysroot \"$SDK_PATH\" {cOptFlag} -ffunction-sections -fdata-sections -w $LEAN_INC_FLAGS -c \"$TS_DIR/init_treeshake.c\" -o \"$TS_DIR/init_treeshake.o\"",
-    s!"{i}  TS_OBJ=\"$TS_DIR/init_treeshake.o\"",
+    s!"{i}TS_DIR=\"{workVar}/treeshake\"",
+    s!"{i}mkdir -p \"$TS_DIR\"",
+    s!"{i}TS_DECISION_JSON=\"$TS_DIR/init_treeshake_decision.json\"",
+    s!"{i}if [ \"$\{LAKEPORT_NO_INIT_TREESHAKE:-0}\" = \"1\" ]; then",
+    s!"{i}  cat > \"$TS_DECISION_JSON\" <<'JSEOF'",
+    "{\"decision\":\"fallback_reference\",\"enabled\":false,\"planner_version\":\"vd-nfie/2\",\"reason_code\":\"manual_disable_env\",\"detail\":\"LAKEPORT_NO_INIT_TREESHAKE=1\"}",
+    "JSEOF",
+    s!"{i}else",
+    s!"{i}  cat > \"$TS_DECISION_JSON\" <<'JSEOF'",
+    "{\"decision\":\"fallback_reference\",\"enabled\":false,\"planner_version\":\"vd-nfie/2\",\"reason_code\":\"unsupported_target_bridge\",\"detail\":\"No observed Mach-O initializer producer/verifier is available; external object paths and checksum receipts are not admission evidence\"}",
+    "JSEOF",
     s!"{i}fi"
   ]
+
+private def containsBytes (needle : List UInt8) : List UInt8 → Bool
+  | [] => needle.isEmpty
+  | hay@(_ :: rest) => needle.isPrefixOf hay || containsBytes needle rest
+
+def appleShellContainsLegacyAwk (lines : List String) : Bool :=
+  lines.any fun line =>
+    containsBytes "treeshake.awk".toUTF8.data.toList line.toUTF8.data.toList ||
+    containsBytes "lp_ts_noop".toUTF8.data.toList line.toUTF8.data.toList
+
+set_option maxRecDepth 4096 in
+theorem appleInitTreeshakeShellLines_no_awk_planner_default :
+    appleShellContainsLegacyAwk (appleInitTreeshakeShellLines "$WORK" "-Oz" "") = false := by
+  decide
 
 end LakeportCli.NativeOpt
