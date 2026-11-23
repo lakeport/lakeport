@@ -328,3 +328,10 @@ The [Setup test workspace admission repair](setup-test-workspace-admission.md)
 removes destructive reuse of caller-supplied work directories and existing summary
 evidence. Five lightweight groups pass; a mocked before/after main-entrypoint
 control confirms preservation. No actual installer or compiler gate is closed.
+
+The [selective Setup preparation](setup-selective-component-preparation.md)
+assembles reviewed installer/contract/build/test fixes plus exact object bijection
+and current workspace guards, excluding rejected optimizer and weaker checker
+changes. Five prepared-driver guard groups pass; its 33 proof subjects and all
+fresh CLI/installer gates remain unrun. An explicit reference-only Test 6 policy
+records the component boundary without claiming initializer semantic admission.
