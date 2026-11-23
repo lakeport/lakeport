@@ -66,3 +66,23 @@ independent 48 MiB output allowance above the 10 GiB floor. Per-launch and live
 resource/OOM checks and a 3072 MiB process-group RSS limit were enforced. All
 children finished and the locks were released. Historical patches and receipts
 remain unchanged. No C/emcc/link/archive/browser/device or remote commands ran.
+
+## Subsequent pure repair checkpoint
+
+The dedicated follow-up retained another unapplied proof repair at
+`/home/ubuntu/.cache/lakeport/tasks/init-semantic-pure-repair-20261123/`.
+Parent verified all 23 artifacts listed in its manifest. The combined patch
+SHA-256 is `f3d7f32b6f1390f5125d583c4791967f2351eac1736deb6587d0e68c4d035f3c`;
+the final specification source is
+`2eb7f02c8d337528fdfc2be6323bc30ef7b20ae2d3a16a4f306e8e890674137e`.
+The final run still fails with **16 diagnostics**, starting at line 1554,
+7.504 seconds and sampled process-group peak 594.83 MiB. Its log SHA-256 is
+`0d1e17f1b1f4d5938e5409e1c7771623337d4d1966d4f8f0223f4640f73fdabc`.
+No semantic counterexample was established. Parser/planner, complete axiom audit
+and pure runtime harness remain unrun. Intermediate logs survive, but full
+intermediate resource receipts were overwritten; only the retained final-run
+resource evidence is available. This gap is explicit and not reconstructed.
+The child made no checkout changes, finished its compiler children and released
+the locks. Its source-only checkout was subsequently archived and retired under
+the [verified retirement procedure](source-only-checkout-retirement-and-detach-budget.md);
+all separate task artifacts remain untouched. Production remains blocked.

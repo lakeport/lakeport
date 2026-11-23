@@ -366,3 +366,26 @@ Commit `058e6ae0` integrates the [compiled BaseIndex repair](renderer-tailrec-ba
 The diagnostic stress receipt remains `ok: false`: native workloads pass 15/15, while Wasm workloads pass 14/15. Within the failed flat-10,000 run, noop and all three property-update cases pass, including the former crash. The later head-to-tail move raises `RangeError: Maximum call stack size exceeded` in `HostForest.insertSibling`. The linked Emscripten linear-memory stack was independently verified as 1,048,576 bytes; that configuration is distinct from the Wasm engine call stack named by this error. Pure BaseIndex flat workloads through 50,000 nodes pass, including reference-count teardown. No full-emitter all-size stack-safety claim follows.
 
 The next renderer repair must preserve exact operation semantics while removing the remaining recursive Operations traversal, then repeat proof, closure and real compiled-Wasm acceptance. The accepted browser apps used the explicit unpruned compiled-Lean reference (`LAKEPORT_NO_INIT_TREESHAKE=1`); initializer optimization admission and a fresh combined CLI build remain separate open gates. Required-sandbox proof replay still fails closed because user namespaces are unavailable.
+
+## Current Operations and initializer checkpoints
+
+The [parent-verified insertion candidate](operations-insertion-parent-verification-and-detach-boundary.md)
+passes six kernels on 356 subjects and a candidate-only 221-module SDK. Its
+flat-10,000 head-to-tail case passes, then `del+prepend-10pct` fails in
+`HostForest.detach`; the seventh workload is not reached. The Lean candidate was
+reverted, so its original absolute-source receipt is not current-checkout
+coherence. A separate explicitly mapped candidate source view verifies it.
+The [combined detach source preparation](renderer-detach-source-preparation.md)
+remains uncompiled and does not close full renderer core acceptance.
+
+The [first pure initializer typechecks](initializer-pure-model-first-typecheck.md)
+verify a repaired prefix and four monotonicity axiom closures, but the full
+specification still fails after a follow-up repair (16 diagnostics). Parser,
+planner and complete model/bridge/CLI acceptance remain unrun. No pure model
+claim establishes that descriptor C produced an archive object.
+
+[Verified source-only checkout retirement](source-only-checkout-retirement-and-detach-budget.md)
+retains complete member-hashed archives and branch refs while recovering space
+for a revised bounded detach acceptance wave. The disk floor and other resource
+and trust gates are unchanged. None of this promotes a release or closes the
+initializer, full renderer, host, device or final performance gates.
