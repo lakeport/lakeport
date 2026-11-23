@@ -374,6 +374,18 @@ class TailrecRunnerTests(unittest.TestCase):
             self.assertEqual(bounded.call_args.args[2], 120)
             self.assertTrue(res["verified_functions"]["updateProps"][0]["inlined_into_entrypoint"])
             self.assertFalse(res["verified_functions"]["allAbsent"][0]["inlined_into_entrypoint"])
+            # A real Lean specialization name that caused a false refusal in
+            # the current workspace Wasm. Its originating function is Std.get?.
+            with sym_path.open("a") as stream:
+                stream.write("7:l_Std_DTreeMap_Internal_Impl_Const_get_x3f___at___00Lakeport_Host_Renderer_updatePropsIndexedRef_spec__0___redArg\n")
+            specialized_get_wat = good_wat.replace(
+                "(func $0 (loop $l (br_if $l (i32.const 0))))",
+                "(func $0 (loop $l (call $6) (br_if $l (i32.const 0))))",
+            ).replace("\n)", "\n (func $6 (i32.const 0))\n)")
+            runner.verify_linked_repair_codegen(
+                sym_path, wasm_path, wasm_dis,
+                mock.Mock(return_value={"ok": True, "rc": 0, "stdout": specialized_get_wat}),
+            )
             for label, bad_wat in (
                 ("self-call", good_wat.replace("(func $0 (loop $l (br_if $l (i32.const 0))))", "(func $0 (loop $l (call $0)))")),
                 ("no-loop", good_wat.replace("(func $3 (loop $l (br_if $l (i32.const 0))))", "(func $3 (nop))")),
@@ -382,6 +394,22 @@ class TailrecRunnerTests(unittest.TestCase):
                 with self.subTest(case=label):
                     with self.assertRaises(ValueError):
                         runner.verify_linked_repair_codegen(sym_path, wasm_path, wasm_dis, mock.Mock(return_value={"ok": True, "rc": 0, "stdout": bad_wat}))
+
+    def test_reference_matching_keeps_real_and_specialized_reference_refusals(self):
+        token = "updatePropsIndexedRef"
+        for symbol in (
+            "l_Lakeport_Host_Renderer_updatePropsIndexedRef",
+            "l_Lakeport_Host_Renderer_updatePropsIndexedRef___redArg",
+            "l_Lakeport_Host_Renderer_updatePropsIndexedRef___at___Other_spec__0",
+            "l___private_BaseIndex_0__updatePropsIndexedRef___lam__0",
+        ):
+            self.assertTrue(runner.is_recursive_reference_symbol(symbol, token), symbol)
+        for symbol in (
+            "l_Std_get_x3f___at___00Lakeport_Host_Renderer_updatePropsIndexedRef_spec__0",
+            "l_List_reverse___at___updatePropsIndexedRef",
+            "l_Lakeport_Host_Renderer_updatePropsIndexedRef_other",
+        ):
+            self.assertFalse(runner.is_recursive_reference_symbol(symbol, token), symbol)
 
 
 if __name__ == "__main__":

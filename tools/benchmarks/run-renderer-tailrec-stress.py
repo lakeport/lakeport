@@ -328,6 +328,15 @@ def verify_repair_symbols(path: P) -> dict[str, Any]:
             "scope": "post-GC symbol presence; separate callgraph/codegen verification required"}
 
 
+def is_recursive_reference_symbol(symbol: str, token: str) -> bool:
+    # Lean records the specialization site after ___at___. A Std TreeMap get
+    # specialized at updatePropsIndexedRef remains a TreeMap get, not the
+    # recursive forest reference. Conversely, a specialized reference retains
+    # that reference as the originating function before the delimiter.
+    origin = symbol.split("___at___", 1)[0]
+    return origin == token or re.search(rf"_{re.escape(token)}(?:___|$)", origin) is not None
+
+
 def verify_linked_repair_codegen(symbol_path: P, wasm_path: P, wasm_dis_path: P,
                                  run_command: Callable[[str, list[str], int], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Verify post-GC survival AND iterative Wasm loop codegen (no self-calls) in the linked binary.
@@ -399,7 +408,8 @@ def verify_linked_repair_codegen(symbol_path: P, wasm_path: P, wasm_dis_path: P,
             self_call = bool(re.search(rf"\bcall\s+{re.escape(wname)}\b", body))
             callees = sorted(set(re.findall(r"\bcall\s+(\$[^\s)]+)", body)))
             callee_syms = [idx_to_sym.get(wat_to_idx[c], c) for c in callees if c in wat_to_idx]
-            bad_callees = [cs for cs in callee_syms if any(tok in cs for tok in forbidden_callee_tokens)]
+            bad_callees = [cs for cs in callee_syms
+                           if any(is_recursive_reference_symbol(cs, tok) for tok in forbidden_callee_tokens)]
             if not has_loop or self_call or bad_callees:
                 raise ValueError(
                     f"linked wasm loop verification failed for {row} ({wname}): "
