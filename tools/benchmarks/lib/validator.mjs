@@ -11,6 +11,7 @@ import {
   BUILD_CLASSES,
   CANONICAL_PHASES,
   CLI_RECEIPT_SCHEMA_VERSION,
+  COMPOSITION_COMMIT_TEXT,
   EDIT_CLASSES,
   EVIDENCE_CLASSES,
   IME_INPUT_SEMANTICS,
@@ -129,10 +130,15 @@ function validateNonVacuousRetentionEvidence(rec, errors) {
       isFiniteNum(sa.end);
     if (!validNums) {
       errors.push(`vacuous_probe: ${id} selectionRetained=true requires numeric selectionBefore/selectionAfter`);
+    } else if (![sb, sa].every(s => Number.isSafeInteger(s.start) && Number.isSafeInteger(s.end) &&
+      s.start >= 0 && s.end >= s.start && ['forward', 'backward', 'none'].includes(s.dir))) {
+      errors.push(`state_retention: ${id} selection/caret must use nonnegative safe integer offsets, ordered bounds and a valid direction`);
     } else if (rec.className === 'composition_defer_supersede') {
-      // After synthetic compositionend commits text, selection/caret must be valid within committed input value
-      if (sa.start < 0 || sa.end < sa.start) {
-        errors.push(`state_retention: ${id} invalid post-composition caret (${sa.start}..${sa.end})`);
+      // DOM selection offsets are UTF-16 code units, matching JavaScript string.length.
+      if (ev.committedInputValue !== COMPOSITION_COMMIT_TEXT) {
+        errors.push(`state_retention: ${id} committed input does not match the composition scenario`);
+      } else if (sa.end > ev.committedInputValue.length) {
+        errors.push(`state_retention: ${id} post-composition caret exceeds committed input length`);
       }
     } else {
       if (sb.end <= sb.start) {
@@ -140,7 +146,7 @@ function validateNonVacuousRetentionEvidence(rec, errors) {
           `vacuous_probe: ${id} selectionRetained=true requires non-empty selection range before edit (got ${sb.start}..${sb.end})`
         );
       }
-      if (sa.start !== sb.start || sa.end !== sb.end) {
+      if (sa.start !== sb.start || sa.end !== sb.end || sa.dir !== sb.dir) {
         errors.push(
           `state_retention: ${id} selectionRetained=true contradicts before=${sb.start}..${sb.end} vs after=${sa.start}..${sa.end}`
         );
@@ -296,7 +302,8 @@ export function validateEditSample(rec, errors, { clockUncertaintyMs = 0 } = {})
 
   validateNonVacuousRetentionEvidence(rec, errors);
 
-  if (rec.outcome === 'ok' && EDIT_CLASSES.includes(rec.className)) {
+  if ((rec.outcome === 'ok' && EDIT_CLASSES.includes(rec.className)) ||
+      LIFECYCLE_SCENARIO_CLASSES.includes(rec.className)) {
     if (rec.className !== 'edit_target_specific') {
       for (const k of REQUIRED_ASSERTION_KEYS) {
         if (a[k] !== true) {

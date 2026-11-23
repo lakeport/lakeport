@@ -50,6 +50,7 @@ import {
   BUILD_CLASSES,
   CACHE_POLICIES,
   CANONICAL_PHASES,
+  COMPOSITION_COMMIT_TEXT,
   EDIT_CLASSES,
   HARNESS_SCHEMA_VERSION,
   IME_INPUT_SEMANTICS,
@@ -1789,11 +1790,11 @@ async function runLifecycleScenario({
     // 4. End synthetic composition -> ONLY candidate B should activate
     const compEndInfo = await page.evalJson(`(async () => {
       const input = document.querySelector('[data-bench-id="bench-input"]');
-      input.value = '日本';
+      input.value = ${JSON.stringify(COMPOSITION_COMMIT_TEXT)};
       if (typeof input.setSelectionRange === 'function') {
         input.setSelectionRange(input.value.length, input.value.length);
       }
-      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: ${JSON.stringify(COMPOSITION_COMMIT_TEXT)} }));
       return { compEndEpochMs: performance.timeOrigin + performance.now() };
     })()`);
 
@@ -1845,11 +1846,12 @@ async function runLifecycleScenario({
     const stateRetained = after.count === before.count;
     const focusRetained = Boolean(before.focusId) && after.focusId === before.focusId;
     const selectionRetained =
-      after.inputValue === '日本' &&
-      typeof after.selStart === 'number' &&
-      typeof after.selEnd === 'number' &&
+      after.inputValue === COMPOSITION_COMMIT_TEXT &&
+      Number.isSafeInteger(after.selStart) &&
+      Number.isSafeInteger(after.selEnd) &&
       after.selStart >= 0 &&
-      after.selEnd >= after.selStart;
+      after.selEnd >= after.selStart &&
+      after.selEnd <= COMPOSITION_COMMIT_TEXT.length;
     const scrollRetained =
       typeof before.scrollTop === 'number' &&
       before.scrollTop > 0 &&

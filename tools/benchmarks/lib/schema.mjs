@@ -203,6 +203,8 @@ export const PRESENTATION_SEMANTICS = Object.freeze({
     'Measured in headless Chromium via CDP by awaiting stylesheet/DOM commit, then double requestAnimationFrame (rAF1 pre-paint -> rAF2 post-compositor-commit) plus computed-style/DOM verification. This is an explicit headless compositor-commit upper-bound proxy, NOT physical display scanout or hardware IME latency.',
 });
 
+export const COMPOSITION_COMMIT_TEXT = '日本';
+
 export const IME_INPUT_SEMANTICS = Object.freeze({
   imeInputMethod: 'synthetic-cdp-dom-composition-events',
   isPhysicalOsIme: false,

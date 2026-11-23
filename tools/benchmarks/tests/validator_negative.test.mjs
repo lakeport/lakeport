@@ -157,6 +157,54 @@ function makeValidEditRecord(className, sampleIndex, overrides = {}) {
 }
 
 describe('benchmark harness validator & negative fixture checks', () => {
+  test('retention admission: rejects impossible caret offsets and changed direction', () => {
+    const manifest = makeValidManifest({ requestedClasses: ['edit_css'], editSamples: 1 });
+    const selection = { start: 2, end: 8, dir: 'forward' };
+    for (const [before, after] of [
+      [{ ...selection, start: -1 }, { ...selection, start: -1 }],
+      [{ ...selection, start: 2.5 }, { ...selection, start: 2.5 }],
+      [{ ...selection, end: Number.MAX_SAFE_INTEGER + 1 }, { ...selection, end: Number.MAX_SAFE_INTEGER + 1 }],
+      [selection, { ...selection, dir: 'backward' }],
+      [{ ...selection, dir: 'invalid' }, { ...selection, dir: 'invalid' }],
+    ]) {
+      const record = makeValidEditRecord('edit_css', 0, {
+        retentionEvidence: makeValidRetentionEvidence({ selectionBefore: before, selectionAfter: after }),
+      });
+      const result = validateRunData({ manifest, records: [record], minEditSamples: 1 });
+      assert.equal(result.ok, false, JSON.stringify({ before, after }));
+      assert.ok(result.errors.some(e => /selection|caret/.test(e)), result.errors.join('; '));
+    }
+  });
+
+  test('retention admission: composition requires the committed input and bounded caret', () => {
+    const manifest = makeValidManifest({ requestedClasses: ['composition_defer_supersede'], editSamples: 1 });
+    const makeRecord = (evidence = {}) => makeValidEditRecord('composition_defer_supersede', 0, {
+      imeInputSemantics: { ...IME_INPUT_SEMANTICS },
+      assertions: { ...makeValidEditRecord('edit_css', 0).assertions,
+        deferredWhileComposing: true, candidateASuperseded: true,
+        candidateANeverActivated: true, candidateBActivatedOnEnd: true },
+      retentionEvidence: makeValidRetentionEvidence({ committedInputValue: '日本',
+        selectionAfter: { start: 2, end: 2, dir: 'none' }, ...evidence }),
+    });
+    assert.equal(validateRunData({ manifest, records: [makeRecord()], minEditSamples: 1 }).ok, true);
+    for (const bad of [
+      { committedInputValue: undefined }, { committedInputValue: 'lost draft' },
+      { selectionAfter: { start: 3, end: 3, dir: 'none' } },
+      { selectionAfter: { start: 1.5, end: 1.5, dir: 'none' } },
+    ]) {
+      const result = validateRunData({ manifest, records: [makeRecord(bad)], minEditSamples: 1 });
+      assert.equal(result.ok, false, JSON.stringify(bad));
+      assert.ok(result.errors.some(e => /selection|caret|committed/.test(e)), result.errors.join('; '));
+    }
+    for (const key of ['stateRetained', 'focusRetained', 'selectionRetained', 'scrollRetained', 'imePolicyVerified']) {
+      const record = makeRecord();
+      record.assertions[key] = false;
+      const result = validateRunData({ manifest, records: [record], minEditSamples: 1 });
+      assert.equal(result.ok, false, key);
+      assert.ok(result.errors.some(e => e.includes(`required assertion '${key}'`)), result.errors.join('; '));
+    }
+  });
+
   test('admission selection: rejects empty, unknown or duplicate requested classes', () => {
     for (const requireFinal of [false, true]) for (const requestedClasses of [undefined, [], ['unknown_class'], ['edit_css', 'edit_css']]) {
       const result = validateRunData({

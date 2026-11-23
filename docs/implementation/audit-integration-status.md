@@ -269,3 +269,9 @@ adds a maintained standard selector covering six renderer libraries plus
 FastInitialRegression and all 48 placement subjects. Thirty-seven Python audit
 fixture groups pass; actual Lean/export/six-kernel use of this selector, the
 queued tail repair and the official-header admission patch remain unrun.
+
+The [benchmark retention admission repair](benchmark-retention-admission-repair.md)
+rejects impossible selection ranges, changed direction, missing composition text,
+and false lifecycle retention assertions. Twenty fixture tests pass; the retained
+historical two-sample smoke still validates diagnostically and still fails final
+admission. No new live browser timing run is claimed.
