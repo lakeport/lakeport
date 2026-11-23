@@ -242,3 +242,11 @@ The [native Linux IME guard preparation](linux-native-ime-hmr-guard-preparation.
 adds a separately hashed unapplied companion to the password lifecycle review:
 HMR must observe mounted GtkText/GtkTextView/password preedit as well as the
 fallback context. Its C tests and real composition/HMR behavior remain unrun.
+
+The combined CLI wave returned `9ce1362e` with an independently verified observed
+binary receipt and reported setup/recovery/cache/differential results. Parent
+[source and retained-trace review](combined-cli-parent-admission-review.md)
+blocks promotion: two divergent initializer fixtures are classified refused by
+the Python harness rather than an observed production decision, and independent
+sibling call order remains lexicographic. The candidate is not integrated or
+promoted; historical receipts remain unchanged.
