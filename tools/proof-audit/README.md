@@ -13,7 +13,7 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
 4. [`audit.py`](audit.py) — Sequential, lock-respecting, resource-guarded runner emitting schema `/2` receipts:
    - Acquires `/home/ubuntu/.cache/lakeport/locks/pure-compile.lock` then `/home/ubuntu/.cache/lakeport/locks/lean-build.lock` in exact protocol order via **non-blocking** `flock(2)` (`LOCK_EX | LOCK_NB` per bundle/package/harness unit, releasing cleanly between units; fallback `/usr/bin/flock -E 75 -n`). Contention exits cleanly with code `3` (`LOCK_BUSY_REFUSAL`, zero wait/poll loops).
    - Runs strictly **one** Lean compiler, inspector, exporter, or external checker process at a time (`lean -j1`, `con-leche --verified --jobs=1`, `con-ron --verified --jobs=1`, `nanoda_bin` with `num_threads: 1` and `unpermitted_axiom_hard_error: true`).
-   - Enforces BOTH host `MemAvailable >= 16 GiB` AND raw cgroup `memory.max - memory.current >= 16 GiB`, unchanged cgroup `oom_kill`, and disk free `>= 10 GiB` before every heavy launch (fail-closed `ResourceGuardHalt`, exit code `2`, zero polling loops).
+   - Enforces BOTH host `MemAvailable >= 16 GiB` AND the minimum raw `memory.max - memory.current >= 16 GiB` across the current unified cgroup and every finite ancestor, unchanged hierarchical cgroup `oom_kill`, and disk free `>= 10 GiB` before every heavy launch (fail-closed `ResourceGuardHalt`, exit code `2`, zero polling loops).
    - Enforces a **process-group** RSS watchdog (`--rss-limit-mb`, default `4096 MiB`, summing `VmRSS` across child processes under `flock`) and walltime timeout; records `budget_refused` explicitly and never claims PASS on refusal, timeout, or upstream checker crash.
    - All caches/oleans/exports/logs/`TMPDIR` live disk-backed under `/home/ubuntu/.cache/lakeport/tasks/...` (never `/dev/shm`). Supports `--borrow-olean-dir` for hash-verified read-only borrowing from a prior cache without mutating it.
    - Emits `transitive_source_files`, `toolchain.checker_binaries`, per-kernel `binary_sha256`/`cmd`/`status`/`log_path`, and explicit package `coverage_scope` (`complete_library`, `complete_library_excl_example_bound`, `selected_proof_module_only`, `no_library_modules_test_only`).
@@ -69,3 +69,9 @@ python3 tools/proof-audit/summarize.py \
 ## Sandbox Status (`bwrap`)
 
 On this Ubuntu host, `/proc/sys/kernel/apparmor_restrict_unprivileged_userns=1` and `/usr/bin/bwrap` (`0.9.0`, mode `0755`) cannot create unprivileged user or network namespaces (`bwrap: setting up uid map: Permission denied`; `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`). Every receipt records `sandbox.sandbox_usable: false` and the exact probe stderr; `--require-sandbox` fails closed. Do **not** feed unknown external `.olean` or `.ndjson` artifacts into this pipeline without a working host sandbox.
+
+## Resource admission regression checks
+
+`PYTHONDONTWRITEBYTECODE=1 python3 -B tools/proof-audit/test_resource_guard.py` runs five lightweight groups without compilers, checkers or shared locks. The resource reader discovers the current cgroup hierarchy, rejects unreadable controller data, compares unrounded thresholds and refuses canonical `/dev/shm` cache/evidence paths before directory creation. Resource observation itself does not create a directory. Unknown or changed OOM counters cannot silently establish an unchanged baseline.
+
+This operational repair does not rerun any logical kernel or relabel historical receipts. Earlier runs on this machine inspected the fixed agents cgroup; new runs also honor tighter descendants or other ancestors. Each receipt retains its original runner and source provenance.

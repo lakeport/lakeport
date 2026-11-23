@@ -193,3 +193,9 @@ python3 tools/proof-audit/verify_receipt.py --require-transitive-sources \
   - `priority_scheduler`: `leanexport` peak `<= 870 MB`, checkers peak `144.7 MB` (`con-ron`), wall `3.15–7.95s`.
   - `priority_renderer_fast_placement`: `leanexport` peak `867.5 MB`, checkers peak `225.0 MB` (`con-ron`), wall `12.10–24.08s`.
 - **Disk & cache boundaries:** Temporary scratch under `/home/ubuntu/.cache/lakeport/tasks/proof-audit-cont/tmp` cleaned; kept priority exports retained under `/home/ubuntu/.cache/lakeport/tasks/proof-audit-cont/exports/`; zero files created under `/dev/shm`; historical `/home/ubuntu/.cache/lakeport/tasks/proof-audit/` and shared toolchain untouched.
+
+## Parent resource-admission hardening after this historical wave
+
+The historical runner inspected a fixed agents-cgroup path and rounded GiB values before comparison. Parent review changed [audit.py](../../tools/proof-audit/audit.py) to discover the current unified cgroup, read every ancestor, and enforce the minimum finite raw headroom without rounding. Unreadable membership/controller data now fails closed; any changed hierarchical OOM counter invalidates its baseline. Canonical `/dev/shm` cache/evidence paths are refused before directory creation, and read-only resource observations no longer create probe directories.
+
+Five focused [resource-guard test groups](../../tools/proof-audit/test_resource_guard.py) pass without compilers or shared lock use. The offline canary suite also passes its clean scheduler control and all nine rejection cases. These are operational/Python checks only; no current renderer or remaining-package Lean/checker gate was run by this parent change, and historical proof receipts remain untouched. A live observation found the shared agents ancestor to be the finite limit on this host, while the new guard additionally covers tighter descendant or other ancestor limits.

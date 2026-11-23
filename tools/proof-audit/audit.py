@@ -49,9 +49,7 @@ CACHE_ROOT = pathlib.Path("/home/ubuntu/.cache/lakeport/tasks/proof-audit")
 LOCK_PURE = pathlib.Path("/home/ubuntu/.cache/lakeport/locks/pure-compile.lock")
 LOCK_LEAN = pathlib.Path("/home/ubuntu/.cache/lakeport/locks/lean-build.lock")
 FLOCK_BUSY_RC = 75
-CGROUP_DIR = pathlib.Path(
-    "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice"
-)
+
 
 MIN_MEM_AVAIL_GIB = 16.0
 MIN_CGROUP_HEADROOM_GIB = 16.0
@@ -146,52 +144,80 @@ def sha256_json(obj: Any) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def read_resources(disk_probe_dir: pathlib.Path = CACHE_ROOT) -> dict[str, Any]:
-    mem_avail_kb = 0
-    with open("/proc/meminfo", "r", encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("MemAvailable:"):
-                mem_avail_kb = int(line.split()[1])
-                break
-    mem_avail_gib = mem_avail_kb / (1024.0 * 1024.0)
-
-    cg_headroom_gib = None
-    cg_effective_headroom_gib = None
-    cg_anon_gib = None
-    oom_kill = None
-    if CGROUP_DIR.exists():
-        try:
-            mx = (CGROUP_DIR / "memory.max").read_text().strip()
-            cur = int((CGROUP_DIR / "memory.current").read_text().strip())
-            inactive_file = 0
-            anon = 0
-            for line in (CGROUP_DIR / "memory.stat").read_text().splitlines():
-                if line.startswith("inactive_file "):
-                    inactive_file = int(line.split()[1])
-                elif line.startswith("anon "):
-                    anon = int(line.split()[1])
-            cg_anon_gib = anon / (1024.0 ** 3)
-            if mx != "max":
-                mx_i = int(mx)
-                cg_headroom_gib = (mx_i - cur) / (1024.0 ** 3)
-                cg_effective_headroom_gib = (mx_i - cur + inactive_file) / (1024.0 ** 3)
-            for line in (CGROUP_DIR / "memory.events").read_text().splitlines():
-                if line.startswith("oom_kill "):
-                    oom_kill = int(line.split()[1])
-        except OSError:
-            pass
-
-    disk_probe_dir.mkdir(parents=True, exist_ok=True)
-    st = os.statvfs(disk_probe_dir)
-    disk_free_gib = (st.f_bavail * st.f_frsize) / (1024.0 ** 3)
+def read_cgroup_resources(
+    membership: pathlib.Path = pathlib.Path("/proc/self/cgroup"),
+    mount: pathlib.Path = pathlib.Path("/sys/fs/cgroup"),
+) -> dict[str, Any]:
+    """Inspect the current unified cgroup and every ancestor; never substitute host memory."""
+    entries = [line[3:] for line in membership.read_text().splitlines() if line.startswith("0::")]
+    if len(entries) != 1:
+        raise ValueError("cannot determine unified cgroup membership")
+    root = mount.resolve()
+    current = (root / entries[0].lstrip("/")).resolve()
+    if current != root and root not in current.parents:
+        raise ValueError("cgroup membership escapes mount")
+    limits = []
+    events = {}
+    while True:
+        # Linux's cgroup-v2 mount root may omit the memory controller files.
+        if current == root and not (current / "memory.max").exists():
+            break
+        maximum = (current / "memory.max").read_text().strip()
+        usage = int((current / "memory.current").read_text())
+        stats = dict(line.split() for line in (current / "memory.stat").read_text().splitlines())
+        event = dict(line.split() for line in (current / "memory.events").read_text().splitlines())
+        events[str(current)] = int(event["oom_kill"])
+        if maximum != "max":
+            limits.append({"path": str(current), "headroom_bytes": int(maximum) - usage,
+                           "inactive_file_bytes": int(stats.get("inactive_file", "0")),
+                           "anon_bytes": int(stats.get("anon", "0"))})
+        if current == root:
+            break
+        current = current.parent
+    tightest = min(limits, key=lambda item: item["headroom_bytes"]) if limits else None
     return {
-        "mem_available_gib": round(mem_avail_gib, 2),
-        "cgroup_headroom_gib": round(cg_headroom_gib, 2) if cg_headroom_gib is not None else None,
-        "cgroup_effective_headroom_gib": round(cg_effective_headroom_gib, 2) if cg_effective_headroom_gib is not None else None,
-        "cgroup_anon_gib": round(cg_anon_gib, 2) if cg_anon_gib is not None else None,
-        "cgroup_oom_kill": oom_kill,
-        "disk_free_gib": round(disk_free_gib, 2),
+        "cgroup_headroom_gib": tightest["headroom_bytes"] / (1024 ** 3) if tightest else None,
+        "cgroup_effective_headroom_gib":
+            (tightest["headroom_bytes"] + tightest["inactive_file_bytes"]) / (1024 ** 3) if tightest else None,
+        "cgroup_anon_gib": tightest["anon_bytes"] / (1024 ** 3) if tightest else None,
+        "cgroup_oom_kill": max(events.values(), default=0),
+        "cgroup_oom_kill_by_path": events,
+        "cgroup_finite_limits": limits,
+        "cgroup_membership": entries[0],
     }
+
+
+def require_disk_backed_path(path: pathlib.Path) -> pathlib.Path:
+    try:
+        resolved = path.resolve()
+        if resolved == pathlib.Path("/dev/shm") or pathlib.Path("/dev/shm") in resolved.parents:
+            raise ValueError("path resolves into /dev/shm")
+        return resolved
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ResourceGuardHalt(f"Resource guard refuses artifact path {path}: {error}") from error
+
+
+def read_resources(disk_probe_dir: pathlib.Path = CACHE_ROOT) -> dict[str, Any]:
+    try:
+        mem_avail_kb = 0
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    mem_avail_kb = int(line.split()[1])
+                    break
+        cgroup = read_cgroup_resources()
+        probe = require_disk_backed_path(disk_probe_dir)
+        # Resource observation does not create an output/cache directory.
+        while not probe.exists():
+            probe = probe.parent
+        st = os.statvfs(probe)
+        return {
+            "mem_available_gib": mem_avail_kb / (1024 ** 2),
+            "disk_free_gib": (st.f_bavail * st.f_frsize) / (1024 ** 3),
+            **cgroup,
+        }
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        raise ResourceGuardHalt(f"Resource guard cannot read admission data: {error}") from error
 
 
 def check_resource_guard(
@@ -200,9 +226,9 @@ def check_resource_guard(
     """Fail-closed resource guard (no busy-poll/wait loops): requires BOTH host MemAvailable >= 16 GiB
     AND raw cgroup headroom (memory.max - memory.current) >= 16 GiB, unchanged oom_kill, and disk >= 10 GiB."""
     r = read_resources(disk_probe_dir=disk_probe_dir)
-    if baseline_oom_kill is not None and r["cgroup_oom_kill"] is not None and r["cgroup_oom_kill"] > baseline_oom_kill:
+    if baseline_oom_kill is not None and r["cgroup_oom_kill"] is not None and r["cgroup_oom_kill"] != baseline_oom_kill:
         raise ResourceGuardHalt(
-            f"Resource guard halt: cgroup oom_kill increased {baseline_oom_kill} -> {r['cgroup_oom_kill']}"
+            f"Resource guard halt: cgroup oom_kill changed {baseline_oom_kill} -> {r['cgroup_oom_kill']}"
         )
     if r["disk_free_gib"] < MIN_DISK_FREE_GIB:
         raise ResourceGuardHalt(
@@ -505,6 +531,9 @@ class ProofAuditor:
         keep_all_exports: bool,
         borrow_olean_dir: pathlib.Path | None = None,
     ) -> None:
+        # Refuse canonical shared-memory paths before creating any artifact directories.
+        require_disk_backed_path(cache_dir)
+        require_disk_backed_path(evidence_dir)
         self.tc_dir = tc_dir
         self.cache_dir = cache_dir
         self.evidence_dir = evidence_dir
@@ -1691,18 +1720,22 @@ def main() -> int:
         candidate = args.evidence_dir / "inventory.json"
         inv_path = candidate if candidate.exists() else (EVIDENCE_DIR / "inventory.json")
 
-    auditor = ProofAuditor(
-        tc_dir=args.toolchain,
-        cache_dir=args.cache_dir,
-        evidence_dir=args.evidence_dir,
-        inventory_path=inv_path,
-        compile_timeout=args.compile_timeout,
-        checker_timeout=args.checker_timeout,
-        rss_limit_mb=args.rss_limit_mb,
-        require_sandbox=args.require_sandbox,
-        keep_all_exports=args.keep_all_exports,
-        borrow_olean_dir=args.borrow_olean_dir,
-    )
+    try:
+        auditor = ProofAuditor(
+            tc_dir=args.toolchain,
+            cache_dir=args.cache_dir,
+            evidence_dir=args.evidence_dir,
+            inventory_path=inv_path,
+            compile_timeout=args.compile_timeout,
+            checker_timeout=args.checker_timeout,
+            rss_limit_mb=args.rss_limit_mb,
+            require_sandbox=args.require_sandbox,
+            keep_all_exports=args.keep_all_exports,
+            borrow_olean_dir=args.borrow_olean_dir,
+        )
+    except ResourceGuardHalt as error:
+        print(f"[RESOURCE_GUARD_HALT] {error}", file=sys.stderr, flush=True)
+        return 2
 
     halted_reason: str | None = None
     halted_exit_code = 0
@@ -1735,7 +1768,13 @@ def main() -> int:
         halted_exit_code = 3
         print(f"\n[LOCK_BUSY_REFUSAL] {halted_reason}", file=sys.stderr, flush=True)
 
-    end_res = read_resources(disk_probe_dir=args.cache_dir)
+    try:
+        end_res = read_resources(disk_probe_dir=args.cache_dir)
+    except ResourceGuardHalt as error:
+        end_res = {"unavailable": str(error)}
+        halted_reason = str(error)
+        halted_exit_code = 2
+        print(f"[RESOURCE_GUARD_HALT] {error}", file=sys.stderr, flush=True)
     stats = {
         "updated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "baseline_resources": auditor.baseline_res,
