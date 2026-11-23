@@ -56,6 +56,10 @@ private def n2 : NodeId := mkNodeId 2
 private def n3 : NodeId := mkNodeId 3
 private def n4 : NodeId := mkNodeId 4
 private def n5 : NodeId := mkNodeId 5
+private def n6 : NodeId := mkNodeId 6
+private def n7 : NodeId := mkNodeId 7
+private def n8 : NodeId := mkNodeId 8
+private def n9 : NodeId := mkNodeId 9
 
 private def containerProps : Host.Props := .element {}
 private def itemProps (i : Nat) : Host.Props := .text s!"item-{i}"
@@ -208,6 +212,178 @@ theorem witness_allocation_exhaustion_refusal :
       .error .allocationExhausted :=
   ⟨rfl, rfl⟩
 
+/-- Exact previous emitter with `placeFast` (RHS of `Complete.emit_eq_unoptimized`),
+    explicitly distinct from older left-to-right `Complete.emitReference`. -/
+private def priorEmitWithPlaceFast (semantic physical : HostForest) (old new : HState) :
+    Except HostErr (List Host.Op) :=
+  let initial := Complete.initialReference semantic physical old.forest new.forest
+  match runBatch old initial with
+  | .error e => .error e
+  | .ok base =>
+    match placeFast base new with
+    | .error e => .error e
+    | .ok (_, placed) => .ok (initial ++ placed)
+
+/-! ### `setOps.length > 4` Guard-Refusal, Combined `rem + fresh + >4`, and Separation Witnesses -/
+
+-- 1. `setOps.length > 4` with `keptKindsOk = false` (element-to-element `mountKey` mismatch)
+private def wGt4KindOld : HState :=
+  mkContainerState n0
+    [(n1, .text "a1"), (n2, .text "a2"), (n3, .text "a3"),
+     (n4, .text "a4"), (n5, .text "a5"), (n6, inputProps "v6")] 7 32
+
+private def wGt4KindNew : HState :=
+  mkContainerState n0
+    [(n1, .text "b1"), (n2, .text "b2"), (n3, .text "b3"),
+     (n4, .text "b4"), (n5, .text "b5"), (n6, containerProps)] 7 32
+
+theorem witness_gt4_guard_refusal_keptKindsOk_false :
+    let initRef := Complete.initialReference wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld.forest wGt4KindNew.forest
+    initRef.length = 6 ∧
+    Complete.initialFast wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld.forest wGt4KindNew.forest = initRef ∧
+    Complete.emitFastCore wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew =
+      (initRef, runBatch wGt4KindOld initRef) ∧
+    (Complete.emitFastCore wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew).2 =
+      .error .wrongKind ∧
+    Complete.emit wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew = .error .wrongKind ∧
+    Complete.emit wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew =
+      priorEmitWithPlaceFast wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew ∧
+    Complete.emit wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew =
+      Complete.emitReference wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+-- 2. `setOps.length > 4` with `keptClosed = false` (removing parent `n0` while editing 6 kept descendants)
+private def wGt4ClosedOld : HState :=
+  mkContainerState n0
+    [(n1, .text "a1"), (n2, .text "a2"), (n3, .text "a3"),
+     (n4, .text "a4"), (n5, .text "a5"), (n6, .text "a6")] 7 32
+
+private def wGt4ClosedNew : HState :=
+  mkRootsState
+    [(n1, .text "b1"), (n2, .text "b2"), (n3, .text "b3"),
+     (n4, .text "b4"), (n5, .text "b5"), (n6, .text "b6")] 7 32
+
+theorem witness_gt4_guard_refusal_keptClosed_false :
+    let initRef := Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedNew.forest
+    initRef.length = 7 ∧
+    Complete.initialFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedNew.forest = initRef ∧
+    Complete.emitFastCore wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew =
+      (initRef, runBatch wGt4ClosedOld initRef) ∧
+    (Complete.emitFastCore wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew).2 =
+      .error .missingTarget ∧
+    Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew = .error .missingTarget ∧
+    Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew =
+      priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew ∧
+    Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew =
+      Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+-- 3. `setOps.length > 4` with `newNoDup = false` (duplicate kept ID `n1` in `new` with 7 setters)
+private def wGt4NewDupNew : HState :=
+  mkContainerState n0
+    [(n1, .text "b1"), (n2, .text "b2"), (n3, .text "b3"),
+     (n4, .text "b4"), (n5, .text "b5"), (n6, .text "b6"), (n1, .text "c1")] 7 32
+
+theorem witness_gt4_guard_refusal_newNoDup_false :
+    let initRef := Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4NewDupNew.forest
+    initRef.length = 7 ∧
+    Complete.initialFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4NewDupNew.forest = initRef ∧
+    Complete.emitFastCore wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew =
+      (initRef, runBatch wGt4ClosedOld initRef) ∧
+    Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew =
+      priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+-- 4. Combined `remOps ≠ [] ∧ fresh ≠ [] ∧ setOps.length > 4` with 4-way semantic/physical separation
+private def wGt4CombOld : HState :=
+  mkContainerState n0
+    [(n1, .text "a1"), (n2, .text "a2"), (n3, .text "a3"),
+     (n4, inputProps "v4"), (n5, inputProps "v5"),
+     (n6, .text "drop6"), (n7, .text "drop7")] 8 32
+
+private def wGt4CombSem : HostForest :=
+  (mkContainerState n0
+    [(n1, .text "a1"), (n2, .text "a2"), (n3, .text "a3"),
+     (n4, inputProps "v4"), (n5, inputProps "old-sem5"),
+     (n6, .text "drop6"), (n7, .text "drop7")] 8 32).forest
+
+private def wGt4CombPhys : HostForest :=
+  (mkContainerState n0
+    [(n1, .text "a1"), (n2, .text "a2"), (n3, .text "a3"),
+     (n4, inputProps "user-typed-4"), (n5, inputProps "v5"),
+     (n6, .text "drop6"), (n7, .text "drop7")] 8 32).forest
+
+private def wGt4CombNew : HState :=
+  mkContainerState n0
+    [(n1, .text "b1"), (n2, .text "b2"), (n3, .text "b3"),
+     (n4, inputProps "v4"), (n5, inputProps "v5"),
+     (n8, inputProps "fresh8"), (n9, .text "fresh9")] 10 32
+
+theorem witness_gt4_combined_rem_fresh_and_setOps :
+    let initRef := Complete.initialReference wGt4CombSem wGt4CombPhys wGt4CombOld.forest wGt4CombNew.forest
+    initRef.length = 9 ∧
+    Complete.initialFast wGt4CombSem wGt4CombPhys wGt4CombOld.forest wGt4CombNew.forest = initRef ∧
+    Complete.emitFastCore wGt4CombSem wGt4CombPhys wGt4CombOld wGt4CombNew =
+      (initRef, runBatch wGt4CombOld initRef) ∧
+    Complete.emit wGt4CombSem wGt4CombPhys wGt4CombOld wGt4CombNew =
+      priorEmitWithPlaceFast wGt4CombSem wGt4CombPhys wGt4CombOld wGt4CombNew ∧
+    (match Complete.emit wGt4CombSem wGt4CombPhys wGt4CombOld wGt4CombNew with
+     | .ok ops =>
+         runBatch wGt4CombOld ops = .ok wGt4CombNew ∧
+         ops.flatMap physicalWrites = [(n4, "v4")] ∧
+         ops.flatMap physicalInitializations = [(n8, "fresh8")]
+     | .error _ => False) :=
+  ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl⟩⟩
+
+-- 5. Combined `remOps ≠ [] ∧ fresh ≠ [] ∧ setOps.length > 4` capacity exhaustion refusal
+private def wGt4CombTightOld : HState :=
+  { wGt4CombOld with capacity := 9 }
+
+private def wGt4CombTightNew : HState :=
+  { wGt4CombNew with capacity := 9 }
+
+theorem witness_gt4_combined_rem_fresh_alloc_exhausted :
+    let initRef := Complete.initialReference wGt4CombSem wGt4CombPhys wGt4CombTightOld.forest wGt4CombTightNew.forest
+    Complete.emitFastCore wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew =
+      (initRef, .error .allocationExhausted) ∧
+    Complete.emit wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew =
+      .error .allocationExhausted ∧
+    Complete.emit wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew =
+      priorEmitWithPlaceFast wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew ∧
+    Complete.emitReference wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew =
+      .error .allocationExhausted :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+-- 6. Explicit separation: `Complete.emit` equals prior emitter with `placeFast` (`emit_eq_unoptimized`),
+--    strictly distinct in op sequence from older left-to-right `Complete.emitReference` while refining it.
+private def wSepReorderNew : HState :=
+  mkContainerState n0
+    [(n2, .text "b2"), (n3, .text "b3"), (n4, .text "b4"),
+     (n5, .text "b5"), (n6, .text "b6"), (n1, .text "b1")] 7 32
+
+private def exceptOpsEq (a b : Except HostErr (List Op)) : Bool :=
+  match a, b with
+  | .ok o1, .ok o2 => o1 == o2
+  | .error e1, .error e2 => e1 == e2
+  | _, _ => false
+
+theorem witness_emit_eq_prior_placeFast_separate_from_emitReference :
+    Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew =
+      priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew ∧
+    exceptOpsEq
+      (Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew)
+      (Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew) = false ∧
+    (match Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew,
+           Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew with
+     | .ok optOps, .ok refOps =>
+         (optOps != refOps) = true ∧
+         runBatch wGt4ClosedOld optOps = .ok wSepReorderNew ∧
+         runBatch wGt4ClosedOld refOps = .ok wSepReorderNew ∧
+         optOps.flatMap physicalWrites = refOps.flatMap physicalWrites ∧
+         optOps.flatMap physicalInitializations = refOps.flatMap physicalInitializations
+     | _, _ => False) :=
+  ⟨rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+
 #print axioms witness_noop_initialFast_and_emit
 #print axioms witness_text_value_edit
 #print axioms witness_input_value_edit
@@ -219,6 +395,12 @@ theorem witness_allocation_exhaustion_refusal :
 #print axioms witness_malformed_broken_keptClosed
 #print axioms witness_malformed_kind_mismatch
 #print axioms witness_allocation_exhaustion_refusal
+#print axioms witness_gt4_guard_refusal_keptKindsOk_false
+#print axioms witness_gt4_guard_refusal_keptClosed_false
+#print axioms witness_gt4_guard_refusal_newNoDup_false
+#print axioms witness_gt4_combined_rem_fresh_and_setOps
+#print axioms witness_gt4_combined_rem_fresh_alloc_exhausted
+#print axioms witness_emit_eq_prior_placeFast_separate_from_emitReference
 
 /-! ### Exhaustive 4!/5!, Adversarial, and Bounded Benchmark Harness -/
 
@@ -245,6 +427,8 @@ private def checkExactInitialAndEmit (name : String) (semantic physical : HostFo
   check s!"{name}: emitFastCore.1 == initialReference" (core.1 == refInit)
   check s!"{name}: emitFastCore.2 == runBatch old initialReference" (exceptStateEq core.2 refBase)
   let optRes := Complete.emit semantic physical old new
+  let priorRes := priorEmitWithPlaceFast semantic physical old new
+  check s!"{name}: emit == priorEmitWithPlaceFast" (exceptOpsEq optRes priorRes)
   let refRes := Complete.emitReference semantic physical old new
   match optRes, refRes with
   | .ok optOps, .ok refOps =>
@@ -342,7 +526,19 @@ private def runExhaustiveAndAdversarial : IO Unit := do
   checkExactInitialAndEmit "adv-non-contiguous-fresh" wNoopState.forest wNoopState.forest wNoopState nonContigNew
   checkExactInitialAndEmit "adv-alloc-exhausted" wTightOld.forest wTightOld.forest wTightOld wTightNew
 
-  IO.println "FAST_INITIAL_REGRESSION_OK (4!=24x3, 5!=120, thresholds, adversarial all exact)"
+  -- 4d. `setOps.length > 4` guard refusals, combined `rem + fresh + >4`, capacity exhaustion, and placeFast separation
+  checkExactInitialAndEmit "gt4-keptKindsOk-false" wGt4KindOld.forest wGt4KindOld.forest wGt4KindOld wGt4KindNew
+  checkExactInitialAndEmit "gt4-keptClosed-false" wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew
+  checkExactInitialAndEmit "gt4-newNoDup-false" wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew
+  checkExactInitialAndEmit "gt4-combined-rem-fresh-setOps" wGt4CombSem wGt4CombPhys wGt4CombOld wGt4CombNew
+  checkExactInitialAndEmit "gt4-combined-alloc-exhausted" wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew
+  checkExactInitialAndEmit "gt4-sep-placeFast-vs-emitReference" wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew
+  check "gt4-sep-placeFast-differs-from-emitReference"
+    (!exceptOpsEq
+      (Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew)
+      (Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew))
+
+  IO.println "FAST_INITIAL_REGRESSION_OK (4!=24x3, 5!=120, thresholds, adversarial, gt4-guards+combined all exact)"
 
 /-! ### Bounded Native Benchmark Harness -/
 

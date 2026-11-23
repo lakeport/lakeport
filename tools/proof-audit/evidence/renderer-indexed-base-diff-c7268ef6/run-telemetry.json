@@ -1,0 +1,64 @@
+{
+  "updated_at_utc": "2026-11-23T01:11:03.698794+00:00",
+  "baseline_resources": {
+    "mem_available_gib": 46.05,
+    "cgroup_headroom_gib": 28.65,
+    "cgroup_effective_headroom_gib": 34.82,
+    "cgroup_anon_gib": 5.06,
+    "cgroup_oom_kill": 11,
+    "disk_free_gib": 40.1
+  },
+  "baseline_ancestor_resources": {
+    "mem_available_bytes": 49451069440,
+    "finite_cgroup_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 30769446912
+      }
+    ],
+    "cgroup_headroom_bytes": 30769446912,
+    "oom_kill_by_cgroup": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-acp-4a5a40c7.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "disk_free_bytes": 43058794496
+  },
+  "end_resources": {
+    "mem_available_gib": 45.98,
+    "cgroup_headroom_gib": 28.53,
+    "cgroup_effective_headroom_gib": 34.78,
+    "cgroup_anon_gib": 5.08,
+    "cgroup_oom_kill": 11,
+    "disk_free_gib": 39.93
+  },
+  "end_ancestor_resources": {
+    "mem_available_bytes": 49366650880,
+    "finite_cgroup_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 30630944768
+      }
+    ],
+    "cgroup_headroom_bytes": 30630944768,
+    "oom_kill_by_cgroup": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-acp-4a5a40c7.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "disk_free_bytes": 42875523072
+  },
+  "peak_compile_rss_mb": 672.5,
+  "peak_export_rss_mb": 888.7,
+  "peak_checker_rss_mb": 245.4
+}

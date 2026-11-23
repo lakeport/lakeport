@@ -1,0 +1,43 @@
+[
+  {
+    "path": "packages/lakeport-host/tests/FastInitialRegression.lean",
+    "git_head": "c7268ef6aba5b84d2d4d4810854ad4e4ccad9e62",
+    "source_sha256": "8aaa762f63118ccaddd74229b0be1e1fccb153fa03bd0890960a2e142d05f6eb",
+    "verification_layer": "lean_4_35_0_kernel_typecheck_and_olean",
+    "ok": true,
+    "status": "pass",
+    "rc": 0,
+    "wall_s": 10.526,
+    "peak_rss_mb": 643.5,
+    "axiom_subjects_count": 52,
+    "forbidden_axioms": {},
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/proof-audit/logs/fast_initial_compile.log"
+  },
+  {
+    "path": "packages/lakeport-host/tests/FastInitialRegression.lean",
+    "git_head": "c7268ef6aba5b84d2d4d4810854ad4e4ccad9e62",
+    "source_sha256": "8aaa762f63118ccaddd74229b0be1e1fccb153fa03bd0890960a2e142d05f6eb",
+    "verification_layer": "lean_4_35_0_interpreter_runtime",
+    "ok": true,
+    "status": "pass",
+    "rc": 0,
+    "wall_s": 5.647,
+    "peak_rss_mb": 672.5,
+    "stdout_tail": "FAST_INITIAL_REGRESSION_OK (4!=24x3, 5!=120, thresholds, adversarial, gt4-guards+combined all exact)",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/proof-audit/logs/fast_initial_run.log"
+  },
+  {
+    "path": "packages/lakeport-host/tests/FastPlacementRegression.lean",
+    "git_head": "c7268ef6aba5b84d2d4d4810854ad4e4ccad9e62",
+    "source_sha256": "23476dda32c19308ec41b13f499650b87ddf86ea7290baab19ff074df31c646a",
+    "verification_layer": "lean_4_35_0_kernel_typecheck",
+    "ok": true,
+    "status": "pass",
+    "rc": 0,
+    "wall_s": 2.281,
+    "peak_rss_mb": 603.6,
+    "axiom_subjects_count": 48,
+    "forbidden_axioms": {},
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/proof-audit/logs/fast_placement_regression.log"
+  }
+]
