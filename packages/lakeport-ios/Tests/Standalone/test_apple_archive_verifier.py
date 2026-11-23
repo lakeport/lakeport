@@ -396,6 +396,69 @@ class AppleArchiveVerifierTests(unittest.TestCase):
             builder.main(args + ["--archive-name", "safe.a", "--rss-limit-mib", "nan"])
         self.assertFalse(out.exists())
 
+    def test_rss_sampler_refuses_failed_or_malformed_observations(self) -> None:
+        import subprocess
+        from unittest.mock import patch
+
+        for result in (
+            subprocess.CompletedProcess([], 2, "", "ps failed"),
+            subprocess.CompletedProcess([], 0, "bad row", ""),
+            subprocess.CompletedProcess([], 0, "123 nope", ""),
+            subprocess.CompletedProcess([], 0, "456 100", ""),
+        ):
+            with self.subTest(result=result), patch.object(av.subprocess, "run", return_value=result):
+                with self.assertRaises(av.VerificationError):
+                    av.read_pgid_rss_mib(123)
+        with patch.object(av.subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 5)):
+            with self.assertRaises(av.VerificationError):
+                av.read_pgid_rss_mib(123)
+        with patch.object(av.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
+            self.assertEqual(av.read_pgid_rss_mib(123), 0.0)
+
+    def test_watchdog_observation_failure_kills_owned_child(self) -> None:
+        from unittest.mock import patch
+
+        real_popen = av.subprocess.Popen
+        children = []
+
+        def launch(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            children.append(proc)
+            return proc
+
+        with patch.object(av.subprocess, "Popen", side_effect=launch), patch.object(
+            av, "read_pgid_rss_mib", side_effect=av.VerificationError("controlled RSS failure")
+        ):
+            with self.assertRaisesRegex(av.VerificationError, "controlled RSS failure"):
+                av.run_bounded_child([sys.executable, "-c", "import time; time.sleep(30)"], spool_dir=self.tmp)
+        self.assertEqual(len(children), 1)
+        self.assertIsNotNone(children[0].returncode)
+        self.assertNotEqual(children[0].returncode, 0)
+
+    def test_exited_leader_with_live_descendant_is_refused_and_cleaned(self) -> None:
+        import signal
+        import subprocess
+
+        pid_file = self.tmp / "background.pid"
+        script = (
+            "import pathlib,subprocess,sys; "
+            "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))"
+        )
+        try:
+            with self.assertRaisesRegex(av.VerificationError, "live process-group descendants"):
+                av.run_bounded_child([sys.executable, "-c", script], spool_dir=self.tmp, walltime_sec=5)
+            self.assertTrue(pid_file.is_file())
+            pid = int(pid_file.read_text())
+            status = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True, timeout=5)
+            self.assertTrue(not status.stdout.strip() or status.stdout.strip().startswith("Z"), status.stdout)
+        finally:
+            if pid_file.is_file():
+                try:
+                    os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_runner_inline_python_snippets_parse(self) -> None:
         import ast
         import re

@@ -7,6 +7,7 @@ Uses Python 3 standard library only (no local C/Lean compilers required).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -263,25 +264,29 @@ def check_resources(
 
 
 def read_pgid_rss_mib(pgid: int) -> float:
-    """Return total RSS in MiB across all processes belonging to owned process group `pgid`."""
+    """Sample an owned group; unavailable or malformed measurements fail closed.
+
+    `ps` exit 1 with no output means the group disappeared. The caller must
+    separately confirm that its leader exited before accepting zero RSS.
+    """
     try:
         res = subprocess.run(
             ["ps", "-g", str(pgid), "-o", "pgid=,rss="],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
+            capture_output=True, text=True, timeout=5, check=False,
         )
-        if res.returncode != 0:
-            return 0.0
-        total_kb = 0
-        for line in res.stdout.splitlines():
-            parts = line.split()
-            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[0]) == pgid:
-                total_kb += int(parts[1])
-        return total_kb / 1024.0
-    except Exception:
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise VerificationError(f"Process-group RSS observation failed: {exc}") from exc
+    if res.returncode == 1 and not res.stdout.strip() and not res.stderr.strip():
         return 0.0
+    if res.returncode != 0 or res.stderr.strip():
+        raise VerificationError(f"Process-group RSS observation failed: ps rc={res.returncode}: {res.stderr[:500]}")
+    total_kb = 0
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 2 or not all(p.isdigit() for p in parts) or int(parts[0]) != pgid:
+            raise VerificationError(f"Malformed process-group RSS observation: {line[:200]!r}")
+        total_kb += int(parts[1])
+    return total_kb / 1024.0
 
 
 def _read_bounded_excerpt(path: pathlib.Path, max_bytes: int = 2048) -> str:
@@ -300,11 +305,12 @@ def _read_bounded_excerpt(path: pathlib.Path, max_bytes: int = 2048) -> str:
 
 def _kill_owned_pgid(proc: subprocess.Popen[Any], pgid: int) -> None:
     """Terminate only our own un-reaped child's process group before reaping."""
-    if proc.poll() is None:
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    # The leader may have exited while descendants remain in our new group.
+    # Call only for the group created by this invocation, never an ambient PID.
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
@@ -380,68 +386,37 @@ def run_bounded_child(
     proc: subprocess.Popen[Any] | None = None
     pgid: int | None = None
     try:
-        if resolved_out == resolved_err:
-            with resolved_out.open("wb") as combined_f:
-                proc = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=combined_f,
-                    stderr=combined_f,
-                    start_new_session=True,
-                    cwd=str(cwd) if cwd is not None else None,
-                    env=env,
-                )
-                pgid = proc.pid
-                while True:
-                    rc = proc.poll()
-                    rss = read_pgid_rss_mib(pgid)
-                    if rss > peak_rss_mib:
-                        peak_rss_mib = rss
-                    if rc is not None:
-                        break
-                    elapsed = time.monotonic() - t0
-                    if rss > rss_limit_mib:
-                        killed_reason = (
-                            f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
-                        )
+        with contextlib.ExitStack() as stack:
+            out_f = stack.enter_context(resolved_out.open("wb"))
+            err_f = out_f if resolved_out == resolved_err else stack.enter_context(resolved_err.open("wb"))
+            proc = subprocess.Popen(
+                cmd, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f,
+                start_new_session=True, cwd=str(cwd) if cwd is not None else None, env=env,
+            )
+            pgid = proc.pid
+            while True:
+                rss = read_pgid_rss_mib(pgid)
+                rc = proc.poll()
+                peak_rss_mib = max(peak_rss_mib, rss)
+                if rc is not None:
+                    # A finished group leader cannot authorize an unmonitored
+                    # background descendant. Recheck after reaping to avoid
+                    # treating the sampled leader's own RSS as a descendant.
+                    if read_pgid_rss_mib(pgid) > 0:
+                        killed_reason = "Command exited with live process-group descendants"
                         _kill_owned_pgid(proc, pgid)
-                        break
-                    if elapsed > walltime_sec:
-                        killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
-                        _kill_owned_pgid(proc, pgid)
-                        break
-                    time.sleep(poll_interval_sec)
-        else:
-            with resolved_out.open("wb") as out_f, resolved_err.open("wb") as err_f:
-                proc = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out_f,
-                    stderr=err_f,
-                    start_new_session=True,
-                    cwd=str(cwd) if cwd is not None else None,
-                    env=env,
-                )
-                pgid = proc.pid
-                while True:
-                    rc = proc.poll()
-                    rss = read_pgid_rss_mib(pgid)
-                    if rss > peak_rss_mib:
-                        peak_rss_mib = rss
-                    if rc is not None:
-                        break
-                    elapsed = time.monotonic() - t0
-                    if rss > rss_limit_mib:
-                        killed_reason = (
-                            f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
-                        )
-                        _kill_owned_pgid(proc, pgid)
-                        break
-                    if elapsed > walltime_sec:
-                        killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
-                        _kill_owned_pgid(proc, pgid)
-                        break
-                    time.sleep(poll_interval_sec)
+                    break
+                if rss <= 0:
+                    raise VerificationError("Process-group RSS unavailable while child is running")
+                elapsed = time.monotonic() - t0
+                if rss > rss_limit_mib:
+                    killed_reason = f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
+                elif elapsed > walltime_sec:
+                    killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
+                if killed_reason:
+                    _kill_owned_pgid(proc, pgid)
+                    break
+                time.sleep(poll_interval_sec)
 
         elapsed = time.monotonic() - t0
         out_bytes = resolved_out.stat().st_size if resolved_out.exists() else 0
@@ -470,7 +445,7 @@ def run_bounded_child(
             "stderr_path": None if resolved_err in temp_files else str(resolved_err),
         }
     except BaseException:
-        if proc is not None and pgid is not None and proc.poll() is None:
+        if proc is not None and pgid is not None:
             _kill_owned_pgid(proc, pgid)
         raise
     finally:

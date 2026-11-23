@@ -84,3 +84,24 @@ and added a regression check that parses every single-quoted inline Python
 snippet. All twenty-one groups and shell syntax now pass locally. These are
 harness checks, not a new macOS build or live iOS result. The original checkpoint
 and its historical source digests remain unchanged.
+
+### Parent watchdog failure-path repair
+
+Review of `64fc3a16` reproduced five measurement failures that were silently
+reported as zero RSS (failed `ps`, malformed rows, wrong-group rows and timeout).
+A real short Python command that spawned a sleeping child and exited also
+returned success, leaving that child outside supervision. Both counterexamples
+were exercised locally; the controlled pre-fix child was explicitly cleaned up.
+
+RSS observation now rejects errors and malformed data. A missing group is
+accepted only when the command has also exited. A completed command with live
+members in its owned process group is refused and those members are killed;
+measurement exceptions also clean up the owned group. The two duplicated
+supervision loops were consolidated without introducing stdout/stderr pipes.
+Twenty-four local groups pass, including observation failure cleanup and the
+real early-exit/descendant case. This count supersedes twenty-one for the current
+Linux harness source, while the prior twenty-group Darwin result remains bound
+to its original revision. These changes require a fresh Darwin check before
+using the runner for a new Apple acceptance receipt. The watchdog covers the
+created process group; it is not a sandbox for programs that deliberately escape
+that group.
