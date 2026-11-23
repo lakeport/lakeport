@@ -15,7 +15,17 @@ PKG_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PKG_DIR/../.." && pwd)"
 
 CACHE_DIR="${LAKEPORT_STORAGE_TEST_CACHE:-/home/ubuntu/.cache/lakeport/tasks/storage-p0-review}"
-LOCK_DIR="${LAKEPORT_LOCK_DIR:-/home/ubuntu/.cache/lakeport/locks}"
+LOCK_DIR="/home/ubuntu/.cache/lakeport/locks"
+if [ "${LAKEPORT_LOCK_DIR:-$LOCK_DIR}" != "$LOCK_DIR" ]; then
+  echo "REFUSED: LAKEPORT_LOCK_DIR cannot change shared compile lock identity" >&2
+  exit 75
+fi
+python3 -B "$SCRIPT_DIR/runner_safety.py" paths "$CACHE_DIR"
+RESOURCE_BASELINE=""
+if [ "${1:-all}" = "resources" ]; then
+  python3 -B "$SCRIPT_DIR/runner_safety.py" resources "$CACHE_DIR"
+  exit $?
+fi
 OLEAN_DIR="$CACHE_DIR/oleans"
 TMP_DIR="$CACHE_DIR/tmp"
 LOG_DIR="$CACHE_DIR/logs"
@@ -25,27 +35,26 @@ mkdir -p "$OLEAN_DIR" "$TMP_DIR" "$LOG_DIR" "$FIXTURE_DIR" "$LOCK_DIR"
 export TMPDIR="$TMP_DIR"
 
 check_resources() {
-  local mem_avail_kb cgroup_max cgroup_cur headroom_gb mem_gb disk_gb
-  mem_avail_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
-  mem_gb=$(awk -v k="$mem_avail_kb" 'BEGIN {printf "%.2f", k/1048576}')
-  if [ -r /sys/fs/cgroup/memory.max ] && [ -r /sys/fs/cgroup/memory.current ]; then
-    cgroup_max=$(cat /sys/fs/cgroup/memory.max)
-    cgroup_cur=$(cat /sys/fs/cgroup/memory.current)
-    if [ "$cgroup_max" = "max" ]; then
-      headroom_gb="$mem_gb"
-    else
-      headroom_gb=$(awk -v m="$cgroup_max" -v c="$cgroup_cur" 'BEGIN {printf "%.2f", (m-c)/1073741824}')
-    fi
-  else
-    headroom_gb="$mem_gb"
-  fi
-  disk_gb=$(df -BG "$CACHE_DIR" | awk 'NR==2 {gsub("G","",$4); print $4}')
-  echo "RESOURCE_CHECK mem_avail_gb=$mem_gb cgroup_headroom_gb=$headroom_gb disk_avail_gb=$disk_gb"
-  awk -v m="$mem_gb" -v h="$headroom_gb" -v d="$disk_gb" 'BEGIN { exit !(m >= 16.0 && h >= 16.0 && d >= 10.0) }' || {
-    echo "REFUSED: insufficient local resource headroom (require mem>=16G, cgroup>=16G, disk>=10G)" >&2
-    exit 75
+  local observed
+  local baseline_args=()
+  if [ -n "$RESOURCE_BASELINE" ]; then baseline_args=(--baseline "$RESOURCE_BASELINE"); fi
+  observed=$(python3 -B "$SCRIPT_DIR/runner_safety.py" resources "$CACHE_DIR" "${baseline_args[@]}") || {
+    echo "$observed" >&2
+    return 75
   }
+  echo "RESOURCE_CHECK $observed"
+  if [ -z "$RESOURCE_BASELINE" ]; then RESOURCE_BASELINE="$observed"; fi
 }
+
+with_compile_locks() (
+  # Exact shared lock identities and order; a busy lock refuses without waiting.
+  exec 8>"$LOCK_DIR/pure-compile.lock"
+  flock -E 75 -n 8 || return 75
+  exec 9>"$LOCK_DIR/lean-build.lock"
+  flock -E 75 -n 9 || return 75
+  check_resources
+  "$@"
+)
 
 find_lean_bin() {
   if [ -n "${LAKEPORT_LEAN_BIN:-}" ] && [ -x "${LAKEPORT_LEAN_BIN}/lean" ]; then
@@ -84,18 +93,19 @@ run_lean_gate() {
   # Ensure no empty shadow dirs mask LakeportJson/LakeportEffects in later LEAN_PATH entries
   rmdir "$OLEAN_DIR/LakeportEffects" "$OLEAN_DIR/LakeportJson" 2>/dev/null || true
 
-  local lock_file="$LOCK_DIR/pure-compile.lock"
-  flock -w 300 "$lock_file" bash -euo pipefail -c '
+  if [ ! -x "$checker_exe" ]; then
+    echo "FAIL: leanchecker is required for the Lean gate" >&2
+    return 1
+  fi
+  with_compile_locks bash -euo pipefail -c '
     export PATH="$(dirname "$2"):$PATH"
     export LEAN_PATH="$1"
-    "$2" -DwarningAsError=true -o "$3/LakeportStorage/SecureKV.olean" "$4/src/LakeportStorage/SecureKV.lean"
-    "$2" -DwarningAsError=true -o "$3/LakeportStorage/Sqlite.olean"   "$4/src/LakeportStorage/Sqlite.lean"
-    "$2" -DwarningAsError=true -o "$3/LakeportStorage.olean"          "$4/src/LakeportStorage.lean"
-    if [ -x "$5" ]; then
-      "$5" LakeportStorage.Sqlite
-      "$5" LakeportStorage
-    fi
-    "$2" --run "$6" --emit-fixtures > "$7/lean-audit.log" 2>&1
+    "$2" -j1 -DwarningAsError=true -o "$3/LakeportStorage/SecureKV.olean" "$4/src/LakeportStorage/SecureKV.lean"
+    "$2" -j1 -DwarningAsError=true -o "$3/LakeportStorage/Sqlite.olean"   "$4/src/LakeportStorage/Sqlite.lean"
+    "$2" -j1 -DwarningAsError=true -o "$3/LakeportStorage.olean"          "$4/src/LakeportStorage.lean"
+    "$5" LakeportStorage.Sqlite
+    "$5" LakeportStorage
+    "$2" -j1 --run "$6" --emit-fixtures > "$7/lean-audit.log" 2>&1
   ' _ "$dep_path" "$lean_exe" "$OLEAN_DIR" "$PKG_DIR" "$checker_exe" \
       "$SCRIPT_DIR/lean_audit_and_fixtures.lean" "$LOG_DIR"
 
@@ -153,7 +163,11 @@ run_web_gate() {
   if [ -f "$REPO_ROOT/packages/lakeport-plugin-device-platform/test/web_ecosystem_parity_test.mjs" ]; then
     node "$REPO_ROOT/packages/lakeport-plugin-device-platform/test/web_ecosystem_parity_test.mjs" > "$LOG_DIR/web-parity.log"
   fi
-  echo "PASS: Web storage + ecosystem parity tests"
+  if [ -z "$wasm_mod" ]; then
+    echo "PASS: Web adapter tests; UNRUN: official SQLite-Wasm engine (module unavailable)"
+  else
+    echo "PASS: Web adapter tests with configured SQLite-Wasm module (see wasmRealExecuted in log)"
+  fi
 }
 
 run_android_gate() {
@@ -185,15 +199,21 @@ run_lean_decode_gate() {
   lean_bin="$(find_lean_bin)" || { echo "FAIL: lean binary not found" >&2; exit 1; }
   echo "==> [5/5] Lean decoding of actual SQLite JSON outputs across hosts"
   local dep_path="$OLEAN_DIR:/home/ubuntu/.cache/lakeport/tasks/storage-p0-t3-830ef53b/olean:/home/ubuntu/.cache/lakeport/tasks/proof-audit/olean"
+  local decoded=0
   for f in "$FIXTURE_DIR/linux-real-sqlite.out" "$FIXTURE_DIR/web-wasm-real-sqlite.out" \
            "$FIXTURE_DIR/apple-real-sqlite.out" "$FIXTURE_DIR/windows-real-sqlite.out"; do
     if [ -s "$f" ]; then
       echo "  Decoding $f ..."
-      LEAN_PATH="$dep_path" "$lean_bin/lean" --run "$SCRIPT_DIR/lean_audit_and_fixtures.lean" --verify-outputs "$f" \
+      decoded=$((decoded + 1))
+      with_compile_locks env LEAN_PATH="$dep_path" "$lean_bin/lean" -j1 --run "$SCRIPT_DIR/lean_audit_and_fixtures.lean" --verify-outputs "$f" \
         | grep -v "depends on axioms:" | tee -a "$LOG_DIR/lean-cross-decode.log"
     fi
   done
-  echo "PASS: Lean cross-host real-SQLite decode verification complete"
+  if [ "$decoded" -eq 0 ]; then
+    echo "FAIL: no real SQLite output files available for Lean decoding" >&2
+    return 1
+  fi
+  echo "PASS: Lean real-SQLite decode verification complete (output files=$decoded)"
 }
 
 case "${1:-all}" in
@@ -211,7 +231,7 @@ case "${1:-all}" in
     run_lean_decode_gate
     ;;
   *)
-    echo "Usage: $0 [all|lean|linux|web|android|decode]" >&2
+    echo "Usage: $0 [all|lean|linux|web|android|decode|resources]" >&2
     exit 2
     ;;
 esac
