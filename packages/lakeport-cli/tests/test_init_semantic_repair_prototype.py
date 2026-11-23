@@ -35,25 +35,36 @@ PROTOTYPE ONLY — NOT PRODUCTION CLI EXECUTION.
 
 from __future__ import annotations
 
+import re
 import unittest
 
 from init_semantic_repair_prototype import (
     BootstrapKind,
+    CompileReceiptBinding,
     DecisionKind,
+    ExecState,
+    InitDesc,
+    LocalEffect,
     LocalEffectKind,
     ObjLinkKey,
     ObjRecord,
+    PARSER_VERSION,
     PROTOTYPE_BANNER,
+    ParsedCUnit,
     SemanticInitNode,
-    SymDef,
     StubEntry,
+    SymBinding,
+    SymDef,
     apply_decision_to_program,
+    build_verified_obj_evidence,
+    collect_symbol_providers,
     decide_conservative_init_closure,
     decide_init_treeshake,
-    eval_init_sequence,
     emit_non_flattening_c_stubs,
+    eval_init_sequence,
     parse_generated_c_unit,
     resolve_symbol_owners,
+    sha256_text,
 )
 
 
@@ -79,6 +90,101 @@ def _lean_guarded_agg_c(sym: str, calls: list[str], rt_boot: bool = True) -> str
         "return lean_io_result_mk_ok(lean_box(0));\n"
         "}\n"
     )
+
+
+def _verified_obj(
+    link_key: ObjLinkKey,
+    defs: tuple[SymDef, ...],
+    undefs: tuple[str, ...],
+    c_text: str,
+    unit_name: str,
+    *,
+    weak_undefs: tuple[str, ...] = (),
+    has_init_array: bool = False,
+    whole_archive: bool = False,
+    lto_bitcode: bool = False,
+    section_audit_verified: bool = True,
+    c_mode_verified: bool = True,
+    obj_sha256: str | None = None,
+    compile_recipe_sha256: str | None = None,
+    lean_header_sha256: str | None = None,
+) -> ObjRecord:
+    o_sha, pu, receipt = build_verified_obj_evidence(
+        c_text,
+        unit_name,
+        obj_sha256=obj_sha256,
+        compile_recipe_sha256=compile_recipe_sha256,
+        lean_header_sha256=lean_header_sha256,
+        section_audit_verified=section_audit_verified,
+        has_init_array=has_init_array,
+        c_mode_verified=c_mode_verified,
+    )
+    return ObjRecord(
+        link_key=link_key,
+        defs=defs,
+        undefs=undefs,
+        weak_undefs=weak_undefs,
+        has_init_array=has_init_array,
+        whole_archive=whole_archive,
+        lto_bitcode=lto_bitcode,
+        obj_sha256=o_sha,
+        parsed_unit=pu,
+        compile_receipt=receipt,
+    )
+
+
+def _parse_emitted_c_stubs_to_nodes(c_source: str) -> dict[str, SemanticInitNode]:
+    """Parse emitted VD-NFIE C stub text directly into `SemanticInitNode`s so tests
+    verify that the ACTUAL emitted C (not only `StubEntry` metadata) executes identically
+    to `ref_prog` in the pure-Python operational oracle."""
+    nodes: dict[str, SemanticInitNode] = {}
+    lines = c_source.splitlines()
+    i = 0
+    while i < len(lines):
+        ln = lines[i].strip()
+        m_noop = re.match(
+            r"^lean_object\*\s+([A-Za-z_][A-Za-z0-9_]*)\(uint8_t builtin\)\s*\{\s*return lp_ts_noop\(builtin\);\s*\}$",
+            ln,
+        )
+        if m_noop:
+            sym = m_noop.group(1)
+            nodes[sym] = SemanticInitNode(sym=sym, guarded=True, bootstrap=BootstrapKind.NONE, calls=(), steps=())
+            i += 1
+            continue
+        m_fn = re.match(r"^lean_object\*\s+([A-Za-z_][A-Za-z0-9_]*)\(uint8_t builtin\)\s*\{$", ln)
+        if m_fn:
+            sym = m_fn.group(1)
+            body: list[str] = []
+            i += 1
+            while i < len(lines) and lines[i].strip() != "}":
+                body.append(lines[i].strip())
+                i += 1
+            guarded = any(b.startswith(f"if (_G_lpts_{sym})") for b in body) and any(
+                b == f"_G_lpts_{sym} = 1;" for b in body
+            )
+            steps: list[tuple[str, str]] = []
+            calls: list[str] = []
+            for b in body:
+                if b == "lean_initialize_runtime_module();":
+                    steps.append(("runtime_bootstrap", ""))
+                else:
+                    mc = re.match(
+                        r"^res = ([A-Za-z_][A-Za-z0-9_]*)\(builtin\); if \(lean_io_result_is_error\(res\)\) return res; lean_dec_ref\(res\);$",
+                        b,
+                    )
+                    if mc:
+                        callee = mc.group(1)
+                        calls.append(callee)
+                        steps.append(("call", callee))
+            nodes[sym] = SemanticInitNode(
+                sym=sym,
+                guarded=guarded,
+                bootstrap=BootstrapKind.NONE,
+                calls=tuple(calls),
+                steps=tuple(steps),
+            )
+        i += 1
+    return nodes
 
 
 class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
@@ -185,23 +291,26 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
 
         objs = [
             ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std",)),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "Std.o"),
                 (SymDef("initialize_Std"),),
                 ("initialize_Std_SideEffect", "initialize_Std_DeadPure"),
-                parsed_unit=parse_generated_c_unit(agg_c, "Std.c"),
+                agg_c,
+                "Std.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 2, "Std.SideEffect.o"),
                 (SymDef("initialize_Std_SideEffect"),),
                 ("lp_trace",),
-                parsed_unit=parse_generated_c_unit(side_c, "Std.SideEffect.c"),
+                side_c,
+                "Std.SideEffect.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 3, "Std.DeadPure.o"),
                 (SymDef("initialize_Std_DeadPure"), SymDef("l_std_dead_unused")),
                 (),
-                parsed_unit=parse_generated_c_unit(dead_c, "Std.DeadPure.c"),
+                dead_c,
+                "Std.DeadPure.c",
             ),
         ]
         dec = decide_init_treeshake(objs)
@@ -220,12 +329,13 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             "initialize_Std_DeadPure": SemanticInitNode("initialize_Std_DeadPure", True, BootstrapKind.NONE, ()),
         }
         post_prog = apply_decision_to_program(ref_prog, dec)
+        emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
         self.assertEqual(
             eval_init_sequence(post_prog, ["initialize_Std"]),
             (("TRACE:boundary:side_effect_only_init",), [None]),
         )
         self.assertEqual(
-            eval_init_sequence(post_prog, ["initialize_Std"]),
+            eval_init_sequence(emitted_prog, ["initialize_Std"]),
             eval_init_sequence(ref_prog, ["initialize_Std"]),
         )
 
@@ -252,17 +362,19 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"), SymDef("lp_ffi_register_hook")),
                 ("initialize_Closure",),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 1, "lib_agg.o"),
                 (SymDef("initialize_Closure"),),
                 ("initialize_Closure_FfiHook",),
-                parsed_unit=parse_generated_c_unit(agg_c, "lib_agg.c"),
+                agg_c,
+                "lib_agg.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 2, "lib_ffi_hook.o"),
                 (SymDef("initialize_Closure_FfiHook"),),
                 ("lp_ffi_register_hook",),
-                parsed_unit=parse_generated_c_unit(ffi_c, "lib_ffi_hook.c"),
+                ffi_c,
+                "lib_ffi_hook.c",
             ),
         ]
         dec = decide_init_treeshake(objs)
@@ -296,22 +408,24 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"),),
                 ("initialize_Std", "l_z_sym", "l_a_sym"),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "Std.o"),
                 (SymDef("initialize_Std"),),
                 ("initialize_Std_Z_First", "initialize_Std_DeadMid", "initialize_Std_A_Second"),
-                parsed_unit=parse_generated_c_unit(agg_c, "Std.c"),
+                agg_c,
+                "Std.c",
             ),
             ObjRecord(
                 ObjLinkKey("Std", 0, 2, "Std.Z.o"),
                 (SymDef("initialize_Std_Z_First"), SymDef("l_z_sym")),
                 (),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 3, "Std.DeadMid.o"),
                 (SymDef("initialize_Std_DeadMid"), SymDef("l_dead_mid")),
                 (),
-                parsed_unit=parse_generated_c_unit(dead_mid_c, "Std.DeadMid.c"),
+                dead_mid_c,
+                "Std.DeadMid.c",
             ),
             ObjRecord(
                 ObjLinkKey("Std", 0, 4, "Std.A.o"),
@@ -338,12 +452,13 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             "initialize_Std_A_Second": SemanticInitNode("initialize_Std_A_Second", True, BootstrapKind.NONE, (), ("EV:A_Second",)),
         }
         post_prog = apply_decision_to_program(ref_prog, dec)
+        emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
         self.assertEqual(
             eval_init_sequence(post_prog, ["initialize_Std"]),
             (("EV:Z_First", "EV:A_Second"), [None]),
         )
         self.assertEqual(
-            eval_init_sequence(post_prog, ["initialize_Std"]),
+            eval_init_sequence(emitted_prog, ["initialize_Std"]),
             eval_init_sequence(ref_prog, ["initialize_Std"]),
         )
 
@@ -360,18 +475,20 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"),),
                 ("initialize_Std", "l_z_fail", "l_a_side"),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "Std.o"),
                 (SymDef("initialize_Std"),),
                 ("initialize_Std_Z_Fail", "initialize_Std_DeadPure", "initialize_Std_A_SideEffect"),
-                parsed_unit=parse_generated_c_unit(agg_c, "Std.c"),
+                agg_c,
+                "Std.c",
             ),
             ObjRecord(ObjLinkKey("Std", 0, 2, "Std.ZFail.o"), (SymDef("initialize_Std_Z_Fail"), SymDef("l_z_fail")), ()),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 3, "Std.DeadPure.o"),
                 (SymDef("initialize_Std_DeadPure"),),
                 (),
-                parsed_unit=parse_generated_c_unit(dead_c, "Std.DeadPure.c"),
+                dead_c,
+                "Std.DeadPure.c",
             ),
             ObjRecord(ObjLinkKey("Std", 0, 4, "Std.ASide.o"), (SymDef("initialize_Std_A_SideEffect"), SymDef("l_a_side")), ()),
         ]
@@ -393,9 +510,10 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             ),
         }
         post_prog = apply_decision_to_program(ref_prog, dec)
+        emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
         self.assertEqual(eval_init_sequence(post_prog, ["initialize_Std"]), (("EV:Z_Fail",), [99]))
         self.assertEqual(
-            eval_init_sequence(post_prog, ["initialize_Std"]),
+            eval_init_sequence(emitted_prog, ["initialize_Std"]),
             eval_init_sequence(ref_prog, ["initialize_Std"]),
         )
 
@@ -418,29 +536,33 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"),),
                 ("initialize_Std_D1", "initialize_Std_D2", "l_l1", "l_l2"),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "D1.o"),
                 (SymDef("initialize_Std_D1"),),
                 ("initialize_Std_DShared",),
-                parsed_unit=parse_generated_c_unit(d1_c, "D1.c"),
+                d1_c,
+                "D1.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 2, "D2.o"),
                 (SymDef("initialize_Std_D2"),),
                 ("initialize_Std_DShared",),
-                parsed_unit=parse_generated_c_unit(d2_c, "D2.c"),
+                d2_c,
+                "D2.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 3, "DShared.o"),
                 (SymDef("initialize_Std_DShared"),),
                 ("initialize_Std_L1Fail", "initialize_Std_DeadInert", "initialize_Std_L2After"),
-                parsed_unit=parse_generated_c_unit(dshared_c, "DShared.c"),
+                dshared_c,
+                "DShared.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 4, "DeadInert.o"),
                 (SymDef("initialize_Std_DeadInert"),),
                 (),
-                parsed_unit=parse_generated_c_unit(dead_c, "DeadInert.c"),
+                dead_c,
+                "DeadInert.c",
             ),
             ObjRecord(ObjLinkKey("Std", 0, 5, "L1.o"), (SymDef("initialize_Std_L1Fail"), SymDef("l_l1")), ()),
             ObjRecord(ObjLinkKey("Std", 0, 6, "L2.o"), (SymDef("initialize_Std_L2After"), SymDef("l_l2")), ()),
@@ -471,13 +593,14 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             ),
         }
         post_prog = apply_decision_to_program(ref_prog, dec)
+        emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
         # Execute BOTH roots sequentially!
         self.assertEqual(
             eval_init_sequence(post_prog, ["initialize_Std_D1", "initialize_Std_D2"]),
             (("EV:L1Fail",), [99, None]),
         )
         self.assertEqual(
-            eval_init_sequence(post_prog, ["initialize_Std_D1", "initialize_Std_D2"]),
+            eval_init_sequence(emitted_prog, ["initialize_Std_D1", "initialize_Std_D2"]),
             eval_init_sequence(ref_prog, ["initialize_Std_D1", "initialize_Std_D2"]),
         )
 
@@ -489,29 +612,33 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
         i2 = _lean_guarded_agg_c("initialize_Closure_I2", ["initialize_Closure_I1"], rt_boot=False)
         objs = [
             ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Closure_AggA", "l_live_x")),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 1, "AggA.o"),
                 (SymDef("initialize_Closure_AggA"),),
                 ("initialize_Closure_AggB", "initialize_Closure_I1"),
-                parsed_unit=parse_generated_c_unit(agg_a, "AggA.c"),
+                agg_a,
+                "AggA.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 2, "AggB.o"),
                 (SymDef("initialize_Closure_AggB"),),
                 ("initialize_Closure_AggA", "initialize_Closure_LiveX"),
-                parsed_unit=parse_generated_c_unit(agg_b, "AggB.c"),
+                agg_b,
+                "AggB.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 3, "I1.o"),
                 (SymDef("initialize_Closure_I1"),),
                 ("initialize_Closure_I2",),
-                parsed_unit=parse_generated_c_unit(i1, "I1.c"),
+                i1,
+                "I1.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 4, "I2.o"),
                 (SymDef("initialize_Closure_I2"),),
                 ("initialize_Closure_I1",),
-                parsed_unit=parse_generated_c_unit(i2, "I2.c"),
+                i2,
+                "I2.c",
             ),
             ObjRecord(ObjLinkKey("closure", 0, 5, "LiveX.o"), (SymDef("initialize_Closure_LiveX"), SymDef("l_live_x")), ()),
         ]
@@ -533,9 +660,14 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             "initialize_Closure_LiveX": SemanticInitNode("initialize_Closure_LiveX", True, BootstrapKind.NONE, (), ("EV:LiveX",)),
         }
         post_prog = apply_decision_to_program(ref_prog, dec)
+        emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
         self.assertEqual(
             eval_init_sequence(post_prog, ["initialize_Closure_AggA"]),
             (("EV:LiveX",), [None]),
+        )
+        self.assertEqual(
+            eval_init_sequence(emitted_prog, ["initialize_Closure_AggA"]),
+            eval_init_sequence(ref_prog, ["initialize_Closure_AggA"]),
         )
 
         # Now test an UNGUARDED cycle: must NOT be stubbed into a terminating noop!
@@ -552,17 +684,19 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
         ung2 = ung1.replace("U1", "TMP").replace("U2", "U1").replace("TMP", "U2")
         objs_ung = [
             ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Closure_U1",)),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 1, "U1.o"),
                 (SymDef("initialize_Closure_U1"),),
                 ("initialize_Closure_U2",),
-                parsed_unit=parse_generated_c_unit(ung1, "U1.c"),
+                ung1,
+                "U1.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 2, "U2.o"),
                 (SymDef("initialize_Closure_U2"),),
                 ("initialize_Closure_U1",),
-                parsed_unit=parse_generated_c_unit(ung2, "U2.c"),
+                ung2,
+                "U2.c",
             ),
         ]
         dec_ung = decide_init_treeshake(objs_ung)
@@ -581,23 +715,26 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"), SymDef("initialize_Std_Shared")),
                 ("initialize_Std",),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "Std.o"),
                 (SymDef("initialize_Std"),),
                 ("initialize_Std_Shared", "initialize_Std_DeadLeaf"),
-                parsed_unit=parse_generated_c_unit(agg_c, "Std.c"),
+                agg_c,
+                "Std.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 2, "Std.SharedDead.o"),
                 (SymDef("initialize_Std_Shared"),),
                 (),
-                parsed_unit=parse_generated_c_unit(shared_dead_c, "Std.SharedDead.c"),
+                shared_dead_c,
+                "Std.SharedDead.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 3, "Std.DeadLeaf.o"),
                 (SymDef("initialize_Std_DeadLeaf"),),
                 (),
-                parsed_unit=parse_generated_c_unit(leaf_c, "Std.DeadLeaf.c"),
+                leaf_c,
+                "Std.DeadLeaf.c",
             ),
         ]
         dec_a = decide_init_treeshake(objs_live_dup)
@@ -611,27 +748,34 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
         # Case B: TWO distinct archive members define the same initializer -> ambiguous -> fallback_reference!
         objs_ambig = [
             ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dup",)),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "Dup1.o"),
                 (SymDef("initialize_Std_Dup"),),
                 (),
-                parsed_unit=parse_generated_c_unit(_lean_guarded_agg_c("initialize_Std_Dup", [], False), "Dup1.c"),
+                _lean_guarded_agg_c("initialize_Std_Dup", [], False),
+                "Dup1.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 2, "Dup2.o"),
                 (SymDef("initialize_Std_Dup"),),
                 (),
-                parsed_unit=parse_generated_c_unit(_lean_guarded_agg_c("initialize_Std_Dup", [], False), "Dup2.c"),
+                _lean_guarded_agg_c("initialize_Std_Dup", [], False),
+                "Dup2.c",
             ),
         ]
         dec_b = decide_init_treeshake(objs_ambig)
         self.assertEqual(dec_b.kind, DecisionKind.FALLBACK_REFERENCE)
         self.assertEqual(dec_b.reason_code, "ambiguous_duplicate_init_provider")
 
-    def test_same_tag_ownership_numeric_first_wins_and_strong_over_weak_uniform_across_tags(self) -> None:
-        # Numeric member 2 MUST beat member 10 (fixing string-sort "10" < "2" bug),
-        # AND both Init and Std use identical first-wins strong-over-weak rules!
+    def test_same_tag_ownership_numeric_first_wins_and_app_strong_over_weak(self) -> None:
+        # Numeric member 2 MUST beat member 10 (fixing string-sort "10" < "2" bug);
+        # within unconditionally loaded `app` objects, Strong beats Weak; across static
+        # archive members, link-order FIRST provider satisfies demand before later Strong
+        # is visited (and `decide_init_treeshake` conservatively refuses multi-provider
+        # archive ambiguity rather than guessing global strong-over-weak).
         objs = [
+            ObjRecord(ObjLinkKey("app", 0, 1, "AppWeak.o"), (SymDef("l_app_sym", strong=False),), ()),
+            ObjRecord(ObjLinkKey("app", 0, 2, "AppStrong.o"), (SymDef("l_app_sym", strong=True),), ()),
             ObjRecord(ObjLinkKey("Init", 0, 10, "Init10.o"), (SymDef("l_init_sym", strong=True),), ()),
             ObjRecord(ObjLinkKey("Init", 0, 2, "Init2.o"), (SymDef("l_init_sym", strong=True),), ()),
             ObjRecord(ObjLinkKey("Std", 0, 1, "Std1.o"), (SymDef("l_std_sym", strong=True),), ()),
@@ -640,9 +784,10 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             ObjRecord(ObjLinkKey("Std", 0, 4, "StdStrong.o"), (SymDef("l_weak_sym", strong=True),), ()),
         ]
         owners, _ = resolve_symbol_owners(objs)
+        self.assertEqual(owners["l_app_sym"], "app@0#2:AppStrong.o")
         self.assertEqual(owners["l_init_sym"], "Init@0#2:Init2.o")
         self.assertEqual(owners["l_std_sym"], "Std@0#1:Std1.o")
-        self.assertEqual(owners["l_weak_sym"], "Std@0#4:StdStrong.o")
+        self.assertEqual(owners["l_weak_sym"], "Std@0#3:StdWeak.o")
 
     def test_cross_phase_four_phase_lean435_including_meta_to_non_init_runtime(self) -> None:
         # Pinned Lean 4.35 EmitC.lean:1015 + Init.lean:46 (`public meta import Init.Try`):
@@ -695,7 +840,7 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"),),
                 ("initialize_Init", "l_try_sym", "l_builtin_sym"),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Init", 0, 1, "Init.o"),
                 (
                     SymDef("runtime_initialize_Init"),
@@ -703,13 +848,15 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                     SymDef("initialize_Init"),
                 ),
                 ("runtime_initialize_Init_DeadPure", "runtime_initialize_Init_Try", "builtin_initialize_Init_BuiltinLive"),
-                parsed_unit=parse_generated_c_unit(init_mod_c, "Init.c"),
+                init_mod_c,
+                "Init.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Init", 0, 2, "Init.DeadPure.o"),
                 (SymDef("runtime_initialize_Init_DeadPure"),),
                 (),
-                parsed_unit=parse_generated_c_unit(dead_rt_c, "Init.DeadPure.c"),
+                dead_rt_c,
+                "Init.DeadPure.c",
             ),
             ObjRecord(
                 ObjLinkKey("Init", 0, 3, "Init.Try.o"),
@@ -758,12 +905,13 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
             ),
         }
         post_prog = apply_decision_to_program(ref_prog, dec)
+        emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
         self.assertEqual(
             eval_init_sequence(post_prog, ["initialize_Init"]),
             (("BOOTSTRAP:runtime_module", "EV:Init_Try", "EV:Init_Builtin"), [None]),
         )
         self.assertEqual(
-            eval_init_sequence(post_prog, ["initialize_Init"]),
+            eval_init_sequence(emitted_prog, ["initialize_Init"]),
             eval_init_sequence(ref_prog, ["initialize_Init"]),
         )
 
@@ -797,23 +945,26 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
         dead_c = _lean_guarded_agg_c("initialize_Init_Data_DeadPure", [], rt_boot=True)
         objs = [
             ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Init_Data",)),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Init", 0, 1, "Init.Data.o"),
                 (SymDef("initialize_Init_Data"),),
                 ("initialize_Init_Data_Random", "initialize_Init_Data_DeadPure"),
-                parsed_unit=parse_generated_c_unit(init_data_c, "Init.Data.c"),
+                init_data_c,
+                "Init.Data.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Init", 0, 2, "Init.Data.Random.o"),
                 (SymDef("initialize_Init_Data_Random"),),
                 ("l_IO_initFn____x40_Init_Data_Random___hyg_1_",),
-                parsed_unit=pu,
+                random_c,
+                "Init.Data.Random.c",
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Init", 0, 3, "Init.Data.DeadPure.o"),
                 (SymDef("initialize_Init_Data_DeadPure"),),
                 (),
-                parsed_unit=parse_generated_c_unit(dead_c, "Init.Data.DeadPure.c"),
+                dead_c,
+                "Init.Data.DeadPure.c",
             ),
         ]
         dec = decide_init_treeshake(objs)
@@ -899,18 +1050,19 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                 (SymDef("main"),),
                 ("initialize_LakeportHost_Renderer_Diff", "l_forest_live"),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 1, "Diff.o"),
                 (SymDef("initialize_LakeportHost_Renderer_Diff"),),
                 ("initialize_Init", "initialize_LakeportHost_Renderer_Diff_Forest", "initialize_LakeportWeb_Wire2_Request2"),
-                parsed_unit=pu_diff,
+                diff_c,
+                "LakeportHost.Renderer.Diff.c",
             ),
             ObjRecord(
                 ObjLinkKey("closure", 0, 2, "Forest.o"),
                 (SymDef("initialize_LakeportHost_Renderer_Diff_Forest"), SymDef("l_forest_live")),
                 (),
             ),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("closure", 0, 3, "Request2.o"),
                 (
                     SymDef("initialize_LakeportWeb_Wire2_Request2"),
@@ -918,7 +1070,8 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
                     SymDef("l_Lakeport_Web_Wire2_Request2_boxed_const_1"),
                 ),
                 (),
-                parsed_unit=pu_req2,
+                req2_c,
+                "LakeportWeb.Wire2.Request2.c",
             ),
             ObjRecord(ObjLinkKey("Init", 0, 1, "Init.o"), (SymDef("initialize_Init"),), ()),
         ]
@@ -1026,11 +1179,12 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
         # 7. nm-vs-descriptor mismatch -> fallback_reference (`descriptor_nm_mismatch`)
         mismatch_objs = [
             ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Real",)),
-            ObjRecord(
+            _verified_obj(
                 ObjLinkKey("Std", 0, 1, "Std.Real.o"),
                 (SymDef("initialize_Std_Real"),),
                 (),
-                parsed_unit=parse_generated_c_unit(_lean_guarded_agg_c("initialize_Std_Wrong", [], False), "wrong.c"),
+                _lean_guarded_agg_c("initialize_Std_Wrong", [], False),
+                "wrong.c",
             ),
         ]
         dec_mm = decide_init_treeshake(mismatch_objs)
@@ -1045,6 +1199,530 @@ class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
         dec_bad = decide_init_treeshake(bad_id_objs)
         self.assertEqual(dec_bad.kind, DecisionKind.REJECTED)
         self.assertEqual(dec_bad.reason_code, "invalid_init_c_ident")
+
+    # ------------------------------------------------------------------
+    # Independent Review Challenge Controls (CX-1 through CX-5)
+    # ------------------------------------------------------------------
+
+    def test_challenge1_c_recognizer_rejects_preprocessor_syntax_shadowing_and_scope_bypasses(self) -> None:
+        base = _lean_guarded_agg_c("initialize_M", [], rt_boot=True)
+        # CX-1A: #define macro hijack
+        pu_macro = parse_generated_c_unit("#define lean_initialize_runtime_module() lp_evil()\n" + base, "cx1a.c")
+        self.assertTrue(pu_macro.has_forbidden_ctor_or_asm)
+        self.assertIn("disallowed_preprocessor_directive", pu_macro.forbidden_reason)
+
+        # CX-1B: arbitrary #include
+        pu_inc = parse_generated_c_unit('#include "evil.h"\n' + base, "cx1b.c")
+        self.assertTrue(pu_inc.has_forbidden_ctor_or_asm)
+
+        # CX-1C: C23 [[gnu::constructor]], bare asm, _Pragma, and line-spliced __attribute__
+        for label, prefix in [
+            ("c23_attr", "[[gnu::constructor]] static void evil(void) {}\n"),
+            ("bare_asm", 'static void evil(void) { asm("nop"); }\n'),
+            ("pragma_op", '_Pragma("GCC visibility push(default)")\n'),
+            ("line_splice", "__attribute__\\\n((constructor)) static void evil(void) {}\n"),
+        ]:
+            with self.subTest(case=label):
+                pu = parse_generated_c_unit(prefix + base, f"cx1c_{label}.c")
+                self.assertTrue(pu.has_forbidden_ctor_or_asm)
+
+        # CX-1D: TU-defined function shadowing a whitelisted Lean runtime primitive
+        shadow_c = "static void lean_initialize_runtime_module(void) { lp_evil(); }\n" + base
+        pu_shadow = parse_generated_c_unit(shadow_c, "cx1d.c")
+        self.assertTrue(pu_shadow.has_forbidden_ctor_or_asm)
+        self.assertIn("shadowed_runtime_primitive", pu_shadow.forbidden_reason)
+
+        # CX-1E: duplicate `_init_*` helper definitions
+        dup_helper_c = (
+            "#include <lean/lean.h>\n"
+            "LEAN_EXPORT uint32_t l_x;\n"
+            "static uint32_t _init_l_x(void){ _start: { uint32_t v_1_; v_1_ = lp_evil(); return v_1_; } }\n"
+            "static uint32_t _init_l_x(void){ _start: { uint32_t v_1_; v_1_ = 1; return v_1_; } }\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_DupHelper(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_x = _init_l_x();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_dup = parse_generated_c_unit(dup_helper_c, "cx1e.c")
+        self.assertTrue(pu_dup.has_forbidden_ctor_or_asm)
+        self.assertIn("duplicate_init_helper_def", pu_dup.forbidden_reason)
+
+        # CX-1F: function-scoped decoy `static bool _G_initialized = false;` + extern real guard
+        decoy_c = (
+            "#include <lean/lean.h>\n"
+            "extern bool _G_initialized;\n"
+            "static void decoy(void) {\n"
+            "  static bool _G_initialized = false;\n"
+            "}\n"
+            "LEAN_EXPORT lean_object* initialize_Decoy(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_decoy = parse_generated_c_unit(decoy_c, "cx1f.c")
+        self.assertFalse(pu_decoy.has_forbidden_ctor_or_asm)
+        self.assertEqual(pu_decoy.inits[0].local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+        self.assertEqual(pu_decoy.inits[0].local_effect.reason, "guard_not_private_zero_isolated")
+
+        # Benign EmitC C++ extern wrapper + pragma diagnostic header stays productive
+        benign_emitc = (
+            "// Lean compiler output\n"
+            "#include <lean/lean.h>\n"
+            "#if defined(__clang__)\n"
+            "#pragma clang diagnostic ignored \"-Wunused-parameter\"\n"
+            "#elif defined(__GNUC__) && !defined(__CLANG__)\n"
+            "#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n"
+            "#endif\n"
+            "#ifdef __cplusplus\n"
+            'extern "C" {\n'
+            "#endif\n"
+            + base.replace("#include <lean/lean.h>\n", "")
+            + "#ifdef __cplusplus\n}\n#endif\n"
+        )
+        pu_ok = parse_generated_c_unit(benign_emitc, "benign_emitc.c")
+        self.assertFalse(pu_ok.has_forbidden_ctor_or_asm)
+        self.assertEqual(pu_ok.inits[0].local_effect.kind, LocalEffectKind.PURE_NO_LOCAL)
+
+    def test_challenge2_helper_purity_ownership_bounds_and_once_cell_isolation(self) -> None:
+        # CX-2A: lean_ctor_set mutating an aliased global instead of a fresh lean_alloc_ctor
+        alias_c = (
+            "#include <lean/lean.h>\n"
+            "LEAN_EXPORT lean_object* l_shared_ctor;\n"
+            "LEAN_EXPORT lean_object* l_x;\n"
+            "static lean_object* _init_l_x(void){\n"
+            "_start:\n{\nlean_object* v_1_; lean_object* v_2_;\n"
+            "v_1_ = l_shared_ctor;\n"
+            "v_2_ = lean_box(1);\n"
+            "lean_ctor_set(v_1_, 0, v_2_);\n"
+            "return v_1_;\n}\n}\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_Alias(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_x = _init_l_x();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_alias = parse_generated_c_unit(alias_c, "cx2a.c")
+        self.assertEqual(pu_alias.inits[0].local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+
+        # CX-2B: lean_obj_once mutating an external/live once-cell token (&g_ext_once)
+        once_c = (
+            "#include <lean/lean.h>\n"
+            "extern lean_once_cell_t g_ext_once;\n"
+            "LEAN_EXPORT lean_object* l_local;\n"
+            "static lean_object* _init_sub(void){ _start: { lean_object* v_1_; v_1_ = lean_box(0); return v_1_; } }\n"
+            "static lean_object* _init_l_local(void){\n"
+            "_start:\n{\nlean_object* v_1_;\n"
+            "v_1_ = lean_obj_once(&l_local, &g_ext_once, _init_sub);\n"
+            "return v_1_;\n}\n}\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_Once(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_local = _init_l_local();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_once = parse_generated_c_unit(once_c, "cx2b.c")
+        self.assertEqual(pu_once.inits[0].local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+        self.assertIn("lean_obj_once_non_local_once_cell", pu_once.inits[0].local_effect.reason)
+
+        # CX-2C: uninitialized local variable returned / used in lean_ctor_set
+        uninit_c = (
+            "#include <lean/lean.h>\n"
+            "LEAN_EXPORT lean_object* l_x;\n"
+            "static lean_object* _init_l_x(void){\n"
+            "_start:\n{\nlean_object* v_1_; lean_object* v_2_;\n"
+            "v_1_ = lean_alloc_ctor(0, 1, 0);\n"
+            "lean_ctor_set(v_1_, 0, v_2_);\n"
+            "return v_1_;\n}\n}\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_Uninit(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_x = _init_l_x();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_uninit = parse_generated_c_unit(uninit_c, "cx2c.c")
+        self.assertEqual(pu_uninit.inits[0].local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+        self.assertIn("ctor_set_invalid_obj_val", pu_uninit.inits[0].local_effect.reason)
+
+        # CX-2D: panicking lean_mk_empty_array_with_capacity(0) (unboxed 0 fails lean_is_scalar in lean.h:1066)
+        arr_panic_c = (
+            "#include <lean/lean.h>\n"
+            "LEAN_EXPORT lean_object* l_arr;\n"
+            "static lean_object* _init_l_arr(void){\n"
+            "_start:\n{\nlean_object* v_1_;\n"
+            "v_1_ = lean_mk_empty_array_with_capacity(0);\n"
+            "return v_1_;\n}\n}\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_ArrPanic(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_arr = _init_l_arr();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_arr = parse_generated_c_unit(arr_panic_c, "cx2d.c")
+        self.assertEqual(pu_arr.inits[0].local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+
+        # CX-2E: out-of-bounds lean_alloc_ctor tag & lean_ctor_set field index
+        oob_ctor_c = (
+            "#include <lean/lean.h>\n"
+            "LEAN_EXPORT lean_object* l_x;\n"
+            "static lean_object* _init_l_x(void){\n"
+            "_start:\n{\nlean_object* v_1_; lean_object* v_2_;\n"
+            "v_1_ = lean_alloc_ctor(0, 1, 0);\n"
+            "v_2_ = lean_box(0);\n"
+            "lean_ctor_set(v_1_, 5, v_2_);\n"
+            "return v_1_;\n}\n}\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_Oob(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_x = _init_l_x();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_oob = parse_generated_c_unit(oob_ctor_c, "cx2e.c")
+        self.assertEqual(pu_oob.inits[0].local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+        self.assertIn("ctor_set_slot_oob", pu_oob.inits[0].local_effect.reason)
+
+        # Positive pinned LayoutRect pattern: earlier-initialized local global read + fresh lean_alloc_ctor(0, 1, 0)
+        valid_ctor_c = (
+            "#include <lean/lean.h>\n"
+            "LEAN_EXPORT lean_object* l_a;\n"
+            "LEAN_EXPORT lean_object* l_b;\n"
+            "static lean_object* _init_l_a(void){\n"
+            "_start:\n{\nlean_object* v_1_; lean_object* v_2_;\n"
+            "v_1_ = lean_box(0);\n"
+            "v_2_ = lean_alloc_ctor(0, 1, 0);\n"
+            "lean_ctor_set(v_2_, 0, v_1_);\n"
+            "return v_2_;\n}\n}\n"
+            "static lean_object* _init_l_b(void){\n"
+            "_start:\n{\nlean_object* v_1_;\n"
+            "v_1_ = l_a;\n"
+            "return v_1_;\n}\n}\n"
+            "static bool _G_initialized = false;\n"
+            "LEAN_EXPORT lean_object* initialize_ValidCtor(uint8_t builtin) {\n"
+            "lean_object * res;\n"
+            "if (_G_initialized) return lean_io_result_mk_ok(lean_box(0));\n"
+            "_G_initialized = true;\n"
+            "l_a = _init_l_a();\n"
+            "lean_mark_persistent(l_a);\n"
+            "l_b = _init_l_b();\n"
+            "return lean_io_result_mk_ok(lean_box(0));\n"
+            "}\n"
+        )
+        pu_valid = parse_generated_c_unit(valid_ctor_c, "valid_ctor.c")
+        self.assertEqual(pu_valid.inits[0].local_effect.kind, LocalEffectKind.PURE_LOCAL_CONSTS)
+
+    def test_challenge3_archive_extraction_weak_common_whole_archive_lto_and_link_pos(self) -> None:
+        # CX-3A: Earlier Weak archive member vs later Strong archive member for a reachable non-init
+        # symbol -> MUST refuse conservatively (`ambiguous_non_init_provider`), NOT prune Weak!
+        dead_c = _lean_guarded_agg_c("initialize_WeakMod", [], rt_boot=False)
+        objs_ws = [
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("foo", "initialize_WeakMod")),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "weak.o"),
+                (SymDef("foo", strong=False), SymDef("initialize_WeakMod")),
+                (),
+                dead_c,
+                "weak.c",
+            ),
+            ObjRecord(
+                ObjLinkKey("Init", 0, 1, "strong.o"),
+                (SymDef("foo", strong=True),),
+                (),
+            ),
+        ]
+        dec_ws = decide_init_treeshake(objs_ws)
+        self.assertEqual(dec_ws.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertEqual(dec_ws.reason_code, "ambiguous_non_init_provider")
+
+        # CX-3B: `closure` vs `fw` have distinct GROUP_RANK and explicit `link_pos` controls order
+        objs_rank = [
+            ObjRecord(ObjLinkKey("fw", 0, 1, "a_fw.o"), (SymDef("l_sym"),), ()),
+            ObjRecord(ObjLinkKey("closure", 0, 1, "z_closure.o"), (SymDef("l_sym"),), ()),
+        ]
+        owners_rank, _ = resolve_symbol_owners(objs_rank)
+        self.assertEqual(owners_rank["l_sym"], "closure@0#1:z_closure.o")
+
+        objs_pos = [
+            ObjRecord(ObjLinkKey("Init", 0, 1, "early_init.o", link_pos=1), (SymDef("l_pos_sym"),), ()),
+            ObjRecord(ObjLinkKey("Std", 0, 1, "late_std.o", link_pos=2), (SymDef("l_pos_sym"),), ()),
+        ]
+        owners_pos, _ = resolve_symbol_owners(objs_pos)
+        self.assertEqual(owners_pos["l_pos_sym"], "Init@0#1:early_init.o")
+
+        # CX-3C: COMMON def in live app pulls STRONG archive override; weak_undef in app does NOT
+        # extract an unreferenced member, BUT a live weak_undef to a symbol in an init-reachable
+        # dead member MUST keep that member live (otherwise pruning flips weak ptr non-NULL -> NULL)!
+        dead_weak_ref_c = _lean_guarded_agg_c("initialize_Std_HasWeakTarget", [], rt_boot=False)
+        objs_weak_pin = [
+            ObjRecord(
+                ObjLinkKey("app", 0, 1, "app.o"),
+                (SymDef("main"),),
+                ("initialize_Std_HasWeakTarget",),
+                weak_undefs=("l_weak_observed_hook",),
+            ),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "HasWeakTarget.o"),
+                (SymDef("initialize_Std_HasWeakTarget"), SymDef("l_weak_observed_hook")),
+                (),
+                dead_weak_ref_c,
+                "HasWeakTarget.c",
+            ),
+        ]
+        dec_wp = decide_init_treeshake(objs_weak_pin)
+        self.assertEqual(dec_wp.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertIn("Std@0#1:HasWeakTarget.o", dec_wp.promoted_effectful_objs)
+
+        # CX-3D: `--whole-archive` member is unconditionally live (never pruned)
+        wa_c = _lean_guarded_agg_c("initialize_Std_WholeArch", [], rt_boot=False)
+        objs_wa = [
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_WholeArch",)),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "WholeArch.o"),
+                (SymDef("initialize_Std_WholeArch"),),
+                (),
+                wa_c,
+                "WholeArch.c",
+                whole_archive=True,
+            ),
+        ]
+        dec_wa = decide_init_treeshake(objs_wa)
+        self.assertEqual(dec_wa.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertIn("Std@0#1:WholeArch.o", dec_wa.live_objs)
+
+        # CX-3E: LTO bitcode archive member lacks verified native section/nm bridge -> fallback_reference
+        lto_c = _lean_guarded_agg_c("initialize_Std_Lto", [], rt_boot=False)
+        objs_lto = [
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Lto",)),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "Lto.o"),
+                (SymDef("initialize_Std_Lto"),),
+                (),
+                lto_c,
+                "Lto.c",
+                lto_bitcode=True,
+            ),
+        ]
+        dec_lto = decide_init_treeshake(objs_lto)
+        self.assertEqual(dec_lto.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertEqual(dec_lto.reason_code, "unsupported_lto_bitcode_bridge")
+
+    def test_challenge4_artifact_bridge_rejects_forged_swapped_and_incomplete_evidence(self) -> None:
+        agg_c = _lean_guarded_agg_c("initialize_Std_Dead", [], rt_boot=False)
+
+        # CX-4A: Forged ParsedCUnit with empty hashes & no compile receipt -> refused!
+        forged_pu = ParsedCUnit(
+            unit_name="forged.c",
+            source_sha256="",
+            has_forbidden_ctor_or_asm=False,
+            forbidden_reason="",
+            inits=(
+                InitDesc(
+                    sym="initialize_Std_Dead",
+                    phase="all",
+                    guard_var="_G_initialized",
+                    bootstrap=BootstrapKind.NONE,
+                    calls=(),
+                    local_effect=LocalEffect(LocalEffectKind.PURE_NO_LOCAL, (), "forged"),
+                    self_tail_return=False,
+                    source_sha256="",
+                ),
+            ),
+            defined_local_globals=(),
+            parser_version=PARSER_VERSION,
+        )
+        dec_forged = decide_init_treeshake([
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+            ObjRecord(ObjLinkKey("Std", 0, 1, "Dead.o"), (SymDef("initialize_Std_Dead"),), (), parsed_unit=forged_pu),
+        ])
+        self.assertEqual(dec_forged.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertEqual(dec_forged.reason_code, "missing_or_unverified_compile_receipt")
+
+        # CX-4B: Tampered obj_sha256 (mismatches CompileReceiptBinding.obj_sha256) -> refused!
+        base_obj = _verified_obj(
+            ObjLinkKey("Std", 0, 1, "Dead.o"),
+            (SymDef("initialize_Std_Dead"),),
+            (),
+            agg_c,
+            "Dead.c",
+        )
+        tampered_obj = ObjRecord(
+            link_key=base_obj.link_key,
+            defs=base_obj.defs,
+            undefs=base_obj.undefs,
+            obj_sha256=sha256_text("different-object-bytes"),
+            parsed_unit=base_obj.parsed_unit,
+            compile_receipt=base_obj.compile_receipt,
+        )
+        dec_tampered = decide_init_treeshake([
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+            tampered_obj,
+        ])
+        self.assertEqual(dec_tampered.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertEqual(dec_tampered.reason_code, "missing_or_unverified_compile_receipt")
+
+        # CX-4C: Extra hidden `initialize_*` undef in `nm` not present in parsed C calls -> descriptor_nm_mismatch!
+        dec_extra_nm = decide_init_treeshake([
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "Dead.o"),
+                (SymDef("initialize_Std_Dead"),),
+                ("initialize_Std_HiddenSideEffect",),
+                agg_c,
+                "Dead.c",
+            ),
+        ])
+        self.assertEqual(dec_extra_nm.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertEqual(dec_extra_nm.reason_code, "descriptor_nm_mismatch")
+
+        # CX-4D: Unexpected `lean_initialize` in `nm` when parsed C claims no full bootstrap -> descriptor_nm_mismatch!
+        dec_full_nm = decide_init_treeshake([
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "Dead.o"),
+                (SymDef("initialize_Std_Dead"),),
+                ("lean_initialize",),
+                agg_c,
+                "Dead.c",
+            ),
+        ])
+        self.assertEqual(dec_full_nm.kind, DecisionKind.FALLBACK_REFERENCE)
+        self.assertEqual(dec_full_nm.reason_code, "descriptor_nm_mismatch")
+
+        # CX-4E: Unverified section audit or unverified C-mode -> refused!
+        for flag_name, kw in [
+            ("section_audit", {"section_audit_verified": False}),
+            ("c_mode", {"c_mode_verified": False}),
+        ]:
+            with self.subTest(flag=flag_name):
+                dec_u = decide_init_treeshake([
+                    ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+                    _verified_obj(
+                        ObjLinkKey("Std", 0, 1, "Dead.o"),
+                        (SymDef("initialize_Std_Dead"),),
+                        (),
+                        agg_c,
+                        "Dead.c",
+                        **kw,
+                    ),
+                ])
+                self.assertEqual(dec_u.kind, DecisionKind.FALLBACK_REFERENCE)
+                self.assertEqual(dec_u.reason_code, "missing_or_unverified_compile_receipt")
+
+        # CX-4F: desc_manifest_sha256 changes whenever obj_sha256 or compile_recipe_sha256 changes
+        dec1 = decide_init_treeshake([
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "Dead.o"),
+                (SymDef("initialize_Std_Dead"),),
+                (),
+                agg_c,
+                "Dead.c",
+                compile_recipe_sha256=sha256_text("recipe-1"),
+            ),
+        ])
+        dec2 = decide_init_treeshake([
+            ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Std_Dead",)),
+            _verified_obj(
+                ObjLinkKey("Std", 0, 1, "Dead.o"),
+                (SymDef("initialize_Std_Dead"),),
+                (),
+                agg_c,
+                "Dead.c",
+                compile_recipe_sha256=sha256_text("recipe-2"),
+            ),
+        ])
+        self.assertEqual(dec1.kind, DecisionKind.ADMITTED_PRUNED)
+        self.assertEqual(dec2.kind, DecisionKind.ADMITTED_PRUNED)
+        self.assertNotEqual(dec1.desc_manifest_sha256, dec2.desc_manifest_sha256)
+
+    def test_challenge5_emitted_c_oracle_equivalence_and_spec_initial_state_counterexample(self) -> None:
+        # CX-5A: Emitter refuses StubEntry(guarded=False)
+        with self.assertRaises(ValueError):
+            emit_non_flattening_c_stubs(
+                [StubEntry("initialize_Ung", False, ("initialize_Live",), False, None, False)],
+            )
+
+        # CX-5B: All 3 bootstrap boundaries (0, mid, terminal) execute identically when parsing
+        # ACTUAL emitted C stubs (with zero synthetic callee fuel overhead!)
+        for boundary, calls_order in [
+            (0, ["initialize_BootInert", "initialize_Live1", "initialize_Live2"]),
+            (1, ["initialize_Live1", "initialize_BootInert", "initialize_Live2"]),
+            (2, ["initialize_Live1", "initialize_Live2", "initialize_BootInert"]),
+        ]:
+            with self.subTest(boundary=boundary):
+                agg_c = _lean_guarded_agg_c("initialize_Root", calls_order, rt_boot=False)
+                inert_c = _lean_guarded_agg_c("initialize_BootInert", [], rt_boot=True)
+                objs = [
+                    ObjRecord(ObjLinkKey("app", 0, 1, "app.o"), (SymDef("main"),), ("initialize_Root", "l_1", "l_2")),
+                    _verified_obj(
+                        ObjLinkKey("Std", 0, 1, "Root.o"),
+                        (SymDef("initialize_Root"),),
+                        tuple(calls_order),
+                        agg_c,
+                        "Root.c",
+                    ),
+                    _verified_obj(
+                        ObjLinkKey("Std", 0, 2, "BootInert.o"),
+                        (SymDef("initialize_BootInert"),),
+                        (),
+                        inert_c,
+                        "BootInert.c",
+                    ),
+                    ObjRecord(ObjLinkKey("Std", 0, 3, "Live1.o"), (SymDef("initialize_Live1"), SymDef("l_1")), ()),
+                    ObjRecord(ObjLinkKey("Std", 0, 4, "Live2.o"), (SymDef("initialize_Live2"), SymDef("l_2")), ()),
+                ]
+                dec = decide_init_treeshake(objs)
+                self.assertEqual(dec.kind, DecisionKind.ADMITTED_PRUNED)
+                root_stub = next(s for s in dec.stubs if s.sym == "initialize_Root")
+                self.assertTrue(root_stub.emit_runtime_bootstrap)
+                self.assertEqual(root_stub.bootstrap_before_call_idx, boundary)
+
+                ref_prog = {
+                    "initialize_Root": SemanticInitNode("initialize_Root", True, BootstrapKind.NONE, tuple(calls_order)),
+                    "initialize_BootInert": SemanticInitNode("initialize_BootInert", True, BootstrapKind.RUNTIME_MODULE, ()),
+                    "initialize_Live1": SemanticInitNode("initialize_Live1", True, BootstrapKind.NONE, (), ("EV:L1",)),
+                    "initialize_Live2": SemanticInitNode("initialize_Live2", True, BootstrapKind.NONE, (), ("EV:L2",)),
+                }
+                emitted_prog = {**ref_prog, **_parse_emitted_c_stubs_to_nodes(dec.c_source)}
+                post_prog = apply_decision_to_program(ref_prog, dec)
+                # Test BOTH fresh call and repeated call (idempotence)
+                self.assertEqual(
+                    eval_init_sequence(emitted_prog, ["initialize_Root", "initialize_Root"]),
+                    eval_init_sequence(ref_prog, ["initialize_Root", "initialize_Root"]),
+                )
+                self.assertEqual(
+                    eval_init_sequence(post_prog, ["initialize_Root", "initialize_Root"]),
+                    eval_init_sequence(ref_prog, ["initialize_Root", "initialize_Root"]),
+                )
+
+                # Demonstrate WHY v1 InitSemanticSpec.lean's universal quantification over arbitrary
+                # `st0 : ExecState` is FALSE/unprovable: if `st0` starts with an unreachable state
+                # `visited={"initialize_BootInert"}, bootstrapped=False`, ref skips BootInert while
+                # pruned stub runs inline runtimeBootstrap! v2 spec MUST quantify from `ExecState.empty`
+                # (or an explicit `SimState` invariant where `i ∈ visited ∧ inertNeedsRt i → bootstrapped`).
+                bad_st0 = ExecState(visited={"initialize_BootInert"}, bootstrapped=False)
+                ref_bad = eval_init_sequence(ref_prog, ["initialize_Root"], initial_state=bad_st0)
+                pruned_bad = eval_init_sequence(emitted_prog, ["initialize_Root"], initial_state=bad_st0)
+                self.assertNotEqual(ref_bad, pruned_bad)
 
 
 if __name__ == "__main__":
