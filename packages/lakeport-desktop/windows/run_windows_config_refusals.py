@@ -16,6 +16,8 @@ import signal
 import shutil
 import subprocess
 
+from host_source_pins import required_source_paths
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TASK_ROOT = Path('/home/ubuntu/.cache/lakeport/tasks')
 HOST = 'windows-dev'
@@ -83,9 +85,11 @@ def validate_receipt(receipt, remote_base, source_root):
         if not sep or rel.startswith('/') or '..' in PurePosixPath(rel).parts or not re.fullmatch('[0-9a-f]{64}',str(expected)): raise ValueError('unmappable host source pin')
         local = source_root/'packages'/rel
         if not local.resolve().is_relative_to((source_root/'packages').resolve()) or local.is_symlink() or not local.is_file() or digest(local) != expected: raise ValueError('current host source mismatch: '+rel)
+        if rel in mapped: raise ValueError('duplicate mapped host source pin: '+rel)
         mapped.add(rel)
-    required = {'lakeport-desktop/windows/lakeport_windows_host.cpp', 'lakeport-desktop/windows/host/host_cli_headless.inc', 'lakeport-web/host/lakeport_runtime.c'}
-    if not required <= mapped: raise ValueError('critical host source pins missing')
+    required = {str(p.relative_to(source_root/'packages')) for p in required_source_paths(source_root)}
+    missing = required - mapped
+    if missing: raise ValueError('required resident source pins missing: '+', '.join(sorted(missing)))
     return base, remote
 
 

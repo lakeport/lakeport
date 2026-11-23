@@ -2,28 +2,37 @@
 import copy
 import importlib.util
 import json
+import re
+import shlex
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_source_pins import required_source_paths, source_pins, WINDOWS_FILES, WINDOWS_HOST_FILES, LINUX_C_FILES
 spec=importlib.util.spec_from_file_location('refusal_runner',Path(__file__).with_name('run_windows_config_refusals.py'))
 runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
 
 
 class ConfigRefusalRunnerTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.temp=tempfile.TemporaryDirectory(prefix='windows-refusal-fixture-', dir='/home/ubuntu/.cache/lakeport/tasks');self.root=Path(self.temp.name)
         self.base=self.root/'builds';self.remote=self.base/'chat-owned';self.package=self.remote/'dist/windows'
         self.package.mkdir(parents=True)
         self.metadata=self.package/'lakeport-app.json';self.metadata.write_text('{"fixture":"original"}')
         self.exe=self.package/'lakeport-chat.exe'
         self.write_exe()
         self.repo=self.root/'repo';pins={}
-        for name in ['lakeport-desktop/windows/lakeport_windows_host.cpp','lakeport-desktop/windows/host/host_cli_headless.inc','lakeport-web/host/lakeport_runtime.c']:
-            p=self.repo/'packages'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('// synthetic source, never compiled\n');pins[str(p)]=runner.digest(p)
+        for name in ['lakeport-desktop/linux/fixture.h', 'lakeport-host/native/fixture.h',
+                     'lakeport-host/native/fixture.c', 'lakeport-host/native/dev/fixture.h',
+                     'lakeport-host/native/dev/fixture.c', 'lakeport-desktop/windows/runtime/crt-min/string.h']:
+            p=self.repo/'packages'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('// synthetic source, never compiled\n')
+        for p in required_source_paths(self.repo):
+            p.parent.mkdir(parents=True,exist_ok=True);p.write_text('// synthetic source, never compiled\n');pins[str(p)]=runner.digest(p)
         self.receipt={'schema':'lakeport.windows-desktop-receipt/1','builder':'packages/lakeport-desktop/windows/build_windows_app.sh',
                       'app_name':'lakeport-chat','host_mode':'lakeport_windows_host_d2d','remote_host':'windows-dev','dev_module_enabled':False,'mode':'debug',
                       'remote_dir':str(self.remote),'out_path':str(self.exe),'executable_sha256':runner.digest(self.exe),
@@ -68,6 +77,40 @@ raise SystemExit(2)
                     good+'PASS_ALL_WINDOWS_CONFIG_REFUSALS count=15\n']:
             self.assertFalse(runner.completed(0,bad))
         self.assertFalse(runner.completed(124,good))
+
+    def test_source_coverage_omission_alias_and_added_staged_header_refuse(self):
+        missing=copy.deepcopy(self.receipt)
+        name=str(self.repo/'packages/lakeport-desktop/windows/render_d2d.cpp')
+        missing['inputs']['host_source_pins'].pop(name)
+        with self.assertRaisesRegex(ValueError,'resident source pins missing'):
+            runner.validate_receipt(missing,str(self.base),self.repo)
+        alias=copy.deepcopy(self.receipt)
+        alias['inputs']['host_source_pins']['/other/checkout/packages/lakeport-desktop/windows/render_d2d.cpp']=self.receipt['inputs']['host_source_pins'][name]
+        with self.assertRaisesRegex(ValueError,'duplicate mapped'):
+            runner.validate_receipt(alias,str(self.base),self.repo)
+        (self.repo/'packages/lakeport-desktop/linux/new-staged-header.h').write_text('// newly staged input\n')
+        with self.assertRaisesRegex(ValueError,'resident source pins missing'):
+            runner.validate_receipt(self.receipt,str(self.base),self.repo)
+
+    def test_producer_requires_same_coverage_before_receipt_publication(self):
+        stage=self.root/'stage'
+        for p in required_source_paths(self.repo):
+            rel=p.relative_to(self.repo/'packages')
+            if str(rel).startswith('lakeport-desktop/windows/runtime/'):
+                rel=Path('runtime')/p.relative_to(self.repo/'packages/lakeport-desktop/windows/runtime')
+            dest=stage/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(p.read_bytes())
+        windows=self.repo/'packages/lakeport-desktop/windows'
+        pins=source_pins(stage,self.repo,windows)
+        self.assertEqual(set(pins),{str(p.resolve()) for p in required_source_paths(self.repo)})
+        (stage/'lakeport-desktop/windows/render_d2d.cpp').unlink()
+        with self.assertRaisesRegex(ValueError,'resident source pins missing'):
+            source_pins(stage,self.repo,windows)
+
+    def test_required_fixed_source_contract_matches_production_staging_lists(self):
+        source=Path(__file__).with_name('build_windows_app.sh').read_text()
+        groups=[shlex.split(group.replace('\\\n',' ')) for group in re.findall(r'for f in (.*?); do',source,re.S)]
+        for expected in [WINDOWS_FILES, WINDOWS_HOST_FILES, LINUX_C_FILES]:
+            self.assertIn(list(expected),groups)
 
     def run_script_fixture(self, mode='correct'):
         self.write_exe(mode);self.receipt['executable_sha256']=runner.digest(self.exe)

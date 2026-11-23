@@ -54,3 +54,11 @@ The compiler, native executable, SSH and Windows remain trusted boundaries.
 Historical [Windows conformance](windows-native-conformance.md) and
 [loader identity acceptance](windows-hmr-loader-identity-repair.md) keep their
 original scopes and receipts.
+
+## Resident source coverage follow-up
+
+The [resident-source admission repair](windows-resident-source-coverage-admission.md)
+adds shared producer/consumer coverage checks and mapped-alias refusal. Nine
+controlled fixture groups pass; the actual fresh-chat Windows run remains unrun
+because its remote memory guard still refuses launch. Historical results above
+retain their original scope.

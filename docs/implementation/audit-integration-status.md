@@ -343,3 +343,9 @@ file; the repaired case refuses the contender with exit 75. Three publication
 fixture groups and the embedded-contract fixture pass without any compiler or
 actual compile-lock acquisition. Fresh observed CLI/native-platform acceptance
 remains unrun.
+
+The [Windows resident-source coverage repair](windows-resident-source-coverage-admission.md)
+requires the shared producer/consumer staging inventory (107 current files) and
+rejects omitted, duplicate-mapped and newly unbound inputs. Nine controlled groups
+pass; no actual native run is claimed. `windows-dev` MemFree remains below its
+5 GiB launch floor, so the fresh-chat refusal gate remains unrun.
