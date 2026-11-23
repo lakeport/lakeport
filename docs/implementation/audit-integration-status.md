@@ -298,3 +298,21 @@ fixture groups pass. The historical receipt still validates its binary-only scop
 and correctly refuses the newly required object-manifest scope. A fresh observed
 build and operational acceptance remain required; initializer promotion blockers
 are unchanged.
+
+The [Linux lifecycle and native IME acceptance](linux-password-lifecycle-ime-hmr-acceptance.md)
+is integrated locally from `57e88a0c`. Parent verified all five retained compiler
+dependency records against the integrated actual repository dependencies (zero
+drift), all eight conformance/HMR output digests, and terminal log markers.
+The earlier standalone host compile's conservative inventory contains one later
+test-only edit; that file is absent from its actual compiler dependencies, and
+all subsequent suite inventories match. Plain/sanitized/private-bus tests and
+current-221 compiled-Lean conformance/HMR passed. Composition signals are synthetic;
+physical IBus/Fcitx and Orca remain unrun. No current-HEAD CLI acceptance is implied.
+
+The [initializer semantic design](initializer-semantic-repair-design.md) and its
+13-test Python prototype are integrated as research only. Parent reran 42 combined
+prototype/control/harness tests and 16 Linux tooling tests successfully. The
+design retains direct initializer guards and source call order, promotes unknown
+effects, and proposes an actual production reference fallback. Its Lean interface
+patch is unapplied and uncompiled; neither this prototype nor the prior counter
+app evidence admits the rejected production optimizer.
