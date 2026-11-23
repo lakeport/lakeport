@@ -6,6 +6,8 @@
 **Blocker Closed:** Re-emitted actual Lean-compiled `App.c` (previously removed in prior cleanup), verified exact ABI/IR/archive binding, kernel-checked the 7 `App` state theorems, rebuilt & ran 74 unit + 59 compiled-Lean macOS AppKit checks, relinked fresh iOS 26.5 `x86_64` simulator `AppleHybridConformance.app`, and completed live `iPhone 17` visual pixel + AX geometry verification.
 
 > **Explicit Scope Boundary:** This closeout is an **archived 219-module SDK/closure component visual and conformance receipt paired with the fresh `a5a12da1` canonical C11 layout engine and fresh Swift UIKit/AppKit host bridge**. It is **not** full current 220-module Lean renderer / whole-framework Apple archive conformance (see [ABI / Archive Binding](#1-exact-abi--ir--archive-binding-and-lean-c-re-emission)).
+>
+> **Subsequent Current 221-Module SDK Acceptance (2026-11-23):** Fresh macOS (`fw-macos-221.a`, `d61d1fea...`) and iOS Simulator (`fw-ios-221.a`, `3cad62bf...`) 221-module archives, Mach-O/`ld64`-map/`otool -tV` indexed-renderer post-link proofs, fresh Swift 6 unit (`74/74`) and AppKit (`57/57`) runs, and partial live `iPhone 17` visual verification (with explicitly separated reused 219-era `App.c`/`LakeportAppRoot.c`/`bundle.lpcss` and pinned Lean 4.35.0 runtime archives) are documented separately in [`apple-current221-sdk-acceptance.md`](./apple-current221-sdk-acceptance.md). All 219-module receipts below are retained verbatim as historical evidence.
 
 ---
 

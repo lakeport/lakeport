@@ -136,3 +136,10 @@ When `cb_count > 0`, `lpw_dev_inspect_and_lock_candidate` requires the structura
 - **Session 0 vs interactive desktop:** All `windows-dev` tests ran in non-interactive Session `0` with D2D DC-target software fallback; physical monitor DPI hot-plug, DXGI swapchain presentation, physical CJK IME candidate windows, and Narrator/NVDA usability remain unverified by Session 0 automation.
 - **Production static-link policy & byte-only APIs preserved:** Unchanged.
 - **No Main promotion authority / no push / no PR / no merge / no deploy:** Committed locally on `t3/windows-hmr-loader-identity` only.
+
+
+## 6. Parent integration review
+
+Integrated on the audit branch as `2251f400`. Parent checked all ten source digests above, the four explicit before-fix counterexamples, and completion markers in both the 177- and 221-module runs (141 conformance, 21 wrong-preloaded-runtime, 17 fresh Unicode/reuse, and 291 negative checks). The normal twenty-swap unload/delete and nine blocked replacement attempts are present in the raw logs. Parent revalidated the recorded current-221 remote provenance JSON and eleven-subject axiom audit with the unchanged verifier, and reran six lightweight provenance/format/axiom negative groups plus shell syntax checks; all pass.
+
+This parent pass did not run fresh Windows compilers or regenerate the remote probe. It verifies retained source and operational evidence; Session 0, admitted native code, NTFS/loader semantics and the non-sandbox classifier boundary remain as stated above. The cache and source identities still precede the separately prepared tail-recursive renderer patch.
