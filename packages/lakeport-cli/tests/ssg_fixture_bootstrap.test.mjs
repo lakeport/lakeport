@@ -11,7 +11,7 @@
  */
 import { describe, test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -92,6 +92,30 @@ function makeValidSyntheticDist(baseDir) {
   const receiptPath = join(baseDir, 'bootstrap-receipt.json');
   writeFileSync(receiptPath, JSON.stringify(receipt, null, 2));
   return { webDir, receiptPath, receipt };
+}
+
+function makeSplitSyntheticDist(baseDir) {
+  const d = makeValidSyntheticDist(baseDir);
+  const manifestPath = join(d.webDir, 'hydration-manifest.json');
+  const hm = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const core = Buffer.alloc(70001);
+  Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]).copy(core);
+  writeFileSync(join(d.webDir, 'wasm/core.wasm'), core);
+  writeFileSync(join(d.webDir, 'wasm/chunk-deferred.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  writeFileSync(join(d.webDir, 'wasm/core.wasm.placeholders'), '{}');
+  hm.web_mode = 'ssg';
+  hm.splitting_mode = 'wasm-split-deferred';
+  hm.core_chunk = { ...hm.core_chunk, wasm: '/wasm/core.wasm', wasm_raw_bytes: core.length,
+    wasm_sha256: sha256File(join(d.webDir, 'wasm/core.wasm')),
+    monolithic_fallback_wasm: '/wasm/app_lp2.wasm', monolithic_fallback_sha256: d.receipt.outputs.wasmSha256 };
+  hm.deferred_chunks = [{ id: 'deferred', wasm: '/wasm/chunk-deferred.wasm', wasm_raw_bytes: 8,
+    wasm_sha256: sha256File(join(d.webDir, 'wasm/chunk-deferred.wasm')),
+    placeholder_map: '/wasm/core.wasm.placeholders', placeholder_map_sha256: sha256File(join(d.webDir, 'wasm/core.wasm.placeholders')) }];
+  hm.routes = [{ route: '/', chunks: ['core', 'deferred'] }];
+  writeFileSync(manifestPath, JSON.stringify(hm));
+  d.receipt.outputs.hydrationChunks = validateRealDist(d.webDir, { expectSpa: false }).hydrationChunks;
+  writeFileSync(d.receiptPath, JSON.stringify(d.receipt));
+  return { ...d, hm, manifestPath };
 }
 
 describe('[unit] workspace-board SSG fixture bootstrap fail-closed guards', () => {
@@ -213,6 +237,59 @@ describe('[unit] workspace-board SSG fixture bootstrap fail-closed guards', () =
     ], { encoding: 'utf8' });
     assert.notEqual(r2.status, 0);
     assert.match(r2.stderr, /Real lakeport CLI binary not found/);
+  });
+
+  test('split core, deferred chunk, placeholder map and monolithic fallback bind distinct files', () => {
+    const d = makeSplitSyntheticDist(join(TMP, 'split-valid'));
+    const res = bootstrapWorkspaceBoardDist({ checkOnly: true, requireReceipt: true, mode: 'ssg', outDir: d.webDir });
+    assert.equal(res.validation.hydrationChunks.length, 2);
+    assert.notEqual(res.validation.hydrationChunks[0].sha256, res.validation.wasmSha256);
+    assert.equal(res.validation.hydrationChunks[1].bytes, 8);
+    assert.equal(res.validation.hydrationChunks[1].placeholderMap.sha256, d.hm.deferred_chunks[0].placeholder_map_sha256);
+  });
+
+  test('split validation rejects missing/tampered chunks, maps, fallback and unknown IDs', () => {
+    const mutations = [
+      (d) => rmSync(join(d.webDir, 'wasm/chunk-deferred.wasm')),
+      (d) => writeFileSync(join(d.webDir, 'wasm/core.wasm'), Buffer.from('not Wasm')),
+      (d) => writeFileSync(join(d.webDir, 'wasm/core.wasm.placeholders'), 'changed'),
+      (d) => { d.hm.core_chunk.monolithic_fallback_sha256 = '0'.repeat(64); },
+      (d) => { d.hm.deferred_chunks[0].wasm_raw_bytes = 9; },
+      (d) => { d.hm.deferred_chunks[0].id = 'core'; },
+      (d) => { d.hm.routes[0].chunks.push('unknown'); },
+    ];
+    for (const [i, mutate] of mutations.entries()) {
+      const d = makeSplitSyntheticDist(join(TMP, `split-negative-${i}`));
+      mutate(d);
+      writeFileSync(d.manifestPath, JSON.stringify(d.hm));
+      assert.throws(() => validateRealDist(d.webDir, { expectSpa: false }));
+    }
+  });
+
+  test('split validation refuses escaped, external and symlinked manifest paths', () => {
+    for (const [i, reference] of ['../outside.wasm', '//host/file.wasm', 'https://host/file.wasm', '/wasm/%2e%2e/file.wasm'].entries()) {
+      const d = makeSplitSyntheticDist(join(TMP, `split-path-${i}`));
+      d.hm.core_chunk.wasm = reference;
+      writeFileSync(d.manifestPath, JSON.stringify(d.hm));
+      assert.throws(() => validateRealDist(d.webDir, { expectSpa: false }), /Invalid hydration asset path/);
+    }
+    const d = makeSplitSyntheticDist(join(TMP, 'split-symlink'));
+    const outside = join(TMP, 'outside.wasm');
+    writeFileSync(outside, Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+    symlinkSync(outside, join(d.webDir, 'wasm/escape.wasm'));
+    d.hm.core_chunk.wasm = '/wasm/escape.wasm';
+    writeFileSync(d.manifestPath, JSON.stringify(d.hm));
+    assert.throws(() => validateRealDist(d.webDir, { expectSpa: false }), /Missing or escaped hydration asset/);
+  });
+
+  test('digest-consistent split artifact/manifest drift still fails the prior receipt', () => {
+    const d = makeSplitSyntheticDist(join(TMP, 'split-receipt-tamper'));
+    const file = join(d.webDir, 'wasm/chunk-deferred.wasm');
+    writeFileSync(file, Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0]));
+    d.hm.deferred_chunks[0].wasm_raw_bytes = 11;
+    d.hm.deferred_chunks[0].wasm_sha256 = sha256File(file);
+    writeFileSync(d.manifestPath, JSON.stringify(d.hm));
+    assert.throws(() => bootstrapWorkspaceBoardDist({ checkOnly: true, requireReceipt: true, mode: 'ssg', outDir: d.webDir }), /outputs.hydrationChunks mismatch/);
   });
 
   test('[real wasm] validates LAKEPORT_SSG_REAL_DIST bytes, manifests, receipt binding, and reports any post-build repo drift honestly', (t) => {

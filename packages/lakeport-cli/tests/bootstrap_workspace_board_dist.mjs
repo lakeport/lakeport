@@ -29,10 +29,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -145,6 +146,50 @@ export function readCgroupHeadroomGiB() {
   return minHeadroomBytes === null ? null : minHeadroomBytes / (1024 * 1024 * 1024);
 }
 
+function manifestAssetPath(distDir, reference) {
+  if (typeof reference !== 'string' || !reference || reference.startsWith('//') ||
+      /[\\\0?#:%]/.test(reference)) {
+    throw new Error(`Invalid hydration asset path: ${reference}`);
+  }
+  const relative = reference.startsWith('/') ? reference.slice(1) : reference;
+  if (relative.split('/').some((part) => !part || part === '.' || part === '..')) {
+    throw new Error(`Invalid hydration asset path: ${reference}`);
+  }
+  const path = join(distDir, relative);
+  const root = realpathSync(distDir);
+  if (!existsSync(path) || !lstatSync(path).isFile() ||
+      !realpathSync(path).startsWith(root + sep)) {
+    throw new Error(`Missing or escaped hydration asset: ${reference}`);
+  }
+  return path;
+}
+
+function validateWasmChunk(distDir, chunk) {
+  const path = manifestAssetPath(distDir, chunk.wasm);
+  const bytes = readFileSync(path);
+  if (bytes.length < 8 || !bytes.subarray(0, 8).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))) {
+    throw new Error(`Invalid hydration Wasm chunk: ${chunk.wasm}`);
+  }
+  const digest = sha256File(path);
+  if (typeof chunk.wasm_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(chunk.wasm_sha256) ||
+      chunk.wasm_sha256 !== digest) {
+    throw new Error(`hydration-manifest.json wasm_sha256 mismatch for ${chunk.wasm}`);
+  }
+  if (!Number.isSafeInteger(chunk.wasm_raw_bytes) || chunk.wasm_raw_bytes !== bytes.length) {
+    throw new Error(`hydration-manifest.json wasm_raw_bytes mismatch for ${chunk.wasm}`);
+  }
+  const result = { id: chunk.id, wasm: chunk.wasm, sha256: digest, bytes: bytes.length };
+  if (chunk.placeholder_map !== undefined || chunk.placeholder_map_sha256 !== undefined) {
+    const map = manifestAssetPath(distDir, chunk.placeholder_map);
+    const mapSha256 = sha256File(map);
+    if (chunk.placeholder_map_sha256 !== mapSha256) {
+      throw new Error(`hydration-manifest.json placeholder map digest mismatch for ${chunk.placeholder_map}`);
+    }
+    result.placeholderMap = { path: chunk.placeholder_map, sha256: mapSha256 };
+  }
+  return result;
+}
+
 export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_REPO } = {}) {
   const required = [
     'index.html',
@@ -181,6 +226,7 @@ export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_
   // Verify hydration-manifest.json digests against actual bytes on disk when present.
   const hydrationManifestPath = join(distDir, 'hydration-manifest.json');
   let hydrationManifestChecked = false;
+  const hydrationChunks = [];
   if (existsSync(hydrationManifestPath)) {
     const hm = JSON.parse(readFileSync(hydrationManifestPath, 'utf8'));
     if (expectSpa && hm.web_mode && hm.web_mode !== 'spa') {
@@ -190,18 +236,42 @@ export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_
     if (!core || typeof core !== 'object') {
       throw new Error(`hydration-manifest.json at ${hydrationManifestPath} is missing core_chunk`);
     }
-    if (core.wasm_sha256 && core.wasm_sha256 !== wasmSha256) {
-      throw new Error(`hydration-manifest.json wasm_sha256 mismatch (${core.wasm_sha256} != ${wasmSha256})`);
+    hydrationChunks.push(validateWasmChunk(distDir, { ...core, id: 'core', wasm: core.wasm ?? '/wasm/app_lp2.wasm' }));
+    if (core.monolithic_fallback_wasm !== undefined || core.monolithic_fallback_sha256 !== undefined) {
+      if (manifestAssetPath(distDir, core.monolithic_fallback_wasm) !== wasmPath ||
+          core.monolithic_fallback_sha256 !== wasmSha256) {
+        throw new Error('hydration-manifest.json monolithic fallback mismatch');
+      }
     }
-    if (typeof core.wasm_raw_bytes === 'number' && core.wasm_raw_bytes !== wasmBuf.length) {
-      throw new Error(`hydration-manifest.json wasm_raw_bytes mismatch (${core.wasm_raw_bytes} != ${wasmBuf.length})`);
+    if (hm.splitting_mode === 'wasm-split-deferred' &&
+        (!core.wasm || !core.monolithic_fallback_wasm || !Array.isArray(hm.deferred_chunks) || !hm.deferred_chunks.length)) {
+      throw new Error('Incomplete split hydration manifest');
     }
-    if (core.js_sha256 && core.js_sha256 !== glueSha256) {
-      throw new Error(`hydration-manifest.json js_sha256 mismatch (${core.js_sha256} != ${glueSha256})`);
+    if (hm.deferred_chunks !== undefined && !Array.isArray(hm.deferred_chunks)) {
+      throw new Error('Invalid deferred hydration chunks');
     }
-    if (typeof core.js_raw_bytes === 'number' && core.js_raw_bytes !== glueBuf.length) {
-      throw new Error(`hydration-manifest.json js_raw_bytes mismatch (${core.js_raw_bytes} != ${glueBuf.length})`);
+    const chunkIds = new Set(['core']);
+    for (const chunk of hm.deferred_chunks ?? []) {
+      if (!chunk || typeof chunk.id !== 'string' || !chunk.id || chunkIds.has(chunk.id)) {
+        throw new Error('Invalid or duplicate hydration chunk ID');
+      }
+      chunkIds.add(chunk.id);
+      hydrationChunks.push(validateWasmChunk(distDir, chunk));
     }
+    for (const route of hm.routes ?? []) {
+      for (const id of route.chunks ?? []) {
+        if (!chunkIds.has(id)) throw new Error(`Unknown hydration chunk: ${id}`);
+      }
+    }
+    const coreGlue = readFileSync(manifestAssetPath(distDir, core.js ?? '/wasm/app_lp2.js'));
+    const coreGlueSha256 = createHash('sha256').update(coreGlue).digest('hex');
+    if (core.js_sha256 && core.js_sha256 !== coreGlueSha256) {
+      throw new Error(`hydration-manifest.json js_sha256 mismatch (${core.js_sha256} != ${coreGlueSha256})`);
+    }
+    if (typeof core.js_raw_bytes === 'number' && core.js_raw_bytes !== coreGlue.length) {
+      throw new Error(`hydration-manifest.json js_raw_bytes mismatch (${core.js_raw_bytes} != ${coreGlue.length})`);
+    }
+    hydrationChunks[0].js = { path: core.js ?? '/wasm/app_lp2.js', sha256: coreGlueSha256, bytes: coreGlue.length };
     hydrationManifestChecked = true;
   }
 
@@ -262,6 +332,7 @@ export function validateRealDist(distDir, { expectSpa = true, repoDir = DEFAULT_
     driftedRuntimeFiles,
     allRuntimeJsMatchesRepo: driftedRuntimeFiles.length === 0,
     hydrationManifestChecked,
+    hydrationChunks,
     assetManifestChecked,
   };
 }
@@ -270,6 +341,10 @@ function verifyReceiptAgainstDist(receipt, validation, repoDir) {
   const outputs = receipt?.outputs;
   if (!outputs || typeof outputs !== 'object') {
     throw new Error('bootstrap-receipt.json is missing outputs object');
+  }
+  if (outputs.hydrationChunks !== undefined &&
+      JSON.stringify(outputs.hydrationChunks) !== JSON.stringify(validation.hydrationChunks)) {
+    throw new Error('bootstrap-receipt.json outputs.hydrationChunks mismatch');
   }
   const outputChecks = [
     ['wasmSha256', outputs.wasmSha256, validation.wasmSha256],
