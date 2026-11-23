@@ -187,3 +187,11 @@ adds five pure metadata-admission fixture groups and preserves a separate
 SHA-bound Lean/Python integration patch. The patch uses the official parser and
 compiled import metadata, but is unapplied and uncompiled. The live scanner gap
 remains open until parser, stale-cache, source-inventory and replay acceptance.
+
+The [official storage-driver context follow-up](storage-official-driver-capability-context.md)
+reproduces configured persistence/worker claims despite unconditional in-memory,
+main-thread execution. The bounded JS repair downgrades those contradictions and
+rejects volatile resolver paths for persistent named databases. Five controlled
+Node groups and 11 web contract cases pass; the real engine is explicitly
+skipped locally. Hosted real-provider re-acceptance remains pending. Configured
+VFS/persistence/WAL metadata remains caller-declared; no OPFS proof is implied.

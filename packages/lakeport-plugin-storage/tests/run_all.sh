@@ -141,6 +141,10 @@ run_linux_gate() {
 run_web_gate() {
   check_resources
   echo "==> [3/5] Web adapter (storage.mjs + sqlite-wasm-driver.mjs) Node.js tests"
+  node --test "$SCRIPT_DIR/test_official_driver_capability.mjs" > "$LOG_DIR/official-driver-capability.log" 2>&1 || {
+    cat "$LOG_DIR/official-driver-capability.log" >&2
+    return 1
+  }
   local wasm_mod="${LAKEPORT_SQLITE_WASM_MODULE:-}"
   if [ -z "$wasm_mod" ] && [ -f "$CACHE_DIR/wasm-sqlite/node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs" ]; then
     wasm_mod="$CACHE_DIR/wasm-sqlite/node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs"
