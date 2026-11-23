@@ -30,7 +30,7 @@
 #define LP_MAX_PARAMS 256U
 #define LP_MAX_TX_STATEMENTS 256U
 #define LP_MAX_MIGRATIONS 256U
-#define LP_MAX_MIGRATION_VERSION 1000000
+#define LP_MAX_MIGRATION_VERSION 2147483647
 #define LP_MAX_BUSY_TIMEOUT_MS 60000
 
 /* ---------------- Dynamic libsqlite3 ABI ---------------- */
@@ -60,6 +60,8 @@ typedef struct {
     int (*exec)(sqlite3 *, const char *, int (*)(void *, int, char **, char **), void *, char **);
     const char *(*errmsg)(sqlite3 *);
     int (*prepare_v2)(sqlite3 *, const char *, int, sqlite3_stmt **, const char **);
+    int (*stmt_readonly)(sqlite3_stmt *);
+    int (*bind_parameter_count)(sqlite3_stmt *);
     int (*step)(sqlite3_stmt *);
     int (*finalize)(sqlite3_stmt *);
     int (*bind_null)(sqlite3_stmt *, int);
@@ -76,10 +78,16 @@ typedef struct {
     const void *(*column_blob)(sqlite3_stmt *, int);
     int (*column_bytes)(sqlite3_stmt *, int);
     int (*changes)(sqlite3 *);
+    int64_t (*changes64)(sqlite3 *);
     int64_t (*last_insert_rowid)(sqlite3 *);
     gboolean available;
     gboolean worker_started;
 } SqliteApi;
+
+typedef struct {
+    sqlite3 *db;
+    gboolean read_only;
+} DbEntry;
 
 /* ---------------- Dynamic libsecret ABI ---------------- */
 typedef struct {
@@ -116,7 +124,7 @@ static SqliteApi g_sql;
 static SecretApi g_sec;
 static gsize g_init_once;
 static GAsyncQueue *g_sql_queue;
-static GHashTable *g_dbs; /* handleId -> sqlite3* */
+static GHashTable *g_dbs; /* handleId -> DbEntry* */
 static guint64 g_db_seq;
 
 /* ---------------- Strict Canonical Integer, Base64 & JSON Parser ---------------- */
@@ -131,13 +139,10 @@ struct JVal {
     gboolean is_canonical_int64;
     char *raw_num;
     char *str;
+    gsize str_len;
     GPtrArray *arr;
     GHashTable *obj;
 };
-
-static gboolean is_js_safe_int64(int64_t v) {
-    return v >= LP_JS_SAFE_INT_MIN && v <= LP_JS_SAFE_INT_MAX;
-}
 
 /* Parse strict canonical decimal signed 64-bit integer:
  * Grammar: "0" | "-"? [1-9][0-9]{0,18}
@@ -231,7 +236,23 @@ static void skip_ws(const char **p) {
     while (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n') (*p)++;
 }
 
-static char *parse_jstr(const char **p) {
+static gboolean parse_hex4(const char **p, uint32_t *out) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = **p;
+        uint32_t d;
+        if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+        else return FALSE;
+        v = (v << 4) | d;
+        (*p)++;
+    }
+    *out = v;
+    return TRUE;
+}
+
+static char *parse_jstr(const char **p, gsize *out_len) {
     if (**p != '"') return NULL;
     (*p)++;
     GString *s = g_string_new(NULL);
@@ -245,6 +266,7 @@ static char *parse_jstr(const char **p) {
             (*p)++;
             char c = **p;
             if (!c) { g_string_free(s, TRUE); return NULL; }
+            (*p)++;
             if (c == '"' || c == '\\' || c == '/') g_string_append_c(s, c);
             else if (c == 'b') g_string_append_c(s, '\b');
             else if (c == 'f') g_string_append_c(s, '\f');
@@ -252,16 +274,28 @@ static char *parse_jstr(const char **p) {
             else if (c == 'r') g_string_append_c(s, '\r');
             else if (c == 't') g_string_append_c(s, '\t');
             else if (c == 'u') {
-                char hex[5] = {0};
-                for (int i = 0; i < 4; i++) {
-                    (*p)++;
-                    if (!g_ascii_isxdigit(**p)) { g_string_free(s, TRUE); return NULL; }
-                    hex[i] = **p;
+                uint32_t u1 = 0;
+                if (!parse_hex4(p, &u1)) { g_string_free(s, TRUE); return NULL; }
+                if (u1 >= 0xD800 && u1 <= 0xDBFF) {
+                    if ((*p)[0] != '\\' || (*p)[1] != 'u') {
+                        g_string_free(s, TRUE);
+                        return NULL;
+                    }
+                    *p += 2;
+                    uint32_t u2 = 0;
+                    if (!parse_hex4(p, &u2) || u2 < 0xDC00 || u2 > 0xDFFF) {
+                        g_string_free(s, TRUE);
+                        return NULL;
+                    }
+                    gunichar cp = (gunichar)(0x10000U + ((u1 - 0xD800U) << 10) + (u2 - 0xDC00U));
+                    g_string_append_unichar(s, cp);
+                } else if (u1 >= 0xDC00 && u1 <= 0xDFFF) {
+                    g_string_free(s, TRUE);
+                    return NULL;
+                } else {
+                    g_string_append_unichar(s, (gunichar)u1);
                 }
-                gunichar u = (gunichar)strtoul(hex, NULL, 16);
-                g_string_append_unichar(s, u);
             } else { g_string_free(s, TRUE); return NULL; }
-            (*p)++;
         } else {
             g_string_append_c(s, **p);
             (*p)++;
@@ -269,6 +303,11 @@ static char *parse_jstr(const char **p) {
     }
     if (**p != '"') { g_string_free(s, TRUE); return NULL; }
     (*p)++;
+    if (!g_utf8_validate(s->str, (gssize)s->len, NULL)) {
+        g_string_free(s, TRUE);
+        return NULL;
+    }
+    if (out_len) *out_len = s->len;
     return g_string_free(s, FALSE);
 }
 
@@ -328,10 +367,11 @@ static JVal *parse_jval(const char **p, int depth) {
     skip_ws(p);
     if (!**p) return NULL;
     if (**p == '"') {
-        char *s = parse_jstr(p);
+        gsize slen = 0;
+        char *s = parse_jstr(p, &slen);
         if (!s) return NULL;
         JVal *v = g_new0(JVal, 1);
-        v->kind = J_STR; v->str = s;
+        v->kind = J_STR; v->str = s; v->str_len = slen;
         return v;
     }
     if (**p == '{') {
@@ -343,14 +383,18 @@ static JVal *parse_jval(const char **p, int depth) {
         if (**p == '}') { (*p)++; return v; }
         while (**p) {
             skip_ws(p);
-            char *k = parse_jstr(p);
+            gsize klen = 0;
+            char *k = parse_jstr(p, &klen);
             if (!k) { jval_free(v); return NULL; }
+            if (memchr(k, '\0', klen) != NULL || g_hash_table_contains(v->obj, k)) {
+                g_free(k); jval_free(v); return NULL;
+            }
             skip_ws(p);
             if (**p != ':') { g_free(k); jval_free(v); return NULL; }
             (*p)++;
             JVal *val = parse_jval(p, depth + 1);
             if (!val) { g_free(k); jval_free(v); return NULL; }
-            g_hash_table_replace(v->obj, k, val);
+            g_hash_table_insert(v->obj, k, val);
             skip_ws(p);
             if (**p == ',') { (*p)++; continue; }
             if (**p == '}') { (*p)++; return v; }
@@ -402,27 +446,35 @@ static JVal *jget(JVal *obj, const char *k) {
 
 static const char *jstr(JVal *obj, const char *k) {
     JVal *v = jget(obj, k);
-    return (v && v->kind == J_STR) ? v->str : NULL;
+    if (!v || v->kind != J_STR) return NULL;
+    if (memchr(v->str, '\0', v->str_len) != NULL) return NULL;
+    return v->str;
 }
 
-static void jappend_escaped(GString *out, const char *s) {
+static void jappend_escaped_len(GString *out, const char *s, gsize len) {
     g_string_append_c(out, '"');
     if (s) {
-        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-            if (*p == '"') g_string_append(out, "\\\"");
-            else if (*p == '\\') g_string_append(out, "\\\\");
-            else if (*p == '\n') g_string_append(out, "\\n");
-            else if (*p == '\r') g_string_append(out, "\\r");
-            else if (*p == '\t') g_string_append(out, "\\t");
-            else if (*p < 32) g_string_append_printf(out, "\\u%04x", *p);
-            else g_string_append_c(out, (char)*p);
+        const unsigned char *p = (const unsigned char *)s;
+        for (gsize i = 0; i < len; i++) {
+            if (p[i] == '"') g_string_append(out, "\\\"");
+            else if (p[i] == '\\') g_string_append(out, "\\\\");
+            else if (p[i] == '\n') g_string_append(out, "\\n");
+            else if (p[i] == '\r') g_string_append(out, "\\r");
+            else if (p[i] == '\t') g_string_append(out, "\\t");
+            else if (p[i] < 32) g_string_append_printf(out, "\\u%04x", p[i]);
+            else g_string_append_c(out, (char)p[i]);
         }
     }
     g_string_append_c(out, '"');
 }
 
+static void jappend_escaped(GString *out, const char *s) {
+    jappend_escaped_len(out, s, s ? strlen(s) : 0);
+}
+
 static gboolean valid_ident(const char *s) {
     if (!s || !*s) return FALSE;
+    if (!strcmp(s, ".")) return FALSE;
     size_t n = strlen(s);
     if (n > 64 || strstr(s, "..")) return FALSE;
     for (size_t i = 0; i < n; i++) {
@@ -469,6 +521,7 @@ typedef struct {
     int64_t i64;
     double d;
     const char *text;
+    gsize text_len;
     guchar *blob;
     gsize blob_len;
 } LpParam;
@@ -526,15 +579,11 @@ static gboolean decode_params_checked(JVal *params, int wire_version, LpParam **
             }
             JVal *vv = jget(p, "v");
             if (!vv || vv->kind != J_NUM || !vv->is_canonical_int64) {
-                *err_out = g_strdup_printf("param %u 'int' requires canonical JSON integer token", i);
+                *err_out = g_strdup_printf("param %u 'int' requires canonical signed 64-bit JSON integer token", i);
                 lp_params_free(arr, n);
                 return FALSE;
             }
-            if (!is_js_safe_int64(vv->i64)) {
-                *err_out = g_strdup_printf("param %u integer exceeds V1 IEEE-754 safe range [-2^53+1, 2^53-1]; use v2 wire", i);
-                lp_params_free(arr, n);
-                return FALSE;
-            }
+            /* Native Linux preserves full exact signed 64-bit on V1 (v1IntegerDomain = "int64"). */
             arr[i].kind = LP_VAL_INT64;
             arr[i].i64 = vv->i64;
         } else if (!strcmp(t, "int64")) {
@@ -544,7 +593,7 @@ static gboolean decode_params_checked(JVal *params, int wire_version, LpParam **
                 return FALSE;
             }
             JVal *vv = jget(p, "v");
-            if (!vv || vv->kind != J_STR) {
+            if (!vv || vv->kind != J_STR || memchr(vv->str, '\0', vv->str_len) != NULL) {
                 *err_out = g_strdup_printf("param %u 'int64' requires canonical decimal string 'v'", i);
                 lp_params_free(arr, n);
                 return FALSE;
@@ -575,9 +624,11 @@ static gboolean decode_params_checked(JVal *params, int wire_version, LpParam **
             }
             arr[i].kind = LP_VAL_TEXT;
             arr[i].text = vv->str;
+            arr[i].text_len = vv->str_len;
         } else if (!strcmp(t, "blob")) {
             JVal *vv = jget(p, "v");
-            if (!vv || vv->kind != J_STR || !valid_strict_base64(vv->str)) {
+            if (!vv || vv->kind != J_STR || memchr(vv->str, '\0', vv->str_len) != NULL ||
+                !valid_strict_base64(vv->str)) {
                 *err_out = g_strdup_printf("param %u 'blob' requires valid base64 string 'v'", i);
                 lp_params_free(arr, n);
                 return FALSE;
@@ -603,6 +654,11 @@ static gboolean decode_params_checked(JVal *params, int wire_version, LpParam **
 }
 
 static gboolean bind_validated_params(sqlite3_stmt *stmt, const LpParam *params, guint nparams, char **err_out) {
+    int expected = g_sql.bind_parameter_count(stmt);
+    if (expected != (int)nparams) {
+        *err_out = g_strdup_printf("SQLite parameter count mismatch: statement expects %d, got %u", expected, nparams);
+        return FALSE;
+    }
     for (guint i = 0; i < nparams; i++) {
         int idx = (int)i + 1;
         int rc = LP_SQLITE_OK;
@@ -617,7 +673,7 @@ static gboolean bind_validated_params(sqlite3_stmt *stmt, const LpParam *params,
                 rc = g_sql.bind_double(stmt, idx, params[i].d);
                 break;
             case LP_VAL_TEXT:
-                rc = g_sql.bind_text(stmt, idx, params[i].text ? params[i].text : "", -1, LP_SQLITE_TRANSIENT);
+                rc = g_sql.bind_text(stmt, idx, params[i].text ? params[i].text : "", (int)params[i].text_len, LP_SQLITE_TRANSIENT);
                 break;
             case LP_VAL_BLOB:
                 rc = g_sql.bind_blob(stmt, idx,
@@ -645,29 +701,63 @@ static gboolean validate_sql_text(const char *sql, char **err_out) {
     return TRUE;
 }
 
-static gboolean format_exec_result_json(GString *out, int wire_version, int changes, int64_t rowid, char **err_out) {
-    int64_t ch64 = (int64_t)changes;
-    if (ch64 < 0) {
+static gboolean tail_is_empty(const char *tail) {
+    if (!tail) return TRUE;
+    while (*tail) {
+        if (*tail != ' ' && *tail != '\t' && *tail != '\r' && *tail != '\n' && *tail != ';') {
+            return FALSE;
+        }
+        tail++;
+    }
+    return TRUE;
+}
+
+static gboolean sql_contains_query_only_pragma(const char *sql) {
+    if (!sql) return FALSE;
+    char *lower = g_ascii_strdown(sql, -1);
+    gboolean found = strstr(lower, "query_only") != NULL;
+    g_free(lower);
+    return found;
+}
+
+static gboolean prepare_single_stmt(sqlite3 *db, const char *sql, sqlite3_stmt **out_stmt, char **err_out) {
+    const char *tail = NULL;
+    sqlite3_stmt *stmt = NULL;
+    if (g_sql.prepare_v2(db, sql, -1, &stmt, &tail) != LP_SQLITE_OK) {
+        *err_out = g_strdup(g_sql.errmsg(db));
+        return FALSE;
+    }
+    if (!stmt) {
+        *err_out = g_strdup("empty SQL statement");
+        return FALSE;
+    }
+    if (!tail_is_empty(tail)) {
+        g_sql.finalize(stmt);
+        *err_out = g_strdup("multi-statement SQL is not permitted in single-statement query/exec");
+        return FALSE;
+    }
+    *out_stmt = stmt;
+    return TRUE;
+}
+
+static gboolean format_exec_result_json(GString *out, int wire_version, int64_t changes, int64_t rowid, char **err_out) {
+    if (changes < 0) {
         *err_out = g_strdup("SQLite reported negative changes count");
         return FALSE;
     }
     if (wire_version == 1) {
-        if (!is_js_safe_int64(ch64) || !is_js_safe_int64(rowid)) {
-            *err_out = g_strdup("V1_RESULT_UNREPRESENTABLE: changes or lastInsertRowId exceeds IEEE-754 safe integer range; use v2 wire");
-            return FALSE;
-        }
-        g_string_append_printf(out, "{\"changes\":%" PRId64 ",\"lastInsertRowId\":%" PRId64 "}", ch64, rowid);
+        /* Native Linux preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64"). */
+        g_string_append_printf(out, "{\"changes\":%" PRId64 ",\"lastInsertRowId\":%" PRId64 "}", changes, rowid);
     } else {
-        g_string_append_printf(out, "{\"changes\":\"%" PRId64 "\",\"lastInsertRowId\":\"%" PRId64 "\"}", ch64, rowid);
+        g_string_append_printf(out, "{\"changes\":\"%" PRId64 "\",\"lastInsertRowId\":\"%" PRId64 "\"}", changes, rowid);
     }
     return TRUE;
 }
 
 static gboolean exec_validated(sqlite3 *db, const char *sql, const LpParam *params, guint nparams,
-                               int *changes, int64_t *rowid, char **err_out) {
+                               int64_t *changes, int64_t *rowid, char **err_out) {
     sqlite3_stmt *stmt = NULL;
-    if (g_sql.prepare_v2(db, sql, -1, &stmt, NULL) != LP_SQLITE_OK) {
-        *err_out = g_strdup(g_sql.errmsg(db));
+    if (!prepare_single_stmt(db, sql, &stmt, err_out)) {
         return FALSE;
     }
     if (!bind_validated_params(stmt, params, nparams, err_out)) {
@@ -675,12 +765,15 @@ static gboolean exec_validated(sqlite3 *db, const char *sql, const LpParam *para
         return FALSE;
     }
     int rc = g_sql.step(stmt);
+    while (rc == LP_SQLITE_ROW) {
+        rc = g_sql.step(stmt);
+    }
     g_sql.finalize(stmt);
-    if (rc != LP_SQLITE_DONE && rc != LP_SQLITE_ROW) {
+    if (rc != LP_SQLITE_DONE) {
         *err_out = g_strdup(g_sql.errmsg(db));
         return FALSE;
     }
-    *changes = g_sql.changes(db);
+    *changes = g_sql.changes64 ? g_sql.changes64(db) : (int64_t)g_sql.changes(db);
     *rowid = g_sql.last_insert_rowid(db);
     return TRUE;
 }
@@ -766,8 +859,11 @@ static gpointer sqlite_worker(gpointer unused) {
                     } else if (wal && strcmp(db_name, ":memory:")) {
                         g_sql.exec(db, "PRAGMA journal_mode = WAL;", NULL, NULL, NULL);
                     }
+                    DbEntry *entry = g_new0(DbEntry, 1);
+                    entry->db = db;
+                    entry->read_only = ro;
                     char *hid = g_strdup_printf("linux-db-%" G_GUINT64_FORMAT, ++g_db_seq);
-                    g_hash_table_insert(g_dbs, hid, db);
+                    g_hash_table_insert(g_dbs, hid, entry);
                     GString *out = g_string_new("{\"handleId\":");
                     jappend_escaped(out, hid);
                     g_string_append_c(out, '}');
@@ -780,8 +876,9 @@ static gpointer sqlite_worker(gpointer unused) {
             if (!hid || !*hid) {
                 lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, "invalid handleId", 16);
             } else {
-                sqlite3 *db = g_hash_table_lookup(g_dbs, hid);
-                if (db) {
+                DbEntry *entry = g_hash_table_lookup(g_dbs, hid);
+                if (entry) {
+                    sqlite3 *db = entry->db;
                     g_hash_table_remove(g_dbs, hid);
                     g_sql.close_v2(db);
                 }
@@ -789,7 +886,9 @@ static gpointer sqlite_worker(gpointer unused) {
             }
         } else {
             const char *hid = jstr(root, "handleId");
-            sqlite3 *db = (hid && *hid) ? g_hash_table_lookup(g_dbs, hid) : NULL;
+            DbEntry *entry = (hid && *hid) ? g_hash_table_lookup(g_dbs, hid) : NULL;
+            sqlite3 *db = entry ? entry->db : NULL;
+            gboolean is_ro = entry ? entry->read_only : FALSE;
             if (!db) {
                 lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_UNAVAILABLE, "unknown handleId", 16);
             } else if (query_wv > 0) {
@@ -802,12 +901,23 @@ static gpointer sqlite_worker(gpointer unused) {
                     lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, verr, strlen(verr));
                     g_free(verr);
                     lp_params_free(params, nparams);
+                } else if (is_ro && sql_contains_query_only_pragma(sql)) {
+                    lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR,
+                        "readOnly handle rejected query_only PRAGMA", 42);
+                    lp_params_free(params, nparams);
                 } else {
                     sqlite3_stmt *stmt = NULL;
-                    if (g_sql.prepare_v2(db, sql, -1, &stmt, NULL) != LP_SQLITE_OK) {
-                        const char *msg = g_sql.errmsg(db);
+                    char *perr = NULL;
+                    if (!prepare_single_stmt(db, sql, &stmt, &perr)) {
+                        const char *msg = perr ? perr : g_sql.errmsg(db);
                         lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, msg, strlen(msg));
+                        g_free(perr);
                         lp_params_free(params, nparams);
+                    } else if (is_ro && g_sql.stmt_readonly(stmt) == 0) {
+                        g_sql.finalize(stmt);
+                        lp_params_free(params, nparams);
+                        lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR,
+                            "readOnly handle rejected non-readonly SQL statement", 51);
                     } else {
                         char *berr = NULL;
                         if (!bind_validated_params(stmt, params, nparams, &berr)) {
@@ -838,11 +948,7 @@ static gpointer sqlite_worker(gpointer unused) {
                                     if (ct == LP_SQLITE_INTEGER) {
                                         int64_t iv = g_sql.column_int64(stmt, i);
                                         if (query_wv == 1) {
-                                            if (!is_js_safe_int64(iv)) {
-                                                encode_ok = FALSE;
-                                                encode_err = g_strdup("V1_INT_OUT_OF_SAFE_RANGE: SQLite integer result exceeds IEEE-754 safe range; use sqlite.query.v2");
-                                                break;
-                                            }
+                                            /* Native Linux preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64"). */
                                             g_string_append_printf(out, "{\"t\":\"int\",\"v\":%" PRId64 "}", iv);
                                         } else {
                                             g_string_append_printf(out, "{\"t\":\"int64\",\"v\":\"%" PRId64 "\"}", iv);
@@ -854,13 +960,15 @@ static gpointer sqlite_worker(gpointer unused) {
                                             encode_err = g_strdup("SQLite returned non-finite REAL value unrepresentable in JSON");
                                             break;
                                         }
+                                        if (dv == 0.0) dv = 0.0; /* normalize -0.0 */
                                         char nbuf[G_ASCII_DTOSTR_BUF_SIZE];
                                         g_ascii_dtostr(nbuf, sizeof(nbuf), dv);
                                         g_string_append_printf(out, "{\"t\":\"real\",\"v\":%s}", nbuf);
                                     } else if (ct == LP_SQLITE_TEXT) {
                                         const unsigned char *txt = g_sql.column_text(stmt, i);
+                                        int tlen = g_sql.column_bytes(stmt, i);
                                         g_string_append(out, "{\"t\":\"text\",\"v\":");
-                                        jappend_escaped(out, txt ? (const char *)txt : "");
+                                        jappend_escaped_len(out, txt ? (const char *)txt : "", (tlen > 0) ? (gsize)tlen : 0);
                                         g_string_append_c(out, '}');
                                     } else if (ct == LP_SQLITE_BLOB) {
                                         int blen = g_sql.column_bytes(stmt, i);
@@ -903,8 +1011,12 @@ static gpointer sqlite_worker(gpointer unused) {
                     lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, verr, strlen(verr));
                     g_free(verr);
                     lp_params_free(params, nparams);
+                } else if (is_ro) {
+                    lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR,
+                        "attempt to execute write on readOnly sqlite handle", 50);
+                    lp_params_free(params, nparams);
                 } else {
-                    int changes = 0; int64_t rowid = 0; char *err = NULL;
+                    int64_t changes = 0; int64_t rowid = 0; char *err = NULL;
                     if (!exec_validated(db, sql, params, nparams, &changes, &rowid, &err)) {
                         const char *m = err ? err : "exec failed";
                         lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, strlen(m));
@@ -914,8 +1026,8 @@ static gpointer sqlite_worker(gpointer unused) {
                         char *ferr = NULL;
                         if (!format_exec_result_json(res, exec_wv, changes, rowid, &ferr)) {
                             char *honest = g_strdup_printf(
-                                "V1_RESULT_UNREPRESENTABLE_EFFECT_COMMITTED: statement committed on SQLite, but result cannot be losslessly represented on V1 wire (%s)",
-                                ferr ? ferr : "out of range");
+                                "EFFECT_OUTCOME_UNKNOWN_OR_COMMITTED: statement executed, but result formatting failed (%s)",
+                                ferr ? ferr : "error");
                             lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, honest, strlen(honest));
                             g_free(honest);
                             g_free(ferr);
@@ -930,6 +1042,9 @@ static gpointer sqlite_worker(gpointer unused) {
                 JVal *stmts = jget(root, "statements");
                 if (!stmts || stmts->kind != J_ARR || stmts->arr->len > LP_MAX_TX_STATEMENTS) {
                     lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, "invalid statements array", 24);
+                } else if (is_ro) {
+                    lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR,
+                        "attempt to execute transaction on readOnly sqlite handle", 56);
                 } else {
                     /* Pre-validate EVERY statement and parameter BEFORE BEGIN IMMEDIATE */
                     guint nstmts = stmts->arr->len;
@@ -964,7 +1079,7 @@ static gpointer sqlite_worker(gpointer unused) {
                         gboolean ok = TRUE;
                         char *err = NULL;
                         for (guint i = 0; i < nstmts; i++) {
-                            int changes = 0; int64_t rowid = 0;
+                            int64_t changes = 0; int64_t rowid = 0;
                             if (!exec_validated(db, sqls[i], param_lists[i], param_counts[i], &changes, &rowid, &err)) {
                                 ok = FALSE;
                                 break;
@@ -975,13 +1090,34 @@ static gpointer sqlite_worker(gpointer unused) {
                                 break;
                             }
                         }
-                        if (ok && g_sql.exec(db, "COMMIT;", NULL, NULL, NULL) == LP_SQLITE_OK) {
+                        if (ok) {
                             g_string_append(out, "]}");
-                            lakeport_plugin_resolve(task->call_id, out->str, out->len);
+                            if (g_sql.exec(db, "COMMIT;", NULL, NULL, NULL) == LP_SQLITE_OK) {
+                                lakeport_plugin_resolve(task->call_id, out->str, out->len);
+                            } else {
+                                char *commit_err = g_strdup(g_sql.errmsg(db));
+                                g_sql.exec(db, "ROLLBACK;", NULL, NULL, NULL);
+                                char *msg = g_strdup_printf(
+                                    "EFFECT_OUTCOME_UNKNOWN: COMMIT failed; commit state is unknown (%s)",
+                                    commit_err ? commit_err : "commit error");
+                                lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, msg, strlen(msg));
+                                g_free(msg);
+                                g_free(commit_err);
+                            }
                         } else {
-                            g_sql.exec(db, "ROLLBACK;", NULL, NULL, NULL);
-                            const char *m = err ? err : g_sql.errmsg(db);
-                            lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, strlen(m));
+                            char *fail_err = err ? g_strdup(err) : g_strdup(g_sql.errmsg(db));
+                            int rb_rc = g_sql.exec(db, "ROLLBACK;", NULL, NULL, NULL);
+                            if (rb_rc != LP_SQLITE_OK) {
+                                char *msg = g_strdup_printf(
+                                    "EFFECT_OUTCOME_UNKNOWN: transaction failed and ROLLBACK failed (%s)",
+                                    fail_err ? fail_err : "error");
+                                lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, msg, strlen(msg));
+                                g_free(msg);
+                            } else {
+                                const char *m = fail_err ? fail_err : "transaction failed";
+                                lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, strlen(m));
+                            }
+                            g_free(fail_err);
                         }
                         g_free(err);
                         g_string_free(out, TRUE);
@@ -995,6 +1131,9 @@ static gpointer sqlite_worker(gpointer unused) {
                 JVal *migs = jget(root, "migrations");
                 if (!migs || migs->kind != J_ARR || migs->arr->len > LP_MAX_MIGRATIONS) {
                     lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, "invalid migrations array", 24);
+                } else if (is_ro) {
+                    lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR,
+                        "attempt to migrate readOnly sqlite handle", 41);
                 } else {
                     /* Pre-validate migration plan before executing anything */
                     gboolean plan_ok = TRUE;
@@ -1004,12 +1143,28 @@ static gpointer sqlite_worker(gpointer unused) {
                         JVal *m = g_ptr_array_index(migs->arr, i);
                         if (!m || m->kind != J_OBJ) { plan_ok = FALSE; plan_err = g_strdup("migration must be object"); break; }
                         JVal *vv = jget(m, "version");
+                        JVal *nm = jget(m, "name");
                         JVal *sts = jget(m, "statements");
                         if (!vv || vv->kind != J_NUM || !vv->is_canonical_int64 ||
                             vv->i64 <= 0 || vv->i64 > LP_MAX_MIGRATION_VERSION || vv->i64 <= last_ver) {
                             plan_ok = FALSE;
-                            plan_err = g_strdup("migration versions must be strictly ascending integers in 1..1000000");
+                            plan_err = g_strdup("migration versions must be strictly ascending integers in 1..2147483647");
                             break;
+                        }
+                        if (mig_wv == 2) {
+                            const char *nm_s = jstr(m, "name");
+                            if (!nm_s || !*nm_s) {
+                                plan_ok = FALSE;
+                                plan_err = g_strdup("migration name must be a non-empty string on wire v2");
+                                break;
+                            }
+                        } else if (nm) {
+                            const char *nm_s = jstr(m, "name");
+                            if (!nm_s || !*nm_s) {
+                                plan_ok = FALSE;
+                                plan_err = g_strdup("migration name, when provided on wire v1, must be a non-empty string");
+                                break;
+                            }
                         }
                         last_ver = vv->i64;
                         if (!sts || sts->kind != J_ARR || sts->arr->len == 0) {
@@ -1019,7 +1174,8 @@ static gpointer sqlite_worker(gpointer unused) {
                         }
                         for (guint k = 0; k < sts->arr->len; k++) {
                             JVal *sv = g_ptr_array_index(sts->arr, k);
-                            if (!sv || sv->kind != J_STR || !validate_sql_text(sv->str, &plan_err)) {
+                            if (!sv || sv->kind != J_STR || memchr(sv->str, '\0', sv->str_len) != NULL ||
+                                !validate_sql_text(sv->str, &plan_err)) {
                                 plan_ok = FALSE;
                                 if (!plan_err) plan_err = g_strdup("migration statement must be non-empty string");
                                 break;
@@ -1030,59 +1186,86 @@ static gpointer sqlite_worker(gpointer unused) {
                         lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, plan_err, strlen(plan_err));
                         g_free(plan_err);
                     } else {
-                        int prev = 0;
+                        int64_t prev64 = -1;
                         sqlite3_stmt *vstmt = NULL;
-                        if (g_sql.prepare_v2(db, "PRAGMA user_version;", -1, &vstmt, NULL) == LP_SQLITE_OK) {
-                            if (g_sql.step(vstmt) == LP_SQLITE_ROW) prev = (int)g_sql.column_int64(vstmt, 0);
+                        gboolean ver_ok = FALSE;
+                        if (g_sql.prepare_v2(db, "PRAGMA user_version;", -1, &vstmt, NULL) == LP_SQLITE_OK && vstmt) {
+                            if (g_sql.step(vstmt) == LP_SQLITE_ROW) {
+                                prev64 = g_sql.column_int64(vstmt, 0);
+                                ver_ok = (prev64 >= 0 && prev64 <= LP_MAX_MIGRATION_VERSION);
+                            }
                             g_sql.finalize(vstmt);
                         }
-                        int cur = prev;
-                        GString *applied = g_string_new("[");
-                        gboolean first_a = TRUE, ok = TRUE;
-                        const char *err_msg = NULL;
-                        for (guint i = 0; i < migs->arr->len && ok; i++) {
-                            JVal *m = g_ptr_array_index(migs->arr, i);
-                            JVal *vv = jget(m, "version");
-                            JVal *sts = jget(m, "statements");
-                            int v = (int)vv->i64;
-                            if (v <= cur) continue;
-                            if (g_sql.exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != LP_SQLITE_OK) {
-                                ok = FALSE; err_msg = g_sql.errmsg(db); break;
-                            }
-                            for (guint k = 0; k < sts->arr->len && ok; k++) {
-                                JVal *sv = g_ptr_array_index(sts->arr, k);
-                                if (g_sql.exec(db, sv->str, NULL, NULL, NULL) != LP_SQLITE_OK) {
-                                    ok = FALSE; err_msg = g_sql.errmsg(db);
-                                }
-                            }
-                            if (ok) {
-                                char *pv = g_strdup_printf("PRAGMA user_version = %d;", v);
-                                if (g_sql.exec(db, pv, NULL, NULL, NULL) != LP_SQLITE_OK ||
-                                    g_sql.exec(db, "COMMIT;", NULL, NULL, NULL) != LP_SQLITE_OK) {
-                                    ok = FALSE; err_msg = g_sql.errmsg(db);
-                                }
-                                g_free(pv);
-                            }
-                            if (!ok) {
-                                g_sql.exec(db, "ROLLBACK;", NULL, NULL, NULL);
-                            } else {
-                                cur = v;
-                                if (!first_a) g_string_append_c(applied, ',');
-                                first_a = FALSE;
-                                g_string_append_printf(applied, "%d", v);
-                            }
-                        }
-                        g_string_append_c(applied, ']');
-                        if (ok) {
-                            char *res = g_strdup_printf("{\"previousVersion\":%d,\"currentVersion\":%d,\"appliedVersions\":%s}",
-                                prev, cur, applied->str);
-                            lakeport_plugin_resolve(task->call_id, res, strlen(res));
-                            g_free(res);
+                        if (!ver_ok) {
+                            const char *m = g_sql.errmsg(db);
+                            lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR,
+                                (m && *m) ? m : "failed to read valid PRAGMA user_version",
+                                (m && *m) ? strlen(m) : 38);
                         } else {
-                            const char *m = err_msg ? err_msg : "migration failed";
-                            lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, strlen(m));
+                            int prev = (int)prev64;
+                            int cur = prev;
+                            GString *applied = g_string_new("[");
+                            gboolean first_a = TRUE, ok = TRUE;
+                            char *err_msg = NULL;
+                            for (guint i = 0; i < migs->arr->len && ok; i++) {
+                                JVal *m = g_ptr_array_index(migs->arr, i);
+                                JVal *vv = jget(m, "version");
+                                JVal *sts = jget(m, "statements");
+                                int v = (int)vv->i64;
+                                if (v <= cur) continue;
+                                if (g_sql.exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != LP_SQLITE_OK) {
+                                    ok = FALSE; err_msg = g_strdup(g_sql.errmsg(db)); break;
+                                }
+                                for (guint k = 0; k < sts->arr->len && ok; k++) {
+                                    JVal *sv = g_ptr_array_index(sts->arr, k);
+                                    if (g_sql.exec(db, sv->str, NULL, NULL, NULL) != LP_SQLITE_OK) {
+                                        ok = FALSE; err_msg = g_strdup(g_sql.errmsg(db));
+                                    }
+                                }
+                                if (ok) {
+                                    char *pv = g_strdup_printf("PRAGMA user_version = %d;", v);
+                                    if (g_sql.exec(db, pv, NULL, NULL, NULL) != LP_SQLITE_OK) {
+                                        ok = FALSE; err_msg = g_strdup(g_sql.errmsg(db));
+                                    }
+                                    g_free(pv);
+                                }
+                                if (!ok) {
+                                    int rb_rc = g_sql.exec(db, "ROLLBACK;", NULL, NULL, NULL);
+                                    if (rb_rc != LP_SQLITE_OK) {
+                                        char *wrapped = g_strdup_printf("EFFECT_OUTCOME_UNKNOWN: migration v%d failed and ROLLBACK failed (%s)",
+                                            v, err_msg ? err_msg : "error");
+                                        g_free(err_msg);
+                                        err_msg = wrapped;
+                                    }
+                                } else {
+                                    if (g_sql.exec(db, "COMMIT;", NULL, NULL, NULL) != LP_SQLITE_OK) {
+                                        ok = FALSE;
+                                        char *ce = g_strdup(g_sql.errmsg(db));
+                                        g_sql.exec(db, "ROLLBACK;", NULL, NULL, NULL);
+                                        err_msg = g_strdup_printf("EFFECT_OUTCOME_UNKNOWN: migration v%d COMMIT failed (%s)",
+                                            v, ce ? ce : "commit error");
+                                        g_free(ce);
+                                    } else {
+                                        cur = v;
+                                        if (!first_a) g_string_append_c(applied, ',');
+                                        first_a = FALSE;
+                                        g_string_append_printf(applied, "%d", v);
+                                    }
+                                }
+                            }
+                            g_string_append_c(applied, ']');
+                            if (ok) {
+                                char *res = g_strdup_printf("{\"previousVersion\":%d,\"currentVersion\":%d,\"appliedVersions\":%s}",
+                                    prev, cur, applied->str);
+                                lakeport_plugin_resolve(task->call_id, res, strlen(res));
+                                g_free(res);
+                            } else {
+                                const char *m = err_msg ? err_msg : "migration failed";
+                                lakeport_plugin_reject(task->call_id, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, strlen(m));
+                            }
+                            g_free(err_msg);
+                            g_string_free(applied, TRUE);
                         }
-                        g_string_free(applied, TRUE);
                     }
                 }
             } else {
@@ -1099,7 +1282,7 @@ static gpointer sqlite_worker(gpointer unused) {
 
 static void storage_init(void) {
     if (g_once_init_enter(&g_init_once)) {
-        g_dbs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        g_dbs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         g_sql_queue = g_async_queue_new();
 
         g_sql.lib = dlopen("libsqlite3.so.0", RTLD_NOW | RTLD_LOCAL);
@@ -1107,6 +1290,7 @@ static void storage_init(void) {
         if (g_sql.lib) {
             gboolean ok = TRUE;
 #define SLOAD(f, sym) do { void *a = dlsym(g_sql.lib, sym); memcpy(&g_sql.f, &a, sizeof(a)); if (!a) ok = FALSE; } while(0)
+#define SLOAD_OPT(f, sym) do { void *a = dlsym(g_sql.lib, sym); memcpy(&g_sql.f, &a, sizeof(a)); } while(0)
             SLOAD(libversion, "sqlite3_libversion");
             SLOAD(open_v2, "sqlite3_open_v2");
             SLOAD(close_v2, "sqlite3_close_v2");
@@ -1114,6 +1298,8 @@ static void storage_init(void) {
             SLOAD(exec, "sqlite3_exec");
             SLOAD(errmsg, "sqlite3_errmsg");
             SLOAD(prepare_v2, "sqlite3_prepare_v2");
+            SLOAD(stmt_readonly, "sqlite3_stmt_readonly");
+            SLOAD(bind_parameter_count, "sqlite3_bind_parameter_count");
             SLOAD(step, "sqlite3_step");
             SLOAD(finalize, "sqlite3_finalize");
             SLOAD(bind_null, "sqlite3_bind_null");
@@ -1130,7 +1316,9 @@ static void storage_init(void) {
             SLOAD(column_blob, "sqlite3_column_blob");
             SLOAD(column_bytes, "sqlite3_column_bytes");
             SLOAD(changes, "sqlite3_changes");
+            SLOAD_OPT(changes64, "sqlite3_changes64");
             SLOAD(last_insert_rowid, "sqlite3_last_insert_rowid");
+#undef SLOAD_OPT
 #undef SLOAD
             g_sql.available = ok;
         }
@@ -1281,17 +1469,18 @@ static void storage_invoke(uint64_t call_id, const char *method, const char *pay
         jappend_escaped(out, ver ? ver : "");
         g_string_append_printf(out,
             ",\"walSupported\":%s,\"persistent\":%s,\"asyncWorker\":%s,"
-            "\"exactInt64\":%s,\"supportedWireVersions\":%s,"
+            "\"exactInt64\":%s,\"v1IntegerDomain\":\"%s\",\"supportedWireVersions\":%s,"
             "\"capabilityProvenance\":\"%s\",\"unavailabilityReason\":\"%s\",\"note\":",
             ready ? "true" : "false",
             ready ? "true" : "false",
             ready ? "true" : "false",
             ready ? "true" : "false",
+            ready ? "int64" : "safe53",
             ready ? "[1,2]" : "[]",
             ready ? "native_dlopen_verified" : "native_dlopen_unavailable",
             ready ? "" : "libsqlite3_unavailable");
         jappend_escaped(out, ready
-            ? "System libsqlite3 via dlopen on dedicated worker thread (v1 safe-53 + v2 exact int64)"
+            ? "System libsqlite3 via dlopen on dedicated worker thread (v1 native int64 + v2 canonical decimal int64)"
             : "libsqlite3.so not found or worker thread failed to start");
         g_string_append_c(out, '}');
         lakeport_plugin_resolve(call_id, out->str, out->len);

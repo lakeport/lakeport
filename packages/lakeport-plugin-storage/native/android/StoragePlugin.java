@@ -40,10 +40,10 @@ import org.json.JSONObject;
  *       {@code SharedPreferences}.</li>
  *   <li>Embedded SQLite: {@link SQLiteDatabase} executed on a dedicated single-thread
  *       {@link ExecutorService} with strict RFC 8259 JSON token parsing (bypassing
- *       {@code org.json.JSONObject} double coercion), V1 safe-53 fail-closed enforcement, V2
- *       lossless signed 64-bit canonical decimal integer wire encoding, typed parameter binding
- *       for both queries and statements, WAL mode, atomic transactions, and
- *       {@code PRAGMA user_version} migrations.</li>
+ *       {@code org.json.JSONObject} double coercion), native signed 64-bit V1
+ *       ({@code v1IntegerDomain: "int64"}), V2 lossless signed 64-bit canonical decimal
+ *       integer wire encoding, typed parameter binding for both queries and statements,
+ *       WAL mode, atomic transactions, and {@code PRAGMA user_version} migrations.</li>
  * </ul>
  */
 public final class StoragePlugin implements LakeportPlugin {
@@ -58,7 +58,7 @@ public final class StoragePlugin implements LakeportPlugin {
     private static final int MAX_PARAMS = 256;
     private static final int MAX_TX_STATEMENTS = 256;
     private static final int MAX_MIGRATIONS = 256;
-    private static final long MAX_MIGRATION_VERSION = 1_000_000L;
+    private static final long MAX_MIGRATION_VERSION = 2_147_483_647L;
     private static final long MAX_BUSY_TIMEOUT_MS = 60_000L;
 
     private static final int ERR_NOT_IMPLEMENTED = 1;
@@ -66,15 +66,24 @@ public final class StoragePlugin implements LakeportPlugin {
     private static final int ERR_UNAVAILABLE = 4;
     private static final int ERR_RUNTIME = 6;
 
+    private static final class DbEntry {
+        final SQLiteDatabase db;
+        final boolean readOnly;
+        DbEntry(SQLiteDatabase db, boolean readOnly) {
+            this.db = db;
+            this.readOnly = readOnly;
+        }
+    }
+
     private final ExecutorService sqliteExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "lakeport-storage-sqlite");
         t.setDaemon(true);
         return t;
     });
-    private final ConcurrentHashMap<String, SQLiteDatabase> openDbs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, DbEntry> openDbs = new ConcurrentHashMap<>();
     private final AtomicLong dbSeq = new AtomicLong(0);
 
-    private static final class PluginError extends Exception {
+    static final class PluginError extends Exception {
         final int code;
         PluginError(int code, String message) {
             super(message);
@@ -84,7 +93,7 @@ public final class StoragePlugin implements LakeportPlugin {
 
     // ---------------- Strict RFC 8259 JSON & Canonical Int64 Codec ----------------
 
-    private static final class JVal {
+    static final class JVal {
         enum Kind { NULL, BOOL, NUM, STR, ARR, OBJ }
         final Kind kind;
         final boolean boolVal;
@@ -114,7 +123,7 @@ public final class StoragePlugin implements LakeportPlugin {
         }
     }
 
-    private static final class StrictJsonParser {
+    static final class StrictJsonParser {
         private final String s;
         private int pos = 0;
 
@@ -158,6 +167,18 @@ public final class StoragePlugin implements LakeportPlugin {
             return null;
         }
 
+        private int parseHex4() {
+            if (pos + 4 > s.length()) return -1;
+            int code = 0;
+            for (int i = 0; i < 4; i++) {
+                char h = s.charAt(pos++);
+                int d = Character.digit(h, 16);
+                if (d < 0) return -1;
+                code = (code << 4) | d;
+            }
+            return code;
+        }
+
         private String parseString() {
             if (pos >= s.length() || s.charAt(pos) != '"') return null;
             pos++;
@@ -179,19 +200,32 @@ public final class StoragePlugin implements LakeportPlugin {
                         case 'r': sb.append('\r'); break;
                         case 't': sb.append('\t'); break;
                         case 'u':
-                            if (pos + 4 > s.length()) return null;
-                            int code = 0;
-                            for (int i = 0; i < 4; i++) {
-                                char h = s.charAt(pos++);
-                                int d = Character.digit(h, 16);
-                                if (d < 0) return null;
-                                code = (code << 4) | d;
+                            int code = parseHex4();
+                            if (code < 0) return null;
+                            if (code >= 0xD800 && code <= 0xDBFF) {
+                                if (pos + 2 > s.length() || s.charAt(pos) != '\\' || s.charAt(pos + 1) != 'u') {
+                                    return null;
+                                }
+                                pos += 2;
+                                int low = parseHex4();
+                                if (low < 0xDC00 || low > 0xDFFF) return null;
+                                sb.append((char) code);
+                                sb.append((char) low);
+                            } else if (code >= 0xDC00 && code <= 0xDFFF) {
+                                return null;
+                            } else {
+                                sb.append((char) code);
                             }
-                            sb.append((char) code);
                             break;
                         default:
                             return null;
                     }
+                } else if (Character.isHighSurrogate(c)) {
+                    if (pos >= s.length() || !Character.isLowSurrogate(s.charAt(pos))) return null;
+                    sb.append(c);
+                    sb.append(s.charAt(pos++));
+                } else if (Character.isLowSurrogate(c)) {
+                    return null;
                 } else {
                     sb.append(c);
                 }
@@ -259,7 +293,7 @@ public final class StoragePlugin implements LakeportPlugin {
             while (pos < s.length()) {
                 skipWs();
                 String key = parseString();
-                if (key == null) return null;
+                if (key == null || obj.containsKey(key)) return null;
                 skipWs();
                 if (pos >= s.length() || s.charAt(pos) != ':') return null;
                 pos++;
@@ -277,11 +311,11 @@ public final class StoragePlugin implements LakeportPlugin {
         }
     }
 
-    private static boolean isJsSafeInt64(long v) {
+    static boolean isJsSafeInt64(long v) {
         return v >= JS_SAFE_INT_MIN && v <= JS_SAFE_INT_MAX;
     }
 
-    private static Long parseCanonicalInt64(String s) {
+    static Long parseCanonicalInt64(String s) {
         if (s == null || s.isEmpty()) return null;
         if (s.charAt(0) == '0') {
             return s.length() == 1 ? 0L : null;
@@ -322,7 +356,7 @@ public final class StoragePlugin implements LakeportPlugin {
         return -1;
     }
 
-    private static byte[] decodeStrictBase64(String s) {
+    static byte[] decodeStrictBase64(String s) {
         if (s == null) return null;
         if (s.isEmpty()) return new byte[0];
         int n = s.length();
@@ -335,11 +369,22 @@ public final class StoragePlugin implements LakeportPlugin {
         }
         if (pad == 1 && (b64Val(s.charAt(n - 2)) & 0x03) != 0) return null;
         if (pad == 2 && (b64Val(s.charAt(n - 3)) & 0x0F) != 0) return null;
-        try {
-            return Base64.decode(s, Base64.DEFAULT);
-        } catch (IllegalArgumentException e) {
-            return null;
+        int outLen = (n / 4) * 3 - pad;
+        byte[] out = new byte[outLen];
+        int oi = 0;
+        for (int i = 0; i < n; i += 4) {
+            int v0 = b64Val(s.charAt(i));
+            int v1 = b64Val(s.charAt(i + 1));
+            char c2 = s.charAt(i + 2);
+            char c3 = s.charAt(i + 3);
+            int v2 = c2 == '=' ? 0 : b64Val(c2);
+            int v3 = c3 == '=' ? 0 : b64Val(c3);
+            int triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+            out[oi++] = (byte) ((triple >> 16) & 0xFF);
+            if (c2 != '=') out[oi++] = (byte) ((triple >> 8) & 0xFF);
+            if (c3 != '=') out[oi++] = (byte) (triple & 0xFF);
         }
+        return out;
     }
 
     private static String jsonEscape(String s) {
@@ -369,7 +414,7 @@ public final class StoragePlugin implements LakeportPlugin {
 
     // ---------------- Typed SQLite Parameters ----------------
 
-    private static final class BoundParam {
+    static final class BoundParam {
         enum Kind { NULL, INT64, REAL, TEXT, BLOB }
         final Kind kind;
         final long i64;
@@ -392,7 +437,7 @@ public final class StoragePlugin implements LakeportPlugin {
         static BoundParam ofBlob(byte[] b) { return new BoundParam(Kind.BLOB, 0L, 0.0, null, b); }
     }
 
-    private static List<BoundParam> decodeParamsChecked(JVal raw, int wireVersion) throws PluginError {
+    static List<BoundParam> decodeParamsChecked(JVal raw, int wireVersion) throws PluginError {
         List<BoundParam> out = new ArrayList<>();
         if (raw == null) return out;
         if (raw.kind != JVal.Kind.ARR) {
@@ -426,17 +471,18 @@ public final class StoragePlugin implements LakeportPlugin {
                 }
                 Long val = parseCanonicalInt64(vv.strOrNum);
                 if (val == null) {
-                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int' requires canonical JSON integer token");
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int' requires canonical signed 64-bit JSON integer token");
                 }
-                if (!isJsSafeInt64(val)) {
-                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " integer exceeds V1 IEEE-754 safe range [-2^53+1, 2^53-1]; use v2 wire");
-                }
+                // Native Android preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64").
                 out.add(BoundParam.ofInt64(val));
             } else if ("int64".equals(tag)) {
                 if (wireVersion != 2) {
                     throw new PluginError(ERR_INVALID_ARGS, "param " + i + " uses 'int64' tag on v1 wire; negotiate v2 wire");
                 }
                 String str = elem.getString("v");
+                if (str == null || str.indexOf('\0') >= 0) {
+                    throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int64' requires canonical signed 64-bit decimal string");
+                }
                 Long val = parseCanonicalInt64(str);
                 if (val == null) {
                     throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'int64' requires canonical signed 64-bit decimal string");
@@ -465,7 +511,7 @@ public final class StoragePlugin implements LakeportPlugin {
                 out.add(BoundParam.ofText(s));
             } else if ("blob".equals(tag)) {
                 String b64 = elem.getString("v");
-                byte[] decoded = decodeStrictBase64(b64);
+                byte[] decoded = (b64 != null && b64.indexOf('\0') < 0) ? decodeStrictBase64(b64) : null;
                 if (decoded == null) {
                     throw new PluginError(ERR_INVALID_ARGS, "param " + i + " 'blob' requires valid base64 string 'v'");
                 }
@@ -492,13 +538,55 @@ public final class StoragePlugin implements LakeportPlugin {
         }
     }
 
-    private static void validateSqlText(String sql) throws PluginError {
+    static void validateSqlText(String sql) throws PluginError {
         if (sql == null || sql.isEmpty()) {
             throw new PluginError(ERR_INVALID_ARGS, "sql must be a non-empty string");
+        }
+        if (sql.indexOf('\0') >= 0) {
+            throw new PluginError(ERR_INVALID_ARGS, "sql must not contain NUL bytes");
         }
         if (sql.getBytes(StandardCharsets.UTF_8).length > MAX_SQL_BYTES) {
             throw new PluginError(ERR_INVALID_ARGS, "sql exceeds maximum byte size");
         }
+    }
+
+    static boolean isReadOnlySafeQuerySql(String sql) {
+        if (sql == null) return false;
+        String lower = sql.toLowerCase(Locale.US);
+        if (lower.contains("query_only")) return false;
+        // Strip leading ASCII whitespace and SQL comments to inspect the leading statement keyword.
+        int i = 0;
+        int n = lower.length();
+        while (i < n) {
+            char c = lower.charAt(i);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                i++;
+            } else if (c == '-' && i + 1 < n && lower.charAt(i + 1) == '-') {
+                i += 2;
+                while (i < n && lower.charAt(i) != '\n') i++;
+            } else if (c == '/' && i + 1 < n && lower.charAt(i + 1) == '*') {
+                int end = lower.indexOf("*/", i + 2);
+                if (end < 0) return false;
+                i = end + 2;
+            } else {
+                break;
+            }
+        }
+        String rest = lower.substring(i);
+        // Reject mutating PRAGMA assignments (`PRAGMA x = y`) and non-read statement roots.
+        if (rest.startsWith("pragma")) {
+            return !rest.contains("=");
+        }
+        if (rest.startsWith("select") || rest.startsWith("values") || rest.startsWith("explain")) {
+            return true;
+        }
+        if (rest.startsWith("with")) {
+            // Allow read-only CTEs only if they do not contain DML keywords outside quotes.
+            return !rest.contains("insert") && !rest.contains("update") && !rest.contains("delete")
+                && !rest.contains("replace") && !rest.contains("drop") && !rest.contains("alter")
+                && !rest.contains("create");
+        }
+        return false;
     }
 
     private static boolean isTransactionForbiddenSql(String sql) {
@@ -509,17 +597,12 @@ public final class StoragePlugin implements LakeportPlugin {
             s.startsWith("ATTACH") || s.startsWith("DETACH");
     }
 
-    private static String formatExecResultJson(int wireVersion, long changes, long rowId) throws PluginError {
+    static String formatExecResultJson(int wireVersion, long changes, long rowId) throws PluginError {
         if (changes < 0) {
             throw new PluginError(ERR_RUNTIME, "SQLite reported negative changes count");
         }
         if (wireVersion == 1) {
-            if (!isJsSafeInt64(changes) || !isJsSafeInt64(rowId)) {
-                throw new PluginError(
-                    ERR_RUNTIME,
-                    "V1_RESULT_UNREPRESENTABLE: changes or lastInsertRowId exceeds IEEE-754 safe integer range; use v2 wire"
-                );
-            }
+            // Native Android preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64").
             return "{\"changes\":" + changes + ",\"lastInsertRowId\":" + rowId + "}";
         }
         return "{\"changes\":\"" + changes + "\",\"lastInsertRowId\":\"" + rowId + "\"}";
@@ -538,8 +621,8 @@ public final class StoragePlugin implements LakeportPlugin {
         return () -> {};
     }
 
-    private static boolean validNamespace(String ns) {
-        if (ns == null || ns.isEmpty() || ns.length() > 64 || ns.contains("..")) return false;
+    static boolean validNamespace(String ns) {
+        if (ns == null || ns.isEmpty() || ".".equals(ns) || ns.length() > 64 || ns.contains("..")) return false;
         for (int i = 0; i < ns.length(); i++) {
             char c = ns.charAt(i);
             boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -549,7 +632,7 @@ public final class StoragePlugin implements LakeportPlugin {
         return true;
     }
 
-    private static boolean validDbName(String name) {
+    static boolean validDbName(String name) {
         return ":memory:".equals(name) || validNamespace(name);
     }
 
@@ -688,10 +771,11 @@ public final class StoragePlugin implements LakeportPlugin {
                     "\"sqliteVersion\":\"android-system\"," +
                     "\"walSupported\":" + (wal ? "true" : "false") + "," +
                     "\"persistent\":" + (persistent ? "true" : "false") + "," +
-                    "\"asyncWorker\":true,\"exactInt64\":true,\"supportedWireVersions\":[1,2]," +
+                    "\"asyncWorker\":true,\"exactInt64\":true,\"v1IntegerDomain\":\"int64\"," +
+                    "\"supportedWireVersions\":[1,2]," +
                     "\"capabilityProvenance\":\"native_android_sqlite\"," +
                     "\"unavailabilityReason\":\"\"," +
-                    "\"note\":\"android.database.sqlite.SQLiteDatabase on dedicated worker (v1 safe-53 + v2 exact int64)\"}";
+                    "\"note\":\"android.database.sqlite.SQLiteDatabase on dedicated worker (v1 native int64 + v2 exact int64)\"}";
                 cb.resolve(res);
                 return;
             }
@@ -763,25 +847,29 @@ public final class StoragePlugin implements LakeportPlugin {
                     db.enableWriteAheadLogging();
                 }
                 String hid = "android-db-" + dbSeq.incrementAndGet();
-                openDbs.put(hid, db);
+                openDbs.put(hid, new DbEntry(db, readOnly));
                 cb.resolve("{\"handleId\":" + jsonEscape(hid) + "}");
                 return;
             }
             String hid = root.getString("handleId");
             if (closeWv > 0) {
                 if (hid == null || hid.isEmpty()) { cb.reject(ERR_INVALID_ARGS, "invalid handleId"); return; }
-                SQLiteDatabase removed = openDbs.remove(hid);
-                if (removed != null) removed.close();
+                DbEntry removed = openDbs.remove(hid);
+                if (removed != null) removed.db.close();
                 cb.resolve("1");
                 return;
             }
-            SQLiteDatabase db = (hid != null && !hid.isEmpty()) ? openDbs.get(hid) : null;
-            if (db == null) { cb.reject(ERR_UNAVAILABLE, "unknown sqlite handleId"); return; }
+            DbEntry entry = (hid != null && !hid.isEmpty()) ? openDbs.get(hid) : null;
+            if (entry == null) { cb.reject(ERR_UNAVAILABLE, "unknown sqlite handleId"); return; }
+            SQLiteDatabase db = entry.db;
 
             if (queryWv > 0) {
                 String sql = root.getString("sql");
                 validateSqlText(sql);
                 List<BoundParam> params = decodeParamsChecked(root.get("params"), queryWv);
+                if (entry.readOnly && !isReadOnlySafeQuerySql(sql)) {
+                    throw new PluginError(ERR_RUNTIME, "readOnly handle rejected non-readonly or unsafe query SQL");
+                }
                 SQLiteDatabase.CursorFactory factory = (sqLiteDatabase, masterQuery, editTable, query) -> {
                     bindProgramParams(query, params);
                     return new SQLiteCursor(masterQuery, editTable, query);
@@ -805,12 +893,7 @@ public final class StoragePlugin implements LakeportPlugin {
                             if (type == Cursor.FIELD_TYPE_INTEGER) {
                                 long iv = c.getLong(i);
                                 if (queryWv == 1) {
-                                    if (!isJsSafeInt64(iv)) {
-                                        throw new PluginError(
-                                            ERR_RUNTIME,
-                                            "V1_INT_OUT_OF_SAFE_RANGE: SQLite integer result exceeds IEEE-754 safe range; use sqlite.query.v2"
-                                        );
-                                    }
+                                    // Native Android preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64").
                                     out.append("{\"t\":\"int\",\"v\":").append(iv).append('}');
                                 } else {
                                     out.append("{\"t\":\"int64\",\"v\":\"").append(iv).append("\"}");
@@ -820,7 +903,8 @@ public final class StoragePlugin implements LakeportPlugin {
                                 if (!Double.isFinite(dv)) {
                                     throw new PluginError(ERR_RUNTIME, "SQLite returned non-finite REAL value unrepresentable in JSON");
                                 }
-                                out.append("{\"t\":\"real\",\"v\":").append(dv).append('}');
+                                double norm = (dv == 0.0) ? 0.0 : dv;
+                                out.append("{\"t\":\"real\",\"v\":").append(norm).append('}');
                             } else if (type == Cursor.FIELD_TYPE_STRING) {
                                 out.append("{\"t\":\"text\",\"v\":").append(jsonEscape(c.getString(i))).append('}');
                             } else if (type == Cursor.FIELD_TYPE_BLOB) {
@@ -843,6 +927,9 @@ public final class StoragePlugin implements LakeportPlugin {
                 String sql = root.getString("sql");
                 validateSqlText(sql);
                 List<BoundParam> params = decodeParamsChecked(root.get("params"), execWv);
+                if (entry.readOnly) {
+                    throw new PluginError(ERR_RUNTIME, "attempt to execute write on readOnly sqlite handle");
+                }
                 String res = execOneChecked(db, sql, params, execWv);
                 cb.resolve(res);
                 return;
@@ -852,6 +939,9 @@ public final class StoragePlugin implements LakeportPlugin {
                 JVal stmtsVal = root.get("statements");
                 if (stmtsVal == null || stmtsVal.kind != JVal.Kind.ARR || stmtsVal.arr.size() > MAX_TX_STATEMENTS) {
                     throw new PluginError(ERR_INVALID_ARGS, "invalid statements array");
+                }
+                if (entry.readOnly) {
+                    throw new PluginError(ERR_RUNTIME, "attempt to execute transaction on readOnly sqlite handle");
                 }
                 // Pre-validate ALL statements and params BEFORE opening transaction.
                 List<String> sqls = new ArrayList<>(stmtsVal.arr.size());
@@ -869,17 +959,34 @@ public final class StoragePlugin implements LakeportPlugin {
                 }
                 StringBuilder out = new StringBuilder("{\"results\":[");
                 db.beginTransactionNonExclusive();
+                boolean markedSuccessful = false;
+                String responseJson = null;
                 try {
                     for (int i = 0; i < sqls.size(); i++) {
                         if (i > 0) out.append(',');
                         out.append(execInActiveTx(db, sqls.get(i), paramLists.get(i), txWv));
                     }
+                    out.append("]}");
+                    responseJson = out.toString();
                     db.setTransactionSuccessful();
+                    markedSuccessful = true;
                 } finally {
-                    db.endTransaction();
+                    try {
+                        db.endTransaction();
+                    } catch (RuntimeException endErr) {
+                        if (markedSuccessful) {
+                            throw new PluginError(
+                                ERR_RUNTIME,
+                                "EFFECT_OUTCOME_UNKNOWN: COMMIT via endTransaction failed: " + endErr.getMessage()
+                            );
+                        }
+                        throw new PluginError(
+                            ERR_RUNTIME,
+                            "EFFECT_OUTCOME_UNKNOWN: ROLLBACK via endTransaction failed: " + endErr.getMessage()
+                        );
+                    }
                 }
-                out.append("]}");
-                cb.resolve(out.toString());
+                cb.resolve(responseJson);
                 return;
             }
 
@@ -887,6 +994,9 @@ public final class StoragePlugin implements LakeportPlugin {
                 JVal migsVal = root.get("migrations");
                 if (migsVal == null || migsVal.kind != JVal.Kind.ARR || migsVal.arr.size() > MAX_MIGRATIONS) {
                     throw new PluginError(ERR_INVALID_ARGS, "invalid migrations array");
+                }
+                if (entry.readOnly) {
+                    throw new PluginError(ERR_RUNTIME, "attempt to run migrations on readOnly sqlite handle");
                 }
                 // Pre-validate migration plan before executing anything.
                 List<Integer> versions = new ArrayList<>(migsVal.arr.size());
@@ -899,7 +1009,18 @@ public final class StoragePlugin implements LakeportPlugin {
                     JVal vv = m.get("version");
                     Long v64 = (vv != null && vv.kind == JVal.Kind.NUM) ? parseCanonicalInt64(vv.strOrNum) : null;
                     if (v64 == null || v64 <= 0 || v64 > MAX_MIGRATION_VERSION || v64 <= lastVer) {
-                        throw new PluginError(ERR_INVALID_ARGS, "migration versions must be strictly ascending integers in 1..1000000");
+                        throw new PluginError(ERR_INVALID_ARGS, "migration versions must be strictly ascending integers in 1..2147483647");
+                    }
+                    JVal nameVal = m.get("name");
+                    if (nameVal != null) {
+                        if (nameVal.kind != JVal.Kind.STR) {
+                            throw new PluginError(ERR_INVALID_ARGS, "migration name must be a string");
+                        }
+                        if (migWv >= 2 && nameVal.strOrNum.isEmpty()) {
+                            throw new PluginError(ERR_INVALID_ARGS, "migration name must be non-empty on v2");
+                        }
+                    } else if (migWv >= 2) {
+                        throw new PluginError(ERR_INVALID_ARGS, "migration name is required on v2");
                     }
                     lastVer = v64;
                     JVal sts = m.get("statements");
@@ -924,16 +1045,31 @@ public final class StoragePlugin implements LakeportPlugin {
                     int v = versions.get(i);
                     if (v <= current) continue;
                     db.beginTransaction();
+                    boolean markedSuccessful = false;
                     try {
                         for (String sql : migSqls.get(i)) {
                             db.execSQL(sql);
                         }
                         db.setVersion(v);
                         db.setTransactionSuccessful();
+                        markedSuccessful = true;
                         current = v;
                         applied.add(v);
                     } finally {
-                        db.endTransaction();
+                        try {
+                            db.endTransaction();
+                        } catch (RuntimeException endErr) {
+                            if (markedSuccessful) {
+                                throw new PluginError(
+                                    ERR_RUNTIME,
+                                    "EFFECT_OUTCOME_UNKNOWN: migration COMMIT failed: " + endErr.getMessage()
+                                );
+                            }
+                            throw new PluginError(
+                                ERR_RUNTIME,
+                                "EFFECT_OUTCOME_UNKNOWN: migration ROLLBACK failed: " + endErr.getMessage()
+                            );
+                        }
                     }
                 }
                 StringBuilder out = new StringBuilder();
@@ -984,14 +1120,29 @@ public final class StoragePlugin implements LakeportPlugin {
             return formatExecResultJson(wireVersion, 0L, 0L);
         }
         // Wrap single-statement DML in a transaction so changes()/last_insert_rowid() execute on the
-        // exact same connection AND V1 out-of-safe-53 results roll back cleanly without partial commit.
+        // exact same connection AND formatting errors roll back cleanly without partial commit.
         String result;
         db.beginTransactionNonExclusive();
+        boolean markedSuccessful = false;
         try {
             result = execInActiveTx(db, sql, params, wireVersion);
             db.setTransactionSuccessful();
+            markedSuccessful = true;
         } finally {
-            db.endTransaction();
+            try {
+                db.endTransaction();
+            } catch (RuntimeException endErr) {
+                if (markedSuccessful) {
+                    throw new PluginError(
+                        ERR_RUNTIME,
+                        "EFFECT_OUTCOME_UNKNOWN: exec COMMIT failed: " + endErr.getMessage()
+                    );
+                }
+                throw new PluginError(
+                    ERR_RUNTIME,
+                    "EFFECT_OUTCOME_UNKNOWN: exec ROLLBACK failed: " + endErr.getMessage()
+                );
+            }
         }
         return result;
     }

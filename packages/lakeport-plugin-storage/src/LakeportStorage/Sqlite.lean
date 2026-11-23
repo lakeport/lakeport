@@ -16,13 +16,16 @@ SQLite `INTEGER` values are signed 64-bit two's-complement integers `[-2^63, 2^6
 Lean's `Int` is unbounded and JSON numbers lose precision beyond IEEE-754 `±(2^53 - 1)` in JS hosts.
 
 - **Wire v1 (`sqlite.*.v1`)**: retains legacy JSON numeric tag `{"t":"int","v":<number>}` and
-  numeric `changes`/`lastInsertRowId`, strictly restricted to IEEE-754 safe integers
-  `[-9007199254740991, 9007199254740991]`. Out-of-range or malformed values fail closed before
-  execution or publication.
+  numeric `changes`/`lastInsertRowId`. Portable default (`WireVersion.v1` / `V1IntDomain.safe53`,
+  enforced on Web JS hosts and conservative fallback) restricts integers to IEEE-754 safe range
+  `[-9007199254740991, 9007199254740991]`. Native hosts (Linux/Windows/Apple/Android) advertise
+  `v1IntegerDomain = "int64"` (`V1IntDomain.int64`) to preserve exact signed 64-bit integers on
+  legacy native V1 clients without breaking native compatibility. Out-of-range or malformed values
+  fail closed before execution or publication.
 - **Wire v2 (`sqlite.*.v2`)**: uses distinct tag `{"t":"int64","v":"<canonical decimal>"}` and
   canonical decimal strings for `changes` and `lastInsertRowId`, preserving every signed 64-bit
-  SQLite integer `[-9223372036854775808, 9223372036854775807]` losslessly across all hosts and
-  rejecting values outside signed 64-bit bounds.
+  SQLite integer `[-9223372036854775808, 9223372036854775807]` losslessly across ALL hosts
+  (including Web JS/Wasm) and rejecting values outside signed 64-bit bounds.
 
 Kernel proofs in this module cover the pure Lean admission, validation, encoding, and decoding
 functions. Native C/C++/Swift/Java/JS adapters, OS APIs, and SQLite engine behavior remain
@@ -96,6 +99,32 @@ theorem WireVersion.supportsInt_implies_int64 (wv : WireVersion) (n : Int)
   cases wv with
   | v1 => exact jsSafeInt_implies_sqliteInt64 n h
   | v2 => exact h
+
+/-- Explicit host-advertised integer domain for Wire v1 (`{"t":"int","v":<number>}`).
+- `.safe53`: IEEE-754 portable safe integers `±(2^53 - 1)` (Web JS hosts and conservative default
+  for unverified/legacy hosts).
+- `.int64`: Exact signed 64-bit SQLite integers `[-2^63, 2^63 - 1]` (native C/C++/Swift/Java
+  hosts that parse and format canonical decimal JSON integer tokens without IEEE-754 double coercion).
+Wire v2 (`{"t":"int64","v":"<canonical decimal>"}`) is always lossless signed 64-bit across all hosts. -/
+inductive V1IntDomain where
+  | safe53
+  | int64
+  deriving Repr, DecidableEq, Inhabited
+
+def V1IntDomain.supportsInt : V1IntDomain → Int → Bool
+  | .safe53, n => isJsSafeInt n
+  | .int64, n => isSqliteInt64 n
+
+def V1IntDomain.ofString? : String → Option V1IntDomain
+  | "safe53" => some .safe53
+  | "int64" => some .int64
+  | _ => none
+
+theorem V1IntDomain.supportsInt_implies_int64 (dom : V1IntDomain) (n : Int)
+    (h : dom.supportsInt n = true) : isSqliteInt64 n = true := by
+  cases dom with
+  | safe53 => exact jsSafeInt_implies_sqliteInt64 n h
+  | int64 => exact h
 
 /-! ## Canonical Base-10 Signed 64-Bit Integer Codec -/
 
@@ -380,21 +409,35 @@ theorem parseCanonicalInt64_formatCanonicalInt64 (n : Int) (s : String)
 
 /-! ## Strict Base64 Validation for `SqlValue.blob` -/
 
+/-- RFC 4648 base64 sextet value (`0..63`) for data characters, `none` otherwise. -/
+def base64CharVal? (c : Char) : Option Nat :=
+  if 'A' ≤ c && c ≤ 'Z' then some (c.toNat - 0x41)
+  else if 'a' ≤ c && c ≤ 'z' then some (c.toNat - 0x61 + 26)
+  else if '0' ≤ c && c ≤ '9' then some (c.toNat - 0x30 + 52)
+  else if c == '+' then some 62
+  else if c == '/' then some 63
+  else none
+
 def isBase64DataChar (c : Char) : Bool :=
-  ('A' ≤ c && c ≤ 'Z') || ('a' ≤ c && c ≤ 'z') || ('0' ≤ c && c ≤ '9') ||
-  c == '+' || c == '/'
+  (base64CharVal? c).isSome
 
 def validBase64Body : List Char → Bool
   | [] => true
-  | [c1, c2, '=', '='] => isBase64DataChar c1 && isBase64DataChar c2
-  | [c1, c2, c3, '='] => isBase64DataChar c1 && isBase64DataChar c2 && isBase64DataChar c3
+  | [c1, c2, '=', '='] =>
+    match base64CharVal? c1, base64CharVal? c2 with
+    | some _, some v2 => v2 % 16 == 0
+    | _, _ => false
+  | [c1, c2, c3, '='] =>
+    match base64CharVal? c1, base64CharVal? c2, base64CharVal? c3 with
+    | some _, some _, some v3 => v3 % 4 == 0
+    | _, _, _ => false
   | c1 :: c2 :: c3 :: c4 :: rest =>
     isBase64DataChar c1 && isBase64DataChar c2 && isBase64DataChar c3 && isBase64DataChar c4 &&
     validBase64Body rest
   | _ => false
 
-/-- Strict RFC 4648 base64 validator (empty string allowed for 0-byte BLOBs; no whitespace or
-corrupt padding). -/
+/-- Strict RFC 4648 base64 validator (empty string allowed for 0-byte BLOBs; no whitespace,
+corrupt padding, or non-zero canonical padding bits). -/
 def isValidBase64 (s : String) : Bool :=
   validBase64Body s.toList
 
@@ -415,6 +458,24 @@ def SqlValue.validFor (wv : WireVersion) : SqlValue → Bool
   | .real _ => true
   | .text _ => true
   | .blob b64 => isValidBase64 b64
+
+/-- Check whether a `SqlValue` is admissible under Wire v1 with an explicit host `V1IntDomain`. -/
+def SqlValue.validForV1Domain (dom : V1IntDomain) : SqlValue → Bool
+  | .null => true
+  | .integer v => dom.supportsInt v
+  | .real _ => true
+  | .text _ => true
+  | .blob b64 => isValidBase64 b64
+
+/-- Check that a list of JSON object key-value pairs contains no duplicate keys. -/
+def listHasNoDuplicateKeys : List (String × Json) → Bool
+  | [] => true
+  | (k, _) :: rest => !rest.any (fun kv => kv.1 == k) && listHasNoDuplicateKeys rest
+
+/-- Check that `j` is a JSON object with no duplicate keys. -/
+def objHasNoDuplicateKeys : Json → Bool
+  | .obj fields => listHasNoDuplicateKeys fields.toList
+  | _ => false
 
 /-- Pure structural field lookup on a JSON object (first matching key). -/
 def objField? (j : Json) (key : String) : Option Json :=
@@ -448,11 +509,36 @@ def SqlValue.encodeJsonChecked (wv : WireVersion) : SqlValue → Except PluginEr
     else
       .error ⟨.invalidArgs, "SQLite blob payload is not valid RFC 4648 base64"⟩
 
+/-- Checked encoder for `SqlValue` under Wire v1 with an explicit host `V1IntDomain`.
+Native hosts advertising `v1IntegerDomain = "int64"` preserve exact signed 64-bit integers on V1
+without breaking legacy native V1 clients; Web hosts enforce `safe53`. -/
+def SqlValue.encodeJsonCheckedV1Domain (dom : V1IntDomain) : SqlValue → Except PluginError Json
+  | .null => .ok (Json.mkObj [("t", .str "null")])
+  | .integer v =>
+    if dom.supportsInt v then
+      .ok (Json.mkObj [("t", .str "int"), ("v", .num (JsonNumber.fromInt v))])
+    else
+      .error ⟨.invalidArgs, "SQLite integer outside host wire v1 integer domain"⟩
+  | .real v => .ok (Json.mkObj [("t", .str "real"), ("v", .num v)])
+  | .text v => .ok (Json.mkObj [("t", .str "text"), ("v", .str v)])
+  | .blob b64 =>
+    if isValidBase64 b64 then
+      .ok (Json.mkObj [("t", .str "blob"), ("v", .str b64)])
+    else
+      .error ⟨.invalidArgs, "SQLite blob payload is not valid RFC 4648 base64"⟩
+
 /-- Checked, fail-closed decoder for `SqlValue` under `WireVersion`. Never coerces unknown tags,
-out-of-bounds integers, non-canonical decimal strings, fractional numbers, or invalid base64 to `.null`. -/
+duplicate keys, non-null `v` on `null` tags, out-of-bounds integers, non-canonical decimal strings,
+fractional numbers, or invalid base64 to `.null`. -/
 def SqlValue.decodeJsonChecked (wv : WireVersion) (j : Json) : Option SqlValue :=
+  if !objHasNoDuplicateKeys j then none
+  else
   match objField? j "t" with
-  | some (.str "null") => some .null
+  | some (.str "null") =>
+    match objField? j "v" with
+    | none => some .null
+    | some .null => some .null
+    | some _ => none
   | some (.str "int") =>
     match wv with
     | .v1 =>
@@ -485,6 +571,38 @@ def SqlValue.decodeJsonChecked (wv : WireVersion) (j : Json) : Option SqlValue :
     | _ => none
   | _ => none
 
+/-- Checked, fail-closed decoder for `SqlValue` under Wire v1 with an explicit host `V1IntDomain`. -/
+def SqlValue.decodeJsonCheckedV1Domain (dom : V1IntDomain) (j : Json) : Option SqlValue :=
+  if !objHasNoDuplicateKeys j then none
+  else
+  match objField? j "t" with
+  | some (.str "null") =>
+    match objField? j "v" with
+    | none => some .null
+    | some .null => some .null
+    | some _ => none
+  | some (.str "int") =>
+    match objField? j "v" with
+    | some (.num n) =>
+      if n.exponent == 0 && dom.supportsInt n.mantissa then
+        some (.integer n.mantissa)
+      else
+        none
+    | _ => none
+  | some (.str "real") =>
+    match objField? j "v" with
+    | some (.num n) => some (.real n)
+    | _ => none
+  | some (.str "text") =>
+    match objField? j "v" with
+    | some (.str s) => some (.text s)
+    | _ => none
+  | some (.str "blob") =>
+    match objField? j "v" with
+    | some (.str s) => if isValidBase64 s then some (.blob s) else none
+    | _ => none
+  | _ => none
+
 /-- Legacy total V1 JSON encoder retained for `PluginMethod` signature compatibility; callers should
 prefer `SqlValue.encodeJsonChecked` / `queryChecked` / `execChecked` / `transactionChecked`.
 Native hosts reject any out-of-range integer on V1 before execution. -/
@@ -496,11 +614,14 @@ def SqlValue.encodeJson : SqlValue → Json
   | .blob b64 => Json.mkObj [("t", LakeportJson.toJson "blob"), ("v", LakeportJson.toJson b64)]
 
 /-- Total V2 JSON encoder for `PluginMethod` signature compatibility; callers should prefer
-`SqlValue.encodeJsonChecked .v2` / `queryChecked .v2`. Native hosts reject out-of-int64 strings
-before execution. -/
+`SqlValue.encodeJsonChecked .v2` / `queryChecked .v2`. Out-of-int64 values preserve full decimal
+representation via `toString` (never fuel-truncated modulo 10^19) so every host fails closed before
+execution. -/
 def SqlValue.encodeJsonV2 : SqlValue → Json
   | .null => Json.mkObj [("t", .str "null")]
-  | .integer v => Json.mkObj [("t", .str "int64"), ("v", .str (String.ofList (intToCanonicalChars v)))]
+  | .integer v =>
+    let dec := (formatCanonicalInt64? v).getD (toString v)
+    Json.mkObj [("t", .str "int64"), ("v", .str dec)]
   | .real v => Json.mkObj [("t", .str "real"), ("v", .num v)]
   | .text v => Json.mkObj [("t", .str "text"), ("v", .str v)]
   | .blob b64 => Json.mkObj [("t", .str "blob"), ("v", .str b64)]
@@ -536,23 +657,146 @@ theorem SqlValue.encodeJsonChecked_requires_valid (wv : WireVersion) (v : SqlVal
     · simpa [SqlValue.validFor]
     · cases h
 
+theorem SqlValue.encodeJsonCheckedV1Domain_requires_valid (dom : V1IntDomain) (v : SqlValue) (j : Json)
+    (h : SqlValue.encodeJsonCheckedV1Domain dom v = .ok j) :
+    v.validForV1Domain dom = true := by
+  cases v with
+  | null => rfl
+  | integer n =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain] at h
+    split at h
+    · simpa [SqlValue.validForV1Domain]
+    · cases h
+  | real r => rfl
+  | text s => rfl
+  | blob b64 =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain] at h
+    split at h
+    · simpa [SqlValue.validForV1Domain]
+    · cases h
+
 theorem SqlValue.decodeJsonChecked_in_bounds (wv : WireVersion) (j : Json) (v : SqlValue)
     (h : SqlValue.decodeJsonChecked wv j = some v) :
     v.validFor wv = true := by
   unfold SqlValue.decodeJsonChecked at h
-  cases ht : objField? j "t" with
-  | none => rw [ht] at h; cases h
-  | some tv =>
-    rw [ht] at h
-    cases tv with
-    | str tag =>
-      by_cases hnull : tag = "null"
-      · subst hnull; simp at h; subst h; rfl
-      · by_cases hint : tag = "int"
-        · subst hint
-          cases wv with
-          | v1 =>
-            simp only [] at h
+  cases hdup : objHasNoDuplicateKeys j with
+  | false => simp [hdup] at h
+  | true =>
+    simp only [hdup, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases ht : objField? j "t" with
+    | none => rw [ht] at h; cases h
+    | some tv =>
+      rw [ht] at h
+      cases tv with
+      | str tag =>
+        by_cases hnull : tag = "null"
+        · subst hnull
+          cases hv : objField? j "v" with
+          | none => simp [hv] at h; subst h; rfl
+          | some vv =>
+            rw [hv] at h
+            cases vv with
+            | null => simp at h; subst h; rfl
+            | _ => cases h
+        · by_cases hint : tag = "int"
+          · subst hint
+            cases wv with
+            | v1 =>
+              simp only [] at h
+              cases hv : objField? j "v" with
+              | none => rw [hv] at h; cases h
+              | some vv =>
+                rw [hv] at h
+                cases vv with
+                | num n =>
+                  simp only [] at h
+                  split at h
+                  · rename_i hc
+                    simp only [Option.some.injEq] at h
+                    subst h
+                    simp only [Bool.and_eq_true] at hc
+                    simpa [SqlValue.validFor, WireVersion.supportsInt] using hc.2
+                  · cases h
+                | _ => cases h
+            | v2 => cases h
+          · by_cases hint64 : tag = "int64"
+            · subst hint64
+              cases wv with
+              | v1 => cases h
+              | v2 =>
+                simp only [] at h
+                cases hv : objField? j "v" with
+                | none => rw [hv] at h; cases h
+                | some vv =>
+                  rw [hv] at h
+                  cases vv with
+                  | str s =>
+                    simp only [Option.map_eq_some_iff] at h
+                    rcases h with ⟨n, hp, rfl⟩
+                    exact parseCanonicalInt64_in_bounds s n hp
+                  | _ => cases h
+            · by_cases hreal : tag = "real"
+              · subst hreal
+                simp only [] at h
+                cases hv : objField? j "v" with
+                | none => rw [hv] at h; cases h
+                | some vv =>
+                  rw [hv] at h
+                  cases vv with
+                  | num n => simp at h; subst h; rfl
+                  | _ => cases h
+              · by_cases htext : tag = "text"
+                · subst htext
+                  simp only [] at h
+                  cases hv : objField? j "v" with
+                  | none => rw [hv] at h; cases h
+                  | some vv =>
+                    rw [hv] at h
+                    cases vv with
+                    | str s => simp at h; subst h; rfl
+                    | _ => cases h
+                · by_cases hblob : tag = "blob"
+                  · subst hblob
+                    simp only [] at h
+                    cases hv : objField? j "v" with
+                    | none => rw [hv] at h; cases h
+                    | some vv =>
+                      rw [hv] at h
+                      cases vv with
+                      | str s =>
+                        simp only [] at h
+                        split at h
+                        · simp only [Option.some.injEq] at h; subst h; simpa [SqlValue.validFor]
+                        · cases h
+                      | _ => cases h
+                  · simp [hnull, hint, hint64, hreal, htext, hblob] at h
+      | _ => cases h
+
+theorem SqlValue.decodeJsonCheckedV1Domain_in_bounds (dom : V1IntDomain) (j : Json) (v : SqlValue)
+    (h : SqlValue.decodeJsonCheckedV1Domain dom j = some v) :
+    v.validForV1Domain dom = true := by
+  unfold SqlValue.decodeJsonCheckedV1Domain at h
+  cases hdup : objHasNoDuplicateKeys j with
+  | false => simp [hdup] at h
+  | true =>
+    simp only [hdup, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases ht : objField? j "t" with
+    | none => rw [ht] at h; cases h
+    | some tv =>
+      rw [ht] at h
+      cases tv with
+      | str tag =>
+        by_cases hnull : tag = "null"
+        · subst hnull
+          cases hv : objField? j "v" with
+          | none => simp [hv] at h; subst h; rfl
+          | some vv =>
+            rw [hv] at h
+            cases vv with
+            | null => simp at h; subst h; rfl
+            | _ => cases h
+        · by_cases hint : tag = "int"
+          · subst hint
             cases hv : objField? j "v" with
             | none => rw [hv] at h; cases h
             | some vv =>
@@ -565,29 +809,11 @@ theorem SqlValue.decodeJsonChecked_in_bounds (wv : WireVersion) (j : Json) (v : 
                   simp only [Option.some.injEq] at h
                   subst h
                   simp only [Bool.and_eq_true] at hc
-                  simpa [SqlValue.validFor, WireVersion.supportsInt] using hc.2
+                  simpa [SqlValue.validForV1Domain] using hc.2
                 · cases h
               | _ => cases h
-          | v2 => cases h
-        · by_cases hint64 : tag = "int64"
-          · subst hint64
-            cases wv with
-            | v1 => cases h
-            | v2 =>
-              simp only [] at h
-              cases hv : objField? j "v" with
-              | none => rw [hv] at h; cases h
-              | some vv =>
-                rw [hv] at h
-                cases vv with
-                | str s =>
-                  simp only [Option.map_eq_some_iff] at h
-                  rcases h with ⟨n, hp, rfl⟩
-                  exact parseCanonicalInt64_in_bounds s n hp
-                | _ => cases h
           · by_cases hreal : tag = "real"
             · subst hreal
-              simp only [] at h
               cases hv : objField? j "v" with
               | none => rw [hv] at h; cases h
               | some vv =>
@@ -597,7 +823,6 @@ theorem SqlValue.decodeJsonChecked_in_bounds (wv : WireVersion) (j : Json) (v : 
                 | _ => cases h
             · by_cases htext : tag = "text"
               · subst htext
-                simp only [] at h
                 cases hv : objField? j "v" with
                 | none => rw [hv] at h; cases h
                 | some vv =>
@@ -607,7 +832,6 @@ theorem SqlValue.decodeJsonChecked_in_bounds (wv : WireVersion) (j : Json) (v : 
                   | _ => cases h
               · by_cases hblob : tag = "blob"
                 · subst hblob
-                  simp only [] at h
                   cases hv : objField? j "v" with
                   | none => rw [hv] at h; cases h
                   | some vv =>
@@ -616,11 +840,11 @@ theorem SqlValue.decodeJsonChecked_in_bounds (wv : WireVersion) (j : Json) (v : 
                     | str s =>
                       simp only [] at h
                       split at h
-                      · simp only [Option.some.injEq] at h; subst h; simpa [SqlValue.validFor]
+                      · simp only [Option.some.injEq] at h; subst h; simpa [SqlValue.validForV1Domain]
                       · cases h
                     | _ => cases h
-                · simp [hnull, hint, hint64, hreal, htext, hblob] at h
-    | _ => cases h
+                · simp [hnull, hint, hreal, htext, hblob] at h
+      | _ => cases h
 
 /-- Universal codec roundtrip theorem: every `SqlValue` admitted and encoded by
 `SqlValue.encodeJsonChecked` decodes back identically under the same `WireVersion`. -/
@@ -640,7 +864,8 @@ theorem SqlValue.decodeJsonChecked_encodeJsonChecked (wv : WireVersion) (v : Sql
       · rename_i hsafe
         simp only [Except.ok.injEq] at h
         subst h
-        simp [SqlValue.decodeJsonChecked, objField?, Json.mkObj, JsonNumber.fromInt, hsafe]
+        simp [SqlValue.decodeJsonChecked, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+          objField?, Json.mkObj, JsonNumber.fromInt, hsafe]
       · cases h
     | v2 =>
       simp only [SqlValue.encodeJsonChecked] at h
@@ -651,22 +876,66 @@ theorem SqlValue.decodeJsonChecked_encodeJsonChecked (wv : WireVersion) (v : Sql
         simp only [Except.ok.injEq] at h
         subst h
         have hrt := parseCanonicalInt64_formatCanonicalInt64 n dec hf
-        simp [SqlValue.decodeJsonChecked, objField?, Json.mkObj, hrt]
+        simp [SqlValue.decodeJsonChecked, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+          objField?, Json.mkObj, hrt]
   | real r =>
     simp only [SqlValue.encodeJsonChecked, Except.ok.injEq] at h
     subst h
-    simp [SqlValue.decodeJsonChecked, objField?, Json.mkObj]
+    simp [SqlValue.decodeJsonChecked, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+      objField?, Json.mkObj]
   | text s =>
     simp only [SqlValue.encodeJsonChecked, Except.ok.injEq] at h
     subst h
-    simp [SqlValue.decodeJsonChecked, objField?, Json.mkObj]
+    simp [SqlValue.decodeJsonChecked, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+      objField?, Json.mkObj]
   | blob b64 =>
     simp only [SqlValue.encodeJsonChecked] at h
     split at h
     · rename_i hb64
       simp only [Except.ok.injEq] at h
       subst h
-      simp [SqlValue.decodeJsonChecked, objField?, Json.mkObj, hb64]
+      simp [SqlValue.decodeJsonChecked, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+        objField?, Json.mkObj, hb64]
+    · cases h
+
+/-- Universal roundtrip theorem for Wire v1 under an explicit host `V1IntDomain` (`.safe53` or
+`.int64`). -/
+theorem SqlValue.decodeJsonCheckedV1Domain_encodeJsonCheckedV1Domain (dom : V1IntDomain)
+    (v : SqlValue) (j : Json)
+    (h : SqlValue.encodeJsonCheckedV1Domain dom v = .ok j) :
+    SqlValue.decodeJsonCheckedV1Domain dom j = some v := by
+  cases v with
+  | null =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain, Except.ok.injEq] at h
+    subst h
+    rfl
+  | integer n =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain] at h
+    split at h
+    · rename_i hdom
+      simp only [Except.ok.injEq] at h
+      subst h
+      simp [SqlValue.decodeJsonCheckedV1Domain, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+        objField?, Json.mkObj, JsonNumber.fromInt, hdom]
+    · cases h
+  | real r =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain, Except.ok.injEq] at h
+    subst h
+    simp [SqlValue.decodeJsonCheckedV1Domain, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+      objField?, Json.mkObj]
+  | text s =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain, Except.ok.injEq] at h
+    subst h
+    simp [SqlValue.decodeJsonCheckedV1Domain, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+      objField?, Json.mkObj]
+  | blob b64 =>
+    simp only [SqlValue.encodeJsonCheckedV1Domain] at h
+    split at h
+    · rename_i hb64
+      simp only [Except.ok.injEq] at h
+      subst h
+      simp [SqlValue.decodeJsonCheckedV1Domain, objHasNoDuplicateKeys, listHasNoDuplicateKeys,
+        objField?, Json.mkObj, hb64]
     · cases h
 
 /-! ## Database Name & Request Structures -/
@@ -675,9 +944,11 @@ def isDbNameChar (c : Char) : Bool :=
   ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || ('0' ≤ c && c ≤ '9') ||
   c == '.' || c == '_' || c == '-'
 
-/-- Valid logical database name: either `":memory:"` or 1..64 safe ASCII chars with no `..` traversal. -/
+/-- Valid logical database name: either `":memory:"` or 1..64 safe ASCII chars with no `..` traversal
+and not `"."`. -/
 def validDbName (name : String) : Bool :=
   if name == ":memory:" then true
+  else if name == "." then false
   else
     let cs := name.toList
     !cs.isEmpty && cs.length ≤ 64 && cs.all isDbNameChar &&
@@ -689,11 +960,12 @@ theorem db_name_rejects_traversal : validDbName "../etc/passwd" = false := by de
 theorem db_name_rejects_slash : validDbName "sub/app.db" = false := by decide
 theorem db_name_rejects_backslash : validDbName "sub\\app.db" = false := by decide
 theorem db_name_rejects_empty : validDbName "" = false := by decide
+theorem db_name_rejects_dot : validDbName "." = false := by decide
 
 /-- Conservative host SQLite capability declaration. Defaults fail closed (`asyncWorker := false`,
-`exactInt64 := false`, `supportedWireVersions := []`). Note: on Web, a driver's declared probe
-metadata is a trusted declaration (`capabilityProvenance = "driver_declared"`), not empirical proof
-of SQLite conformance. -/
+`exactInt64 := false`, `v1IntDomain := .safe53`, `supportedWireVersions := []`). Note: on Web, a
+driver's declared probe metadata is a trusted declaration (`capabilityProvenance = "driver_declared"`),
+not empirical proof of SQLite conformance. -/
 structure Capability where
   available : Bool
   backend : String
@@ -702,6 +974,7 @@ structure Capability where
   persistent : Bool := false
   asyncWorker : Bool := false
   exactInt64 : Bool := false
+  v1IntDomain : V1IntDomain := .safe53
   supportedWireVersions : List Nat := []
   capabilityProvenance : String := "unverified"
   unavailabilityReason : String := ""
@@ -994,12 +1267,97 @@ def migrateChecked (wv : WireVersion) (cap : Capability) (req : MigrateRequest) 
       ("migrations", .arr migJson.toArray)
     ]).compress
 
+/-! ## Capability-Aware Wire v1 Checked Encoders (Native Int64 Preservation) -/
+
+def Statement.validForV1Domain (dom : V1IntDomain) (s : Statement) : Bool :=
+  !s.sql.isEmpty && s.sql.utf8ByteSize ≤ 262144 && s.params.length ≤ 256 &&
+  s.params.all (SqlValue.validForV1Domain dom)
+
+def encodeSqlValueListCheckedV1Domain (dom : V1IntDomain) : List SqlValue → Except PluginError (List Json)
+  | [] => .ok []
+  | v :: vs => do
+    let j ← SqlValue.encodeJsonCheckedV1Domain dom v
+    let js ← encodeSqlValueListCheckedV1Domain dom vs
+    pure (j :: js)
+
+def Statement.encodeJsonCheckedV1Domain (dom : V1IntDomain) (s : Statement) : Except PluginError Json := do
+  if s.sql.isEmpty || s.sql.utf8ByteSize > 262144 || s.params.length > 256 then
+    .error ⟨.invalidArgs, "invalid SQLite statement length or parameter count"⟩
+  else
+    let encodedParams ← encodeSqlValueListCheckedV1Domain dom s.params
+    .ok (Json.mkObj [
+      ("sql", .str s.sql),
+      ("params", .arr encodedParams.toArray)
+    ])
+
+def encodeStatementListCheckedV1Domain (dom : V1IntDomain) : List Statement → Except PluginError (List Json)
+  | [] => .ok []
+  | s :: ss => do
+    let j ← Statement.encodeJsonCheckedV1Domain dom s
+    let js ← encodeStatementListCheckedV1Domain dom ss
+    pure (j :: js)
+
+/-- Checked Wire v1 query admission honoring the host's advertised `cap.v1IntDomain` (`.int64` on
+native hosts, `.safe53` on Web/legacy/unverified hosts). -/
+def queryCheckedV1ForCap (cap : Capability) (req : QueryRequest) : Except PluginError String := do
+  if !cap.supportsWire .v1 then
+    .error ⟨.unavailable, "SQLite backend unavailable or does not advertise wire v1"⟩
+  else if req.handleId.isEmpty then
+    .error ⟨.invalidArgs, "missing SQLite handleId"⟩
+  else if req.statement.sql.isEmpty || req.statement.sql.utf8ByteSize > 262144 ||
+          req.statement.params.length > 256 then
+    .error ⟨.invalidArgs, "invalid SQLite statement length or parameter count"⟩
+  else
+    let encodedParams ← encodeSqlValueListCheckedV1Domain cap.v1IntDomain req.statement.params
+    .ok (Json.mkObj [
+      ("schema", .str "lakeport.storage.sqlite.query/1"),
+      ("handleId", .str req.handleId),
+      ("sql", .str req.statement.sql),
+      ("params", .arr encodedParams.toArray)
+    ]).compress
+
+/-- Checked Wire v1 exec admission honoring `cap.v1IntDomain`. -/
+def execCheckedV1ForCap (cap : Capability) (req : QueryRequest) : Except PluginError String := do
+  if !cap.supportsWire .v1 then
+    .error ⟨.unavailable, "SQLite backend unavailable or does not advertise wire v1"⟩
+  else if req.handleId.isEmpty then
+    .error ⟨.invalidArgs, "missing SQLite handleId"⟩
+  else if req.statement.sql.isEmpty || req.statement.sql.utf8ByteSize > 262144 ||
+          req.statement.params.length > 256 then
+    .error ⟨.invalidArgs, "invalid SQLite statement length or parameter count"⟩
+  else
+    let encodedParams ← encodeSqlValueListCheckedV1Domain cap.v1IntDomain req.statement.params
+    .ok (Json.mkObj [
+      ("schema", .str "lakeport.storage.sqlite.exec/1"),
+      ("handleId", .str req.handleId),
+      ("sql", .str req.statement.sql),
+      ("params", .arr encodedParams.toArray)
+    ]).compress
+
+/-- Checked Wire v1 transaction admission honoring `cap.v1IntDomain`. -/
+def transactionCheckedV1ForCap (cap : Capability) (req : TransactionRequest) :
+    Except PluginError String := do
+  if !cap.supportsWire .v1 then
+    .error ⟨.unavailable, "SQLite backend unavailable or does not advertise wire v1"⟩
+  else if req.handleId.isEmpty || req.statements.length > 256 then
+    .error ⟨.invalidArgs, "invalid SQLite transaction handleId or statement count"⟩
+  else
+    let encodedStmts ← encodeStatementListCheckedV1Domain cap.v1IntDomain req.statements
+    .ok (Json.mkObj [
+      ("schema", .str "lakeport.storage.sqlite.transaction/1"),
+      ("handleId", .str req.handleId),
+      ("statements", .arr encodedStmts.toArray)
+    ]).compress
+
 /-! ## Fail-Closed Response Decoders -/
 
-/-- Conservative capability decoder: when `available = false`, forces all operational feature flags
-(`walSupported`, `persistent`, `asyncWorker`, `exactInt64`) to `false` and `supportedWireVersions`
-to `[]`. When `exactInt64 = false`, version `2` is excluded from `supportedWireVersions`. -/
+/-- Conservative capability decoder: rejects duplicate JSON keys; when `available = false`, forces all
+operational feature flags (`walSupported`, `persistent`, `asyncWorker`, `exactInt64`) to `false`,
+`v1IntDomain` to `.safe53`, and `supportedWireVersions` to `[]`. When `exactInt64 = false`, version
+`2` is excluded from `supportedWireVersions` and `v1IntDomain` is forced to `.safe53`. -/
 def decodeCapabilityObj (j : Json) : Option Capability := do
+  if !objHasNoDuplicateKeys j then none
+  else
   let avail ← (j.getObjValAs? Bool "available").toOption
   let backend := (j.getObjValAs? String "backend").toOption.getD "unknown"
   let ver := (j.getObjValAs? String "sqliteVersion").toOption.getD ""
@@ -1007,6 +1365,10 @@ def decodeCapabilityObj (j : Json) : Option Capability := do
   let persRaw := (j.getObjValAs? Bool "persistent").toOption.getD false
   let asyncRaw := (j.getObjValAs? Bool "asyncWorker").toOption.getD false
   let exact64Raw := (j.getObjValAs? Bool "exactInt64").toOption.getD false
+  let v1DomRaw :=
+    match (j.getObjValAs? String "v1IntegerDomain").toOption with
+    | some s => (V1IntDomain.ofString? s).getD .safe53
+    | none => .safe53
   let prov := (j.getObjValAs? String "capabilityProvenance").toOption.getD "unverified"
   let unavailReason := (j.getObjValAs? String "unavailabilityReason").toOption.getD ""
   let note := (j.getObjValAs? String "note").toOption.getD ""
@@ -1018,18 +1380,19 @@ def decodeCapabilityObj (j : Json) : Option Capability := do
     some {
       available := false, backend, sqliteVersion := "",
       walSupported := false, persistent := false, asyncWorker := false,
-      exactInt64 := false, supportedWireVersions := [],
+      exactInt64 := false, v1IntDomain := .safe53, supportedWireVersions := [],
       capabilityProvenance := prov, unavailabilityReason := unavailReason, note
     }
   else
     let pers := persRaw
     let wal := walRaw && pers
+    let v1Dom := if exact64Raw then v1DomRaw else .safe53
     let versions :=
       rawVersions.filter (fun v => v == 1 || (v == 2 && exact64Raw))
     some {
       available := true, backend, sqliteVersion := ver,
       walSupported := wal, persistent := pers, asyncWorker := asyncRaw,
-      exactInt64 := exact64Raw, supportedWireVersions := versions,
+      exactInt64 := exact64Raw, v1IntDomain := v1Dom, supportedWireVersions := versions,
       capabilityProvenance := prov, unavailabilityReason := "", note
     }
 
@@ -1040,6 +1403,8 @@ def decodeCapability (raw : String) : Option Capability := do
 /-- Strict V2 capability decoder requiring explicit `exactInt64`, `supportedWireVersions`, and
 `capabilityProvenance` fields. -/
 def decodeCapabilityV2Obj (j : Json) : Option Capability := do
+  if !objHasNoDuplicateKeys j then none
+  else
   let _ ← (j.getObjValAs? Bool "available").toOption
   let _ ← (j.getObjValAs? Bool "exactInt64").toOption
   let _ ← (j.getObjValAs? (List Nat) "supportedWireVersions").toOption
@@ -1056,22 +1421,46 @@ def decodeRowChecked (wv : WireVersion) (ncols : Nat) (cells : List Json) : Opti
   else
     cells.mapM (SqlValue.decodeJsonChecked wv)
 
+def decodeRowCheckedV1Domain (dom : V1IntDomain) (ncols : Nat) (cells : List Json) : Option (List SqlValue) :=
+  if cells.length != ncols then
+    none
+  else
+    cells.mapM (SqlValue.decodeJsonCheckedV1Domain dom)
+
 def decodeQueryResultObj (wv : WireVersion) (j : Json) : Option QueryResult := do
+  if !objHasNoDuplicateKeys j then none
+  else
   let cols ← (j.getObjValAs? (List String) "columns").toOption
   let rawRows ← (j.getObjValAs? (List (List Json)) "rows").toOption
   let rows ← rawRows.mapM (decodeRowChecked wv cols.length)
   some { columns := cols, rows }
 
-/-- Fail-closed query result decoder under `wv`. Rejects missing `columns`/`rows`, row width
-mismatches, unknown value tags, out-of-bounds integers, and invalid base64. -/
+def decodeQueryResultObjV1Domain (dom : V1IntDomain) (j : Json) : Option QueryResult := do
+  if !objHasNoDuplicateKeys j then none
+  else
+  let cols ← (j.getObjValAs? (List String) "columns").toOption
+  let rawRows ← (j.getObjValAs? (List (List Json)) "rows").toOption
+  let rows ← rawRows.mapM (decodeRowCheckedV1Domain dom cols.length)
+  some { columns := cols, rows }
+
+/-- Fail-closed query result decoder under `wv`. Rejects duplicate keys, missing `columns`/`rows`,
+row width mismatches, unknown value tags, out-of-bounds integers, and invalid base64. -/
 def decodeQueryResultFor (wv : WireVersion) (raw : String) : Option QueryResult := do
   let j ← (Json.parse raw).toOption
   decodeQueryResultObj wv j
+
+def decodeQueryResultForCap (wv : WireVersion) (cap : Capability) (raw : String) : Option QueryResult := do
+  let j ← (Json.parse raw).toOption
+  match wv with
+  | .v1 => decodeQueryResultObjV1Domain cap.v1IntDomain j
+  | .v2 => decodeQueryResultObj .v2 j
 
 def decodeQueryResult (raw : String) : Option QueryResult :=
   decodeQueryResultFor .v1 raw
 
 def decodeExecResultObj (wv : WireVersion) (j : Json) : Option ExecResult :=
+  if !objHasNoDuplicateKeys j then none
+  else
   match wv with
   | .v1 => do
     let chN ← match objField? j "changes" with
@@ -1088,20 +1477,51 @@ def decodeExecResultObj (wv : WireVersion) (j : Json) : Option ExecResult :=
     let rid ← parseCanonicalInt64 ridStr
     some { changes := chN, lastInsertRowId := rid }
 
+def decodeExecResultObjV1Domain (dom : V1IntDomain) (j : Json) : Option ExecResult :=
+  if !objHasNoDuplicateKeys j then none
+  else do
+    let chN ← match objField? j "changes" with
+      | some (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 && dom.supportsInt n.mantissa then some n.mantissa.toNat else none
+      | _ => none
+    let rid ← match objField? j "lastInsertRowId" with
+      | some (.num n) => if n.exponent == 0 && dom.supportsInt n.mantissa then some n.mantissa else none
+      | _ => none
+    some { changes := chN, lastInsertRowId := rid }
+
 def decodeExecResultFor (wv : WireVersion) (raw : String) : Option ExecResult := do
   let j ← (Json.parse raw).toOption
   decodeExecResultObj wv j
+
+def decodeExecResultForCap (wv : WireVersion) (cap : Capability) (raw : String) : Option ExecResult := do
+  let j ← (Json.parse raw).toOption
+  match wv with
+  | .v1 => decodeExecResultObjV1Domain cap.v1IntDomain j
+  | .v2 => decodeExecResultObj .v2 j
 
 def decodeExecResult (raw : String) : Option ExecResult :=
   decodeExecResultFor .v1 raw
 
 def decodeTransactionResultFor (wv : WireVersion) (raw : String) : Option (List ExecResult) := do
   let j ← (Json.parse raw).toOption
+  if !objHasNoDuplicateKeys j then none
+  else
   let arr ← (j.getObjValAs? (List Json) "results").toOption
   arr.mapM (decodeExecResultObj wv)
 
+def decodeTransactionResultForCap (wv : WireVersion) (cap : Capability) (raw : String) :
+    Option (List ExecResult) := do
+  let j ← (Json.parse raw).toOption
+  if !objHasNoDuplicateKeys j then none
+  else
+  let arr ← (j.getObjValAs? (List Json) "results").toOption
+  match wv with
+  | .v1 => arr.mapM (decodeExecResultObjV1Domain cap.v1IntDomain)
+  | .v2 => arr.mapM (decodeExecResultObj .v2)
+
 def decodeMigrateResult (raw : String) : Option MigrateResult := do
   let j ← (Json.parse raw).toOption
+  if !objHasNoDuplicateKeys j then none
+  else
   let prev ← (j.getObjValAs? Nat "previousVersion").toOption
   let cur ← (j.getObjValAs? Nat "currentVersion").toOption
   let applied ← (j.getObjValAs? (List Nat) "appliedVersions").toOption
@@ -1515,36 +1935,143 @@ theorem decodeCapabilityObj_unavailable_sanitizes (j : Json) (cap : Capability)
     cap.walSupported = false ∧ cap.persistent = false ∧ cap.asyncWorker = false ∧
     cap.exactInt64 = false ∧ cap.supportedWireVersions = [] := by
   unfold decodeCapabilityObj at h
-  cases ha : (j.getObjValAs? Bool "available").toOption with
-  | none => simp [ha] at h
-  | some avail =>
-    cases avail with
-    | false =>
-      simp [ha] at h
-      subst h
-      simp
-    | true =>
-      simp [ha] at h
-      subst h
-      simp at hno
+  cases hdup : objHasNoDuplicateKeys j with
+  | false => simp [hdup] at h
+  | true =>
+    simp only [hdup, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases ha : (j.getObjValAs? Bool "available").toOption with
+    | none => simp [ha] at h
+    | some avail =>
+      cases avail with
+      | false =>
+        simp [ha] at h
+        subst h
+        simp
+      | true =>
+        simp [ha] at h
+        subst h
+        simp at hno
 
 theorem decodeCapabilityObj_wal_requires_persistent (j : Json) (cap : Capability)
     (h : decodeCapabilityObj j = some cap) (hwal : cap.walSupported = true) :
     cap.persistent = true ∧ cap.available = true := by
   unfold decodeCapabilityObj at h
-  cases ha : (j.getObjValAs? Bool "available").toOption with
-  | none => simp [ha] at h
-  | some avail =>
-    cases avail with
-    | false =>
-      simp [ha] at h
-      subst h
-      simp at hwal
-    | true =>
-      simp [ha] at h
-      subst h
-      simp only [Bool.and_eq_true] at hwal
-      exact ⟨hwal.2, rfl⟩
+  cases hdup : objHasNoDuplicateKeys j with
+  | false => simp [hdup] at h
+  | true =>
+    simp only [hdup, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases ha : (j.getObjValAs? Bool "available").toOption with
+    | none => simp [ha] at h
+    | some avail =>
+      cases avail with
+      | false =>
+        simp [ha] at h
+        subst h
+        simp at hwal
+      | true =>
+        simp [ha] at h
+        subst h
+        simp only [Bool.and_eq_true] at hwal
+        exact ⟨hwal.2, rfl⟩
+
+theorem decodeCapabilityObj_v1IntDomain_requires_exactInt64 (j : Json) (cap : Capability)
+    (h : decodeCapabilityObj j = some cap) (hdom : cap.v1IntDomain = .int64) :
+    cap.available = true ∧ cap.exactInt64 = true := by
+  unfold decodeCapabilityObj at h
+  cases hdup : objHasNoDuplicateKeys j with
+  | false => simp [hdup] at h
+  | true =>
+    simp only [hdup, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases ha : (j.getObjValAs? Bool "available").toOption with
+    | none => simp [ha] at h
+    | some avail =>
+      cases avail with
+      | false =>
+        simp [ha] at h
+        subst h
+        simp at hdom
+      | true =>
+        simp [ha] at h
+        subst h
+        cases hex : (j.getObjValAs? Bool "exactInt64").toOption.getD false with
+        | false =>
+          simp [hex] at hdom
+        | true =>
+          exact ⟨rfl, rfl⟩
+
+theorem migrateChecked_requires_admitted_cap_and_valid_migrations (wv : WireVersion)
+    (cap : Capability) (req : MigrateRequest) (payload : String)
+    (h : migrateChecked wv cap req = .ok payload) :
+    cap.supportsWire wv = true ∧ !req.handleId.isEmpty = true ∧ validMigrations req.migrations = true := by
+  unfold migrateChecked at h
+  split at h
+  · cases h
+  · rename_i hcap
+    have hcap' : cap.supportsWire wv = true := by
+      cases hc : cap.supportsWire wv <;> simp [hc] at hcap ⊢
+    split at h
+    · cases h
+    · rename_i hm
+      simp only [Bool.or_eq_true, Bool.not_eq_true', not_or] at hm
+      have hhid' : (!req.handleId.isEmpty) = true := by
+        cases hh : req.handleId.isEmpty <;> simp [hh] at hm ⊢
+      have hmig' : validMigrations req.migrations = true := by
+        cases hv : validMigrations req.migrations <;> simp [hv] at hm ⊢
+      exact ⟨hcap', hhid', hmig'⟩
+
+theorem invokeOpenChecked_requires_admitted (wv : WireVersion) (cap : Capability)
+    (g : EffectIdGen) (req : OpenRequest) (res : EffectReq × EffectIdGen)
+    (h : invokeOpenChecked wv cap g req = .ok res) :
+    cap.supportsWire wv = true ∧ req.valid = true := by
+  unfold invokeOpenChecked openCheckedFor at h
+  split at h
+  · cases h
+  · rename_i hcap
+    have hcap' : cap.supportsWire wv = true := by
+      cases hc : cap.supportsWire wv <;> simp [hc] at hcap ⊢
+    split at h
+    · cases h
+    · rename_i hv
+      have hv' : req.valid = true := by
+        cases hr : req.valid <;> simp [hr] at hv ⊢
+      exact ⟨hcap', hv'⟩
+
+theorem invokeQueryChecked_requires_admitted (wv : WireVersion) (cap : Capability)
+    (g : EffectIdGen) (req : QueryRequest) (res : EffectReq × EffectIdGen)
+    (h : invokeQueryChecked wv cap g req = .ok res) :
+    cap.supportsWire wv = true ∧ !req.handleId.isEmpty = true ∧ req.statement.validFor wv = true := by
+  unfold invokeQueryChecked at h
+  cases hq : queryChecked wv cap req with
+  | error e => rw [hq] at h; cases h
+  | ok payload => exact queryChecked_requires_admitted_cap_and_statement wv cap req payload hq
+
+theorem invokeExecChecked_requires_admitted (wv : WireVersion) (cap : Capability)
+    (g : EffectIdGen) (req : QueryRequest) (res : EffectReq × EffectIdGen)
+    (h : invokeExecChecked wv cap g req = .ok res) :
+    cap.supportsWire wv = true ∧ !req.handleId.isEmpty = true ∧ req.statement.validFor wv = true := by
+  unfold invokeExecChecked at h
+  cases he : execChecked wv cap req with
+  | error e => rw [he] at h; cases h
+  | ok payload => exact execChecked_requires_admitted_cap_and_statement wv cap req payload he
+
+theorem invokeTransactionChecked_requires_admitted (wv : WireVersion) (cap : Capability)
+    (g : EffectIdGen) (req : TransactionRequest) (res : EffectReq × EffectIdGen)
+    (h : invokeTransactionChecked wv cap g req = .ok res) :
+    cap.supportsWire wv = true ∧ !req.handleId.isEmpty = true ∧
+    req.statements.length ≤ 256 ∧ req.statements.all (Statement.validFor wv) = true := by
+  unfold invokeTransactionChecked at h
+  cases ht : transactionChecked wv cap req with
+  | error e => rw [ht] at h; cases h
+  | ok payload => exact transactionChecked_requires_admitted_statements wv cap req payload ht
+
+theorem invokeMigrateChecked_requires_admitted (wv : WireVersion) (cap : Capability)
+    (g : EffectIdGen) (req : MigrateRequest) (res : EffectReq × EffectIdGen)
+    (h : invokeMigrateChecked wv cap g req = .ok res) :
+    cap.supportsWire wv = true ∧ !req.handleId.isEmpty = true ∧ validMigrations req.migrations = true := by
+  unfold invokeMigrateChecked at h
+  cases hm : migrateChecked wv cap req with
+  | error e => rw [hm] at h; cases h
+  | ok payload => exact migrateChecked_requires_admitted_cap_and_valid_migrations wv cap req payload hm
 
 theorem witness_v2_decode_exact_int64_query_and_exec :
     decodeQueryResultObj .v2 (Json.mkObj [
@@ -1577,6 +2104,15 @@ theorem witness_v1_decode_safe_query_and_exec :
       some { changes := 1, lastInsertRowId := -9007199254740991 } := by
   decide
 
+theorem witness_v1_native_int64_domain_roundtrips_and_rejects_overflow :
+    (SqlValue.encodeJsonCheckedV1Domain .int64 (.integer 9007199254740993)).isOk = true ∧
+    (SqlValue.encodeJsonCheckedV1Domain .int64 (.integer 9223372036854775807)).isOk = true ∧
+    (SqlValue.encodeJsonCheckedV1Domain .int64 (.integer (-9223372036854775808))).isOk = true ∧
+    (SqlValue.encodeJsonCheckedV1Domain .int64 (.integer 9223372036854775808)).isOk = false ∧
+    (SqlValue.encodeJsonCheckedV1Domain .int64 (.integer (-9223372036854775809))).isOk = false ∧
+    (SqlValue.encodeJsonCheckedV1Domain .safe53 (.integer 9007199254740992)).isOk = false := by
+  decide
+
 /-! ### Negative Witnesses (Precision Loss, Int64 Overflow, Malformed Decimals, Conservative Caps) -/
 
 theorem negative_v1_rejects_2p53_and_2p53_plus_1 :
@@ -1603,6 +2139,11 @@ theorem negative_v2_rejects_int64_overflow :
     (SqlValue.encodeJsonChecked .v2 (.integer (-9223372036854775809))).isOk = false := by
   decide
 
+theorem negative_encodeJsonV2_never_truncates_large_overflow :
+    SqlValue.decodeJsonChecked .v2 (SqlValue.encodeJsonV2 (.integer 11000000000000000000)) = none ∧
+    SqlValue.decodeJsonChecked .v2 (SqlValue.encodeJsonV2 (.integer (-11000000000000000000))) = none := by
+  decide
+
 theorem negative_malformed_canonical_decimals_rejected :
     parseCanonicalInt64 "" = none ∧
     parseCanonicalInt64 "-" = none ∧
@@ -1624,6 +2165,17 @@ theorem negative_tag_and_wire_mismatch_rejected :
     SqlValue.decodeJsonChecked .v2 (Json.mkObj [("t", .str "bogus"), ("v", .str "x")]) = none ∧
     SqlValue.decodeJsonChecked .v2 (Json.mkObj [("t", .str "blob"), ("v", .str "not!base64")]) = none ∧
     (SqlValue.encodeJsonChecked .v2 (.blob "not!base64")).isOk = false := by
+  decide
+
+theorem negative_base64_canonical_padding_and_duplicate_keys_rejected :
+    isValidBase64 "" = true ∧
+    isValidBase64 "AA==" = true ∧
+    isValidBase64 "AAA=" = true ∧
+    isValidBase64 "AB==" = false ∧
+    isValidBase64 "AAB=" = false ∧
+    SqlValue.decodeJsonChecked .v2 (Json.mkObj [("t", .str "null"), ("v", LakeportJson.toJson (1 : Int))]) = none ∧
+    SqlValue.decodeJsonChecked .v2 (Json.mkObj [("t", .str "int64"), ("v", .str "1"), ("v", .str "2")]) = none ∧
+    decodeCapabilityObj (Json.mkObj [("available", .bool true), ("available", .bool false)]) = none := by
   decide
 
 theorem negative_unavailable_capability_forces_false_flags :

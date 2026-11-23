@@ -43,8 +43,19 @@ class JsonNum {
   }
 }
 
+const BASE64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function isHighSurrogate(code) {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code) {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
 /**
- * Strict RFC 8259 JSON parser preserving exact raw numeric token strings via `JsonNum`.
+ * Strict RFC 8259 JSON parser preserving exact raw numeric token strings via `JsonNum`,
+ * rejecting duplicate object keys and lone UTF-16 surrogates.
  * Prevents IEEE-754 precision loss during JSON parsing before integer bounds checks run.
  */
 function parseStrictJson(text) {
@@ -92,12 +103,39 @@ function parseStrictJson(text) {
               throw { code: 3, message: "invalid \\uXXXX escape in JSON string" };
             }
             pos += 4;
-            out += String.fromCharCode(parseInt(hex, 16));
+            const cu = parseInt(hex, 16);
+            if (isHighSurrogate(cu)) {
+              if (pos + 6 > len || text[pos] !== "\\" || text[pos + 1] !== "u") {
+                throw { code: 3, message: "lone high surrogate in JSON string" };
+              }
+              const hex2 = text.slice(pos + 2, pos + 6);
+              if (!/^[0-9a-fA-F]{4}$/.test(hex2)) {
+                throw { code: 3, message: "invalid trailing surrogate \\uXXXX escape in JSON string" };
+              }
+              const cu2 = parseInt(hex2, 16);
+              if (!isLowSurrogate(cu2)) {
+                throw { code: 3, message: "high surrogate not followed by low surrogate in JSON string" };
+              }
+              pos += 6;
+              out += String.fromCharCode(cu, cu2);
+            } else if (isLowSurrogate(cu)) {
+              throw { code: 3, message: "lone low surrogate in JSON string" };
+            } else {
+              out += String.fromCharCode(cu);
+            }
             break;
           }
           default:
             throw { code: 3, message: `invalid JSON escape \\${esc}` };
         }
+      } else if (isHighSurrogate(ch)) {
+        if (pos + 1 >= len || !isLowSurrogate(text.charCodeAt(pos + 1))) {
+          throw { code: 3, message: "lone high surrogate in JSON string" };
+        }
+        out += text[pos] + text[pos + 1];
+        pos += 2;
+      } else if (isLowSurrogate(ch)) {
+        throw { code: 3, message: "lone low surrogate in JSON string" };
       } else {
         out += text[pos++];
       }
@@ -156,6 +194,9 @@ function parseStrictJson(text) {
       while (pos < len) {
         skipWs();
         const k = parseString();
+        if (Object.prototype.hasOwnProperty.call(obj, k)) {
+          throw { code: 3, message: `duplicate JSON object key '${k}'` };
+        }
         skipWs();
         if (text[pos] !== ":") throw { code: 3, message: "expected ':' in JSON object" };
         pos++;
@@ -242,11 +283,21 @@ function validKey(k) {
 
 function validDbName(name) {
   if (name === ":memory:") return true;
+  if (name === ".") return false;
   return typeof name === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(name) && !name.includes("..");
 }
 
 function isValidBase64(s) {
-  return typeof s === "string" && s.length % 4 === 0 && BASE64_RE.test(s);
+  if (typeof s !== "string" || s.length % 4 !== 0 || !BASE64_RE.test(s)) return false;
+  if (s.length === 0) return true;
+  if (s.endsWith("==")) {
+    const v2 = BASE64_ALPHA.indexOf(s[s.length - 3]);
+    if (v2 < 0 || (v2 & 0x0f) !== 0) return false;
+  } else if (s.endsWith("=")) {
+    const v3 = BASE64_ALPHA.indexOf(s[s.length - 2]);
+    if (v3 < 0 || (v3 & 0x03) !== 0) return false;
+  }
+  return true;
 }
 
 function base64ToBytes(s) {
@@ -484,6 +535,7 @@ function unavailableCap(reason, note, provenance = "unavailable") {
     persistent: false,
     asyncWorker: false,
     exactInt64: false,
+    v1IntegerDomain: "safe53",
     supportedWireVersions: [],
     capabilityProvenance: provenance,
     unavailabilityReason: reason,
@@ -506,6 +558,7 @@ async function probeSqliteCapabilities() {
   if (!driver || typeof driver !== "object") {
     return {
       driver: null,
+      typedParams: false,
       cap: unavailableCap(
         "no_wasm_sqlite_driver",
         "Wasm SQLite driver (__lakeportSqliteWasm) not registered; honest unavailable (no localStorage/IndexedDB SQLite fallback)"
@@ -519,6 +572,7 @@ async function probeSqliteCapabilities() {
   ) {
     return {
       driver: null,
+      typedParams: false,
       cap: unavailableCap(
         "invalid_driver_contract",
         `Injected __lakeportSqliteWasm rejected: requires contractVersion '${SQLITE_WASM_DRIVER_CONTRACT}', open(), and probe()`,
@@ -533,6 +587,7 @@ async function probeSqliteCapabilities() {
   } catch (err) {
     return {
       driver: null,
+      typedParams: false,
       cap: unavailableCap(
         "driver_probe_threw",
         `Wasm SQLite driver probe() threw: ${String(err?.message || err)}`,
@@ -545,6 +600,7 @@ async function probeSqliteCapabilities() {
     const detail = typeof probe?.reason === "string" && probe.reason ? probe.reason : "driver probe reported ready !== true";
     return {
       driver: null,
+      typedParams: false,
       cap: unavailableCap("driver_not_ready", detail, "unavailable"),
     };
   }
@@ -555,6 +611,7 @@ async function probeSqliteCapabilities() {
   if (!backend || !sqliteVersion) {
     return {
       driver: null,
+      typedParams: false,
       cap: unavailableCap(
         "incomplete_driver_metadata",
         "Wasm SQLite driver probe() must report non-empty backend and sqliteVersion",
@@ -589,6 +646,7 @@ async function probeSqliteCapabilities() {
   const walSupported = persistent && probe.walSupported === true && probe.walVerified === true;
   const asyncWorker = probe.asyncWorker === true && probe.workerVerified === true;
   const exactInt64 = probe.exactInt64 === true && probe.bigintSupport === true;
+  const typedParams = probe.typedParams === true;
   const supportedWireVersions = exactInt64 ? [1, 2] : [1];
 
   const baseNote =
@@ -599,6 +657,7 @@ async function probeSqliteCapabilities() {
 
   return {
     driver,
+    typedParams,
     cap: {
       available: true,
       backend: persistent ? backend : claimsOpfs ? "wasm-sqlite-memory" : backend,
@@ -607,6 +666,7 @@ async function probeSqliteCapabilities() {
       persistent,
       asyncWorker,
       exactInt64,
+      v1IntegerDomain: "safe53",
       supportedWireVersions,
       capabilityProvenance: "driver_declared",
       unavailabilityReason: "",
@@ -619,50 +679,158 @@ function validateSqlString(sql) {
   if (typeof sql !== "string" || sql.length === 0) {
     throw { code: 3, message: "SQLite statement sql must be a non-empty string" };
   }
+  if (sql.includes("\0")) {
+    throw { code: 3, message: "SQLite statement sql cannot contain NUL bytes" };
+  }
   if (utf8Encoder.encode(sql).byteLength > MAX_SQL_BYTES) {
     throw { code: 3, message: `SQLite statement sql exceeds ${MAX_SQL_BYTES} UTF-8 bytes` };
   }
   return sql;
 }
 
-function decodeSqlParam(p, wireVersion) {
+/**
+ * Conservative SQL read-only guard for Web readOnly handles (defense in depth alongside driver
+ * `sqlite3_stmt_readonly` / `PRAGMA query_only = ON`). Strips leading whitespace/comments, rejects
+ * multi-statement SQL and write/DDL/transaction/mutating-PRAGMA commands.
+ */
+function assertReadOnlyQuerySql(sql) {
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "-" && sql[i + 1] === "-") {
+      i += 2;
+      while (i < n && sql[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      i += 2;
+      let closed = false;
+      while (i + 1 < n) {
+        if (sql[i] === "*" && sql[i + 1] === "/") {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) throw { code: 3, message: "unterminated SQL block comment" };
+      continue;
+    }
+    break;
+  }
+  const rest = sql.slice(i);
+  const m = /^([A-Za-z]+)/.exec(rest);
+  if (!m) {
+    throw { code: 6, message: "readOnly query rejected: unrecognized leading SQL token" };
+  }
+  const kw = m[1].toUpperCase();
+  if (kw === "PRAGMA") {
+    if (/[=(]/.test(rest)) {
+      throw { code: 6, message: "readOnly query rejected: mutating or parameterized PRAGMA not allowed" };
+    }
+    if (/query_only/i.test(rest)) {
+      throw { code: 6, message: "readOnly query rejected: PRAGMA query_only modification not allowed" };
+    }
+  } else if (kw !== "SELECT" && kw !== "EXPLAIN" && kw !== "VALUES" && kw !== "WITH") {
+    throw { code: 6, message: `readOnly query rejected: statement '${kw}' is not read-only` };
+  }
+  if (kw === "WITH" && /\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM|PRAGMA)\b/i.test(rest)) {
+    throw { code: 6, message: "readOnly query rejected: CTE contains non-read-only keyword" };
+  }
+  // Reject multiple statements separated by unquoted semicolons.
+  let inSingle = false;
+  let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let j = i; j < n; j++) {
+    const c = sql[j];
+    const next = sql[j + 1];
+    if (inLineComment) {
+      if (c === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (c === "*" && next === "/") {
+        inBlockComment = false;
+        j++;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (c === "'" && next === "'") { j++; continue; }
+      if (c === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (c === '"' && next === '"') { j++; continue; }
+      if (c === '"') inDouble = false;
+      continue;
+    }
+    if (c === "-" && next === "-") { inLineComment = true; j++; continue; }
+    if (c === "/" && next === "*") { inBlockComment = true; j++; continue; }
+    if (c === "'") { inSingle = true; continue; }
+    if (c === '"') { inDouble = true; continue; }
+    if (c === ";") {
+      const tail = sql.slice(j + 1).trim();
+      if (tail.length > 0) {
+        throw { code: 6, message: "readOnly query rejected: multi-statement SQL not allowed" };
+      }
+    }
+  }
+}
+
+function decodeSqlParam(p, wireVersion, typedParams = false) {
   if (!isPlainObject(p) || typeof p.t !== "string") {
     throw { code: 3, message: "SQLite parameter must be an object with string tag 't'" };
   }
   switch (p.t) {
     case "null":
-      return null;
-    case "int":
+      if (p.v !== undefined && p.v !== null) {
+        throw { code: 3, message: "SQLite 'null' parameter cannot carry a non-null value" };
+      }
+      return typedParams ? { kind: "null", value: null } : null;
+    case "int": {
       if (wireVersion !== 1) {
         throw { code: 3, message: "wire v2 rejects legacy 'int' tag; use 'int64' with canonical decimal string" };
       }
-      return parseSafeIntV1Num(p.v, "int param");
-    case "int64":
+      const num = parseSafeIntV1Num(p.v, "int param");
+      return typedParams ? { kind: "int64", value: BigInt(num) } : num;
+    }
+    case "int64": {
       if (wireVersion !== 2) {
         throw { code: 3, message: "wire v1 does not accept 'int64' tag; use sqlite.*.v2" };
       }
-      return parseCanonicalInt64String(p.v, "int64 param");
+      const bi = parseCanonicalInt64String(p.v, "int64 param");
+      return typedParams ? { kind: "int64", value: bi } : bi;
+    }
     case "real":
       if (!(p.v instanceof JsonNum) || !Number.isFinite(p.v.value)) {
         throw { code: 3, message: "SQLite 'real' parameter requires a finite JSON number" };
       }
-      return p.v.value;
+      return typedParams ? { kind: "real", value: p.v.value } : p.v.value;
     case "text":
       if (typeof p.v !== "string") {
         throw { code: 3, message: "SQLite 'text' parameter requires a string" };
       }
-      return p.v;
-    case "blob":
+      return typedParams ? { kind: "text", value: p.v } : p.v;
+    case "blob": {
       if (typeof p.v !== "string") {
         throw { code: 3, message: "SQLite 'blob' parameter requires a base64 string" };
       }
-      return base64ToBytes(p.v);
+      const bytes = base64ToBytes(p.v);
+      return typedParams ? { kind: "blob", value: bytes } : bytes;
+    }
     default:
       throw { code: 3, message: `unsupported SQLite parameter tag '${p.t}'` };
   }
 }
 
-function decodeParamsList(rawParams, wireVersion) {
+function decodeParamsList(rawParams, wireVersion, typedParams = false) {
   if (rawParams === undefined) return [];
   if (!Array.isArray(rawParams)) {
     throw { code: 3, message: "SQLite params must be an array" };
@@ -670,10 +838,13 @@ function decodeParamsList(rawParams, wireVersion) {
   if (rawParams.length > MAX_PARAMS) {
     throw { code: 3, message: `SQLite params count exceeds ${MAX_PARAMS}` };
   }
-  return rawParams.map((p) => decodeSqlParam(p, wireVersion));
+  return rawParams.map((p) => decodeSqlParam(p, wireVersion, typedParams));
 }
 
 function coerceDriverBigInt(v, label) {
+  if (v && typeof v === "object" && v.kind === "int64") {
+    return coerceDriverBigInt(v.value, label);
+  }
   if (typeof v === "bigint") {
     if (v < SQLITE_INT64_MIN || v > SQLITE_INT64_MAX) {
       throw { code: 6, message: `SQLite driver returned ${label} outside signed 64-bit bounds` };
@@ -790,7 +961,7 @@ function encodeExecResult(res, wireVersion) {
 }
 
 async function handleSqliteOpen(payload, wireVersion) {
-  const { driver, cap } = await probeSqliteCapabilities();
+  const { driver, typedParams, cap } = await probeSqliteCapabilities();
   if (!driver || !cap.available) {
     throw { code: 4, message: `Wasm SQLite runtime unavailable (${cap.unavailabilityReason})` };
   }
@@ -833,7 +1004,7 @@ async function handleSqliteOpen(payload, wireVersion) {
     throw { code: 4, message: "Wasm SQLite driver open() returned invalid handle (missing query/exec/close)" };
   }
   const handleId = `web-db-${++dbSeq}`;
-  openDbs.set(handleId, { db, readOnly, exactInt64: cap.exactInt64, dbName: p.dbName });
+  openDbs.set(handleId, { db, readOnly, exactInt64: cap.exactInt64, typedParams, dbName: p.dbName });
   return JSON.stringify({ handleId });
 }
 
@@ -856,7 +1027,10 @@ async function handleSqliteQuery(payload, wireVersion) {
   if (!isPlainObject(p)) throw { code: 3, message: "invalid sqlite query payload" };
   const entry = requireOpenEntry(p.handleId, wireVersion);
   const sql = validateSqlString(p.sql);
-  const params = decodeParamsList(p.params, wireVersion);
+  const params = decodeParamsList(p.params, wireVersion, entry.typedParams);
+  if (entry.readOnly) {
+    assertReadOnlyQuerySql(sql);
+  }
 
   let res;
   try {
@@ -887,7 +1061,7 @@ async function handleSqliteExec(payload, wireVersion) {
   if (!isPlainObject(p)) throw { code: 3, message: "invalid sqlite exec payload" };
   const entry = requireOpenEntry(p.handleId, wireVersion);
   const sql = validateSqlString(p.sql);
-  const params = decodeParamsList(p.params, wireVersion);
+  const params = decodeParamsList(p.params, wireVersion, entry.typedParams);
   if (entry.readOnly) {
     throw { code: 6, message: "attempt to execute write on readOnly sqlite handle" };
   }
@@ -926,7 +1100,7 @@ async function handleSqliteTransaction(payload, wireVersion) {
     if (!isPlainObject(st)) throw { code: 3, message: "transaction statement must be an object" };
     return {
       sql: validateSqlString(st.sql),
-      params: decodeParamsList(st.params, wireVersion),
+      params: decodeParamsList(st.params, wireVersion, entry.typedParams),
     };
   });
 
@@ -937,14 +1111,14 @@ async function handleSqliteTransaction(payload, wireVersion) {
   }
 
   const results = [];
+  let responseJson;
   try {
     for (const st of prepared) {
       const r = await entry.db.exec(st.sql, st.params);
       // Validate/encode result BEFORE COMMIT so unrepresentable V1 rowids roll back cleanly.
       results.push(encodeExecResult(r, wireVersion));
     }
-    await entry.db.exec("COMMIT", []);
-    return JSON.stringify({ results });
+    responseJson = JSON.stringify({ results });
   } catch (err) {
     let rollbackFailed = false;
     try {
@@ -958,6 +1132,20 @@ async function handleSqliteTransaction(payload, wireVersion) {
       message: rollbackFailed
         ? `EFFECT_OUTCOME_UNKNOWN: transaction failed and ROLLBACK also failed (${baseMsg})`
         : baseMsg,
+    };
+  }
+
+  try {
+    await entry.db.exec("COMMIT", []);
+    return responseJson;
+  } catch (commitErr) {
+    const baseMsg = String(commitErr?.message || commitErr);
+    try {
+      await entry.db.exec("ROLLBACK", []);
+    } catch {}
+    throw {
+      code: 6,
+      message: `EFFECT_OUTCOME_UNKNOWN: COMMIT failed; transaction commit state is unknown (${baseMsg})`,
     };
   }
 }
@@ -982,14 +1170,18 @@ async function handleSqliteMigrate(payload, wireVersion) {
     if (version <= prevVer) {
       throw { code: 3, message: "migration versions must be strictly positive and strictly increasing" };
     }
-    if (typeof m.name !== "string" || m.name.length === 0) {
-      throw { code: 3, message: "migration name must be a non-empty string" };
+    if (wireVersion === 2) {
+      if (typeof m.name !== "string" || m.name.length === 0) {
+        throw { code: 3, message: "migration name must be a non-empty string on wire v2" };
+      }
+    } else if (m.name !== undefined && (typeof m.name !== "string" || m.name.length === 0)) {
+      throw { code: 3, message: "migration name, when provided on wire v1, must be a non-empty string" };
     }
     if (!Array.isArray(m.statements) || m.statements.length === 0) {
       throw { code: 3, message: "migration statements must be a non-empty array" };
     }
     const stmts = m.statements.map((sql) => validateSqlString(sql));
-    validated.push({ version, name: m.name, statements: stmts });
+    validated.push({ version, name: typeof m.name === "string" ? m.name : `v${version}`, statements: stmts });
     prevVer = version;
   }
 
@@ -1009,9 +1201,6 @@ async function handleSqliteMigrate(payload, wireVersion) {
       try {
         for (const sql of m.statements) await entry.db.exec(sql, []);
         await entry.db.exec(`PRAGMA user_version = ${m.version}`, []);
-        await entry.db.exec("COMMIT", []);
-        current = m.version;
-        applied.push(m.version);
       } catch (err) {
         let rollbackFailed = false;
         try {
@@ -1025,6 +1214,22 @@ async function handleSqliteMigrate(payload, wireVersion) {
         throw {
           code: 6,
           message: `${prefix}migration v${m.version} failed: ${String(err?.message || err)}${suffix}`,
+        };
+      }
+      try {
+        await entry.db.exec("COMMIT", []);
+        current = m.version;
+        applied.push(m.version);
+      } catch (commitErr) {
+        const baseMsg = String(commitErr?.message || commitErr);
+        try {
+          await entry.db.exec("ROLLBACK", []);
+        } catch {}
+        const suffix =
+          applied.length > 0 ? ` (earlier migrations already committed: [${applied.join(",")}])` : "";
+        throw {
+          code: 6,
+          message: `EFFECT_OUTCOME_UNKNOWN: migration v${m.version} COMMIT failed (${baseMsg})${suffix}`,
         };
       }
     }

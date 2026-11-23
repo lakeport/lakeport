@@ -6,8 +6,8 @@
  *    `securityLevel: "osCredentialStore"`.
  * 2. Embedded SQLite: Dynamic loader for Windows inbox `winsqlite3.dll` (with fallback to
  *    `sqlite3.dll`) executed on a dedicated Win32 worker thread with parameterized queries,
- *    WAL mode, atomic transactions, `PRAGMA user_version` migrations, strict V1 safe-53
- *    fail-closed enforcement, and V2 lossless signed 64-bit canonical decimal integer wire encoding.
+ *    WAL mode, atomic transactions, `PRAGMA user_version` migrations, native signed 64-bit
+ *    V1 (`v1IntegerDomain: "int64"`), and V2 lossless signed 64-bit canonical decimal integer wire encoding.
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -18,6 +18,9 @@
 #include <shlobj.h>
 #include "lakeport_plugin_win.h"
 
+#include <algorithm>
+#include <cctype>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -42,7 +45,7 @@ constexpr size_t LP_MAX_SQL_BYTES = 262144;
 constexpr size_t LP_MAX_PARAMS = 256;
 constexpr size_t LP_MAX_TX_STATEMENTS = 256;
 constexpr size_t LP_MAX_MIGRATIONS = 256;
-constexpr int64_t LP_MAX_MIGRATION_VERSION = 1000000;
+constexpr int64_t LP_MAX_MIGRATION_VERSION = 2147483647LL;
 constexpr int64_t LP_MAX_BUSY_TIMEOUT_MS = 60000;
 
 /* ---------------- Dynamic winsqlite3.dll / sqlite3.dll ABI ---------------- */
@@ -72,6 +75,8 @@ struct SqliteApi {
     int (__cdecl *exec)(sqlite3*, const char*, int (*)(void*, int, char**, char**), void*, char**) = nullptr;
     const char* (__cdecl *errmsg)(sqlite3*) = nullptr;
     int (__cdecl *prepare_v2)(sqlite3*, const char*, int, sqlite3_stmt**, const char**) = nullptr;
+    int (__cdecl *stmt_readonly)(sqlite3_stmt*) = nullptr;
+    int (__cdecl *bind_parameter_count)(sqlite3_stmt*) = nullptr;
     int (__cdecl *step)(sqlite3_stmt*) = nullptr;
     int (__cdecl *finalize)(sqlite3_stmt*) = nullptr;
     int (__cdecl *bind_null)(sqlite3_stmt*, int) = nullptr;
@@ -88,10 +93,16 @@ struct SqliteApi {
     const void* (__cdecl *column_blob)(sqlite3_stmt*, int) = nullptr;
     int (__cdecl *column_bytes)(sqlite3_stmt*, int) = nullptr;
     int (__cdecl *changes)(sqlite3*) = nullptr;
+    int64_t (__cdecl *changes64)(sqlite3*) = nullptr;
     int64_t (__cdecl *last_insert_rowid)(sqlite3*) = nullptr;
     bool available = false;
     bool workerStarted = false;
     std::string dllName;
+};
+
+struct DbEntry {
+    sqlite3* db = nullptr;
+    bool readOnly = false;
 };
 
 static SqliteApi g_sql;
@@ -100,7 +111,7 @@ static SRWLOCK g_qLock = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_qCv = CONDITION_VARIABLE_INIT;
 struct SqlTask { LakeportPluginCall call; std::string method; std::string payload; };
 static std::deque<SqlTask> g_queue;
-static std::map<std::string, sqlite3*> g_dbs;
+static std::map<std::string, DbEntry> g_dbs;
 static uint64_t g_dbSeq = 0;
 
 /* ---------------- Strict Canonical Integer, Base64 & JSON Parser ---------------- */
@@ -187,6 +198,75 @@ static void skipWs(const std::string& s, size_t& i) {
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++;
 }
 
+static bool isValidUtf8(const std::string& s) {
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(s.data());
+    size_t n = s.size();
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = p[i];
+        if (c < 0x80) {
+            i++;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 >= n) return false;
+            unsigned char c1 = p[i + 1];
+            if ((c1 & 0xC0) != 0x80) return false;
+            unsigned cp = ((c & 0x1F) << 6) | (c1 & 0x3F);
+            if (cp < 0x80) return false;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 >= n) return false;
+            unsigned char c1 = p[i + 1], c2 = p[i + 2];
+            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;
+            unsigned cp = ((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F);
+            if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 >= n) return false;
+            unsigned char c1 = p[i + 1], c2 = p[i + 2], c3 = p[i + 3];
+            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;
+            unsigned cp = ((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F);
+            if (cp < 0x10000 || cp > 0x10FFFF) return false;
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool parseHex4(const std::string& s, size_t& i, unsigned& out) {
+    if (i + 4 > s.size()) return false;
+    unsigned v = 0;
+    for (size_t k = 0; k < 4; k++) {
+        char h = s[i++];
+        v <<= 4;
+        if (h >= '0' && h <= '9') v |= static_cast<unsigned>(h - '0');
+        else if (h >= 'a' && h <= 'f') v |= static_cast<unsigned>(h - 'a' + 10);
+        else if (h >= 'A' && h <= 'F') v |= static_cast<unsigned>(h - 'A' + 10);
+        else return false;
+    }
+    out = v;
+    return true;
+}
+
+static void appendUtf8(std::string& out, unsigned cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
 static bool parseJStr(const std::string& s, size_t& i, std::string& out) {
     if (i >= s.size() || s[i] != '"') return false;
     i++;
@@ -204,22 +284,20 @@ static bool parseJStr(const std::string& s, size_t& i, std::string& out) {
             else if (c == 't') out.push_back('\t');
             else if (c == 'b') out.push_back('\b');
             else if (c == 'f') out.push_back('\f');
-            else if (c == 'u' && i + 4 <= s.size()) {
-                for (size_t k = 0; k < 4; k++) {
-                    char h = s[i + k];
-                    bool hex = (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
-                    if (!hex) return false;
-                }
-                unsigned code = static_cast<unsigned>(std::strtoul(s.substr(i, 4).c_str(), nullptr, 16));
-                i += 4;
-                if (code < 0x80) out.push_back(static_cast<char>(code));
-                else if (code < 0x800) {
-                    out.push_back(static_cast<char>(0xC0 | (code >> 6)));
-                    out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+            else if (c == 'u') {
+                unsigned code = 0;
+                if (!parseHex4(s, i, code)) return false;
+                if (code >= 0xD800 && code <= 0xDBFF) {
+                    if (i + 2 > s.size() || s[i] != '\\' || s[i + 1] != 'u') return false;
+                    i += 2;
+                    unsigned low = 0;
+                    if (!parseHex4(s, i, low) || low < 0xDC00 || low > 0xDFFF) return false;
+                    unsigned cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                    appendUtf8(out, cp);
+                } else if (code >= 0xDC00 && code <= 0xDFFF) {
+                    return false;
                 } else {
-                    out.push_back(static_cast<char>(0xE0 | (code >> 12)));
-                    out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
-                    out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                    appendUtf8(out, code);
                 }
             } else return false;
         } else {
@@ -228,20 +306,27 @@ static bool parseJStr(const std::string& s, size_t& i, std::string& out) {
     }
     if (i >= s.size() || s[i] != '"') return false;
     i++;
-    return true;
+    return isValidUtf8(out);
+}
+
+static _locale_t getClassicLocale() {
+    static _locale_t loc = _create_locale(LC_ALL, "C");
+    return loc;
 }
 
 static bool parseDoubleClassic(const std::string& tok, double& out) {
-    std::istringstream iss(tok);
-    iss.imbue(std::locale::classic());
-    double d = 0.0;
-    iss >> d;
-    if (!iss || !iss.eof() || !std::isfinite(d)) return false;
+    if (tok.empty()) return false;
+    char* end = nullptr;
+    errno = 0;
+    _locale_t loc = getClassicLocale();
+    double d = loc ? _strtod_l(tok.c_str(), &end, loc) : std::strtod(tok.c_str(), &end);
+    if (end != tok.c_str() + tok.size() || !std::isfinite(d)) return false;
     out = d;
     return true;
 }
 
 static std::string formatDoubleClassic(double d) {
+    if (d == 0.0) d = 0.0; /* normalize -0.0 */
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
     oss << std::setprecision(17) << d;
@@ -302,6 +387,7 @@ static bool parseJVal(const std::string& s, size_t& i, JVal& out, int depth = 0)
             skipWs(s, i);
             std::string k;
             if (!parseJStr(s, i, k)) return false;
+            if (out.obj.find(k) != out.obj.end()) return false;
             skipWs(s, i);
             if (i >= s.size() || s[i] != ':') return false;
             i++;
@@ -414,7 +500,7 @@ static bool b64DecodeStrict(const std::string& s, std::vector<unsigned char>& ou
 }
 
 static bool validIdent(const std::string& s) {
-    if (s.empty() || s.size() > 64 || s.find("..") != std::string::npos) return false;
+    if (s.empty() || s == "." || s.size() > 64 || s.find("..") != std::string::npos) return false;
     for (unsigned char c : s) {
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return false;
     }
@@ -472,13 +558,10 @@ static bool decodeParamsChecked(const JVal* params, int wireVersion, std::vector
             }
             const JVal* vv = jget(p, "v");
             if (!vv || vv->kind != JVal::Num || !vv->isCanonicalInt64) {
-                errOut = "param " + std::to_string(i) + " 'int' requires canonical JSON integer token";
+                errOut = "param " + std::to_string(i) + " 'int' requires canonical signed 64-bit JSON integer token";
                 return false;
             }
-            if (!isJsSafeInt64(vv->i64)) {
-                errOut = "param " + std::to_string(i) + " integer exceeds V1 IEEE-754 safe range [-2^53+1, 2^53-1]; use v2 wire";
-                return false;
-            }
+            /* Native Windows preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64"). */
             item.kind = LpParam::Int64;
             item.i64 = vv->i64;
         } else if (t == "int64") {
@@ -487,7 +570,7 @@ static bool decodeParamsChecked(const JVal* params, int wireVersion, std::vector
                 return false;
             }
             std::string s;
-            if (!jstr(p, "v", s)) {
+            if (!jstr(p, "v", s) || s.find('\0') != std::string::npos) {
                 errOut = "param " + std::to_string(i) + " 'int64' requires canonical decimal string 'v'";
                 return false;
             }
@@ -516,7 +599,7 @@ static bool decodeParamsChecked(const JVal* params, int wireVersion, std::vector
             item.text = std::move(s);
         } else if (t == "blob") {
             std::string b64;
-            if (!jstr(p, "v", b64) || !b64DecodeStrict(b64, item.blob)) {
+            if (!jstr(p, "v", b64) || b64.find('\0') != std::string::npos || !b64DecodeStrict(b64, item.blob)) {
                 errOut = "param " + std::to_string(i) + " 'blob' requires valid base64 string 'v'";
                 return false;
             }
@@ -531,6 +614,12 @@ static bool decodeParamsChecked(const JVal* params, int wireVersion, std::vector
 }
 
 static bool bindValidatedParams(sqlite3_stmt* stmt, const std::vector<LpParam>& params, std::string& errOut) {
+    int expected = g_sql.bind_parameter_count(stmt);
+    if (expected != static_cast<int>(params.size())) {
+        errOut = "SQLite parameter count mismatch: statement expects " + std::to_string(expected) +
+            ", got " + std::to_string(params.size());
+        return false;
+    }
     for (size_t i = 0; i < params.size(); i++) {
         int idx = static_cast<int>(i + 1);
         int rc = LP_SQLITE_OK;
@@ -545,7 +634,7 @@ static bool bindValidatedParams(sqlite3_stmt* stmt, const std::vector<LpParam>& 
                 rc = g_sql.bind_double(stmt, idx, params[i].d);
                 break;
             case LpParam::Text:
-                rc = g_sql.bind_text(stmt, idx, params[i].text.c_str(), static_cast<int>(params[i].text.size()), LP_SQLITE_TRANSIENT);
+                rc = g_sql.bind_text(stmt, idx, params[i].text.data(), static_cast<int>(params[i].text.size()), LP_SQLITE_TRANSIENT);
                 break;
             case LpParam::Blob:
                 rc = g_sql.bind_blob(stmt, idx,
@@ -563,33 +652,67 @@ static bool bindValidatedParams(sqlite3_stmt* stmt, const std::vector<LpParam>& 
 
 static bool validateSqlText(const std::string& sql, std::string& errOut) {
     if (sql.empty()) { errOut = "sql must be a non-empty string"; return false; }
+    if (sql.find('\0') != std::string::npos) { errOut = "sql must not contain NUL bytes"; return false; }
     if (sql.size() > LP_MAX_SQL_BYTES) { errOut = "sql exceeds maximum byte size"; return false; }
     return true;
 }
 
-static bool formatExecResultJson(int wireVersion, int changes, int64_t rowId, std::string& out, std::string& errOut) {
-    int64_t ch64 = static_cast<int64_t>(changes);
-    if (ch64 < 0) {
+static bool tailIsEmpty(const char* tail) {
+    if (!tail) return true;
+    while (*tail) {
+        if (*tail != ' ' && *tail != '\t' && *tail != '\r' && *tail != '\n' && *tail != ';') {
+            return false;
+        }
+        tail++;
+    }
+    return true;
+}
+
+static bool sqlContainsQueryOnlyPragma(const std::string& sql) {
+    std::string lower = sql;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.find("query_only") != std::string::npos;
+}
+
+static bool prepareSingleStmt(sqlite3* db, const std::string& sql, sqlite3_stmt** outStmt, std::string& errOut) {
+    const char* tail = nullptr;
+    sqlite3_stmt* stmt = nullptr;
+    if (g_sql.prepare_v2(db, sql.c_str(), -1, &stmt, &tail) != LP_SQLITE_OK) {
+        errOut = g_sql.errmsg(db);
+        return false;
+    }
+    if (!stmt) {
+        errOut = "empty SQL statement";
+        return false;
+    }
+    if (!tailIsEmpty(tail)) {
+        g_sql.finalize(stmt);
+        errOut = "multi-statement SQL is not permitted in single-statement query/exec";
+        return false;
+    }
+    *outStmt = stmt;
+    return true;
+}
+
+static bool formatExecResultJson(int wireVersion, int64_t changes, int64_t rowId, std::string& out, std::string& errOut) {
+    if (changes < 0) {
         errOut = "SQLite reported negative changes count";
         return false;
     }
     if (wireVersion == 1) {
-        if (!isJsSafeInt64(ch64) || !isJsSafeInt64(rowId)) {
-            errOut = "V1_RESULT_UNREPRESENTABLE: changes or lastInsertRowId exceeds IEEE-754 safe integer range; use v2 wire";
-            return false;
-        }
-        out = "{\"changes\":" + std::to_string(ch64) + ",\"lastInsertRowId\":" + std::to_string(rowId) + "}";
+        /* Native Windows preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64"). */
+        out = "{\"changes\":" + std::to_string(changes) + ",\"lastInsertRowId\":" + std::to_string(rowId) + "}";
     } else {
-        out = "{\"changes\":\"" + std::to_string(ch64) + "\",\"lastInsertRowId\":\"" + std::to_string(rowId) + "\"}";
+        out = "{\"changes\":\"" + std::to_string(changes) + "\",\"lastInsertRowId\":\"" + std::to_string(rowId) + "\"}";
     }
     return true;
 }
 
 static bool execValidated(sqlite3* db, const std::string& sql, const std::vector<LpParam>& params,
-                          int& changes, int64_t& rowId, std::string& errOut) {
+                          int64_t& changes, int64_t& rowId, std::string& errOut) {
     sqlite3_stmt* stmt = nullptr;
-    if (g_sql.prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != LP_SQLITE_OK) {
-        errOut = g_sql.errmsg(db);
+    if (!prepareSingleStmt(db, sql, &stmt, errOut)) {
         return false;
     }
     if (!bindValidatedParams(stmt, params, errOut)) {
@@ -597,12 +720,15 @@ static bool execValidated(sqlite3* db, const std::string& sql, const std::vector
         return false;
     }
     int rc = g_sql.step(stmt);
+    while (rc == LP_SQLITE_ROW) {
+        rc = g_sql.step(stmt);
+    }
     g_sql.finalize(stmt);
-    if (rc != LP_SQLITE_DONE && rc != LP_SQLITE_ROW) {
+    if (rc != LP_SQLITE_DONE) {
         errOut = g_sql.errmsg(db);
         return false;
     }
-    changes = g_sql.changes(db);
+    changes = g_sql.changes64 ? g_sql.changes64(db) : static_cast<int64_t>(g_sql.changes(db));
     rowId = g_sql.last_insert_rowid(db);
     return true;
 }
@@ -691,7 +817,7 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 g_sql.exec(db, "PRAGMA journal_mode = WAL;", nullptr, nullptr, nullptr);
             }
             std::string hid = "win-db-" + std::to_string(++g_dbSeq);
-            g_dbs[hid] = db;
+            g_dbs[hid] = DbEntry{db, ro};
             std::string res = "{\"handleId\":" + jquote(hid) + "}";
             lakeport_plugin_resolve(task.call, res.c_str(), res.size());
             continue;
@@ -704,7 +830,7 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 continue;
             }
             auto it = g_dbs.find(hid);
-            if (it != g_dbs.end()) { g_sql.close_v2(it->second); g_dbs.erase(it); }
+            if (it != g_dbs.end()) { g_sql.close_v2(it->second.db); g_dbs.erase(it); }
             lakeport_plugin_resolve(task.call, "1", 1);
             continue;
         }
@@ -713,7 +839,8 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
             lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_UNAVAILABLE, "unknown handleId", 16);
             continue;
         }
-        sqlite3* db = it->second;
+        sqlite3* db = it->second.db;
+        bool isRo = it->second.readOnly;
         if (queryWv > 0) {
             std::string sql, verr;
             std::vector<LpParam> params;
@@ -723,10 +850,21 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, verr.c_str(), verr.size());
                 continue;
             }
+            if (isRo && sqlContainsQueryOnlyPragma(sql)) {
+                const char* m = "readOnly handle rejected query_only PRAGMA";
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, std::strlen(m));
+                continue;
+            }
             sqlite3_stmt* stmt = nullptr;
-            if (g_sql.prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != LP_SQLITE_OK) {
-                std::string m = g_sql.errmsg(db);
-                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m.c_str(), m.size());
+            std::string perr;
+            if (!prepareSingleStmt(db, sql, &stmt, perr)) {
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, perr.c_str(), perr.size());
+                continue;
+            }
+            if (isRo && g_sql.stmt_readonly(stmt) == 0) {
+                g_sql.finalize(stmt);
+                const char* m = "readOnly handle rejected non-readonly SQL statement";
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, std::strlen(m));
                 continue;
             }
             std::string berr;
@@ -759,11 +897,7 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                     if (ct == LP_SQLITE_INTEGER) {
                         int64_t iv = g_sql.column_int64(stmt, i);
                         if (queryWv == 1) {
-                            if (!isJsSafeInt64(iv)) {
-                                encodeOk = false;
-                                encodeErr = "V1_INT_OUT_OF_SAFE_RANGE: SQLite integer result exceeds IEEE-754 safe range; use sqlite.query.v2";
-                                break;
-                            }
+                            /* Native Windows preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64"). */
                             oss << "{\"t\":\"int\",\"v\":" << iv << "}";
                         } else {
                             oss << "{\"t\":\"int64\",\"v\":\"" << iv << "\"}";
@@ -778,11 +912,14 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                         oss << "{\"t\":\"real\",\"v\":" << formatDoubleClassic(dv) << "}";
                     } else if (ct == LP_SQLITE_TEXT) {
                         const unsigned char* txt = g_sql.column_text(stmt, i);
-                        oss << "{\"t\":\"text\",\"v\":" << jquote(txt ? reinterpret_cast<const char*>(txt) : "") << "}";
+                        int tlen = g_sql.column_bytes(stmt, i);
+                        std::string ts = (txt && tlen > 0) ? std::string(reinterpret_cast<const char*>(txt), static_cast<size_t>(tlen)) : std::string();
+                        oss << "{\"t\":\"text\",\"v\":" << jquote(ts) << "}";
                     } else if (ct == LP_SQLITE_BLOB) {
                         int blen = g_sql.column_bytes(stmt, i);
                         const void* bptr = g_sql.column_blob(stmt, i);
-                        oss << "{\"t\":\"blob\",\"v\":" << jquote(b64Encode(static_cast<const unsigned char*>(bptr), static_cast<size_t>(blen))) << "}";
+                        std::string b64 = (blen > 0 && bptr) ? b64Encode(static_cast<const unsigned char*>(bptr), static_cast<size_t>(blen)) : std::string();
+                        oss << "{\"t\":\"blob\",\"v\":" << jquote(b64) << "}";
                     } else {
                         oss << "{\"t\":\"null\"}";
                     }
@@ -810,14 +947,19 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, verr.c_str(), verr.size());
                 continue;
             }
-            int changes = 0; int64_t rowId = 0; std::string err;
+            if (isRo) {
+                const char* m = "attempt to execute write on readOnly sqlite handle";
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, std::strlen(m));
+                continue;
+            }
+            int64_t changes = 0; int64_t rowId = 0; std::string err;
             if (!execValidated(db, sql, params, changes, rowId, err)) {
                 if (err.empty()) err = "exec failed";
                 lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, err.c_str(), err.size());
             } else {
                 std::string res, ferr;
                 if (!formatExecResultJson(execWv, changes, rowId, res, ferr)) {
-                    std::string honest = "V1_RESULT_UNREPRESENTABLE_EFFECT_COMMITTED: statement committed on SQLite, but result cannot be losslessly represented on V1 wire (" + ferr + ")";
+                    std::string honest = "EFFECT_OUTCOME_UNKNOWN_OR_COMMITTED: statement executed, but result formatting failed (" + ferr + ")";
                     lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, honest.c_str(), honest.size());
                 } else {
                     lakeport_plugin_resolve(task.call, res.c_str(), res.size());
@@ -827,6 +969,11 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
             const JVal* stmts = jget(root, "statements");
             if (!stmts || stmts->kind != JVal::Arr || stmts->arr.size() > LP_MAX_TX_STATEMENTS) {
                 lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, "invalid statements array", 24);
+                continue;
+            }
+            if (isRo) {
+                const char* m = "attempt to execute transaction on readOnly sqlite handle";
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, std::strlen(m));
                 continue;
             }
             /* Pre-validate EVERY statement and parameter BEFORE BEGIN IMMEDIATE */
@@ -858,7 +1005,7 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
             oss << "{\"results\":[";
             bool ok = true; std::string err;
             for (size_t i = 0; i < stmts->arr.size(); i++) {
-                int ch = 0; int64_t rid = 0;
+                int64_t ch = 0; int64_t rid = 0;
                 if (!execValidated(db, sqls[i], paramLists[i], ch, rid, err)) {
                     ok = false; break;
                 }
@@ -869,19 +1016,35 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 if (i > 0) oss << ",";
                 oss << itemJson;
             }
-            if (ok && g_sql.exec(db, "COMMIT;", nullptr, nullptr, nullptr) == LP_SQLITE_OK) {
+            if (ok) {
                 oss << "]}";
                 std::string res = oss.str();
-                lakeport_plugin_resolve(task.call, res.c_str(), res.size());
+                if (g_sql.exec(db, "COMMIT;", nullptr, nullptr, nullptr) == LP_SQLITE_OK) {
+                    lakeport_plugin_resolve(task.call, res.c_str(), res.size());
+                } else {
+                    std::string commitErr = g_sql.errmsg(db);
+                    int rbRc = g_sql.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                    std::string msg = "EFFECT_OUTCOME_UNKNOWN: COMMIT failed: " + commitErr +
+                        (rbRc == LP_SQLITE_OK ? " (rollback succeeded)" : " (rollback failed)");
+                    lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, msg.c_str(), msg.size());
+                }
             } else {
-                g_sql.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
                 if (err.empty()) err = g_sql.errmsg(db);
+                int rbRc = g_sql.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                if (rbRc != LP_SQLITE_OK) {
+                    err = "EFFECT_OUTCOME_UNKNOWN: " + err + " (ROLLBACK failed: " + std::string(g_sql.errmsg(db)) + ")";
+                }
                 lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, err.c_str(), err.size());
             }
         } else if (migWv > 0) {
             const JVal* migs = jget(root, "migrations");
             if (!migs || migs->kind != JVal::Arr || migs->arr.size() > LP_MAX_MIGRATIONS) {
                 lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, "invalid migrations array", 24);
+                continue;
+            }
+            if (isRo) {
+                const char* m = "attempt to run migrations on readOnly sqlite handle";
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, std::strlen(m));
                 continue;
             }
             /* Pre-validate migration plan before executing anything */
@@ -892,11 +1055,22 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 if (m.kind != JVal::Obj) { planOk = false; planErr = "migration must be object"; break; }
                 const JVal* vv = jget(m, "version");
                 const JVal* sts = jget(m, "statements");
+                const JVal* nv = jget(m, "name");
                 if (!vv || vv->kind != JVal::Num || !vv->isCanonicalInt64 ||
                     vv->i64 <= 0 || vv->i64 > LP_MAX_MIGRATION_VERSION || vv->i64 <= lastVer) {
                     planOk = false;
-                    planErr = "migration versions must be strictly ascending integers in 1..1000000";
+                    planErr = "migration versions must be strictly ascending integers in 1..2147483647";
                     break;
+                }
+                if (nv) {
+                    if (nv->kind != JVal::Str) {
+                        planOk = false; planErr = "migration name must be a string"; break;
+                    }
+                    if (migWv >= 2 && nv->str.empty()) {
+                        planOk = false; planErr = "migration name must be non-empty on v2"; break;
+                    }
+                } else if (migWv >= 2) {
+                    planOk = false; planErr = "migration name is required on v2"; break;
                 }
                 lastVer = vv->i64;
                 if (!sts || sts->kind != JVal::Arr || sts->arr.empty()) {
@@ -919,9 +1093,18 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
             }
             int prev = 0;
             sqlite3_stmt* vs = nullptr;
-            if (g_sql.prepare_v2(db, "PRAGMA user_version;", -1, &vs, nullptr) == LP_SQLITE_OK) {
-                if (g_sql.step(vs) == LP_SQLITE_ROW) prev = static_cast<int>(g_sql.column_int64(vs, 0));
-                g_sql.finalize(vs);
+            if (g_sql.prepare_v2(db, "PRAGMA user_version;", -1, &vs, nullptr) != LP_SQLITE_OK || !vs) {
+                std::string m = "failed to read PRAGMA user_version: " + std::string(g_sql.errmsg(db));
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m.c_str(), m.size());
+                continue;
+            }
+            int vrc = g_sql.step(vs);
+            if (vrc == LP_SQLITE_ROW) prev = static_cast<int>(g_sql.column_int64(vs, 0));
+            g_sql.finalize(vs);
+            if (vrc != LP_SQLITE_ROW) {
+                const char* m = "PRAGMA user_version did not return a row";
+                lakeport_plugin_reject(task.call, LAKEPORT_PLUGIN_ERR_RUNTIME_ERROR, m, std::strlen(m));
+                continue;
             }
             int cur = prev;
             std::vector<int> applied;
@@ -941,12 +1124,24 @@ static DWORD WINAPI sqliteWorkerProc(LPVOID) {
                 }
                 if (ok) {
                     std::string pv = "PRAGMA user_version = " + std::to_string(v) + ";";
-                    if (g_sql.exec(db, pv.c_str(), nullptr, nullptr, nullptr) != LP_SQLITE_OK ||
-                        g_sql.exec(db, "COMMIT;", nullptr, nullptr, nullptr) != LP_SQLITE_OK) {
+                    if (g_sql.exec(db, pv.c_str(), nullptr, nullptr, nullptr) != LP_SQLITE_OK) {
                         ok = false; err = g_sql.errmsg(db);
+                    } else if (g_sql.exec(db, "COMMIT;", nullptr, nullptr, nullptr) != LP_SQLITE_OK) {
+                        std::string commitErr = g_sql.errmsg(db);
+                        int rbRc = g_sql.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                        ok = false;
+                        err = "EFFECT_OUTCOME_UNKNOWN: migration COMMIT failed: " + commitErr +
+                            (rbRc == LP_SQLITE_OK ? " (rollback succeeded)" : " (rollback failed)");
+                        break;
                     }
                 }
-                if (!ok) { g_sql.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr); break; }
+                if (!ok) {
+                    int rbRc = g_sql.exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                    if (rbRc != LP_SQLITE_OK) {
+                        err = "EFFECT_OUTCOME_UNKNOWN: " + err + " (ROLLBACK failed: " + std::string(g_sql.errmsg(db)) + ")";
+                    }
+                    break;
+                }
                 cur = v;
                 applied.push_back(v);
             }
@@ -985,6 +1180,8 @@ static BOOL CALLBACK initOnce(PINIT_ONCE, PVOID, PVOID*) {
         WLOAD(exec, "sqlite3_exec");
         WLOAD(errmsg, "sqlite3_errmsg");
         WLOAD(prepare_v2, "sqlite3_prepare_v2");
+        WLOAD(stmt_readonly, "sqlite3_stmt_readonly");
+        WLOAD(bind_parameter_count, "sqlite3_bind_parameter_count");
         WLOAD(step, "sqlite3_step");
         WLOAD(finalize, "sqlite3_finalize");
         WLOAD(bind_null, "sqlite3_bind_null");
@@ -1003,6 +1200,9 @@ static BOOL CALLBACK initOnce(PINIT_ONCE, PVOID, PVOID*) {
         WLOAD(changes, "sqlite3_changes");
         WLOAD(last_insert_rowid, "sqlite3_last_insert_rowid");
 #undef WLOAD
+        if (auto p64 = GetProcAddress(g_sql.lib, "sqlite3_changes64")) {
+            g_sql.changes64 = reinterpret_cast<decltype(g_sql.changes64)>(p64);
+        }
         g_sql.available = ok;
     }
     if (g_sql.available) {
@@ -1025,6 +1225,11 @@ static std::wstring credTarget(const std::string& ns, const std::string& key) {
 static void invoke(LakeportPluginCall call, const char* name, const char* payload, size_t payloadLen, void*) {
     InitOnceExecuteOnce(&g_once, initOnce, nullptr, nullptr);
     std::string method = name ? name : "";
+    if (payload && payloadLen > 0 && std::memchr(payload, '\0', payloadLen) != nullptr) {
+        const char* m = "NUL_IN_PAYLOAD: payload contains embedded NUL byte";
+        lakeport_plugin_reject(call, LAKEPORT_PLUGIN_ERR_INVALID_ARGS, m, std::strlen(m));
+        return;
+    }
     std::string body(payload ? payload : "", payloadLen);
 
     if (method == "secure.capabilities.v1") {
@@ -1153,12 +1358,13 @@ static void invoke(LakeportPluginCall call, const char* name, const char* payloa
             << ",\"persistent\":" << (ready ? "true" : "false")
             << ",\"asyncWorker\":" << (ready ? "true" : "false")
             << ",\"exactInt64\":" << (ready ? "true" : "false")
+            << ",\"v1IntegerDomain\":" << jquote(ready ? "int64" : "safe53")
             << ",\"supportedWireVersions\":" << (ready ? "[1,2]" : "[]")
             << ",\"capabilityProvenance\":" << jquote(ready ? "native_dll_verified" : "native_dll_unavailable")
             << ",\"unavailabilityReason\":" << jquote(ready ? "" : "winsqlite3_unavailable")
             << ",\"note\":"
             << jquote(ready
-                ? "Dynamic winsqlite3/sqlite3 on dedicated Win32 worker thread (v1 safe-53 + v2 exact int64)"
+                ? "Dynamic winsqlite3/sqlite3 on dedicated Win32 worker thread (v1 native int64 + v2 exact int64)"
                 : "winsqlite3.dll / sqlite3.dll unavailable or worker thread failed to start")
             << "}";
         std::string res = oss.str();

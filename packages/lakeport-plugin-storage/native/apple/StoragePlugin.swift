@@ -11,8 +11,8 @@ import LakeportIOS
 ///   with configurable `kSecAttrAccessible*` and service-scoped namespaces.
 /// - Embedded SQLite: system `SQLite3` (`libsqlite3`) executed on a dedicated serial `DispatchQueue`
 ///   with strict RFC 8259 JSON token parsing (bypassing `JSONSerialization`/`NSNumber` integer coercion),
-///   V1 safe-53 fail-closed enforcement, V2 lossless signed 64-bit canonical decimal integer wire encoding,
-///   parameterized bindings, WAL mode, atomic transactions, and `PRAGMA user_version` migrations.
+///   native signed 64-bit V1 (`v1IntegerDomain: "int64"`), V2 lossless signed 64-bit canonical decimal integer
+///   wire encoding, parameterized bindings, WAL mode, atomic transactions, and `PRAGMA user_version` migrations.
 public final class StoragePlugin: LakeportNativePlugin {
     public static let shared = StoragePlugin()
     public let pluginId = "dev.lakeport.storage"
@@ -23,11 +23,16 @@ public final class StoragePlugin: LakeportNativePlugin {
     private static let maxParams = 256
     private static let maxTxStatements = 256
     private static let maxMigrations = 256
-    private static let maxMigrationVersion: Int64 = 1_000_000
+    private static let maxMigrationVersion: Int64 = 2_147_483_647
     private static let maxBusyTimeoutMs: Int64 = 60_000
 
+    private struct DbEntry {
+        let db: OpaquePointer
+        let readOnly: Bool
+    }
+
     private let sqliteQueue = DispatchQueue(label: "dev.lakeport.storage.sqlite", qos: .userInitiated)
-    private var dbs: [String: OpaquePointer] = [:]
+    private var dbs: [String: DbEntry] = [:]
     private var dbSeq: UInt64 = 0
 
     public init() {}
@@ -259,6 +264,7 @@ public final class StoragePlugin: LakeportNativePlugin {
             while pos < bytes.count {
                 skipWs()
                 guard let key = parseString() else { return nil }
+                guard map[key] == nil else { return nil }
                 skipWs()
                 guard pos < bytes.count && bytes[pos] == 0x3A else { return nil }
                 pos += 1
@@ -364,7 +370,7 @@ public final class StoragePlugin: LakeportNativePlugin {
     }
 
     private static func validNamespace(_ ns: String) -> Bool {
-        guard !ns.isEmpty && ns.count <= 64 && !ns.contains("..") else { return false }
+        guard !ns.isEmpty && ns != "." && ns.count <= 64 && !ns.contains("..") else { return false }
         return ns.unicodeScalars.allSatisfy { s in
             (s >= "a" && s <= "z") || (s >= "A" && s <= "Z") || (s >= "0" && s <= "9") ||
             s == "." || s == "_" || s == "-"
@@ -561,7 +567,7 @@ public final class StoragePlugin: LakeportNativePlugin {
         }
     }
 
-    // MARK: - SQLite V1 (Safe-53 Fail-Closed) & V2 (Lossless Int64)
+    // MARK: - SQLite V1 (Native Int64) & V2 (Lossless Canonical Decimal Int64)
 
     private enum BoundParam {
         case null
@@ -598,17 +604,15 @@ public final class StoragePlugin: LakeportNativePlugin {
                     throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) uses legacy 'int' tag on v2 wire; use 'int64'")
                 }
                 guard let tok = obj["v"]?.numberToken, let val = Self.parseCanonicalInt64(tok) else {
-                    throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) 'int' requires canonical JSON integer token")
+                    throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) 'int' requires canonical signed 64-bit JSON integer token")
                 }
-                guard Self.isJsSafeInt64(val) else {
-                    throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) integer exceeds V1 IEEE-754 safe range [-2^53+1, 2^53-1]; use v2 wire")
-                }
+                // Native Apple preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64").
                 out.append(.int64(val))
             case "int64":
                 guard wireVersion == 2 else {
                     throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) uses 'int64' tag on v1 wire; negotiate v2 wire")
                 }
-                guard let str = obj["v"]?.stringValue, let val = Self.parseCanonicalInt64(str) else {
+                guard let str = obj["v"]?.stringValue, !str.utf8.contains(0), let val = Self.parseCanonicalInt64(str) else {
                     throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) 'int64' requires canonical signed 64-bit decimal string")
                 }
                 out.append(.int64(val))
@@ -623,7 +627,7 @@ public final class StoragePlugin: LakeportNativePlugin {
                 }
                 out.append(.text(s))
             case "blob":
-                guard let b64 = obj["v"]?.stringValue, let data = Self.decodeStrictBase64(b64) else {
+                guard let b64 = obj["v"]?.stringValue, !b64.utf8.contains(0), let data = Self.decodeStrictBase64(b64) else {
                     throw LakeportPluginError(code: .invalidArgs, message: "param \(idx) 'blob' requires valid base64 string 'v'")
                 }
                 out.append(.blob(data))
@@ -635,7 +639,15 @@ public final class StoragePlugin: LakeportNativePlugin {
     }
 
     private func bindValidatedParams(_ stmt: OpaquePointer?, _ params: [BoundParam]) throws {
+        let expected = Int(sqlite3_bind_parameter_count(stmt))
+        guard expected == params.count else {
+            throw LakeportPluginError(
+                code: .invalidArgs,
+                message: "SQLite parameter count mismatch: statement expects \(expected), got \(params.count)"
+            )
+        }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        var emptyByte: UInt8 = 0
         for (idx, p) in params.enumerated() {
             let bindIdx = Int32(idx + 1)
             let rc: Int32
@@ -647,10 +659,28 @@ public final class StoragePlugin: LakeportNativePlugin {
             case .real(let v):
                 rc = sqlite3_bind_double(stmt, bindIdx, v)
             case .text(let v):
-                rc = sqlite3_bind_text(stmt, bindIdx, v, -1, transient)
+                let utf8 = Array(v.utf8)
+                if utf8.isEmpty {
+                    var emptyCChar: CChar = 0
+                    rc = withUnsafePointer(to: &emptyCChar) { p in
+                        sqlite3_bind_text(stmt, bindIdx, p, 0, transient)
+                    }
+                } else {
+                    rc = utf8.withUnsafeBytes { ptr in
+                        let base = ptr.baseAddress!.assumingMemoryBound(to: CChar.self)
+                        return sqlite3_bind_text(stmt, bindIdx, base, Int32(utf8.count), transient)
+                    }
+                }
             case .blob(let raw):
-                rc = raw.withUnsafeBytes { ptr in
-                    sqlite3_bind_blob(stmt, bindIdx, ptr.baseAddress, Int32(raw.count), transient)
+                if raw.isEmpty {
+                    // Pass non-nil pointer with length 0 so SQLite binds a 0-byte BLOB rather than SQL NULL.
+                    rc = withUnsafePointer(to: &emptyByte) { p in
+                        sqlite3_bind_blob(stmt, bindIdx, UnsafeRawPointer(p), 0, transient)
+                    }
+                } else {
+                    rc = raw.withUnsafeBytes { ptr in
+                        sqlite3_bind_blob(stmt, bindIdx, ptr.baseAddress, Int32(raw.count), transient)
+                    }
                 }
             }
             if rc != SQLITE_OK {
@@ -663,9 +693,47 @@ public final class StoragePlugin: LakeportNativePlugin {
         guard !sql.isEmpty else {
             throw LakeportPluginError(code: .invalidArgs, message: "sql must be non-empty")
         }
+        guard !sql.utf8.contains(0) else {
+            throw LakeportPluginError(code: .invalidArgs, message: "sql must not contain NUL bytes")
+        }
         guard sql.utf8.count <= Self.maxSqlBytes else {
             throw LakeportPluginError(code: .invalidArgs, message: "sql exceeds maximum byte size")
         }
+    }
+
+    private static func sqlContainsQueryOnlyPragma(_ sql: String) -> Bool {
+        return sql.lowercased().contains("query_only")
+    }
+
+    private static func tailIsEmpty(_ tail: UnsafePointer<CChar>?) -> Bool {
+        guard var p = tail else { return true }
+        while p.pointee != 0 {
+            let c = p.pointee
+            if c != 0x20 && c != 0x09 && c != 0x0D && c != 0x0A && c != 0x3B {
+                return false
+            }
+            p = p.advanced(by: 1)
+        }
+        return true
+    }
+
+    private func prepareSingleStmt(_ db: OpaquePointer, sql: String) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        var tail: UnsafePointer<CChar>?
+        let rc = sql.withCString { csql in
+            sqlite3_prepare_v2(db, csql, -1, &stmt, &tail)
+        }
+        guard rc == SQLITE_OK else {
+            throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
+        }
+        guard let prepared = stmt else {
+            throw LakeportPluginError(code: .invalidArgs, message: "empty SQL statement")
+        }
+        guard Self.tailIsEmpty(tail) else {
+            sqlite3_finalize(prepared)
+            throw LakeportPluginError(code: .invalidArgs, message: "multi-statement SQL is not permitted in single-statement query/exec")
+        }
+        return prepared
     }
 
     private func formatExecResultJson(wireVersion: Int, changes: Int64, rowId: Int64) throws -> String {
@@ -673,12 +741,7 @@ public final class StoragePlugin: LakeportNativePlugin {
             throw LakeportPluginError(code: .runtimeError, message: "SQLite reported negative changes count")
         }
         if wireVersion == 1 {
-            guard Self.isJsSafeInt64(changes) && Self.isJsSafeInt64(rowId) else {
-                throw LakeportPluginError(
-                    code: .runtimeError,
-                    message: "V1_RESULT_UNREPRESENTABLE: changes or lastInsertRowId exceeds IEEE-754 safe integer range; use v2 wire"
-                )
-            }
+            // Native Apple preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64").
             return "{\"changes\":\(changes),\"lastInsertRowId\":\(rowId)}"
         }
         return "{\"changes\":\"\(changes)\",\"lastInsertRowId\":\"\(rowId)\"}"
@@ -690,8 +753,9 @@ public final class StoragePlugin: LakeportNativePlugin {
             let ver = String(cString: sqlite3_libversion())
             return "{\"available\":true,\"backend\":\"AppleSQLite3\",\"sqliteVersion\":\(Self.jsonEscape(ver))," +
                 "\"walSupported\":true,\"persistent\":true,\"asyncWorker\":true,\"exactInt64\":true," +
+                "\"v1IntegerDomain\":\"int64\"," +
                 "\"supportedWireVersions\":[1,2],\"capabilityProvenance\":\"native_linked_sqlite3\"," +
-                "\"unavailabilityReason\":\"\",\"note\":\"System libsqlite3 on dedicated serial DispatchQueue (v1 safe-53 + v2 exact int64)\"}"
+                "\"unavailabilityReason\":\"\",\"note\":\"System libsqlite3 on dedicated serial DispatchQueue (v1 native int64 + v2 exact int64)\"}"
         case "sqlite.open.v1": return try sqliteOpen(payload, wireVersion: 1)
         case "sqlite.open.v2": return try sqliteOpen(payload, wireVersion: 2)
         case "sqlite.query.v1": return try sqliteQuery(payload, wireVersion: 1)
@@ -758,7 +822,7 @@ public final class StoragePlugin: LakeportNativePlugin {
         }
         dbSeq += 1
         let hid = "apple-db-\(dbSeq)"
-        dbs[hid] = handle
+        dbs[hid] = DbEntry(db: handle, readOnly: readOnly)
         return "{\"handleId\":\(Self.jsonEscape(hid))}"
     }
 
@@ -769,13 +833,17 @@ public final class StoragePlugin: LakeportNativePlugin {
             throw LakeportPluginError(code: .invalidArgs, message: "invalid sqlite.query.v\(wireVersion)")
         }
         try validateSqlText(sql)
-        guard let db = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        guard let entry = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        let db = entry.db
         let params = try decodeParamsChecked(obj["params"], wireVersion: wireVersion)
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
+        if entry.readOnly && Self.sqlContainsQueryOnlyPragma(sql) {
+            throw LakeportPluginError(code: .runtimeError, message: "readOnly handle rejected query_only PRAGMA")
         }
+        let stmt = try prepareSingleStmt(db, sql: sql)
         defer { sqlite3_finalize(stmt) }
+        if entry.readOnly && sqlite3_stmt_readonly(stmt) == 0 {
+            throw LakeportPluginError(code: .runtimeError, message: "readOnly handle rejected non-readonly SQL statement")
+        }
         try bindValidatedParams(stmt, params)
         let colCount = sqlite3_column_count(stmt)
         var out = "{\"columns\":["
@@ -798,12 +866,7 @@ public final class StoragePlugin: LakeportNativePlugin {
                     case SQLITE_INTEGER:
                         let iv = sqlite3_column_int64(stmt, i)
                         if wireVersion == 1 {
-                            guard Self.isJsSafeInt64(iv) else {
-                                throw LakeportPluginError(
-                                    code: .runtimeError,
-                                    message: "V1_INT_OUT_OF_SAFE_RANGE: SQLite integer result exceeds IEEE-754 safe range; use sqlite.query.v2"
-                                )
-                            }
+                            // Native Apple preserves exact signed 64-bit on V1 (v1IntegerDomain = "int64").
                             out += "{\"t\":\"int\",\"v\":\(iv)}"
                         } else {
                             out += "{\"t\":\"int64\",\"v\":\"\(iv)\"}"
@@ -816,9 +879,16 @@ public final class StoragePlugin: LakeportNativePlugin {
                                 message: "SQLite returned non-finite REAL value unrepresentable in JSON"
                             )
                         }
-                        out += "{\"t\":\"real\",\"v\":\(String(dv))}"
+                        let norm = (dv == 0.0) ? 0.0 : dv
+                        out += "{\"t\":\"real\",\"v\":\(String(norm))}"
                     case SQLITE_TEXT:
-                        let txt = sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
+                        let len = Int(sqlite3_column_bytes(stmt, i))
+                        let txt: String
+                        if len > 0, let ptr = sqlite3_column_text(stmt, i) {
+                            txt = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+                        } else {
+                            txt = ""
+                        }
                         out += "{\"t\":\"text\",\"v\":\(Self.jsonEscape(txt))}"
                     case SQLITE_BLOB:
                         let len = Int(sqlite3_column_bytes(stmt, i))
@@ -845,14 +915,14 @@ public final class StoragePlugin: LakeportNativePlugin {
     }
 
     private func execValidated(_ db: OpaquePointer, sql: String, params: [BoundParam]) throws -> (Int64, Int64) {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
-        }
+        let stmt = try prepareSingleStmt(db, sql: sql)
         defer { sqlite3_finalize(stmt) }
         try bindValidatedParams(stmt, params)
-        let step = sqlite3_step(stmt)
-        guard step == SQLITE_DONE || step == SQLITE_ROW else {
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
+            step = sqlite3_step(stmt)
+        }
+        guard step == SQLITE_DONE else {
             throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
         }
         return (Int64(sqlite3_changes(db)), sqlite3_last_insert_rowid(db))
@@ -865,15 +935,18 @@ public final class StoragePlugin: LakeportNativePlugin {
             throw LakeportPluginError(code: .invalidArgs, message: "invalid sqlite.exec.v\(wireVersion)")
         }
         try validateSqlText(sql)
-        guard let db = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        guard let entry = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
         let params = try decodeParamsChecked(obj["params"], wireVersion: wireVersion)
-        let (changes, rowId) = try execValidated(db, sql: sql, params: params)
+        if entry.readOnly {
+            throw LakeportPluginError(code: .runtimeError, message: "attempt to execute write on readOnly sqlite handle")
+        }
+        let (changes, rowId) = try execValidated(entry.db, sql: sql, params: params)
         do {
             return try formatExecResultJson(wireVersion: wireVersion, changes: changes, rowId: rowId)
         } catch let e as LakeportPluginError {
             throw LakeportPluginError(
                 code: .runtimeError,
-                message: "V1_RESULT_UNREPRESENTABLE_EFFECT_COMMITTED: statement committed on SQLite, but result cannot be losslessly represented on V1 wire (\(e.message))"
+                message: "EFFECT_OUTCOME_UNKNOWN_OR_COMMITTED: statement executed, but result formatting failed (\(e.message))"
             )
         }
     }
@@ -884,7 +957,11 @@ public final class StoragePlugin: LakeportNativePlugin {
               let stmts = obj["statements"]?.arrayValue, stmts.count <= Self.maxTxStatements else {
             throw LakeportPluginError(code: .invalidArgs, message: "invalid sqlite.transaction.v\(wireVersion)")
         }
-        guard let db = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        guard let entry = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        if entry.readOnly {
+            throw LakeportPluginError(code: .runtimeError, message: "attempt to execute transaction on readOnly sqlite handle")
+        }
+        let db = entry.db
 
         // Pre-validate EVERY statement and parameter BEFORE BEGIN IMMEDIATE.
         var decoded: [(String, [BoundParam])] = []
@@ -907,12 +984,38 @@ public final class StoragePlugin: LakeportNativePlugin {
                 let (changes, rowId) = try execValidated(db, sql: sql, params: params)
                 results.append(try formatExecResultJson(wireVersion: wireVersion, changes: changes, rowId: rowId))
             }
-            guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
-                throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
+            // Build complete response payload BEFORE COMMIT so serialization cannot fail after commit.
+            let responseJson = "{\"results\":[\(results.joined(separator: ","))]}"
+            if sqlite3_exec(db, "COMMIT;", nil, nil, nil) != SQLITE_OK {
+                let commitErr = String(cString: sqlite3_errmsg(db))
+                let rbRc = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+                let suffix = rbRc == SQLITE_OK ? " (rollback succeeded)" : " (rollback failed)"
+                throw LakeportPluginError(
+                    code: .runtimeError,
+                    message: "EFFECT_OUTCOME_UNKNOWN: COMMIT failed: \(commitErr)\(suffix)"
+                )
             }
-            return "{\"results\":[\(results.joined(separator: ","))]}"
+            return responseJson
+        } catch let e as LakeportPluginError {
+            if e.message.hasPrefix("EFFECT_OUTCOME_UNKNOWN:") {
+                throw e
+            }
+            let rbRc = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            if rbRc != SQLITE_OK {
+                throw LakeportPluginError(
+                    code: .runtimeError,
+                    message: "EFFECT_OUTCOME_UNKNOWN: \(e.message) (ROLLBACK failed: \(String(cString: sqlite3_errmsg(db))))"
+                )
+            }
+            throw e
         } catch {
-            sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            let rbRc = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            if rbRc != SQLITE_OK {
+                throw LakeportPluginError(
+                    code: .runtimeError,
+                    message: "EFFECT_OUTCOME_UNKNOWN: \(error) (ROLLBACK failed: \(String(cString: sqlite3_errmsg(db))))"
+                )
+            }
             throw error
         }
     }
@@ -923,7 +1026,11 @@ public final class StoragePlugin: LakeportNativePlugin {
               let migrations = obj["migrations"]?.arrayValue, migrations.count <= Self.maxMigrations else {
             throw LakeportPluginError(code: .invalidArgs, message: "invalid sqlite.migrate.v\(wireVersion)")
         }
-        guard let db = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        guard let entry = dbs[hid] else { throw LakeportPluginError(code: .unavailable, message: "unknown handleId") }
+        if entry.readOnly {
+            throw LakeportPluginError(code: .runtimeError, message: "attempt to run migrations on readOnly sqlite handle")
+        }
+        let db = entry.db
 
         // Pre-validate migration plan before executing anything.
         var plan: [(Int, [String])] = []
@@ -935,6 +1042,16 @@ public final class StoragePlugin: LakeportNativePlugin {
                   v64 > 0 && v64 <= Self.maxMigrationVersion && v64 > lastVer,
                   let stArr = mObj["statements"]?.arrayValue, !stArr.isEmpty else {
                 throw LakeportPluginError(code: .invalidArgs, message: "invalid migration plan")
+            }
+            if let nameVal = mObj["name"] {
+                guard let nameStr = nameVal.stringValue else {
+                    throw LakeportPluginError(code: .invalidArgs, message: "migration name must be a string")
+                }
+                if wireVersion >= 2 && nameStr.isEmpty {
+                    throw LakeportPluginError(code: .invalidArgs, message: "migration name must be non-empty on v2")
+                }
+            } else if wireVersion >= 2 {
+                throw LakeportPluginError(code: .invalidArgs, message: "migration name is required on v2")
             }
             lastVer = v64
             var sqls: [String] = []
@@ -949,11 +1066,16 @@ public final class StoragePlugin: LakeportNativePlugin {
         }
 
         var stmt: OpaquePointer?
-        var prevVersion: Int = 0
-        if sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil) == SQLITE_OK {
-            if sqlite3_step(stmt) == SQLITE_ROW { prevVersion = Int(sqlite3_column_int(stmt, 0)) }
-            sqlite3_finalize(stmt)
+        guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil) == SQLITE_OK, let vs = stmt else {
+            throw LakeportPluginError(code: .runtimeError, message: "failed to read PRAGMA user_version: \(String(cString: sqlite3_errmsg(db)))")
         }
+        let stepRc = sqlite3_step(vs)
+        let prevVersion = (stepRc == SQLITE_ROW) ? Int(sqlite3_column_int(vs, 0)) : 0
+        sqlite3_finalize(vs)
+        guard stepRc == SQLITE_ROW else {
+            throw LakeportPluginError(code: .runtimeError, message: "PRAGMA user_version did not return a row")
+        }
+
         var current = prevVersion
         var applied: [Int] = []
         for (v, stmts) in plan {
@@ -970,14 +1092,29 @@ public final class StoragePlugin: LakeportNativePlugin {
                 guard sqlite3_exec(db, "PRAGMA user_version = \(v);", nil, nil, nil) == SQLITE_OK else {
                     throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
                 }
-                guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
-                    throw LakeportPluginError(code: .runtimeError, message: String(cString: sqlite3_errmsg(db)))
+                if sqlite3_exec(db, "COMMIT;", nil, nil, nil) != SQLITE_OK {
+                    let commitErr = String(cString: sqlite3_errmsg(db))
+                    let rbRc = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+                    let suffix = rbRc == SQLITE_OK ? " (rollback succeeded)" : " (rollback failed)"
+                    throw LakeportPluginError(
+                        code: .runtimeError,
+                        message: "EFFECT_OUTCOME_UNKNOWN: migration COMMIT failed: \(commitErr)\(suffix)"
+                    )
                 }
                 current = v
                 applied.append(v)
-            } catch {
-                sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
-                throw error
+            } catch let e as LakeportPluginError {
+                if e.message.hasPrefix("EFFECT_OUTCOME_UNKNOWN:") {
+                    throw e
+                }
+                let rbRc = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+                if rbRc != SQLITE_OK {
+                    throw LakeportPluginError(
+                        code: .runtimeError,
+                        message: "EFFECT_OUTCOME_UNKNOWN: \(e.message) (ROLLBACK failed: \(String(cString: sqlite3_errmsg(db))))"
+                    )
+                }
+                throw e
             }
         }
         let appliedStr = applied.map(String.init).joined(separator: ",")
@@ -989,8 +1126,8 @@ public final class StoragePlugin: LakeportNativePlugin {
               let hid = obj["handleId"]?.stringValue, !hid.isEmpty else {
             throw LakeportPluginError(code: .invalidArgs, message: "invalid sqlite.close")
         }
-        if let db = dbs.removeValue(forKey: hid) {
-            sqlite3_close_v2(db)
+        if let entry = dbs.removeValue(forKey: hid) {
+            sqlite3_close_v2(entry.db)
         }
         return "1"
     }
