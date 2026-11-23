@@ -94,3 +94,13 @@ Current multi-app/browser/cross-host consumers, independent initializer replay,
 final statistics and main/delivery integration remain separate. Pure Lean proofs
 and unsigned local receipts do not exclude compiler, C/FFI, OS, filesystem or
 finite-allocation failures.
+
+## Subsequent reference-preflight acceptance
+
+The [reference-preflight acceptance](initializer-reference-preflight-acceptance.md)
+now records a fresh source-bound CLI, all 28 productive C/object equality checks,
+14 recovery faults and the same installed-project output comparison. Initializer
+analysis fell from 389.265 to 0.365 seconds and the observed command from 409.862
+to 13.713 seconds, with exact Wasm bytes and actual Node codec checks passing.
+These later warm observations do not relabel the baseline receipts above or
+establish final statistical, browser, cross-host or release acceptance.

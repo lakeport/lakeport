@@ -50,3 +50,61 @@ latency comparison remain UNRUN at this component checkpoint. No full CLI,
 application/browser, cross-host, final statistical benchmark or release PASS is
 inferred from these component checks. The [managed SDK baseline](setup-staged-functional-acceptance.md)
 retains its original CLI, artifact and timing identities.
+
+## Fresh CLI and same-installed-project acceptance
+
+The next stage passes with CLI
+`caba6ed91c97f87c38b50279833227cabe64ef5ba696c3496d78227d81bed352`
+(90,572,664 bytes), captured clean source
+`7f43c8f17048fb4f111a904b62e5bdeafecdb004`. Receipt
+`initializer-reference-cli-20261123/cli-build-receipt-v2.json` has SHA-256
+`fa88753e2e38fb13ea14cf2063d4905e862b5be0f79e544b7f93b6a8a9f10b5b`;
+the retained build manifest is hashed inside it
+(`e1f18e23b9b79f696c9f9b200a30881e94ceb13b26bcf540bcafc9f22d3a2770`).
+Strict receipt validation passes exact commit and exact runtime assets.
+The actual binary's proof-admission command checks 4,499 constants across nine
+CLI modules, including Setup and scheduler, with zero violations and standard
+three axioms only. This is not independent six-kernel replay.
+
+A copy of that CLI outside the checkout rebuilt the same previously accepted
+installed project, with the same installed toolchain/SDK/configuration and no
+manual initializer disable or ambient repository/toolchain variables. Its 11
+object-cache hits and zero misses match the baseline cache scope.
+
+| Raw observation | Earlier CLI | Fresh CLI |
+| --- | --- | --- |
+| Initializer phase | 389.265 seconds | 0.365 seconds |
+| Complete observed command | 409.862 seconds | 13.713 seconds |
+| Output Wasm | 3,018,482 bytes | Exactly identical bytes |
+
+Both produce SHA-256
+`394593d4d23eb02c0943e01340f6d286c6737f423c4c5865422651334b3daf2c`.
+The new report explicitly records `fallback_reference`,
+`missing_semantic_descriptor`, and false optimization/symbol-cache/stub-cache
+flags. Actual application Wasm codec checks pass in Node: four methods, depth
+512, binary/BigInt, limits, instance isolation, memory growth and C adversaries.
+The new binary also passes all 14 actual Setup recovery-fault cases. These are
+single-run warm observations, not cold-build or final p50/p95 admission.
+
+Before overwriting the mutable project build manifest, the baseline was copied
+and verified as `04229e76a521040ede6bcfbf96f292fa8feccca7e2ce5f5f4f7d80a4bf8288fa`.
+The new manifest is
+`21d22a776ef16e20706fadb8506a452d66ab19dfd01674bfbdc9fce909ad1f69`.
+The old copied CLI and original command/receipt identities remain unchanged.
+The aggregate `initializer-reference-cli-20261123/acceptance.json` binds all
+component, productive-corpus, fresh-binary, recovery and actual-Wasm stages.
+
+Two capture attempts remain failed: one exceeded projected disk headroom,
+and one exhausted its 8 MiB evidence allowance after every Lean module had
+compiled. The final observed capture admitted the genuinely remaining C/link
+stage with a 16 MiB evidence allowance and pinned completed generated inputs;
+it is a warm C/link build, not a cold full compilation. Existing C
+`handle_http_client` truncation diagnostics remain visible; no warning-free C
+claim is made. Disk remained above the 10 GiB floor and the OOM maximum stayed
+11. Retired duplicate/obsolete owned compiler artifacts have separate SHA-bound
+restoration journals or stream-verified gzip preservation, without rewriting
+historical receipts. The active toolchain and current SDK were not changed.
+
+Multi-application/browser and cross-host acceptance, user Lean initializer apps,
+independent initializer replay, final statistical benchmarks and main/release
+integration remain separate gates.
