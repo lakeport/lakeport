@@ -90,6 +90,16 @@ heavy jobs, settle current work and release idle owned processes. The historical
 OOM-kill count remained 11 with zero newly observed kills. Remote Windows/macOS
 guards apply independently. No VM resources or bare-metal host settings were changed.
 
+Parent bounded cache management is separate from compiler semantics. An `8G`
+agent-cgroup reclaim request at 22:54:20 UTC increased observed raw headroom
+from about 13 to 21 GiB and increased swap by about 0.89 GiB. A later `4G`
+request at 2026-11-23 00:05:07 UTC accompanied observed headroom growth from
+17.37 to 24.75 GiB, with about 0.55 MiB additional swap. These before/after
+observations include concurrent agent activity; they are not isolated measurements
+of reclaimed file bytes. Neither request changed cgroup limits, global swappiness,
+VM resources or project files. OOM kills remained 11. Concurrent build timings
+remain non-final and cannot establish controlled performance improvements.
+
 Lean kernel statements cover their actual definitions and assumptions. Runtime
 conformance additionally trusts compilation, the selected artifacts, FFI glue,
 host APIs and the OS. Sanitizers, browser checks, source hashes and independent
