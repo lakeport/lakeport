@@ -2,12 +2,15 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../" && pwd)"
 DEST="${1:?supply disk-backed output directory}"
-if [[ "$DEST" == /dev/shm* ]]; then
+DEST="$(realpath -m -- "$DEST")"
+if [[ "$DEST" == /dev/shm || "$DEST" == /dev/shm/* ]]; then
   echo "pack-linux.sh: refusing /dev/shm output directory: $DEST" >&2
   exit 2
 fi
 mkdir -p "$DEST"
 DEST="$(realpath "$DEST")"
+export TMPDIR="$DEST/tmp"
+mkdir -p "$TMPDIR"
 PKG="$ROOT/packages/lakeport-npm/cli-linux-x64"
 mkdir -p "$PKG/bin" "$PKG/lib"
 cp "$ROOT/packages/lakeport-cli/bin/lakeport" "$PKG/bin/lakeport"
@@ -17,8 +20,8 @@ TC="${LAKEPORT_LEAN_TC:-$(python3 -c 'import json,sys; print(json.load(open(sys.
 BUILD="$DEST/init-build"
 mkdir -p "$BUILD/LakeportCli"
 printf '%s\n' 'import LakeportCli.Init' 'def main (args : List String) : IO UInt32 := LakeportCli.Init.run args' > "$BUILD/Main.lean"
-CACHE_HOME="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}"
-if [[ "$CACHE_HOME" == /dev/shm* ]]; then
+CACHE_HOME="$(realpath -m -- "${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}")"
+if [[ "$CACHE_HOME" == /dev/shm || "$CACHE_HOME" == /dev/shm/* ]]; then
   echo "pack-linux.sh: refusing /dev/shm cache directory: $CACHE_HOME" >&2
   exit 2
 fi
@@ -33,11 +36,16 @@ build_init_bin() {
   "$CC_BIN" -O2 -I"$TC/include" -c "$BUILD/Main.c" -o "$BUILD/Main.o"
   LEAN_CC="$CC_BIN" "$TC/bin/leanc" -O2 -L"$TC/lib" -o "$PKG/bin/lakeport-init" "$BUILD/Init.o" "$BUILD/Main.o"
 }
-if command -v flock >/dev/null 2>&1; then
-  flock "$LOCK_DIR/lakeport-lean-build.lock" bash -c "$(declare -f build_init_bin); TC=\"\$1\" ROOT=\"\$2\" BUILD=\"\$3\" PKG=\"\$4\" CC_BIN=\"\$5\" build_init_bin" _ "$TC" "$ROOT" "$BUILD" "$PKG" "$CC_BIN"
-else
-  build_init_bin
+if ! command -v flock >/dev/null 2>&1; then
+  echo "pack-linux.sh: flock is required to coordinate Lean compilation" >&2
+  exit 2
 fi
+export TC ROOT BUILD PKG CC_BIN
+export -f build_init_bin
+flock "$LOCK_DIR/pure-compile.lock" \
+  flock "$LOCK_DIR/lean-build.lock" \
+  bash -euo pipefail -c 'build_init_bin'
+
 for LIB in libz.so.1 libgcc_s.so.1; do
   SOURCE=$(ldd "$PKG/bin/lakeport" | awk -v lib="$LIB" '$1==lib {print $3}')
   if [[ -n "$SOURCE" && -f "$SOURCE" ]]; then
