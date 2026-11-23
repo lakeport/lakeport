@@ -35,3 +35,14 @@ Actual archive member extraction and section scanning at 2360–2364 and 2413–
 Ran only `test_init_semantic_production_review.py`: **2/2 PASS**. One source assertion records the unauthenticated recipe construction; the second executes only the extracted tiny Apple shell branch and reproduces forged receipt admission. Raw result: `/home/ubuntu/.cache/lakeport/tasks/init-semantic-production-review-20261123/apple-forged-control/control-result.json`. These are current-source negative controls, not before/after repair comparisons. They intentionally document vulnerabilities and must be revised to require rejection after fixes. Patch reconstruction used only the nine touched files, disk-backed scratch; no archive scans or compilation. Protected toolchains and historical closures were untouched. No production fix patch is supplied: bridge design needs an explicit producer boundary.
 
 Smallest next serial gate: first repair/review artifact producer admission and Apple fallback, wire native target verification, and implement the actual-planner differential runner. Then typecheck the pure spec/parser/planner and their theorem audit before building consumers; compile all consumers and run the kernel audit, parser/planner runtime controls, C differential before-controls, actual recipe producer, cache/clean-env/target concurrency checks, and a baseline closure replay. All 27 proposed theorem checks, C differential, actual producer, kernel/cache/runtime, observed full CLI receipt and app/browser gates remain **UNRUN**. Rejected `1272e0a9` was neither executed nor admitted. This report authorizes no production acceptance.
+
+
+## Parent source follow-up
+
+The [Apple handoff correction](initializer-apple-handoff-source-repair.md) removes
+unauthenticated external-object admission from an unapplied v2 source patch and
+strengthens the shell preflight to reject the frozen unsafe branch. Ten targeted
+source/shell groups pass; no Lean or Apple compilation occurred. The C/object
+provenance P0, native probe caller P1, actual-planner differential runner and all
+compiled acceptance gates remain open. The findings above retain their exact
+original `bfddc59b...` source scope.

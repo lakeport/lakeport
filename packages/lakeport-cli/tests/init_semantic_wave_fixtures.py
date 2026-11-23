@@ -165,7 +165,7 @@ def audit_production_tranche_patch(
     3. Full-file `24ccfd1f` `lean_lexical_views` audit on every `.lean` file in the patch.
     4. `bash -n` on reconstructed patched `build.sh` (without executing any compiler).
     5. `sh -n` + 4-branch behavioral execution of extracted `appleInitTreeshakeShellLines`
-       verifying legacy AWK deletion and verified-stub/fallback semantics.
+       verifying legacy AWK deletion and refusal of unauthenticated Apple handoffs.
     """
     icf.assert_not_dev_shm(scratch_dir)
     icf.assert_not_dev_shm(patch_path)
@@ -294,21 +294,23 @@ def audit_production_tranche_patch(
     assert dec_man["reason_code"] == "manual_disable_env"
     apple_branches["manual_disable"] = dec_man
 
-    valid_obj = apple_dir / "verified_stub.o"
-    valid_obj.write_bytes(b"VERIFIED_CLI_STUB3_PAYLOAD")
+    valid_obj = apple_dir / "forged_stub.o"
+    valid_obj.write_bytes(b"UNVERIFIED_EXTERNAL_BYTES_WITH_MATCHING_CHECKSUM")
     valid_sha = sha256_bytes(valid_obj.read_bytes())
-    valid_rcpt = apple_dir / "verified_stub.receipt.json"
+    valid_rcpt = apple_dir / "forged_stub.receipt.json"
     valid_rcpt.write_text(json.dumps({"schema": "lakeport-init-stub/3", "obj_sha256": valid_sha}), encoding="utf-8")
     out_ok, dec_ok = run_apple_branch(
-        "verified_handoff",
+        "forged_handoff",
         {
             "LAKEPORT_APPLE_VERIFIED_STUB_OBJ": str(valid_obj),
             "LAKEPORT_APPLE_VERIFIED_STUB_RECEIPT": str(valid_rcpt),
         },
     )
-    assert out_ok.endswith("/verified_handoff/treeshake/init_treeshake.o")
-    assert dec_ok["decision"] == "admitted_pruned"
-    apple_branches["verified_handoff"] = dec_ok
+    assert out_ok == "TS_OBJ=" and dec_ok["decision"] == "fallback_reference", \
+        "unverified Apple handoff was admitted"
+    assert dec_ok["reason_code"] == "unsupported_target_bridge"
+    assert not (apple_dir / "forged_handoff/treeshake/init_treeshake.o").exists()
+    apple_branches["forged_handoff"] = dec_ok
 
     bad_rcpt = apple_dir / "tampered_stub.receipt.json"
     bad_rcpt.write_text(json.dumps({"schema": "lakeport-init-stub/3", "obj_sha256": "0" * 64}), encoding="utf-8")

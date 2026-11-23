@@ -1,5 +1,12 @@
 # Initializer Semantic Admission Repair (VD-NFIE) — Source-Only Production Tranche Handoff
 
+The original patch below is a historical source tranche and is **blocked** by the
+[independent review](initializer-semantic-production-independent-review.md). The
+[Apple source follow-up](initializer-apple-handoff-source-repair.md) removes its
+checksum-only handoff branch in an unapplied v2; C/object provenance remains
+unfixed. The pending compile commands below do not authorize admission or bypass
+these blockers. Historical hashes and observations are retained unchanged.
+
 ## 1. Truthful Delivery Status
 
 - **Lane:** SOURCE-ONLY implementation tranche on branch `t3/initializer-semantic-admission` (parent `4caa578b`).
