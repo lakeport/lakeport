@@ -36,6 +36,12 @@ jobs:
           bash -n packages/lakeport-context/build.sh
           bash -n packages/lakeport-context/check.sh
 
+      - name: Verify npm pack lock order and disk-backed scratch
+        id: npm_pack_safety
+        run: |
+          bash -n packages/lakeport-npm/pack-linux.sh
+          LAKEPORT_TEST_SCRATCH="${RUNNER_TEMP:?}" python3 packages/lakeport-npm/test-pack-locks.py
+
       - name: Validate npm & create-lakeport manifests
         run: |
           node -e '
