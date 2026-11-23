@@ -37,6 +37,14 @@ class TailrecRunnerTests(unittest.TestCase):
                     rows.append(f"COMPARE|n={n}:{case}|ops=1|prior_med_us=10|opt_med_us=2|samples=10|checksum=44|prior_us={json.dumps([10]*10)}|opt_us={json.dumps([2]*10)}")
         return "\n".join(rows + [runner.expected_marker(label)]) + "\n"
 
+    def test_detach_requires_exact_single_marker(self):
+        for label in ("native:detach:10000", "wasm:detach:10000"):
+            good = runner.expected_marker(label) + "\n"
+            self.assertTrue(runner.run_completed(label, {"ok": True, "stdout": good}))
+            for bad in ("", good + good, "unexpected\n" + good, good.replace("10000", "9999")):
+                self.assertFalse(runner.run_completed(label, {"ok": True, "stdout": bad}))
+            self.assertFalse(runner.run_completed(label, {"ok": False, "stdout": good}))
+
     def test_sizes_cannot_omit_or_duplicate_workloads(self):
         self.assertEqual(runner.parse_csv_ints("1000, 5000,10000"), [1000, 5000, 10000])
         for bad in ("", " ", "1,", ",1", "0", "-1", "4294967296", "1,1"):

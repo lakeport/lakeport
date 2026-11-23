@@ -117,6 +117,8 @@ def disk_path(path: P) -> P:
 
 def expected_marker(label: str) -> str:
     _, mode, *arg = label.split(":")
+    if mode == "detach":
+        return f"DETACH_TAIL_COMPLETE n={arg[0]}"
     if mode == "compare":
         return "MODE0_COMPARE_OK"
     if mode == "adversarial":
@@ -142,6 +144,8 @@ def run_completed(label: str, result: dict[str, Any]) -> bool:
         "deep": ("STRESS_DEEP", "depth", {"noop", "edit-1", "edit-gt4", "drop-tail-deep"}),
         "branch": ("STRESS_BRANCH", "groups", {"noop", "edit-gt4", "mixed-rem-cre-upd"}),
     }
+    if mode == "detach":
+        return body == []
     if mode in expected:
         prefix, field, cases = expected[mode]
         pattern = rf"{prefix}\|{field}={label.split(':')[2]}\|([^|]+)\|ok\|ops=[0-9]+\|us=[0-9]+"
