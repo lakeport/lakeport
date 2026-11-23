@@ -54,6 +54,11 @@ Compile a fresh CLI with an observed v2 receipt and retained
 `build-objects-receipt.json`, using the newly required
 `--retained-build-manifest` capture option. Preserve the manifest's internal
 source/C/olean/object checks as well as its outer observed-receipt binding.
+Source inspection also shows the selected build script releases its compilation
+lock before renaming `lakeport.new` and writing the retained manifest. Before
+capture, extend lock ownership through publication and add a controlled concurrent
+publisher refusal test, so a second cooperating build cannot enter that interval.
+This publication ordering has not been exercised concurrently here.
 
 Kernel-check all 33 Setup subjects, execute Tests 1–6 with the explicit reference
 policy and all 14 recovery fault cases against that exact fresh binary, and
