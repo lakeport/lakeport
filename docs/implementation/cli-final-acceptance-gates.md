@@ -117,7 +117,7 @@ Isolated command-by-command diagnosis proved the exact boundary:
   - `[5/7] precedence`: `LAKEPORT_JOBS=2` + `LAKEPORT_LEAN_JOBS=1` (`13.800s` / `116.84 MiB`), confirmed `Lean=1 (env:LAKEPORT_LEAN_JOBS)` and `emcc=2 (env:LAKEPORT_JOBS)`.
   - `[6/7] linux`: `LAKEPORT_JOBS=1` cold (`45.347s` / `894.80 MiB`) + warm (`11.700s` / `132.50 MiB`), native executable `--smoke` pass, `lakeport-lean-stamp/5` and `lakeport-proof-admission/2`.
 
-### 4.2 Explicitly UNRUN Scope
+### 4.2 Original Run's UNRUN Scope (See Parent Follow-Up in Section 6)
 1. **48 other `lakeport test --framework` filters (of 50 total in `LakeportCli.TestCompiler`):** Intentionally UNRUN per scoped verification policy (no unfiltered `lakeport test --framework`):
    - **45 unrun unit filters:** `integration.starter`, `css.specificity_w3c`, `css.layers_cascade5`, `css.media`, `css.extended_media`, `css.optimized_media_query_negation`, `css.local_scoping_and_hash`, `css.native_chain`, `css.logical_selectors_and_attributes`, `lpcss.selector_predicate_binary`, `css.important_and_custom_props`, `css.declaration_comment_trivia`, `css.parse_errors_have_positions`, `css.tailwind_nesting_and_registrations`, `css.media_environment_vector`, `css.structural_selectors`, `css.placeholder_selectors`, `css.supports_grammar_and_metadata`, `lpcss.supports_binary`, `css.container_queries`, `lpcss.byte_exact_tiny`, `lpcss.keyframes_and_calc_round_trip`, `lpcss.reader_rejects_corruption`, `lpcss.registration_descriptors`, `lpcss.root_identities`, `css.checked_and_dir_selectors`, `lpcss.all_eleven_flags_compose`, `css.view_transitions_and_lpcss`, `utilities.resolve_and_expanded`, `utilities.order_and_media`, `tsx.lowering_and_source_maps`, `tsx.svg_lowering_and_diagnostics`, `wasm.split_multi_chunk_binaryen`, `project.desktop_variant_normalization`, `project.plugin_manifest_and_discovery`, `project.native_inputs`, `project.native_packaging_requires_app`, `project.plugin_web_staging`, `web_runtime.transports_media_plugins`, `web_runtime.hmr_action_log_and_effects`, `web_runtime.ssg_hydration_svg_pointer_drag`, `runtime.native_boundary`, `runtime.cli_io_boundary`, `mcp.protocol_docs_and_registry_unit`, `pipeline.vite_hooks_assets_env_tailwind_unit`.
    - **3 unrun non-unit integration/E2E filters:** `integration.external_package_and_negatives`, `integration.tailwind_v4_pipeline_and_dev_hmr_e2e`, `mcp.stdio_gateway_and_live_http_e2e`.
@@ -136,3 +136,32 @@ Isolated command-by-command diagnosis proved the exact boundary:
   - Per-process peak child RSS stayed well below the `3 GiB` cap (max `1857.24 MiB` during full CLI build; max `899.19 MiB` across all CLI integration/framework gates).
   - Cgroup `oom_kill` count remained unchanged at `11` throughout.
   - Read-only sibling tree `/home/ubuntu/.t3/worktrees/lakeport/t3-aad236e4` (`44145305`, retained binary `53e267fe...`), prior receipts (`/home/ubuntu/.cache/lakeport/tasks/cli-acceptance-audit-20261122/`), and shared 220-module closure (`/home/ubuntu/.cache/lakeport/tasks/web-acceptance-20261122/closure`) remain completely untouched.
+
+## 6. Parent Follow-Up: 31 In-Process Unit Cases
+
+On 23 November, the parent ran three additional bounded filters using the same
+observed binary `5038da1970b2674e30740ab8680ad4fc87c86f4639ae94bc8707ba05f87ef350`
+and its original source checkout/toolchain overlay. These actions perform
+in-process lowering, CSS/LPCS and utility checks; they launch no Lean/C compiler.
+Both `LpTsx.lean` and `TestCompiler.lean` remain byte-identical to `2fc63f99`.
+The only current CLI source differences from that revision are the later Setup
+module and its embedded contract; this run does not cover those changes.
+
+| Filter | Executed result | Raw `test_compiler.json` SHA-256 |
+| --- | --- | --- |
+| `tsx.` | 2/2 PASS | `eb4d5e959bae41971cfa4fe6abb824b12fce501b033c4a5681c711d13cc70d51` |
+| `css.` (also matches `lpcss.`) | 27/27 PASS | `6ab6a64b2a292be14cdbf613cf08819fa7ff345f83debfffeca49ebab458ce8a` |
+| `utilities.` | 2/2 PASS | `cb131665bceeb2d122fbb321c23fe00e9171c2df9456e595d130526e022daf9d` |
+
+Raw stdout/stderr, per-filter JSON and the component provenance summary are kept
+under `/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/pure-cli-filter-acceptance/`.
+Each launch passed the host/ancestor-cgroup/disk resource guard and used isolated
+disk-backed task directories. An initial timing wrapper failed before child
+launch because `/usr/bin/time` was absent; the direct bounded runs above passed.
+Peak RSS was not measured, and these single runs are not performance benchmarks.
+
+Together with the original scheduler and object-cache filters, this supplies
+passing evidence for 33 of the original binary's 50 framework cases. Seventeen
+remain unrun on that binary. This is not an unfiltered framework pass, acceptance
+of the unapplied site-link candidate, or a current combined Setup/cache CLI build
+receipt. The later source/SDK combinations still require their own verification.
