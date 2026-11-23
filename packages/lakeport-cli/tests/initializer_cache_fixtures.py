@@ -54,13 +54,105 @@ ALLOWED_PATCH_PREFIXES = (
 )
 
 FORBIDDEN_PROOF_TOKENS = (
+    "axiom",
+    "unsafe",
     "sorry",
+    "sorryAx",
     "admit",
     "native_decide",
     "implemented_by",
     "trustCompiler",
     "ofReduceBool",
 )
+
+
+def lean_lexical_views(source: str) -> Tuple[str, str]:
+    """Return code and comment-free text for supplementary source linting.
+
+    Preserve positions/newlines, nested comments, and interpolation expressions.
+    This is not Lean parsing, macro expansion, or kernel proof admission.
+    """
+    code, no_comments = list(source), list(source)
+    n = len(source)
+
+    def mask(start: int, end: int, *, comment: bool = False) -> None:
+        for k in range(start, end):
+            if source[k] != "\n":
+                code[k] = " "
+                if comment:
+                    no_comments[k] = " "
+
+    def walk(i: int, interpolation: bool = False) -> int:
+        while i < n:
+            if interpolation and source[i] == "}":
+                return i + 1
+            if source.startswith("--", i):
+                end = source.find("\n", i)
+                end = n if end < 0 else end
+                mask(i, end, comment=True)
+                i = end
+            elif source.startswith("/-", i):
+                start, depth = i, 1
+                i += 2
+                while i < n and depth:
+                    if source.startswith("/-", i):
+                        depth += 1
+                        i += 2
+                    elif source.startswith("-/", i):
+                        depth -= 1
+                        i += 2
+                    else:
+                        i += 1
+                if depth:
+                    raise AssertionError("Unterminated Lean block comment")
+                mask(start, i, comment=True)
+            elif source[i] == "r" and (i == 0 or not (source[i - 1].isalnum() or source[i - 1] == "_")) and (raw := re.match(r'r(#+)?"', source[i:])):
+                marker = '"' + (raw.group(1) or "")
+                end = source.find(marker, i + len(raw.group(0)))
+                if end < 0:
+                    raise AssertionError("Unterminated Lean raw string")
+                end += len(marker)
+                mask(i, end)
+                i = end
+            elif source[i] == '"':
+                j = i - 1
+                while j >= 0 and no_comments[j].isspace():
+                    j -= 1
+                interpolated = j >= 0 and no_comments[j] == "!"
+                mask(i, i + 1)
+                i += 1
+                while i < n:
+                    if source[i] == "\\":
+                        mask(i, min(n, i + 2))
+                        i += 2
+                    elif source[i] == '"':
+                        mask(i, i + 1)
+                        i += 1
+                        break
+                    elif interpolated and source.startswith(("{{", "}}"), i):
+                        mask(i, i + 2)
+                        i += 2
+                    elif interpolated and source[i] == "{":
+                        i = walk(i + 1, True)
+                    else:
+                        mask(i, i + 1)
+                        i += 1
+                else:
+                    raise AssertionError("Unterminated Lean string")
+            elif source[i] == "'" and (char := re.match(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^'\\\n])'", source[i:])):
+                end = i + len(char.group(0))
+                mask(i, end)
+                i = end
+            elif interpolation and source[i] == "{":
+                i = walk(i + 1, True)
+            else:
+                i += 1
+        if interpolation:
+            raise AssertionError("Unterminated Lean interpolation expression")
+        return i
+
+    walk(0)
+    return "".join(code), "".join(no_comments)
 
 
 def assert_not_dev_shm(path: Path) -> None:
@@ -95,9 +187,12 @@ def parse_patch_files_and_added_lines(patch_text: str) -> Tuple[List[str], List[
     for line in patch_text.splitlines():
         if line.startswith("diff --git "):
             m = re.match(r"^diff --git a/(.+?) b/(.+?)$", line)
-            if m:
-                cur_file = m.group(2)
-                files.append(cur_file)
+            if not m or not all(re.fullmatch(r"[A-Za-z0-9_./-]+", p) for p in m.groups()):
+                raise AssertionError("Unsupported patch filename syntax in scoped recipe audit")
+            if m.group(1) != m.group(2):
+                raise AssertionError("Patch renames/copies are unsupported in scoped recipe audit")
+            cur_file = m.group(2)
+            files.append(cur_file)
         elif line.startswith("+") and not line.startswith("+++ "):
             added.append((cur_file, line[1:]))
     return files, added
@@ -108,36 +203,37 @@ def audit_patch(repo_root: Path, patch_path: Path) -> Dict[str, object]:
         raise FileNotFoundError(f"Patch file not found: {patch_path}")
     patch_text = patch_path.read_text(encoding="utf-8")
     patch_sha = sha256_file(patch_path)
-    files, added = parse_patch_files_and_added_lines(patch_text)
+    files, _added = parse_patch_files_and_added_lines(patch_text)
 
     if not files:
         raise AssertionError("Patch modifies zero files")
 
     for f in files:
+        if Path(f).is_absolute() or ".." in Path(f).parts:
+            raise AssertionError(f"Patch path escapes ownership boundary: {f}")
         for bad in FORBIDDEN_PATCH_PATHS:
             if f == bad or f.endswith("/" + bad):
                 raise AssertionError(f"Patch touches forbidden path: {f}")
-        if not any(f == p or f.startswith(p) for p in ALLOWED_PATCH_PREFIXES):
+        if not any(f == p or (p.endswith("/") and f.startswith(p)) for p in ALLOWED_PATCH_PREFIXES):
             raise AssertionError(f"Patch touches path outside ownership boundary: {f}")
 
-    # Check added non-comment Lean lines for forbidden proof shortcuts or /dev/shm paths
+    # Reconstruct whole files: comment state must not leak across files/hunks.
     shortcut_hits: List[str] = []
     dev_shm_hits: List[str] = []
-    in_block_comment = False
-    for f, line in added:
-        stripped = line.strip()
-        if "/-" in stripped:
-            in_block_comment = True
-        if in_block_comment:
-            if "-/" in stripped:
-                in_block_comment = False
+    for f in files:
+        if not f.endswith(".lean"):
             continue
-        code_part = stripped.split("--", 1)[0]
-        if "/dev/shm" in code_part:
-            dev_shm_hits.append(f"{f}: {stripped}")
+        path = repo_root.resolve() / f
+        if path.resolve() != path.absolute():
+            raise AssertionError(f"Symlinked patch source: {f}")
+        base = path.read_text(encoding="utf-8") if path.exists() else ""
+        reconstructed = apply_unified_diff_in_memory(base, patch_text, f)
+        code_part, comment_free = lean_lexical_views(reconstructed)
+        if "/dev/shm" in comment_free:
+            dev_shm_hits.append(f)
         for tok in FORBIDDEN_PROOF_TOKENS:
             if re.search(rf"\b{re.escape(tok)}\b", code_part):
-                shortcut_hits.append(f"{f}: {tok}: {stripped}")
+                shortcut_hits.append(f"{f}: {tok}")
 
     if shortcut_hits:
         raise AssertionError(f"Forbidden proof shortcuts found in patch: {shortcut_hits[:5]}")
@@ -159,6 +255,7 @@ def audit_patch(repo_root: Path, patch_path: Path) -> Dict[str, object]:
         "git_apply_check": "PASS",
         "forbidden_proof_shortcuts": 0,
         "dev_shm_references": 0,
+        "source_lint_scope": "Reconstructed Lean files; supplementary lexical check, not macro elaboration or kernel admission",
     }
 
 

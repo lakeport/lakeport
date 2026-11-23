@@ -1,6 +1,7 @@
 """No compilers: challenge rejection, trace comparison and safe runner entry."""
 import argparse
 import contextlib
+import difflib
 import io
 from pathlib import Path
 import subprocess
@@ -19,6 +20,107 @@ class InitializerHarnessTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def audit_source(self, source, *, base=None, name='packages/lakeport-cli/tests/LintFixture.lean'):
+        target = self.root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if base is not None:
+            target.write_text(base)
+        else:
+            target.unlink(missing_ok=True)
+        body = ''.join(difflib.unified_diff((base or '').splitlines(keepends=True),
+                                          source.splitlines(keepends=True),
+                                          fromfile='a/' + name if base is not None else '/dev/null',
+                                          tofile='b/' + name))
+        candidate = self.root / 'source.patch'
+        mode = 'new file mode 100644\n' if base is None else ''
+        candidate.write_text(f'diff --git a/{name} b/{name}\n' + mode + body)
+        return fixtures.audit_patch(self.root, candidate)
+
+    def test_inline_block_comment_does_not_hide_code_on_either_side(self):
+        for source in ['/- note -/ theorem bad : False := by sorry\n',
+                       'axiom bad : False /- note -/\n',
+                       '/- note -/ unsafe def bad : Nat := 0\n']:
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, 'Forbidden proof'):
+                self.audit_source(source)
+
+    def test_all_forbidden_tokens_checked_after_nested_comments(self):
+        for token in fixtures.FORBIDDEN_PROOF_TOKENS:
+            with self.subTest(token=token), self.assertRaisesRegex(AssertionError, token):
+                self.audit_source(f'/- outer /- inner -/ end -/ #check {token}\n')
+
+    def test_axiom_and_unsafe_declarations_are_explicitly_rejected(self):
+        for source in ['axiom bad : False\n', 'unsafe def bad : Nat := 0\n']:
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, 'Forbidden proof'):
+                self.audit_source(source)
+
+    def test_strings_characters_and_nested_comment_text_are_not_code(self):
+        source = ('/- axiom /- unsafe -/ sorry -/\n'
+                  'def s := "unsafe /- sorry -/ -- axiom"\n'
+                  'def raw := r###"unsafe " sorry /- axiom -/"###\n'
+                  'def c := \'/\'\n'
+                  'def msg := s!"{{unsafe}} /- sorry -/"\n')
+        result = self.audit_source(source)
+        self.assertEqual(result['forbidden_proof_shortcuts'], 0)
+        self.assertIn('not macro elaboration or kernel admission', result['source_lint_scope'])
+
+    def test_interpolation_expressions_are_not_hidden_as_string_text(self):
+        for source in ['def msg := s!"{(by sorry : String)}"\n',
+                       'def msg := s! /- comment -/ "{(by sorry : String)}"\n',
+                       'def msg := s!"{({ value := (by sorry : Nat) })}"\n']:
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, 'sorry'):
+                self.audit_source(source)
+
+    def test_complete_file_comment_context_is_used_across_hunks(self):
+        base = '/-\nold documentation\n-/\ndef x := 0\n'
+        self.audit_source('/-\nunsafe axiom sorry\n-/\ndef x := 1\n', base=base)
+
+    def test_unterminated_lexical_forms_refuse(self):
+        for source in ['/- unfinished\n', 'def s := "unfinished\n', 'def s := r#"unfinished\n']:
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, 'Unterminated'):
+                self.audit_source(source)
+
+    def test_source_path_suffix_and_traversal_cannot_extend_ownership(self):
+        for name in ['packages/lakeport-cli/src/LakeportCli/WasmCache.lean.extra',
+                     'packages/lakeport-cli/tests/../not-owned.lean']:
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, 'ownership boundary'):
+                self.audit_source('def x := 0\n', name=name)
+
+    def test_symlinked_source_is_not_read_or_reconstructed(self):
+        name = 'packages/lakeport-cli/tests/Alias.lean'
+        target = self.root / name
+        target.parent.mkdir(parents=True)
+        outside_scope = self.root / 'not-owned-by-patch.lean'
+        outside_scope.write_text('must not be read')
+        target.symlink_to(outside_scope)
+        candidate = self.root / 'alias.patch'
+        candidate.write_text(f'diff --git a/{name} b/{name}\n')
+        with patch.object(fixtures, 'apply_unified_diff_in_memory') as reconstruct:
+            with self.assertRaisesRegex(AssertionError, 'Symlinked patch source'):
+                fixtures.audit_patch(self.root, candidate)
+            reconstruct.assert_not_called()
+
+    def test_quoted_extra_file_cannot_disappear_from_ownership_audit(self):
+        self.audit_source('def x := 0\n')
+        candidate = self.root / 'source.patch'
+        with candidate.open('a') as out:
+            out.write('diff --git "a/unowned file.lean" "b/unowned file.lean"\n'
+                      'new file mode 100644\n--- /dev/null\n+++ "b/unowned file.lean"\n'
+                      '@@ -0,0 +1 @@\n+def unowned := 0\n')
+        with self.assertRaisesRegex(AssertionError, 'Unsupported patch filename'):
+            fixtures.audit_patch(self.root, candidate)
+
+    def test_destination_permission_cannot_authorize_renaming_unowned_source(self):
+        old = 'packages/lakeport-cli/src/LakeportCli/Toolchain.lean'
+        new = 'packages/lakeport-cli/tests/Renamed.lean'
+        source = self.root / old
+        source.parent.mkdir(parents=True)
+        source.write_text('def x := 0\n')
+        candidate = self.root / 'rename.patch'
+        candidate.write_text(f'diff --git a/{old} b/{new}\nsimilarity index 100%\n'
+                             f'rename from {old}\nrename to {new}\n')
+        with self.assertRaisesRegex(AssertionError, 'renames/copies'):
+            fixtures.audit_patch(self.root, candidate)
 
     def test_missing_optimized_planner_refuses_before_outputs_or_compiler(self):
         out = self.root / 'must-not-exist'

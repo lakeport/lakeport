@@ -241,3 +241,23 @@ The promotion gates remain the compiled definitions, actual header/tool/cache
 IO negatives, observed CLI and retained build-artifact binding, and real enabled
 versus disabled Linux/Wasm execution. No code or fixture was weakened by this
 review integration.
+
+### Parent lexical-check follow-up
+
+The parent repaired the source-lint part of Finding 8 without changing Lean/C
+sources or the active compiler checkout. The checker now reconstructs complete
+patched Lean files before scanning, preserving comment state across unchanged
+context and hunks. It handles nested comments, ordinary/raw string literals,
+characters and interpolation expressions; `axiom`, `unsafe` and direct `sorryAx`
+use are included in the token list. Exact file ownership replaces accidental
+filename-prefix permission. Symlinked sources, traversal, renames/copies and
+unsupported quoted filename syntax are refused rather than silently omitted.
+This scoped recipe tool does not restrict application project filenames.
+
+Seven direct source/ownership counterexamples are actually admitted by the
+previous checker in controlled tests and rejected after repair. All 24 current
+initializer harness/post-build fixture groups pass; the historical recipe still
+passes its lexical/applicability check. The new result includes an explicit
+supplementary-lint scope: it is not Lean parsing, macro elaboration, or kernel
+admission. The remaining proof-coverage, cache/planner, IO and compiled findings
+are unchanged and remain open.
