@@ -250,3 +250,8 @@ blocks promotion: two divergent initializer fixtures are classified refused by
 the Python harness rather than an observed production decision, and independent
 sibling call order remains lexicographic. The candidate is not integrated or
 promoted; historical receipts remain unchanged.
+
+The [runtime archive fixture repair](runtime-bundle-archive-fixture-repair.md)
+now allows the long module names that previously prevented construction of the
+packager's mutation cases. Six lightweight groups pass against the production
+archive inspector; full SDK packaging replay remains unrun after this change.

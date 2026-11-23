@@ -47,10 +47,36 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def make_ar(members: list[tuple[str, bytes]]) -> bytes:
-    out = bytearray(b"!<arch>\n")
+    """Build a GNU ar fixture, including its long-name table when necessary."""
+    long_names = bytearray()
+    offsets = {}
+    encoded = []
     for name, data in members:
-        nm = name if name in ("/", "//") else (name + "/")
-        hdr = f"{nm:<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(data):<10}`\n".encode("ascii")
+        if not isinstance(name, str) or not name or any(c in name for c in "\n\r\0"):
+            raise ValueError("invalid archive fixture member name")
+        if name not in ("/", "//") and "/" in name:
+            raise ValueError("fixture members must be basenames")
+        raw_name = name.encode("utf-8")
+        short = name in ("/", "//") or (
+            raw_name.isascii() and len(raw_name) <= 15 and name.strip() == name
+        )
+        if short:
+            field = name if name in ("/", "//") else name + "/"
+        else:
+            if name not in offsets:
+                offsets[name] = len(long_names)
+                long_names.extend(raw_name + b"/\n")
+            field = "/" + str(offsets[name])
+        encoded.append((field, data))
+    if long_names:
+        if any(name == "//" for name, _ in members):
+            raise ValueError("explicit and generated long-name tables cannot be combined")
+        encoded.insert(0, ("//", bytes(long_names)))
+    out = bytearray(b"!<arch>\n")
+    for field, data in encoded:
+        if len(field) > 16 or len(str(len(data))) > 10:
+            raise ValueError("archive fixture header field overflow")
+        hdr = f"{field:<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(data):<10}`\n".encode("ascii")
         assert len(hdr) == 60
         out.extend(hdr)
         out.extend(data)
@@ -70,6 +96,38 @@ COFF_AMD64_OBJ = struct.pack("<HHIIIHH", 0x8664, 0, 0, 0, 0, 0, 0) + b"\x00" * 1
 COFF_BIGOBJ_OBJ = struct.pack("<HHHH", 0x0000, 0xFFFF, 2, 0x8664) + b"\x00" * 48
 LLVM_BITCODE_OBJ = b"BC\xc0\xde" + b"\x00" * 20
 MACHO_OBJ = b"\xcf\xfa\xed\xfe" + b"\x00" * 20
+
+
+class ArchiveFixtureTests(unittest.TestCase):
+    def test_long_unicode_and_duplicate_names_reach_production_inspector(self):
+        blocks = re.findall(r"<<'PY'\n(.*?)\nPY", PKG_SH.read_text(), re.DOTALL)
+        body = next(block for block in blocks if "def inspect_wasm_ar_archive" in block)
+        parsed = ast.parse(body)
+        selected = [node for node in parsed.body
+                    if (isinstance(node, ast.FunctionDef) and node.name in {
+                        "classify_non_wasm_member", "inspect_wasm_ar_archive"})
+                    or (isinstance(node, ast.Assign) and any(
+                        isinstance(t, ast.Name) and t.id in {"WASM_V1_MAGIC", "AR_SPECIAL_MEMBERS"}
+                        for t in node.targets))]
+        scope = {"pathlib": pathlib}
+        exec(compile(ast.Module(body=selected, type_ignores=[]), str(PKG_SH), "exec"), scope)
+        names = ["Short.o", "LakeportHost.Renderer.Diff.CompleteDiff.o", "秘密.module.o",
+                 "LakeportHost.Renderer.Diff.CompleteDiff.o"]
+        # Odd payload and odd long-name-table lengths exercise alignment, too.
+        members = [(name, WASM_V1_OBJ + b"x") for name in names]
+        payload = make_ar(members)
+        self.assertEqual(payload, make_ar(members))
+        self.assertIn(b"//              ", payload)
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="ar-fixture-", dir=TASK_BASE) as work:
+            archive = pathlib.Path(work) / "fixture.a"
+            archive.write_bytes(payload)
+            self.assertEqual(scope["inspect_wasm_ar_archive"]("fixture.a", archive), names)
+
+    def test_fixture_rejects_names_it_cannot_encode_unambiguously(self):
+        for name in ["", "bad\nname.o", "bad\0name.o", "dir/member.o"]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                make_ar([(name, WASM_V1_OBJ)])
 
 
 class RuntimeBundlePackagerTests(unittest.TestCase):
