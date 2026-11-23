@@ -110,3 +110,26 @@ separate. Hashes, local receipts and pure Lean proofs do not prove all compiler,
 OS, filesystem or C/FFI behavior, or independent publisher authenticity.
 
 The next guarded attempt (`operational-v3`) also passed the positive HTTP routing, installed-state checks and initial lock contention cases. It stopped at a harness assertion that incorrectly expected exit 1 for a successful partial offline apply. The report correctly showed zero failed steps, two core `needs_artifact` steps, runtime `installed` and `ready: false`. The assertion now requires exit 0 plus those exact readiness outcomes; the failed result is preserved.
+
+## Staged installation/build execution
+
+A further full replay (`operational-v4`) stopped on projected disk headroom while
+repeating the archive attack matrix; no new functional failure was established.
+The remaining run is now separated at the existing package boundary. The default
+`--phase all` still executes the entire suite. `--phase install-build` requires
+an explicit local release directory and recorded archive SHA-256, verifies the
+archive/checksums/release-manifest binding before creating its workspace, and
+reports that packaging/negative cases were not replayed in that phase. Four new
+binding/refusal controls bring the setup harness unit total to 18 passing tests.
+
+This permits executing remaining Tests 4–6 against the already attacked package
+from `operational-v3`, without retaining another large mutation workspace. It is
+not a new negative-matrix pass. The installation phase has its own 1.5 GiB output
+reservation and unchanged 10 GiB disk, 16 GiB RAM/headroom and 3072 MiB RSS floors.
+Failed installed bundle copies were checked for live users and exact duplicates
+retired against the protected SDK/runtime providers: 4,839 files and 874,602,496
+allocated bytes. The restoration journal SHA-256 is
+`7575a13d886087c27c6f9dc7773a187290dfad4eeda79641db6345cd63505909`
+under `setup-coherent-cli-20261123/failed-install-duplicate-retirement-v1`.
+Distinct metadata and historical receipts are unchanged; restore each recorded
+provider to its original path before replaying a retired installation.

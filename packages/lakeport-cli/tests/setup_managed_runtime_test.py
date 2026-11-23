@@ -143,6 +143,31 @@ def sha256_file(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
+def verify_prepared_release(release_dir: pathlib.Path, expected_sha: str) -> tuple[pathlib.Path, dict]:
+    """Bind an installation phase to a previously recorded local package."""
+    release_dir = disk_backed_destination(release_dir)
+    if len(expected_sha) != 64 or any(c not in "0123456789abcdef" for c in expected_sha):
+        raise ValueError("expected runtime SHA-256 must be 64 lowercase hex characters")
+    archive = disk_backed_destination(release_dir / "lakeport-runtime-0.0.0-starter.1-linux-x64.tar.gz")
+    actual_sha = sha256_file(archive)
+    if actual_sha != expected_sha:
+        raise ValueError("prepared runtime archive differs from the recorded SHA-256")
+    manifest = json.loads((release_dir / "release-manifest.json").read_text())
+    entry = manifest["artifacts"][archive.name]
+    if (manifest["schema"] != "lakeport.release-manifest/1" or
+            manifest["version"] != "0.0.0-starter.1" or manifest["target"] != "linux-x64" or
+            entry["sha256"] != expected_sha or entry["bytes"] != archive.stat().st_size or
+            manifest["runtime_bundle_schema"] != "lakeport.runtime-bundle/2" or
+            manifest["runtime_bundle_contract_schema"] != "lakeport.runtime-bundle-contract/1"):
+        raise ValueError("prepared release metadata does not bind the runtime archive")
+    sums = (release_dir / "SHA256SUMS.txt").read_text().splitlines()
+    if sums.count(f"{expected_sha}  {archive.name}") != 1:
+        raise ValueError("prepared checksums must contain exactly one recorded runtime entry")
+    return archive, {"archive_sha256": actual_sha,
+                     "release_manifest_sha256": sha256_file(release_dir / "release-manifest.json"),
+                     "checksums_sha256": sha256_file(release_dir / "SHA256SUMS.txt")}
+
+
 def clean_env(extra: dict[str, str] | None = None, *, preserve_host_locks: bool = False) -> dict[str, str]:
     env = {
         "PATH": (str(NETWORK_GUARD_BIN) + ":" if NETWORK_GUARD_BIN else "") + "/usr/local/bin:/usr/bin:/bin",
@@ -690,6 +715,20 @@ def test_productive_package_302_locks_and_build(
     shutil.rmtree(bad_ar_stage)
     print(f"  Verified {len(archive_mutations)} non-ar/non-Wasm archive rejections with byte-for-byte prefix/config preservation")
 
+    return test_runtime_installs_locks_and_build(
+        cli_bin, work, overlay_cfg, run_full_build, isolated_initializer_policy,
+        release_dir=out_dir, expected_runtime_sha256=rt_tar_sha)
+
+
+def test_runtime_installs_locks_and_build(
+    cli_bin: pathlib.Path, work: pathlib.Path, overlay_cfg: pathlib.Path,
+    run_full_build: bool, isolated_initializer_policy: str,
+    *, release_dir: pathlib.Path, expected_runtime_sha256: str,
+) -> dict:
+    rt_tar, release_binding = verify_prepared_release(release_dir, expected_runtime_sha256)
+    out_dir = rt_tar.parent
+    rt_tar_sha = release_binding["archive_sha256"]
+
     overlay = json.loads(overlay_cfg.read_text(encoding="utf-8"))
     lean_tc = overlay["leanTcDir"]
     emsdk_dir = overlay["emsdkDir"]
@@ -1025,6 +1064,7 @@ def test_productive_package_302_locks_and_build(
         "http302_verified": True,
         "locks_and_recovery_verified": True,
         "forced_offline_runtime_installed_core_needs_artifact": True,
+        "prepared_release_binding": release_binding,
     }
 
     if isolated_initializer_policy not in ("default", "reference"):
@@ -1106,11 +1146,20 @@ def main() -> int:
     ap.add_argument("--initializer-policy", choices=("default", "reference"), default="default",
                     help="reference isolates Setup acceptance from unapproved initializer pruning; not optimizer acceptance")
     ap.add_argument("--summary-out", type=pathlib.Path, default=None)
+    ap.add_argument("--phase", choices=("all", "install-build"), default="all")
+    ap.add_argument("--release-dir", type=pathlib.Path)
+    ap.add_argument("--expected-runtime-sha256")
     args = ap.parse_args()
 
     cli_bin = args.cli_bin.resolve()
     assert cli_bin.is_file(), f"CLI binary not found: {cli_bin}"
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    if args.phase == "install-build":
+        if args.release_dir is None or args.expected_runtime_sha256 is None:
+            ap.error("install-build requires --release-dir and --expected-runtime-sha256")
+        verify_prepared_release(args.release_dir, args.expected_runtime_sha256)
+    elif args.release_dir is not None or args.expected_runtime_sha256 is not None:
+        ap.error("release reuse arguments are only valid for --phase install-build")
 
     summary_out = new_summary_destination(args.summary_out)
     work, created_tmp = prepare_work_directory(args.work_dir)
@@ -1118,12 +1167,18 @@ def main() -> int:
     NETWORK_GUARD_BIN = install_local_network_guard(work)
 
     try:
-        test_repro1_and_url_routing(cli_bin, work)
-        test_repro2_and_negative_matrix(cli_bin, work, contract)
-        summary = test_productive_package_302_locks_and_build(
-            cli_bin, work, args.overlay_config, args.sdk_source_dir, run_full_build=not args.skip_full_build,
-            isolated_initializer_policy=args.initializer_policy
-        )
+        if args.phase == "all":
+            test_repro1_and_url_routing(cli_bin, work)
+            test_repro2_and_negative_matrix(cli_bin, work, contract)
+            summary = test_productive_package_302_locks_and_build(
+                cli_bin, work, args.overlay_config, args.sdk_source_dir, run_full_build=not args.skip_full_build,
+                isolated_initializer_policy=args.initializer_policy)
+        else:
+            summary = test_runtime_installs_locks_and_build(
+                cli_bin, work, args.overlay_config, not args.skip_full_build, args.initializer_policy,
+                release_dir=args.release_dir, expected_runtime_sha256=args.expected_runtime_sha256)
+        summary["phase"] = args.phase
+        summary["packaging_and_negative_matrix_executed"] = args.phase == "all"
         summary["cli_bin"] = str(cli_bin)
         summary["cli_bin_sha256"] = sha256_file(cli_bin)
         summary["contract_sha256"] = sha256_file(CONTRACT_PATH)
@@ -1134,7 +1189,9 @@ def main() -> int:
             summary_out.parent.mkdir(parents=True, exist_ok=True)
             with summary_out.open("x", encoding="utf-8") as stream:
                 stream.write(json.dumps(summary, indent=2) + "\n")
-        print("ALL SETUP MANAGED-RUNTIME TESTS PASSED")
+        assert sha256_file(pathlib.Path(summary["runtime_tarball"])) == summary["runtime_tarball_sha256"]
+        print("ALL SETUP MANAGED-RUNTIME TESTS PASSED" if args.phase == "all"
+              else "SETUP INSTALL/BUILD PHASE PASSED (PACKAGING/NEGATIVE MATRIX NOT REPLAYED)")
         return 0
     finally:
         NETWORK_GUARD_BIN = previous_network_guard
