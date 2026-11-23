@@ -196,3 +196,5 @@ Result: `PASS axiom-audit: theorems=11 allowed_axioms=['Classical.choice', 'Quot
 - **`run_windows_config_refusals.py`:** Explicitly `UNRUN` (requires a fresh source-built `examples/lakeport-chat` Windows `.exe` receipt); underlying host metadata/CLI parser refusals passed under MSVC plain + ASan in `released_command_transaction_test.exe`.
 - **No cross-host transfer claims:** Windows `GATE1_ERR` validates the Windows host consumer of canonical `layout_native.c` (`95d6ffed...`) only — never claims Apple or Android live visual conformance.
 - **No promotion / push / PR:** All commits remain local on `t3/windows-runtime-conformance`.
+
+The later [configuration-refusal controller hardening](windows-config-refusal-runner-hardening.md) passes six Linux controlled-fixture groups. Actual fresh-chat Windows refusal execution remains UNRUN; it does not extend the native results above.
