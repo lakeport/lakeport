@@ -46,10 +46,13 @@ def send_cmd(proc: subprocess.Popen, cmd: str, timeout: float = 5.0) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         line = proc.stdout.readline()
-        if line:
-            s = line.strip()
-            if s.startswith("ACK ") or s.startswith("ERR "):
-                return s
+        if line == "":
+            rc = proc.poll()
+            err = proc.stderr.read() if proc.stderr else ""
+            raise RuntimeError(f"Probe exited (rc={rc}) while waiting for ACK to {cmd!r}; stderr:\n{err}")
+        s = line.strip()
+        if s.startswith("ACK ") or s.startswith("ERR "):
+            return s
         time.sleep(0.02)
     raise RuntimeError(f"Timed out waiting for ACK to {cmd!r}")
 
@@ -66,6 +69,13 @@ def find_named_text(frame, name: str, timeout: float = 6.0):
             return node
         pump_glib(0.08)
     raise AssertionError(f"AT-SPI2 node {name!r} not found within {timeout}s")
+
+
+def accessible_path(node) -> str:
+    p = getattr(node, "path", None)
+    if not isinstance(p, str) or not p:
+        raise AssertionError(f"Expected non-empty AT-SPI2 D-Bus object path, got {p!r}")
+    return p
 
 
 def assert_stale_node_cannot_leak(old_node, forbidden_secrets: list[str]) -> dict:
@@ -126,7 +136,7 @@ def main() -> int:
 
         # 1. Inspect Transition Field in initial ordinary mode and cache its AT-SPI2 reference & path.
         old_ordinary = find_named_text(frame, "Transition Field")
-        old_path = old_ordinary.get_path()
+        old_path = accessible_path(old_ordinary)
         old_ti = old_ordinary.get_text_iface()
         assert old_ti is not None, "Ordinary input must expose AT-SPI Text"
         initial_text = Atspi.Text.get_text(old_ti, 0, -1)
@@ -138,7 +148,7 @@ def main() -> int:
         pump_glib(0.25)
 
         pw_node = find_named_text(frame, "Transition Field")
-        pw_path = pw_node.get_path()
+        pw_path = accessible_path(pw_node)
         assert pw_path != old_path, (
             f"Password transition reused stale ordinary AT-SPI2 object path: {pw_path!r}"
         )
@@ -210,13 +220,13 @@ def main() -> int:
         assert send_cmd(proc, "mode ordinary") == "ACK mode ordinary"
         pump_glib(0.25)
         ord_again = find_named_text(frame, "Transition Field")
-        ord_again_path = ord_again.get_path()
+        ord_again_path = accessible_path(ord_again)
         assert ord_again_path != pw_path, "password -> ordinary transition should recreate accessible object"
 
         assert send_cmd(proc, "mode password") == "ACK mode password"
         pump_glib(0.25)
         pw_again = find_named_text(frame, "Transition Field")
-        pw_again_path = pw_again.get_path()
+        pw_again_path = accessible_path(pw_again)
         assert pw_again_path != ord_again_path, "repeat ordinary -> password transition must use fresh object path"
         require_deep_redacted_password_accessibility(pw_again, "é秘密🔐!", expected_len=5)
         stale_ord_again = assert_stale_node_cannot_leak(ord_again, ["é秘密🔐!"])

@@ -39,7 +39,11 @@ static void on_gtk_motion(GtkEventControllerMotion *ctrl, double x, double y, gp
     if (next_hover != app->inter.hover_id) {
         app->inter.hover_id = next_hover;
         host_mark_layout_dirty(app);
-        host_relayout_and_redraw(app);
+        if (app->syncing_layout || app->native_inputs_syncing_focus) {
+            host_mark_paint_dirty(app);
+        } else {
+            host_relayout_and_redraw(app);
+        }
     }
 }
 
@@ -55,7 +59,11 @@ static void on_gtk_leave(GtkEventControllerMotion *ctrl, gpointer user_data) {
     if (app->inter.hover_id != -1) {
         app->inter.hover_id = -1;
         host_mark_layout_dirty(app);
-        host_relayout_and_redraw(app);
+        if (app->syncing_layout || app->native_inputs_syncing_focus) {
+            host_mark_paint_dirty(app);
+        } else {
+            host_relayout_and_redraw(app);
+        }
     }
 }
 

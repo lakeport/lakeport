@@ -104,25 +104,45 @@ static void host_native_input_dispatch_submit(HostApp *app, uint32_t node_id) {
     }
 }
 
-static void on_native_text_changed(GtkEditable *editable, gpointer user_data) {
-    HostApp *app = (HostApp *)user_data;
-    if (!app || app->terminal) return;
-    uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(editable), "lp-node-id"));
+static const char *host_native_singleline_get_text(GObject *widget) {
+    if (!widget) return "";
+    if (LP_IS_PASSWORD_SURFACE(widget)) {
+        return lp_password_surface_get_text_utf8(LP_PASSWORD_SURFACE(widget));
+    }
+    const char *t = gtk_editable_get_text(GTK_EDITABLE(widget));
+    return t ? t : "";
+}
+
+static void host_native_singleline_set_text(GObject *widget, const char *text) {
+    if (!widget) return;
+    const char *s = text ? text : "";
+    if (LP_IS_PASSWORD_SURFACE(widget)) {
+        lp_password_surface_set_text_utf8(LP_PASSWORD_SURFACE(widget), s);
+    } else {
+        gtk_editable_set_text(GTK_EDITABLE(widget), s);
+    }
+}
+
+static void host_native_handle_singleline_changed(GObject *widget, HostApp *app) {
+    if (!app || app->terminal || !widget) return;
+    uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(widget, "lp-node-id"));
     HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
     if (!inst || inst->syncing) return;
     if (inst->read_only || !inst->enabled) {
         const LpMirrorNode *mn = lp_mirror_get(&app->mirror, node_id);
         const char *canonical = (mn && mn->value) ? mn->value : "";
-        const char *cur = gtk_editable_get_text(editable);
+        const char *cur = host_native_singleline_get_text(widget);
         if (!cur || strcmp(cur, canonical) != 0) {
             inst->syncing = true;
-            gtk_editable_set_text(editable, canonical);
-            inst->syncing = false;
+            host_native_singleline_set_text(widget, canonical);
+            inst = host_native_input_find(app, (int64_t)node_id);
+            if (inst) inst->syncing = false;
         }
         return;
     }
 
-    const char *text = gtk_editable_get_text(editable);
+    bool is_pw = LP_IS_PASSWORD_SURFACE(widget) ? true : false;
+    const char *text = host_native_singleline_get_text(widget);
     if (!text) text = "";
     char *copy = strdup(text);
     if (!copy) return;
@@ -132,10 +152,21 @@ static void on_native_text_changed(GtkEditable *editable, gpointer user_data) {
         host_mark_layout_dirty(app);
         host_relayout_and_redraw(app);
     }
+    if (is_pw) {
+        lp_password_secure_zero(copy, strlen(copy));
+    }
     free(copy);
 }
 
-static void on_native_text_activate(GtkText *text_widget, gpointer user_data) {
+static void on_native_text_changed(GtkEditable *editable, gpointer user_data) {
+    host_native_handle_singleline_changed(G_OBJECT(editable), (HostApp *)user_data);
+}
+
+static void on_native_password_changed(LpPasswordSurface *surface, gpointer user_data) {
+    host_native_handle_singleline_changed(G_OBJECT(surface), (HostApp *)user_data);
+}
+
+static void on_native_text_activate(GtkWidget *text_widget, gpointer user_data) {
     HostApp *app = (HostApp *)user_data;
     if (!app || app->terminal) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(text_widget), "lp-node-id"));
@@ -157,7 +188,8 @@ static void on_native_textbuf_changed(GtkTextBuffer *buf, gpointer user_data) {
         if (!cur || strcmp(cur, canonical) != 0) {
             inst->syncing = true;
             gtk_text_buffer_set_text(buf, canonical, -1);
-            inst->syncing = false;
+            inst = host_native_input_find(app, (int64_t)node_id);
+            if (inst) inst->syncing = false;
         }
         g_free(cur);
         return;
@@ -350,21 +382,29 @@ static void host_native_input_release_slot(HostApp *app, HostNativeInputInst *in
     GdkDisplay *dpy = (widgets_live && inst->editor)
                           ? gtk_widget_get_display(inst->editor)
                           : gdk_display_get_default();
-    if (widgets_live && inst->editor) {
-        g_signal_handlers_disconnect_by_data(inst->editor, app);
+    GtkWidget *container = inst->container;
+    GtkWidget *editor = inst->editor;
+    if (widgets_live && editor) {
+        g_signal_handlers_disconnect_by_data(editor, app);
         if (inst->multiline) {
-            GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(inst->editor));
+            GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(editor));
             if (buf) g_signal_handlers_disconnect_by_data(buf, app);
         }
     }
-    if (widgets_live && inst->container && inst->container != inst->editor) {
-        g_signal_handlers_disconnect_by_data(inst->container, app);
+    if (widgets_live && container && container != editor) {
+        g_signal_handlers_disconnect_by_data(container, app);
     }
-    if (widgets_live && inst->container &&
-        gtk_widget_get_parent(inst->container) == app->overlay) {
+    inst->container = NULL;
+    inst->editor = NULL;
+    inst->accessible = NULL;
+    if (widgets_live && container &&
+        gtk_widget_get_parent(container) == app->overlay) {
         bool prev_syncing_focus = app->native_inputs_syncing_focus;
+        bool prev_syncing_layout = app->syncing_layout;
         app->native_inputs_syncing_focus = true;
-        gtk_overlay_remove_overlay(GTK_OVERLAY(app->overlay), inst->container);
+        app->syncing_layout = true;
+        gtk_overlay_remove_overlay(GTK_OVERLAY(app->overlay), container);
+        app->syncing_layout = prev_syncing_layout;
         app->native_inputs_syncing_focus = prev_syncing_focus;
     }
     if (inst->css_provider) {
@@ -376,9 +416,6 @@ static void host_native_input_release_slot(HostApp *app, HostNativeInputInst *in
     }
     free(inst->last_placeholder);
     inst->last_placeholder = NULL;
-    inst->container = NULL;
-    inst->editor = NULL;
-    inst->accessible = NULL;
 }
 
 static gboolean on_overlay_get_child_position(GtkOverlay *overlay, GtkWidget *widget,
@@ -429,12 +466,11 @@ static bool host_native_input_create_slot(HostApp *app, HostNativeInputInst *ins
         inst->accessible = tv;
     } else if (inst->is_password) {
         GtkWidget *surface = lp_password_surface_new();
-        GtkWidget *text = lp_password_surface_get_text(LP_PASSWORD_SURFACE(surface));
-        g_object_set_data(G_OBJECT(text), "lp-node-id", GUINT_TO_POINTER(node_id));
-        g_signal_connect(text, "changed", G_CALLBACK(on_native_text_changed), app);
-        g_signal_connect(text, "activate", G_CALLBACK(on_native_text_activate), app);
+        g_object_set_data(G_OBJECT(surface), "lp-node-id", GUINT_TO_POINTER(node_id));
+        g_signal_connect(surface, "changed", G_CALLBACK(on_native_password_changed), app);
+        g_signal_connect(surface, "activate", G_CALLBACK(on_native_text_activate), app);
         inst->container = surface;
-        inst->editor = text;
+        inst->editor = surface;
         inst->accessible = surface;
     } else {
         GtkWidget *text = GTK_WIDGET(g_object_new(GTK_TYPE_TEXT,
@@ -521,9 +557,15 @@ static void host_sync_native_inputs(HostApp *app) {
             restore_focus = (app->inter.focus_id == n->id) ||
                             (inst->editor && gtk_widget_has_focus(inst->editor));
             if (!inst->multiline && !multiline && inst->editor) {
-                saved_pos = gtk_editable_get_position(GTK_EDITABLE(inst->editor));
-                has_saved_sel = gtk_editable_get_selection_bounds(
-                    GTK_EDITABLE(inst->editor), &saved_sel_s, &saved_sel_e) ? true : false;
+                if (LP_IS_PASSWORD_SURFACE(inst->editor)) {
+                    saved_pos = lp_password_surface_get_position(LP_PASSWORD_SURFACE(inst->editor));
+                    has_saved_sel = lp_password_surface_get_selection_bounds(
+                        LP_PASSWORD_SURFACE(inst->editor), &saved_sel_s, &saved_sel_e) ? true : false;
+                } else {
+                    saved_pos = gtk_editable_get_position(GTK_EDITABLE(inst->editor));
+                    has_saved_sel = gtk_editable_get_selection_bounds(
+                        GTK_EDITABLE(inst->editor), &saved_sel_s, &saved_sel_e) ? true : false;
+                }
             }
             host_native_input_release_slot(app, inst);
             host_native_input_create_slot(app, inst, (uint32_t)n->id, multiline, is_password);
@@ -557,12 +599,24 @@ static void host_sync_native_inputs(HostApp *app) {
             g_free(cur);
             gtk_text_view_set_editable(GTK_TEXT_VIEW(inst->editor), !read_only);
             gtk_text_view_set_input_purpose(GTK_TEXT_VIEW(inst->editor), host_input_purpose(mn));
+        } else if (is_password && LP_IS_PASSWORD_SURFACE(inst->editor)) {
+            LpPasswordSurface *pw = LP_PASSWORD_SURFACE(inst->editor);
+            const char *cur = lp_password_surface_get_text_utf8(pw);
+            if (!cur || strcmp(cur, val) != 0) {
+                lp_password_surface_set_text_utf8(pw, val);
+            }
+            if (!inst->last_placeholder || strcmp(inst->last_placeholder, ph) != 0) {
+                lp_password_surface_set_placeholder_text(pw, ph);
+                free(inst->last_placeholder);
+                inst->last_placeholder = strdup(ph);
+            }
+            lp_password_surface_set_editable(pw, !read_only);
         } else {
             const char *cur = gtk_editable_get_text(GTK_EDITABLE(inst->editor));
             if (!cur || strcmp(cur, val) != 0) {
                 gtk_editable_set_text(GTK_EDITABLE(inst->editor), val);
             }
-            gtk_text_set_visibility(GTK_TEXT(inst->editor), is_password ? FALSE : TRUE);
+            gtk_text_set_visibility(GTK_TEXT(inst->editor), TRUE);
             if (!inst->last_placeholder || strcmp(inst->last_placeholder, ph) != 0) {
                 gtk_text_set_placeholder_text(GTK_TEXT(inst->editor), ph);
                 free(inst->last_placeholder);
@@ -571,9 +625,16 @@ static void host_sync_native_inputs(HostApp *app) {
             gtk_editable_set_editable(GTK_EDITABLE(inst->editor), !read_only);
             gtk_text_set_input_purpose(GTK_TEXT(inst->editor), host_input_purpose(mn));
         }
-        gtk_widget_set_sensitive(inst->editor, enabled ? TRUE : FALSE);
-        if (inst->accessible && inst->accessible != inst->editor) {
-            gtk_widget_set_sensitive(inst->accessible, enabled ? TRUE : FALSE);
+        {
+            /* Disabling or hiding a focused widget synchronously emits focus-leave in GTK4;
+             * suppress re-entrant Lean blur/relayout while reconciling native slots. */
+            bool prev_syncing_focus = app->native_inputs_syncing_focus;
+            app->native_inputs_syncing_focus = true;
+            gtk_widget_set_sensitive(inst->editor, enabled ? TRUE : FALSE);
+            if (inst->accessible && inst->accessible != inst->editor) {
+                gtk_widget_set_sensitive(inst->accessible, enabled ? TRUE : FALSE);
+            }
+            app->native_inputs_syncing_focus = prev_syncing_focus;
         }
         host_native_input_apply_css(inst, &n->style);
         inst->last_synced_gen = app->generation;
@@ -593,7 +654,10 @@ static void host_sync_native_inputs(HostApp *app) {
         if (!visible || rw < 2 || rh < 2 ||
             rx + rw < 0 || ry + rh < 0 ||
             rx > (int)ceilf(app->vp.width_px) || ry > (int)ceilf(app->vp.height_px)) {
+            bool prev_syncing_focus = app->native_inputs_syncing_focus;
+            app->native_inputs_syncing_focus = true;
             gtk_widget_set_visible(inst->container, FALSE);
+            app->native_inputs_syncing_focus = prev_syncing_focus;
         } else {
             if (!inst->placed || inst->last_x != rx || inst->last_y != ry) {
                 inst->last_x = rx;
@@ -617,10 +681,18 @@ static void host_sync_native_inputs(HostApp *app) {
             app->native_inputs_syncing_focus = true;
             gtk_widget_grab_focus(inst->editor);
             if (!multiline) {
-                if (has_saved_sel) {
-                    gtk_editable_select_region(GTK_EDITABLE(inst->editor), saved_sel_s, saved_sel_e);
-                } else if (saved_pos >= 0) {
-                    gtk_editable_set_position(GTK_EDITABLE(inst->editor), saved_pos);
+                if (LP_IS_PASSWORD_SURFACE(inst->editor)) {
+                    if (has_saved_sel) {
+                        lp_password_surface_select_region(LP_PASSWORD_SURFACE(inst->editor), saved_sel_s, saved_sel_e);
+                    } else if (saved_pos >= 0) {
+                        lp_password_surface_set_position(LP_PASSWORD_SURFACE(inst->editor), saved_pos);
+                    }
+                } else {
+                    if (has_saved_sel) {
+                        gtk_editable_select_region(GTK_EDITABLE(inst->editor), saved_sel_s, saved_sel_e);
+                    } else if (saved_pos >= 0) {
+                        gtk_editable_set_position(GTK_EDITABLE(inst->editor), saved_pos);
+                    }
                 }
             }
             app->native_inputs_syncing_focus = prev_syncing_focus;
@@ -645,6 +717,8 @@ static void host_sync_native_inputs(HostApp *app) {
 static void host_reposition_native_inputs(HostApp *app) {
     if (!app || app->cfg.headless || !app->overlay || !app->frame) return;
     bool any_moved = false;
+    bool prev_syncing_focus = app->native_inputs_syncing_focus;
+    app->native_inputs_syncing_focus = true;
     for (size_t i = 0; i < app->native_input_count; i++) {
         HostNativeInputInst *inst = &app->native_inputs[i];
         if (!inst->container) continue;
@@ -680,6 +754,7 @@ static void host_reposition_native_inputs(HostApp *app) {
             gtk_widget_set_visible(inst->container, TRUE);
         }
     }
+    app->native_inputs_syncing_focus = prev_syncing_focus;
     if (any_moved) {
         gtk_widget_queue_allocate(app->overlay);
     }
@@ -688,9 +763,10 @@ static void host_reposition_native_inputs(HostApp *app) {
 static bool host_native_input_focus_node(HostApp *app, int64_t node_id) {
     HostNativeInputInst *inst = host_native_input_find(app, node_id);
     if (!inst || !inst->editor || !gtk_widget_get_visible(inst->container)) return false;
+    bool prev_syncing_focus = app->native_inputs_syncing_focus;
     app->native_inputs_syncing_focus = true;
     gtk_widget_grab_focus(inst->editor);
-    app->native_inputs_syncing_focus = false;
+    app->native_inputs_syncing_focus = prev_syncing_focus;
     return true;
 }
 

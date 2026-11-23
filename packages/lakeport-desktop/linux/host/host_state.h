@@ -244,6 +244,7 @@ struct HostApp {
     size_t               native_input_count;
     size_t               native_input_cap;
     bool                 native_inputs_syncing_focus;
+    bool                 syncing_layout;
 
     /* Real AT-SPI2 / GTK4 child accessible proxies reconciled by canonical NodeId */
     HostA11yProxy      *a11y_proxies;

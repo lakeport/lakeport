@@ -222,13 +222,14 @@ int main(int argc, char **argv) {
     assert(name_ni && pass_ni && lock_ni && notes_ni);
     assert(!name_ni->multiline && !name_ni->is_password && !name_ni->read_only);
     assert(!LP_IS_PASSWORD_SURFACE(name_ni->container) && name_ni->accessible == name_ni->editor);
-    assert(!pass_ni->multiline && pass_ni->is_password && !gtk_text_get_visibility(GTK_TEXT(pass_ni->editor)));
+    assert(!pass_ni->multiline && pass_ni->is_password);
     assert(LP_IS_PASSWORD_SURFACE(pass_ni->container));
     assert(pass_ni->accessible == pass_ni->container);
-    assert(pass_ni->editor == lp_password_surface_get_text(LP_PASSWORD_SURFACE(pass_ni->container)));
+    assert(pass_ni->editor == pass_ni->container);
     assert(!GTK_IS_EDITABLE(pass_ni->container));
+    assert(!GTK_IS_TEXT(pass_ni->container));
+    assert(gtk_widget_get_first_child(pass_ni->container) == NULL);
     assert(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(pass_ni->container)) == GTK_ACCESSIBLE_ROLE_TEXT_BOX);
-    assert(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(pass_ni->editor)) == GTK_ACCESSIBLE_ROLE_NONE);
     assert(gtk_accessible_get_first_accessible_child(GTK_ACCESSIBLE(pass_ni->container)) == NULL);
     assert(!lock_ni->multiline && lock_ni->read_only && !gtk_editable_get_editable(GTK_EDITABLE(lock_ni->editor)));
     assert(notes_ni->multiline && !notes_ni->read_only && notes_ni->accessible == notes_ni->editor);
@@ -420,7 +421,7 @@ int main(int argc, char **argv) {
     /* 6. Password AT-SPI non-leak + readOnly refusal + disabled button refusal */
     pass_n = find_node_by_dom_id(&app, "pass-input");
     pass_ni = host_native_input_find(&app, pass_n->id);
-    gtk_editable_set_text(GTK_EDITABLE(pass_ni->editor), "TopS3cr3t");
+    lp_password_surface_set_text_utf8(LP_PASSWORD_SURFACE(pass_ni->editor), "TopS3cr3t");
     pump_gtk(30);
     assert_status(&app, "N=Ada Lovelace|PL=9|L=LOCKED-42|B=|C=0|E=0|F=0|SC=1|DH=0", "passcode-set");
     pass_n = find_node_by_dom_id(&app, "pass-input");
@@ -471,7 +472,7 @@ int main(int argc, char **argv) {
         assert(strcmp((const char *)g_bytes_get_data(wd, NULL), expected_9_bullets) == 0);
         g_bytes_unref(wd);
 
-        gtk_editable_select_region(GTK_EDITABLE(pass_ni->editor), 1, 5);
+        lp_password_surface_select_region(LP_PASSWORD_SURFACE(pass_ni->editor), 1, 5);
         gsize n_sel = 0;
         GtkAccessibleTextRange *sel_ranges = NULL;
         assert(iface->get_selection(at, &n_sel, &sel_ranges) == TRUE);

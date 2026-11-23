@@ -16,42 +16,51 @@ W="$ROOT/packages/lakeport-web/host"
 CONFORMANCE_DIR="$ROOT/packages/lakeport-desktop/tests/linux-compiled-conformance"
 
 TASK="${LAKEPORT_PASSWORD_A11Y_TASK:-$HOME/.cache/lakeport/tasks/linux-password-a11y}"
-case "$TASK" in
-  "$HOME"/.cache/lakeport/tasks/*) ;;
-  *) echo "FATAL: TASK must reside under $HOME/.cache/lakeport/tasks/*" >&2; exit 2 ;;
-esac
-
+CANON_TASK=$(python3 - "$ROOT" "$TASK" <<'PY'
+import pathlib, sys
+root, raw = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(root / "tools" / "proof-audit"))
+import audit
+resolved = audit.require_disk_backed_path(raw)
+tasks_root = audit.require_disk_backed_path(pathlib.Path.home() / ".cache" / "lakeport" / "tasks")
+if resolved != tasks_root and tasks_root not in resolved.parents:
+    raise SystemExit(f"FATAL: canonical TASK {resolved} must reside under {tasks_root}")
+print(resolved)
+PY
+)
+TASK="$CANON_TASK"
 mkdir -p "$TASK/tmp" "$TASK/build" "$TASK/evidence"
 export TMPDIR="$TASK/tmp"
 
-echo "=== [1/5] Resource Guard Check ==="
-python3 - <<'PY'
-import pathlib, shutil, sys
-mem = {}
-for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
-    k, v = line.split(":", 1)
-    mem[k.strip()] = int(v.strip().split()[0]) * 1024
-avail_gib = mem["MemAvailable"] / (1024**3)
-cg_path = pathlib.Path("/proc/self/cgroup").read_text().strip().splitlines()[0].split(":")[-1]
-p = pathlib.Path("/sys/fs/cgroup") / cg_path.lstrip("/")
-min_headroom = float("inf")
-while True:
-    mmax, mcur = p / "memory.max", p / "memory.current"
-    if mmax.exists() and mcur.exists():
-        mv = mmax.read_text().strip()
-        cv = int(mcur.read_text().strip())
-        if mv != "max":
-            hd = (int(mv) - cv) / (1024**3)
-            min_headroom = min(min_headroom, hd)
-    if p == pathlib.Path("/sys/fs/cgroup"):
-        break
-    p = p.parent
-disk_gib = shutil.disk_usage("/home/ubuntu/.cache").free / (1024**3)
-print(f"MemAvailable={avail_gib:.2f}GiB min_cgroup_headroom={min_headroom:.2f}GiB disk_free={disk_gib:.2f}GiB")
-if avail_gib < 16.0 or min_headroom < 16.0 or disk_gib < 10.0:
-    print("RESOURCE GUARD FAILED: refusing to launch build/GUI", file=sys.stderr)
-    sys.exit(3)
+BASELINE_OOM_KILL=$(python3 - "$ROOT" <<'PY'
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "tools" / "proof-audit"))
+import audit
+r = audit.check_resource_guard(None)
+print(r["cgroup_oom_kill"] if r["cgroup_oom_kill"] is not None else "")
 PY
+)
+
+check_guard() {
+  local label="$1"
+  python3 - "$ROOT" "$BASELINE_OOM_KILL" "$label" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+base_s, label = sys.argv[2], sys.argv[3]
+base = int(base_s) if base_s else None
+sys.path.insert(0, str(root / "tools" / "proof-audit"))
+import audit
+r = audit.check_resource_guard(base)
+print(
+    f"[guard:{label}] MemAvailable={r['mem_available_gib']:.2f}GiB "
+    f"raw_cgroup_headroom={r['cgroup_headroom_gib']:.2f}GiB "
+    f"disk_free={r['disk_free_gib']:.2f}GiB oom_kill={r['cgroup_oom_kill']}"
+)
+PY
+}
+
+echo "=== [1/5] Resource Guard Check ==="
+check_guard "preflight"
 
 echo "=== [2/5] Pure-Python Password Confidentiality Gate Self-Test ==="
 python3 -m unittest -v "$CONFORMANCE_DIR/test_password_accessibility_gate.py" \
@@ -73,7 +82,11 @@ SHARED_SRCS=(
   "$N/dev/module_loader.c"
 )
 
+LOCK_DIR="$HOME/.cache/lakeport/locks"
+mkdir -p "$LOCK_DIR"
+
 for mode in plain sanitized; do
+  check_guard "compile-${mode}"
   mode_dir="$TASK/build/$mode"
   mkdir -p "$mode_dir"
   san_flags=()
@@ -81,27 +94,35 @@ for mode in plain sanitized; do
     san_flags=(-fsanitize=address,undefined -fno-omit-frame-pointer)
   fi
 
-  objs=()
-  for src in "${SHARED_SRCS[@]}"; do
-    base=$(basename "$src" .c)
-    obj="$mode_dir/${base}.o"
-    cc -std=c11 -O1 -g -fPIC -ffunction-sections -fdata-sections "${san_flags[@]}" \
-      -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-      -c "$src" -o "$obj"
-    objs+=("$obj")
-  done
+  (
+    exec 9>"$LOCK_DIR/pure-compile.lock"
+    flock -n 9 || { echo "LOCK_BUSY_REFUSAL: pure-compile.lock" >&2; exit 75; }
+    exec 8>"$LOCK_DIR/lean-build.lock"
+    flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
 
-  cc -std=c11 -O1 -g -fPIC -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections \
-    "${san_flags[@]}" -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-    -c "$L/tests/password_accessibility_test.c" -o "$mode_dir/password_accessibility_test.o"
+    objs=()
+    for src in "${SHARED_SRCS[@]}"; do
+      base=$(basename "$src" .c)
+      obj="$mode_dir/${base}.o"
+      cc -std=c11 -O1 -g -fPIC -ffunction-sections -fdata-sections "${san_flags[@]}" \
+        -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
+        -c "$src" -o "$obj"
+      objs+=("$obj")
+    done
 
-  cc -O1 -g "${san_flags[@]}" -Wl,--gc-sections \
-    "$mode_dir/password_accessibility_test.o" "${objs[@]}" \
-    "${GTK_LIBS[@]}" -lpthread -ldl -lrt -lm \
-    -o "$TASK/build/password_accessibility_test_${mode}"
+    cc -std=c11 -O1 -g -fPIC -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections \
+      "${san_flags[@]}" -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
+      -c "$L/tests/password_accessibility_test.c" -o "$mode_dir/password_accessibility_test.o"
+
+    cc -O1 -g "${san_flags[@]}" -Wl,--gc-sections \
+      "$mode_dir/password_accessibility_test.o" "${objs[@]}" \
+      "${GTK_LIBS[@]}" -lpthread -ldl -lrt -lm \
+      -o "$TASK/build/password_accessibility_test_${mode}"
+  )
 done
 
 echo "=== [4/5] Running Isolated Xvfb + Private D-Bus + AT-SPI2 Tests (plain + ASan/UBSan) ==="
+check_guard "gui-xvfb"
 PICK_DISPLAY=""
 for d in $(seq 81 99); do
   if [ ! -e "/tmp/.X${d}-lock" ] && [ ! -S "/tmp/.X11-unix/X${d}" ]; then
@@ -154,6 +175,9 @@ export OPENBLAS_NUM_THREADS=1
 
 DETECT_LEAKS="${LAKEPORT_ASAN_DETECT_LEAKS:-0}"
 
+export ROOT BASELINE_OOM_KILL
+export -f check_guard
+
 dbus-run-session -- bash -euo pipefail -c '
   AT_PID=""
   cleanup_inner() {
@@ -169,22 +193,26 @@ dbus-run-session -- bash -euo pipefail -c '
   sleep 0.5
 
   echo "--- [4a] Plain in-process heading + LpPasswordSurface + transition test ---"
+  check_guard "inproc-plain"
   timeout 45 "'"$TASK"'/build/password_accessibility_test_plain" \
     | tee "'"$TASK"'/evidence/inproc_plain.log"
 
   echo "--- [4b] Plain external private-bus AT-SPI2 transition/event/redaction probe ---"
+  check_guard "atspi-probe-plain"
   timeout 60 python3 -u "'"$L"'/tests/probe_password_atspi.py" \
     --bin "'"$TASK"'/build/password_accessibility_test_plain" \
     --out-json "'"$TASK"'/evidence/atspi_probe_plain.json" \
     | tee "'"$TASK"'/evidence/atspi_probe_plain.log"
 
   echo "--- [4c] ASan/UBSan in-process heading + LpPasswordSurface + transition test ---"
+  check_guard "inproc-sanitized"
   ASAN_OPTIONS="detect_leaks='"$DETECT_LEAKS"':abort_on_error=1" \
   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
     timeout 60 "'"$TASK"'/build/password_accessibility_test_sanitized" \
     | tee "'"$TASK"'/evidence/inproc_sanitized.log"
 
   echo "--- [4d] ASan/UBSan external private-bus AT-SPI2 transition/event/redaction probe ---"
+  check_guard "atspi-probe-sanitized"
   ASAN_OPTIONS="detect_leaks='"$DETECT_LEAKS"':abort_on_error=1" \
   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
     timeout 75 python3 -u "'"$L"'/tests/probe_password_atspi.py" \

@@ -20,10 +20,19 @@ N="$ROOT/packages/lakeport-host/native"
 W="$ROOT/packages/lakeport-web/host"
 
 TASK="${LAKEPORT_LINUX_CONFORMANCE_TASK:-$HOME/.cache/lakeport/tasks/linux-compiled-gtk-conformance-20261122}"
-case "$TASK" in
-  "$HOME"/.cache/lakeport/tasks/*) ;;
-  *) echo "FATAL: TASK must reside under $HOME/.cache/lakeport/tasks/*" >&2; exit 2 ;;
-esac
+CANON_TASK=$(python3 - "$ROOT" "$TASK" <<'PY'
+import pathlib, sys
+root, raw = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(root / "tools" / "proof-audit"))
+import audit
+resolved = audit.require_disk_backed_path(raw)
+tasks_root = audit.require_disk_backed_path(pathlib.Path.home() / ".cache" / "lakeport" / "tasks")
+if resolved != tasks_root and tasks_root not in resolved.parents:
+    raise SystemExit(f"FATAL: canonical TASK {resolved} must reside under {tasks_root}")
+print(resolved)
+PY
+)
+TASK="$CANON_TASK"
 
 CLOSURE_DIR="${LAKEPORT_219_CLOSURE_DIR:-$HOME/.cache/lakeport/tasks/unify-history.drzeyr/root-promotion/closure}"
 APP_ARTIFACTS_DIR="${LAKEPORT_APP_ARTIFACTS_DIR:-$HOME/.cache/lakeport/tasks/apple-acceptance-closeout-20261122/artifacts}"
@@ -41,34 +50,35 @@ APP_CSS="$ROOT/packages/lakeport-ios/Tests/Standalone/AppleHybridConformanceApp/
 mkdir -p "$TASK/tmp" "$TASK/build" "$TASK/app" "$TASK/evidence"
 export TMPDIR="$TASK/tmp"
 
-echo "=== [1/6] Resource Guard Check ==="
-python3 - <<'PY'
-import pathlib, shutil, sys
-mem = {}
-for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
-    k, v = line.split(":", 1)
-    mem[k.strip()] = int(v.strip().split()[0]) * 1024
-avail_gib = mem["MemAvailable"] / (1024**3)
-cg_path = pathlib.Path("/proc/self/cgroup").read_text().strip().splitlines()[0].split(":")[-1]
-p = pathlib.Path("/sys/fs/cgroup") / cg_path.lstrip("/")
-min_headroom = float("inf")
-while True:
-    mmax, mcur = p / "memory.max", p / "memory.current"
-    if mmax.exists() and mcur.exists():
-        mv = mmax.read_text().strip()
-        cv = int(mcur.read_text().strip())
-        if mv != "max":
-            hd = (int(mv) - cv) / (1024**3)
-            min_headroom = min(min_headroom, hd)
-    if p == pathlib.Path("/sys/fs/cgroup"):
-        break
-    p = p.parent
-disk_gib = shutil.disk_usage("/home/ubuntu/.cache").free / (1024**3)
-print(f"MemAvailable={avail_gib:.2f}GiB min_cgroup_headroom={min_headroom:.2f}GiB disk_free={disk_gib:.2f}GiB")
-if avail_gib < 16.0 or min_headroom < 16.0 or disk_gib < 10.0:
-    print("RESOURCE GUARD FAILED: refusing to launch build/GUI", file=sys.stderr)
-    sys.exit(3)
+BASELINE_OOM_KILL=$(python3 - "$ROOT" <<'PY'
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "tools" / "proof-audit"))
+import audit
+r = audit.check_resource_guard(None)
+print(r["cgroup_oom_kill"] if r["cgroup_oom_kill"] is not None else "")
 PY
+)
+
+check_guard() {
+  local label="$1"
+  python3 - "$ROOT" "$BASELINE_OOM_KILL" "$label" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+base_s, label = sys.argv[2], sys.argv[3]
+base = int(base_s) if base_s else None
+sys.path.insert(0, str(root / "tools" / "proof-audit"))
+import audit
+r = audit.check_resource_guard(base)
+print(
+    f"[guard:{label}] MemAvailable={r['mem_available_gib']:.2f}GiB "
+    f"raw_cgroup_headroom={r['cgroup_headroom_gib']:.2f}GiB "
+    f"disk_free={r['disk_free_gib']:.2f}GiB oom_kill={r['cgroup_oom_kill']}"
+)
+PY
+}
+
+echo "=== [1/6] Resource Guard Check ==="
+check_guard "preflight"
 
 echo "=== [2/6] Verifying 219-Module Archive, App.c, Toolchain, and Canonical Shared C SHA-256 ==="
 python3 - "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$APP_C" "$ROOT_C" "$BUNDLE_LPCSS" "$L/layout_native.c" <<'PY'
@@ -109,10 +119,22 @@ PY
 python3 -m unittest -v "$FIXTURE_DIR/test_password_accessibility_gate.py"
 
 echo "=== [3/6] Compiling Compiled-Lean Objects & Linux GTK4 Host (1 job at a time, -Wall -Wextra -Werror on owned C) ==="
+check_guard "compile-219"
+LOCK_DIR="$HOME/.cache/lakeport/locks"
+mkdir -p "$LOCK_DIR"
 read -r -a GTK_CFLAGS <<< "$(pkg-config --cflags gtk4 pangocairo pangoft2 cairo fontconfig)"
 read -r -a GTK_LIBS <<< "$(pkg-config --libs gtk4 pangocairo pangoft2 cairo fontconfig)"
 
+APP_BIN="$TASK/app/lakeport-linux-conformance-app"
+CANDIDATE_SO="$TASK/build/candidate_app.lpdev.so"
+INPROC_BIN="$TASK/build/linux_compiled_inproc_conformance_test"
+
 # Generated Lean C (compiled with -w matching DesktopPackager.lean)
+(
+exec 9>"$LOCK_DIR/pure-compile.lock"
+flock -n 9 || { echo "LOCK_BUSY_REFUSAL: pure-compile.lock" >&2; exit 75; }
+exec 8>"$LOCK_DIR/lean-build.lock"
+flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
 cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \
   -I "$LEAN_HOME/include" -c "$APP_C" -o "$TASK/build/App.o"
 cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \
@@ -217,13 +239,16 @@ cc -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -ffunction-section
   "${LEAN_STATIC_LIBS[@]}" \
   "${GTK_LIBS[@]}" -Wl,--gc-sections -lpthread -ldl -lrt -lm \
   -o "$INPROC_BIN"
+)
 
 echo "=== [4/6] Running Headless Smoke & PNG Render on Standalone Binary ==="
+check_guard "headless-smoke"
 "$APP_BIN" --smoke | tee "$TASK/evidence/headless_smoke.log"
 "$APP_BIN" --headless-png "$TASK/evidence/00_headless_initial.png"
 test -s "$TASK/evidence/00_headless_initial.png"
 
 echo "=== [5/6] Launching Isolated Xvfb + Private D-Bus + AT-SPI2 Conformance Suite ==="
+check_guard "gui-xvfb"
 PICK_DISPLAY=""
 for d in $(seq 81 99); do
   if [ ! -e "/tmp/.X${d}-lock" ] && [ ! -S "/tmp/.X11-unix/X${d}" ]; then
@@ -274,6 +299,9 @@ export LIBGL_ALWAYS_SOFTWARE=1
 export OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 
+export ROOT BASELINE_OOM_KILL
+export -f check_guard
+
 # Run both in-process and standalone E2E inside a private dbus-run-session with AT-SPI2
 dbus-run-session -- bash -euo pipefail -c '
   AT_PID=""
@@ -290,9 +318,11 @@ dbus-run-session -- bash -euo pipefail -c '
   sleep 0.5
 
   echo "--- [5a] Running in-process compiled-Lean GTK4 geometry/layout/resize/HMR-refusal/masking test ---"
+  check_guard "inproc-conformance"
   timeout 60 "'"$INPROC_BIN"'" "'"$BUNDLE_LPCSS"'" "'"$CANDIDATE_SO"'" | tee "'"$TASK"'/evidence/inproc_conformance.log"
 
   echo "--- [5b] Running standalone compiled-Lean GTK4 E2E + external AT-SPI2 + clipboard + screenshot test ---"
+  check_guard "standalone-e2e"
   timeout 90 python3 -u "'"$FIXTURE_DIR"'/drive_linux_gtk_e2e.py" \
     --app-bin "'"$APP_BIN"'" \
     --out-dir "'"$TASK"'/evidence" \

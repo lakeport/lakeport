@@ -485,14 +485,15 @@ static void run_inproc_password_tests(void) {
     assert(ni10->accessible == ni10->editor);
     assert(gtk_text_get_visibility(GTK_TEXT(ni10->editor)) == TRUE);
 
-    /* Password inputs mount LpPasswordSurface with isolated ROLE_NONE inner GtkText */
+    /* Password inputs mount zero-GtkText LpPasswordSurface with zero child widgets */
     assert(ni11->is_password && LP_IS_PASSWORD_SURFACE(ni11->container));
+    assert(ni11->editor == ni11->container);
     assert(ni11->accessible == ni11->container);
     assert(!GTK_IS_EDITABLE(ni11->container));
+    assert(!GTK_IS_TEXT(ni11->container));
+    assert(gtk_widget_get_first_child(ni11->container) == NULL);
     assert(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(ni11->container)) == GTK_ACCESSIBLE_ROLE_TEXT_BOX);
-    assert(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(ni11->editor)) == GTK_ACCESSIBLE_ROLE_NONE);
     assert(gtk_accessible_get_first_accessible_child(GTK_ACCESSIBLE(ni11->container)) == NULL);
-    assert(gtk_text_get_visibility(GTK_TEXT(ni11->editor)) == FALSE);
 
     /* Numeric PIN password with min/max must NOT expose plaintext in VALUE_NOW */
     {
@@ -506,7 +507,7 @@ static void run_inproc_password_tests(void) {
 
     /* Multi-byte Unicode secret ("é秘密🔐!" = 5 codepoints, 13 UTF-8 bytes) */
     const char *unicode_secret = "\xC3\xA9\xE7\xA7\x98\xE5\xAF\x86\xF0\x9F\x94\x90!";
-    gtk_editable_set_text(GTK_EDITABLE(ni11->editor), unicode_secret);
+    lp_password_surface_set_text_utf8(LP_PASSWORD_SURFACE(ni11->editor), unicode_secret);
     pump_gtk(20);
     assert(strcmp(g_last_input_val, unicode_secret) == 0);
 
@@ -544,7 +545,7 @@ static void run_inproc_password_tests(void) {
             g_bytes_unref(g);
         }
 
-        gtk_editable_select_region(GTK_EDITABLE(ni11->editor), 1, 4);
+        lp_password_surface_select_region(LP_PASSWORD_SURFACE(ni11->editor), 1, 4);
         gsize n_sel = 0;
         GtkAccessibleTextRange *sel = NULL;
         assert(iface->get_selection(at, &n_sel, &sel) == TRUE);
@@ -568,7 +569,7 @@ static void run_inproc_password_tests(void) {
     }
 #endif
 
-    /* Focus platform state delegation on LpPasswordSurface */
+    /* Focus platform state on LpPasswordSurface */
     assert(host_native_input_focus_node(&app, 11));
     pump_gtk(20);
     assert(gtk_accessible_get_platform_state(GTK_ACCESSIBLE(ni11->container),
@@ -576,21 +577,21 @@ static void run_inproc_password_tests(void) {
     assert(gtk_accessible_get_platform_state(GTK_ACCESSIBLE(ni11->container),
                                              GTK_ACCESSIBLE_PLATFORM_STATE_FOCUSED) == TRUE);
 
-    /* readOnly and disabled programmatic GTK edits revert with ZERO dispatch */
+    /* readOnly and disabled programmatic mutations revert with ZERO dispatch */
     unsigned caps_before = g_input_captures;
-    gtk_editable_set_text(GTK_EDITABLE(ni12->editor), "HACKED_RO");
+    lp_password_surface_set_text_utf8(LP_PASSWORD_SURFACE(ni12->editor), "HACKED_RO");
     pump_gtk(15);
     assert(g_input_captures == caps_before);
-    assert(strcmp(gtk_editable_get_text(GTK_EDITABLE(ni12->editor)), "ImmutablePW") == 0);
+    assert(strcmp(lp_password_surface_get_text_utf8(LP_PASSWORD_SURFACE(ni12->editor)), "ImmutablePW") == 0);
 
     assert(gtk_widget_get_sensitive(ni13->accessible) == FALSE);
     assert(gtk_widget_get_sensitive(ni13->editor) == FALSE);
-    gtk_editable_set_text(GTK_EDITABLE(ni13->editor), "HACKED_DIS");
+    lp_password_surface_set_text_utf8(LP_PASSWORD_SURFACE(ni13->editor), "HACKED_DIS");
     pump_gtk(15);
     assert(g_input_captures == caps_before);
-    assert(strcmp(gtk_editable_get_text(GTK_EDITABLE(ni13->editor)), "DisabledPW") == 0);
+    assert(strcmp(lp_password_surface_get_text_utf8(LP_PASSWORD_SURFACE(ni13->editor)), "DisabledPW") == 0);
 
-    printf("PASS [2] LpPasswordSurface Unicode bullets, attributes, focus delegation, PIN VALUE_NOW, readOnly/disabled revert\n");
+    printf("PASS [2] LpPasswordSurface zero-GtkText Unicode bullets, attributes, focus, PIN VALUE_NOW, readOnly/disabled revert\n");
 
     /* Runtime ordinary -> password -> ordinary -> password transition with weak-pointer disposal check */
     assert(host_native_input_focus_node(&app, 10));
@@ -618,7 +619,7 @@ static void run_inproc_password_tests(void) {
     assert(ni10 && ni10->is_password && LP_IS_PASSWORD_SURFACE(ni10->container));
     assert(gtk_widget_has_focus(ni10->editor));
     int sel_s = -1, sel_e = -1;
-    assert(gtk_editable_get_selection_bounds(GTK_EDITABLE(ni10->editor), &sel_s, &sel_e));
+    assert(lp_password_surface_get_selection_bounds(LP_PASSWORD_SURFACE(ni10->editor), &sel_s, &sel_e));
     assert(sel_s == 2 && sel_e == 6);
 #if GTK_CHECK_VERSION(4, 14, 0)
     {
