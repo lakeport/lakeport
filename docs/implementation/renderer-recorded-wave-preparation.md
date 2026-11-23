@@ -2,7 +2,7 @@
 
 The next renderer wave has a prepared disk-backed launcher at
 `/home/ubuntu/.cache/lakeport/tasks/renderer-recorded-wave-prep-20261123/recorded_wave.py`
-(SHA-256 `c6595f92e473b23dc2be8412adaae408d1f6d9d6528be8e36c66012d8cdf05b0`).
+(SHA-256 `32559affbf05f05a7d82f7e6a3ac3b20a01674824090be68dcdeceb675ae2aa9`).
 This is a tested launch preparation, not renderer acceptance. No Lean compiler,
 kernel replay, SDK build or Wasm runtime was launched by this preparation.
 
@@ -50,3 +50,14 @@ and the existing renderer targets. Its six plumbing tests require both modules'
 inspected theorem subjects in the export request; all 43 proof-audit Python tests
 pass. This closes an export-selection gap in preparation. Fresh compilation and
 six-kernel replay of those ten-module subjects remain unrun on the candidate.
+
+The subsequent file-role controls pass on the current launcher: a long inline
+program remains bound in argv rather than being treated as a filesystem name;
+an existing owned output can change with before/after observations; changing a
+captured immutable source refuses acceptance. Canonical executable identity is
+recorded even for PATH-resolved commands. Repository/external sources and tools
+are immutable within a command; owned generated files are observations whose
+actual input/output roles must be bound by the compiler/closure admission tools.
+Guard refusals retain unique detailed allocation/resource records, and a failed
+final resource read is retained explicitly. Original launcher bytes and receipts
+remain preserved with a separate relocation record.

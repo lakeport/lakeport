@@ -61,3 +61,10 @@ Fresh exact statement/axiom inventory, six-kernel replay, coherent 221-module SD
 linked codegen and unchanged native/1 MiB Wasm stress remain **UNRUN** on this
 candidate. Full core acceptance must run those gates under the corrected runner;
 the focused strict check alone cannot close them.
+
+The final launch-admission follow-up also rejects an over-cap recorded child peak
+when live sampling missed it and rechecks the supplied resource callback after
+exit. Two added real-child controls use synthetic peak/resource observations;
+all 45 proof-audit Python tests pass. A successful child exit cannot override a
+known resource violation. The watchdog samples process-group RSS; it is not an
+OS-enforced hard memory limit. Earlier receipts retain their original runner.

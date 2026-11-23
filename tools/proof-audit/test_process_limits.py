@@ -4,6 +4,7 @@ from pathlib import Path
 import resource
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -40,6 +41,49 @@ class ProcessLimitTests(unittest.TestCase):
                     self.run_child(rss_limit_mb=limit)
                 spawn.assert_not_called()
                 self.assertFalse((self.root / "tmp").exists())
+
+    def test_recorded_peak_cannot_pass_when_sampling_misses_it(self):
+        original_wait = audit.os.wait4
+
+        def recorded_peak(pid, options):
+            found, status, usage = original_wait(pid, options)
+            if found:
+                usage = SimpleNamespace(ru_maxrss=3500 * 1024)
+            return found, status, usage
+
+        with patch.object(audit.os, "wait4", side_effect=recorded_peak), \
+             patch.object(audit, "_read_pgid_rss_mb", return_value=0):
+            result = self.run_child("print('completed')")
+        self.assertEqual(result["rc"], 0)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["budget_refused"])
+        self.assertEqual(result["killed_reason"], "post_exit_rss_limit_3072MB_exceeded_3500MB")
+
+    def test_late_resource_refusal_or_read_failure_cannot_pass(self):
+        original_wait = audit.os.wait4
+        for raises in (False, True):
+            finished = False
+
+            def reap(pid, options):
+                nonlocal finished
+                result = original_wait(pid, options)
+                if result[0]:
+                    finished = True
+                return result
+
+            def guard():
+                if finished and raises:
+                    raise OSError("controlled post-exit resource read failure")
+                return not finished
+
+            with self.subTest(raises=raises), patch.object(audit.os, "wait4", side_effect=reap):
+                result = self.run_child("print('completed')", resource_guard=guard)
+                self.assertEqual(result["rc"], 0)
+                self.assertFalse(result["ok"])
+                self.assertTrue(result["resource_guard_checked_after_exit"])
+                self.assertEqual(result["killed_reason"],
+                                 "post_exit_resource_guard_error_OSError" if raises
+                                 else "post_exit_resource_guard_refused")
 
     def test_guard_refusal_before_launch(self):
         with patch.object(audit.subprocess, "Popen") as spawn:

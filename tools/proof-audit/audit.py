@@ -550,6 +550,16 @@ def run_bounded(
         # not mistake the completed process for a live child during cleanup.
         proc.returncode = rc
         peak_rss_mb = max(rusage.ru_maxrss / 1024.0, peak_sampled_rss)
+        if killed_reason is None and peak_rss_mb > rss_limit_mb:
+            killed_reason = f"post_exit_rss_limit_{int(rss_limit_mb)}MB_exceeded_{int(peak_rss_mb)}MB"
+        post_exit_guard_checked = False
+        if killed_reason is None and resource_guard is not None:
+            post_exit_guard_checked = True
+            try:
+                if not resource_guard():
+                    killed_reason = "post_exit_resource_guard_refused"
+            except Exception as error:
+                killed_reason = f"post_exit_resource_guard_error_{type(error).__name__}"
         lock_busy = bool(flock_wrapped and killed_reason is None and rc == FLOCK_BUSY_RC)
         budget_refused = killed_reason is not None
         return {
@@ -562,6 +572,7 @@ def run_bounded(
             "peak_rss_mb": round(peak_rss_mb, 1),
             "rss_limit_mb": rss_limit_mb,
             "preserve_stack_limit": preserve_stack_limit,
+            "resource_guard_checked_after_exit": post_exit_guard_checked,
             "stdout": out_txt,
             "stderr": err_txt,
         }

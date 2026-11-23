@@ -70,3 +70,12 @@ increased by 81,854,464 bytes. The receipt is under
 The parent's later [pure component acceptance](initializer-pure-component-acceptance.md)
 has its own sources and evidence; retirement does not relabel the preceding
 incomplete wave.
+
+Two completed documentation/CI source checkouts, `t3-b6f78cf3` at `39712a93` and
+`t3-164168ae` at `7b0ab38a`, were also retired after terminal metadata, clean-tree
+checks and verification of all 8,630 tracked files against stored Git blobs.
+Their owned documentation/scripts/workflow files remain at historical paths,
+complete branch refs and ignored-file archives survive, and no compiled SDK or
+toolchain was removed. Observed free space increased by 133,988,352 bytes.
+The full receipt and per-file inventories are under
+`polish-orchestration-ixh7p28u/terminal-docs-checkout-retirement-20261123/`.
