@@ -46,6 +46,56 @@ PACKAGE_SCRIPT = REPO_ROOT / "scripts/release/package-cli.sh"
 DEFAULT_CLI_BIN = REPO_ROOT / "packages/lakeport-cli/bin/lakeport"
 DEFAULT_OVERLAY_CFG = pathlib.Path("/home/ubuntu/.cache/lakeport/tasks/cli-acceptance-audit-20261122/toolchain.json")
 DEFAULT_SDK_SOURCE = pathlib.Path("/home/ubuntu/.t3/worktrees/lakeport/t3-aad236e4")
+NETWORK_GUARD_BIN: pathlib.Path | None = None
+
+
+def install_local_network_guard(work: pathlib.Path) -> pathlib.Path:
+    """Guard the harness's curl/git calls; this is not an OS network sandbox."""
+    tools = work / "network-tools"
+    tools.mkdir()
+    script = '''#!/usr/bin/python3
+import json, os, pathlib, sys, urllib.parse
+tool = pathlib.Path(sys.argv[0]).name
+args = sys.argv[1:]
+if tool == 'curl':
+    urls = [a for a in args if '://' in a]
+    denied = not urls or any(
+        not (urllib.parse.urlsplit(u).scheme == 'file' or
+             (urllib.parse.urlsplit(u).scheme == 'http' and
+              urllib.parse.urlsplit(u).hostname == '127.0.0.1')) for u in urls)
+    denied = denied or any(a in ('-K', '--config', '--next') for a in args)
+else:
+    denied = any(a in ('clone', 'fetch', 'pull', 'push', 'ls-remote') for a in args)
+if denied:
+    with (pathlib.Path(__file__).parent / 'refusals.jsonl').open('a') as f:
+        f.write(json.dumps({'tool': tool, 'args': args}) + '\\n')
+    sys.stderr.write('SETUP_TEST_EXTERNAL_NETWORK_REFUSED\\n')
+    sys.exit(97)
+os.execv('/usr/bin/' + tool, [tool, *args])
+'''
+    for name in ("curl", "git"):
+        tool = tools / name
+        tool.write_text(script)
+        tool.chmod(0o755)
+    return tools
+
+
+def retire_routing_fixture(home: pathlib.Path, evidence: pathlib.Path) -> None:
+    """Keep installed metadata before retiring a redundant local bundle copy."""
+    home = disk_backed_destination(home)
+    evidence = disk_backed_destination(evidence)
+    if home.parent != evidence.parent or home == evidence:
+        raise ValueError("routing fixture and new evidence must be distinct siblings")
+    evidence.mkdir()
+    tc = home / "toolchains"
+    for rel in ("toolchain.json", "runtime/manifest.json", "runtime/closure/receipt.json",
+                "runtime/closure/historical-receipt.json", "runtime/closure/relocation-manifest.json"):
+        src = tc / rel
+        dst = evidence / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    (evidence / "runtime-link.txt").write_text(os.readlink(tc / "runtime") + "\n")
+    shutil.rmtree(home)
 
 
 def disk_backed_destination(path: pathlib.Path) -> pathlib.Path:
@@ -95,7 +145,7 @@ def sha256_file(path: pathlib.Path) -> str:
 
 def clean_env(extra: dict[str, str] | None = None, *, preserve_host_locks: bool = False) -> dict[str, str]:
     env = {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "PATH": (str(NETWORK_GUARD_BIN) + ":" if NETWORK_GUARD_BIN else "") + "/usr/local/bin:/usr/bin:/bin",
         "LC_ALL": "C",
         "LANG": "C",
     }
@@ -518,6 +568,7 @@ def test_productive_package_302_locks_and_build(
     print("[TEST 3] Productive v2 runtime packaging via package-cli.sh --runtime-only...")
     out_dir = work / "release-out"
     pkg_env = os.environ.copy()
+    pkg_env["PATH"] = clean_env()["PATH"]
     pkg_env["LAKEPORT_TOOLCHAIN_CONFIG"] = str(overlay_cfg)
     pkg_proc = subprocess.run(
         [
@@ -705,7 +756,7 @@ def test_productive_package_302_locks_and_build(
         derived_data = json.loads(derived_receipt.read_text(encoding="utf-8"))
         assert derived_data["relocation_provenance"]["schema"] == "lakeport.closure-relocation-provenance/1"
         assert derived_data["relocation_provenance"]["historical_receipt_sha256"] == sha256_file(hist_receipt)
-        # Verify archive key and all 220 module .olean keys in derived receipt match installed managed files
+        # Verify archive key and every module .olean key against installed managed files.
         closure_dir = pathlib.Path(cfg["closureReleaseDir"])
         closure_arch = pathlib.Path(cfg["closureArchive"])
         assert derived_data["archives"].get(str(closure_arch)) == sha256_file(closure_arch)
@@ -716,22 +767,36 @@ def test_productive_package_302_locks_and_build(
             assert mod_row["artifacts"].get(olean_key) == sha256_file(olean_path), f"relocated olean mismatch for {mod_row['module']}"
 
         # Verify explicit version (raw and v-prefixed) hits direct /releases/download/v<ver>/ with HTTP 200
-        for exp_ver in ("0.0.0-starter.1", "v0.0.0-starter.1"):
+        for index, exp_ver in enumerate(("0.0.0-starter.1", "v0.0.0-starter.1")):
             req_log.clear()
             http_ver = dict(http_env)
+            version_home = work / f"version-home-{index}"
+            seed_existing_prefix(version_home)
+            http_ver["LAKEPORT_HOME"] = str(version_home)
             http_ver["LAKEPORT_RELEASE_VERSION"] = exp_ver
-            p_ver = run_cli(cli_bin, ["setup", "--web", "--force", "--json"], http_ver)
+            # A fresh prefix requires a real runtime install without forcing a
+            # reinstall of the explicitly supplied Lean and Emscripten tools.
+            p_ver = run_cli(cli_bin, ["setup", "--web", "--json"], http_ver)
             assert p_ver.returncode == 0, f"explicit version {exp_ver} setup failed:\n{p_ver.stdout}\n{p_ver.stderr}"
             assert ("/lakeport/lakeport/releases/download/v0.0.0-starter.1/SHA256SUMS.txt", 200) in req_log, req_log
             assert (f"/lakeport/lakeport/releases/download/v0.0.0-starter.1/{rt_tar.name}", 200) in req_log, req_log
+            assert get_step(parse_json_stdout(p_ver, "explicit-version"), "setup.runtime")["outcome"] == "installed"
+            (work / f"version-{index}-report.json").write_text(p_ver.stdout)
+            retire_routing_fixture(version_home, work / f"version-{index}-installed-metadata")
 
         # Verify legacy /releases/download override works end-to-end over loopback HTTP 302 too
         req_log.clear()
         http_legacy = dict(http_env)
+        legacy_home = work / "legacy-route-home"
+        seed_existing_prefix(legacy_home)
+        http_legacy["LAKEPORT_HOME"] = str(legacy_home)
         http_legacy["LAKEPORT_RELEASE_BASE_URL"] = f"http://127.0.0.1:{port}/lakeport/lakeport/releases/download"
-        p_leg = run_cli(cli_bin, ["setup", "--web", "--force", "--json"], http_legacy)
+        p_leg = run_cli(cli_bin, ["setup", "--web", "--json"], http_legacy)
         assert p_leg.returncode == 0, f"legacy 302 setup failed:\n{p_leg.stdout}\n{p_leg.stderr}"
         assert ("/lakeport/lakeport/releases/latest/download/SHA256SUMS.txt", 302) in req_log, req_log
+        assert get_step(parse_json_stdout(p_leg, "legacy-route"), "setup.runtime")["outcome"] == "installed"
+        (work / "legacy-route-report.json").write_text(p_leg.stdout)
+        retire_routing_fixture(legacy_home, work / "legacy-route-installed-metadata")
 
         # Verify --check returns cached + ready on intact installation
         p_chk = run_cli(cli_bin, ["setup", "--web", "--check", "--json"], http_env)
@@ -805,7 +870,14 @@ def test_productive_package_302_locks_and_build(
             **http_env,
             "LAKEPORT_RELEASE_BASE_URL": f"file://{out_dir}",
         })
-        assert p_rec.returncode == 0, f"crash-recovery install failed:\n{p_rec.stdout}\n{p_rec.stderr}"
+        # --force applies to all toolchains. Offline mode deliberately reports
+        # unavailable core reinstalls, while the local runtime must still install.
+        assert p_rec.returncode == 1, f"expected unavailable forced core reinstall:\n{p_rec.stdout}\n{p_rec.stderr}"
+        rec_report = parse_json_stdout(p_rec, "forced-offline-recovery")
+        assert get_step(rec_report, "setup.lean")["outcome"] == "needs_artifact", rec_report
+        assert get_step(rec_report, "setup.emsdk")["outcome"] == "needs_artifact", rec_report
+        assert get_step(rec_report, "setup.runtime")["outcome"] == "installed", rec_report
+        (work / "forced-offline-recovery-report.json").write_text(p_rec.stdout)
         assert not dangling_gen.exists(), "uncommitted dangling generation should be cleaned up on recovery"
         assert not (tc_dir / ".runtime-tx-journal.json").exists(), "journal should be removed after commit"
 
@@ -951,6 +1023,7 @@ def test_productive_package_302_locks_and_build(
         "runtime_tarball_bytes": rt_tar.stat().st_size,
         "http302_verified": True,
         "locks_and_recovery_verified": True,
+        "forced_offline_runtime_installed_core_needs_artifact": True,
     }
 
     if isolated_initializer_policy not in ("default", "reference"):
@@ -1022,6 +1095,7 @@ def test_productive_package_302_locks_and_build(
 
 
 def main() -> int:
+    global NETWORK_GUARD_BIN
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli-bin", type=pathlib.Path, default=DEFAULT_CLI_BIN)
     ap.add_argument("--work-dir", type=pathlib.Path, default=None)
@@ -1039,6 +1113,8 @@ def main() -> int:
 
     summary_out = new_summary_destination(args.summary_out)
     work, created_tmp = prepare_work_directory(args.work_dir)
+    previous_network_guard = NETWORK_GUARD_BIN
+    NETWORK_GUARD_BIN = install_local_network_guard(work)
 
     try:
         test_repro1_and_url_routing(cli_bin, work)
@@ -1050,6 +1126,9 @@ def main() -> int:
         summary["cli_bin"] = str(cli_bin)
         summary["cli_bin_sha256"] = sha256_file(cli_bin)
         summary["contract_sha256"] = sha256_file(CONTRACT_PATH)
+        refusals = NETWORK_GUARD_BIN / "refusals.jsonl"
+        assert not refusals.exists(), f"unexpected external network attempt: {refusals}"
+        summary["curl_git_external_network_refusals"] = 0
         if summary_out:
             summary_out.parent.mkdir(parents=True, exist_ok=True)
             with summary_out.open("x", encoding="utf-8") as stream:
@@ -1057,6 +1136,7 @@ def main() -> int:
         print("ALL SETUP MANAGED-RUNTIME TESTS PASSED")
         return 0
     finally:
+        NETWORK_GUARD_BIN = previous_network_guard
         if created_tmp and work.exists():
             shutil.rmtree(work, ignore_errors=True)
 
