@@ -83,15 +83,16 @@ class InitializerHarnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'escapes owned'):
             fixtures.owned_output_path(owned, owned / 'diff-build' / 'case')
 
-    def test_unverified_full_wave_refuses_before_patch_or_directory_mutation(self):
+    def test_full_wave_requires_bound_inputs_and_never_applies_source_patch(self):
         script = Path(__file__).with_name('run_initializer_cache_wave.sh')
         out = self.root / 'must-not-exist'
-        result = subprocess.run(['bash', str(script), '--mode', 'full-wave',
-                                 '--apply-patch', '--task-dir', str(out)],
-                                capture_output=True, text=True, timeout=5)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn('UNRUN', result.stderr)
-        self.assertFalse(out.exists())
+        for extra in [[], ['--apply-patch']]:
+            result = subprocess.run(['bash', str(script), '--mode', 'full-wave',
+                                     '--task-dir', str(out), *extra],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('UNRUN', result.stderr)
+            self.assertFalse(out.exists())
 
     def test_symlink_shared_memory_refuses_before_target_creation(self):
         script = Path(__file__).with_name('run_initializer_cache_wave.sh')

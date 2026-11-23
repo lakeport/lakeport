@@ -18,7 +18,7 @@
 ### Committed Non-Lean Deliverables (Worktree)
 
 - `packages/lakeport-cli/tests/initializer_cache_fixtures.py`: Lightweight patch/ownership/shortcut audit, in-memory extraction + standalone Linux `sh -n` / POSIX `awk` verification of patched `appleInitTreeshakeShellLines`, 7-scenario differential C fixture corpus generator, 10-fixture cache-tamper corpus generator, and future guarded `--run-differential` runner.
-- `packages/lakeport-cli/tests/run_initializer_cache_wave.sh`: Disk-backed (`never /dev/shm`) runner supporting lightweight `--mode self-test`; the unverified `full-wave` path now refuses before mutation (see Section 5).
+- `packages/lakeport-cli/tests/run_initializer_cache_wave.sh`: Disk-backed (`never /dev/shm`) runner supporting lightweight `--mode self-test` and the source-bound post-build `full-wave` entry described in Section 6.
 - `docs/implementation/initializer-cache-repair-handoff.md`: This handoff note.
 
 ### Preserved Public APIs (Zero Caller Edits Required)
@@ -121,9 +121,8 @@ Parent integrated the non-Lean handoff as `664dca97`; the Lean patch remains
 unapplied. The original `full-wave` driver was not a verified compile driver:
 it redirected `XDG_CACHE_HOME` (and therefore compile-lock identity), referenced
 nonexistent `.build/lib` artifacts, had no per-launch resource admission, and
-checked only a forbidden-axiom denylist. It now refuses before patch application,
-output mutation or compilation. The combined CLI wave must supply a replacement
-using the actual retained `LAKEPORT_CLI_BUILD_DIR/olean` and `obj` outputs,
+checked only a forbidden-axiom denylist. That implementation was removed. The replacement described in Section 6 never
+applies patches or builds the CLI; it consumes the actual retained `LAKEPORT_CLI_BUILD_DIR/olean` and `obj` outputs,
 canonical non-blocking compile locks, per-launch resource checks, strict complete
 axiom-subject/allowlist checking, and an observed source-bound CLI receipt.
 Neither that future build nor the proposed proofs are accepted by this handoff.
@@ -168,3 +167,47 @@ actual CLI, kernel-check the proof subjects, run the production tamper/different
 paths against the unpruned oracle, then capture the clean combined build and run
 isolated managed-SDK setup Tests 1–6. Preserve every refusal/mismatch and all
 historical receipts; do not turn boundary failures into optimization passes.
+
+## 6. Prepared Post-Build Driver (Compiled Path Still UNRUN)
+
+`initializer_cache_postbuild.py`, reached through `--mode full-wave`, consumes a
+previously captured CLI build instead of rebuilding it or applying source patches.
+It requires explicit CLI binary, observed v2 receipt, exact toolchain manifest,
+retained build directory and a planner file matching current NativeOpt source.
+The read-only Node preflight checks live binary bytes, current CLI input closure,
+current runtime assets and manifest bytes through the benchmark receipt validator
+with final/observed/log-integrity requirements. Parent tested a positive original
+`5038da19` checkout and a negative current-Setup checkout: the older binary passes
+only its matching component binding and is rejected for the newer Setup inputs.
+
+The prepared driver selects objects from build.sh's module inventory, excludes
+Main.o and stray objects, checks generated-C stamps and host ELF64 relocatable
+headers, and records source/C/object/olean digests. It checks pinned observed
+Lean/leanc tool hashes, complete fresh `#print axioms` subjects with the standard
+three-axiom allowlist, and revalidates inputs before reporting success. Each Lean,
+link and runtime step uses canonical non-blocking locks and bounded execution.
+The separate C-corpus child acquires those locks itself. No XDG cache-root override
+changes shared lock identity. Compiler-output policy checks remain distinct from
+independent kernel replay, and unsigned local receipts are not attestations.
+
+A prepared invocation after the combined build has been captured is:
+
+```sh
+packages/lakeport-cli/tests/run_initializer_cache_wave.sh \
+  --mode full-wave --task-dir /home/ubuntu/.cache/lakeport/tasks/combined-cli/postbuild \
+  --cli-build-dir /home/ubuntu/.cache/lakeport/tasks/combined-cli/build \
+  --cli-bin packages/lakeport-cli/bin/lakeport \
+  --cli-receipt /home/ubuntu/.cache/lakeport/tasks/combined-cli/cli-build-receipt-v2.json \
+  --toolchain-config /home/ubuntu/.cache/lakeport/tasks/combined-cli/toolchain.json \
+  --awk-script /home/ubuntu/.cache/lakeport/tasks/combined-cli/current-treeshake.awk
+```
+
+Those combined-build paths are planned outputs, not existing accepted artifacts.
+Thirteen lightweight test groups pass, covering proof-log completeness and custom
+axioms, missing inputs before mutation, object format/target/stamp checks, module
+inventory selection, trace comparison and safe entry. The actual patched Lean
+proof compilation, runtime test link/execution, synthetic C corpus execution and
+real production Wasm/native/Mach-O differential gates remain **UNRUN**. The cache
+IO test uses compiler/nm doubles; the extracted-AWK C corpus does not establish
+production Lean-planner equivalence. A post-build component PASS explicitly keeps
+those broader differential gates open.

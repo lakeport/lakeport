@@ -266,6 +266,10 @@ def extract_patched_apple_shell_from_patch(repo_root: Path, patch_path: Path) ->
     patch_text = patch_path.read_text(encoding="utf-8")
     patched_native_opt = apply_unified_diff_in_memory(base_text, patch_text, rel)
 
+    return extract_apple_shell_from_source(patched_native_opt)
+
+
+def extract_apple_shell_from_source(patched_native_opt: str) -> Tuple[str, str]:
     in_apple_fn = False
     shell_lines: List[str] = []
 
