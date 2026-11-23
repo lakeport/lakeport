@@ -164,3 +164,9 @@ Auditing `7660a342` (Lean `Sqlite.lean` + ~4,900 lines of handwritten RFC 8259 /
   - **Dependent Root Module**: `LakeportStorage` (`packages/lakeport-plugin-storage/src/LakeportStorage.lean`, unchanged source, re-elaborated against updated `LakeportStorage.Sqlite.olean`).
   - **Unchanged Module**: `LakeportStorage.SecureKV` (`packages/lakeport-plugin-storage/src/LakeportStorage/SecureKV.lean`).
   - **Verification Status**: Compiled cleanly under Lean 4.35.0 with `-DwarningAsError=true`, independently verified by `leanchecker LakeportStorage.Sqlite LakeportStorage`, and all 55 public theorems audited via `#print axioms` (standard 3 axioms only). Ready for full-repo proof-audit replay.
+
+## Parent printed-axiom admission correction
+
+The runner previously accepted a minimum of 40 matching log lines and searched for a short list of forbidden axiom names on the first output line. That did not establish all 55 expected subjects or reject arbitrary custom axioms, especially in multiline Lean output. It now uses [verify_axiom_log.py](../../packages/lakeport-plugin-storage/tests/verify_axiom_log.py) to require exactly one complete record for every named `#print axioms` subject in the committed fixture and allow only `propext`, `Classical.choice`, and `Quot.sound`.
+
+Four lightweight test groups reject missing, duplicate, wrong or truncated records, custom/forbidden axioms on continuation lines, and empty/duplicate expected subject inventories. The historical real Lean log verifies as 55 subjects with the standard three-axiom union. This is a printed-output policy check, not a fresh Lean execution or an independent logical kernel replay. The other engine and device acceptance boundaries above remain unchanged.

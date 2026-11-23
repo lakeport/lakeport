@@ -109,20 +109,9 @@ run_lean_gate() {
   ' _ "$dep_path" "$lean_exe" "$OLEAN_DIR" "$PKG_DIR" "$checker_exe" \
       "$SCRIPT_DIR/lean_audit_and_fixtures.lean" "$LOG_DIR"
 
-  # Verify zero forbidden axioms in lean-audit.log
-  if grep -E "depends on axioms:.*(sorryAx|Lean\.ofReduceBool|Lean\.trustCompiler|native_decide)" "$LOG_DIR/lean-audit.log"; then
-    echo "FAIL: forbidden axiom detected in Lean audit!" >&2
-    exit 1
-  fi
-  local axiom_lines
-  axiom_lines=$(grep -c "depends on axioms:" "$LOG_DIR/lean-audit.log" || true)
-  if [ "$axiom_lines" -lt 40 ]; then
-    echo "FAIL: expected >=40 audited theorems, saw $axiom_lines" >&2
-    cat "$LOG_DIR/lean-audit.log" >&2
-    exit 1
-  fi
+  python3 -B "$SCRIPT_DIR/verify_axiom_log.py" "$LOG_DIR/lean-audit.log"
   grep "^FIXTURE_" "$LOG_DIR/lean-audit.log" > "$FIXTURE_DIR/lean-wire-fixtures.txt"
-  echo "PASS: Lean compile + leanchecker + $axiom_lines theorems audited (standard 3 axioms only)"
+  echo "PASS: Lean compile + leanchecker + every named fixture subject audited against standard 3-axiom allowlist"
 }
 
 run_linux_gate() {
