@@ -7,14 +7,19 @@ and assessed separately, without adopting the rejected optimizer implementation.
 That is a component acceptance path, not permission to distribute a CLI containing
 known optimizer defects or to claim default initializer semantics are accepted.
 
-A single unapplied patch against parent `1899ed2a` is retained at:
+A superseding unapplied patch against parent `e06353d4` is retained at:
 
-`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/setup-selective-component-prep/setup-selective-component.patch`
+`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/setup-selective-component-prep-v2/setup-selective-component.patch`
 
-SHA-256: `a72968b4b26423f377bd2e00aaeb725525aa3a1287a3900cc2d2027c71edb1ed`
+SHA-256: `70f2e556704afb6a7c2489880cf5153dd0c042cbb022985db0a4ebb453ee5171`
 
-It selects only candidate `Setup.lean`, `runtime-bundle-contract.json`, `build.sh`,
-Setup proofs and the managed-runtime/recovery test drivers. It composes the
+It selects only candidate `Setup.lean`, `runtime-bundle-contract.json`, Setup proofs
+and the managed-runtime/recovery test drivers. It retains the parent's
+[publication-locking repair](cli-build-publication-locking.md) and retained object
+manifest generator, rather than overwriting `build.sh` from the candidate. The
+required parent build-script SHA-256 is
+`e704d01104285e787f80fcbdf46b39f30c00123f40af3a816b187553c682ef8e`.
+It composes the
 [exact archive bijection preparation](setup-exact-object-bijection-preparation.md)
 and preserves the parent's [workspace/evidence guards](setup-test-workspace-admission.md).
 It excludes `WasmCache.lean`, `NativeOpt.lean` and both candidate lexical-checker
@@ -35,11 +40,14 @@ production refusal implementation or an optimizer acceptance result.
 - `git apply --check` passes against the parent; `bash -n` passes for the prepared
   build script and both Python drivers parse successfully.
 - Five workspace-preservation fixture groups pass against the prepared newer
-  managed-runtime driver, without executing its CLI or packaging stages.
+  managed-runtime driver, without executing its CLI or packaging stages. V2 retains
+  that driver's exact bytes and inherits this evidence without a duplicate run.
 - Full-file lexical checks find no forbidden proof shortcuts in prepared Setup
   or its 33 printed proof subjects. These are lexical checks, not kernel checking.
 - Before/after digests, selection exclusions and check details are retained in
-  adjacent `preparation.json` and `static-checks.json` files.
+  adjacent `preparation.json`; the original source checks remain under the v1
+  preparation directory. Historical v1 patch `a72968b4` is preserved unchanged
+  and superseded; it must not overwrite the current build-script lock repair.
 
 No parent or candidate Lean source was changed. No compiler lock, compiler, CLI,
 SDK/tar packaging, real Wasm, browser or device was used for this preparation.
@@ -54,11 +62,9 @@ Compile a fresh CLI with an observed v2 receipt and retained
 `build-objects-receipt.json`, using the newly required
 `--retained-build-manifest` capture option. Preserve the manifest's internal
 source/C/olean/object checks as well as its outer observed-receipt binding.
-Source inspection also shows the selected build script releases its compilation
-lock before renaming `lakeport.new` and writing the retained manifest. Before
-capture, extend lock ownership through publication and add a controlled concurrent
-publisher refusal test, so a second cooperating build cannot enter that interval.
-This publication ordering has not been exercised concurrently here.
+Parent commit `ef9148c8` extends lock ownership through publication and verifies
+controlled concurrent-publisher refusal using synthetic stage artifacts. Native
+compiler execution and a fresh observed capture of that script remain required.
 
 Kernel-check all 33 Setup subjects, execute Tests 1–6 with the explicit reference
 policy and all 14 recovery fault cases against that exact fresh binary, and
