@@ -105,3 +105,20 @@ to its original revision. These changes require a fresh Darwin check before
 using the runner for a new Apple acceptance receipt. The watchdog covers the
 created process group; it is not a sandbox for programs that deliberately escape
 that group.
+
+### Darwin watchdog follow-up
+
+The parent ran the same twenty-four lightweight groups on linked `macos-vm`
+without invoking Xcode builds, a simulator, or any GUI. The first run caught a
+second cleanup attempt after an orphaned group had already been killed: Darwin
+returned `PermissionError: [Errno 1] Operation not permitted`. Cleanup is now
+attempted once, and an observed empty completed group is marked finished so
+later error handling cannot signal it again. The orphan regression also asserts
+exactly one group-cleanup call.
+
+The final source passes all 24 groups on Linux (1.295 s) and Darwin (2.708 s).
+Raw local/remote logs and remote source hashes are retained under the parent
+orchestration task directory; only this new remote fixture directory was removed.
+The original failed Darwin log is preserved. This closes the lightweight Darwin
+watchdog rerun, not the outstanding actual post-link retention or live iOS gates;
+no new compiled component or visual PASS is claimed.

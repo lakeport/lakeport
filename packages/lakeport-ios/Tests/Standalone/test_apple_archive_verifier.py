@@ -436,6 +436,7 @@ class AppleArchiveVerifierTests(unittest.TestCase):
         self.assertNotEqual(children[0].returncode, 0)
 
     def test_exited_leader_with_live_descendant_is_refused_and_cleaned(self) -> None:
+        from unittest.mock import patch
         import signal
         import subprocess
 
@@ -446,8 +447,10 @@ class AppleArchiveVerifierTests(unittest.TestCase):
             f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))"
         )
         try:
-            with self.assertRaisesRegex(av.VerificationError, "live process-group descendants"):
-                av.run_bounded_child([sys.executable, "-c", script], spool_dir=self.tmp, walltime_sec=5)
+            with patch.object(av, "_kill_owned_pgid", wraps=av._kill_owned_pgid) as cleanup:
+                with self.assertRaisesRegex(av.VerificationError, "live process-group descendants"):
+                    av.run_bounded_child([sys.executable, "-c", script], spool_dir=self.tmp, walltime_sec=5)
+                self.assertEqual(cleanup.call_count, 1)
             self.assertTrue(pid_file.is_file())
             pid = int(pid_file.read_text())
             status = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True, timeout=5)

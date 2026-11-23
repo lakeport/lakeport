@@ -385,6 +385,16 @@ def run_bounded_child(
     killed_reason: str | None = None
     proc: subprocess.Popen[Any] | None = None
     pgid: int | None = None
+    cleanup_attempted = False
+
+    def cleanup_owned_group() -> None:
+        nonlocal cleanup_attempted
+        if not cleanup_attempted and proc is not None and pgid is not None:
+            # Mark before signaling: an error must not trigger a second kill of
+            # a group that may already have disappeared or been reused.
+            cleanup_attempted = True
+            _kill_owned_pgid(proc, pgid)
+
     try:
         with contextlib.ExitStack() as stack:
             out_f = stack.enter_context(resolved_out.open("wb"))
@@ -404,7 +414,9 @@ def run_bounded_child(
                     # treating the sampled leader's own RSS as a descendant.
                     if read_pgid_rss_mib(pgid) > 0:
                         killed_reason = "Command exited with live process-group descendants"
-                        _kill_owned_pgid(proc, pgid)
+                        cleanup_owned_group()
+                    else:
+                        cleanup_attempted = True  # Group was observed gone.
                     break
                 if rss <= 0:
                     raise VerificationError("Process-group RSS unavailable while child is running")
@@ -414,7 +426,7 @@ def run_bounded_child(
                 elif elapsed > walltime_sec:
                     killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
                 if killed_reason:
-                    _kill_owned_pgid(proc, pgid)
+                    cleanup_owned_group()
                     break
                 time.sleep(poll_interval_sec)
 
@@ -445,8 +457,7 @@ def run_bounded_child(
             "stderr_path": None if resolved_err in temp_files else str(resolved_err),
         }
     except BaseException:
-        if proc is not None and pgid is not None:
-            _kill_owned_pgid(proc, pgid)
+        cleanup_owned_group()
         raise
     finally:
         for tf in temp_files:
