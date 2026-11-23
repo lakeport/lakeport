@@ -176,6 +176,18 @@ static const LpMirrorNode *host_a11y_find_by_dom_id(const LpViewMirror *mirror, 
     return NULL;
 }
 
+/* Canonical constructors in Lakeport/Core/Element.lean; p is not a heading. */
+static uint32_t host_a11y_canonical_heading_level(uint32_t content_kind, uint32_t tag) {
+    if (content_kind == LP_CONTENT_TEXT) {
+        if (tag >= 1u && tag <= 3u) return tag;
+        if (tag >= 5u && tag <= 7u) return tag - 1u;
+    } else if (content_kind == LP_CONTENT_CONTAINER) {
+        if (tag >= 8u && tag <= 10u) return tag - 7u;
+        if (tag >= 23u && tag <= 25u) return tag - 19u;
+    }
+    return 0u;
+}
+
 static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNode *mn,
                                    const LpLayoutNode *ln, HostA11yInfo *out) {
     memset(out, 0, sizeof(*out));
@@ -241,10 +253,10 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
             case LP_CONTENT_TEXT: {
                 uint32_t text_tag = 0;
                 if (lp_element_value_tag(lp_element_value_at(content, 1), &text_tag)) {
-                    /* TextTag ordinals: 0=p, 1=h1, 2=h2, 3=h3, 4=h4.. */
-                    if (text_tag >= 1 && text_tag <= 4) {
+                    uint32_t level = host_a11y_canonical_heading_level(LP_CONTENT_TEXT, text_tag);
+                    if (level != 0u) {
                         out->role = GTK_ACCESSIBLE_ROLE_HEADING;
-                        out->heading_level = text_tag;
+                        out->heading_level = level;
                     } else {
                         out->role = GTK_ACCESSIBLE_ROLE_LABEL;
                     }
@@ -255,7 +267,15 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
             }
             case LP_CONTENT_CONTAINER: {
                 uint8_t tk = mn->style ? mn->style->tag_kind : 0;
-                if (tk == LP_TAG_KIND_NAV) out->role = GTK_ACCESSIBLE_ROLE_NAVIGATION;
+                uint32_t container_tag = 0;
+                uint32_t level = 0;
+                if (lp_element_value_tag(lp_element_value_at(content, 1), &container_tag)) {
+                    level = host_a11y_canonical_heading_level(LP_CONTENT_CONTAINER, container_tag);
+                }
+                if (level != 0u) {
+                    out->role = GTK_ACCESSIBLE_ROLE_HEADING;
+                    out->heading_level = level;
+                } else if (tk == LP_TAG_KIND_NAV) out->role = GTK_ACCESSIBLE_ROLE_NAVIGATION;
                 else if (tk == LP_TAG_KIND_MAIN) out->role = GTK_ACCESSIBLE_ROLE_MAIN;
                 else if (tk == LP_TAG_KIND_HEADER) out->role = GTK_ACCESSIBLE_ROLE_BANNER;
                 else if (tk == LP_TAG_KIND_ASIDE) out->role = GTK_ACCESSIBLE_ROLE_REGION;
@@ -279,13 +299,13 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
     if (out->role == GTK_ACCESSIBLE_ROLE_HEADING && out->heading_level == 0) {
         const char *alev = mn->element ? lp_element_attr(mn->element, "aria-level") : NULL;
         double dlev = 0.0;
-        if (host_a11y_parse_double(alev, &dlev) && dlev >= 1.0 && dlev <= 6.0) {
+        if (host_a11y_parse_double(alev, &dlev) && dlev >= 1.0 && dlev <= 6.0 &&
+            dlev == (double)(uint32_t)dlev) {
             out->heading_level = (uint32_t)dlev;
-        } else if (has_ckind && ckind == LP_CONTENT_TEXT) {
-            uint32_t text_tag = 0;
-            if (lp_element_value_tag(lp_element_value_at(content, 1), &text_tag) &&
-                text_tag >= 1 && text_tag <= 6) {
-                out->heading_level = text_tag;
+        } else if (has_ckind) {
+            uint32_t canonical_tag = 0;
+            if (lp_element_value_tag(lp_element_value_at(content, 1), &canonical_tag)) {
+                out->heading_level = host_a11y_canonical_heading_level(ckind, canonical_tag);
             }
         }
         if (out->heading_level == 0 && mn->style) {
