@@ -25,6 +25,7 @@ import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -64,6 +65,8 @@ ALL_KERNELS = [
     "con-leche",
     "con-ron",
 ]
+
+SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement")
 
 KERNEL_TO_TC_REL = {
     "leanchecker": "bin/leanchecker",
@@ -1439,12 +1442,14 @@ class ProofAuditor:
     def audit_priority_bundles(
         self, kernels: list[str], selected: set[str] | None = None
     ) -> dict[str, Any]:
-        """Audit the two exact named priority obligation bundles with full 6-kernel replay,
+        """Audit the two exact named priority obligation bundles (six kernels by default),
         transitive source closure, full checker binary digests, and kept exports:
         1. `scheduler`: all user-declared + compiler-generated non-helper theorems of `LakeportCli.Build.LeanScheduler`
         2. `renderer_fast_placement`: all 48 `FastPlacementRegression` subjects + all theorems of
            `FastPlacement`, `FastPlacementProof`, `Placement`, `CompleteDiff`.
         """
+        if selected is not None and (not selected or selected - set(SUPPORTED_BUNDLES)):
+            raise ValueError(f"unsupported or empty priority bundle selection: {sorted(selected)}")
         bundles_dir = self.evidence_dir / "bundles"
         bundles_dir.mkdir(parents=True, exist_ok=True)
         results: dict[str, Any] = {}
@@ -1690,7 +1695,74 @@ class ProofAuditor:
         return out
 
 
-def main() -> int:
+def parse_selector_list(raw: str, allowed: list[str] | tuple[str, ...], label: str) -> list[str]:
+    values = [value.strip() for value in raw.split(",")]
+    if not values or any(not value for value in values):
+        raise ValueError(f"{label} must contain nonempty names")
+    if len(values) != len(set(values)):
+        raise ValueError(f"duplicate {label} names")
+    unknown = sorted(set(values) - set(allowed))
+    if unknown:
+        raise ValueError(f"unknown {label}: {', '.join(unknown)}; supported: {', '.join(allowed)}")
+    return values
+
+
+def replay_errors(replay: dict[str, Any] | None, requested_kernels: list[str]) -> list[str]:
+    if not isinstance(replay, dict):
+        return ["missing requested proof replay"]
+    errors = []
+    if replay.get("export_ok") is not True:
+        errors.append("proof export failed")
+    if replay.get("ndjson_policy_ok") is not True:
+        errors.append("export axiom/digest policy failed or was not completed")
+    if type(replay.get("subjects_count")) is not int or replay["subjects_count"] <= 0:
+        errors.append("proof replay has no theorem subjects")
+    actual = replay.get("kernels", {})
+    if not isinstance(actual, dict):
+        return errors + ["malformed kernel result inventory"]
+    if set(actual) != set(requested_kernels):
+        errors.append("kernel result inventory differs from the requested kernels")
+    for kernel in requested_kernels:
+        row = actual.get(kernel, {})
+        if row.get("ok") is not True or type(row.get("rc")) is not int or row["rc"] != 0:
+            errors.append(f"requested kernel did not pass: {kernel}")
+    return errors
+
+
+def audit_unit_result(kind: str, name: str, receipt: Any, kernels: list[str]) -> dict[str, Any]:
+    """Derive command success from executed unit results, not printed aggregate counters."""
+    errors: list[str] = []
+    if kind == "harnesses":
+        if not isinstance(receipt, list) or not receipt or any(row.get("ok") is not True for row in receipt):
+            errors.append("one or more standalone harnesses failed, were missing, or were not run")
+    elif kind == "package":
+        if receipt.get("kernel_compile_and_axiom_ok") is not True:
+            errors.append("package compile or axiom audit failed")
+        targeted = receipt.get("modules_targeted")
+        compiled = receipt.get("modules_compiled_ok")
+        if type(targeted) is not int or targeted < 0 or type(compiled) is not int or compiled != targeted:
+            errors.append("not all targeted package modules compiled")
+        replay = receipt.get("replay")
+        if replay is not None or (kernels and receipt.get("non_helper_theorems_total", 0) > 0):
+            errors.extend(replay_errors(replay, kernels))
+    elif kind == "bundle":
+        errors.extend(replay_errors(receipt.get("replay"), kernels))
+    else:
+        errors.append("unknown audit unit kind")
+    result = {"kind": kind, "name": name, "ok": not errors, "errors": errors}
+    if kind in ("package", "bundle"):
+        replay = receipt.get("replay") or {}
+        result["kernels_requested"] = list(kernels)
+        result["kernels_executed"] = sorted(replay.get("kernels", {}))
+        if kind == "package":
+            result["coverage_scope"] = receipt.get("coverage_scope")
+            result["modules_targeted"] = receipt.get("modules_targeted")
+            result["theorem_subjects"] = receipt.get("non_helper_theorems_total")
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     ap = argparse.ArgumentParser(description="Sequential Lean 4.35.0 proof audit & multi-kernel replay runner.")
     ap.add_argument("--toolchain", type=pathlib.Path, default=DEFAULT_TC)
     ap.add_argument("--cache-dir", type=pathlib.Path, default=CACHE_ROOT)
@@ -1712,15 +1784,44 @@ def main() -> int:
     ap.add_argument("--rss-limit-mb", type=float, default=DEFAULT_RSS_LIMIT_MB)
     ap.add_argument("--require-sandbox", action="store_true", help="Fail closed if bwrap sandbox is unavailable")
     ap.add_argument("--keep-all-exports", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    kernels = [] if args.kernels.strip().lower() == "none" else [k.strip() for k in args.kernels.split(",") if k.strip()]
+    # Validate requests before creating directories, probing a sandbox, or launching tools.
+    if not (args.priority_bundles or args.bundle or args.packages or args.test_harnesses):
+        ap.error("select --bundle, --priority-bundles, --packages, or --test-harnesses")
+    if args.compile_timeout <= 0 or args.checker_timeout <= 0:
+        ap.error("compile and checker timeouts must be positive")
+    if not math.isfinite(args.rss_limit_mb) or args.rss_limit_mb <= 0:
+        ap.error("--rss-limit-mb must be finite and positive")
+    try:
+        kernels = [] if args.kernels.strip().lower() == "none" else parse_selector_list(args.kernels, ALL_KERNELS, "kernel")
+        selected_bundles = set(parse_selector_list(args.bundle, SUPPORTED_BUNDLES, "bundle")) if args.bundle else None
+    except ValueError as error:
+        ap.error(str(error))
     inv_path = args.inventory
     if inv_path is None:
         candidate = args.evidence_dir / "inventory.json"
         inv_path = candidate if candidate.exists() else (EVIDENCE_DIR / "inventory.json")
 
+    packages: list[str] = []
+    if args.packages:
+        try:
+            inventory = json.loads(inv_path.read_text(encoding="utf-8"))
+            known_packages = [row["package"] for row in inventory["packages"]]
+            if not known_packages or len(known_packages) != len(set(known_packages)):
+                raise ValueError("empty or duplicate inventory package list")
+            if args.packages.strip().lower() == "all":
+                packages = [name for name in PRIORITY_PACKAGE_ORDER if name in known_packages]
+                packages.extend(name for name in known_packages if name not in packages)
+            else:
+                packages = parse_selector_list(args.packages, known_packages, "package")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            ap.error(f"invalid package request/inventory: {error}")
+
     try:
+        require_disk_backed_path(args.cache_dir)
+        require_disk_backed_path(args.evidence_dir)
+        preflight = check_resource_guard(None, disk_probe_dir=args.cache_dir)
         auditor = ProofAuditor(
             tc_dir=args.toolchain,
             cache_dir=args.cache_dir,
@@ -1733,32 +1834,36 @@ def main() -> int:
             keep_all_exports=args.keep_all_exports,
             borrow_olean_dir=args.borrow_olean_dir,
         )
+        check_resource_guard(preflight["cgroup_oom_kill"], disk_probe_dir=args.cache_dir)
     except ResourceGuardHalt as error:
         print(f"[RESOURCE_GUARD_HALT] {error}", file=sys.stderr, flush=True)
         return 2
 
     halted_reason: str | None = None
     halted_exit_code = 0
+    units: list[dict[str, Any]] = []
     try:
         if args.priority_bundles or args.bundle:
-            sel = {b.strip() for b in args.bundle.split(",") if b.strip()} if args.bundle else None
-            auditor.audit_priority_bundles(kernels=kernels or ALL_KERNELS, selected=sel)
+            result = auditor.audit_priority_bundles(kernels=kernels, selected=selected_bundles)
+            expected = set(SUPPORTED_BUNDLES) if selected_bundles is None else selected_bundles
+            if set(result) != expected:
+                units.append({"kind": "bundle_selection", "name": "requested bundles", "ok": False,
+                              "errors": ["returned bundles differ from the requested bundles"]})
+            for name, receipt in result.items():
+                units.append(audit_unit_result("bundle", name, receipt, kernels))
 
         if args.test_harnesses:
-            auditor.audit_test_harnesses()
+            units.append(audit_unit_result("harnesses", "standalone harnesses", auditor.audit_test_harnesses(), []))
 
-        if args.packages:
-            if args.packages.strip().lower() == "all":
-                pkgs = list(PRIORITY_PACKAGE_ORDER)
-            else:
-                pkgs = [x.strip() for x in args.packages.split(",") if x.strip()]
-            for pkg in pkgs:
+        if packages:
+            for pkg in packages:
                 with acquire_compile_locks_nonblocking(f"package:{pkg}"):
-                    auditor.audit_package(
+                    receipt = auditor.audit_package(
                         pkg_name=pkg,
                         kernels=kernels,
                         keep_export=(pkg in ("lakeport-cli", "lakeport-host", "lakeport-core")),
                     )
+                    units.append(audit_unit_result("package", pkg, receipt, kernels))
     except ResourceGuardHalt as e:
         halted_reason = str(e)
         halted_exit_code = 2
@@ -1775,15 +1880,26 @@ def main() -> int:
         halted_reason = str(error)
         halted_exit_code = 2
         print(f"[RESOURCE_GUARD_HALT] {error}", file=sys.stderr, flush=True)
+    if halted_exit_code == 0 and (not units or any(unit["ok"] is not True for unit in units)):
+        halted_exit_code = 1
     stats = {
+        "schema": "lakeport.proof-audit.run-result/1",
+        "started_at_utc": started_at,
         "updated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "inventory_sha256": sha256_file(inv_path),
+        "runner_sha256": sha256_file(pathlib.Path(__file__)),
         "baseline_resources": auditor.baseline_res,
         "end_resources": end_res,
         "peak_compile_rss_mb": round(auditor.peak_compile_rss_mb, 1),
         "peak_export_rss_mb": round(auditor.peak_export_rss_mb, 1),
         "peak_checker_rss_mb": round(auditor.peak_checker_rss_mb, 1),
         "halted_reason": halted_reason,
+        "exit_code": halted_exit_code,
+        "requested_kernels": kernels,
+        "units": units,
+        "requested_checks_passed": halted_exit_code == 0,
     }
+    (auditor.evidence_dir / "run-result.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     print("\n=== Run resource telemetry ===")
     print(json.dumps(stats, indent=2))
     return halted_exit_code
