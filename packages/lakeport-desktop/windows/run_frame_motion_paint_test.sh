@@ -4,10 +4,12 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TASK=${LAKEPORT_WINDOWS_PAINT_TASK:-$HOME/.cache/lakeport/tasks/pre-release-unfreeze/windows-current-app-paint}
 mkdir -p "$TASK/tmp";export TMPDIR="$TASK/tmp"
 [[ $(df -Pk "$TASK" | awk 'NR==2{print $4}') -gt 1048576 ]]
-REMOTE=/c/Users/russell/.cache/lakeport/tasks/windows-current-app-paint/src
+REMOTE=${LAKEPORT_WINDOWS_PAINT_REMOTE:-/c/Users/russell/.cache/lakeport/tasks/windows-current-app-paint/src}
 cd "$ROOT"
-packages/lakeport-cli/bin/lakeport compile-lpcss packages/lakeport-host/tests/fixtures/frame-motion.css "$TASK/motion.lpcss"
-FILES=(packages/lakeport-desktop/windows/*.{h,cpp,c} packages/lakeport-desktop/windows/frame_motion_msvc.sh packages/lakeport-desktop/linux/*.h packages/lakeport-desktop/linux/{layout_native,lpcss_native,lp_native_pure,lp2_wire_native}.c packages/lakeport-desktop/linux/tests/{layout_canonical_fixture,complete_element_fixture}.h packages/lakeport-host/native/*.{h,c} packages/lakeport-web/host/*.h)
+LAKEPORT_BIN="${LAKEPORT_CLI:-packages/lakeport-cli/bin/lakeport}"
+if [[ ! -x "$LAKEPORT_BIN" ]]; then LAKEPORT_BIN="$(command -v lakeport)"; fi
+"$LAKEPORT_BIN" compile-lpcss packages/lakeport-host/tests/fixtures/frame-motion.css "$TASK/motion.lpcss"
+FILES=(packages/lakeport-desktop/windows/*.{h,cpp,c,inc} packages/lakeport-desktop/windows/host/* packages/lakeport-desktop/windows/frame_motion_msvc.sh packages/lakeport-desktop/linux/*.h packages/lakeport-desktop/linux/{layout_native,lpcss_native,lp_native_pure,lp2_wire_native}.c packages/lakeport-desktop/linux/tests/{layout_canonical_fixture,complete_element_fixture}.h packages/lakeport-host/native/*.{h,c} packages/lakeport-host/native/dev/*.h packages/lakeport-web/host/*.h)
 sha256sum "${FILES[@]}" packages/lakeport-host/tests/fixtures/frame-motion.css "$TASK/motion.lpcss" > "$TASK/paint-sources.sha256"
 ssh -o BatchMode=yes windows-dev "mkdir -p '$REMOTE'"
 tar -cf - "${FILES[@]}" | ssh -o BatchMode=yes windows-dev "cd '$REMOTE';tar xf -"

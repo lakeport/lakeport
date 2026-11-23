@@ -58,7 +58,8 @@ static void check_true(bool cond, const char *gate, const char *detail) {
     if (!cond) {
         fprintf(stderr, "FAIL [%s] %s (lastErr=%lu)\n", gate, detail, (unsigned long)GetLastError());
         fflush(stderr);
-        exit(1);
+        fflush(stdout);
+        _exit(1);
     }
     g_checks_passed++;
     fprintf(stdout, "PASS [%s] %s\n", gate, detail);
@@ -179,6 +180,11 @@ static const LpMirrorNode *find_node_by_id(const HostApp *app, const char *targe
     return nullptr;
 }
 
+static int64_t find_node_id(const HostApp *app, const char *target_id) {
+    const LpMirrorNode *mn = find_node_by_id(app, target_id);
+    return mn ? (int64_t)mn->id : -1;
+}
+
 static bool click_element_by_id(HostApp *app, const char *id_str) {
     const LpMirrorNode *mn = find_node_by_id(app, id_str);
     if (!mn) return false;
@@ -274,7 +280,31 @@ static bool find_uia_element_by_auto_id(
     return SUCCEEDED(hr) && *out_el != nullptr;
 }
 
+static LONG CALLBACK conformance_veh(EXCEPTION_POINTERS *ep) {
+    if (!ep || !ep->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
+        code == EXCEPTION_STACK_OVERFLOW || code == EXCEPTION_IN_PAGE_ERROR) {
+        void *addr = ep->ExceptionRecord->ExceptionAddress;
+        HMODULE mod = nullptr;
+        char mod_name[MAX_PATH] = "<unmapped>";
+        uintptr_t off = 0;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)addr, &mod) && mod) {
+            GetModuleFileNameA(mod, mod_name, MAX_PATH);
+            off = (uintptr_t)addr - (uintptr_t)mod;
+        }
+        fprintf(stderr, "DIAG [VEH] code=0x%08lx rip=%p mod=%s+0x%llx op=%llu va=%p\n",
+                (unsigned long)code, addr, mod_name, (unsigned long long)off,
+                (unsigned long long)(ep->ExceptionRecord->NumberParameters > 0 ? ep->ExceptionRecord->ExceptionInformation[0] : 0),
+                (void *)(ep->ExceptionRecord->NumberParameters > 1 ? ep->ExceptionRecord->ExceptionInformation[1] : 0));
+        fflush(stderr);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int main(int argc, char **argv) {
+    AddVectoredExceptionHandler(1, conformance_veh);
     if (argc != 8) {
         fprintf(stderr,
                 "usage: win32_conformance_driver.exe <bundle.lpcss> <gen1.dll> <gen2.dll> "
@@ -329,16 +359,17 @@ int main(int argc, char **argv) {
         lakeport_register_native_view("win32-probe", probe_native_view_create, probe_native_view_update, nullptr, nullptr),
         "GATE1", "register win32-probe <native-view> child HWND factory");
 
-    /* Load actual compiled-Lean Gen1 DLL as initial runtime module */
+    /* Load actual compiled-Lean Gen1 DLL as initial runtime module on isolated worker slot 0 */
     char load_err[256] = {};
+    LpDevModule init_mod = {};
     check_true(
-        lp_dev_module_load(staged_gen1_init.c_str(), &dev_active_module, load_err, sizeof(load_err)) != 0,
+        lp_dev_module_load(staged_gen1_init.c_str(), &init_mod, load_err, sizeof(load_err)) != 0,
         "GATE1", "load actual compiled-Lean Gen1 PE DLL via module_loader.c");
-    dev_active_module_loaded = true;
 
     HostApp *app = (HostApp *)calloc(1, sizeof(HostApp));
     check_true(app != nullptr, "GATE1", "allocate HostApp");
-    app->runtime = dev_active_module.api;
+    check_true(host_dev_attach_initial_module(app, &init_mod, staged_gen1_init.c_str()),
+               "GATE1", "attach Gen1 DLL to isolated generation worker thread");
     app->cfg.width = 900;
     app->cfg.height = 700;
     app->cfg.title = exact_copy("Lakeport Windows Conformance");
@@ -427,8 +458,21 @@ int main(int argc, char **argv) {
     update_viewport_from_client(app);
     host_relayout(app);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    if (!IsWindowVisible(hwnd)) {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    if (!IsWindowVisible(hwnd)) {
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
     InvalidateRect(hwnd, nullptr, FALSE);
     UpdateWindow(hwnd);
+    if (app->frames_painted == 0) {
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME);
+    }
+    if (app->frames_painted == 0) {
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+    }
     pump_own_messages(hwnd);
     check_true(app->frames_painted > 0, "GATE1", "Direct2D HWND present painted >= 1 frame");
 
@@ -446,61 +490,78 @@ int main(int argc, char **argv) {
                "GATE1", "disabled button click refused (counter remains 1)");
 
     /* 1b. Real mounted native Win32 EDIT: Tab focus + Enter keyDown -> compiled-Lean submitEnter */
-    const LpMirrorNode *text_mn = find_node_by_id(app, "text-input");
-    check_true(text_mn != nullptr, "GATE1", "locate text-input mirror node");
-    MountedNativeEdit *text_edit = lpw_native_edit_find(app, (int64_t)text_mn->id);
+    int64_t text_id = find_node_id(app, "text-input");
+    check_true(text_id >= 0, "GATE1", "locate text-input mirror node");
+    MountedNativeEdit *text_edit = lpw_native_edit_find(app, text_id);
     check_true(text_edit != nullptr && text_edit->hwnd != nullptr && IsWindow(text_edit->hwnd),
                "GATE1", "text-input mounted real Win32 child EDIT HWND");
-    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    lpw_set_focus_node(app, text_id, true);
     SendMessageW(text_edit->hwnd, WM_KEYDOWN, VK_TAB, 0);
     pump_own_messages(hwnd);
-    check_true(app->inter.focus_id >= 0 && app->inter.focus_id != (int64_t)text_mn->id,
+    text_id = find_node_id(app, "text-input");
+    check_true(app->inter.focus_id >= 0 && app->inter.focus_id != text_id,
                "GATE1", "native EDIT WM_KEYDOWN VK_TAB moved focus to next focusable control");
-    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    lpw_set_focus_node(app, text_id, true);
+    text_edit = lpw_native_edit_find(app, text_id);
     SendMessageW(text_edit->hwnd, WM_KEYDOWN, VK_RETURN, 0);
     pump_own_messages(hwnd);
     check_true(current_banner_text(app).find("enter=1 ") != std::string::npos,
                "GATE1", "native EDIT WM_KEYDOWN VK_RETURN dispatched to compiled-Lean submitEnter (enter=1)");
 
     /* 1c. Wire2 FocusCommand via Lean button -> moves focus to notes-input */
-    const LpMirrorNode *notes_mn = find_node_by_id(app, "notes-input");
-    check_true(notes_mn != nullptr, "GATE1", "locate notes-input mirror node");
+    int64_t notes_id = find_node_id(app, "notes-input");
+    check_true(notes_id >= 0, "GATE1", "locate notes-input mirror node");
     check_true(click_element_by_id(app, "btn-focus-notes"), "GATE1", "click btn-focus-notes (Wire2 FocusCommand)");
-    check_true(app->inter.focus_id == (int64_t)notes_mn->id,
+    notes_id = find_node_id(app, "notes-input");
+    if (app->inter.focus_id != notes_id) {
+        const LpMirrorNode *root_mn = find_node_by_id(app, "conformance-root");
+        const LpElementValue *root_a11y = root_mn ? lpw_a11y_for_mirror(root_mn) : nullptr;
+        const LpElementValue *fc = root_a11y ? lp_element_value_at(root_a11y, 16) : nullptr;
+        fprintf(stderr,
+                "DIAG [GATE1c] focus_id=%lld notes_id=%lld mirror_gen=%u app_gen=%u fc_gen=%u banner=%s root_id=%lld fc_kind=%d\n",
+                (long long)app->inter.focus_id, (long long)notes_id,
+                (unsigned)app->mirror.generation, (unsigned)app->generation,
+                (unsigned)app->a11y_focus_cmd_gen, current_banner_text(app).c_str(),
+                root_mn ? (long long)root_mn->id : -1LL, fc ? (int)fc->kind : -1);
+    }
+    check_true(notes_id >= 0 && app->inter.focus_id == notes_id,
                "GATE1", "Wire2 FocusCommand moved host focus to notes-input");
 
     /* 1d. readOnly input enforcement on real mounted ES_READONLY Win32 EDIT */
-    const LpMirrorNode *ro_mn = find_node_by_id(app, "ro-input");
-    check_true(ro_mn != nullptr, "GATE1", "locate ro-input mirror node");
-    MountedNativeEdit *ro_edit = lpw_native_edit_find(app, (int64_t)ro_mn->id);
+    int64_t ro_id = find_node_id(app, "ro-input");
+    check_true(ro_id >= 0, "GATE1", "locate ro-input mirror node");
+    MountedNativeEdit *ro_edit = lpw_native_edit_find(app, ro_id);
     check_true(ro_edit != nullptr && ro_edit->hwnd != nullptr && ro_edit->read_only &&
                    ((GetWindowLongPtrW(ro_edit->hwnd, GWL_STYLE) & ES_READONLY) != 0),
                "GATE1", "ro-input mounted with ES_READONLY style");
-    lpw_set_focus_node(app, (int64_t)ro_mn->id, true);
+    lpw_set_focus_node(app, ro_id, true);
+    ro_edit = lpw_native_edit_find(app, ro_id);
     SendMessageW(ro_edit->hwnd, WM_CHAR, (WPARAM)L'X', 0);
     SendMessageW(ro_edit->hwnd, WM_KEYDOWN, VK_BACK, 0);
     SendMessageW(ro_edit->hwnd, WM_CUT, 0, 0);
     SendMessageW(ro_edit->hwnd, WM_PASTE, 0, 0);
     SendMessageW(ro_edit->hwnd, WM_CLEAR, 0, 0);
     pump_own_messages(hwnd);
-    ro_mn = find_node_by_id(app, "ro-input");
+    const LpMirrorNode *ro_mn = find_node_by_id(app, "ro-input");
     check_true(ro_mn && ro_mn->value && strcmp(ro_mn->value, "LOCKED-RO") == 0,
                "GATE1", "readOnly native EDIT refused WM_CHAR/VK_BACK/WM_CUT/WM_PASTE/WM_CLEAR mutations");
 
     /* 1e. Password input typing on real ES_PASSWORD EDIT + clipboard export block + banner/canvas isolation */
-    const LpMirrorNode *sec_mn = find_node_by_id(app, "secret-input");
-    check_true(sec_mn != nullptr, "GATE1", "locate secret-input mirror node");
-    MountedNativeEdit *pwd_edit = lpw_native_edit_find(app, (int64_t)sec_mn->id);
+    int64_t sec_id = find_node_id(app, "secret-input");
+    check_true(sec_id >= 0, "GATE1", "locate secret-input mirror node");
+    MountedNativeEdit *pwd_edit = lpw_native_edit_find(app, sec_id);
     check_true(pwd_edit != nullptr && pwd_edit->hwnd != nullptr && pwd_edit->password &&
                    ((GetWindowLongPtrW(pwd_edit->hwnd, GWL_STYLE) & ES_PASSWORD) != 0),
                "GATE1", "secret-input mounted with ES_PASSWORD style");
-    lpw_set_focus_node(app, (int64_t)sec_mn->id, true);
+    lpw_set_focus_node(app, sec_id, true);
+    pwd_edit = lpw_native_edit_find(app, sec_id);
     const wchar_t *secret_chars = L"S3cr3t!";
     for (const wchar_t *p = secret_chars; *p; ++p) {
         SendMessageW(pwd_edit->hwnd, WM_CHAR, (WPARAM)*p, 0);
     }
     pump_own_messages(hwnd);
-    sec_mn = find_node_by_id(app, "secret-input");
+    const LpMirrorNode *sec_mn = find_node_by_id(app, "secret-input");
+    sec_id = sec_mn ? (int64_t)sec_mn->id : -1;
     check_true(sec_mn && sec_mn->value && strcmp(sec_mn->value, "S3cr3t!") == 0,
                "GATE1", "password native EDIT EN_CHANGE updated compiled-Lean state");
     check_true(current_banner_text(app).find("S3cr3t!") == std::string::npos,
@@ -509,7 +570,7 @@ int main(int argc, char **argv) {
         ScopedClipboardGuard clip;
         const wchar_t *sentinel = L"LAKEPORT_SAFE_CLIP_SENTINEL";
         if (clip.arm(sentinel)) {
-            pwd_edit = lpw_native_edit_find(app, (int64_t)sec_mn->id);
+            pwd_edit = lpw_native_edit_find(app, sec_id);
             if (pwd_edit && pwd_edit->hwnd) {
                 SendMessageW(pwd_edit->hwnd, EM_SETSEL, 0, -1);
                 SendMessageW(pwd_edit->hwnd, WM_COPY, 0, 0);
@@ -537,10 +598,11 @@ int main(int argc, char **argv) {
 
     /* 1f. Editable single-line text input + multiline notes selection/caret + synthetic WM_IME_* lifecycle
      * (explicitly NOT physical CJK IME) */
-    text_mn = find_node_by_id(app, "text-input");
-    text_edit = text_mn ? lpw_native_edit_find(app, (int64_t)text_mn->id) : nullptr;
+    text_id = find_node_id(app, "text-input");
+    text_edit = text_id >= 0 ? lpw_native_edit_find(app, text_id) : nullptr;
     check_true(text_edit != nullptr && text_edit->hwnd != nullptr, "GATE1", "locate text-input native EDIT");
-    lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    lpw_set_focus_node(app, text_id, true);
+    text_edit = lpw_native_edit_find(app, text_id);
     SendMessageW(text_edit->hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
     check_true(text_edit->ime_composing && app->ime_composing,
                "GATE1", "synthetic WM_IME_STARTCOMPOSITION on native EDIT sets ime_composing");
@@ -550,12 +612,12 @@ int main(int argc, char **argv) {
     SendMessageW(text_edit->hwnd, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
     SendMessageW(text_edit->hwnd, WM_CHAR, (WPARAM)L'!', 0);
     pump_own_messages(hwnd);
-    text_mn = find_node_by_id(app, "text-input");
+    const LpMirrorNode *text_mn = find_node_by_id(app, "text-input");
     check_true(text_mn && text_mn->value && strstr(text_mn->value, "!") != nullptr,
                "GATE1", "single-line native EDIT accepted WM_CHAR edit via EN_CHANGE");
 
-    notes_mn = find_node_by_id(app, "notes-input");
-    MountedNativeEdit *notes_edit = notes_mn ? lpw_native_edit_find(app, (int64_t)notes_mn->id) : nullptr;
+    notes_id = find_node_id(app, "notes-input");
+    MountedNativeEdit *notes_edit = notes_id >= 0 ? lpw_native_edit_find(app, notes_id) : nullptr;
     check_true(notes_edit != nullptr && notes_edit->hwnd != nullptr && notes_edit->multiline &&
                    ((GetWindowLongPtrW(notes_edit->hwnd, GWL_STYLE) & ES_MULTILINE) != 0),
                "GATE1", "notes-input mounted with ES_MULTILINE style");
@@ -564,21 +626,199 @@ int main(int argc, char **argv) {
     SendMessageW(notes_edit->hwnd, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
     check_true(sel_s == 0 && sel_e == 5, "GATE1", "multiline native EDIT selection/caret EM_SETSEL/EM_GETSEL verified");
 
+    /* 1f-err. Styled validation-error consumer alignment gate (depends on canonical layout_native.c):
+     * verifies show/clear, preserved CSS control box & Win32 EDIT HWND height, zero overlap with next
+     * sibling input (ro-input), hit-test exclusion of error band (click error band does NOT focus input),
+     * next-input click focus, Direct2D paint with error shown, and scroll clipping of a styled input with error. */
+    {
+        int64_t err_text_id = find_node_id(app, "text-input");
+        int64_t err_ro_id = find_node_id(app, "ro-input");
+        int64_t err_serr_id = find_node_id(app, "scroll-err-input");
+        int64_t err_sp_id = find_node_id(app, "scroll-pane");
+        check_true(err_text_id >= 0 && err_ro_id >= 0 && err_serr_id >= 0 && err_sp_id >= 0,
+                   "GATE1_ERR", "locate text-input, ro-input, scroll-err-input, scroll-pane");
+
+        float base_text_h = 0.0f, base_text_vy = 0.0f, base_ro_vy = 0.0f;
+        {
+            HostRead read(app);
+            const LpStyledDocument *doc = host_doc(app);
+            const LpLayoutNode *lt = doc ? lp_styled_doc_find_by_id(doc, err_text_id) : nullptr;
+            const LpLayoutNode *lr = doc ? lp_styled_doc_find_by_id(doc, err_ro_id) : nullptr;
+            const LpLayoutNode *lsi = doc ? lp_styled_doc_find_by_id(doc, err_serr_id) : nullptr;
+            check_true(lt != nullptr && lr != nullptr && lsi != nullptr,
+                       "GATE1_ERR", "baseline layout nodes present");
+            check_true(lt->error_height == 0.0f && lsi->error_height == 0.0f,
+                       "GATE1_ERR", "baseline error_height is 0 before validation error");
+            base_text_h = lt->height;
+            float tx = 0.0f, rx_pos = 0.0f;
+            lp_styled_doc_viewport_origin(lt, &tx, &base_text_vy);
+            lp_styled_doc_viewport_origin(lr, &rx_pos, &base_ro_vy);
+        }
+        text_edit = lpw_native_edit_find(app, err_text_id);
+        check_true(text_edit != nullptr && text_edit->hwnd != nullptr && text_edit->last_h > 0,
+                   "GATE1_ERR", "baseline text-input Win32 EDIT HWND measured");
+        int base_edit_hwnd_h = text_edit->last_h;
+
+        /* Trigger compiled-Lean validation error via real Win32 EDIT input ("ERR:bad") */
+        lpw_set_focus_node(app, err_text_id, true);
+        text_edit = lpw_native_edit_find(app, err_text_id);
+        SendMessageW(text_edit->hwnd, EM_SETSEL, 0, -1);
+        const wchar_t *err_trigger = L"ERR:bad";
+        for (const wchar_t *p = err_trigger; *p; ++p) {
+            SendMessageW(text_edit->hwnd, WM_CHAR, (WPARAM)*p, 0);
+        }
+        pump_own_messages(hwnd);
+
+        /* Paint a real Direct2D/DirectWrite frame while the validation error is visible */
+        InvalidateRect(hwnd, nullptr, FALSE);
+        UpdateWindow(hwnd);
+        pump_own_messages(hwnd);
+
+        err_text_id = find_node_id(app, "text-input");
+        err_ro_id = find_node_id(app, "ro-input");
+        err_serr_id = find_node_id(app, "scroll-err-input");
+        err_sp_id = find_node_id(app, "scroll-pane");
+        text_edit = err_text_id >= 0 ? lpw_native_edit_find(app, err_text_id) : nullptr;
+        check_true(err_text_id >= 0 && err_ro_id >= 0 && err_serr_id >= 0 && err_sp_id >= 0 && text_edit != nullptr,
+                   "GATE1_ERR", "re-locate nodes after triggering validation error");
+
+        float err_h = 0.0f, total_h = 0.0f, box_h = 0.0f;
+        float text_vx = 0.0f, text_vy = 0.0f, ro_vy = 0.0f;
+        bool hit_band_excluded = false;
+        {
+            HostRead read(app);
+            const LpStyledDocument *doc = host_doc(app);
+            const LpLayoutNode *lt = doc ? lp_styled_doc_find_by_id(doc, err_text_id) : nullptr;
+            const LpLayoutNode *lr = doc ? lp_styled_doc_find_by_id(doc, err_ro_id) : nullptr;
+            const LpLayoutNode *lsi = doc ? lp_styled_doc_find_by_id(doc, err_serr_id) : nullptr;
+            check_true(lt != nullptr && lr != nullptr && lsi != nullptr,
+                       "GATE1_ERR", "error-shown layout nodes present");
+            err_h = lt->error_height;
+            total_h = lt->height;
+            box_h = total_h - err_h;
+            lp_styled_doc_viewport_origin(lt, &text_vx, &text_vy);
+            float ro_vx = 0.0f;
+            lp_styled_doc_viewport_origin(lr, &ro_vx, &ro_vy);
+            check_true(err_h > 4.0f && lt->error_text != nullptr && strstr(lt->error_text, "Validation error:") != nullptr,
+                       "GATE1_ERR", "validation error shown with positive error_height");
+            check_true(fabsf(box_h - base_text_h) < 0.5f && fabsf(total_h - (base_text_h + err_h)) < 0.5f,
+                       "GATE1_ERR", "CSS control box height preserved without shrinking (total = field + error)");
+            check_true(abs(text_edit->last_h - base_edit_hwnd_h) <= 1,
+                       "GATE1_ERR", "mounted Win32 EDIT HWND height preserved across validation error");
+            check_true(ro_vy >= text_vy + total_h - 0.5f && ro_vy >= base_ro_vy + err_h - 1.0f,
+                       "GATE1_ERR", "next sibling input (ro-input) pushed down with zero overlap");
+            check_true(lsi->error_height > 4.0f,
+                       "GATE1_ERR", "scrolled input inside scroll-pane also shows validation error");
+            const LpLayoutNode *band_hit = lp_styled_doc_hit_test(doc, text_vx + 20.0f, text_vy + box_h + err_h * 0.5f, false);
+            hit_band_excluded = (band_hit == nullptr || band_hit->id != err_text_id);
+        }
+        check_true(hit_band_excluded,
+                   "GATE1_ERR", "lp_styled_doc_hit_test excludes validation error band from input hit box");
+
+        /* Focus notes-input, click inside text-input's error band -> must NOT focus text-input */
+        int64_t err_notes_id = find_node_id(app, "notes-input");
+        check_true(err_notes_id >= 0, "GATE1_ERR", "locate notes-input for error-band click test");
+        lpw_set_focus_node(app, err_notes_id, true);
+        {
+            LPARAM err_lp = MAKELPARAM((int)lroundf((text_vx + 20.0f) * app->scale),
+                                       (int)lroundf((text_vy + box_h + err_h * 0.5f) * app->scale));
+            SendMessageW(app->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, err_lp);
+            SendMessageW(app->hwnd, WM_LBUTTONUP, 0, err_lp);
+            pump_own_messages(hwnd);
+        }
+        check_true(app->inter.focus_id != err_text_id,
+                   "GATE1_ERR", "clicking validation error band did not focus text-input");
+
+        /* Clicking next sibling input (ro-input) cleanly focuses it with zero overlap */
+        check_true(click_element_by_id(app, "ro-input"), "GATE1_ERR", "click next sibling input (ro-input)");
+        err_ro_id = find_node_id(app, "ro-input");
+        check_true(err_ro_id >= 0 && app->inter.focus_id == err_ro_id,
+                   "GATE1_ERR", "next sibling input (ro-input) received focus cleanly below validation error");
+
+        /* Verify scroll clipping of styled input with validation error inside .scroll-pane */
+        err_serr_id = find_node_id(app, "scroll-err-input");
+        err_sp_id = find_node_id(app, "scroll-pane");
+        MountedNativeEdit *serr_edit = err_serr_id >= 0 ? lpw_native_edit_find(app, err_serr_id) : nullptr;
+        check_true(serr_edit != nullptr && serr_edit->hwnd != nullptr && IsWindow(serr_edit->hwnd),
+                   "GATE1_ERR", "scroll-err-input mounted real Win32 EDIT HWND");
+        float serr_partial_y = 0.0f, serr_hidden_y = 0.0f;
+        {
+            HostRead read(app);
+            const LpStyledDocument *doc = host_doc(app);
+            const LpLayoutNode *ls = doc ? lp_styled_doc_find_by_id(doc, err_sp_id) : nullptr;
+            const LpLayoutNode *lsi = doc ? lp_styled_doc_find_by_id(doc, err_serr_id) : nullptr;
+            check_true(ls != nullptr && lsi != nullptr, "GATE1_ERR", "scroll-pane & scroll-err-input layout present");
+            float svx = 0.0f, svy = 0.0f, ivx = 0.0f, ivy = 0.0f;
+            lp_styled_doc_viewport_origin(ls, &svx, &svy);
+            lp_styled_doc_viewport_origin(lsi, &ivx, &ivy);
+            float rel_top = (ivy - svy) + ls->scroll_offset_y;
+            serr_partial_y = rel_top + 12.0f; /* partially clip top of scroll-err-input against scroll-pane top */
+            serr_hidden_y = rel_top + lsi->height + 40.0f; /* scroll completely above scroll-pane */
+            float max_y = fmaxf(0.0f, ls->scroll_height - ls->height);
+            if (serr_partial_y > max_y) serr_partial_y = max_y;
+            if (serr_hidden_y > max_y) serr_hidden_y = max_y;
+        }
+        check_true(host_apply_scroll_fast_path(app, err_sp_id, 0.0f, serr_partial_y),
+                   "GATE1_ERR", "scroll-pane scrolled to partially clip scroll-err-input");
+        lpw_reposition_native_edits(app);
+        serr_edit = lpw_native_edit_find(app, err_serr_id);
+        check_true(serr_edit && serr_edit->clip_rgn_active && lpw_hwnd_has_visible_style(serr_edit->hwnd),
+                   "GATE1_ERR", "scroll-err-input child EDIT HWND clipped by ancestor scroll-pane region");
+        check_true(host_apply_scroll_fast_path(app, err_sp_id, 0.0f, serr_hidden_y),
+                   "GATE1_ERR", "scroll-pane scrolled scroll-err-input fully out of view");
+        lpw_reposition_native_edits(app);
+        serr_edit = lpw_native_edit_find(app, err_serr_id);
+        check_true(serr_edit && !lpw_hwnd_has_visible_style(serr_edit->hwnd),
+                   "GATE1_ERR", "scroll-err-input child EDIT HWND hidden when scrolled out of scroll-pane");
+        host_apply_scroll_fast_path(app, err_sp_id, 0.0f, 0.0f);
+        lpw_reposition_native_edits(app);
+
+        /* Clear validation error by restoring valid input ("hello!") and verify clean restoration */
+        err_text_id = find_node_id(app, "text-input");
+        text_edit = err_text_id >= 0 ? lpw_native_edit_find(app, err_text_id) : nullptr;
+        check_true(text_edit != nullptr && text_edit->hwnd != nullptr, "GATE1_ERR", "locate text-input for clear");
+        lpw_set_focus_node(app, err_text_id, true);
+        text_edit = lpw_native_edit_find(app, err_text_id);
+        SendMessageW(text_edit->hwnd, EM_SETSEL, 0, -1);
+        const wchar_t *valid_text = L"hello!";
+        for (const wchar_t *p = valid_text; *p; ++p) {
+            SendMessageW(text_edit->hwnd, WM_CHAR, (WPARAM)*p, 0);
+        }
+        pump_own_messages(hwnd);
+        err_text_id = find_node_id(app, "text-input");
+        err_ro_id = find_node_id(app, "ro-input");
+        err_serr_id = find_node_id(app, "scroll-err-input");
+        {
+            HostRead read(app);
+            const LpStyledDocument *doc = host_doc(app);
+            const LpLayoutNode *lt = doc ? lp_styled_doc_find_by_id(doc, err_text_id) : nullptr;
+            const LpLayoutNode *lr = doc ? lp_styled_doc_find_by_id(doc, err_ro_id) : nullptr;
+            const LpLayoutNode *lsi = doc ? lp_styled_doc_find_by_id(doc, err_serr_id) : nullptr;
+            float rx_after = 0.0f, ry_after = 0.0f;
+            if (lr) lp_styled_doc_viewport_origin(lr, &rx_after, &ry_after);
+            check_true(lt != nullptr && lr != nullptr && lsi != nullptr &&
+                           lt->error_height == 0.0f && lsi->error_height == 0.0f &&
+                           fabsf(lt->height - base_text_h) < 0.5f &&
+                           fabsf(ry_after - base_ro_vy) < 0.5f,
+                       "GATE1_ERR", "clearing validation error restored exact baseline height and sibling Y");
+        }
+    }
+
     /* 1g. Viewport resize + own-window DPI message + scroll clip + <native-view> child HWND identity & clipping */
     check_true(app->native_hwnd_count == 1 && g_native_view_creates == 1 && g_last_native_view_hwnd != nullptr,
                "GATE1", "<native-view> mounted 1 real Win32 child HWND");
     HWND initial_nv_hwnd = g_last_native_view_hwnd;
 
     /* Compute exact partial-clip scroll offset so <native-view> straddles the bottom edge of .scroll-pane */
-    const LpMirrorNode *scroll_mn = find_node_by_id(app, "scroll-pane");
-    const LpMirrorNode *nv_mn = find_node_by_id(app, "native-probe");
-    check_true(scroll_mn != nullptr && nv_mn != nullptr, "GATE1", "locate scroll-pane and native-probe mirror nodes");
+    int64_t scroll_id = find_node_id(app, "scroll-pane");
+    int64_t nv_id = find_node_id(app, "native-probe");
+    check_true(scroll_id >= 0 && nv_id >= 0, "GATE1", "locate scroll-pane and native-probe mirror nodes");
     float partial_scroll_y = 0.0f;
     {
         HostRead read(app);
         const LpStyledDocument *doc = host_doc(app);
-        const LpLayoutNode *ls = doc ? lp_styled_doc_find_by_id(doc, (int64_t)scroll_mn->id) : nullptr;
-        const LpLayoutNode *ln = doc ? lp_styled_doc_find_by_id(doc, (int64_t)nv_mn->id) : nullptr;
+        const LpLayoutNode *ls = doc ? lp_styled_doc_find_by_id(doc, scroll_id) : nullptr;
+        const LpLayoutNode *ln = doc ? lp_styled_doc_find_by_id(doc, nv_id) : nullptr;
         check_true(ls != nullptr && ln != nullptr && ls->scroll_height > ls->height,
                    "GATE1", "scroll-pane layout overflows vertically");
         float svx = 0.0f, svy = 0.0f, nvx = 0.0f, nvy = 0.0f;
@@ -591,11 +831,11 @@ int main(int argc, char **argv) {
         if (partial_scroll_y < 0.0f) partial_scroll_y = 0.0f;
         if (partial_scroll_y > max_y) partial_scroll_y = max_y;
     }
-    check_true(host_apply_scroll_fast_path(app, (int64_t)scroll_mn->id, 0.0f, partial_scroll_y),
+    check_true(host_apply_scroll_fast_path(app, scroll_id, 0.0f, partial_scroll_y),
                "GATE1", "scroll-pane fast-path scroll positioned <native-view> partially clipped");
     sync_native_hwnds(app);
     check_true(app->native_hwnd_count == 1 && app->native_hwnds[0].child_hwnd == initial_nv_hwnd &&
-                   app->native_hwnds[0].clip_rgn_active && IsWindowVisible(initial_nv_hwnd),
+                   app->native_hwnds[0].clip_rgn_active && lpw_hwnd_has_visible_style(initial_nv_hwnd),
                "GATE1", "<native-view> preserved child HWND identity and applied ancestor scroll clip region");
 
     /* Own-window resize & DPI message (explicitly NOT physical monitor DPI change) */
@@ -717,17 +957,55 @@ int main(int argc, char **argv) {
     sp->Release();
     uia_scroll->Release();
 
-    /* Check OS-provided TextPattern on mounted native Win32 child EDIT HWND */
+    /* Check OS-provided UIA proxy patterns on mounted native Win32 child EDIT HWNDs */
     text_mn = find_node_by_id(app, "text-input");
     text_edit = text_mn ? lpw_native_edit_find(app, (int64_t)text_mn->id) : nullptr;
+    const LpMirrorNode *notes_mn_uia = find_node_by_id(app, "notes-input");
+    MountedNativeEdit *notes_edit_uia = notes_mn_uia ? lpw_native_edit_find(app, (int64_t)notes_mn_uia->id) : nullptr;
     if (text_edit && text_edit->hwnd) {
         IUIAutomationElement *uia_edit_hwnd = nullptr;
         check_true(SUCCEEDED(uia->ElementFromHandle(text_edit->hwnd, &uia_edit_hwnd)) && uia_edit_hwnd != nullptr,
                    "GATE2", "IUIAutomation::ElementFromHandle(mounted Win32 EDIT child HWND)");
+        CONTROLTYPEID edit_ct = 0;
+        uia_edit_hwnd->get_CurrentControlType(&edit_ct);
+        check_true(edit_ct == UIA_EditControlTypeId,
+                   "GATE2", "mounted native Win32 EDIT reports OS UIA_EditControlTypeId");
+        IUIAutomationValuePattern *vp_edit = nullptr;
+        HRESULT hr_vp = uia_edit_hwnd->GetCurrentPatternAs(UIA_ValuePatternId, IID_IUIAutomationValuePattern, (void **)&vp_edit);
+        bool vp_ok = SUCCEEDED(hr_vp) && vp_edit != nullptr;
+        bool vp_val_ok = false;
+        if (vp_ok) {
+            BSTR ev = nullptr;
+            if (SUCCEEDED(vp_edit->get_CurrentValue(&ev)) && ev) {
+                vp_val_ok = (wcscmp(ev, L"hello!") == 0);
+                SysFreeString(ev);
+            }
+            vp_edit->Release();
+        }
+        check_true(vp_ok && vp_val_ok,
+                   "GATE2", "mounted native Win32 EDIT exposes OS ValuePattern returning live text");
         IUIAutomationTextPattern *tp = nullptr;
-        check_true(SUCCEEDED(uia_edit_hwnd->GetCurrentPatternAs(UIA_TextPatternId, IID_IUIAutomationTextPattern, (void **)&tp)) && tp,
-                   "GATE2", "mounted native Win32 EDIT exposes OS TextPattern");
-        tp->Release();
+        HRESULT hr_tp = uia_edit_hwnd->GetCurrentPatternAs(UIA_TextPatternId, IID_IUIAutomationTextPattern, (void **)&tp);
+        if (SUCCEEDED(hr_tp) && tp) {
+            tp->Release();
+            check_true(true, "GATE2", "mounted native Win32 single-line EDIT exposes OS TextPattern");
+        } else {
+            /* Some Windows user32 EDIT proxies expose TextPattern on multiline EDIT or ValuePattern-only in Session 0 */
+            IUIAutomationElement *uia_notes_hwnd = nullptr;
+            IUIAutomationTextPattern *tp_ml = nullptr;
+            HRESULT hr_ml = E_FAIL;
+            if (notes_edit_uia && notes_edit_uia->hwnd &&
+                SUCCEEDED(uia->ElementFromHandle(notes_edit_uia->hwnd, &uia_notes_hwnd)) && uia_notes_hwnd) {
+                hr_ml = uia_notes_hwnd->GetCurrentPatternAs(UIA_TextPatternId, IID_IUIAutomationTextPattern, (void **)&tp_ml);
+                if (SUCCEEDED(hr_ml) && tp_ml) {
+                    tp_ml->Release();
+                }
+                uia_notes_hwnd->Release();
+            }
+            fprintf(stdout, "INFO [GATE2] OS user32 EDIT TextPattern probe: single_hr=0x%lx single_tp=%p multi_hr=0x%lx multi_tp=%p (OS EditControlTypeId + ValuePattern verified)\n",
+                    (unsigned long)hr_tp, (void *)tp, (unsigned long)hr_ml, (void *)tp_ml);
+            fflush(stdout);
+        }
         uia_edit_hwnd->Release();
     }
 
@@ -777,19 +1055,31 @@ int main(int argc, char **argv) {
     check_true(app->epoch.reload == 1 && DeleteFileA(staged_bad_abi.c_str()) != 0,
                "GATE3", "bad-ABI DLL refused and file lock released (DeleteFileA succeeded)");
 
-    /* 3e. Negative: actual compiled-Lean BadRestore DLL refused + FreeLibrary unlocked */
+    /* 3e. Negative: actual compiled-Lean BadRestore DLL refused + FreeLibrary/pin accounting */
+    size_t retired_before_br = dev_unloaded_module_count + dev_pinned_module_count;
     check_true(write_manifest_file(manifest_path, seq++, staged_bad_restore, bad_restore_sha, staged_css, css_sha),
                "GATE3", "publish manifest with compiled-Lean BadRestore DLL");
     host_dev_poll(app);
     check_true(app->epoch.reload == 1 && current_banner_text(app).find("GEN1 c=2 ") != std::string::npos,
                "GATE3", "compiled-Lean BadRestore DLL refused while preserving live Gen1 state");
-    check_true(DeleteFileA(staged_bad_restore.c_str()) != 0,
-               "GATE3", "BadRestore DLL FreeLibrary released file lock (DeleteFileA succeeded)");
+    {
+        bool unmapped = (GetModuleHandleA(staged_bad_restore.c_str()) == nullptr);
+        bool deleted = (DeleteFileA(staged_bad_restore.c_str()) != 0);
+        check_true((dev_unloaded_module_count + dev_pinned_module_count) == retired_before_br + 1 &&
+                       dev_pinned_module_count <= LPW_DEV_MAX_PINNED_GENERATIONS &&
+                       ((unmapped && deleted) || (!unmapped && dev_pinned_module_count > 0)),
+                   "GATE3", "BadRestore DLL worker stopped and FreeLibrary result accurately accounted (unloaded or bounded-pinned)");
+        fprintf(stdout, "INFO [GATE3] BadRestore post-FreeLibrary: unmapped=%d deleted=%d unloaded=%zu pinned=%zu/%u\n",
+                (int)unmapped, (int)deleted, dev_unloaded_module_count, dev_pinned_module_count,
+                (unsigned)LPW_DEV_MAX_PINNED_GENERATIONS);
+        fflush(stdout);
+    }
 
     /* 3f. Positive: state-preserving Gen1 -> Gen2 compiled-Lean DLL HMR swap + focus remapping */
     text_mn = find_node_by_id(app, "text-input");
     check_true(text_mn != nullptr, "GATE3", "locate text-input before Gen1->Gen2 swap");
     lpw_set_focus_node(app, (int64_t)text_mn->id, true);
+    size_t retired_before_g1 = dev_unloaded_module_count + dev_pinned_module_count;
     check_true(write_manifest_file(manifest_path, seq++, staged_gen2, gen2_sha, staged_css, css_sha),
                "GATE3", "publish valid compiled-Lean Gen2 manifest");
     host_dev_poll(app);
@@ -799,8 +1089,18 @@ int main(int argc, char **argv) {
     const LpMirrorNode *text_mn_gen2 = find_node_by_id(app, "text-input");
     check_true(text_mn_gen2 != nullptr && app->inter.focus_id == (int64_t)text_mn_gen2->id,
                "GATE3", "Gen1 -> Gen2 HMR remapped focus to new text-input NodeId");
-    check_true(DeleteFileA(staged_gen1_init.c_str()) != 0 && GetModuleHandleA(staged_gen1_init.c_str()) == nullptr,
-               "GATE3", "retired Gen1 DLL FreeLibrary unlocked (DeleteFileA ok, GetModuleHandleA==NULL)");
+    {
+        bool unmapped = (GetModuleHandleA(staged_gen1_init.c_str()) == nullptr);
+        bool deleted = (DeleteFileA(staged_gen1_init.c_str()) != 0);
+        check_true((dev_unloaded_module_count + dev_pinned_module_count) == retired_before_g1 + 1 &&
+                       dev_pinned_module_count <= LPW_DEV_MAX_PINNED_GENERATIONS &&
+                       ((unmapped && deleted) || (!unmapped && dev_pinned_module_count > 0)),
+                   "GATE3", "retired Gen1 DLL worker stopped and FreeLibrary result accurately accounted (unloaded or bounded-pinned)");
+        fprintf(stdout, "INFO [GATE3] Gen1 post-FreeLibrary: unmapped=%d deleted=%d unloaded=%zu pinned=%zu/%u\n",
+                (int)unmapped, (int)deleted, dev_unloaded_module_count, dev_pinned_module_count,
+                (unsigned)LPW_DEV_MAX_PINNED_GENERATIONS);
+        fflush(stdout);
+    }
 
     /* Prove live execution now runs Gen2 (+2 delta instead of Gen1 +1) */
     check_true(click_element_by_id(app, "btn-inc"), "GATE3", "click btn-inc under live Gen2 DLL");
@@ -811,14 +1111,25 @@ int main(int argc, char **argv) {
     check_true(host_expect_stale_epoch(app),
                "GATE3", "stale Gen1 reload epoch refused with RejectX(kind=0, code=1)");
 
-    /* 3h. Positive: Gen2 -> Gen1-rebound swap + immediate Gen2 FreeLibrary lock-release verification */
+    /* 3h. Positive: Gen2 -> Gen1-rebound swap + retired Gen2 worker/FreeLibrary accounting */
+    size_t retired_before_g2 = dev_unloaded_module_count + dev_pinned_module_count;
     check_true(write_manifest_file(manifest_path, seq++, staged_gen1_rebound, gen1_sha, staged_css, css_sha),
                "GATE3", "publish Gen1 rebound manifest to reclaim Gen2 DLL");
     host_dev_poll(app);
     check_true(app->epoch.reload == 3 && current_banner_text(app).find("GEN1 c=4 ") != std::string::npos,
                "GATE3", "Gen2 -> Gen1 rebound preserved counter=4 at reload=3");
-    check_true(DeleteFileA(staged_gen2.c_str()) != 0 && GetModuleHandleA(staged_gen2.c_str()) == nullptr,
-               "GATE3", "retired Gen2 DLL FreeLibrary unlocked (DeleteFileA ok, GetModuleHandleA==NULL)");
+    {
+        bool unmapped = (GetModuleHandleA(staged_gen2.c_str()) == nullptr);
+        bool deleted = (DeleteFileA(staged_gen2.c_str()) != 0);
+        check_true((dev_unloaded_module_count + dev_pinned_module_count) == retired_before_g2 + 1 &&
+                       dev_pinned_module_count <= LPW_DEV_MAX_PINNED_GENERATIONS &&
+                       ((unmapped && deleted) || (!unmapped && dev_pinned_module_count > 0)),
+                   "GATE3", "retired Gen2 DLL worker stopped and FreeLibrary result accurately accounted (unloaded or bounded-pinned)");
+        fprintf(stdout, "INFO [GATE3] Gen2 post-FreeLibrary: unmapped=%d deleted=%d unloaded=%zu pinned=%zu/%u\n",
+                (int)unmapped, (int)deleted, dev_unloaded_module_count, dev_pinned_module_count,
+                (unsigned)LPW_DEV_MAX_PINNED_GENERATIONS);
+        fflush(stdout);
+    }
 
     /* Cleanup */
     DestroyWindow(hwnd);

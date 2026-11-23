@@ -111,6 +111,11 @@ def mkActionButton (idStr labelStr classStr : String) (action : Action) (enabled
     [(.position 0, .text labelStr)]
 
 def renderView (genTag : String) (s : State) : View Action Nat :=
+  let textErr : Option String :=
+    if s.textVal.startsWith "ERR:" then
+      some "Validation error: value cannot start with ERR and must stay clear of the next input control"
+    else
+      none
   let scrollChildren : List (ChildAddress × View Action Nat) :=
     let base : List (ChildAddress × View Action Nat) :=
       [ (.position 0, .element
@@ -119,17 +124,29 @@ def renderView (genTag : String) (s : State) : View Action Nat :=
             a11y := { id := some "scroll-top" } }
           []),
         (.position 1, .element
+          { content := .input
+              { value := "scroll-field"
+                field := 5
+                error := textErr
+                placeholder := "Scrolled field"
+                mode := .singleLine
+                inputType := .text }
+            label := "Scrolled validation field"
+            presentation := { className := "field-input", dataAttrs := [("id", "scroll-err-input")] }
+            a11y := { id := some "scroll-err-input", ariaLabel := some "Scrolled validation field", tabIndex := some 0 } }
+          []),
+        (.position 2, .element
           { content := .container .div
             presentation := { className := "scroll-tall" } }
           [(.position 0, .text "Tall scroll spacer")]),
-        (.position 2, .element
+        (.position 3, .element
           { content := .text .p "Scroll marker bottom"
             presentation := { className := "scroll-item" }
             a11y := { id := some "scroll-bottom" } }
           []) ]
     if s.showNativeView then
       base ++
-        [ (.position 3, .element
+        [ (.position 4, .element
             { content := .nativeView
                 { viewType := "win32-probe"
                   properties := [("tag", .string genTag), ("counter", .integer (Int.ofNat s.counter))] }
@@ -166,6 +183,7 @@ def renderView (genTag : String) (s : State) : View Action Nat :=
         { content := .input
             { value := s.textVal
               field := 1
+              error := textErr
               placeholder := "Type here"
               mode := .singleLine
               inputType := .text }
@@ -407,9 +425,9 @@ theorem decodeState_encodeState (s : State) (hb : StateWithinBounds s) :
   have hNvR : natWidth (boolToNat s.showNativeView) < 2^32 := by unfold natWidthCap at hNv; omega
   have hComR : natWidth s.commits < 2^32 := by unfold natWidthCap at hCom; omega
   unfold decodeState encodeState
-  rw [list_array]
+  dsimp only
   let emptyCur : Cursor := ⟨[], 0, rfl⟩
-  have hCurEq : (⟨encodeStateBytes s, (encodeStateBytes s).length, rfl⟩ : Cursor) =
+  have hCurEq : (⟨toList (toArray (encodeStateBytes s)), (toList (toArray (encodeStateBytes s))).length, rfl⟩ : Cursor) =
       prepend checkpointMagic
         (prepend (natBytes s.counter)
           (prepend (natBytes s.enterCount)
@@ -420,7 +438,7 @@ theorem decodeState_encodeState (s : State) (hb : StateWithinBounds s) :
                     (prepend (natBytes (boolToNat s.showNativeView))
                       (prepend (natBytes s.commits) emptyCur)))))))) := by
     apply cursor_ext
-    simp [encodeStateBytes, prepend, emptyCur, List.append_assoc]
+    simp [list_array, encodeStateBytes, prepend, emptyCur, List.append_assoc]
   rw [hCurEq]
   have hMagicLen : checkpointMagic.length = 4 := rfl
   have hTake := hMagicLen ▸ take_bytes_roundtrip checkpointMagic

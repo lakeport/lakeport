@@ -338,10 +338,14 @@ static void discard_device_resources(HostApp *app) {
         app->hwnd_rt->Release();
         app->hwnd_rt = NULL;
     }
+    if (app->dc_rt) {
+        app->dc_rt->Release();
+        app->dc_rt = NULL;
+    }
 }
 
 static void create_device_resources(HostApp *app) {
-    if (app->hwnd_rt || !app->hwnd) return;
+    if (app->hwnd_rt || app->dc_rt || !app->hwnd) return;
     RECT rc;
     GetClientRect(app->hwnd, &rc);
     UINT32 w = (rc.right > rc.left) ? (UINT32)(rc.right - rc.left) : 1u;
@@ -350,10 +354,36 @@ static void create_device_resources(HostApp *app) {
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
         (float)app->dpi, (float)app->dpi);
-    app->d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(app->hwnd, size), &app->hwnd_rt);
+    D2D1_HWND_RENDER_TARGET_PROPERTIES hprops = D2D1::HwndRenderTargetProperties(app->hwnd, size);
+    HRESULT hr = app->d2d->CreateHwndRenderTarget(props, hprops, &app->hwnd_rt);
+    if (FAILED(hr) || !app->hwnd_rt) {
+        props.type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
+        HRESULT hr_sw = app->d2d->CreateHwndRenderTarget(props, hprops, &app->hwnd_rt);
+        if (FAILED(hr_sw) || !app->hwnd_rt) {
+            D2D1_RENDER_TARGET_PROPERTIES dc_props = D2D1::RenderTargetProperties(
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+                (float)app->dpi, (float)app->dpi,
+                D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
+                D2D1_FEATURE_LEVEL_DEFAULT);
+            HRESULT hr_dc = app->d2d->CreateDCRenderTarget(&dc_props, &app->dc_rt);
+            if (FAILED(hr_dc) || !app->dc_rt) {
+                fprintf(stderr,
+                        LPW_LOG_PREFIX "CreateHwndRenderTarget/CreateDCRenderTarget failed: default=0x%08lx software=0x%08lx dc=0x%08lx\n",
+                        (unsigned long)hr, (unsigned long)hr_sw, (unsigned long)hr_dc);
+            } else {
+                fprintf(stderr,
+                        LPW_LOG_PREFIX "CreateHwndRenderTarget unavailable (default=0x%08lx software=0x%08lx); using software ID2D1DCRenderTarget fallback\n",
+                        (unsigned long)hr, (unsigned long)hr_sw);
+            }
+        }
+    }
     if (app->hwnd_rt) {
         app->hwnd_rt->SetDpi((float)app->dpi, (float)app->dpi);
         lpw_configure_text_rendering(app->hwnd_rt, lp_dwrite_factory(app->measurer));
+    } else if (app->dc_rt) {
+        app->dc_rt->SetDpi((float)app->dpi, (float)app->dpi);
+        lpw_configure_text_rendering(app->dc_rt, lp_dwrite_factory(app->measurer));
     }
 }
 
@@ -369,16 +399,51 @@ static void on_paint(HostApp *app) {
     PAINTSTRUCT ps;
     BeginPaint(app->hwnd, &ps);
     create_device_resources(app);
-    if (app->hwnd_rt) {
+    ID2D1RenderTarget *rt = app->hwnd_rt ? (ID2D1RenderTarget *)app->hwnd_rt : (ID2D1RenderTarget *)app->dc_rt;
+    bool rt_ready = (rt != NULL);
+    HDC mem_dc = NULL;
+    HBITMAP mem_bmp = NULL;
+    HGDIOBJ old_bmp = NULL;
+    RECT crc = {0, 0, 1, 1};
+    if (rt_ready && !app->hwnd_rt && app->dc_rt) {
+        GetClientRect(app->hwnd, &crc);
+        if (crc.right <= crc.left) crc.right = crc.left + 1;
+        if (crc.bottom <= crc.top) crc.bottom = crc.top + 1;
+        BITMAPINFO bmi = {};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = crc.right - crc.left;
+        bmi.bmiHeader.biHeight = -(crc.bottom - crc.top);
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void *bits = NULL;
+        mem_dc = CreateCompatibleDC(NULL);
+        mem_bmp = mem_dc ? CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
+        if (!mem_dc || !mem_bmp) {
+            fprintf(stderr, LPW_LOG_PREFIX "CreateDIBSection fallback failed (%lu)\n", (unsigned long)GetLastError());
+            rt_ready = false;
+        } else {
+            old_bmp = SelectObject(mem_dc, mem_bmp);
+            HRESULT hr_bind = app->dc_rt->BindDC(mem_dc, &crc);
+            if (FAILED(hr_bind)) {
+                fprintf(stderr, LPW_LOG_PREFIX "ID2D1DCRenderTarget::BindDC failed: 0x%08lx\n", (unsigned long)hr_bind);
+                rt_ready = false;
+            }
+        }
+    }
+    if (rt_ready) {
         LpwPaintCtx pc;
         /* Full-window D2D clear is required by ID2D1HwndRenderTarget, but dirty_rect allows
          * render_d2d.cpp to clip/cull non-intersecting subtrees when partial updates arrive. */
-        fill_paint_ctx(app, &pc, app->hwnd_rt, now_ms(), NULL);
-        app->hwnd_rt->BeginDraw();
+        fill_paint_ctx(app, &pc, rt, now_ms(), NULL);
+        rt->BeginDraw();
         const bool painted = lpw_render_scene(&pc, app->vp.width_px, app->vp.height_px);
-        HRESULT hr = app->hwnd_rt->EndDraw();
+        HRESULT hr = rt->EndDraw();
         app->has_anim_imgs = pc.has_animated_images;
         if (painted && SUCCEEDED(hr)) {
+            if (mem_dc && ps.hdc) {
+                BitBlt(ps.hdc, 0, 0, crc.right - crc.left, crc.bottom - crc.top, mem_dc, 0, 0, SRCCOPY);
+            }
             app->frames_painted++;
             app->dirty_flags &= ~LPW_DIRTY_PAINT;
         }
@@ -392,6 +457,11 @@ static void on_paint(HostApp *app) {
             discard_device_resources(app);
             InvalidateRect(app->hwnd, NULL, FALSE);
         }
+    }
+    if (mem_dc) {
+        if (old_bmp) SelectObject(mem_dc, old_bmp);
+        if (mem_bmp) DeleteObject(mem_bmp);
+        DeleteDC(mem_dc);
     }
     EndPaint(app->hwnd, &ps);
     ensure_frame_timer(app);

@@ -387,50 +387,50 @@ static void on_mouse_down(HostApp *app, float x, float y, bool dblclk, WPARAM wp
 }
 
 static void on_mouse_up(HostApp *app, float x, float y, WPARAM wp) {
-    HOST_READ(app);
-    if (!host_reader) return;
-    if (GetCapture() == app->hwnd) ReleaseCapture();
-    app->mouse_down = false;
-    int64_t pressed_id = app->inter.active_id;
-    app->inter.active_id = -1;
-
-    uint32_t gen = lp_native_frame_generation(host_frame(app));
     {
-        LpElementEvent pev = {};
-        pev.kind = LP_EVENT_POINTER_UP;
-        pev.data.pointer.pointer_id = 1u;
-        pev.data.pointer.x = lpw_milli(app, x);
-        pev.data.pointer.y = lpw_milli(app, y);
-        pev.data.pointer.buttons = lpw_mouse_buttons_mask(wp);
-        pev.data.pointer.pressure = 0u;
-        pev.data.pointer.modifiers = lpw_current_modifiers();
-        lpw_deliver_at(app, x, y, &pev, gen);
-    }
+        HOST_READ(app);
+        if (!host_reader) return;
+        if (GetCapture() == app->hwnd) ReleaseCapture();
+        app->mouse_down = false;
+        int64_t pressed_id = app->inter.active_id;
+        app->inter.active_id = -1;
 
-    if (app->inter.dragging_id != -1) {
-        const LpLayoutNode *dz = lp_styled_doc_hit_drop_zone(host_doc(app), x, y);
-        uint32_t payload_id = app->drag_payload_id;
-        app->inter.dragging_id = -1;
-        app->inter.drop_over_id = -1;
-        app->drag_candidate = false;
-        if (dz) {
-            LpByteBuf p;
-            lp_buf_init(&p);
-            if (lp_codec_encode_drag_drop(payload_id, dz->drop_zone_id, &p)) {
-                host_send_named(app, LP_NAMED_DRAG_DROP, p.data, p.len);
+        uint32_t gen = lp_native_frame_generation(host_frame(app));
+        {
+            LpElementEvent pev = {};
+            pev.kind = LP_EVENT_POINTER_UP;
+            pev.data.pointer.pointer_id = 1u;
+            pev.data.pointer.x = lpw_milli(app, x);
+            pev.data.pointer.y = lpw_milli(app, y);
+            pev.data.pointer.buttons = lpw_mouse_buttons_mask(wp);
+            pev.data.pointer.pressure = 0u;
+            pev.data.pointer.modifiers = lpw_current_modifiers();
+            lpw_deliver_at(app, x, y, &pev, gen);
+        }
+
+        if (app->inter.dragging_id != -1) {
+            const LpLayoutNode *dz = lp_styled_doc_hit_drop_zone(host_doc(app), x, y);
+            uint32_t payload_id = app->drag_payload_id;
+            app->inter.dragging_id = -1;
+            app->inter.drop_over_id = -1;
+            app->drag_candidate = false;
+            if (dz) {
+                LpByteBuf p;
+                lp_buf_init(&p);
+                if (lp_codec_encode_drag_drop(payload_id, dz->drop_zone_id, &p)) {
+                    host_send_named(app, LP_NAMED_DRAG_DROP, p.data, p.len);
+                    host_process_queued_work(app, false);
+                }
+                lp_buf_free(&p);
+            }
+        } else {
+            app->drag_candidate = false;
+            const LpLayoutNode *hit = lpw_click_target(app, x, y);
+            if (hit && hit->enabled && hit->id >= 0 && (pressed_id == -1 || pressed_id == hit->id)) {
+                host_send_press(app, (uint32_t)hit->id);
                 host_process_queued_work(app, false);
             }
-            lp_buf_free(&p);
         }
-        host_mark_layout_dirty(app);
-        host_relayout_and_redraw(app);
-        return;
-    }
-    app->drag_candidate = false;
-    const LpLayoutNode *hit = lpw_click_target(app, x, y);
-    if (hit && hit->enabled && hit->id >= 0 && (pressed_id == -1 || pressed_id == hit->id)) {
-        host_send_press(app, (uint32_t)hit->id);
-        host_process_queued_work(app, false);
     }
     host_mark_layout_dirty(app);
     host_relayout_and_redraw(app);

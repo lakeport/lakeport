@@ -1,6 +1,7 @@
 /* Actual host install path and canonical codecs, synthetic ABI packet transport.
  * No Lean application execution or OS network conformance claim. */
 #define LAKEPORT_HOST_NO_MAIN 1
+#define LAKEPORT_HOST_NO_BUILTIN_RUNTIME 1
 #include "lakeport_windows_host.cpp"
 #include <assert.h>
 static uint8_t input[128];
@@ -17,6 +18,23 @@ uint32_t lp_public_len(uint32_t h,uint32_t t){(void)h;(void)t;assert(packet.len<
 uint32_t lp_held_len(uint32_t h,uint32_t t){(void)h;(void)t;return (uint32_t)held_packet.len;}
 uintptr_t lp_public_buf(uint32_t h,uint32_t t){(void)h;(void)t;return (uintptr_t)packet.data;}
 uintptr_t lp_held_buf(uint32_t h,uint32_t t){(void)h;(void)t;return (uintptr_t)held_packet.data;}
+static LpDevRuntimeApi make_test_runtime_api(void){
+ LpDevRuntimeApi api={};
+ api.module_abi=LP_DEV_MODULE_ABI;
+ api.struct_bytes=sizeof(LpDevRuntimeApi);
+ api.reserve=lp_reserve;
+ api.in_cap=lp_in_cap;
+ api.public_cap=lp_public_cap;
+ api.held_cap=lp_held_cap;
+ api.in_buf=lp_in_buf;
+ api.dispatch=lp_dispatch;
+ api.call_token=lp_call_token;
+ api.public_len=lp_public_len;
+ api.held_len=lp_held_len;
+ api.public_buf=lp_public_buf;
+ api.held_buf=lp_held_buf;
+ return api;
+}
 static void make_packet(unsigned mode,bool release){
  uint32_t header[]={1,0,42,1,1,8,99,3,1,0,1,99,mode?(mode==3?2u:1u):0u,0,0,0,1,0};
  uint32_t id[]={2};LpSpanStr text={"candidate",9};
@@ -76,8 +94,9 @@ static void config_tests(){
 }
 int main(void){
  config_tests();
+ const LpDevRuntimeApi test_api = make_test_runtime_api();
  for(unsigned malformed=0;malformed<8;malformed++){
-  HostApp app={0};app.runtime_handle=1;app.cfg.headless=true;app.pub_cap=4096;
+  HostApp app={0};app.runtime=&test_api;app.runtime_handle=1;app.cfg.headless=true;app.pub_cap=4096;
   app.epoch=LpEpoch{42,1,1};app.generation=7;app.delivery_commit=10;app.next_seq=2;
   lp_mirror_init(&app.mirror);app.mirror.generation=7;
   char err[128];LpReplyOp create={};create.kind=LP_OP_CREATE_TEXT;create.id=1;create.value=(char*)"old";create.value_len=3;

@@ -12,10 +12,13 @@
 #     every .olean SHA-256, receipted tools & upstream .oleans, emitted-C digest list,
 #     and current HEAD lakeport.h / lakeport_runtime.c hashes
 #   - Live remote Windows COFF cache & toolchain verification via verify_windows_provenance.py:
-#     never trusts manifest.json alone; reads and hashes actual on-disk
-#     libComponentEntry2Closure.a (including COFF ar magic and exact llvm-ar t member set),
-#     libStd.a, inputs.sha256, live toolchain binaries/includes/archives, compile_flags,
-#     leanc_equivalence, public_header_sha256, runtime_source_sha256, and recomputed cache_key
+#     never trusts manifest.json alone and never treats shared `!<arch>\n` ar container magic/hash
+#     as proof of object target or compiler execution; inspects actual on-disk
+#     libComponentEntry2Closure.a bytes/SHA-256, ar container magic, exact llvm-ar t member set,
+#     and actual per-member COFF / COFF-bigobj AMD64 (0x8664) object headers bound to archive
+#     SHA-256 and inspector SHA-256, plus libStd.a, inputs.sha256, live toolchain binaries/includes/
+#     archives, compile_flags, leanc_equivalence, public_header_sha256, runtime_source_sha256, and
+#     recomputed cache_key
 #   - Strict #print axioms allowlist audit ({propext, Classical.choice, Quot.sound} only
 #     across all 11 required conformance theorems)
 #   - Single-export PE DLL isolation (dumpbin //exports == lp_dev_module_api)
@@ -83,9 +86,15 @@ LP_C="${REPO_ROOT}/packages/lakeport-web/host/lakeport_runtime.c"
 [[ -f "${LP_H}" && -f "${LP_C}" ]] || die "missing lakeport.h / lakeport_runtime.c"
 LP_H_SHA="$(sha256sum "${LP_H}" | awk '{print $1}')"
 LP_C_SHA="$(sha256sum "${LP_C}" | awk '{print $1}')"
+LAYOUT_C="${REPO_ROOT}/packages/lakeport-desktop/linux/layout_native.c"
+RENDER_D2D="${WIN_DIR}/render_d2d.cpp"
+LAYOUT_C_SHA="$(sha256sum "${LAYOUT_C}" | awk '{print $1}')"
+RENDER_D2D_SHA="$(sha256sum "${RENDER_D2D}" | awk '{print $1}')"
 log "HEAD=${HEAD_SHA}"
 log "lakeport.h sha256=${LP_H_SHA}"
 log "lakeport_runtime.c sha256=${LP_C_SHA}"
+log "layout_native.c sha256=${LAYOUT_C_SHA}"
+log "render_d2d.cpp sha256=${RENDER_D2D_SHA}"
 
 RUN_ID="run-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 STAGE="$(mktemp -d "${LOCAL_TMP_ROOT}/stage.${RUN_ID}.XXXXXX")"
@@ -179,11 +188,22 @@ else
 fi
 EOS
 
-MEM_SUMMARY="$(python3 - "${REMOTE_PROBE_RAW}" "${REMOTE_PROBE_JSON}" <<'PY'
+REMOTE_ARCHIVE_COPY="${STAGE}/remote-closure-archive.a"
+MEMBER_INSP_JSON="${STAGE}/member-inspection.json"
+if grep -q '^EXISTS=1$' "${REMOTE_PROBE_RAW}"; then
+  if "${SSH[@]}" "cat '${REMOTE_CACHE}/libComponentEntry2Closure.a'" > "${REMOTE_ARCHIVE_COPY}" 2>/dev/null && [[ -s "${REMOTE_ARCHIVE_COPY}" ]]; then
+    python3 "${VERIFIER}" inspect-coff-archive \
+      --archive "${REMOTE_ARCHIVE_COPY}" \
+      --out-json "${MEMBER_INSP_JSON}" >/dev/null || true
+  fi
+  rm -f "${REMOTE_ARCHIVE_COPY}"
+fi
+
+MEM_SUMMARY="$(python3 - "${REMOTE_PROBE_RAW}" "${REMOTE_PROBE_JSON}" "${MEMBER_INSP_JSON}" <<'PY'
 import json, sys
 from pathlib import Path
 
-raw_path, out_path = map(Path, sys.argv[1:3])
+raw_path, out_path, insp_path = map(Path, sys.argv[1:4])
 raw = raw_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
 
 sections: dict[str, list[str]] = {}
@@ -223,6 +243,13 @@ if manifest_text:
 inputs_lines = [l for l in sections.get("INPUTS_SHA256", []) if l.strip()]
 inputs_text = ("\n".join(inputs_lines) + "\n") if inputs_lines else ""
 
+member_inspection = None
+if insp_path.is_file():
+    try:
+        member_inspection = json.loads(insp_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        member_inspection = None
+
 arch_kv = parse_kv(sections.get("CLOSURE_ARCHIVE", []))
 members = [l.strip() for l in sections.get("ARCHIVE_MEMBERS", []) if l.strip()]
 arch_obj = {
@@ -231,6 +258,7 @@ arch_obj = {
     "sha256": arch_kv.get("SHA256"),
     "ar_magic_hex": arch_kv.get("AR_MAGIC_HEX"),
     "members": members if arch_kv.get("EXISTS") == "1" else None,
+    "member_inspection": member_inspection,
 }
 
 libstd_kv = parse_kv(sections.get("LIBSTD", []))
@@ -273,6 +301,11 @@ read -r MEM_TOTAL_MIB MEM_FREE_MIB <<< "${MEM_SUMMARY}"
 log "remote=${REMOTE_HOST} MemTotal=${MEM_TOTAL_MIB}MiB MemFree=${MEM_FREE_MIB}MiB RequiredMinFree=${MIN_FREE_MIB}MiB"
 
 CACHE_OK=0
+cp -f "${LOCAL_PROV_JSON}" "${OUT_DIR}/${RUN_ID}.local-provenance.json"
+cp -f "${REMOTE_PROBE_JSON}" "${OUT_DIR}/${RUN_ID}.remote-probe.json"
+if [[ -f "${MEMBER_INSP_JSON}" ]]; then
+  cp -f "${MEMBER_INSP_JSON}" "${OUT_DIR}/${RUN_ID}.member-inspection.json"
+fi
 if CACHE_VERDICT="$(python3 "${VERIFIER}" verify-remote-cache \
       --local-prov "${LOCAL_PROV_JSON}" \
       --remote-probe "${REMOTE_PROBE_JSON}" 2>&1)"; then
@@ -381,11 +414,11 @@ echo "INFO [TOOLCHAIN] clang=$("${CC}" --version | head -n1)"
 export LEAN_PATH="${WW}/olean;${WW}/closure-lib;${TCW}/lib/lean"
 for mod in WindowsConformanceShared WindowsConformanceGen1 WindowsConformanceGen2 WindowsConformanceBadRestore; do
   check_ram "lean ${mod}"
-  "${LEAN}" -o "${WW}/olean/${mod}.olean" -c "${WW}/c-gen/${mod}.c" "${WW}/lean/${mod}.lean"
+  "${LEAN}" --root="${WW}/lean" -o "${WW}/olean/${mod}.olean" -c "${WW}/c-gen/${mod}.c" "${WW}/lean/${mod}.lean"
 done
 
 check_ram "lean WindowsConformanceProofAudit"
-"${LEAN}" "${WW}/lean/WindowsConformanceProofAudit.lean" > axioms-audit.txt 2>&1
+"${LEAN}" --root="${WW}/lean" "${WW}/lean/WindowsConformanceProofAudit.lean" > axioms-audit.txt 2>&1
 cat axioms-audit.txt
 # Fast remote fail-closed allowlist guard (authoritative verification also runs locally via verify_windows_provenance.py)
 if grep -E "sorryAx|ofReduceBool|trustCompiler|error:|warning:" axioms-audit.txt; then
@@ -482,9 +515,11 @@ for f in lakeport-desktop/windows/render_d2d.cpp lakeport-desktop/windows/svg_d2
   "${CC}" "${HOST_CFLAGS[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter -Wno-missing-field-initializers \
     -c "$f" -o "obj/host/$(basename "$f" .cpp).o"
 done
-check_ram "clang win32_conformance_driver.cpp"
-"${CC}" "${HOST_CFLAGS[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter -Wno-missing-field-initializers \
-  -c driver/win32_conformance_driver.cpp -o obj/host/win32_conformance_driver.o
+check_ram "cl win32_conformance_driver.cpp"
+env INCLUDE="${MSVC}/include;${KI}/ucrt;${KI}/um;${KI}/shared" \
+  "${CL}" -nologo -c -std:c++17 -EHsc -MD -O2 -DLAKEPORT_MSVC_STL_RUNTIME=1 -D_CRT_SECURE_NO_WARNINGS -Dssize_t=ptrdiff_t \
+  -I host -I lakeport-host -I lakeport-desktop/windows/runtime -I lakeport-desktop/linux -I lakeport-desktop/windows \
+  driver/win32_conformance_driver.cpp -Foobj/host/win32_conformance_driver.o
 
 check_ram "link win32_conformance_driver.exe"
 "${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -pthread -Wl,--gc-sections \
@@ -495,7 +530,7 @@ check_ram "link win32_conformance_driver.exe"
   obj/host/lp2_win_msvc_compat.o obj/host/module_loader.o \
   -L "${TCW}/lib" -lc++ -lc++abi -lunwind \
   -lpsapi -luser32 -ladvapi32 -lws2_32 -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -lbcrypt -lm \
-  -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lvcruntime \
+  -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lmsvcprt -lvcruntime \
   "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a" "${TCW}/lib/libmingwex.a" \
   -L "${KL}" -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lwinhttp
 
@@ -518,6 +553,7 @@ EOS
 
 # Authoritative local allowlist verification of the remote #print axioms transcript
 "${SSH[@]}" "cat '${REMOTE_DIR}/axioms-audit.txt'" | tr -d '\r' > "${AXIOMS_LOCAL}"
+"${SSH[@]}" "cat '${REMOTE_DIR}/dist/conformance_frame.png'" > "${OUT_DIR}/${RUN_ID}.conformance_frame.png"
 python3 "${VERIFIER}" verify-axiom-audit --audit-file "${AXIOMS_LOCAL}"
 
 log "conformance run finished; receipt log: ${REMOTE_LOG}"

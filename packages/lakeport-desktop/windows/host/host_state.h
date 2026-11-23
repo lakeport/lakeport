@@ -180,6 +180,7 @@ typedef struct HostApp {
     /* Direct2D */
     ID2D1Factory          *d2d;
     ID2D1HwndRenderTarget *hwnd_rt;
+    ID2D1DCRenderTarget   *dc_rt;
     IWICImagingFactory    *wic;
 
     /* Win32 window */

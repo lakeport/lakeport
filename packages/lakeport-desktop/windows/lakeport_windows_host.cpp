@@ -123,7 +123,7 @@ failed:
 }
 
 static void queue_timer(HostApp *app, uint64_t req_id, uint32_t delay_ms) {
-    (void)queue_effect_req;
+    (void)&queue_effect_req;
     if (app->pending_timer_count == app->pending_timer_cap) {
         if(app->pending_timer_cap>SIZE_MAX/2/sizeof(PendingTimer)){app->terminal=true;return;}
         size_t nc = app->pending_timer_cap ? app->pending_timer_cap * 2 : 16;
@@ -637,16 +637,16 @@ static bool lpw_compute_ancestor_clip_px(const HostApp *app, const LpLayoutNode 
     for (const LpLayoutNode *p = n->parent; p; p = p->parent) {
         LpOverflow ox = lp_layout_used_overflow_x(p);
         LpOverflow oy = lp_layout_used_overflow_y(p);
-        if (ox == LP_OVF_VISIBLE && oy == LP_OVF_VISIBLE) continue;
+        if (ox == LP_OVERFLOW_VISIBLE && oy == LP_OVERFLOW_VISIBLE) continue;
         float pox = 0.0f, poy = 0.0f;
         lp_styled_doc_viewport_origin(p, &pox, &poy);
-        if (ox != LP_OVF_VISIBLE) {
+        if (ox != LP_OVERFLOW_VISIBLE) {
             int pl = (int)floorf(pox * sc);
             int pr = (int)ceilf((pox + p->width) * sc);
             if (pl > cl) cl = pl;
             if (pr < cr) cr = pr;
         }
-        if (oy != LP_OVF_VISIBLE) {
+        if (oy != LP_OVERFLOW_VISIBLE) {
             int pt = (int)floorf(poy * sc);
             int pb = (int)ceilf((poy + p->height) * sc);
             if (pt > ct) ct = pt;
@@ -992,6 +992,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             app->dpi = HIWORD(wp);
             app->scale = (float)app->dpi / 96.0f;
             if (app->hwnd_rt) app->hwnd_rt->SetDpi((float)app->dpi, (float)app->dpi);
+            if (app->dc_rt) app->dc_rt->SetDpi((float)app->dpi, (float)app->dpi);
             RECT *r = (RECT *)lp;
             SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);

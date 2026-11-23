@@ -5152,13 +5152,15 @@ static void paint_node_inner(Painter *p, const LpLayoutNode *n, const D2D1_MATRI
             LpComputedStyle *es = (LpComputedStyle *)malloc(sizeof(LpComputedStyle));
             if (es) {
                 lp_computed_style_init(es);
-                es->font_size = cs->font_size * 0.8125f;
-                es->font_weight = 500;
+                float base_fs = (cs->font_size > 0.0f && isfinite(cs->font_size)) ? cs->font_size : 16.0f;
+                es->font_size = base_fs * 0.8125f;
+                es->font_weight = 400;
                 es->line_height_kind = LP_LH_NUMBER;
                 es->line_height = 1.3f;
                 free(es->font_family);
                 es->font_family = cs->font_family ? _strdup(cs->font_family) : NULL;
-                paint_text(p, n->error_text, es, 0xFFDC2626u, 0.0f, box_h + 3.0f, w, n->error_height, false);
+                paint_text(p, n->error_text, es, 0xFFDC2626u, 0.0f, box_h + 3.0f, w,
+                           fmaxf_(0.0f, n->error_height - 3.0f), false);
                 lp_computed_style_free(es);
                 free(es);
             }

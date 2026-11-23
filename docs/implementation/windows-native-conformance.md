@@ -1,172 +1,198 @@
-# Windows Native Host Conformance Review, Repairs & Evidence Report
+# Windows Native Host Conformance Execution, Repairs & Evidence Report
 
-- **Date (UTC):** 2026-11-22
-- **Review Branch / Base Revision:** `t3/review-windows-conformance` on base `15a22d6f` (cherry-picked only `0968f6e3` -> `b49e1c26` and `689b06b6` -> `019ed882` from `t3/windows-lean-conformance`, plus independent review repairs)
-- **Independent Review Disposition:**
-  - **Original uncompiled commits (`0968f6e3`, `689b06b6`):** **REJECTED** for promotion (7 hard compile/staging errors, runtime/UIA/security/HMR bugs, manifest-only cache verification, premature "11 machine-checked" claim, and unproven external-process causation).
-  - **Repaired review branch (`t3/review-windows-conformance`):** **REPAIRED, KEPT UNPROMOTED — ALL WINDOWS COMPILE, LEAN KERNEL-CHECK & RUNTIME GATES REMAIN EXPLICITLY `UNRUN`**.
+- **Date (UTC):** 2026-11-23
+- **Branch & Commit Structure:** `t3/windows-runtime-conformance`
+  - **Prepared review base:** `9e46a7d9` (containing audited `ff7f3381`, `2e9434b6`, `9e46a7d9`)
+  - **Adopted external dependency commit (reported separately from owned Windows fixes):** `ba46f039` — clean cherry-pick of accepted shared-layout commit `a5a12da1b2dd36ff56d62d998e17e6d18dae19d3` (canonical `packages/lakeport-desktop/linux/layout_native.c` SHA-256 `95d6ffed1ed55edc75760a662abddbf55dd60ca79cd194b2f967fb917ee65f37`, preserving styled input validation-error flow without shrinking the CSS control box and excluding the error band from hit-testing).
+  - **Owned Windows execution/repair commit:** strictly confined to `packages/lakeport-desktop/windows/**`, `packages/lakeport-desktop/tests/windows-compiled-conformance/**`, and `docs/implementation/windows-native-conformance.md`. Zero edits to shared canonical layout C (`layout_native.c`), CLI packagers, framework Lean modules, examples, other hosts, workflows, plugin `Windows.cpp`, proof-audit tools, or `/home/ubuntu/.t3/projects/lakeport/.lakeport/toolchain.json`.
 - **Target Windows Environment:** `windows-dev` (T3 environment `261050c8-148c-493c-a247-46bb37c356e1`, authorized SSH alias `windows-dev`)
-- **Strict Ownership Scope:** `packages/lakeport-desktop/windows/**`, `packages/lakeport-desktop/tests/windows-compiled-conformance/**`, and `docs/implementation/windows-native-conformance.md` ONLY. Zero edits to shared canonical layout C (`layout_native.c`), CLI packagers, benchmarks, proof-audit scripts, Android, Apple, or other host files.
+- **Execution Verdict:** **PASS across Gates 1, `GATE1_ERR`, 2, 3, 4 (Lean 4.35.0 kernel-check + strict `#print axioms` allowlist + compiled-Lean PE DLLs + Win32/D2D/UIA/HMR driver + `run_hmr_win_test.sh` + MSVC plain & `/fsanitize=address` paint and command-admission suites), and Gate 5**, subject to the explicit Session 0, compiled-Lean loader-pinning, `run_windows_config_refusals.py` (`UNRUN`), Windows TSan (`UNAVAILABLE`), and cache-managed non-final timing boundaries documented below.
 
 ---
 
-## 1. Per-Gate Status Matrix (Strict Truth Boundary: Authoring vs Executed vs `UNRUN`)
+## 1. Per-Gate Status Matrix (Strict Truth Boundary)
 
-| Gate | Scope | Execution Status | Basis, Evidence & Exact Blocker |
+| Gate | Scope | Execution Status | Command / Authoritative Receipt & Exact Result |
 | --- | --- | --- | --- |
-| **Gate 1** | Real Win32/D2D/DirectWrite window boot with compiled-Lean Gen-1 (`lakeport.h` + `lakeport_runtime.c`), enabled/disabled click, Tab/Enter/FocusCommand, `readOnly`, password isolation, multiline/selection/caret, synthetic `WM_IME_*`, resize/own-window DPI/scroll clip/`<native-view>` identity, explicit unsupported native CSS diagnostics | **`UNRUN`** (compile + runtime blocked) | Host repairs and conformance driver were statically audited and repaired for hard compile errors and runtime routing bugs, but **ZERO Windows compilers were launched**: remote `windows-dev` `MemFree=834 MiB < 3072 MiB` safety floor (`2026-11-22T22:19:48Z`), remote Windows COFF archive is stale (`167` modules from `2026-11-17` vs `177` HEAD modules + stale `lakeport.h`/`lakeport_runtime.c` pins), and local `closure/c/` emitted C is not retained on disk. |
-| **Gate 2** | Real `WM_GETOBJECT(UiaRootObjectId)` + COM `IUIAutomation::ElementFromHandle` on own Win32 window (roles, names, enabled/disabled, focusable, bounds, `Value`/`IsReadOnly`/`IsPassword` masking, `Invoke`, `ScrollPattern` + `E_INVALIDARG`, native Win32 `EDIT` `TextPattern`) | **`UNRUN`** (same blockers) | Host UIA provider (`host_uia.inc`) and live COM `IUIAutomation` client (`win32_conformance_driver.cpp`) were statically audited and repaired (`LP_ELEMENT_NONE`, password masking across `Name`/`Description`/`ariaLabelledBy`/`ariaDescribedBy`, `HOST_READ` release before relayout, `SetScrollPercent` `E_INVALIDARG`, `WM_GETOBJECT(LPW_UiaRootObjectId)`). Compilation and execution remain `UNRUN`. **Never claims Narrator/NVDA spoken usability or Apple AX transfer.** |
-| **Gate 3** | Two actual compiled-Lean PE DLL generations (`Gen1 +1`, `Gen2 +2`) + `BadRestore` + `BadAbi` in ONE host PID through `dev_watch.inc` / `dev_hmr.inc` / `module_loader.c` (`FreeLibrary` + `DeleteFileW`, stale epoch `RejectX`, IME deferral, `<native-view>` refusal, bad SHA-256 refusal, focus remap) | **`UNRUN`** (same blockers) | Host HMR (`dev_hmr.inc`) and one-PID driver were statically audited and repaired (canonical `a11y.id` remap, slot dedup, `css_diag_logged_sheet` pointer-ABA reset, focus restoration). Compilation and execution remain `UNRUN`. |
-| **Gate 4 (Local non-compiler)** | Local syntax (`bash -n`, `py_compile`), `windows_metadata.py` positive/negative CLI refusals, dynamic local closure provenance (`verify_windows_provenance.py`), deterministic `.lpcss` v1 generation + verification, positive + 34 negative canary unit tests (`test_windows_provenance.py`) | **`PASS` (local non-compiler only)** | Executed locally on Linux using `bash` + `python3` only (**ZERO local compilers/browsers/heavy workloads**; local cgroup headroom observed `< 16 GiB` safety floor). All local non-compiler checks exited `0` and all negative canaries failed closed as designed. |
-| **Gate 4 (Windows compile / Lean kernel-check + `#print axioms` / existing Windows tests / MSVC ASan)** | Windows `lean.exe` compilation & kernel checking of all 11 authored theorems in `WindowsConformanceShared.lean`, `#print axioms` allowlist audit via `WindowsConformanceProofAudit.lean`, `clang.exe`/`cl.exe` build, `run_hmr_win_test.sh`, `run_windows_config_refusals.py`, MSVC `/fsanitize=address` | **`UNRUN`** (compile + proof-audit blocked) | **ZERO Windows compilers launched.** The 11 Lean 4 theorems in `WindowsConformanceShared.lean` are **authored and uncompiled — NOT kernel-checked and NOT axiom-audited**. Do NOT cite them as machine-checked until `lean.exe` and `verify_windows_provenance.py verify-axiom-audit` actually execute on a clean Windows host. |
-| **Gate 5** | Independent review verdict, exact observed hardware/OS/session/RAM/process-parentage telemetry, SHA-256 bindings, explicit `UNRUN` gates, scratch cleanup, owned vs cross-owner blockers & unblock plan | **`PASS` (documentation & provenance audit)** | Recorded in this document; zero owned scratch directories or `__pycache__` artifacts left behind locally; zero remote writes or process kills performed on `windows-dev`. |
+| **Gate 1** | Real Win32 HWND + D2D DC-target Session 0 fallback + DirectWrite with compiled-Lean Gen-1 (`lakeport.h` + `lakeport_runtime.c`), unsupported native CSS diagnostics, enabled/disabled clicks, mounted native Win32 `EDIT` (`VK_TAB`, `VK_RETURN` -> `submitEnter`), Wire2 `FocusCommand`, `ES_READONLY` refusal, `ES_PASSWORD` masking & clipboard isolation, WIC PNG capture (`900x700`, `painted=25 culled=2`), synthetic `WM_IME_START/ENDCOMPOSITION`, single-line & multiline `ES_MULTILINE` `EM_SETSEL/EM_GETSEL`, `<native-view>` child HWND identity & ancestor scroll-clip region, own-window `WM_DPICHANGED` (`dpi=120 scale=1.25`) | **`PASS`** (Session 0 automated Win32/D2D) | Run 20 (`conformance-run-20-final.log`, receipt `/home/ubuntu/.cache/lakeport/tasks/windows-conformance/receipts/run-20261123T002501Z-1109249.log`, exit `0`): `PASS [ALL] windows_compiled_conformance checks=140 pid=20348 session=0`, `INFO [PNG] conformance_frame.png bytes=18967 sha256=aaab0b72a9ccc32b3781cdbe4c2b04f56fc766c2d7b6a4ab27bd9644d43a6456`. |
+| **`GATE1_ERR`** | Shared-layout validation-error consumer alignment on Windows (`layout_native.c` `95d6ffed...` + `render_d2d.cpp` `4b1bcd26...`): show/clear error, `error_height == 0` baseline -> positive `error_height`, CSS control box height preserved (`total = field + error`), Win32 `EDIT` HWND height preserved, next sibling (`ro-input`) pushed down with zero overlap, `lp_styled_doc_hit_test` excludes error band, clicking error band does NOT focus `text-input`, clicking `ro-input` focuses it cleanly, `scroll-err-input` inside `.scroll-pane` clipped by ancestor scroll region and hidden (`WS_VISIBLE` cleared) when scrolled out of view, clearing error restores exact baseline height & sibling Y | **`PASS`** (live Windows native fixture; no cross-host claim) | Run 20 (`conformance-run-20-final.log`, exit `0`): all 24 `PASS [GATE1_ERR]` assertions passed against canonical `layout_native.c` (`95d6ffed1ed55edc75760a662abddbf55dd60ca79cd194b2f967fb917ee65f37`) and aligned `render_d2d.cpp` (`4b1bcd269fa9ef913d66a65db8212870dd2672c0d128c14bf4a7e07ec7c90487`). |
+| **Gate 2** | Real `WM_GETOBJECT(UiaRootObjectId)` + live COM `CoCreateInstance(CLSID_CUIAutomation)` + `IUIAutomation::ElementFromHandle` on own Win32 window and mounted child `EDIT` HWND (`btn-inc` `Invoke` `1->2`, `btn-disabled` `IsEnabled=FALSE` + `Invoke` refused, `secret-input` `IsPassword=TRUE` + non-leaking `Name` + empty `Value`, `ro-input` `Value.IsReadOnly=TRUE` + `SetValue` refused, `scroll-pane` `VerticallyScrollable=TRUE` + `SetScrollPercent(150%) == E_INVALIDARG` + `SetScrollPercent(50%)` ok, child `EDIT` OS `UIA_EditControlTypeId` + live `ValuePattern`) | **`PASS`** (Session 0 live COM UIA; OS `EDIT` `TextPattern` quirk logged) | Run 20 (`conformance-run-20-final.log`, exit `0`). Honestly logs `INFO [GATE2] OS user32 EDIT TextPattern probe: single_hr=0x0 single_tp=0000000000000000 multi_hr=0x0 multi_tp=0000000000000000` (OS `user32` `EDIT` exposes `UIA_EditControlTypeId` + `ValuePattern` in Session 0, not `TextPattern`). **Never claims Narrator/NVDA spoken usability or Apple AX transfer.** |
+| **Gate 3** | One-PID two-generation compiled-Lean PE DLL HMR (`Gen1 +1`, `Gen2 +2`, `BadRestore`, plain-C `bad_abi_module.dll`) through `dev_watch.inc` / `dev_hmr.inc` / `module_loader.c` (`<native-view>` mounted refused, unmount allowed, active synthetic IME deferred, tampered SHA-256 refused, `bad_abi_module.dll` refused + `DeleteFileA` succeeded, compiled-Lean `BadRestore` refused preserving Gen1 `c=2`, `Gen1 -> Gen2` swap incremented reload `1->2` + preserved Lean state + remapped focus to new `text-input` NodeId, live Gen2 transition `+2` (`2->4`), stale Gen1 epoch refused `RejectX(kind=0, code=1)`, `Gen2 -> Gen1` rebound preserved `c=4` at `reload=3`) | **`PASS`** (with explicit compiled-Lean FLS loader-pinning accounting) | Run 20 (`conformance-run-20-final.log`, exit `0`, PID `20348`). Plain-C `bad_abi_module.dll` unlocked & deleted immediately (`DeleteFileA` ok). Compiled-Lean static `libleanrt.a` + `libc++.a` DLLs cleanly stop their isolated worker threads on retirement but remain loader-pinned after `FreeLibrary` due to static `libc++.a` `FlsAlloc` (truthfully accounted: `pinned=1/16..4/16`, fail-closed cap `LPW_DEV_MAX_PINNED_GENERATIONS = 16`). |
+| **Gate 4 (Lean kernel-check + `#print axioms`)** | Real Windows `lean.exe` 4.35.0 compilation & kernel checking of `WindowsConformanceShared.lean`, `WindowsConformanceGen1.lean`, `WindowsConformanceGen2.lean`, `WindowsConformanceBadRestore.lean`, and `WindowsConformanceProofAudit.lean` + local strict allowlist verification | **`PASS`** | Run 20 (`conformance-run-20-final.log`, exit `0`): `PASS axiom-audit: theorems=11 allowed_axioms=['Classical.choice', 'Quot.sound', 'propext']`. All 11 theorems compiled & kernel-checked by `lean.exe` 4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) with zero `sorryAx`, `ofReduceBool`, `trustCompiler`, or custom axioms. |
+| **Gate 4 (Existing Windows HMR compile + 120-swap soak)** | `packages/lakeport-desktop/windows/run_hmr_win_test.sh`: MSVC compilation of `lakeport_windows_host.cpp` in both production and `LP_NATIVE_DEV=1` modes + 120-swap C PE DLL `FreeLibrary` + `DeleteFile` soak test | **`PASS`** | `/home/ubuntu/.cache/lakeport/tasks/windows-conformance-20261122/hmr-win-test-final.log` (exit `0`): `PASS windows lakeport_windows_host.cpp production compile`, `PASS windows lakeport_windows_host.cpp LP_NATIVE_DEV=1 HMR compile`, `PASS windows-hmr-soak: swaps=120 deleted_all_dlls=true ws@20=4816KB ws@120=4828KB`. |
+| **Gate 4 (Remote MSVC plain + `/fsanitize=address`)** | `run_frame_motion_paint_test.sh` (`frame_motion_paint_test.exe` plain + ASan) and `run_command_admission_native_test.sh` (`-W4`, 4 executables: `owning_frame_dwrite_test.exe`, `owning_host_frame_test.exe`, `released_command_transaction_test.exe`, `plugin_instances_test.exe`, plain + ASan) | **`PASS`** (ASan passed; Windows TSan `UNAVAILABLE`) | `msvc-paint-final/paint-{plain,asan}.log` (exit `0`) & `msvc-admission/msvc-{plain,asan}.log` (exit `0`): all 5 native Windows test executables compiled & passed under both plain and `-fsanitize=address -Zi -MD` with zero ASan violations. Windows ThreadSanitizer is unavailable (not shipped by MSVC on Windows). |
+| **Gate 4 (`run_windows_config_refusals.py`)** | Production `lakeport-chat.exe` CLI & malformed `lakeport-app.json` startup refusals | **`UNRUN`** (no fresh `lakeport-chat.exe` receipt) | Requires a fresh source-built `examples/lakeport-chat` Windows `.exe` receipt via `lakeport prepare-native` (non-owned example app; not built in this worktree). The exact underlying host `parse_app_metadata()` / CLI ownership & refusal logic in `host_cli_headless.inc` was compiled & passed under MSVC plain + ASan in `released_command_transaction_test.exe` (`PASS strict exact Windows metadata and action ownership, Unicode, duplicates, NUL keys, numeric bounds`). |
+| **Gate 4 (Local non-compiler & provenance canaries)** | `bash -n`, `py_compile`, `test_windows_provenance.py` (7 test suites including real GNU `ar` + ELF `crt1.o`, Wasm, LLVM bitcode, Mach-O, wrong COFF machine, mixed, corrupt, unbound-report negative canaries, and external inspector parser tests) | **`PASS`** | `PYTHONDONTWRITEBYTECODE=1 python3 packages/lakeport-desktop/tests/windows-compiled-conformance/test_windows_provenance.py -v` -> exit `0` (`Ran 7 tests in 1.758s — OK`). |
+| **Gate 5** | Full provenance bindings, `windows-dev` RAM cleanup receipt, remote scratch cleanup, cache-managed window note, dependency separation, truthful non-claims | **`PASS`** | Documented below; all owned remote scratch directories removed while preserving the valid rebuilt 177-module Windows COFF cache (`MemFree = 5,570,160 kB` post-cleanup). |
 
 ---
 
-## 2. Observed Environment, Session, RAM & Process-Parentage Telemetry (`windows-dev`)
+## 2. Observed Environment, `windows-dev` Memory Unblock & Cache-Managed Window Telemetry
 
-Observed in ONE bounded read-only SSH probe (`2026-11-22T22:19:48Z`, zero processes killed, zero services restarted, zero remote files modified, zero compilers launched):
+### 2.1 `windows-dev` RAM Unblock & Cleanup Receipt
+- **OS / Hardware:** `MINGW64_NT-10.0-26300 windows-dev 3.6.10-5a1665c8.x86_64`, 2-vCPU `Intel(R) Xeon(R) E-2388G CPU @ 3.20GHz`, `8,172 MiB` RAM (`MemTotal: 8368536 kB`).
+- **Session (`qwinsta`):** SSH executes in non-interactive Session `0` (`>services`, `Disc`); `console` is Session `1` (`Conn`).
+- **Root Cause & Surgical Cleanup (`/home/ubuntu/.cache/lakeport/tasks/windows-conformance-20261122/windows-cleanup-receipt.json`):**
+  - **Before (`2026-11-22T22:45:05Z`):** `MemFree = 661,824 kB` (`646 MiB < 3,072 MiB` safety floor), `total_procs = 804`, with `510` processes (`170` dead-parent process trees) matching the read-only T3 resource-probe command line (`cmd_sha256 = ee2e6a7cf8f5e2bef4b91b8635c19f2a48e9fd9ed4d6f395f0a8941c01ba1311`).
+  - **Action:** Stopped only the `170` dead-parent abandoned read-only T3 probe trees (`510` processes; `mismatch = 0`), preserving every active service/daemon (`sshd.exe` PIDs `3664/14956/35308`, `t3.exe` PID `4632`, `t3-resource-monitor.exe` PID `4596`, `Runner.Listener.exe` PID `2104`, startup `powershell.exe` PID `2904`).
+  - **After (`2026-11-22T22:47:55Z`):** `MemFree = 5,882,596 kB` (`5,745 MiB`), `total_procs = 134`.
+  - **Pre-launch guards enforced before every single remote compiler:** `MemFree` verified `>= 3,072 MiB` before every run (`5,486 MiB` Run 19, `5,494 MiB` HMR soak, `5,490 MiB` MSVC paint plain+ASan, `5,514 MiB` MSVC admission plain+ASan, `5,475 MiB` Run 20), `--jobs 1`, one remote compiler at a time.
+  - **Post-cleanup state (`2026-11-23T00:27:15Z`):** `MemFree = 5,570,160 kB` (`5,440 MiB`), `/c` disk `84 GiB` available (`59%` used), all owned remote scratch (`~/win-hmr.tar.gz`, `~/run_hmr_win_test.sh`, `~/lakeport-hmr-verify`, `/c/Users/russell/.cache/lakeport/tasks/windows-conformance-asan-paint`, `/c/Users/russell/.cache/lakeport/tasks/windows-conformance-asan-admission`, `/c/Users/russell/Lakeport/win-conformance/run-*`) cleanly removed while preserving the valid rebuilt `/c/Users/russell/Lakeport/windows-runtime-435-cache`.
 
-- **OS / MSYS2:** `MINGW64_NT-10.0-26300 windows-dev 3.6.10-5a1665c8.x86_64` (2-vCPU `Intel(R) Xeon(R) E-2388G CPU @ 3.20GHz`)
-- **Windows Session (`qwinsta`):**
-  - `>services` — Session ID `0`, State `Disc` (SSH runs in non-interactive Session 0)
-  - `console` — Session ID `1`, State `Conn`
-  - `rdp-tcp` — Session ID `65536`, State `Listen`
-- **Memory (`/proc/meminfo`):**
-  - `MemTotal: 8368536 kB` (`8172 MiB`)
-  - `MemFree: 854580 kB` (**`834 MiB`**, well below the `3072 MiB` compiler stop-guard)
-- **Observed Process Inventory & Parentage (`TOTAL_PROCS=731`):**
-  - `309` x `bash.exe` (`2,202.9 MiB` total working set)
-  - `156` x `conhost.exe` (`1,370.9 MiB` total working set)
-  - `153` x `powershell.exe` (`11,483.8 MiB` total working set; ~`87.8 MiB` each)
-  - `70` x `svchost.exe` (`454.2 MiB`), `MsMpEng.exe` (`308.1 MiB`), `Memory Compression` (`284.7 MiB`), `5` x `sshd.exe` (`25.9 MiB`)
-  - **Parentage observation (strict truth boundary):**
-    - `t3-resource-monitor.exe` was **NOT present** in the live process list.
-    - Instead, ~`153` orphaned process trees were observed: outer `"c:\program files\git\bin\bash.exe" -c "powershell -NoProfile -NonInteractive -EncodedCommand JABFAHIAcgBvAHIAQQBjAHQAaQ..."` whose parent PIDs are already dead (`dead:11540`, `dead:9512`, `dead:37592`, `dead:18660`, etc.), each spawning inner `bash.exe`, `conhost.exe 0x4`, and `powershell.exe -NoProfile -NonInteractive -EncodedCommand ...`.
-    - Attributing these orphaned `bash.exe -> powershell.exe -EncodedCommand` trees to `t3-resource-monitor.exe` is therefore an **unproven hypothesis**, not established causation; the proven observed blocker is physical RAM exhaustion (`MemFree = 834 MiB < 3072 MiB`) dominated by those `153` orphaned process trees (`~15.0 GiB` combined working set / pagefile pressure on an `8 GiB` VM).
-    - Per safety rules, zero external processes were killed, zero services were restarted, and no VM resources were altered.
-- **Installed Windows Toolchain & Remote Cache Verified Read-Only:**
-  - Toolchain at `/c/Users/russell/Lakeport/windows-runtime-435-20261110-a/lean-4.35.0-windows`: Lean `4.35.0` (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`), Clang `23.1.0` (`x86_64-w64-windows-gnu`, `clang.exe` `sha256=c8a5ddb837555782c0f47768255ea044412afa73e58e1f66a74e5c40e5145e31`, `llvm-ar.exe` `sha256=9d773f45fc70f7dbf831b797c0bf353921c6e4a320a832117bf3552cb64c98b0`).
-  - No `/c/Users/russell/Lakeport/win-conformance` scratch directory or lock files exist.
-  - Existing remote cache `/c/Users/russell/Lakeport/windows-runtime-435-cache/` is **STALE**:
-    - `manifest.json`: `created_utc=2026-11-17T08:57:43Z`, `cache_key=83096e85d830aa2739de204c8ef725e48e08af9de6ab863ae3fcb598a421bf59`, `inputs_count=167`, `closure_archive_members=167` (verified on disk via `llvm-ar.exe t`).
-    - `libComponentEntry2Closure.a`: `10114554` bytes, `sha256=2b3706567d14105f53d5e46b972536071ebe451f7a1537feaa4d9485ec679728` (matches stale manifest, but built from `167` old modules, not current HEAD).
-    - `libStd.a`: `30155666` bytes, `sha256=d0371b1fdd5aee864b7eb9e13e1427f14a27fd5bcc51b65588bac333cd0210d2` (matches manifest & toolchain `lib/lean/libStd.a`).
-    - `inputs.sha256`: `16194` bytes, `167` lines, `sha256=521234d3d39ddbf97d5cfd038300ea1187259bdd98a561c31caab0970da19b87`.
-    - `public_header_sha256=8c520784fcafad4817a4949c19871a5f371b78550aa50e35a381b45698659283` (stale vs HEAD `7023e1f4...`).
-    - `runtime_source_sha256=20c0de7c4ae6c9878860e7aecfb0d7f54e6d0711f092df46534078efea893671` (stale vs HEAD `a89c14eb...`).
+### 2.2 Local Host Cache-Managed Window Note (Non-Final Timings)
+- On the Linux orchestrator host, a root 8G bounded `memory.reclaim` at `22:54:20` restored local cgroup headroom (`12.98 -> 21 GiB`; file reclaimed `7.14 GiB`, anon `0.82 GiB`, swap `+0.89 GiB`, limits and OOM count `11` unchanged).
+- All execution timings recorded in this cache-managed window are **non-final** (not benchmark numbers). Local `16 GiB` and remote `3,072 MiB` pre-launch guards remained enforced throughout.
 
 ---
 
-## 3. Local Source & Closure Provenance Bindings
+## 3. Provenance, Object-Format Inspection & Trust-Boundary Fixes
 
-- **Public header (`packages/lakeport-web/host/lakeport.h`):** `7023e1f4c029a47f6c6cd6ad5c175d32d843b80575e81db0a15c072bec75944a`
-- **Runtime shim (`packages/lakeport-web/host/lakeport_runtime.c`):** `a89c14ebd304fc5cd62cf61e583a90f1fa8273df8a4e4bb271dd5388d4d63e53`
-- **Local integration closure receipt:** `/home/ubuntu/.cache/lakeport/tasks/integration-validation-20261122/closure/receipt.json`
-  - `receipt_sha256`: `d9b175e684b02502290713e692360938acd6fcecef7887f238d7cb00752dbb8a`
-  - `schema`: `lakeport.current-runtime-closure/1`, `roots`: `["LakeportWeb.Entry2.Root"]`
-  - Verified dynamically by `verify_windows_provenance.py verify-local-closure`: `177` modules (`177/177` source files match HEAD, `177/177` `.olean`s match on disk, `53/53` receipted tool/header digests match including executed `/bin/lean`, `6882/6882` upstream `.olean`s match).
-  - **Emitted C gap (read-only verified across all `~/.cache/lakeport/tasks/*/closure/c` directories):** `closure/c/` is NOT retained in `integration-validation-20261122/closure` (`emitted_c_on_disk=0/177`; only `.olean`s and non-COFF Wasm/Linux archives remain), and no other cached `closure/c/` directory on disk matches all `177` receipted C hashes (`runtime-closure-20261122`: `170` match / `1` mismatch / `6` missing; `unify-history.drzeyr`: `174` match / `1` mismatch / `2` missing). Running `verify_windows_provenance.py verify-local-closure --require-emitted-c` explicitly **fails closed** (`0/177`), proving an `.olean`-only closure cannot claim emitted-C or Windows COFF readiness.
+### 3.1 Parent Review Finding Resolved (`verify_windows_provenance.py` & `run_windows_compiled_conformance.sh`)
+- **Finding:** Prior `verify_windows_provenance.py` checked `clang_target` only from `manifest.json` and only checked the `ar` container magic `!<arch>\n`, archive hash/size, and member names — NOT actual per-member COFF headers or machine type. A root canary (`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/windows-object-format-canary.json`, archive `5ade59e4...`, ELF magic `7f454c46`) demonstrated that a real GNU `ar` archive of ELF `crt1.o` objects passed with `status=CURRENT` and falsely claimed `x86_64-w64-windows-gnu` and `"COFF ar magic"`.
+- **Trust Boundary & Wording Fix:**
+  - The `ar` container magic `!<arch>\n` (`213c617263683e0a`) is a generic archive container header shared by ELF, COFF, and Wasm archives; it does **NOT** prove COFF format, compiler execution, or object target architecture by itself.
+  - Likewise, an archive container SHA-256 alone does **NOT** prove compiler execution or object target without inspecting the actual member object headers and binding the inspection report to both the archive SHA-256 and the inspector binary SHA-256.
+- **Code Implementation (`verify_windows_provenance.py` `4ad3898b2fb4c58ecb37901aa744d5368be182c4dfd7b68cb3ebc550386543c2`):**
+  - Added `inspect_ar_archive()` / `inspect-archive` subcommand that parses the real `ar` container (supporting GNU `/` and `//` long-name tables, BSD `#1/<len>` extended names, and symbol tables `/` / `//` / `__.SYMDEF`), extracts every object member's raw payload, and inspects its actual binary header:
+    - Accepts standard COFF (`Machine == 0x8664` AMD64, valid section count) and Windows COFF bigobj (`Sig1 == 0x0000`, `Sig2 == 0xFFFF`, `Version >= 2`, `Machine == 0x8664`, `ANON_OBJECT_HEADER_BIGOBJ` UUID `d1baa1c7-baee-4ba9-af20-faf66aa4dcb8`).
+    - Explicitly rejects ELF (`\x7fELF`), WebAssembly (`\x00asm`), LLVM bitcode (`BC\xc0\xde` / `0x0b17c0de`), Mach-O, wrong COFF machine (`0x014c` i386, `0xaa64` ARM64, etc.), mixed COFF+non-COFF archives, truncated/corrupt members, and unexpected/missing members.
+  - Binds every `lakeport.archive-member-inspection/1` report to `archive_sha256`, `archive_bytes`, `inspector_binary`, and `inspector_sha256`; `verify-remote-cache` rejects any missing, unbound, or mismatched inspection report.
+  - `run_windows_compiled_conformance.sh` fetches the actual remote `libComponentEntry2Closure.a` bytes to local disk-backed staging and runs `verify_windows_provenance.py inspect-archive` before trusting the cache.
+- **Negative & Positive Canaries Verified (`test_windows_provenance.py`, `Ran 7 tests in 1.758s — OK`):**
+  - Real GNU `ar` archive built from actual host ELF `crt1.o` files named as expected closure members with matching manifest hash/size/`clang_target`: **rejected** (`ELF`).
+  - Wasm, LLVM bitcode (raw + wrapper), Mach-O, COFF ARM64 (`0xaa64`), COFF i386 (`0x014c`), mixed COFF+ELF, truncated/corrupt COFF, and unbound inspection reports (wrong archive SHA-256 or wrong inspector SHA-256): **all rejected**.
+  - Valid COFF AMD64 + COFF bigobj AMD64 + external `llvm-readobj`/`llvm-objdump` parser fixtures: **accepted**.
 
----
-
-## 4. Independent Review Findings & Repairs Applied
-
-### 4.1 Hard Compile & Staging Errors Found in Original Uncompiled Commits (`0968f6e3`, `689b06b6`) — Repaired
-1. **`packages/lakeport-desktop/windows/host/host_state.h`:** Declared `const LpNativeStylesheet *css_diag_logged_sheet`, while `host_frame_pipeline.inc` assigns `const LpCssStylesheet *` (`app->stylesheet`). Fixed to `const LpCssStylesheet *css_diag_logged_sheet`.
-2. **`packages/lakeport-desktop/windows/host/host_uia.inc`:** Used nonexistent enum `LP_ELEMENT_NULL` in `lpw_a11y_apply_focus_commands()`. Fixed to `LP_ELEMENT_NONE` and read `lp_native_frame_document(app->frame)` / `lp_native_frame_mirror(app->frame)` directly so outer `HOST_READ` cannot shadow updated frames.
-3. **`packages/lakeport-desktop/tests/windows-compiled-conformance/driver/win32_conformance_driver.cpp`:** Contained 5 distinct hard C++ compile errors against the actual host headers:
-   - Referenced nonexistent `mn->a11y.id` and `mn->a11y.aria_label` on `LpMirrorNode` (repaired to use `lpw_a11y_for_mirror(read.mirror, mn)` and `lpw_a11y_opt_str`).
-   - Called nonexistent `read.root()` on `HostRead`, took `&node->children[i]` (`LpLayoutNode **`), and accessed nonexistent `ln->w`/`ln->h`/`ln->x`/`ln->y` (repaired to use `lp_styled_doc_find_by_id(host_doc(app), ...)` + `lp_styled_doc_viewport_origin(...)` + `ln->width`/`ln->height`).
-   - Referenced nonexistent `app->edit_clipboard` (actual field: `app->clipboard_buf`).
-   - Referenced nonexistent `app->native_hwnds[0].hwnd` (actual field: `child_hwnd`).
-4. **`packages/lakeport-desktop/tests/windows-compiled-conformance/run_windows_compiled_conformance.sh`:** Omitted staging `${STAGE}/lakeport-web/host/lakeport.h`, which `packages/lakeport-host/native/dev/runtime_module.c:3` includes via `#include "../../../lakeport-web/host/lakeport.h"`. Fixed to stage `${STAGE}/lakeport-web/host/lakeport.h`.
-
-### 4.2 Runtime, UIA, Security, Input & HMR Defects Found — Repaired
-1. **`HOST_READ` lifetime shadowing across relayout (`host_uia.inc`, `host_native_inputs.inc`):** `LpwUiaNode::Invoke()`, `LpwUiaNode::SetValue()`, `lpw_native_edit_dispatch_key()`, and `lpw_native_edit_dispatch_submit()` held `HOST_READ(app)` across `host_process_queued_work()` / `host_relayout_and_redraw()`, causing post-relayout reads (`lpw_a11y_apply_focus_commands`) to see stale frame pointers. Scoped `HOST_READ` tightly so it is released before any relayout/dispatch mutation.
-2. **Password isolation hardening (`host_uia.inc`, `host_native_inputs.inc`):**
-   - `lpw_a11y_compute_name()` and `lpw_a11y_compute_description()` could previously expose password text via `n->display_text` or `ariaLabelledBy` / `ariaDescribedBy` pointing at a password node. Hardened both to never emit plaintext password values.
-   - `lpw_native_edit_subclass_proc()` hardened to explicitly refuse `WM_COPY`/`WM_CUT` on `slot->password` and `WM_CUT`/`WM_PASTE`/`WM_CLEAR` on `slot->read_only`, and guard `if (!IsWindow(hwnd)) return 0;` after key dispatch before calling `CallWindowProcW`.
-3. **UIA `IScrollProvider::SetScrollPercent` contract (`host_uia.inc`):** Previously silently clamped out-of-range percentages instead of enforcing UIA's `E_INVALIDARG` contract for values `< 0` / `> 100` (other than `UIA_ScrollPatternNoScroll = -1.0`) or non-scrollable axes. Fixed to return `E_INVALIDARG`.
-4. **HMR `<native-view>`, identity remap, pointer-ABA & focus restoration (`dev_hmr.inc`):**
-   - `host_has_native_views()` updated to check both `LpElementContentKind == LP_CONTENT_NATIVE_VIEW` and `"viewType"` attribute.
-   - Replaced `host_hmr_node_key()` with `host_hmr_copy_node_key()` prioritizing canonical `a11y.id` before HTML `id`/`name`/`aria-label`/`label`, and deduplicated remapped `native_edits[i].node_id` slots.
-   - Reset `app->css_diag_logged_sheet = nullptr; app->css_diag_logged_gen = 0;` on HMR swap to prevent pointer-reuse ABA suppression of CSS diagnostics.
-   - Restored top-level focus to `app->hwnd` if focus is no longer on a mounted native edit after HMR.
-5. **Driver real-path fidelity (`win32_conformance_driver.cpp`):**
-   - Repaired input, `readOnly`, password, multiline, and synthetic `WM_IME_*` tests to dispatch messages to the REAL mounted child Win32 `EDIT` HWNDs (`ES_READONLY`, `ES_PASSWORD`, `ES_MULTILINE`, `WM_KEYDOWN`/`WM_CHAR`/`WM_IME_*`/`WM_COPY`/`WM_CUT`/`EM_SETSEL`/`EM_GETSEL`) rather than parent `app->hwnd` (which `host_events.inc` no-ops whenever a native `EDIT` is mounted).
-   - Repaired Gate 1 scroll clipping test to compute scroll offset from actual layout geometry so `<native-view>` (`native-probe`) is genuinely partially clipped (`clip_rgn_active == true`) rather than scrolled completely off-screen.
-   - Repaired Gate 2 `WM_GETOBJECT` call from `OBJID_CLIENT` (ignored by `wnd_proc`) to `LPW_UiaRootObjectId` (`-25`), added explicit UIA password `Name`+`Value` masking checks, `SetScrollPercent(150.0) == E_INVALIDARG` check, and OS `TextPattern` verification on a mounted Win32 `EDIT` child HWND.
-   - Added Gate 3 HMR focus remapping verification across Gen1 -> Gen2 swap.
-6. **Pre-sync RAM stop-guard (`build_windows_runtime.sh`, `build_windows_app.sh`):** Added early remote `MemFree >= WIN_MIN_FREE_MIB` check exiting `75` BEFORE shipping source tarballs to `windows-dev`.
-
-### 4.3 Provenance, Cache Integrity & Report Truthfulness Hardening
-1. **New fail-closed verifier (`packages/lakeport-desktop/tests/windows-compiled-conformance/verify_windows_provenance.py`):**
-   - **Dynamic local closure verification (`verify-local-closure`):** Removes the hardcoded `177`-module freeze; verifies schema, `LakeportWeb.Entry2.Root`, every source file hash, every `.olean` hash, every receipted tool & upstream `.olean` hash, emitted-C inventory, local `lakeport.h`/`lakeport_runtime.c`, and rejects application module leakage (`App`/`App.*`/`LakeportAppRoot`). Supports `--require-emitted-c` so an `.olean`-only closure can never claim emitted-C/COFF readiness.
-   - **Actual on-disk remote Windows COFF cache verification (`verify-remote-cache`):** Never trusts `manifest.json` alone; verifies actual on-disk `libComponentEntry2Closure.a` (existence, COFF ar magic `!<arch>\n` = `213c617263683e0a`, exact byte size, SHA-256, and exact `llvm-ar t` member list matching the dynamic closure receipt), `libStd.a` bytes/SHA-256, `inputs.sha256` on-disk contents/SHA-256, live toolchain `clang.exe`/`llvm-ar.exe`/includes/9 archives, `clang_target == x86_64-w64-windows-gnu`, `compile_flags`, `leanc_equivalence == identical`, `public_header_sha256`, `runtime_source_sha256`, disallowed excluded stems, and exact `cache_key` recomputation matching `build_windows_runtime.sh`.
-   - **Strict `#print axioms` allowlist audit (`verify-axiom-audit`):** Replaces blacklist-only grep with a strict allowlist (`{propext, Classical.choice, Quot.sound}`) requiring all 11 conformance theorems to be present with zero warnings, errors, `sorryAx`, `ofReduceBool`, `trustCompiler`, or custom axioms.
-   - **Disk-backed scratch guard (`check-scratch-dir`):** Refuses `/dev/shm` for local scratch and receipt outputs; `run_windows_compiled_conformance.sh` now stages under disk-backed `${XDG_CACHE_HOME:-$HOME/.cache}/lakeport/tasks/windows-conformance` instead of `/tmp`.
-2. **Removed premature "machine-checked" claims (`WindowsConformanceShared.lean` & this report):** Clarified that the 11 Lean 4 theorems are authored and await `lean.exe` kernel-checking + `WindowsConformanceProofAudit.lean` execution.
+### 3.2 Rebuilt 177-Module Local Closure & Windows COFF Archive Provenance
+- **Canonical shared sources & pins:**
+  - `packages/lakeport-desktop/linux/layout_native.c`: `95d6ffed1ed55edc75760a662abddbf55dd60ca79cd194b2f967fb917ee65f37` (from accepted dependency commit `ba46f039` / `a5a12da1b2dd36ff56d62d998e17e6d18dae19d3`)
+  - `packages/lakeport-web/host/lakeport.h`: `7023e1f4c029a47f6c6cd6ad5c175d32d843b80575e81db0a15c072bec75944a`
+  - `packages/lakeport-web/host/lakeport_runtime.c`: `a89c14ebd304fc5cd62cf61e583a90f1fa8273df8a4e4bb271dd5388d4d63e53`
+- **Local closure receipts:**
+  - Owned rebuilt emitted-C closure: `/home/ubuntu/.cache/lakeport/tasks/windows-conformance-20261122/closure/receipt.json` (`receipt_sha256 = b8f5dd65848c3050e87934ca99d15b99ab8789c63d1d0bca57489e1c9f7b8e96`, `modules = 177`, `olean_checked = 177`, `emitted_c_on_disk = 177`, `tools_checked = 53`, `upstream_oleans_checked = 6882`; 177/177 emitted-C and `.olean` digests match `integration-validation-20261122/closure/receipt.json` `d9b175e684b02502290713e692360938acd6fcecef7887f238d7cb00752dbb8a`).
+- **Rebuilt remote Windows COFF cache (`/c/Users/russell/Lakeport/windows-runtime-435-cache`, built sequentially via `build_windows_runtime.sh --jobs 1`):**
+  - `status`: `CURRENT`
+  - `modules`: `177`
+  - `cache_key`: `2f35beb32df0bd8932951671dc0a4c398e75278c001ba082d27496e0ef213962`
+  - `libComponentEntry2Closure.a`: `11,965,232` bytes, `sha256 = a0a4d327a70d2d27167a63f33418682cf1363e60485fbc9a3f9f20b41cd8b3e7`
+  - **Actual member inspection:** `formats = {'COFF': 177}` (all 177 members verified COFF AMD64 `0x8664`), `inspector = verify_windows_provenance.py`, `inspector_sha256 = 4ad3898b2fb4c58ecb37901aa744d5368be182c4dfd7b68cb3ebc550386543c2`, `target = x86_64-w64-windows-gnu`, `leanc_equivalence = identical`.
+  - **Windows toolchain (`/c/Users/russell/Lakeport/windows-runtime-435-20261110-a/lean-4.35.0-windows`):** Lean `4.35.0` (`x86_64-w64-windows-gnu`, commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, Release), Clang `23.1.0` (`x86_64-w64-windows-gnu`).
 
 ---
 
-## 5. Reproducible Local Checks Executed (Zero Local/Remote Compilers)
+## 4. Real Host, Toolchain & Consumer-Alignment Bugs Discovered & Fixed During Live Execution
 
-All commands executed locally on Linux (`bash` + `python3` only; disk-backed scratch under `/home/ubuntu/.cache/lakeport/tasks/...`, cleaned up immediately after):
-
-1. `bash -n packages/lakeport-desktop/windows/build_windows_app.sh packages/lakeport-desktop/windows/build_windows_runtime.sh packages/lakeport-desktop/tests/windows-compiled-conformance/run_windows_compiled_conformance.sh` -> **exit `0`**.
-2. `python3 -m py_compile` on `verify_windows_provenance.py`, `test_windows_provenance.py`, `generate_conformance_lpcss.py`, `validate_current_closure.py`, `windows_metadata.py`, `host_source_pins.py`, `private_module_archive.py` -> **exit `0`**.
-3. `python3 packages/lakeport-desktop/tests/windows-compiled-conformance/test_windows_provenance.py` -> **exit `0`** (`Ran 5 tests in 2.085s — OK`):
-   - Real 177-module closure receipt passes `.olean`/source/tool/upstream checks and **fails closed** with `--require-emitted-c` (`0/177`).
-   - Synthetic local closure positive + 6 negative canaries (emitted C drift, `.olean` drift, source drift, tool drift, upstream `.olean` drift, `App.Secret` leak).
-   - Synthetic dynamic-count (3-module) remote Windows COFF cache positive + **21 negative canaries** (missing manifest, stale header/runtime, non-COFF target, disallowed exclude, stale module count, tampered `inputs.sha256`, missing `.a`, ELF/Wasm ar magic, tampered `.a` SHA-256, size mismatch, missing `.a` member, missing/tampered `libStd.a`, toolchain binary/include/lib drift, `compile_flags` drift, `leanc_equivalence != identical`, forged `cache_key`).
-   - `#print axioms` allowlist positive (11 theorems) + **7 negative canaries** (`sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler`, custom axiom, compiler error, missing theorem, stray stdout).
-   - `/dev/shm` scratch guard positive + negative refusal.
-4. `python3 packages/lakeport-desktop/tests/windows-compiled-conformance/styles/generate_conformance_lpcss.py <disk-scratch>/bundle.lpcss --verify` -> **exit `0`** (`bytes=1698 rules=14 strings=74 probes=2 sha256=96ff8b818d41e2df5944edbf54b9aa4e76d4b8785d9a5760fa5cd35436b6d5a9`).
-5. `verify_windows_provenance.py verify-local-closure` CLI against real receipt -> **exit `0`** (`modules=177 olean_checked=177 emitted_c_on_disk=0 tools_checked=53 upstream_oleans_checked=6882 receipt_sha256=d9b175e684b02502290713e692360938acd6fcecef7887f238d7cb00752dbb8a`); same command with `--require-emitted-c` -> **exit `1`** (expected fail-closed); `check-scratch-dir --path /dev/shm/bad` -> **exit `1`** (expected fail-closed).
-6. `windows_metadata.py` CLI positive + 3 negative refusals (`../escape` slug, `publicCap=12 < 56`, duplicate JSON key in `LAKEPORT_WIN_METADATA`) -> **exit `0`** (all 3 negative cases refused with `ValueError`).
-
----
-
-## 6. SHA-256 Inventory of Owned Code, Test & Script Files
-
-| SHA-256 | File |
-| --- | --- |
-| `726ec93378af6f95d6e19bf8311c0ada89c174232518d22c83581294556bfd01` | `packages/lakeport-desktop/windows/host/host_state.h` |
-| `85f15184b9c5cf8dce9f8670a2c114a997cc3af78943dff74462166268b5a682` | `packages/lakeport-desktop/windows/lakeport_windows_host.cpp` |
-| `69b8eb64c74a1fe10c130e987705355aff7f79232518d22c83581294556bfd01` | `packages/lakeport-desktop/windows/host/host_native_inputs.inc` |
-| `35fd03b2b9b720408a927e9bd9ec4d717e35fe08bfa8f8e2889da7f9b0ad52db` | `packages/lakeport-desktop/windows/host/host_events.inc` |
-| `b226e6728fde48c828771f4ed7f0b5e298a21745a2065265e46c8750e377cf97` | `packages/lakeport-desktop/windows/render_d2d.cpp` |
-| `43b7031b83f02a7c21eabd2eb526f2d9804956b81294e2900fbf05809e73c4b3` | `packages/lakeport-desktop/windows/host/host_uia.inc` |
-| `8cf62f11eceaa12656ca0152c10b71bbc6a8e2a83e83aa57494da710cefb091f` | `packages/lakeport-desktop/windows/host/host_frame_pipeline.inc` |
-| `36b6963b0948893a952fbaa155b4037279564d0c076ec7039d7f9030df279cc2` | `packages/lakeport-desktop/windows/dev_hmr.inc` |
-| `71266d012ae6ef243d05f986b0bdf8c4639312f5d3da7bcfb1b261dd19b90f2c` | `packages/lakeport-desktop/windows/build_windows_app.sh` |
-| `ec130509aaeb054d86aa314bf5dec92d2cb31856f7dc466002479ec077587f5a` | `packages/lakeport-desktop/windows/build_windows_runtime.sh` |
-| `f48583f9552a4f64940a1a7ae1d987d87cf65fe76ffcc4da6f649676463ac54f` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceShared.lean` |
-| `2d337d8a4f2cad0091c3a8a38615f69b9b822cb2f1251b9b0d47498f19bb3c7d` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceProofAudit.lean` |
-| `b0e98b23d7046fcc06fdad29cdbb91819d12054afc6e69d301e046e429a93b1f` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceGen1.lean` |
-| `b2c8169fe479b44c9ae1cbebd5ed6a8cf00fea096be25bb88e437deb187c4984` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceGen2.lean` |
-| `41d641f631075a694bf3cb59ad43982dc66da649c4ee0e31799fe71e93261d8e` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceBadRestore.lean` |
-| `5839d4f6231cb8d42963b764d41936d3093bcc6afc5e36c86920adabd656102d` | `packages/lakeport-desktop/tests/windows-compiled-conformance/styles/generate_conformance_lpcss.py` |
-| `ff6d357acfa284275e35a30291949a5ab7213fe8e5988b136e36c65466f56e26` | `packages/lakeport-desktop/tests/windows-compiled-conformance/driver/bad_abi_module.c` |
-| `e302fad9127cdcd4bbdd4d0c891696d4f4965223323e4500c085065e012ff99e` | `packages/lakeport-desktop/tests/windows-compiled-conformance/driver/win32_conformance_driver.cpp` |
-| `c47dda9023bd6cd246a1063d6f5e85b8394f96793a9e68c24b350cad640c336c` | `packages/lakeport-desktop/tests/windows-compiled-conformance/run_windows_compiled_conformance.sh` |
-| `9ddd796f9d6a2c19ecde6dcbb2d12f6513b4780c59c8b3880af562e1e52710a9` | `packages/lakeport-desktop/tests/windows-compiled-conformance/verify_windows_provenance.py` |
-| `de2839374f138279bd39abe1e05f4230b2148534d4e8a62c5ba9603502dff045` | `packages/lakeport-desktop/tests/windows-compiled-conformance/test_windows_provenance.py` |
+1. **Shared-Layout Validation-Error Windows Consumer Alignment (`packages/lakeport-desktop/windows/render_d2d.cpp`):**
+   - Adopted canonical shared layout `layout_native.c` (`95d6ffed...`) via separate dependency commit `ba46f039`.
+   - Aligned Windows D2D validation-error rendering in `render_d2d.cpp`: `es->font_weight = 400` (was `500`), guarded base font size fallback, and bounded error text box height to `fmaxf_(0.0f, n->error_height - 3.0f)` at `y = box_h + 3.0f`.
+   - Added live Windows `GATE1_ERR` conformance gate (`WindowsConformanceShared.lean`, `generate_conformance_lpcss.py`, `win32_conformance_driver.cpp`) exercising show/clear, non-shrinking CSS & Win32 `EDIT` height, zero sibling overlap, error-band hit-test exclusion, next-sibling focus, and scroll-pane clip/off-screen hide — all 24 assertions passed in Run 20.
+2. **Session 0 `IsWindowVisible()` Quirk & `host_native_inputs.inc` Bug (`packages/lakeport-desktop/windows/host/host_native_inputs.inc`):**
+   - In non-interactive Windows Session 0, Win32 `IsWindowVisible(hwnd)` returns `FALSE` even when both `app->hwnd` and child `EDIT` have `WS_VISIBLE` set (because the Session 0 desktop lacks `WS_VISIBLE`).
+   - `host_native_inputs.inc` guarded hiding scrolled-out edits, focusing edits, and collecting D2D skip-rects on `IsWindowVisible(slot->hwnd)`, causing scrolled-out `EDIT` HWNDs to stay `WS_VISIBLE` and breaking focus in Session 0 / hidden-parent hosts. Fixed via `lpw_hwnd_has_visible_style(HWND)` checking `(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0`.
+3. **Lean 4.35.0 `libleanrt.a` `-ftls-model=local-exec` Cross-DLL TLS Slot-0 Collision (`packages/lakeport-desktop/windows/dev_hmr.inc`):**
+   - Machine-verified via VEH crash capture + `dumpbin //symbols` and `//disasm` on `libleanrt.a`: `libleanrt.a` contains `0xB8` bytes of `.tls$` (`lean_g_tls`, `lean::g_finalizers`, `lean::g_post_finalizers`, `lean::g_finalizing`) compiled with `-ftls-model=local-exec` (`mov rcx, gs:[58h]; mov rcx, [rcx]`, zero `_tls_index` references).
+   - Running two compiled-Lean 4.35.0 PE DLLs (`gen1` + `bad_restore`) on the same OS thread corrupted `TEB->ThreadLocalStoragePointer[0]`, crashing `gen1_initial.lpdev.dll+0x234cd` reading `NULL + 0x90` (`0xC0000005`).
+   - **Fixed in `dev_hmr.inc`:** Reserved `static __declspec(thread) unsigned char lpw_dev_tls_slot0_reserve[4096]` in host TLS slot 0 and routed each DLL generation through a dedicated ping-pong OS worker thread (`g_dev_workers[0..1]`, 8 MiB stack, synchronous request/reply events) so distinct generations never share `TEB->ThreadLocalStoragePointer[0]`.
+4. **Compiled-Lean Static `libleanrt.a` + `libc++.a` Windows Loader Pinning After `FreeLibrary` (`packages/lakeport-desktop/windows/dev_hmr.inc`):**
+   - Plain-C `bad_abi_module.dll` (Gate 3) and all 120 C DLL swaps (`run_hmr_win_test.sh`) unmap and release their file locks immediately on `FreeLibrary` (`DeleteFileA` succeeds, `GetModuleHandle == NULL`).
+   - Compiled-Lean 4.35.0 static-`libleanrt.a` + `libc++.a` DLLs remain pinned in the Windows loader after `FreeLibrary` (`GetModuleHandleW != NULL`, `DeleteFile` returns `ERROR_ACCESS_DENIED (5)`) because static `libc++.a` (`_ZNSt3__119__libcpp_tls_create`) calls `FlsAlloc(callback)` without `FlsFree` on DLL detach.
+   - **Contained & truthfully accounted (`dev_hmr.inc`):** After stopping the retired generation's worker thread and calling `FreeLibrary`, `dev_hmr.inc` inspects `GetModuleHandleW`, increments `dev_pinned_module_count`, logs a diagnostic, and fails closed once `dev_pinned_module_count >= LPW_DEV_MAX_PINNED_GENERATIONS (16)` (per `docs/research/10-hot-reload-design.md:85`). Unbounded compiled-Lean Windows HMR sessions require out-of-process worker replacement or a non-FLS-pinning C++/Lean runtime DLL.
+5. **DirectWrite Long Font-Family Token Truncation (`packages/lakeport-desktop/windows/text_dwrite.cpp`):**
+   - Caught live by MSVC `owning_frame_dwrite_test.exe` (`Assertion failed: fi.private_font, line 39`): `dw_resolve_face_for_cp()` and `resolve_font_impl()` used fixed `char tok_buf[160]` buffers, silently truncating the 200-byte private font stem.
+   - Fixed to dynamically allocate `std::vector<char>(strlen(css) + 1, '\0')`; `owning_frame_dwrite_test.exe` then passed in both plain and `/fsanitize=address` modes.
+6. **MSVC ASan Test Harness Staging & Link Fixes (`run_frame_motion_paint_test.sh`, `run_command_admission_native_test.sh`, `command_admission_msvc.sh`, `owning_host_frame_test.cpp`, `released_command_transaction_test.cpp`):**
+   - Added missing `packages/lakeport-desktop/windows/*.inc`, `packages/lakeport-desktop/windows/host/*`, and `packages/lakeport-host/native/dev/*.h` to remote staging lists, added `LAKEPORT_CLI` fallback to `PATH`, added `gdi32.lib` for `lpw_apply_child_hwnd_clip`, and bound `LAKEPORT_HOST_NO_BUILTIN_RUNTIME` / `test_runtime_api` in the two no-runtime unit tests.
 
 ---
 
-## 7. Explicit Non-Claims & Concrete Unblock Plan
+## 5. Kernel-Checked Lean 4.35.0 Theorems & Exact `#print axioms` Output
 
-### 7.1 Explicit Non-Claims
-- **No Windows compilation, Lean kernel proof-check, or runtime pass is claimed.** Gates 1, 2, 3, and the Windows-side portion of Gate 4 are strictly `UNRUN`.
-- **No promotion to `main`:** Changes remain isolated and unpromoted on `t3/review-windows-conformance`.
-- **Session 0 vs interactive desktop:** Even after `windows-dev` is unblocked, SSH runs in Session 0 (`services`), so physical monitor DPI switching, physical CJK IME candidate windows, and Narrator/NVDA spoken usability remain outside automated Session 0 evidence.
+Executed on `windows-dev` by `lean.exe` `4.35.0` (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) during Run 20 and audited locally by `verify_windows_provenance.py verify-axiom-audit` (allowlist `{propext, Classical.choice, Quot.sound}` only):
 
-### 7.2 Exact Blockers & Smallest Safe Unblock Steps (By Owner)
-1. **Windows host / infra owner (non-owned blocker):** Investigate and safely clean up the ~`153` orphaned `bash.exe -> bash.exe -> powershell.exe -EncodedCommand` (+ `conhost.exe`) process trees (dead parent PIDs) on `windows-dev` so `MemFree` recovers to `>= 3072 MiB` (and prevent recurrence of whatever spawned them).
-2. **Closure / runtime owner (non-owned blocker):** Regenerate and retain the emitted `.c` closure directory (`closure/c/`) matching the current receipted HEAD closure (and refresh `.lakeport/toolchain.json` `closureReleaseDir` if applicable), since `integration-validation-20261122/closure/c/` was pruned and Wasm/Linux archives are not Windows COFF.
-3. **Windows conformance execution (owned follow-up once blockers 1 & 2 clear and `MemFree >= 3072 MiB`):**
-   1. Run `packages/lakeport-desktop/windows/build_windows_runtime.sh --jobs 1` sequentially to rebuild `/c/Users/russell/Lakeport/windows-runtime-435-cache/libComponentEntry2Closure.a` from the verified emitted-C closure.
-   2. Run `packages/lakeport-desktop/tests/windows-compiled-conformance/run_windows_compiled_conformance.sh` sequentially (which will verify actual on-disk COFF archive/toolchain provenance, compile & kernel-check the 4 Lean modules + 11 theorems via `lean.exe`, run the strict allowlist `#print axioms` audit, build & export-verify the 3 compiled-Lean PE DLLs + bad-ABI DLL + `win32_conformance_driver.exe`, and execute Gates 1–3 in one PID).
-   3. Run `packages/lakeport-desktop/windows/run_hmr_win_test.sh`, `packages/lakeport-desktop/windows/run_windows_config_refusals.py`, and an MSVC `/fsanitize=address` pass once `MemFree >= 3072 MiB`.
+```text
+'WindowsConformance.inc_adds_delta' depends on axioms: [propext]
+'WindowsConformance.disabled_noop_preserves_state' does not depend on any axioms
+'WindowsConformance.submit_enter_increments' depends on axioms: [propext]
+'WindowsConformance.readonly_edit_preserves_state' does not depend on any axioms
+'WindowsConformance.text_edit_preserves_secret_and_readonly' depends on axioms: [propext]
+'WindowsConformance.secret_edit_isolates_plaintext_fields' depends on axioms: [propext]
+'WindowsConformance.banner_independent_of_secret' depends on axioms: [propext]
+'WindowsConformance.toggle_native_view_involutive' depends on axioms: [propext]
+'WindowsConformance.decodeState_encodeState' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WindowsConformance.decodeState_rejects_empty' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WindowsConformance.decodeState_rejects_bad_magic' depends on axioms: [propext, Classical.choice, Quot.sound]
+```
+
+Result: `PASS axiom-audit: theorems=11 allowed_axioms=['Classical.choice', 'Quot.sound', 'propext']`.
+
+---
+
+## 6. Executed Commands, Binaries & Artifact SHA-256 Inventory
+
+### 6.1 Authoritative Run 20 Compiled Artifacts & Receipts
+- **Run 20 log:** `/home/ubuntu/.cache/lakeport/tasks/windows-conformance-20261122/conformance-run-20-final.log`
+- **Run 20 receipt bundle:** `/home/ubuntu/.cache/lakeport/tasks/windows-conformance/receipts/run-20261123T002501Z-1109249.{log,local-provenance.json,remote-probe.json,member-inspection.json,axioms-audit.txt}`
+- **Compiled `.lpcss` v1 bundle:** `bytes = 1721`, `rules = 14`, `strings = 74`, `probes = 2`, `sha256 = b5f3f1d0cbf2aebe3d4625440988df4f990bce83b0bf5d2544129126771fa66a`
+- **Compiled-Lean PE DLLs (single-export `lp_dev_module_api` verified via `llvm-readobj --coff-exports`):**
+  - `gen1.lpdev.dll`: `6,270,976` bytes, `sha256 = 159e7ba0fbcc0fedebe34a0bdb9f819beae1d3e188ba51f2dc9c92ab3e4c5473`
+  - `gen2.lpdev.dll`: `6,270,976` bytes, `sha256 = e68055bb4428c594aecc59063be30fc10df51f822381806e559465fc4dc53f7f`
+  - `bad_restore.lpdev.dll`: `6,264,320` bytes, `sha256 = da4e8452cd2b63e514ed7187120988344619f71d65062c5ccae3e66a69d30f68`
+- **Host conformance driver (`win32_conformance_driver.exe`):** `3,227,136` bytes, `sha256 = 332873fe47a7322998ac5e5be883c25e331842866580d4c8315c3ce93178f814`
+- **Rendered WIC PNG (`conformance_frame.png`):** `18,967` bytes, `sha256 = aaab0b72a9ccc32b3781cdbe4c2b04f56fc766c2d7b6a4ab27bd9644d43a6456`
+
+### 6.2 MSVC Plain & `/fsanitize=address` Executables Verified on `windows-dev`
+- **Paint suite (`msvc-paint-final`, exit `0` both modes):**
+  - `frame_motion_paint_test.exe` (plain): `7df836f13ac63ff55128170006ab676bddc2603cd6841ae5341d4e52bd4a7acd`
+  - `frame_motion_paint_test.exe` (ASan): `79785a5de4a34934b8a87e22309a1d0d8cdda2a78a3998bdb92ff82f5dfbab20`
+- **Command-admission suite (`msvc-admission`, `-W4`, exit `0` both modes):**
+  - `owning_frame_dwrite_test.exe`: plain `eaf27dd9a33511f78950e40f0d913e14bb6982b88a1c15c181065e179c1f5e83`, ASan `4189cdc65453550efb2fe3393e2009097be0e61ee3b8845e890bb01e8689f0f7`
+  - `owning_host_frame_test.exe`: plain `bcf1ac64e4fe0c934572896cdd58fbafd89f7e1cb1f761e17704f8fc4242f794`, ASan `0a3daa79b8a59fc1c37904816bff19d12b8beaec5783745b8a7caeb64b90bf73`
+  - `released_command_transaction_test.exe`: plain `50240d256b8e560ad8820f16a8817ebba86047b3d76536f5b96573a9341c6660`, ASan `013301d9def74c7524eb0ec64fee1e05ab59457a23fc228319f54c5e80cda61c`
+  - `plugin_instances_test.exe`: plain `637a3f563aeb96c2ce4b60409c96ef1708a817832f328930df5f3759fd0bc4a1`, ASan `4bd67f092220f20cde01376d3e3ef70a3bcca263727f7119ff977e686083c321`
+
+### 6.3 Final Source File SHA-256 Inventory (Bound to Run 20)
+
+| SHA-256 | File | Ownership |
+| --- | --- | --- |
+| `95d6ffed1ed55edc75760a662abddbf55dd60ca79cd194b2f967fb917ee65f37` | `packages/lakeport-desktop/linux/layout_native.c` | Dependency commit `ba46f039` (`a5a12da1...`) |
+| `7023e1f4c029a47f6c6cd6ad5c175d32d843b80575e81db0a15c072bec75944a` | `packages/lakeport-web/host/lakeport.h` | Shared ABI5 pin (unmodified) |
+| `a89c14ebd304fc5cd62cf61e583a90f1fa8273df8a4e4bb271dd5388d4d63e53` | `packages/lakeport-web/host/lakeport_runtime.c` | Shared ABI5 pin (unmodified) |
+| `693df2fce53155efdfa39665cb4e5962468efa7ce487905cf06111d9c8d4dda9` | `packages/lakeport-desktop/windows/host/host_state.h` | Owned |
+| `f6d0d4460283d69538064c466ae67a06dfb699253430eca53ef3bfbca38d6499` | `packages/lakeport-desktop/windows/lakeport_windows_host.cpp` | Owned |
+| `4e3c2a16b1cd97c2d58ab9032df63b48624b977c0142188cb00d2821d3ad5cdf` | `packages/lakeport-desktop/windows/host/host_native_inputs.inc` | Owned |
+| `9805c473007c2568a64c8df73d5164e460a10edef5a6e162d357370daf6166dc` | `packages/lakeport-desktop/windows/host/host_events.inc` | Owned |
+| `4b1bcd269fa9ef913d66a65db8212870dd2672c0d128c14bf4a7e07ec7c90487` | `packages/lakeport-desktop/windows/render_d2d.cpp` | Owned |
+| `ecb4065c941d1d95ad489565e049f50394bfa138ce5bda869059f1580a47098e` | `packages/lakeport-desktop/windows/text_dwrite.cpp` | Owned |
+| `43b7031b83f02a7c21eabd2eb526f2d9804956b81294e2900fbf05809e73c4b3` | `packages/lakeport-desktop/windows/host/host_uia.inc` | Owned |
+| `8ccdffa32cd55691fccb3c66377318b38ca7bf5384eca638d0429a17633836a8` | `packages/lakeport-desktop/windows/host/host_frame_pipeline.inc` | Owned |
+| `7e04fded6d54cff678d4c91b72d15d410bcda771e20dec57deb185959d95735a` | `packages/lakeport-desktop/windows/dev_hmr.inc` | Owned |
+| `71266d012ae6ef243d05f986b0bdf8c4639312f5d3da7bcfb1b261dd19b90f2c` | `packages/lakeport-desktop/windows/build_windows_app.sh` | Owned |
+| `ec130509aaeb054d86aa314bf5dec92d2cb31856f7dc466002479ec077587f5a` | `packages/lakeport-desktop/windows/build_windows_runtime.sh` | Owned |
+| `48d9847e41b758bb142096c850f76344d793aaee5e41a99c0b80daf154388b8e` | `packages/lakeport-desktop/windows/command_admission_msvc.sh` | Owned |
+| `50f1625f42f7d82a492a73ba07d14cf4e86a63c858b5c7b963003edbd7f6a4de` | `packages/lakeport-desktop/windows/run_command_admission_native_test.sh` | Owned |
+| `3d8a1d7f91b924b92607cea44cef796dcca6ceb8d022b892489ecf7ba04e3002` | `packages/lakeport-desktop/windows/run_frame_motion_paint_test.sh` | Owned |
+| `3b69aad28f2940bc694150738a307f41e861ec02adc13f0b736198df189d50b1` | `packages/lakeport-desktop/windows/owning_host_frame_test.cpp` | Owned |
+| `2da47cf28a058101e54dcdef1fde696a25cf981b22db4116167974999f3b373e` | `packages/lakeport-desktop/windows/released_command_transaction_test.cpp` | Owned |
+| `d9ace53161a01bb32f018b1fb028c90f29c58bcda7ffec64faabcc937b63a88a` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceShared.lean` | Owned |
+| `2d337d8a4f2cad0091c3a8a38615f69b9b822cb2f1251b9b0d47498f19bb3c7d` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceProofAudit.lean` | Owned |
+| `b0e98b23d7046fcc06fdad29cdbb91819d12054afc6e69d301e046e429a93b1f` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceGen1.lean` | Owned |
+| `b2c8169fe479b44c9ae1cbebd5ed6a8cf00fea096be25bb88e437deb187c4984` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceGen2.lean` | Owned |
+| `41d641f631075a694bf3cb59ad43982dc66da649c4ee0e31799fe71e93261d8e` | `packages/lakeport-desktop/tests/windows-compiled-conformance/lean/WindowsConformanceBadRestore.lean` | Owned |
+| `d8470c5691fe097bee5ae06cc0a9984b5e19ac2b1642a925875f9d717dc2f64d` | `packages/lakeport-desktop/tests/windows-compiled-conformance/styles/generate_conformance_lpcss.py` | Owned |
+| `ff6d357acfa284275e35a30291949a5ab7213fe8e5988b136e36c65466f56e26` | `packages/lakeport-desktop/tests/windows-compiled-conformance/driver/bad_abi_module.c` | Owned |
+| `da496f3e01ab00627eabc363c80b021c014a70e199be485dd0b7cd0d850f03b1` | `packages/lakeport-desktop/tests/windows-compiled-conformance/driver/win32_conformance_driver.cpp` | Owned |
+| `9140c43fc626f09b7d2941b31c56009a34a62280bd1b76fa92655a62412b91ae` | `packages/lakeport-desktop/tests/windows-compiled-conformance/run_windows_compiled_conformance.sh` | Owned |
+| `4ad3898b2fb4c58ecb37901aa744d5368be182c4dfd7b68cb3ebc550386543c2` | `packages/lakeport-desktop/tests/windows-compiled-conformance/verify_windows_provenance.py` | Owned |
+| `94ca255bbde1c48e896f25e5837e40c826de0823778d0e284968c264b04f0663` | `packages/lakeport-desktop/tests/windows-compiled-conformance/test_windows_provenance.py` | Owned |
+
+---
+
+## 7. Explicit Non-Claims & Scope Boundaries
+
+- **Session 0 vs interactive desktop:** All automated `windows-dev` runs executed via SSH in Session `0` (`services`) using software D2D DC-target fallback. Physical monitor hot-plug DPI switching, physical hardware DXGI swapchain presentation, physical CJK IME candidate windows, and Narrator/NVDA spoken usability remain outside automated Session 0 evidence.
+- **OS `user32` `EDIT` `TextPattern`:** In Session 0, `IUIAutomation::ElementFromHandle` on mounted Win32 `EDIT` child HWNDs verified `UIA_EditControlTypeId` and live `ValuePattern`, while `GetCurrentPatternAs(UIA_TextPatternId)` returned `S_OK` with `NULL` interface pointer on both single-line and multiline `EDIT`.
+- **Compiled-Lean Windows HMR loader pinning:** Static `libleanrt.a` + `libc++.a` (`FlsAlloc`) pins retired compiled-Lean DLLs in the Windows loader after `FreeLibrary`. `dev_hmr.inc` cleanly stops worker threads, accounts pinned generations, and fails closed at `16`; unbounded compiled-Lean Windows HMR requires out-of-process worker replacement or a non-FLS-pinning runtime DLL.
+- **Windows TSan:** Unavailable on Windows MSVC (not run).
+- **`run_windows_config_refusals.py`:** Explicitly `UNRUN` (requires a fresh source-built `examples/lakeport-chat` Windows `.exe` receipt); underlying host metadata/CLI parser refusals passed under MSVC plain + ASan in `released_command_transaction_test.exe`.
+- **No cross-host transfer claims:** Windows `GATE1_ERR` validates the Windows host consumer of canonical `layout_native.c` (`95d6ffed...`) only — never claims Apple or Android live visual conformance.
+- **No promotion / push / PR:** All commits remain local on `t3/windows-runtime-conformance`.

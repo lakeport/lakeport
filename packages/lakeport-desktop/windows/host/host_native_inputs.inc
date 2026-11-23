@@ -113,6 +113,12 @@ static MountedNativeEdit *lpw_native_edit_find_hwnd(HostApp *app, HWND child) {
     return NULL;
 }
 
+/* Check a child HWND's own WS_VISIBLE style bit rather than IsWindowVisible(), which
+ * returns FALSE in non-interactive Session 0 or when a top-level ancestor is hidden. */
+static bool lpw_hwnd_has_visible_style(HWND hwnd) {
+    return hwnd && ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0);
+}
+
 static bool lpw_any_native_edit_ime_composing(const HostApp *app) {
     if (!app) return false;
     for (size_t i = 0; i < app->native_edit_count; i++) {
@@ -703,9 +709,10 @@ static void lpw_reconcile_native_edits(HostApp *app) {
         }
     }
 
-    /* Batch reposition all mounted native edits via DeferWindowPos (zero flicker) */
+    /* Batch reposition all mounted native edits via DeferWindowPos with SetWindowPos fallback */
     if (to_position > 0 && app->native_edit_count > 0) {
         HDWP hdwp = BeginDeferWindowPos((int)app->native_edit_count);
+        bool batch_failed = (hdwp == NULL);
         for (size_t i = 0; i < app->native_edit_count; i++) {
             MountedNativeEdit *slot = &app->native_edits[i];
             if (!slot->hwnd) continue;
@@ -732,23 +739,49 @@ static void lpw_reconcile_native_edits(HostApp *app) {
             }
             UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
             if (!visible) {
-                if (IsWindowVisible(slot->hwnd)) {
-                    if (hdwp) hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, 0, 0, 0, 0,
-                                                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
-                    else ShowWindow(slot->hwnd, SW_HIDE);
+                if (lpw_hwnd_has_visible_style(slot->hwnd)) {
+                    if (hdwp) {
+                        hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, 0, 0, 0, 0,
+                                              SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
+                        if (!hdwp) batch_failed = true;
+                    }
+                    if (!hdwp) ShowWindow(slot->hwnd, SW_HIDE);
                 }
             } else if (!slot->placed || slot->last_x != rx || slot->last_y != ry ||
-                       slot->last_w != rw || slot->last_h != rh || !IsWindowVisible(slot->hwnd)) {
+                       slot->last_w != rw || slot->last_h != rh || !lpw_hwnd_has_visible_style(slot->hwnd)) {
                 slot->last_x = rx;
                 slot->last_y = ry;
                 slot->last_w = rw;
                 slot->last_h = rh;
                 slot->placed = true;
-                if (hdwp) hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, rx, ry, rw, rh, flags);
-                else SetWindowPos(slot->hwnd, NULL, rx, ry, rw, rh, flags);
+                if (hdwp) {
+                    hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, rx, ry, rw, rh, flags);
+                    if (!hdwp) batch_failed = true;
+                }
+                if (!hdwp) SetWindowPos(slot->hwnd, NULL, rx, ry, rw, rh, flags);
             }
         }
-        if (hdwp) EndDeferWindowPos(hdwp);
+        if (hdwp && !EndDeferWindowPos(hdwp)) batch_failed = true;
+        if (batch_failed) {
+            for (size_t i = 0; i < app->native_edit_count; i++) {
+                MountedNativeEdit *slot = &app->native_edits[i];
+                if (!slot->hwnd) continue;
+                const LpLayoutNode *n = lp_native_frame_find(app->frame, slot->node_id);
+                bool visible = n && n->laid_out && lp_layout_used_display(n) != LP_DISP_NONE && lp_layout_used_visible(n);
+                if (visible) {
+                    int cl = 0, ct = 0, cr = 0, cb = 0;
+                    if (slot->last_w < 2 || slot->last_h < 2 ||
+                        !lpw_compute_ancestor_clip_px(app, n, &cl, &ct, &cr, &cb) ||
+                        !lpw_apply_child_hwnd_clip(slot->hwnd, &slot->clip_rgn_active,
+                                                   slot->last_x, slot->last_y, slot->last_w, slot->last_h, cl, ct, cr, cb)) {
+                        visible = false;
+                    }
+                }
+                if (!visible) ShowWindow(slot->hwnd, SW_HIDE);
+                else SetWindowPos(slot->hwnd, NULL, slot->last_x, slot->last_y, slot->last_w, slot->last_h,
+                                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
     }
 }
 
@@ -757,6 +790,7 @@ static void lpw_reposition_native_edits(HostApp *app) {
     if (!app || app->cfg.headless || !app->hwnd || !app->frame || app->native_edit_count == 0) return;
     float sc = app->scale > 0.0f ? app->scale : 1.0f;
     HDWP hdwp = BeginDeferWindowPos((int)app->native_edit_count);
+    bool batch_failed = (hdwp == NULL);
     for (size_t i = 0; i < app->native_edit_count; i++) {
         MountedNativeEdit *slot = &app->native_edits[i];
         if (!slot->hwnd) continue;
@@ -780,29 +814,55 @@ static void lpw_reposition_native_edits(HostApp *app) {
             }
         }
         if (!visible) {
-            if (IsWindowVisible(slot->hwnd)) {
-                if (hdwp) hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, 0, 0, 0, 0,
-                                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
-                else ShowWindow(slot->hwnd, SW_HIDE);
+            if (lpw_hwnd_has_visible_style(slot->hwnd)) {
+                if (hdwp) {
+                    hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, 0, 0, 0, 0,
+                                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
+                    if (!hdwp) batch_failed = true;
+                }
+                if (!hdwp) ShowWindow(slot->hwnd, SW_HIDE);
             }
         } else if (!slot->placed || slot->last_x != rx || slot->last_y != ry ||
-                   slot->last_w != rw || slot->last_h != rh || !IsWindowVisible(slot->hwnd)) {
+                   slot->last_w != rw || slot->last_h != rh || !lpw_hwnd_has_visible_style(slot->hwnd)) {
             slot->last_x = rx;
             slot->last_y = ry;
             slot->last_w = rw;
             slot->last_h = rh;
             slot->placed = true;
             UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-            if (hdwp) hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, rx, ry, rw, rh, flags);
-            else SetWindowPos(slot->hwnd, NULL, rx, ry, rw, rh, flags);
+            if (hdwp) {
+                hdwp = DeferWindowPos(hdwp, slot->hwnd, NULL, rx, ry, rw, rh, flags);
+                if (!hdwp) batch_failed = true;
+            }
+            if (!hdwp) SetWindowPos(slot->hwnd, NULL, rx, ry, rw, rh, flags);
         }
     }
-    if (hdwp) EndDeferWindowPos(hdwp);
+    if (hdwp && !EndDeferWindowPos(hdwp)) batch_failed = true;
+    if (batch_failed) {
+        for (size_t i = 0; i < app->native_edit_count; i++) {
+            MountedNativeEdit *slot = &app->native_edits[i];
+            if (!slot->hwnd) continue;
+            const LpLayoutNode *n = lp_native_frame_find(app->frame, slot->node_id);
+            bool visible = n && n->laid_out && lp_layout_used_display(n) != LP_DISP_NONE && lp_layout_used_visible(n);
+            if (visible) {
+                int cl = 0, ct = 0, cr = 0, cb = 0;
+                if (slot->last_w < 2 || slot->last_h < 2 ||
+                    !lpw_compute_ancestor_clip_px(app, n, &cl, &ct, &cr, &cb) ||
+                    !lpw_apply_child_hwnd_clip(slot->hwnd, &slot->clip_rgn_active,
+                                               slot->last_x, slot->last_y, slot->last_w, slot->last_h, cl, ct, cr, cb)) {
+                    visible = false;
+                }
+            }
+            if (!visible) ShowWindow(slot->hwnd, SW_HIDE);
+            else SetWindowPos(slot->hwnd, NULL, slot->last_x, slot->last_y, slot->last_w, slot->last_h,
+                              SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
 }
 
 static bool lpw_native_edit_focus_node(HostApp *app, int64_t node_id) {
     MountedNativeEdit *slot = lpw_native_edit_find(app, node_id);
-    if (!slot || !slot->hwnd || !IsWindowVisible(slot->hwnd) || !slot->enabled) return false;
+    if (!slot || !slot->hwnd || !lpw_hwnd_has_visible_style(slot->hwnd) || !slot->enabled) return false;
     app->native_edits_syncing_focus = true;
     SetFocus(slot->hwnd);
     app->native_edits_syncing_focus = false;
@@ -821,7 +881,7 @@ static const int64_t *lpw_collect_native_edit_ids(HostApp *app, size_t *out_coun
     }
     size_t cnt = 0;
     for (size_t i = 0; i < app->native_edit_count; i++) {
-        if (app->native_edits[i].hwnd && IsWindowVisible(app->native_edits[i].hwnd)) {
+        if (app->native_edits[i].hwnd && lpw_hwnd_has_visible_style(app->native_edits[i].hwnd)) {
             app->native_edit_id_scratch[cnt++] = app->native_edits[i].node_id;
         }
     }

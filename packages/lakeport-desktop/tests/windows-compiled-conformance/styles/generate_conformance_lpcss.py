@@ -8,9 +8,9 @@ Emits valid LPCS v1 binary (magic=0x5343504C, version=1, flags=0) with:
   .field-notes, .scroll-pane (fixed height + overflow-y: auto), .scroll-tall,
   and .native-host.
 - Deliberate unsupported native CSS declarations on .unsupported-css-probe
-  (`font-weight: lighter` -> LP_CSS_DIAG_UNSUPPORTED_LOWERING and
-  `ruby-position: over` -> LP_CSS_DIAG_NO_SHARED_CONSUMER) so Gate 1 verifies
-  explicit host unsupported-CSS diagnostic emission without silent swallowing.
+  (`font-weight: 450.5` -> LP_CSS_DIAG_UNSUPPORTED_LOWERING and
+  `transition-property: custom-unsupported-prop` -> LP_CSS_DIAG_NO_SHARED_CONSUMER)
+  so Gate 1 verifies explicit host unsupported-CSS diagnostic emission without silent swallowing.
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ RULES: list[tuple[str, list[tuple[str, str]]]] = [
     (
         "unsupported-css-probe",
         [
-            ("font-weight", "lighter"),
-            ("ruby-position", "over"),
+            ("font-weight", "450.5"),
+            ("transition-property", "custom-unsupported-prop"),
         ],
     ),
     (
@@ -235,7 +235,7 @@ def verify_lpcss(data: bytes) -> dict[str, object]:
                 raise ValueError(f"invalid important flag {imp}")
             prop = strings[pidx]
             val = strings[vidx]
-            if (prop, val) in (("font-weight", "lighter"), ("ruby-position", "over")):
+            if (prop, val) in (("font-weight", "450.5"), ("transition-property", "custom-unsupported-prop")):
                 unsupported_probes.append((prop, val))
         parsed_rules += 1
     if off != len(data):

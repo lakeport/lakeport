@@ -20,11 +20,11 @@ cl.exe -nologo "${EXTRA[@]}" obj/{test,text_dwrite,native_text,native_style_engi
 cl.exe "${F[@]}" -std:c11 -O2 -Gy packages/lakeport-desktop/windows/effects_win.c -Foobj/effects_win.obj
 cl.exe "${F[@]}" -std:c11 packages/lakeport-desktop/windows/runtime_fixture.c -Foobj/runtime_fixture.obj
 cl.exe "${F[@]}" -std:c++17 -EHsc -O2 -Gy packages/lakeport-desktop/windows/owning_host_frame_test.cpp -Foobj/host_test.obj
-cl.exe -nologo "${EXTRA[@]}" obj/{host_test,runtime_fixture,effects_win,text_dwrite,native_text,native_style_engine,layout_native,lpcss_native,lp_native_pure,lp2_wire_native,json_mini}.obj dwrite.lib ole32.lib user32.lib winhttp.lib -Feowning_host_frame_test.exe -link -OPT:REF
+cl.exe -nologo "${EXTRA[@]}" obj/{host_test,runtime_fixture,effects_win,text_dwrite,native_text,native_style_engine,layout_native,lpcss_native,lp_native_pure,lp2_wire_native,json_mini}.obj dwrite.lib ole32.lib user32.lib gdi32.lib winhttp.lib -Feowning_host_frame_test.exe -link -OPT:REF
 ./owning_host_frame_test.exe style.lpcss
 
 cl.exe "${F[@]}" -std:c++17 -EHsc -O2 -Gy packages/lakeport-desktop/windows/released_command_transaction_test.cpp -Foobj/command_test.obj
-cl.exe -nologo "${EXTRA[@]}" obj/{command_test,effects_win,text_dwrite,native_text,native_style_engine,layout_native,lpcss_native,lp_native_pure,lp2_wire_native,json_mini}.obj dwrite.lib ole32.lib user32.lib winhttp.lib -Fereleased_command_transaction_test.exe -link -OPT:REF
+cl.exe -nologo "${EXTRA[@]}" obj/{command_test,effects_win,text_dwrite,native_text,native_style_engine,layout_native,lpcss_native,lp_native_pure,lp2_wire_native,json_mini}.obj dwrite.lib ole32.lib user32.lib gdi32.lib winhttp.lib -Fereleased_command_transaction_test.exe -link -OPT:REF
 ./released_command_transaction_test.exe
 
 cl.exe "${F[@]}" -std:c11 -O2 -Gy packages/lakeport-desktop/windows/plugin_instances_test.c -Foobj/plugin_test.obj
