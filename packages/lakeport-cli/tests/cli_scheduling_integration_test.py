@@ -614,10 +614,13 @@ end AaaMid
                  "src/DeepPrivMod.lean": "module\npublic def deepVal : Nat := 7\nprivate axiom deep_unused_ax : False\n",
                  "src/MidPrivCommentMod.lean": "module\npublic /- outer /- inner -/ outer -/ import DeepPrivMod\npublic def okCommentVal : Nat := deepVal\n",
              }, None),
-            ("harmless_and_legit_extern", True, "", "", "import PrivCleanMod\nimport InitProbeMod",
-             "-- sorry admit native_decide Lean.ofReduceBool axiom\n/- nested sorry -/\ndef harmlessText : String := \"sorry admit native_decide\"\ndef useCleanPriv : Nat := okCleanVal + initProbeVal\n@[extern \"lakeport_test_host_noop\"]\nopaque legitHostExtern : Nat → IO Nat\ntheorem ok_thm : 1 + 1 = 2 := rfl",
+            ("harmless_and_legit_extern", True, "", "", "import PrivCleanMod",
+             "-- sorry admit native_decide Lean.ofReduceBool axiom\n/- nested sorry -/\ndef harmlessText : String := \"sorry admit native_decide\"\ndef useCleanPriv : Nat := okCleanVal\n@[extern \"lakeport_test_host_noop\"]\nopaque legitHostExtern : Nat → IO Nat\ntheorem ok_thm : 1 + 1 = 2 := rfl",
              {
                  "src/PrivCleanMod.lean": "module\npublic def okCleanVal : Nat := 1\nprivate theorem ok_priv_thm : 1 = 1 := rfl\n",
+                 # Compiled and audited by ProofAudit (unimported by non-module App.lp so stock
+                 # `lean` frontend does not execute its initialize hook during App elaboration;
+                 # isolates ProofAudit's `loadExts=false` boundary directly).
                  "src/InitProbeMod.lean": f"def initProbeVal : Nat := 2\ninitialize IO.FS.writeFile \"{init_marker}\" \"EXECUTED\"\n",
              }, None),
         ]
@@ -634,7 +637,28 @@ end AaaMid
                 assert expect_sub in res["output"], f"{label}: missing {expect_sub!r}:\n{res['output']}"
                 assert not (pdir / ".lakeport/build/web/stamps/App.json").exists(), f"{label}: App stamp written on rejected proof!"
             else:
-                assert not init_marker.exists(), f"{label}: imported initialize side-effect executed during ProofAudit!"
+                assert not init_marker.exists(), f"{label}: InitProbeMod initialize side-effect executed during ProofAudit!"
+                init_st_path = pdir / ".lakeport/build/web/stamps/InitProbeMod.json"
+                assert init_st_path.exists(), f"{label}: InitProbeMod was not compiled/audited!"
+                init_st = json.loads(init_st_path.read_text())
+                assert init_st["admission"]["import_mode"] == "importAll=true,loadExts=false,setExporting=false"
+                assert init_st["admission"]["ok"] is True
+                assert init_st["admission"]["checked_constants"] >= 1
+                # Direct isolated `lakeport __proof-audit` invocation on InitProbeMod.olean
+                tc_cfg_path = os.environ.get("LAKEPORT_TOOLCHAIN_CONFIG", "")
+                if tc_cfg_path and Path(tc_cfg_path).exists():
+                    tc_lean_dir = json.loads(Path(tc_cfg_path).read_text()).get("leanTcDir", "")
+                    if tc_lean_dir:
+                        res_direct_pa = run_cli_measured(
+                            [str(cli), "__proof-audit", str(pdir / ".lakeport/build/web/olean"),
+                             str(Path(tc_lean_dir) / "lib/lean"), "InitProbeMod"],
+                            env_adm,
+                        )
+                        assert res_direct_pa["returncode"] == 0, f"direct __proof-audit InitProbeMod failed:\n{res_direct_pa['output']}"
+                        pa_env = json.loads(res_direct_pa["output"])
+                        assert pa_env["schema"] == "lakeport-proof-audit-response/2"
+                        assert pa_env["records"][0]["violations"] == []
+                        assert not init_marker.exists(), "direct __proof-audit executed InitProbeMod initialize hook!"
                 st_path = pdir / ".lakeport/build/web/stamps/App.json"
                 st_json = json.loads(st_path.read_text())
                 assert st_json["schema"] == "lakeport-lean-stamp/5"
@@ -759,32 +783,38 @@ end AaaMid
         assert res_sorry_web["returncode"] != 0 and "sorryAx" in res_sorry_web["output"]
         assert not (p_sorry / "dist/web").exists(), "build web created dist/web on rejected proof"
 
-        # Same-batch failing-proof + slow-clean-sibling settling (when adm_jobs >= 2):
+        # Same-batch failing-proof + slow-clean-sibling settling (explicitly bounded 2 workers):
         # Batch 0 = [AaaSorry (compiles exit 0, rejected by proof admission), BbbCleanSlow (valid)]
-        # Verify BbbCleanSlow settled, ZERO partial stamps published, and Wave 1 (AaaMid) never launched.
-        if int(adm_jobs) >= 2:
-            bbb_clean = "\n".join(
-                ["namespace BbbCleanSlow"]
-                + [f"theorem t{i} (a b : Nat) : a + b + {i} = b + a + {i} := by omega" for i in range(40)]
-                + ["def okVal : Nat := 9", "end BbbCleanSlow\n"]
-            )
-            p_batch = make_project(
-                run_dir / "adm-batch-settle",
-                extra_imports="import AaaMid",
-                extra_files={
-                    "src/AaaSorry.lean": "namespace AaaSorry\ntheorem bad : False := by sorry\ndef v : Nat := 1\nend AaaSorry\n",
-                    "src/BbbCleanSlow.lean": bbb_clean,
-                    "src/AaaMid.lean": "import AaaSorry\nimport BbbCleanSlow\nnamespace AaaMid\ndef m : Nat := AaaSorry.v + BbbCleanSlow.okVal\nend AaaMid\n",
-                },
-            )
-            res_batch = run_cli_measured([str(cli), "check", str(p_batch), "--no-reachability"], env_adm)
-            assert res_batch["returncode"] != 0 and "sorryAx" in res_batch["output"], f"batch proof failure expected:\n{res_batch['output']}"
-            bw = p_batch / ".lakeport/build/web"
-            assert not (bw / "olean/AaaSorry.olean").exists(), "offending AaaSorry.olean was not removed!"
-            assert not (bw / "stamps/AaaSorry.json").exists(), "offending AaaSorry stamp was written!"
-            assert (bw / "olean/BbbCleanSlow.olean").exists(), "clean sibling BbbCleanSlow did not settle before return!"
-            assert not (bw / "stamps/BbbCleanSlow.json").exists(), "partial stamp written for sibling in proof-failed batch!"
-            assert not (bw / "olean/AaaMid.olean").exists(), "next wave AaaMid launched after proof-failed batch!"
+        # Verify BbbCleanSlow settled, ZERO partial stamps published, locks free, and Wave 1 (AaaMid) never launched.
+        env_adm_settle = clean_env(os.environ, tmp_dir, {
+            "LAKEPORT_JOBS": "2",
+            "LAKEPORT_LEAN_JOBS": "2",
+            "LAKEPORT_NO_SHARED_LEAN_CACHE": "1",
+        })
+        bbb_clean = "\n".join(
+            ["namespace BbbCleanSlow"]
+            + [f"theorem t{i} (a b : Nat) : a + b + {i} = b + a + {i} := by omega" for i in range(40)]
+            + ["def okVal : Nat := 9", "end BbbCleanSlow\n"]
+        )
+        p_batch = make_project(
+            run_dir / "adm-batch-settle",
+            extra_imports="import AaaMid",
+            extra_files={
+                "src/AaaSorry.lean": "namespace AaaSorry\ntheorem bad : False := by sorry\ndef v : Nat := 1\nend AaaSorry\n",
+                "src/BbbCleanSlow.lean": bbb_clean,
+                "src/AaaMid.lean": "import AaaSorry\nimport BbbCleanSlow\nnamespace AaaMid\ndef m : Nat := AaaSorry.v + BbbCleanSlow.okVal\nend AaaMid\n",
+            },
+        )
+        res_batch = run_cli_measured([str(cli), "check", str(p_batch), "--no-reachability"], env_adm_settle)
+        assert res_batch["returncode"] != 0 and "sorryAx" in res_batch["output"], f"batch proof failure expected:\n{res_batch['output']}"
+        assert check_flock_free(pure_lock), "pure-compile.lock still held after proof-failed batch!"
+        assert check_flock_free(lean_lock), "lean-build.lock still held after proof-failed batch!"
+        bw = p_batch / ".lakeport/build/web"
+        assert not (bw / "olean/AaaSorry.olean").exists(), "offending AaaSorry.olean was not removed!"
+        assert not (bw / "stamps/AaaSorry.json").exists(), "offending AaaSorry stamp was written!"
+        assert (bw / "olean/BbbCleanSlow.olean").exists(), "clean sibling BbbCleanSlow did not settle before return!"
+        assert not (bw / "stamps/BbbCleanSlow.json").exists(), "partial stamp written for sibling in proof-failed batch!"
+        assert not (bw / "olean/AaaMid.olean").exists(), "next wave AaaMid launched after proof-failed batch!"
 
         # Live dev HMR previous-checked-epoch retention: start clean web dev, inject sorry, verify previous wasm kept!
         p_hmr = make_project(run_dir / "adm-hmr-retention", heading="Epoch 1 Checked")
@@ -845,7 +875,7 @@ end AaaMid
             "jobs": int(adm_jobs),
             "cases": adm_case_results,
             "build_web_rejected_sorry": True,
-            "batch_proof_failure_settled_no_partial_stamps": int(adm_jobs) >= 2,
+            "batch_proof_failure_settled_no_partial_stamps": True,
             "local_companion_and_c_tamper_rejected": True,
             "shared_cache_companion_tamper_rejected": True,
             "imported_initialize_not_executed": True,
