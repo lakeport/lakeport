@@ -104,6 +104,12 @@ separate gate; the passing browser suites above use their specified monolithic
 fixtures. SPA build metadata was preserved under `ssg-evidence-v1` before the
 same staged project wrote later SSG metadata. Original receipts remain unchanged.
 
+The subsequent [split execution probe](current-split-runtime-execution-gap.md)
+confirms that the emitted page still loads the monolithic file. Experimental
+eager joint instantiation matches five actual route transcripts, but omitting
+the secondary fails during initialization. Production split execution remains
+unaccepted.
+
 ## Resource and preservation record
 
 All heavy launches used disk-backed task scratch, canonical nonblocking compile
