@@ -65,9 +65,10 @@ canonicalize_path() {
   if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$raw"
   elif command -v realpath >/dev/null 2>&1; then
-    realpath -m "$raw"
+    realpath -m -- "$raw"
   else
-    printf '%s\n' "$raw"
+    echo "package-cli.sh: a working python3 or realpath is required for canonical path checks" >&2
+    return 2
   fi
 }
 
@@ -469,6 +470,8 @@ for row in modules_rows:
     mod_name = row.get("module")
     if not isinstance(mod_name, str) or not mod_name:
         raise SystemExit("historical closure receipt contains module row with missing/empty 'module'")
+    if mod_name in module_names:
+        raise SystemExit(f"historical closure receipt contains duplicate module '{mod_name}'")
     module_names.add(mod_name)
     rec_src = row.get("source")
     rec_sha = str(row.get("source_sha256") or "").lower()
@@ -632,7 +635,13 @@ for req_arch in required_archives:
     wasm_archive_member_counts[req_arch] = len(members)
     if req_arch == "closure/archives/libComponentEntry2Closure.a":
         member_set = set(members)
-        missing_objs = sorted(f"{m}.o" for m in module_names if f"{m}.o" not in member_set)
+        if len(members) != len(member_set):
+            raise SystemExit(f"contract violation: '{req_arch}' contains duplicate Wasm object member names")
+        expected_objs = {f"{m}.o" for m in module_names}
+        unexpected_objs = sorted(member_set - expected_objs)
+        if unexpected_objs:
+            raise SystemExit(f"contract violation: '{req_arch}' contains unexpected Wasm object members: {unexpected_objs[:5]}")
+        missing_objs = sorted(expected_objs - member_set)
         if missing_objs:
             raise SystemExit(
                 f"contract violation: '{req_arch}' missing Wasm object member(s) for closure receipt modules: {missing_objs[:5]}"

@@ -256,3 +256,11 @@ python3 packages/lakeport-cli/tests/setup_managed_runtime_test.py \
 
 # 5. Update docs/implementation/managed-runtime-bootstrap-repair.md to remove doc drift (lines 28, 35, 51, 131)
 ```
+
+## Parent integration follow-up
+
+The packager-only repair is integrated into the audit branch as `5cee6f14`. The Lean, contract and companion test patches remain unapplied and uncompiled; their exact hashes are retained in the parent handoff. The earlier `74c48f34` binary is missing, so its historical summary cannot be used for another executable challenge.
+
+Parent review tightened closure member coverage from subset inclusion to exact equality: duplicate receipt module rows, duplicate archive member names, missing members and extra Wasm members are rejected. Canonical path checking now fails closed when neither supported canonicalizer is available. Four focused test groups pass, including execution of the production archive inspector/coverage loop, path refusal and termination/reaping of a timed-out owned subprocess group. The original full positive SDK package rerun timed out at its former 60-second deadline under shared load; that censored result is retained as incomplete, not passed. The test now uses a bounded 120-second package deadline and checks raw ancestor headroom before every SDK-staging case. The updated full positive/13-negative SDK matrix remains pending.
+
+These checks establish container/member-format and name-coverage properties, not the validity of every Wasm section, compiler correctness or isolated app linkability. Final patched-source CLI compilation, kernel proof audit, transaction fault injection, active readiness coherence and the current coherent-SDK `init -> check -> build web` gate remain required before promotion.

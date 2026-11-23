@@ -18,22 +18,28 @@ Trust boundary:
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
+import signal
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 PKG_SH = REPO_ROOT / "scripts/release/package-cli.sh"
 DEFAULT_OVERLAY_CFG = pathlib.Path("/home/ubuntu/.cache/lakeport/tasks/cli-acceptance-audit-20261122/toolchain.json")
 DEFAULT_SDK_SOURCE = pathlib.Path("/home/ubuntu/.t3/worktrees/lakeport/t3-aad236e4")
 TASK_BASE = pathlib.Path("/home/ubuntu/.cache/lakeport/tasks")
+PACKAGE_TIMEOUT_SECONDS = 120
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -73,23 +79,48 @@ class RuntimeBundlePackagerTests(unittest.TestCase):
         self.tmp = self.work / "tmp"
         self.tmp.mkdir(parents=True, exist_ok=True)
         self.env_base = {**os.environ, "TMPDIR": str(self.tmp)}
+        self.resource_baseline_oom = None
 
     def tearDown(self) -> None:
         if self.work.exists():
             shutil.rmtree(self.work)
 
     def _run_pkg(self, extra_args: list[str], extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        # SDK staging copies/compresses actual archives; recheck before every case.
+        # Pure argument/path-refusal cases below do not stage the SDK.
+        if "--sdk-source-dir" in extra_args:
+            sys.path.insert(0, str(REPO_ROOT / "tools/proof-audit"))
+            from audit import check_resource_guard
+            resources = check_resource_guard(self.resource_baseline_oom, self.work)
+            if self.resource_baseline_oom is None:
+                self.resource_baseline_oom = resources["cgroup_oom_kill"]
         env = dict(self.env_base)
         if extra_env:
             env.update(extra_env)
-        return subprocess.run(
-            ["bash", str(PKG_SH), *extra_args],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
+        argv = ["bash", str(PKG_SH), *extra_args]
+        proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
+        previous_term = signal.getsignal(signal.SIGTERM)
+        def cancelled(signum, _frame):
+            raise SystemExit(128 + signum)
+        signal.signal(signal.SIGTERM, cancelled)
+        try:
+            stdout, stderr = proc.communicate(timeout=PACKAGE_TIMEOUT_SECONDS)
+            return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+        except BaseException:
+            # A killed shell can leave tar/gzip/Python descendants running. Own the whole group.
+            try: os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError: pass
+            try:
+                proc.communicate(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                try: os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                proc.communicate(timeout=2)
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+
 
     def test_refuses_dev_shm_direct_and_via_symlink_without_creating_target(self) -> None:
         probe_target = pathlib.Path("/dev/shm/lakeport-pkg-review-must-not-exist")
@@ -108,6 +139,67 @@ class RuntimeBundlePackagerTests(unittest.TestCase):
         self.assertEqual(p2.returncode, 2, p2.stderr)
         self.assertIn("/dev/shm", p2.stderr)
         self.assertFalse(probe_target.exists())
+
+    def test_timeout_stops_owned_child_group_and_propagates_error(self) -> None:
+        fixture = self.work / 'timeout.sh'
+        pid_file = self.work / 'child.pid'
+        fixture.write_text("""trap 'kill "$child" 2>/dev/null || :; wait "$child" 2>/dev/null || :; exit 143' TERM
+sleep 30 &
+child=$!
+printf '%s' "$child" > "$CHILD_PID_FILE"
+wait "$child"
+""")
+        with patch.dict(globals(), {'PKG_SH': fixture, 'PACKAGE_TIMEOUT_SECONDS': 0.2}):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self._run_pkg([], {'CHILD_PID_FILE': str(pid_file)})
+        self.assertTrue(pid_file.exists())
+        child = int(pid_file.read_text())
+        status = pathlib.Path(f'/proc/{child}/status')
+        if status.exists():
+            self.assertIn('State:\tZ', status.read_text(), 'timed-out child remains active')
+
+    def test_missing_canonicalizers_fails_closed(self) -> None:
+        script = PKG_SH.read_text()
+        function = script[script.index("canonicalize_path() {"):script.index("\nassert_not_dev_shm() {")]
+        # Override only discovery in the shell fixture, never the real tool PATH.
+        proc = subprocess.run(["bash", "-c", function +
+                               "\ncommand() { return 1; }\ncanonicalize_path /tmp/example\n"],
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn('required for canonical path checks', proc.stderr)
+        self.assertEqual(proc.stdout, '')
+
+    def test_exact_closure_membership_without_sdk_or_compilers(self) -> None:
+        # Execute the production inspector AND coverage loop, not a copied predicate.
+        blocks = re.findall(r"<<'PY'\n(.*?)\nPY", PKG_SH.read_text(), re.DOTALL)
+        body = next(block for block in blocks if "def inspect_wasm_ar_archive" in block)
+        parsed = ast.parse(body)
+        names = {"WASM_V1_MAGIC", "AR_SPECIAL_MEMBERS", "required_archives", "wasm_archive_member_counts"}
+        selected = [node for node in parsed.body
+                    if (isinstance(node, ast.FunctionDef) and node.name in {"classify_non_wasm_member", "inspect_wasm_ar_archive"})
+                    or (isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id in names for target in node.targets))
+                    or (isinstance(node, ast.For) and isinstance(node.target, ast.Name) and node.target.id == "req_arch")]
+        self.assertEqual(len(selected), 7)
+        program = compile(ast.Module(body=selected, type_ignores=[]), str(PKG_SH), 'exec')
+        archive_rel = 'closure/archives/libComponentEntry2Closure.a'
+        archive = self.work / archive_rel
+        archive.parent.mkdir(parents=True)
+        good = [("One.o", WASM_V1_OBJ), ("Two.o", WASM_V1_OBJ)]
+        cases = [(good, None), (good + [good[0]], 'duplicate Wasm object member'),
+                 (good + [("Unexpected.o", WASM_V1_OBJ)], 'unexpected Wasm object member'),
+                 (good[:1], 'missing Wasm object member')]
+        for members, error in cases:
+            with self.subTest(error=error):
+                archive.write_bytes(make_ar(members))
+                scope = {"pathlib": pathlib, "rt_stage": self.work,
+                         "contract": {"required_archive_files": [archive_rel], "required_files": []},
+                         "manifest_files": {archive_rel: sha256_bytes(archive.read_bytes())},
+                         "module_names": {"One", "Two"}}
+                if error:
+                    with self.assertRaisesRegex(SystemExit, error): exec(program, scope)
+                else:
+                    exec(program, scope)
+                    self.assertEqual(scope['wasm_archive_member_counts'][archive_rel], 2)
 
     @unittest.skipUnless(
         DEFAULT_OVERLAY_CFG.is_file() and DEFAULT_SDK_SOURCE.is_dir(),
@@ -143,6 +235,7 @@ class RuntimeBundlePackagerTests(unittest.TestCase):
         shutil.rmtree(pos_out)
 
         # Negative matrix: every non-Wasm, mixed, empty, truncated, or incomplete archive MUST fail closed
+        expected_closure_members = [(row["module"] + ".o", WASM_V1_OBJ) for row in orig_receipt["modules"]]
         cases = [
             ("elf_closure", "closure", make_ar([("mod.o", ELF_OBJ)]), "detected ELF"),
             ("coff_closure", "closure", make_ar([("mod.o", COFF_AMD64_OBJ)]), "detected COFF"),
@@ -154,7 +247,9 @@ class RuntimeBundlePackagerTests(unittest.TestCase):
             ("truncated_9byte_std", "std", b"!<arch>\nX", "truncated ar member header"),
             ("truncated_payload_std", "std", make_truncated_payload_ar(), "truncated ar member payload"),
             ("elf_libc_emcache", "libc", make_ar([("libc.o", ELF_OBJ)]), "detected ELF"),
-            ("incomplete_wasm_closure", "closure", make_ar([("OnlyOne.o", WASM_V1_OBJ)]), "missing Wasm object member"),
+            ("incomplete_wasm_closure", "closure", make_ar(expected_closure_members[:-1]), "missing Wasm object member"),
+            ("extra_wasm_closure", "closure", make_ar(expected_closure_members + [("Unexpected.o", WASM_V1_OBJ)]), "unexpected Wasm object members"),
+            ("duplicate_wasm_closure", "closure", make_ar(expected_closure_members + [expected_closure_members[0]]), "duplicate Wasm object member names"),
         ]
 
         for label, slot, payload, expected_err in cases:
