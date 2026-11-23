@@ -162,7 +162,7 @@ run_bounded_step() {
     --stderr-log "$stderr_log" \
     --json-out "$json_out" \
     -- "$@" >/dev/null
-  echo "BOUNDED STEP OK [$step]: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(f"elapsed={d[\"elapsed_sec\"]}s peak_rss={d[\"peak_rss_mib\"]}MiB stdout={d[\"stdout_bytes\"]}B stderr={d[\"stderr_bytes\"]}B")' "$json_out")"
+  echo "BOUNDED STEP OK [$step]: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("elapsed={elapsed_sec}s peak_rss={peak_rss_mib}MiB stdout={stdout_bytes}B stderr={stderr_bytes}B".format(**d))' "$json_out")"
 }
 
 sha256_file() {

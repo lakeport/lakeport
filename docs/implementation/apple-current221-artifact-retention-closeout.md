@@ -73,3 +73,14 @@ This checkpoint does **not** claim:
 - physical ARM64 iOS hardware execution, production Apple code signing, spoken VoiceOver verification, or hardware/CJK IME;
 - any fix to the separate open Wasm 1 MiB stack overflow on flat 10,000 `>4` `setProps`, or combined current-HEAD CLI acceptance;
 - any modification to historical 219 or prior 221 receipts/archives.
+
+## Parent integration review
+
+The parent integrated the harness checkpoint as `cb60ef38` and reran all twenty
+Python groups successfully on Linux. Source review then found invalid Python
+quoting in the shell runner's bounded-step status message; `bash -n` alone had
+not checked that embedded program. The parent replaced it with `str.format`
+and added a regression check that parses every single-quoted inline Python
+snippet. All twenty-one groups and shell syntax now pass locally. These are
+harness checks, not a new macOS build or live iOS result. The original checkpoint
+and its historical source digests remain unchanged.

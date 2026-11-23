@@ -396,6 +396,17 @@ class AppleArchiveVerifierTests(unittest.TestCase):
             builder.main(args + ["--archive-name", "safe.a", "--rss-limit-mib", "nan"])
         self.assertFalse(out.exists())
 
+    def test_runner_inline_python_snippets_parse(self) -> None:
+        import ast
+        import re
+
+        runner = pathlib.Path(__file__).with_name("run_apple_hybrid_conformance.sh")
+        snippets = re.findall(r"python3 -c '([^']+)'", runner.read_text())
+        self.assertTrue(snippets)
+        for snippet in snippets:
+            with self.subTest(snippet=snippet):
+                ast.parse(snippet)
+
     def test_run_bounded_child_spools_large_output_without_pipe_deadlock(self) -> None:
         import build_apple_framework_archive as builder
 
