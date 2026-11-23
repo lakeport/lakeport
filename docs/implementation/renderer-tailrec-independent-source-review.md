@@ -188,3 +188,26 @@ Execute sequentially in a single exclusive compiler wave (after active waves com
    - Rebuild real Wasm consumers (`workspace-board`, `benchmark-conformance`, `KeyedReorderRoot`) against the new 221-module closure and run serialized Node, SSG, and real headless Chrome acceptance checks matching `docs/implementation/renderer-indexed-base-diff-replay-and-sdk-acceptance.md`.
 
 Only after **Gates A–E** all pass with fresh receipts may the renderer tail-recursion repair be declared runtime-accepted.
+
+## Parent integration and next-wave qualification
+
+The parent integrated this review as `792d7d62` and independently verified the
+companion patch SHA-256 `ec2c566b1380528f862af76b880d69808721048841eccc7fe8e3e21346ad6b5c`.
+The original author patch followed by the companion applies cleanly to scratch
+copies; resulting source digests are retained in the parent task directory.
+Neither patch is applied to repository Lean files, and neither has been compiled.
+
+The report's compile-blocker classification is a static reduction concern, not
+an observed Lean diagnostic: the helper calls a well-founded implementation
+where its structural reference was intended, and the proposed bare `rfl`
+witnesses need actual kernel checking. The companion addresses that source
+concern and several harness cases; its presence does not establish success.
+Likewise, the 3,000-trial Python model is source-review evidence, not execution
+of Lean or compiled Wasm.
+
+The serialized queue remains combined CLI, Linux password lifecycle repair,
+then renderer author-plus-companion acceptance. Before final stress admission,
+the renderer runner must isolate its Emscripten cache, bind all lowered and
+compiled inputs/outputs, verify linked stack/symbol evidence, and check each
+expected workload result. Flag-derived stack size and a single trailing success
+marker remain insufficient for a current runtime acceptance claim.
