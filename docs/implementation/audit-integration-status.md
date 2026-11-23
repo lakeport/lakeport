@@ -226,3 +226,14 @@ clean owned promotion checkout was removed after verifying the receipt-bound
 sources against `main`; its branch, commits and raw artifacts remain retained.
 Actual browser OPFS/worker, Android-device SQLite and fresh Apple/Windows storage
 runtime reruns are outside this hosted component result.
+
+## Browser SQLite OPFS acceptance candidate
+
+The [browser OPFS worker preparation](storage-browser-opfs-worker-acceptance-prep.md)
+adds explicit registered-VFS selection and an actual pinned-provider Chromium
+Dedicated Worker test with close/reopen persistence across fresh workers. Parent
+review passes fifteen Node controlled groups and nine Python fixture groups.
+[PR #6](https://github.com/lakeport/lakeport/pull/6), head `ed18a9a6`, is scoped
+from main `4cf66f38` and awaits hosted Linux/Node/Lean/browser acceptance. Real
+OPFS execution remains unrun at this checkpoint; no persistence, crash-durability,
+WAL or all-platform readiness conclusion is inferred from controlled doubles.
