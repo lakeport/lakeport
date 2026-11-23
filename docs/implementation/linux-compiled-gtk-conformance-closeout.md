@@ -172,3 +172,13 @@ Two upstream Ubuntu 24.04 `libgtk-4-1 4.14.5+ds-0ubuntu0.10` AT-SPI2 behaviors w
 - All builds, `TMPDIR`, Xvfb logs, AT-SPI2 dumps, screenshots, and receipts were kept strictly under disk-backed `/home/ubuntu/.cache/lakeport/tasks/linux-compiled-gtk-conformance-20261122` (never `/dev/shm`).
 - Peak standalone app RSS during full E2E: **`122.3 MiB`** (budget `< 2048 MiB`).
 - Cgroup `oom_kill` counter remained unchanged at `11` throughout the entire session; zero lingering Xvfb/D-Bus/GTK child processes.
+
+## Parent acceptance correction
+
+This candidate is unpromoted. The historical E2E summary explicitly records `gtk4_14_5_atspi_text_exposes_buffer: true` for the password node, while the test still printed a password masking PASS. Those results establish visual masking and the checked name/description/clipboard properties, but **fail password confidentiality over AT-SPI Text**. An upstream origin does not exempt the framework from this gate.
+
+The parent tightened the driver to query the exposed password `Text.GetText(0, -1)` interface without the tree-snapshot helper's exception suppression and reject plaintext in name, description or text. Three lightweight fixture groups verify masked/absent interfaces, plaintext refusal including Unicode, and failure on inconclusive text reads. This test change is not a host mitigation; a full GTK rerun remains required after repair. Historical receipts are preserved unchanged.
+
+GTK documents that [GtkText normally uses role NONE and is skipped as an accessibility delegate](https://docs.gtk.org/gtk4/class.Text.html), while [GtkAccessibleText](https://docs.gtk.org/gtk4/iface.AccessibleText.html) provides the text-content interface. This suggests a host-owned redacting accessibility surface may be possible, but merely hiding the editor is not proof of confidentiality, functional assistive interaction, or focus/selection correctness. Any mitigation needs live external-bus tests, including retained object paths and text retrieval APIs, without removing password accessibility entirely.
+
+Parent source review also found incorrect heading ordinals: canonical `TextTag` assigns `p=4` and `h4/h5/h6=5/6/7`, while the host's inference and new explicit-role fallback use contiguous heading ranges. Canonical `ContainerTag.h4/h5/h6` ordinals are `23/24/25`. A repair and productive/negative heading tests are required.

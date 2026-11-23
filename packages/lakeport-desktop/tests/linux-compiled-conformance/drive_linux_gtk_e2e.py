@@ -144,6 +144,25 @@ def text_of(node) -> str | None:
         return None
 
 
+def require_redacted_password_accessibility(node, secret: str) -> dict:
+    """A password confidentiality gate: an exposed Text interface must be queried.
+
+    Do not use text_of(), whose best-effort failure handling is for tree snapshots.
+    An AT-SPI read failure here is an inconclusive gate and must fail this test.
+    """
+    name = node.get_name() or ""
+    description = node.get_description() or ""
+    text_iface = node.get_text_iface()
+    text = None
+    if text_iface is not None:
+        text = Atspi.Text.get_text(text_iface, 0, -1)
+        if not isinstance(text, str):
+            raise AssertionError("Password Text interface returned no verifiable text result")
+    if any(secret in value for value in (name, description, text) if value is not None):
+        raise AssertionError("Password plaintext exposed through AT-SPI name, description or Text.GetText")
+    return {"name": name, "description": description, "text_interface_exposed": text_iface is not None}
+
+
 def extents_of(node, coord_type=Atspi.CoordType.WINDOW) -> tuple[int, int, int, int] | None:
     try:
         ci = node.get_component_iface()
@@ -639,14 +658,12 @@ def main() -> int:
             f"Password leaked to X11 clipboard! got={clip_after!r}"
         )
 
-        # Verify Lakeport AT-SPI2 label & description do NOT leak plaintext password.
-        # Note: On Ubuntu 24.04 libgtk-4-1 4.14.5, GTK's gtkatspitext.c exposes raw GtkEntryBuffer
-        # over org.a11y.atspi.Text.GetText even on GtkPasswordEntry; record this honestly.
-        pw_name = pass_node.get_name() or ""
-        pw_desc = pass_node.get_description() or ""
-        pw_atspi_text = text_of(pass_node)
+        # Upstream GTK behavior does not exempt the host from confidentiality.
+        # This must fail if the installed GTK exposes the native password buffer.
+        pw_accessibility = require_redacted_password_accessibility(pass_node, "Secr3t!")
+        pw_name = pw_accessibility["name"]
+        pw_desc = pw_accessibility["description"]
         assert pw_name == "Passcode", f"Passcode AT-SPI name mutated: {pw_name!r}"
-        assert "Secr3t!" not in pw_desc, f"Password leaked in AT-SPI description: {pw_desc!r}"
 
         shot4 = capture_screen(display, args.screen_size, out_dir / "04_password_masked.png", win_ext)
         img4 = Image.open(shot4)
@@ -663,13 +680,14 @@ def main() -> int:
             "role": pass_node.get_role_name(),
             "name": pw_name,
             "description": pw_desc,
-            "gtk4_14_5_atspi_text_exposes_buffer": bool(pw_atspi_text and "Secr3t!" in pw_atspi_text),
+            "plaintext_exposed": False,
+            "text_interface_exposed": pw_accessibility["text_interface_exposed"],
             "clipboard_preserved_sentinel": clip_after == clip_sentinel,
             "dark_bullet_pixels": dark_pw,
         }
         print(
-            f"PASS [E2E-5] password masked: PL=7, AT-SPI name={pw_name!r} (no label/desc leak), "
-            f"clipboard preserved, bullets_px={dark_pw}, gtk4_atspi_text_exposes_buffer={bool(pw_atspi_text and 'Secr3t!' in pw_atspi_text)}"
+            f"PASS [E2E-5] password masked: PL=7, AT-SPI name={pw_name!r} (name/description/Text checked), "
+            f"clipboard preserved, bullets_px={dark_pw}"
         )
 
         # Step 6: readOnly refusal on Locked code
