@@ -1,7 +1,7 @@
-# Audit integration status — 2026-11-22
+# Audit integration status — 2026-11-23
 
 This is an acceptance register for the follow-up work, not a release certificate.
-Its integration snapshot includes audit branch `3cf45530`; individual receipts retain their own earlier source and artifact pins. The last checked local and remote
+Its integration snapshot includes audit branch `c5c7c77c`; individual receipts retain their own earlier source and artifact pins. The last checked local and remote
 `main` was `1259b51668296708ab2c8be0f09c4f2062257e2e`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
@@ -112,3 +112,7 @@ checkers each reduce specific uncertainty; none alone establishes every layer.
 ## Indexed renderer execution admission
 
 The 23 November execution wave compiled `BaseIndex` and verified the borrowed `FastPlacement` artifact, then stopped under the raw 16 GiB cgroup guard as shared file cache grew. No coherent 221-module SDK, current renderer six-kernel replay, or rebuilt Wasm acceptance result exists yet. The parent preserved the partial artifacts and witness patch, and issued one bounded 8 GiB reclaim request to its own agents cgroup: observed raw headroom rose from 14.95 to 23.46 GiB, swap stayed unchanged, and the OOM-kill counter stayed at 11. Concurrent activity contributes to these deltas; no limits, VM resources, global settings or source files changed. Shared-host performance measurements remain non-final.
+
+## Next integration dependencies
+
+The current renderer execution task owns the guarded local compiler wave. Its coherent 221-module SDK and fresh proof/Wasm receipts are required before combining the final managed-setup source with a new observed CLI build and isolated fresh-project build test. Windows TLS/worker admission and managed-setup transaction recovery have separate independent reviews. Linux secure accessibility still needs a host repair and live rerun; the recorded password leak prevents promotion. Remaining cache-differential, split-loader, final performance matrix, capability/device, distribution-intent and protected authoring-pilot gates remain in scope. Existing historical component evidence is preserved without relabeling it as the new SDK.
