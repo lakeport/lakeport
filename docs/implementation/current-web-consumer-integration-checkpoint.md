@@ -1,6 +1,6 @@
 # Current Web consumer integration checkpoint
 
-The current workspace-board application is not yet accepted against fresh CLI
+At this historical checkpoint, the current workspace-board application was not yet accepted against fresh CLI
 `caba6ed9` and the insertion/detach SDK. Its two build attempts were resource-guard
 halts, not passing builds or demonstrated application defects. No browser,
 post-link callgraph or host acceptance is inferred.
@@ -55,3 +55,7 @@ bootstrap receipt and repository parity, linked current renderer inspection,
 serialized Node/Chrome/Firefox suites, cross-host consumers and main integration.
 The conservative disk guard remains unchanged; unowned processes, VM resources
 and bare-metal host access were not used to work around the halt.
+
+## Subsequent scoped acceptance
+
+The [current Web acceptance](current-web-cli-sdk-acceptance.md) records the later successful source-verified reused build, actual Node/browser suites and SSG/chunk checks. Original failed attempts above retain their own status and digests.
