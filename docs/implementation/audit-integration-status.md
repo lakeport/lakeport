@@ -2,7 +2,7 @@
 
 This is an acceptance register for the follow-up work, not a release certificate.
 Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked local and remote
-`main` was `b9569bc6d033e0ff257469308f9c2c3112988b7c`; the original audit baseline
+`main` was `5b2563c766c43e046bef542de1c9803b8efc1d28`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -139,3 +139,21 @@ validator/provenance fixture suites pass 27 groups without compiler or browser
 execution. The retained two-sample web smoke still validates diagnostically with
 its manual-receipt/runtime-drift warnings and still fails final admission. This
 is validator coverage, not a new performance measurement or final matrix pass.
+
+## Hosted storage promotion and proof-source follow-up
+
+[Storage PR 4](https://github.com/lakeport/lakeport/pull/4) merged as
+`5b2563c7` after all nine hosted checks passed. Its retained component receipt
+binds GitHub's test merge `e61c9c5c` (parents `b9569bc6` and `051d101e`), not a
+relabeled audit checkout. Parent verification matched all 41 source hashes and
+571 output hashes, checked 55 printed axiom-policy subjects, confirmed real
+SQLite-Wasm execution with 12/12 tests and zero skips, and retained five Linux
+plus four Web exact Lean decodes. Linux ran ASan/UBSan; browser OPFS/Worker and
+Android-device SQLite remain unrun. The first failed hosted attempt is preserved.
+Receipt SHA-256: `3746ea18d681561644974696783a34289066dd4f8a1216025333d94131c270f1`.
+
+The separate [proof-audit source-binding review](proof-audit-header-source-binding-review.md)
+records four observed Python header-scanner failures and the absence of a
+compiled-import closure cross-check. A compiled stale-cache reproduction and
+official-parser repair remain open; these controls do not add kernel coverage
+or invalidate historical receipts by themselves.
