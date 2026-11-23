@@ -2,7 +2,7 @@
 
 This is an acceptance register for the follow-up work, not a release certificate.
 Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked local and remote
-`main` was `4cf66f38d79575ca38b08e2cdb27f486a60feb79`; the original audit baseline
+`main` was `402fd7db65943958fc16f794ef70de041c328c7e`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -255,3 +255,11 @@ The [runtime archive fixture repair](runtime-bundle-archive-fixture-repair.md)
 now allows the long module names that previously prevented construction of the
 packager's mutation cases. Six lightweight groups pass against the production
 archive inspector; full SDK packaging replay remains unrun after this change.
+
+The [hosted browser OPFS acceptance](storage-browser-opfs-hosted-acceptance.md)
+now supersedes the PR6 pending checkpoint for its specific storage component:
+all nine checks passed, parent verified 46 source and 577 output hashes, and
+Chrome157 ran two fresh Dedicated Workers with real OPFS close/reopen persistence
+and six exact Lean cross-decodes. PR6 merged as `402fd7db`; main fast-forward
+preserved all 63 unrelated edits/untracked paths. WAL/crash durability and other
+browsers/devices remain separate gates.
