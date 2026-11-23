@@ -461,20 +461,104 @@ theorem trim_and_keptClosed_of_removeAbsent_nil (old new : HostForest)
       obtain ⟨htr, hcr⟩ := hr h.2
       exact ⟨by simp [trim, hc, htk, htr], ⟨fun hf => by simp [hc] at hf, hck, hcr⟩⟩
 
-def allAbsentIndexed (newIdx : PropsIndex) : HostForest → Bool
+/-- Erased structural weight used exclusively in `termination_by` measures
+    (never computed at runtime; `WellFounded.fix` erases proofs and measures). -/
+private def forestWeight : HostForest → Nat
+  | .nil => 1
+  | .node _ kids rest => forestWeight kids + forestWeight rest + 4
+
+private def forestListWeight : List HostForest → Nat
+  | [] => 0
+  | f :: rest => forestWeight f + forestListWeight rest
+
+/-- Reference recursive specification for `allAbsentIndexed`. -/
+def allAbsentIndexedRef (newIdx : PropsIndex) : HostForest → Bool
   | .nil => true
   | .node (id, _) kids rest =>
-      !(newIdx.contains id.serial) && allAbsentIndexed newIdx kids && allAbsentIndexed newIdx rest
+      !(newIdx.contains id.serial) && allAbsentIndexedRef newIdx kids && allAbsentIndexedRef newIdx rest
+
+private def allAbsentLoop (newIdx : PropsIndex) (cur : HostForest) (work : List HostForest) : Bool :=
+  match cur with
+  | .nil =>
+      match work with
+      | [] => true
+      | next :: rest => allAbsentLoop newIdx next rest
+  | .node (id, _) kids rest =>
+      if newIdx.contains id.serial then
+        false
+      else
+        match _ : kids with
+        | .nil => allAbsentLoop newIdx rest work
+        | .node _ _ _ => allAbsentLoop newIdx kids (rest :: work)
+termination_by forestWeight cur + forestListWeight work
+decreasing_by
+  all_goals (simp [*, forestWeight, forestListWeight]; try omega)
+
+private def allAbsentWorkRef (newIdx : PropsIndex) : List HostForest → Bool
+  | [] => true
+  | f :: rest => allAbsentIndexedRef newIdx f && allAbsentWorkRef newIdx rest
+
+private theorem allAbsentLoop_eq (newIdx : PropsIndex) (cur : HostForest) (work : List HostForest) :
+    allAbsentLoop newIdx cur work =
+      (allAbsentIndexedRef newIdx cur && allAbsentWorkRef newIdx work) := by
+  cases cur with
+  | nil =>
+    cases work with
+    | nil =>
+      rewrite [allAbsentLoop]
+      rfl
+    | cons next rest =>
+      rw [allAbsentLoop]
+      exact allAbsentLoop_eq newIdx next rest
+  | node a kids rest =>
+    rcases a with ⟨id, props⟩
+    cases hc : newIdx.contains id.serial with
+    | true =>
+      rw [allAbsentLoop.eq_def]
+      simp [hc, allAbsentIndexedRef]
+    | false =>
+      cases kids with
+      | nil =>
+        rw [allAbsentLoop.eq_def]
+        simp only [hc, Bool.false_eq_true, ↓reduceIte]
+        rw [allAbsentLoop_eq newIdx rest work]
+        change (allAbsentIndexedRef newIdx rest && allAbsentWorkRef newIdx work) =
+          ((!(newIdx.contains id.serial) && true && allAbsentIndexedRef newIdx rest) &&
+            allAbsentWorkRef newIdx work)
+        simp [hc]
+      | node ka kk kr =>
+        rw [allAbsentLoop.eq_def]
+        simp only [hc, Bool.false_eq_true, ↓reduceIte]
+        rw [allAbsentLoop_eq newIdx (.node ka kk kr) (rest :: work)]
+        change (allAbsentIndexedRef newIdx (.node ka kk kr) &&
+            (allAbsentIndexedRef newIdx rest && allAbsentWorkRef newIdx work)) =
+          ((!(newIdx.contains id.serial) && allAbsentIndexedRef newIdx (.node ka kk kr) &&
+            allAbsentIndexedRef newIdx rest) && allAbsentWorkRef newIdx work)
+        simp [hc, Bool.and_assoc]
+termination_by forestWeight cur + forestListWeight work
+decreasing_by
+  all_goals (simp [*, forestWeight, forestListWeight]; try omega)
+
+/-- Tail-recursive, explicit-workstack `allAbsentIndexed` (`O(1)` C stack in both dimensions). -/
+def allAbsentIndexed (newIdx : PropsIndex) (f : HostForest) : Bool :=
+  allAbsentLoop newIdx f []
+
+theorem allAbsentIndexed_eq_ref (newIdx : PropsIndex) (f : HostForest) :
+    allAbsentIndexed newIdx f = allAbsentIndexedRef newIdx f := by
+  unfold allAbsentIndexed
+  rw [allAbsentLoop_eq]
+  simp [allAbsentWorkRef]
 
 theorem allAbsentIndexed_sound (newIdx : PropsIndex) (f new : HostForest)
     (hIdx : ∀ id, newIdx.contains id.serial = new.contains id)
     (h : allAbsentIndexed newIdx f = true) :
     ∀ id ∈ f.ids, new.contains id = false := by
+  rw [allAbsentIndexed_eq_ref] at h
   induction f with
   | nil => intro id hid; simp [HostForest.ids, Forest.labels] at hid
   | node a kids rest hk hr =>
     rcases a with ⟨id, props⟩
-    simp only [allAbsentIndexed, Bool.and_eq_true, Bool.not_eq_true', hIdx id] at h
+    simp only [allAbsentIndexedRef, Bool.and_eq_true, Bool.not_eq_true', hIdx id] at h
     rcases h with ⟨⟨ha, hkids⟩, hrest⟩
     intro q hq
     simp only [HostForest.ids, Forest.labels, List.map_cons, List.map_append,
@@ -498,23 +582,206 @@ theorem keptClosed_of_all_absent (f new : HostForest)
         List.mem_cons, List.mem_append] at hid ⊢; exact Or.inr (Or.inr hid))
     exact ⟨fun _ => hkids, hk hkids, hr hrest⟩
 
-def trimCheckedIndexed (newIdx : PropsIndex) : HostForest → HostForest × Bool
+/-- Reference recursive specification for `trimCheckedIndexed`. -/
+def trimCheckedIndexedRef (newIdx : PropsIndex) : HostForest → HostForest × Bool
   | .nil => (.nil, true)
   | .node a kids rest =>
-      let (tRest, cRest) := trimCheckedIndexed newIdx rest
+      let rRest := trimCheckedIndexedRef newIdx rest
       if newIdx.contains a.1.serial then
-        let (tKids, cKids) := trimCheckedIndexed newIdx kids
-        (.node a tKids tRest, cKids && cRest)
+        let rKids := trimCheckedIndexedRef newIdx kids
+        (.node a rKids.1 rRest.1, rKids.2 && rRest.2)
       else
-        (tRest, allAbsentIndexed newIdx kids && cRest)
+        (rRest.1, allAbsentIndexedRef newIdx kids && rRest.2)
+
+private inductive TrimFrame where
+  | enterKids (label : NodeId × Host.Props) (rest : HostForest)
+  | doneKids (label : NodeId × Host.Props) (tKids : HostForest) (cKids : Bool)
+  | dropFalse
+
+private def trimFrameWeight : TrimFrame → Nat
+  | .enterKids _ rest => forestWeight rest + 2
+  | .doneKids _ _ _ => 1
+  | .dropFalse => 1
+
+private def trimStackWeight : List TrimFrame → Nat
+  | [] => 0
+  | fr :: rest => trimFrameWeight fr + trimStackWeight rest
+
+private def trimMeasure (descending : Bool) (cur : HostForest) (stack : List TrimFrame) : Nat :=
+  match descending with
+  | true => forestWeight cur + trimStackWeight stack
+  | false => trimStackWeight stack
+
+private def trimCheckedLoop (newIdx : PropsIndex) (descending : Bool)
+    (cur : HostForest) (curOk : Bool) (stack : List TrimFrame) : HostForest × Bool :=
+  match descending with
+  | true =>
+      match cur with
+      | .nil => trimCheckedLoop newIdx false .nil true stack
+      | .node a kids rest =>
+          if newIdx.contains a.1.serial then
+            match _ : kids with
+            | .nil => trimCheckedLoop newIdx true rest true (.doneKids a .nil true :: stack)
+            | .node _ _ _ => trimCheckedLoop newIdx true kids true (.enterKids a rest :: stack)
+          else
+            if allAbsentIndexed newIdx kids then
+              trimCheckedLoop newIdx true rest true stack
+            else
+              trimCheckedLoop newIdx true rest true (.dropFalse :: stack)
+  | false =>
+      match stack with
+      | [] => (cur, curOk)
+      | .enterKids a rest :: frames =>
+          match _ : rest with
+          | .nil => trimCheckedLoop newIdx false (.node a cur .nil) curOk frames
+          | .node _ _ _ => trimCheckedLoop newIdx true rest true (.doneKids a cur curOk :: frames)
+      | .doneKids a tKids cKids :: frames =>
+          trimCheckedLoop newIdx false (.node a tKids cur) (cKids && curOk) frames
+      | .dropFalse :: frames =>
+          trimCheckedLoop newIdx false cur false frames
+termination_by trimMeasure descending cur stack
+decreasing_by
+  all_goals (simp [*, trimMeasure, trimStackWeight, trimFrameWeight, forestWeight]; try omega)
+
+private def applyTrimStack (newIdx : PropsIndex) :
+    List TrimFrame → HostForest → Bool → HostForest × Bool
+  | [], resF, resOk => (resF, resOk)
+  | .enterKids a rest :: frames, tKids, cKids =>
+      let rRest := trimCheckedIndexedRef newIdx rest
+      applyTrimStack newIdx frames (.node a tKids rRest.1) (cKids && rRest.2)
+  | .doneKids a tKids cKids :: frames, tRest, cRest =>
+      applyTrimStack newIdx frames (.node a tKids tRest) (cKids && cRest)
+  | .dropFalse :: frames, tRest, _ =>
+      applyTrimStack newIdx frames tRest false
+
+private theorem trimCheckedLoop_eq (newIdx : PropsIndex) (descending : Bool)
+    (cur : HostForest) (curOk : Bool) (stack : List TrimFrame) :
+    trimCheckedLoop newIdx descending cur curOk stack =
+      match descending with
+      | true =>
+          let res := trimCheckedIndexedRef newIdx cur
+          applyTrimStack newIdx stack res.1 res.2
+      | false =>
+          applyTrimStack newIdx stack cur curOk := by
+  cases descending with
+  | true =>
+    cases cur with
+    | nil =>
+      rw [trimCheckedLoop]
+      exact trimCheckedLoop_eq newIdx false .nil true stack
+    | node a kids rest =>
+      cases hc : newIdx.contains a.1.serial with
+      | true =>
+        cases kids with
+        | nil =>
+          rw [trimCheckedLoop]
+          simp only [hc, ↓reduceIte]
+          rw [trimCheckedLoop_eq newIdx true rest true (.doneKids a .nil true :: stack)]
+          have hRef : trimCheckedIndexedRef newIdx (.node a .nil rest) =
+              (.node a .nil (trimCheckedIndexedRef newIdx rest).1,
+               (trimCheckedIndexedRef newIdx rest).2) := by
+            change (if newIdx.contains a.1.serial then
+                (.node a .nil (trimCheckedIndexedRef newIdx rest).1,
+                 true && (trimCheckedIndexedRef newIdx rest).2)
+              else ((trimCheckedIndexedRef newIdx rest).1,
+                allAbsentIndexedRef newIdx .nil && (trimCheckedIndexedRef newIdx rest).2)) = _
+            simp [hc]
+          rewrite [hRef]
+          rfl
+        | node ka kk kr =>
+          rw [trimCheckedLoop]
+          simp only [hc, ↓reduceIte]
+          rw [trimCheckedLoop_eq newIdx true (.node ka kk kr) true (.enterKids a rest :: stack)]
+          have hRef : trimCheckedIndexedRef newIdx (.node a (.node ka kk kr) rest) =
+              (.node a (trimCheckedIndexedRef newIdx (.node ka kk kr)).1 (trimCheckedIndexedRef newIdx rest).1,
+               (trimCheckedIndexedRef newIdx (.node ka kk kr)).2 && (trimCheckedIndexedRef newIdx rest).2) := by
+            change (if newIdx.contains a.1.serial then
+                (.node a (trimCheckedIndexedRef newIdx (.node ka kk kr)).1 (trimCheckedIndexedRef newIdx rest).1,
+                 (trimCheckedIndexedRef newIdx (.node ka kk kr)).2 && (trimCheckedIndexedRef newIdx rest).2)
+              else ((trimCheckedIndexedRef newIdx rest).1,
+                allAbsentIndexedRef newIdx (.node ka kk kr) && (trimCheckedIndexedRef newIdx rest).2)) = _
+            simp [hc]
+          rewrite [hRef]
+          rfl
+      | false =>
+        cases ha : allAbsentIndexed newIdx kids with
+        | true =>
+          have haRef : allAbsentIndexedRef newIdx kids = true := by
+            rw [← allAbsentIndexed_eq_ref]; exact ha
+          rw [trimCheckedLoop.eq_def]
+          simp only [hc, ha, Bool.false_eq_true, ↓reduceIte]
+          rw [trimCheckedLoop_eq newIdx true rest true stack]
+          have hRef : trimCheckedIndexedRef newIdx (.node a kids rest) =
+              ((trimCheckedIndexedRef newIdx rest).1, (trimCheckedIndexedRef newIdx rest).2) := by
+            change (if newIdx.contains a.1.serial then
+                (.node a (trimCheckedIndexedRef newIdx kids).1 (trimCheckedIndexedRef newIdx rest).1,
+                 (trimCheckedIndexedRef newIdx kids).2 && (trimCheckedIndexedRef newIdx rest).2)
+              else ((trimCheckedIndexedRef newIdx rest).1,
+                allAbsentIndexedRef newIdx kids && (trimCheckedIndexedRef newIdx rest).2)) = _
+            simp [hc, haRef]
+          rewrite [hRef]
+          rfl
+        | false =>
+          have haRef : allAbsentIndexedRef newIdx kids = false := by
+            rw [← allAbsentIndexed_eq_ref]; exact ha
+          rw [trimCheckedLoop.eq_def]
+          simp only [hc, ha, Bool.false_eq_true, ↓reduceIte]
+          rw [trimCheckedLoop_eq newIdx true rest true (.dropFalse :: stack)]
+          have hRef : trimCheckedIndexedRef newIdx (.node a kids rest) =
+              ((trimCheckedIndexedRef newIdx rest).1, false) := by
+            change (if newIdx.contains a.1.serial then
+                (.node a (trimCheckedIndexedRef newIdx kids).1 (trimCheckedIndexedRef newIdx rest).1,
+                 (trimCheckedIndexedRef newIdx kids).2 && (trimCheckedIndexedRef newIdx rest).2)
+              else ((trimCheckedIndexedRef newIdx rest).1,
+                allAbsentIndexedRef newIdx kids && (trimCheckedIndexedRef newIdx rest).2)) = _
+            simp [hc, haRef]
+          rewrite [hRef]
+          rfl
+  | false =>
+    cases stack with
+    | nil =>
+      rewrite [trimCheckedLoop]
+      rfl
+    | cons fr frames =>
+      cases fr with
+      | enterKids a rest =>
+        cases rest with
+        | nil =>
+          rw [trimCheckedLoop]
+          dsimp only
+          rw [trimCheckedLoop_eq newIdx false (.node a cur .nil) curOk frames]
+          change applyTrimStack newIdx frames (.node a cur .nil) curOk =
+            applyTrimStack newIdx frames (.node a cur .nil) (curOk && true)
+          rw [Bool.and_true]
+        | node ra rk rr =>
+          rw [trimCheckedLoop]
+          exact trimCheckedLoop_eq newIdx true (.node ra rk rr) true (.doneKids a cur curOk :: frames)
+      | doneKids a tKids cKids =>
+        rw [trimCheckedLoop]
+        exact trimCheckedLoop_eq newIdx false (.node a tKids cur) (cKids && curOk) frames
+      | dropFalse =>
+        rw [trimCheckedLoop]
+        exact trimCheckedLoop_eq newIdx false cur false frames
+termination_by trimMeasure descending cur stack
+decreasing_by
+  all_goals (simp [*, trimMeasure, trimStackWeight, trimFrameWeight, forestWeight]; try omega)
+
+/-- Tail-recursive, explicit-workstack `trimCheckedIndexed` (`O(1)` C stack in both dimensions). -/
+def trimCheckedIndexed (newIdx : PropsIndex) (f : HostForest) : HostForest × Bool :=
+  trimCheckedLoop newIdx true f true []
+
+theorem trimCheckedIndexed_eq_ref (newIdx : PropsIndex) (f : HostForest) :
+    trimCheckedIndexed newIdx f = trimCheckedIndexedRef newIdx f :=
+  trimCheckedLoop_eq newIdx true f true []
 
 theorem trimCheckedIndexed_fst (newIdx : PropsIndex) (old new : HostForest)
     (hIdx : ∀ id, newIdx.contains id.serial = new.contains id) :
     (trimCheckedIndexed newIdx old).1 = trim old new := by
+  rw [trimCheckedIndexed_eq_ref]
   induction old with
   | nil => rfl
   | node a kids rest hk hr =>
-    simp only [trimCheckedIndexed, trim, hIdx a.1]
+    simp only [trimCheckedIndexedRef, trim, hIdx a.1]
     cases hc : new.contains a.1 with
     | true => simp [hk, hr]
     | false => simp [hr]
@@ -523,17 +790,18 @@ theorem trimCheckedIndexed_snd (newIdx : PropsIndex) (old new : HostForest)
     (hIdx : ∀ id, newIdx.contains id.serial = new.contains id)
     (h : (trimCheckedIndexed newIdx old).2 = true) :
     HostForest.KeptClosed old new := by
+  rw [trimCheckedIndexed_eq_ref] at h
   induction old with
   | nil => trivial
   | node a kids rest hk hr =>
-    simp only [trimCheckedIndexed, hIdx a.1] at h
+    simp only [trimCheckedIndexedRef, hIdx a.1] at h
     cases hc : new.contains a.1 with
     | true =>
       simp only [hc, ↓reduceIte, Bool.and_eq_true] at h
       exact ⟨fun hf => by simp [hc] at hf, hk h.1, hr h.2⟩
     | false =>
       simp only [hc, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at h
-      have hall := allAbsentIndexed_sound newIdx kids new hIdx h.1
+      have hall := allAbsentIndexed_sound newIdx kids new hIdx (by rw [allAbsentIndexed_eq_ref]; exact h.1)
       exact ⟨fun _ => hall, keptClosed_of_all_absent kids new hall, hr h.2⟩
 
 theorem trim_eq_self_of_subset (old new : HostForest)
@@ -655,50 +923,230 @@ theorem checkSerialRange_sound (xs : List (NodeId × Host.Props)) (start : Nat)
     rcases h with ⟨hfirst, hrest⟩
     simp [List.range', hfirst, ih (start + 1) hrest]
 
+private def ofLeafListRevAux : List (NodeId × Host.Props) → HostForest → HostForest
+  | [], acc => acc
+  | a :: rest, acc => ofLeafListRevAux rest (.node a .nil acc)
+
+/-- Tail-recursive `ofLeafList` (`O(1)` C stack, `O(|xs|)` time). -/
 def ofLeafList : List (NodeId × Host.Props) → HostForest
   | [] => .nil
-  | a :: rest => .node a .nil (ofLeafList rest)
+  | a :: rest => ofLeafListRevAux (a :: rest).reverse .nil
 
+private theorem ofLeafListRevAux_append (xs ys : List (NodeId × Host.Props)) (acc : HostForest) :
+    ofLeafListRevAux (xs ++ ys) acc = ofLeafListRevAux ys (ofLeafListRevAux xs acc) := by
+  induction xs generalizing acc with
+  | nil => rfl
+  | cons a rest ih => exact ih (.node a .nil acc)
+
+theorem ofLeafList_nil : ofLeafList [] = .nil := rfl
+
+theorem ofLeafList_cons (a : NodeId × Host.Props) (rest : List (NodeId × Host.Props)) :
+    ofLeafList (a :: rest) = .node a .nil (ofLeafList rest) := by
+  cases rest with
+  | nil => rfl
+  | cons b tail =>
+    change ofLeafListRevAux (a :: b :: tail).reverse .nil =
+      .node a .nil (ofLeafListRevAux (b :: tail).reverse .nil)
+    rewrite [List.reverse_cons, ofLeafListRevAux_append]
+    rfl
+
+/-- Reference recursive specification for `concatSiblings`. -/
+def concatSiblingsRef : HostForest → HostForest → HostForest
+  | .nil, tail => tail
+  | .node a kids rest, tail => .node a kids (concatSiblingsRef rest tail)
+
+private def collectSiblingsRev :
+    HostForest → List ((NodeId × Host.Props) × HostForest) → List ((NodeId × Host.Props) × HostForest)
+  | .nil, rev => rev
+  | .node a kids rest, rev => collectSiblingsRev rest ((a, kids) :: rev)
+
+private def rebuildSiblings :
+    List ((NodeId × Host.Props) × HostForest) → HostForest → HostForest
+  | [], acc => acc
+  | (a, kids) :: rest, acc => rebuildSiblings rest (.node a kids acc)
+
+/-- Tail-recursive `concatSiblings` (`O(1)` C stack, `O(top-level siblings)` time). -/
 def concatSiblings : HostForest → HostForest → HostForest
   | .nil, tail => tail
-  | .node a kids rest, tail => .node a kids (concatSiblings rest tail)
+  | .node a kids rest, tail => rebuildSiblings (collectSiblingsRev rest [(a, kids)]) tail
+
+private theorem rebuildSiblings_collectSiblingsRev (f : HostForest)
+    (rev : List ((NodeId × Host.Props) × HostForest)) (tail : HostForest) :
+    rebuildSiblings (collectSiblingsRev f rev) tail =
+      rebuildSiblings rev (concatSiblingsRef f tail) := by
+  induction f generalizing rev with
+  | nil => rfl
+  | node a kids rest _ hr => exact hr ((a, kids) :: rev)
+
+theorem concatSiblings_eq_ref (f tail : HostForest) :
+    concatSiblings f tail = concatSiblingsRef f tail := by
+  cases f with
+  | nil => rfl
+  | node a kids rest => exact rebuildSiblings_collectSiblingsRev rest [(a, kids)] tail
 
 theorem concatSiblings_nil (f : HostForest) : concatSiblings f .nil = f := by
+  rw [concatSiblings_eq_ref]
   induction f with
   | nil => rfl
-  | node a kids rest _ hr => simp [concatSiblings, hr]
+  | node a kids rest _ hr => simp [concatSiblingsRef, hr]
 
 theorem concatSiblings_cons (f tail : HostForest) (a : NodeId × Host.Props) :
     concatSiblings f (.node a .nil tail) = concatSiblings (f.append a) tail := by
+  rw [concatSiblings_eq_ref, concatSiblings_eq_ref]
   induction f with
   | nil => rfl
-  | node b kids rest _ hr => simp [concatSiblings, HostForest.append, hr]
+  | node b kids rest _ hr => simp [concatSiblingsRef, HostForest.append, hr]
 
 theorem concatSiblings_ofLeafList (f : HostForest) (xs : List (NodeId × Host.Props)) :
     concatSiblings f (ofLeafList xs) = appendLabels f xs := by
   induction xs generalizing f with
-  | nil => exact concatSiblings_nil f
+  | nil =>
+    rw [ofLeafList_nil]
+    exact concatSiblings_nil f
   | cons a rest ih =>
-    simp only [ofLeafList, appendLabels, List.foldl_cons]
+    rw [ofLeafList_cons]
+    simp only [appendLabels, List.foldl_cons]
     rw [concatSiblings_cons]
     exact ih (f.append a)
 
 /-! #### Single-pass indexed prop updates (`O(N log N)` replacing quadratic `runBatch` setters) -/
 
-def updatePropsIndexed (newIdx : PropsIndex) : HostForest → HostForest
+/-- Reference recursive specification for `updatePropsIndexed`. -/
+def updatePropsIndexedRef (newIdx : PropsIndex) : HostForest → HostForest
   | .nil => .nil
   | .node (id, props) kids rest =>
       let nextProps := (newIdx[id.serial]?).getD props
-      .node (id, nextProps) (updatePropsIndexed newIdx kids) (updatePropsIndexed newIdx rest)
+      .node (id, nextProps) (updatePropsIndexedRef newIdx kids) (updatePropsIndexedRef newIdx rest)
+
+private inductive UpdateFrame where
+  | enterKids (label : NodeId × Host.Props) (rest : HostForest)
+  | doneKids (label : NodeId × Host.Props) (kidsDone : HostForest)
+
+private def updateFrameWeight : UpdateFrame → Nat
+  | .enterKids _ rest => forestWeight rest + 2
+  | .doneKids _ _ => 1
+
+private def updateStackWeight : List UpdateFrame → Nat
+  | [] => 0
+  | fr :: rest => updateFrameWeight fr + updateStackWeight rest
+
+private def updateMeasure (descending : Bool) (cur : HostForest) (stack : List UpdateFrame) : Nat :=
+  match descending with
+  | true => forestWeight cur + updateStackWeight stack
+  | false => updateStackWeight stack
+
+private def updatePropsLoop (newIdx : PropsIndex) (descending : Bool)
+    (cur : HostForest) (stack : List UpdateFrame) : HostForest :=
+  match descending with
+  | true =>
+      match cur with
+      | .nil => updatePropsLoop newIdx false .nil stack
+      | .node (id, props) kids rest =>
+          let nextProps := (newIdx[id.serial]?).getD props
+          match _ : kids with
+          | .nil =>
+              updatePropsLoop newIdx true rest (.doneKids (id, nextProps) .nil :: stack)
+          | .node _ _ _ =>
+              updatePropsLoop newIdx true kids (.enterKids (id, nextProps) rest :: stack)
+  | false =>
+      match stack with
+      | [] => cur
+      | .enterKids lbl rest :: frames =>
+          match _ : rest with
+          | .nil =>
+              updatePropsLoop newIdx false (.node lbl cur .nil) frames
+          | .node _ _ _ =>
+              updatePropsLoop newIdx true rest (.doneKids lbl cur :: frames)
+      | .doneKids lbl kidsDone :: frames =>
+          updatePropsLoop newIdx false (.node lbl kidsDone cur) frames
+termination_by updateMeasure descending cur stack
+decreasing_by
+  all_goals (simp [*, updateMeasure, updateStackWeight, updateFrameWeight, forestWeight]; try omega)
+
+private def applyUpdateStack (newIdx : PropsIndex) : List UpdateFrame → HostForest → HostForest
+  | [], res => res
+  | .enterKids lbl rest :: frames, kidsDone =>
+      applyUpdateStack newIdx frames (.node lbl kidsDone (updatePropsIndexedRef newIdx rest))
+  | .doneKids lbl kidsDone :: frames, restDone =>
+      applyUpdateStack newIdx frames (.node lbl kidsDone restDone)
+
+private theorem updatePropsLoop_eq (newIdx : PropsIndex) (descending : Bool)
+    (cur : HostForest) (stack : List UpdateFrame) :
+    updatePropsLoop newIdx descending cur stack =
+      applyUpdateStack newIdx stack
+        (match descending with
+         | true => updatePropsIndexedRef newIdx cur
+         | false => cur) := by
+  cases descending with
+  | true =>
+    cases cur with
+    | nil =>
+      rw [updatePropsLoop]
+      exact updatePropsLoop_eq newIdx false .nil stack
+    | node a kids rest =>
+      rcases a with ⟨id, props⟩
+      cases kids with
+      | nil =>
+        rw [updatePropsLoop]
+        exact updatePropsLoop_eq newIdx true rest
+          (.doneKids (id, (newIdx[id.serial]?).getD props) .nil :: stack)
+      | node ka kk kr =>
+        rw [updatePropsLoop]
+        exact updatePropsLoop_eq newIdx true (.node ka kk kr)
+          (.enterKids (id, (newIdx[id.serial]?).getD props) rest :: stack)
+  | false =>
+    cases stack with
+    | nil =>
+      rewrite [updatePropsLoop]
+      rfl
+    | cons fr frames =>
+      cases fr with
+      | enterKids lbl rest =>
+        cases rest with
+        | nil =>
+          rw [updatePropsLoop]
+          exact updatePropsLoop_eq newIdx false (.node lbl cur .nil) frames
+        | node ra rk rr =>
+          rw [updatePropsLoop]
+          exact updatePropsLoop_eq newIdx true (.node ra rk rr)
+            (.doneKids lbl cur :: frames)
+      | doneKids lbl kidsDone =>
+        rw [updatePropsLoop]
+        exact updatePropsLoop_eq newIdx false (.node lbl kidsDone cur) frames
+termination_by updateMeasure descending cur stack
+decreasing_by
+  all_goals (simp [*, updateMeasure, updateStackWeight, updateFrameWeight, forestWeight]; try omega)
+
+/-- Tail-recursive, explicit-workstack `updatePropsIndexed` (`O(1)` C stack in both dimensions,
+    preserving exact `O(N log N)` `TreeMap` indexing and unconditional semantics). -/
+def updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) : HostForest :=
+  updatePropsLoop newIdx true f []
+
+theorem updatePropsIndexed_eq_ref (newIdx : PropsIndex) (f : HostForest) :
+    updatePropsIndexed newIdx f = updatePropsIndexedRef newIdx f :=
+  updatePropsLoop_eq newIdx true f []
+
+theorem updatePropsIndexed_nil (newIdx : PropsIndex) :
+    updatePropsIndexed newIdx .nil = .nil := by
+  rewrite [updatePropsIndexed_eq_ref]
+  rfl
+
+theorem updatePropsIndexed_node (newIdx : PropsIndex) (id : NodeId) (props : Host.Props)
+    (kids rest : HostForest) :
+    updatePropsIndexed newIdx (.node (id, props) kids rest) =
+      .node (id, (newIdx[id.serial]?).getD props)
+        (updatePropsIndexed newIdx kids) (updatePropsIndexed newIdx rest) := by
+  simp only [updatePropsIndexed_eq_ref, updatePropsIndexedRef]
 
 theorem labels_updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) :
     Forest.labels (updatePropsIndexed newIdx f) =
       (Forest.labels f).map (fun a => (a.1, (newIdx[a.1.serial]?).getD a.2)) := by
+  rw [updatePropsIndexed_eq_ref]
   induction f with
   | nil => rfl
   | node a kids rest hk hr =>
     rcases a with ⟨id, props⟩
-    simp [updatePropsIndexed, Forest.labels, hk, hr, List.map_append]
+    simp [updatePropsIndexedRef, Forest.labels, hk, hr, List.map_append]
 
 theorem ids_updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) :
     (updatePropsIndexed newIdx f).ids = f.ids := by
@@ -706,19 +1154,22 @@ theorem ids_updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) :
 
 theorem rootIds_updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) :
     (updatePropsIndexed newIdx f).rootIds = f.rootIds := by
+  rw [updatePropsIndexed_eq_ref]
   induction f with
   | nil => rfl
   | node a kids rest _ hr =>
     rcases a with ⟨id, props⟩
-    simp [updatePropsIndexed, HostForest.rootIds, hr]
+    simp [updatePropsIndexedRef, HostForest.rootIds, hr]
 
 theorem kidsOf_updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) (q : NodeId) :
     (updatePropsIndexed newIdx f).kidsOf q = f.kidsOf q := by
   induction f with
-  | nil => rfl
+  | nil =>
+    rw [updatePropsIndexed_nil]
   | node a kids rest hk hr =>
     rcases a with ⟨id, props⟩
-    simp only [updatePropsIndexed, HostForest.kidsOf]
+    rw [updatePropsIndexed_node]
+    simp only [HostForest.kidsOf]
     split
     · simp [rootIds_updatePropsIndexed]
     · simp [hk, hr]
@@ -748,23 +1199,26 @@ theorem propsOf_updatePropsIndexed (newIdx : PropsIndex) (f : HostForest) (id : 
 theorem updatePropsIndexed_concatSiblings (newIdx : PropsIndex) (a b : HostForest) :
     updatePropsIndexed newIdx (concatSiblings a b) =
       concatSiblings (updatePropsIndexed newIdx a) (updatePropsIndexed newIdx b) := by
+  simp only [updatePropsIndexed_eq_ref, concatSiblings_eq_ref]
   induction a with
   | nil => rfl
   | node x kids rest _ hr =>
     rcases x with ⟨id, props⟩
-    simp [concatSiblings, updatePropsIndexed, hr]
+    simp [concatSiblingsRef, updatePropsIndexedRef, hr]
 
 theorem updatePropsIndexed_ofLeafList_eq_self (newIdx : PropsIndex)
     (xs : List (NodeId × Host.Props))
     (h : ∀ a ∈ xs, newIdx[a.1.serial]? = some a.2) :
     updatePropsIndexed newIdx (ofLeafList xs) = ofLeafList xs := by
   induction xs with
-  | nil => rfl
+  | nil =>
+    rw [ofLeafList_nil, updatePropsIndexed_nil]
   | cons a rest ih =>
     rcases a with ⟨id, props⟩
     have ha := h (id, props) (by simp)
     have hr := ih (fun b hb => h b (by simp [hb]))
-    simp [ofLeafList, updatePropsIndexed, ha, hr]
+    rewrite [ofLeafList_cons, updatePropsIndexed_node, updatePropsIndexed_nil, ha, hr]
+    rfl
 
 /-! #### Linear kept-kind compatibility check -/
 

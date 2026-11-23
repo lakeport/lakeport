@@ -36,6 +36,7 @@ import time
 from typing import Any
 
 from ndjson_axioms import STANDARD_PERMITTED_AXIOMS, analyze_export
+from header_binding import admit_headers, admit_inspected_modules
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 AUDIT_DIR = pathlib.Path(__file__).resolve().parent
@@ -638,6 +639,47 @@ class ProofAuditor:
                     }
         self.compiled_ok: dict[str, dict[str, Any]] = {}
         self.compile_failed: dict[str, dict[str, Any]] = {}
+        with acquire_compile_locks_nonblocking("official-header-binding"):
+            self._bind_official_headers()
+
+    def _bind_official_headers(self) -> None:
+        """Replace approximate inventory headers before any library cache key is used."""
+        inspector = self._ensure_inspector_bin()
+        modules = sorted(self.mod_info)
+        for offset in range(0, len(modules), 80):
+            chunk = modules[offset:offset + 80]
+            paths = [str(self.mod_info[m]["abs_path"]) for m in chunk]
+            for m in chunk:
+                if sha256_file(self.mod_info[m]["abs_path"]) != self.mod_info[m]["sha256"]:
+                    raise RuntimeError(f"Source changed before official header parse: {m}")
+            check_resource_guard(self.baseline_oom_kill, disk_probe_dir=self.cache_dir)
+            result = run_bounded(
+                _wrap_flock_nonblocking([str(inspector), "--headers", *paths]),
+                self._base_env(), timeout_s=self.compile_timeout,
+                rss_limit_mb=self.rss_limit_mb, flock_wrapped=True)
+            if result.get("lock_busy"):
+                raise LockBusyRefusal("LOCK_BUSY_REFUSAL parsing official headers")
+            if not result["ok"]:
+                raise RuntimeError(f"Official header parse failed: {result['stderr'][-1000:]}")
+            rows = admit_headers(result["stdout"], set(paths))
+            for m, path in zip(chunk, paths):
+                info = self.mod_info[m]
+                if sha256_file(info["abs_path"]) != info["sha256"]:
+                    raise RuntimeError(f"Source changed during official header parse: {m}")
+                info["imports"] = rows[path]["imports"]
+                info["is_split_module"] = rows[path]["is_split_module"]
+                # An ambient old cache must not supply an unindexed repository
+                # dependency as if it were a toolchain module. Modules explicitly
+                # classified as `example_bound_library` import out-of-package
+                # example modules and are never compiled; `compile_module` still
+                # refuses unaccounted dependencies unconditionally.
+                unaccounted = [
+                    imported for imported in info["imports"]
+                    if imported not in self.mod_info
+                    and not self._olean_path(imported, self.tc_dir / "lib/lean").is_file()
+                ]
+                if unaccounted and info.get("category") != "example_bound_library":
+                    raise RuntimeError(f"Unaccounted header dependency: {m} imports {unaccounted[0]}")
 
     def _toolchain_receipt_block(self) -> dict[str, Any]:
         return {
@@ -782,11 +824,13 @@ class ProofAuditor:
         if src_sha != info["sha256"]:
             raise RuntimeError(f"Source file changed since inventory manifest: {info['path']}")
 
-        # Compile repo-internal dependencies first
+        # Compile repo-internal dependencies first; refuse any unaccounted import.
         dep_shas: dict[str, str] = {}
         dep_artifacts: dict[str, dict[str, str]] = {}
         dep_build_keys: dict[str, str] = {}
         for imp in info["imports"]:
+            if imp not in self.mod_info and not self._olean_path(imp, self.tc_dir / "lib/lean").is_file():
+                raise RuntimeError(f"Unaccounted header dependency: {mod} imports {imp}")
             if imp in self.mod_info:
                 dep_res = self.compile_module(imp)
                 if not dep_res["ok"]:
@@ -980,7 +1024,8 @@ class ProofAuditor:
         if bin_path.exists() and meta_path.exists():
             try:
                 m = json.loads(meta_path.read_text(encoding="utf-8"))
-                if m.get("src_sha256") == src_sha and m.get("lean_sha256") == self.lean_sha:
+                if (m.get("src_sha256") == src_sha and m.get("lean_sha256") == self.lean_sha
+                        and m.get("binary_sha256") == sha256_file(bin_path)):
                     return bin_path
             except Exception:
                 pass
@@ -1005,6 +1050,7 @@ class ProofAuditor:
             raise LockBusyRefusal("LOCK_BUSY_REFUSAL compiling inspect_module.lean")
         if not r1["ok"]:
             raise RuntimeError(f"Failed compiling inspect_module.lean to C: {r1['stderr'][-1000:]}")
+        check_resource_guard(self.baseline_oom_kill, disk_probe_dir=self.cache_dir)
         r2 = run_bounded(
             [
                 str(self.tc_dir / "bin/leanc"),
@@ -1024,7 +1070,7 @@ class ProofAuditor:
         if not r2["ok"]:
             raise RuntimeError(f"Failed linking inspect_module binary: {r2['stderr'][-1000:]}")
         meta_path.write_text(
-            json.dumps({"src_sha256": src_sha, "lean_sha256": self.lean_sha}, indent=2) + "\n",
+            json.dumps({"src_sha256": src_sha, "lean_sha256": self.lean_sha, "binary_sha256": sha256_file(bin_path)}, indent=2) + "\n",
             encoding="utf-8",
         )
         return bin_path
@@ -1065,12 +1111,12 @@ class ProofAuditor:
                             raise RuntimeError(
                                 f"inspect_module failed on {single} (rc={r1['rc']}): {r1['stderr'][-1000:]}"
                             )
-                        all_data.update(json.loads(r1["stdout"]))
+                        all_data.update(admit_inspected_modules(r1["stdout"], {single}, self.mod_info))
                     continue
                 raise RuntimeError(
                     f"inspect_module failed (rc={r['rc']}): {r['stderr'][-1000:]}"
                 )
-            parsed = json.loads(r["stdout"])
+            parsed = admit_inspected_modules(r["stdout"], set(chunk), self.mod_info)
             all_data.update(parsed)
         return all_data
 

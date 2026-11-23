@@ -107,7 +107,48 @@ private partial def collectAxiomsRec (env : Environment) (c : Name) :
   modify fun m => m.insert c res
   return res
 
+private def ambiguousModulePart : Name → Bool
+  | .anonymous => false
+  | .str parent part =>
+    part.isEmpty || part.contains '.' || part.contains '/' || part.contains '\\' || ambiguousModulePart parent
+  | .num _ _ => true
+
+private def inspectHeader (path : String) : IO Lean.Json := do
+  let source ← IO.FS.readFile path
+  let ctx := Lean.Parser.mkInputContext source path
+  let (header, _, messages) ← Lean.Parser.parseHeader ctx
+  if messages.hasErrors then
+    throw <| IO.userError s!"official header parser rejected {path}"
+  if let `(Lean.Parser.Module.header| $[module%$modTk?]? $[prelude]? $importsStx*) := header then
+    let mut imports : Array Lean.Json := #[]
+    for impStx in importsStx do
+      if let `(Lean.Parser.Module.import| $[public]? $[meta]? import $[all]? $mod) := impStx then
+        let id := mod.getId
+        if id.isAnonymous || ambiguousModulePart id then
+          throw <| IO.userError s!"ambiguous or unsupported module path in {path}"
+        imports := imports.push (.str (id.toStringWithSep "." false))
+      else
+        throw <| IO.userError s!"unexpected official import syntax in {path}"
+    return Lean.Json.mkObj [
+      ("path", .str path), ("is_split_module", .bool modTk?.isSome),
+      ("imports", .arr imports)]
+  else
+    throw <| IO.userError s!"unexpected official header syntax in {path}"
+
+private def inspectHeaders (paths : List String) : IO UInt32 := do
+  if paths.isEmpty then
+    IO.eprintln "--headers requires source paths"
+    return 2
+  let mut rows : Array Lean.Json := #[]
+  for path in paths do
+    rows := rows.push (← inspectHeader path)
+  IO.println (Lean.Json.mkObj [
+    ("schema", .str "lakeport.proof-audit.headers/1"), ("headers", .arr rows)]).compress
+  return 0
+
 def main (args : List String) : IO UInt32 := do
+  if args.head? == some "--headers" then
+    return ← inspectHeaders args.tail
   if args.isEmpty then
     IO.eprintln "usage: inspect_module <ModuleName> [ModuleName ...]"
     return 2
@@ -165,6 +206,8 @@ def main (args : List String) : IO UInt32 := do
     if !firstMod then IO.println ","
     firstMod := false
     IO.print (jsonStr modName.toString ++ ":{")
+    IO.print ("\"is_split_module\":" ++ (if modData.isModule then "true" else "false") ++ ",")
+    IO.print ("\"imports\":" ++ jsonStrArray (modData.imports.map fun i => i.module.toStringWithSep "." false) ++ ",")
     IO.print ("\"theorems_count\":" ++ toString thms.size ++ ",")
     IO.print ("\"axioms_declared\":" ++ jsonStrArray axioms ++ ",")
     IO.print ("\"opaques_declared\":" ++ jsonStrArray opaques ++ ",")

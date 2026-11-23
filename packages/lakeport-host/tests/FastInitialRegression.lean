@@ -14,11 +14,18 @@ open Lakeport Lakeport.Host Lakeport.Host.Renderer ViewApi
 #print axioms Lakeport.Host.Renderer.nodup_of_indexAndLabels_size_eq
 #print axioms Lakeport.Host.Renderer.hvalid_of_checks
 #print axioms Lakeport.Host.Renderer.removeAbsentRev_eq
+#print axioms Lakeport.Host.Renderer.allAbsentIndexed_eq_ref
+#print axioms Lakeport.Host.Renderer.trimCheckedIndexed_eq_ref
 #print axioms Lakeport.Host.Renderer.trimCheckedIndexed_fst
 #print axioms Lakeport.Host.Renderer.trimCheckedIndexed_snd
 #print axioms Lakeport.Host.Renderer.createFreshRev_eq
 #print axioms Lakeport.Host.Renderer.freshLabelsRev_eq
+#print axioms Lakeport.Host.Renderer.ofLeafList_cons
+#print axioms Lakeport.Host.Renderer.concatSiblings_eq_ref
 #print axioms Lakeport.Host.Renderer.concatSiblings_ofLeafList
+#print axioms Lakeport.Host.Renderer.updatePropsIndexed_eq_ref
+#print axioms Lakeport.Host.Renderer.updatePropsIndexed_nil
+#print axioms Lakeport.Host.Renderer.updatePropsIndexed_node
 #print axioms Lakeport.Host.Renderer.ids_updatePropsIndexed
 #print axioms Lakeport.Host.Renderer.rootIds_updatePropsIndexed
 #print axioms Lakeport.Host.Renderer.kidsOf_updatePropsIndexed
@@ -149,8 +156,9 @@ theorem witness_root_nested_insert_delete_reparent :
         runBatch wNestedOld ops = .ok wNestedNew ∧
         ops.flatMap physicalInitializations = [(n5, "fresh")] ∧
         ops.flatMap physicalWrites = []
-    | .error _ => False :=
-  ⟨rfl, rfl, rfl⟩
+    | .error _ => False := by
+  rewrite [Complete.emit_eq_unoptimized]
+  exact ⟨rfl, rfl, rfl⟩
 
 private def wDupForest : HostForest :=
   .node (n0, .text "first") .nil (.node (n0, .text "second") .nil .nil)
@@ -185,7 +193,7 @@ theorem witness_malformed_broken_keptClosed :
       (Complete.initialReference wNoopState.forest wNoopState.forest wNoopState.forest wBrokenKeptClosedNew.forest,
        runBatch wNoopState
          (Complete.initialReference wNoopState.forest wNoopState.forest wNoopState.forest wBrokenKeptClosedNew.forest)) :=
-  rfl
+  Prod.ext (Complete.emitFastCore_fst _ _ _ _) (Complete.emitFastCore_snd _ _ _ _)
 
 private def wKindMismatchNew : HState :=
   mkContainerState n0 [(n1, containerProps), (n2, inputProps "v")] 3 16
@@ -275,8 +283,14 @@ theorem witness_gt4_guard_refusal_keptClosed_false :
     Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew =
       priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew ∧
     Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew =
-      Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4ClosedNew := by
+  refine ⟨rfl, rfl,
+    Prod.ext (Complete.emitFastCore_fst _ _ _ _) (Complete.emitFastCore_snd _ _ _ _),
+    ?_, ?_, ?_, ?_⟩
+  · rewrite [Complete.emitFastCore_snd]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
 
 -- 3. `setOps.length > 4` with `newNoDup = false` (duplicate kept ID `n1` in `new` with 7 setters)
 private def wGt4NewDupNew : HState :=
@@ -332,8 +346,12 @@ theorem witness_gt4_combined_rem_fresh_and_setOps :
          runBatch wGt4CombOld ops = .ok wGt4CombNew ∧
          ops.flatMap physicalWrites = [(n4, "v4")] ∧
          ops.flatMap physicalInitializations = [(n8, "fresh8")]
-     | .error _ => False) :=
-  ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl⟩⟩
+     | .error _ => False) := by
+  refine ⟨rfl, rfl,
+    Prod.ext (Complete.emitFastCore_fst _ _ _ _) (Complete.emitFastCore_snd _ _ _ _),
+    ?_, ?_⟩
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; exact ⟨rfl, rfl, rfl⟩
 
 -- 5. Combined `remOps ≠ [] ∧ fresh ≠ [] ∧ setOps.length > 4` capacity exhaustion refusal
 private def wGt4CombTightOld : HState :=
@@ -351,8 +369,13 @@ theorem witness_gt4_combined_rem_fresh_alloc_exhausted :
     Complete.emit wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew =
       priorEmitWithPlaceFast wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew ∧
     Complete.emitReference wGt4CombSem wGt4CombPhys wGt4CombTightOld wGt4CombTightNew =
-      .error .allocationExhausted :=
-  ⟨rfl, rfl, rfl, rfl⟩
+      .error .allocationExhausted := by
+  refine ⟨?_, ?_, ?_, rfl⟩
+  · apply Prod.ext
+    · exact Complete.emitFastCore_fst _ _ _ _
+    · rewrite [Complete.emitFastCore_snd]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
 
 -- 6. Explicit separation: `Complete.emit` equals prior emitter with `placeFast` (`emit_eq_unoptimized`),
 --    strictly distinct in op sequence from older left-to-right `Complete.emitReference` while refining it.
@@ -381,8 +404,91 @@ theorem witness_emit_eq_prior_placeFast_separate_from_emitReference :
          runBatch wGt4ClosedOld refOps = .ok wSepReorderNew ∧
          optOps.flatMap physicalWrites = refOps.flatMap physicalWrites ∧
          optOps.flatMap physicalInitializations = refOps.flatMap physicalInitializations
-     | _, _ => False) :=
-  ⟨rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+     | _, _ => False) := by
+  refine ⟨?_, ?_, ?_⟩
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; rfl
+  · rewrite [Complete.emit_eq_unoptimized]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ### Direct Tail-Recursive Helper Witnesses (`updatePropsIndexed`, `trimCheckedIndexed`, `allAbsentIndexed`, `concatSiblings`, `ofLeafList`) -/
+
+private def wBranchTree : HostForest :=
+  .node (n0, containerProps)
+    (.node (n1, containerProps)
+      (.node (n2, .text "a2") .nil (.node (n3, .text "a3") .nil .nil))
+      (.node (n4, .text "a4") .nil .nil))
+    (.node (n5, containerProps)
+      (.node (n6, .text "a6") .nil .nil)
+      (.node (n7, .text "a7") .nil .nil))
+
+private def wBranchUpdateTarget : HostForest :=
+  .node (n0, containerProps)
+    (.node (n1, containerProps)
+      (.node (n2, .text "b2") .nil .nil)
+      (.node (n4, .text "b4") .nil .nil))
+    (.node (n5, containerProps)
+      (.node (n6, .text "b6") .nil .nil)
+      (.node (n7, .text "b7") .nil .nil))
+
+private def wBranchUpdatedExpected : HostForest :=
+  .node (n0, containerProps)
+    (.node (n1, containerProps)
+      (.node (n2, .text "b2") .nil (.node (n3, .text "a3") .nil .nil))
+      (.node (n4, .text "b4") .nil .nil))
+    (.node (n5, containerProps)
+      (.node (n6, .text "b6") .nil .nil)
+      (.node (n7, .text "b7") .nil .nil))
+
+private def wBranchTrimOkExpected : HostForest :=
+  .node (n0, containerProps)
+    (.node (n1, containerProps)
+      (.node (n2, .text "a2") .nil .nil)
+      (.node (n4, .text "a4") .nil .nil))
+    (.node (n5, containerProps)
+      (.node (n6, .text "a6") .nil .nil)
+      (.node (n7, .text "a7") .nil .nil))
+
+private def wBranchBrokenTarget : HostForest :=
+  .node (n0, containerProps)
+    (.node (n2, .text "a2") .nil (.node (n4, .text "a4") .nil .nil))
+    (.node (n5, containerProps)
+      (.node (n6, .text "a6") .nil .nil)
+      (.node (n7, .text "a7") .nil .nil))
+
+private def wBranchTrimBrokenExpected : HostForest :=
+  .node (n0, containerProps)
+    (.node (n4, .text "a4") .nil .nil)
+    (.node (n5, containerProps)
+      (.node (n6, .text "a6") .nil .nil)
+      (.node (n7, .text "a7") .nil .nil))
+
+theorem witness_tailrec_updateProps_deep_and_branching :
+    let idx := indexForest wBranchUpdateTarget
+    updatePropsIndexed idx wBranchTree = wBranchUpdatedExpected ∧
+    updatePropsIndexed idx wBranchTree = updatePropsIndexedRef idx wBranchTree := by
+  refine ⟨?_, updatePropsIndexed_eq_ref _ _⟩
+  rewrite [updatePropsIndexed_eq_ref]
+  rfl
+
+theorem witness_tailrec_trim_allAbsent_branching :
+    let okIdx := indexForest wBranchUpdateTarget
+    let badIdx := indexForest wBranchBrokenTarget
+    trimCheckedIndexed okIdx wBranchTree = (wBranchTrimOkExpected, true) ∧
+    trimCheckedIndexed badIdx wBranchTree = (wBranchTrimBrokenExpected, false) ∧
+    allAbsentIndexed okIdx (.node (n3, .text "a3") .nil .nil) = true ∧
+    allAbsentIndexed badIdx (.node (n2, .text "a2") .nil (.node (n3, .text "a3") .nil .nil)) = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rewrite [trimCheckedIndexed_eq_ref]; rfl
+  · rewrite [trimCheckedIndexed_eq_ref]; rfl
+  · rewrite [allAbsentIndexed_eq_ref]; rfl
+  · rewrite [allAbsentIndexed_eq_ref]; rfl
+
+theorem witness_tailrec_concat_ofLeafList_dup_fallback :
+    let leaves := [(n8, .text "x8"), (n9, .text "x9")]
+    ofLeafList leaves = .node (n8, .text "x8") .nil (.node (n9, .text "x9") .nil .nil) ∧
+    concatSiblings wBranchTree (ofLeafList leaves) = concatSiblingsRef wBranchTree (ofLeafList leaves) ∧
+    concatSiblings wBranchTree (ofLeafList leaves) = appendLabels wBranchTree leaves :=
+  ⟨rfl, rfl, rfl⟩
 
 #print axioms witness_noop_initialFast_and_emit
 #print axioms witness_text_value_edit
@@ -401,6 +507,9 @@ theorem witness_emit_eq_prior_placeFast_separate_from_emitReference :
 #print axioms witness_gt4_combined_rem_fresh_and_setOps
 #print axioms witness_gt4_combined_rem_fresh_alloc_exhausted
 #print axioms witness_emit_eq_prior_placeFast_separate_from_emitReference
+#print axioms witness_tailrec_updateProps_deep_and_branching
+#print axioms witness_tailrec_trim_allAbsent_branching
+#print axioms witness_tailrec_concat_ofLeafList_dup_fallback
 
 /-! ### Exhaustive 4!/5!, Adversarial, and Bounded Benchmark Harness -/
 
@@ -538,7 +647,108 @@ private def runExhaustiveAndAdversarial : IO Unit := do
       (Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew)
       (Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew))
 
-  IO.println "FAST_INITIAL_REGRESSION_OK (4!=24x3, 5!=120, thresholds, adversarial, gt4-guards+combined all exact)"
+  -- 5. Direct tail-recursive helper parity against reference specs (flat n=500, deep depth=200, 3-level branching)
+  let checkHelperParity (label : String) (oldF newF : HostForest)
+      (tailLeaves : List (NodeId × Host.Props)) : IO Unit := do
+    let newIdx := indexForest newF
+    check s!"{label}: updatePropsIndexed == ref"
+      (forestEq (updatePropsIndexed newIdx oldF) (updatePropsIndexedRef newIdx oldF))
+    let (tf, tok) := trimCheckedIndexed newIdx oldF
+    let (rf, rok) := trimCheckedIndexedRef newIdx oldF
+    check s!"{label}: trimCheckedIndexed.1 == ref.1" (forestEq tf rf)
+    check s!"{label}: trimCheckedIndexed.2 == ref.2" (tok == rok)
+    check s!"{label}: allAbsentIndexed == ref"
+      (allAbsentIndexed newIdx oldF == allAbsentIndexedRef newIdx oldF)
+    let leafF := ofLeafList tailLeaves
+    check s!"{label}: ofLeafList == buildSiblings" (forestEq leafF (buildSiblings tailLeaves))
+    check s!"{label}: concatSiblings == ref"
+      (forestEq (concatSiblings oldF leafF) (concatSiblingsRef oldF leafF))
+  -- 5a. Flat n=500 with 10% edits + 10% removals + fresh leaves
+  let flatOldList := (List.range 500).map fun i => (mkNodeId (i + 1), itemProps (i + 1))
+  let flatOldF : HostForest := .node (n0, containerProps) (ofLeafList flatOldList) .nil
+  let flatNewList := ((List.range 450).map fun i =>
+    let k := i + 1
+    (mkNodeId k, if k % 10 == 0 then editedTextProps k else itemProps k))
+  let flatNewF : HostForest := .node (n0, containerProps) (ofLeafList flatNewList) .nil
+  let flatFresh := (List.range 20).map fun i => (mkNodeId (600 + i), itemProps (600 + i))
+  checkHelperParity "tailrec-flat-500" flatOldF flatNewF flatFresh
+  -- 5b. Deep chain depth=200 (kept + broken-KeptClosed)
+  let mkDeep (depth : Nat) (leafTxt : String) : HostForest :=
+    (List.range depth).foldl
+      (fun acc i => .node (mkNodeId (depth - 1 - i), containerProps) acc .nil)
+      (.node (mkNodeId depth, .text leafTxt) .nil .nil)
+  let deepOld := mkDeep 200 "deep-old"
+  let deepNew := mkDeep 200 "deep-new"
+  let deepBroken : HostForest := .node (mkNodeId 200, .text "orphan") .nil .nil
+  checkHelperParity "tailrec-deep-200" deepOld deepNew [(mkNodeId 300, .text "f300")]
+  checkHelperParity "tailrec-deep-200-broken" deepOld deepBroken [(mkNodeId 301, .text "f301")]
+  -- 5c. 3-level branching forest (4 x 4 x 4 = 64 leaves + 20 containers)
+  let buildBranch3 (editAll : Bool) (dropMid : Bool) : HostForest :=
+    let gList := (List.range 4).map fun g =>
+      let gid := mkNodeId (1 + g)
+      let subList := (List.range 4).filterMap fun s =>
+        if dropMid && s == 2 then none
+        else
+          let sid := mkNodeId (10 + g * 4 + s)
+          let leaves := (List.range 4).map fun l =>
+            let lid := mkNodeId (100 + g * 16 + s * 4 + l)
+            (lid, if editAll then editedTextProps (g * 16 + s * 4 + l) else itemProps (g * 16 + s * 4 + l))
+          some (sid, ofLeafList leaves)
+      let subForest := subList.reverse.foldl (fun acc (sid, lf) => .node (sid, containerProps) lf acc) .nil
+      (gid, subForest)
+    gList.reverse.foldl (fun acc (gid, sf) => .node (gid, containerProps) sf acc) .nil
+  let brOld := buildBranch3 false false
+  let brNew := buildBranch3 true true
+  checkHelperParity "tailrec-branch-3level" brOld brNew [(mkNodeId 500, .text "br500"), (mkNodeId 501, .text "br501")]
+  -- 5d. Direct allAbsentIndexed == true parity on disjoint deep & branching forests (never short-circuiting at node 0)
+  let disjointDeepIdx := indexForest (.node (mkNodeId 9000, .text "disjoint-deep") .nil .nil)
+  check "tailrec-deep-200-allAbsent-true == ref"
+    (allAbsentIndexed disjointDeepIdx deepOld == allAbsentIndexedRef disjointDeepIdx deepOld)
+  check "tailrec-deep-200-allAbsent-true == true"
+    (allAbsentIndexed disjointDeepIdx deepOld == true)
+  let disjointBranchIdx := indexForest (.node (mkNodeId 9001, .text "disjoint-branch") .nil .nil)
+  check "tailrec-branch-3level-allAbsent-true == ref"
+    (allAbsentIndexed disjointBranchIdx brOld == allAbsentIndexedRef disjointBranchIdx brOld)
+  check "tailrec-branch-3level-allAbsent-true == true"
+    (allAbsentIndexed disjointBranchIdx brOld == true)
+  -- 5e. Deep (depth=20) and 3x3x3 branching >4-edit end-to-end Complete.emit parity against emitReference
+  let mkDeepEditForest (depth : Nat) (editEven : Bool) (leafTxt : String) : HostForest :=
+    (List.range depth).foldl
+      (fun acc i =>
+        let nid := depth - 1 - i
+        let p :=
+          if editEven && nid % 2 == 0 then
+            .element { enabled := false }
+          else
+            containerProps
+        .node (mkNodeId nid, p) acc .nil)
+      (.node (mkNodeId depth, .text leafTxt) .nil .nil)
+  let deepGt4Old : HState := ⟨epoch, 25, 64, mkDeepEditForest 20 false "leaf-old"⟩
+  let deepGt4New : HState := ⟨epoch, 25, 64, mkDeepEditForest 20 true "leaf-new"⟩
+  checkExactInitialAndEmit "tailrec-deep-20-gt4-edits" deepGt4Old.forest deepGt4Old.forest deepGt4Old deepGt4New
+  let buildBranch3x3x3 (editAll : Bool) (dropMid : Bool) (extraFresh : Bool) : HostForest :=
+    let gList := (List.range 3).map fun g =>
+      let gid := mkNodeId (1 + g)
+      let subList := (List.range 3).filterMap fun s =>
+        if dropMid && s == 1 then none
+        else
+          let sid := mkNodeId (10 + g * 3 + s)
+          let leaves := (List.range 3).map fun l =>
+            let lid := mkNodeId (100 + g * 9 + s * 3 + l)
+            (lid, if editAll then editedTextProps (g * 9 + s * 3 + l) else itemProps (g * 9 + s * 3 + l))
+          some (sid, ofLeafList leaves)
+      let subForest := subList.reverse.foldl (fun acc (sid, lf) => .node (sid, containerProps) lf acc) .nil
+      (gid, subForest)
+    let base := gList.reverse.foldl (fun acc (gid, sf) => .node (gid, containerProps) sf acc) .nil
+    if extraFresh then
+      concatSiblings base (ofLeafList [(mkNodeId 200, .text "fresh200"), (mkNodeId 201, .text "fresh201")])
+    else
+      base
+  let brGt4Old : HState := ⟨epoch, 200, 300, buildBranch3x3x3 false false false⟩
+  let brGt4New : HState := ⟨epoch, 202, 300, buildBranch3x3x3 true true true⟩
+  checkExactInitialAndEmit "tailrec-branch-3x3x3-gt4-mixed" brGt4Old.forest brGt4Old.forest brGt4Old brGt4New
+
+  IO.println "FAST_INITIAL_REGRESSION_OK (4!=24x3, 5!=120, thresholds, adversarial, gt4-guards+combined, tailrec-helpers+deep-branch-gt4 all exact)"
 
 /-! ### Bounded Native Benchmark Harness -/
 

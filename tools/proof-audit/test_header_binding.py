@@ -43,6 +43,70 @@ class HeaderBindingTests(unittest.TestCase):
         for bad in ({}, {**good,'Extra':{}}, {'M':[]}, {'M':{'imports':[], 'is_split_module':True}}):
             with self.assertRaises(HeaderBindingError): admit_inspected_modules(json.dumps(bad), {'M'}, info)
 
+    def test_example_bound_library_deferred_at_bind_but_refused_at_compile(self):
+        import pathlib, tempfile
+        from unittest import mock
+        import audit as pa
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            src_ex = root / 'ExampleBound.lean'
+            src_reg = root / 'Regular.lean'
+            src_ex.write_text('import MissingExample\n', encoding='utf-8')
+            src_reg.write_text('import MissingDep\n', encoding='utf-8')
+            tc = root / 'tc'
+            (tc / 'lib/lean').mkdir(parents=True)
+
+            def make_runner(mod_info):
+                r = pa.ProofAuditor.__new__(pa.ProofAuditor)
+                r.mod_info = mod_info
+                r.tc_dir = tc
+                r.cache_dir = root
+                r.olean_dir = root / 'olean'
+                r.tmp_dir = root / 'tmp'
+                r.compile_timeout = 30
+                r.rss_limit_mb = 512.0
+                r.baseline_oom_kill = {}
+                r.compiled_ok = {}
+                r.compile_failed = {}
+                r._ensure_inspector_bin = lambda: root / 'inspect_module'
+                return r
+
+            # Regular module with unaccounted import must fail immediately in _bind_official_headers.
+            reg_runner = make_runner({
+                'Regular': {
+                    'path': 'Regular.lean',
+                    'abs_path': src_reg,
+                    'sha256': pa.sha256_file(src_reg),
+                    'category': 'package_library',
+                    'imports': [],
+                },
+            })
+            reg_out = self.payload([{'path': str(src_reg), 'imports': ['MissingDep'], 'is_split_module': False}])
+            with mock.patch.object(pa, 'check_resource_guard'), \
+                 mock.patch.object(pa, 'run_bounded', return_value={'ok': True, 'stdout': reg_out, 'stderr': ''}):
+                with self.assertRaisesRegex(RuntimeError, 'Unaccounted header dependency: Regular imports MissingDep'):
+                    reg_runner._bind_official_headers()
+
+            # example_bound_library is allowed through _bind_official_headers so unrelated bundles can run,
+            # but compile_module still refuses its unaccounted import unconditionally.
+            ex_runner = make_runner({
+                'ExampleBound': {
+                    'path': 'ExampleBound.lean',
+                    'abs_path': src_ex,
+                    'sha256': pa.sha256_file(src_ex),
+                    'category': 'example_bound_library',
+                    'imports': [],
+                },
+            })
+            ex_out = self.payload([{'path': str(src_ex), 'imports': ['MissingExample'], 'is_split_module': False}])
+            with mock.patch.object(pa, 'check_resource_guard'), \
+                 mock.patch.object(pa, 'run_bounded', return_value={'ok': True, 'stdout': ex_out, 'stderr': ''}):
+                ex_runner._bind_official_headers()
+            self.assertEqual(ex_runner.mod_info['ExampleBound']['imports'], ['MissingExample'])
+            with self.assertRaisesRegex(RuntimeError, 'Unaccounted header dependency: ExampleBound imports MissingExample'):
+                ex_runner.compile_module('ExampleBound')
+
 
 if __name__ == '__main__':
     unittest.main()

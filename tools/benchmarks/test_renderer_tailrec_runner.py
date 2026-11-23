@@ -292,6 +292,83 @@ class TailrecRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unbound linked"):
                 runner.validate_closure(repo, closure, False)
 
+    def test_linked_wasm_stack_accepts_emscripten_getters_and_rejects_mismatches(self):
+        def leb(n, signed=False):
+            out = bytearray()
+            while True:
+                b = n & 127; n >>= 7
+                done = n == 0 and (not signed or not b & 64)
+                out.append(b if done else b | 128)
+                if done: return bytes(out)
+        def section(kind, payload): return bytes([kind]) + leb(len(payload)) + payload
+        def o3_wasm(sp_init=1259120, sp_mutable=True):
+            mut = b"\1" if sp_mutable else b"\0"
+            globals_payload = b"\1\x7f" + mut + b"\x41" + leb(sp_init, True) + b"\x0b"
+            exports_payload = b"\1\1q\0\0"
+            return b"\0asm\1\0\0\0" + section(6, globals_payload) + section(7, exports_payload)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wasm_path = root / "app.wasm"
+            mjs_path = root / "app.mjs"
+            mjs_path.write_text("// stub\n")
+            wasm_path.write_bytes(o3_wasm(1259120))
+            ok_proc = mock.Mock(returncode=0, stdout='{"base": 1259120, "end": 210544}\n', stderr="")
+            with mock.patch.object(runner.subprocess, "run", return_value=ok_proc):
+                info = runner.verify_linked_wasm_stack(wasm_path, mjs_path, 1048576, {})
+                self.assertEqual(info["verified_stack_size_bytes"], 1048576)
+                self.assertEqual(info["method"], "emscripten_stack_getters_and_sp_global")
+                self.assertEqual(info["stack_pointer_init"], 1259120)
+            for bad_proc in (
+                mock.Mock(returncode=0, stdout='{"base": 1259124, "end": 210548}\n', stderr=""),  # sp_init mismatch
+                mock.Mock(returncode=0, stdout='{"base": 1259120, "end": 210545}\n', stderr=""),  # delta mismatch
+                mock.Mock(returncode=1, stdout="", stderr="missing getters"),
+            ):
+                with mock.patch.object(runner.subprocess, "run", return_value=bad_proc):
+                    with self.assertRaises(ValueError):
+                        runner.verify_linked_wasm_stack(wasm_path, mjs_path, 1048576, {})
+            wasm_path.write_bytes(o3_wasm(1259120, sp_mutable=False))
+            with self.assertRaises(ValueError):
+                runner.verify_linked_wasm_stack(wasm_path, mjs_path, 1048576, {})
+
+    def test_linked_repair_codegen_verifies_inlined_loops_and_rejects_recursion(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sym_path = root / "app.symbols"
+            wasm_path = root / "app.wasm"
+            wasm_dis = root / "wasm-dis"
+            wasm_path.write_bytes(b"\0asm\1\0\0\0")
+            wasm_dis.write_bytes(b"#!/bin/sh\n")
+            # 1 imported func ($imp0 at index 0), 6 defined funcs ($0..$5 at indices 1..6)
+            sym_path.write_text("\n".join([
+                "1:l_Lakeport_Host_Renderer_updatePropsIndexed",
+                "2:l_Lakeport_Host_Renderer_trimCheckedIndexed",
+                "3:l___private_BaseIndex__allAbsentLoop",
+                "4:l_Lakeport_Host_Renderer_ofLeafList",
+                "5:l_Lakeport_Host_Renderer_concatSiblings",
+                "6:l_Lakeport_Host_Renderer_updatePropsIndexedRef",
+            ]) + "\n")
+            good_wat = """(module
+ (import "env" "f" (func $imp0))
+ (func $0 (loop $l (br_if $l (i32.const 0))))
+ (func $1 (loop $l (call $2) (br_if $l (i32.const 0))))
+ (func $2 (loop $l (br_if $l (i32.const 0))))
+ (func $3 (loop $l (br_if $l (i32.const 0))))
+ (func $4 (loop $l (br_if $l (i32.const 0))))
+ (func $5 (call $5))
+)"""
+            with mock.patch.object(runner.subprocess, "check_output", return_value=good_wat):
+                res = runner.verify_linked_repair_codegen(sym_path, wasm_path, wasm_dis)
+                self.assertTrue(res["verified_functions"]["updateProps"][0]["inlined_into_entrypoint"])
+                self.assertFalse(res["verified_functions"]["allAbsent"][0]["inlined_into_entrypoint"])
+            for label, bad_wat in (
+                ("self-call", good_wat.replace("(func $0 (loop $l (br_if $l (i32.const 0))))", "(func $0 (loop $l (call $0)))")),
+                ("no-loop", good_wat.replace("(func $3 (loop $l (br_if $l (i32.const 0))))", "(func $3 (nop))")),
+                ("calls-ref", good_wat.replace("(func $0 (loop $l (br_if $l (i32.const 0))))", "(func $0 (loop $l (call $5)))")),
+            ):
+                with self.subTest(case=label), mock.patch.object(runner.subprocess, "check_output", return_value=bad_wat):
+                    with self.assertRaises(ValueError):
+                        runner.verify_linked_repair_codegen(sym_path, wasm_path, wasm_dis)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ import pathlib
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from typing import Any
 
@@ -302,16 +303,21 @@ def execution_path(cfg: dict[str, Any], base_path: str | None = None) -> str:
     return f"{P(cfg['leanTcDir']) / 'bin'}:{P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin'}:{tail}"
 
 
-def verify_repair_symbols(path: P) -> dict[str, Any]:
+def _parse_symbol_map(path: P) -> list[tuple[int, str, str]]:
     if path.is_symlink() or not path.is_file():
         raise ValueError("invalid post-GC symbol map path")
     rows = path.read_text().splitlines()
     matches = [re.fullmatch(r"([0-9]+):(.+)", row) for row in rows]
     if not rows or not all(matches) or len({int(m[1]) for m in matches}) != len(rows):
         raise ValueError("invalid post-GC symbol map")
+    return [(int(m[1]), m[2], m[0]) for m in matches]
+
+
+def verify_repair_symbols(path: P) -> dict[str, Any]:
+    entries = _parse_symbol_map(path)
     selected = {}
     for name in ("updatePropsLoop", "trimCheckedLoop"):
-        found = [m[0] for m in matches if name in m[2]]
+        found = [row for _, sym, row in entries if name in sym]
         if not found:
             raise ValueError(f"missing post-GC indexed repair symbol: {name}")
         selected[name] = found
@@ -319,10 +325,99 @@ def verify_repair_symbols(path: P) -> dict[str, Any]:
             "scope": "post-GC symbol presence; separate callgraph/codegen verification required"}
 
 
-def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
-    """Read linked exported stack bounds; never infer stack size from linker flags."""
-    if expected <= 0:
-        raise ValueError("expected positive Wasm stack size")
+def verify_linked_repair_codegen(symbol_path: P, wasm_path: P, wasm_dis_path: P) -> dict[str, Any]:
+    """Verify post-GC survival AND iterative Wasm loop codegen (no self-calls) in the linked binary.
+
+    Under Emscripten `-O3`, LLVM/Binaryen may inline private `*Loop` helpers into their public
+    `BaseIndex` entrypoints (e.g., `updatePropsLoop` -> `updatePropsIndexed`,
+    `trimCheckedLoop` -> `trimCheckedIndexed`). This verifier requires each repaired family
+    to be present post-GC (either as the direct helper or as its exact non-Ref entrypoint)
+    and inspects the disassembled linked `.wasm` binary to confirm an actual Wasm `(loop ...)`
+    with zero direct self-calls and zero calls to recursive `*Ref` baselines or erased
+    termination measures.
+    """
+    entries = _parse_symbol_map(symbol_path)
+    idx_to_sym = {idx: sym for idx, sym, _ in entries}
+    wasm_path = disk_path(wasm_path)
+    wasm_dis_path = disk_path(wasm_dis_path)
+    if not wasm_path.is_file() or not wasm_dis_path.is_file():
+        raise ValueError("missing linked wasm or wasm-dis binary")
+    wat = subprocess.check_output([str(wasm_dis_path), str(wasm_path)], text=True, timeout=120)
+    imports = re.findall(r"^\s*\(import\b.*\(func\s+(\$[^\s)]+)", wat, re.M)
+    funcs = re.findall(r"^\s*\(func\s+(\$[^\s)]+)", wat, re.M)
+    all_names = imports + funcs
+    wat_to_idx = {wname: i for i, wname in enumerate(all_names)}
+
+    targets = [
+        ("updateProps", ("updatePropsLoop",), ("l_Lakeport_Host_Renderer_updatePropsIndexed",)),
+        ("trimChecked", ("trimCheckedLoop",), ("l_Lakeport_Host_Renderer_trimCheckedIndexed",)),
+        ("allAbsent", ("allAbsentLoop",), ("l_Lakeport_Host_Renderer_allAbsentIndexed",)),
+        ("ofLeafList", ("ofLeafListRevAux",), ("l_Lakeport_Host_Renderer_ofLeafList",)),
+        ("concatSiblings", ("collectSiblingsRev", "rebuildSiblings"), ("l_Lakeport_Host_Renderer_concatSiblings",)),
+    ]
+    forbidden_callee_tokens = (
+        "updatePropsIndexedRef",
+        "trimCheckedIndexedRef",
+        "allAbsentIndexedRef",
+        "concatSiblingsRef",
+        "forestWeight",
+        "trimMeasure",
+        "updateMeasure",
+    )
+
+    matched_symbols: dict[str, list[str]] = {}
+    verified_functions: dict[str, Any] = {}
+    for family, helper_tokens, exact_entrypoints in targets:
+        direct = [(idx, sym, row) for idx, sym, row in entries if any(tok in sym for tok in helper_tokens)]
+        inlined = False
+        chosen = direct
+        if not chosen:
+            chosen = [(idx, sym, row) for idx, sym, row in entries if sym in exact_entrypoints]
+            inlined = bool(chosen)
+        if not chosen:
+            raise ValueError(f"missing post-GC indexed repair symbol for {family}")
+        matched_symbols[family] = [row for _, _, row in chosen]
+        family_checks = []
+        for idx, sym, row in chosen:
+            if idx >= len(all_names):
+                raise ValueError(f"symbol index out of range in linked wasm: {row}")
+            wname = all_names[idx]
+            m = re.search(rf"^\s*\(func\s+{re.escape(wname)}\b.*?(?=^\s*\(func\s+|\Z)", wat, re.M | re.S)
+            if not m:
+                raise ValueError(f"unable to locate WAT body for {row} ({wname})")
+            body = m.group(0)
+            has_loop = "(loop" in body
+            self_call = bool(re.search(rf"\bcall\s+{re.escape(wname)}\b", body))
+            callees = sorted(set(re.findall(r"\bcall\s+(\$[^\s)]+)", body)))
+            callee_syms = [idx_to_sym.get(wat_to_idx[c], c) for c in callees if c in wat_to_idx]
+            bad_callees = [cs for cs in callee_syms if any(tok in cs for tok in forbidden_callee_tokens)]
+            if not has_loop or self_call or bad_callees:
+                raise ValueError(
+                    f"linked wasm loop verification failed for {row} ({wname}): "
+                    f"has_loop={has_loop} self_call={self_call} bad_callees={bad_callees}"
+                )
+            family_checks.append({
+                "symbol": row,
+                "wat_func": wname,
+                "inlined_into_entrypoint": inlined,
+                "has_loop": has_loop,
+                "self_call": self_call,
+                "wat_lines": len(body.splitlines()),
+                "renderer_callees": [cs for cs in callee_syms if "Renderer" in cs or "BaseIndex" in cs],
+            })
+        verified_functions[family] = family_checks
+    return {
+        "path": str(symbol_path),
+        "sha256": sha256(symbol_path),
+        "wasm_dis_path": str(wasm_dis_path),
+        "wasm_dis_sha256": sha256(wasm_dis_path),
+        "matched_symbols": matched_symbols,
+        "verified_functions": verified_functions,
+        "scope": "post-GC symbol survival plus linked wasm-dis iterative loop and zero-self-call verification",
+    }
+
+
+def _parse_wasm_globals_and_exports(path: P) -> tuple[list[tuple[bool, int]], list[tuple[bytes, int, int]]]:
     data = path.read_bytes()
     if data[:8] != b"\0asm\1\0\0\0":
         raise ValueError("expected Wasm v1 binary")
@@ -391,13 +486,26 @@ def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
         if globals_data[pos:pos+1] != b"\x0b": raise ValueError("invalid Wasm global expression")
         pos += 1; globals_info.append((is_mutable, value))
     if pos != len(globals_data): raise ValueError("invalid Wasm global section")
-    exports = sections.get(7, b"\0"); count, pos = leb(exports, 0); bounds = {}
+    exports = sections.get(7, b"\0"); count, pos = leb(exports, 0); export_list = []
     for _ in range(count):
         length, pos = leb(exports, pos); name = exports[pos:pos+length]; pos += length
         if pos >= len(exports): raise ValueError("truncated Wasm export")
         kind = exports[pos]; pos += 1; index, pos = leb(exports, pos)
         if kind not in (0, 1, 2, 3, 4):
             raise ValueError("invalid Wasm export kind")
+        export_list.append((name, kind, index))
+    if pos != len(exports):
+        raise ValueError("missing or invalid Wasm stack bounds")
+    return globals_info, export_list
+
+
+def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
+    """Read linked exported stack bounds; never infer stack size from linker flags."""
+    if expected <= 0:
+        raise ValueError("expected positive Wasm stack size")
+    globals_info, export_list = _parse_wasm_globals_and_exports(path)
+    bounds = {}
+    for name, kind, index in export_list:
         if name in (b"__stack_low", b"__stack_high"):
             if kind != 3 or index >= len(globals_info) or name.decode() in bounds:
                 raise ValueError("invalid Wasm stack export")
@@ -405,11 +513,71 @@ def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
             if is_mutable:
                 raise ValueError("mutable Wasm stack bound refused")
             bounds[name.decode()] = value
-    if pos != len(exports) or set(bounds) != {"__stack_low", "__stack_high"}:
+    if set(bounds) != {"__stack_low", "__stack_high"}:
         raise ValueError("missing or invalid Wasm stack bounds")
     if bounds["__stack_low"] < 0 or bounds["__stack_high"] < bounds["__stack_low"] or bounds["__stack_high"] - bounds["__stack_low"] != expected:
         raise ValueError("linked Wasm stack size mismatch")
     return {**bounds, "verified_stack_size_bytes": expected}
+
+
+def verify_linked_wasm_stack(wasm_path: P, mjs_path: P, expected: int, env: dict[str, str]) -> dict[str, Any]:
+    """Verify linked Wasm C-stack size from immutable global exports or Emscripten -O3 stack getters.
+
+    Under Emscripten `-O3`, wasm-metadce / export minification strips unreferenced linker global
+    exports (`__stack_low`, `__stack_high`). When those immutable global exports are absent from
+    a valid linked Wasm module, this verifier cross-checks:
+      1. Wasm global 0 (`__stack_pointer`) is a mutable i32 global initialized to `sp_init > 0`,
+      2. Instantiating `mjs_path` in Node and calling Emscripten's linker-bound
+         `_emscripten_stack_get_base()` and `_emscripten_stack_get_end()` yields
+         `base == sp_init`, `end >= 0`, and `base - end == expected`.
+    """
+    if expected <= 0:
+        raise ValueError("expected positive Wasm stack size")
+    globals_info, export_list = _parse_wasm_globals_and_exports(wasm_path)
+    has_bound_exports = any(name in (b"__stack_low", b"__stack_high") for name, _, _ in export_list)
+    if has_bound_exports:
+        return {**verify_wasm_stack(wasm_path, expected), "method": "immutable_wasm_global_exports"}
+    if not globals_info:
+        raise ValueError("missing Wasm stack pointer global")
+    sp_mutable, sp_init = globals_info[0]
+    if not sp_mutable or sp_init <= 0:
+        raise ValueError("invalid Wasm stack pointer global")
+    probe = (
+        f"import create from {json.dumps(mjs_path.resolve().as_uri())};"
+        "const mod = await create();"
+        "if (typeof mod._emscripten_stack_get_base !== 'function' || typeof mod._emscripten_stack_get_end !== 'function') {"
+        "  throw new Error('missing emscripten stack getters');"
+        "}"
+        "console.log(JSON.stringify({base: Number(mod._emscripten_stack_get_base()), end: Number(mod._emscripten_stack_get_end())}));"
+    )
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", probe],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise ValueError(f"linked Wasm stack getter probe failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[-500:]}")
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("empty Wasm stack getter probe output")
+    parsed = json.loads(lines[-1])
+    stack_high = parsed.get("base")
+    stack_low = parsed.get("end")
+    if type(stack_high) is not int or type(stack_low) is not int:
+        raise ValueError("non-integer Wasm stack bounds")
+    if stack_high != sp_init:
+        raise ValueError(f"linked Wasm stack base mismatch with __stack_pointer init: base={stack_high} sp_init={sp_init}")
+    if stack_low < 0 or stack_high < stack_low or stack_high - stack_low != expected:
+        raise ValueError(f"linked Wasm stack size mismatch: base={stack_high} end={stack_low} expected={expected}")
+    return {
+        "__stack_low": stack_low,
+        "__stack_high": stack_high,
+        "stack_pointer_init": sp_init,
+        "verified_stack_size_bytes": expected,
+        "method": "emscripten_stack_getters_and_sp_global",
+    }
 
 
 def validate_closure(repo: P, closure: P, skip_wasm: bool) -> dict[str, Any]:
@@ -587,7 +755,7 @@ def build_plan(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
         "-sERROR_ON_UNDEFINED_SYMBOLS=1",
         "-Wl,--gc-sections",
         "-Wl,--export=__stack_low,--export=__stack_high",
-        "-sEXPORTED_FUNCTIONS=_lp_bench_init,_lp_bench_run",
+        "-sEXPORTED_FUNCTIONS=_lp_bench_init,_lp_bench_run,_emscripten_stack_get_base,_emscripten_stack_get_end",
         "--emit-symbol-map",
     ]
 
@@ -785,9 +953,12 @@ def main(argv: list[str] | None = None) -> int:
     linked_stack = None
     symbols = None
     if not args.skip_wasm:
-        linked_stack = verify_wasm_stack(out_dir / "tailrec_stress_wasm.wasm", args.stack_size)
+        wasm_path = out_dir / "tailrec_stress_wasm.wasm"
+        mjs_path = out_dir / "tailrec_stress_wasm.mjs"
+        linked_stack = verify_linked_wasm_stack(wasm_path, mjs_path, args.stack_size, env)
         symbol_path = out_dir / "tailrec_stress_wasm.mjs.symbols"
-        symbols = verify_repair_symbols(symbol_path)
+        wasm_dis_path = P(cfg["emsdkDir"]) / "upstream/bin/wasm-dis"
+        symbols = verify_linked_repair_codegen(symbol_path, wasm_path, wasm_dis_path)
     products = [out_dir / "RendererTailRecStress.c", out_dir / "RendererTailRecStress.olean", out_dir / "tailrec_stress_native"]
     if not args.skip_wasm:
         products.extend([out_dir / "RendererTailRecStress.w32.c", out_dir / "RendererTailRecStress.o",
