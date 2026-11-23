@@ -610,3 +610,36 @@ test('Focus management: declarative focusCommand, programmatic focus(id)/blur(id
   assert.notEqual(h.document.activeElement, btn2);
   assert.equal(h.renderer.blur('nonexistent'), false);
 });
+
+test('canonical C checkbox/radio/file packets drive the non-text handoff guard', () => {
+  const h = makeHost();
+  const check = (checked = false, indeterminate = false) =>
+    props([2, '', null, '', 0, { inputType: 'checkbox', checked, indeterminate }]);
+  const radio = checked => props([2, '', null, '', 0, { inputType: 'radio', checked }]);
+  try {
+    h.commit([
+      { type: 'createElement', id: 1, props: check() },
+      { type: 'createElement', id: 2, props: radio(false) },
+      { type: 'createElement', id: 3, props: props([2, '', null, '', 0, { inputType: 'file' }]) },
+    ]);
+    assert.equal(h.renderer.element(1).value, 'on');
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(1).checked = true;
+    h.commit([]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 1, props: check(true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(1).indeterminate = true;
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 1, props: check(true, true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(2).checked = true;
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 2, props: radio(true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(3).files = { length: 1 };
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.renderer.element(3).files = { length: 0 };
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+  } finally { h.renderer.dispose(); h.client.dispose(); }
+});

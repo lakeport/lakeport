@@ -213,8 +213,22 @@ export class DomRenderer {
   hasUnmigratedInputState() {
     for (const node of this.nodes.values()) {
       if (this.#contentKind(node) === 'input') {
-        const committed = node.props?.content?.value ?? node.value ?? '';
-        if (node.composing || String(node.el.value ?? '') !== String(committed)) return true;
+        const content = node.props?.content;
+        const type = node.tag === 'input' ? content?.inputType ?? 'text' : 'text';
+        if (node.composing) return true;
+        if (type === 'checkbox' || type === 'radio') {
+          // The editable state is checkedness, not the submission value. The
+          // absent submission value uses the same default/on policy as #paint.
+          if (Boolean(node.el.checked) !== Boolean(content?.checked) ||
+              (type === 'checkbox' && Boolean(node.el.indeterminate) !== Boolean(content?.indeterminate)) ||
+              String(node.el.value ?? '') !== String(content?.value || 'on')) return true;
+        } else if (type === 'file') {
+          // A filename in Lean state cannot hand off the browser's File objects.
+          if (Number(node.el.files?.length ?? 0) > 0 || String(node.el.value ?? '') !== '') return true;
+        } else {
+          const committed = content?.value ?? node.value ?? '';
+          if (String(node.el.value ?? '') !== String(committed)) return true;
+        }
       }
     }
     return false;
@@ -1073,7 +1087,8 @@ export class DomRenderer {
         el.checked = Boolean(c.checked);
         if (c.checked) el.setAttribute('checked', ''); else el.removeAttribute('checked');
         if (itype === 'checkbox') el.indeterminate = Boolean(c.indeterminate);
-        if (c.value && el.value !== c.value) el.value = c.value;
+        const submissionValue = c.value || 'on';
+        if (el.value !== submissionValue) el.value = submissionValue;
       } else if (n.tag === 'input' && itype === 'file') {
         // Browsers forbid setting non-empty value on file inputs.
       } else {

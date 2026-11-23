@@ -18,7 +18,7 @@ are **not** canonical C packet, compiled Lean or real-browser acceptance.
 
 The retained control is
 `/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/web-nontext-input-handoff-controls.json`.
-No production runtime bytes changed. Historical browser receipts retain their
+At the initial review, no production runtime bytes changed. Historical browser receipts retain their
 tested text/IME scenarios and do not close these newly identified cases.
 
 The next focused frontend repair must compare each control's actual state fields
@@ -30,3 +30,42 @@ unreported and ignored edits as well as accepted commits, using canonical packet
 and fresh compiled-Lean/browser fixtures before admitting the updated runtime.
 Do not blanket-refuse otherwise valid controls or silently drop their live state.
 The renderer compiler wave remains independent and was not polled or interrupted.
+
+## Checkbox, radio and file candidate
+
+The parent now implements the bounded checkbox/radio/file portion in the trusted
+DOM adapter. Checkbox and radio checkedness are compared with committed semantic
+properties; checkbox indeterminate state is checked independently. Submission
+values use the renderer's default/on policy, including resetting a previously
+authored nonempty value when it is cleared. Unreported submission-value changes
+also block handoff. A file input refuses handoff while its FileList is nonempty
+or its display filename is nonempty: a string in Lean state does not migrate
+browser File objects. Composition remains a refusal condition for every input.
+
+Six direct renderer/SSG tests cover productive defaults, explicit values,
+checkbox/radio changes, indeterminate state, file lists, disabled controls,
+empty/unrelated commits and accepted text preserve. Five of these groups fail
+against the previous `6bb71feb...` runtime, while all six pass with the candidate.
+A separate test in `elements_a11y.test.mjs` sends checkbox/radio/file properties
+through the existing actual C/Wasm packet validator and then executes the DOM
+guard. The complete selected Node run passes 34 tests, zero failures or skips,
+including the prior text-preserve/IME supersession suite. The first broader
+attempt had one missing standalone-fixture environment variable; that attempt is
+retained and is not counted as a successful run.
+
+Candidate `dom-renderer.mjs` SHA-256:
+`407f6c220524ea835997d37d284fd0d37cdb4c9e292a82a202d50e46896d0ecc`.
+Retained control and logs live under
+`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/` as
+`nontext-input-candidate-control.json`, `nontext-input-before.log`,
+`nontext-input-candidate-node.log` and `nontext-input-candidate-node-final.log`.
+The C fixture is borrowed read-only from the accepted renderer task; no C, Lean
+or CLI compilation was performed in this follow-up.
+
+This is a frontend source candidate with Node/SSG component evidence, not full
+browser admission. Select/multiple-selection state and typed browser value
+normalization remain unfixed. Actual radio-group side effects, File objects,
+compiled-Lean state updates, browser HMR replacement and a fresh source-bound
+CLI/runtime-asset receipt remain required. Historical browser receipts bind the
+previous runtime bytes and must not be relabeled as evidence for this candidate.
+The broader non-text handoff gate remains open.
