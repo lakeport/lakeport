@@ -150,6 +150,35 @@ private def wNestedOld : HState :=
 private def wNestedNew : HState :=
   mkNestedState [(n0, [(n2, inputProps "keep"), (n5, inputProps "fresh")]), (n3, [(n1, .text "moved")])] 6 16
 
+private def nestedBase : HState :=
+  ⟨epoch, 6, 16, .node (n0, containerProps)
+    (buildSiblings [(n1, .text "moved"), (n2, inputProps "keep")])
+    (.node (n3, containerProps) .nil (.node (n5, inputProps "fresh") .nil .nil))⟩
+private theorem nested_base_eq :
+    runBatch wNestedOld (Complete.initialReference wNestedOld.forest wNestedOld.forest
+      wNestedOld.forest wNestedNew.forest) = .ok nestedBase := rfl
+
+private theorem nested_place_eq :
+    placeFast nestedBase wNestedNew = .ok (wNestedNew, [.place n5 (some n0) 2, .place n1 (some n3) 0]) := by
+  unfold placeFast placeWithFallbackWith
+  have hp : planPlacement nestedBase wNestedNew = [.place n5 (some n0) 2, .place n1 (some n3) 0] := by decide
+  rw [hp]
+  simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem nested_emit_eq :
+    Complete.emit wNestedOld.forest wNestedOld.forest wNestedOld wNestedNew =
+      .ok (Complete.initialReference wNestedOld.forest wNestedOld.forest wNestedOld.forest wNestedNew.forest ++ [.place n5 (some n0) 2, .place n1 (some n3) 0]) := by
+  rw [Complete.emit_eq_unoptimized]
+  change (do
+    let base ← runBatch wNestedOld (Complete.initialReference wNestedOld.forest wNestedOld.forest wNestedOld.forest wNestedNew.forest)
+    let (_, placed) ← placeFast base wNestedNew
+    pure (Complete.initialReference wNestedOld.forest wNestedOld.forest wNestedOld.forest wNestedNew.forest ++ placed)) = _
+  rw [nested_base_eq]
+  dsimp only [bind, Except.bind]
+  rw [nested_place_eq]
+  rfl
+
 theorem witness_root_nested_insert_delete_reparent :
     match Complete.emit wNestedOld.forest wNestedOld.forest wNestedOld wNestedNew with
     | .ok ops =>
@@ -157,8 +186,10 @@ theorem witness_root_nested_insert_delete_reparent :
         ops.flatMap physicalInitializations = [(n5, "fresh")] ∧
         ops.flatMap physicalWrites = []
     | .error _ => False := by
-  rewrite [Complete.emit_eq_unoptimized]
-  exact ⟨rfl, rfl, rfl⟩
+  rw [nested_emit_eq]
+  refine ⟨?_, rfl, rfl⟩
+  rw [runBatch_append, nested_base_eq]
+  exact placeFast_trace _ _ _ _ nested_place_eq
 
 private def wDupForest : HostForest :=
   .node (n0, .text "first") .nil (.node (n0, .text "second") .nil .nil)
@@ -231,6 +262,20 @@ private def priorEmitWithPlaceFast (semantic physical : HostForest) (old new : H
     match placeFast base new with
     | .error e => .error e
     | .ok (_, placed) => .ok (initial ++ placed)
+
+
+private theorem prior_emit_eq (semantic physical : HostForest) (old new : HState) :
+    Complete.emit semantic physical old new = priorEmitWithPlaceFast semantic physical old new := by
+  rw [Complete.emit_eq_unoptimized]
+  dsimp only [priorEmitWithPlaceFast, Complete.initialReference]
+  cases hb : runBatch old (removeAbsent old.forest new.forest ++ createFresh old.forest new.forest ++
+      Complete.setKept semantic physical old.forest new.forest) with
+  | error err => rfl
+  | ok base =>
+    dsimp only [bind, Except.bind]
+    cases hp : placeFast base new with
+    | error err => rfl
+    | ok pair => cases pair; rfl
 
 /-! ### `setOps.length > 4` Guard-Refusal, Combined `rem + fresh + >4`, and Separation Witnesses -/
 
@@ -305,8 +350,8 @@ theorem witness_gt4_guard_refusal_newNoDup_false :
     Complete.emitFastCore wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew =
       (initRef, runBatch wGt4ClosedOld initRef) ∧
     Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew =
-      priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew :=
-  ⟨rfl, rfl, rfl, rfl⟩
+      priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wGt4NewDupNew := by
+  exact ⟨rfl, rfl, rfl, prior_emit_eq _ _ _ _⟩
 
 -- 4. Combined `remOps ≠ [] ∧ fresh ≠ [] ∧ setOps.length > 4` with 4-way semantic/physical separation
 private def wGt4CombOld : HState :=
@@ -333,6 +378,36 @@ private def wGt4CombNew : HState :=
      (n4, inputProps "v4"), (n5, inputProps "v5"),
      (n8, inputProps "fresh8"), (n9, .text "fresh9")] 10 32
 
+private def combBase : HState :=
+  ⟨epoch, 10, 32, .node (n0, containerProps)
+    (buildSiblings [(n1, .text "b1"), (n2, .text "b2"), (n3, .text "b3"),
+      (n4, inputProps "v4"), (n5, inputProps "v5")])
+    (.node (n8, inputProps "fresh8") .nil (.node (n9, .text "fresh9") .nil .nil))⟩
+private theorem comb_base_eq :
+    runBatch wGt4CombOld (Complete.initialReference wGt4CombSem wGt4CombPhys
+      wGt4CombOld.forest wGt4CombNew.forest) = .ok combBase := rfl
+
+private theorem comb_place_eq :
+    placeFast combBase wGt4CombNew = .ok (wGt4CombNew, [.place n9 (some n0) 5, .place n8 (some n0) 5]) := by
+  unfold placeFast placeWithFallbackWith
+  have hp : planPlacement combBase wGt4CombNew = [.place n9 (some n0) 5, .place n8 (some n0) 5] := by decide
+  rw [hp]
+  simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem comb_emit_eq :
+    Complete.emit wGt4CombSem wGt4CombPhys wGt4CombOld wGt4CombNew =
+      .ok (Complete.initialReference wGt4CombSem wGt4CombPhys wGt4CombOld.forest wGt4CombNew.forest ++ [.place n9 (some n0) 5, .place n8 (some n0) 5]) := by
+  rw [Complete.emit_eq_unoptimized]
+  change (do
+    let base ← runBatch wGt4CombOld (Complete.initialReference wGt4CombSem wGt4CombPhys wGt4CombOld.forest wGt4CombNew.forest)
+    let (_, placed) ← placeFast base wGt4CombNew
+    pure (Complete.initialReference wGt4CombSem wGt4CombPhys wGt4CombOld.forest wGt4CombNew.forest ++ placed)) = _
+  rw [comb_base_eq]
+  dsimp only [bind, Except.bind]
+  rw [comb_place_eq]
+  rfl
+
 theorem witness_gt4_combined_rem_fresh_and_setOps :
     let initRef := Complete.initialReference wGt4CombSem wGt4CombPhys wGt4CombOld.forest wGt4CombNew.forest
     initRef.length = 9 ∧
@@ -349,9 +424,11 @@ theorem witness_gt4_combined_rem_fresh_and_setOps :
      | .error _ => False) := by
   refine ⟨rfl, rfl,
     Prod.ext (Complete.emitFastCore_fst _ _ _ _) (Complete.emitFastCore_snd _ _ _ _),
-    ?_, ?_⟩
-  · rewrite [Complete.emit_eq_unoptimized]; rfl
-  · rewrite [Complete.emit_eq_unoptimized]; exact ⟨rfl, rfl, rfl⟩
+    prior_emit_eq _ _ _ _, ?_⟩
+  rw [comb_emit_eq]
+  refine ⟨?_, rfl, rfl⟩
+  rw [runBatch_append, comb_base_eq]
+  exact placeFast_trace _ _ _ _ comb_place_eq
 
 -- 5. Combined `remOps ≠ [] ∧ fresh ≠ [] ∧ setOps.length > 4` capacity exhaustion refusal
 private def wGt4CombTightOld : HState :=
@@ -390,6 +467,62 @@ private def exceptOpsEq (a b : Except HostErr (List Op)) : Bool :=
   | .error e1, .error e2 => e1 == e2
   | _, _ => false
 
+private def sepBase : HState :=
+  mkContainerState n0 [(n1, .text "b1"), (n2, .text "b2"), (n3, .text "b3"),
+    (n4, .text "b4"), (n5, .text "b5"), (n6, .text "b6")] 7 32
+
+private theorem sep_base_eq :
+    runBatch wGt4ClosedOld (Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest
+      wGt4ClosedOld.forest wSepReorderNew.forest) = .ok sepBase := rfl
+
+
+private theorem sep_place_eq :
+    placeFast sepBase wSepReorderNew = .ok (wSepReorderNew, [.place n1 (some n0) 5]) := by
+  unfold placeFast placeWithFallbackWith
+  have hp : planPlacement sepBase wSepReorderNew = [.place n1 (some n0) 5] := by decide
+  rw [hp]
+  simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem sep_emit_eq :
+    Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew =
+      .ok (Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wSepReorderNew.forest ++ [.place n1 (some n0) 5]) := by
+  rw [Complete.emit_eq_unoptimized]
+  change (do
+    let base ← runBatch wGt4ClosedOld (Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wSepReorderNew.forest)
+    let (_, placed) ← placeFast base wSepReorderNew
+    pure (Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld.forest wSepReorderNew.forest ++ placed)) = _
+  rw [sep_base_eq]
+  dsimp only [bind, Except.bind]
+  rw [sep_place_eq]
+  rfl
+
+private theorem sep_reference_place_eq :
+    placeReference sepBase wSepReorderNew =
+      .ok (wSepReorderNew, [.place n2 (some n0) 0, .place n3 (some n0) 1,
+        .place n4 (some n0) 2, .place n5 (some n0) 3, .place n6 (some n0) 4]) := by
+  dsimp only [sepBase, wSepReorderNew, mkContainerState, buildSiblings]
+  simp only [placeReference, List.foldr, HostForest.rootIds, fixChildren, fixList, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem sep_reference_emit_eq :
+    Complete.emitReference wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew =
+      .ok (Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest
+        wGt4ClosedOld.forest wSepReorderNew.forest ++
+          [.place n2 (some n0) 0, .place n3 (some n0) 1, .place n4 (some n0) 2,
+            .place n5 (some n0) 3, .place n6 (some n0) 4]) := by
+  unfold Complete.emitReference
+  change (do
+    let base ← runBatch wGt4ClosedOld (Complete.initialReference wGt4ClosedOld.forest
+      wGt4ClosedOld.forest wGt4ClosedOld.forest wSepReorderNew.forest)
+    let (_, placed) ← placeReference base wSepReorderNew
+    pure (Complete.initialReference wGt4ClosedOld.forest wGt4ClosedOld.forest
+      wGt4ClosedOld.forest wSepReorderNew.forest ++ placed)) = _
+  rw [sep_base_eq]
+  dsimp only [bind, Except.bind]
+  rw [sep_reference_place_eq]
+  rfl
+
 theorem witness_emit_eq_prior_placeFast_separate_from_emitReference :
     Complete.emit wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew =
       priorEmitWithPlaceFast wGt4ClosedOld.forest wGt4ClosedOld.forest wGt4ClosedOld wSepReorderNew ∧
@@ -405,10 +538,14 @@ theorem witness_emit_eq_prior_placeFast_separate_from_emitReference :
          optOps.flatMap physicalWrites = refOps.flatMap physicalWrites ∧
          optOps.flatMap physicalInitializations = refOps.flatMap physicalInitializations
      | _, _ => False) := by
-  refine ⟨?_, ?_, ?_⟩
-  · rewrite [Complete.emit_eq_unoptimized]; rfl
-  · rewrite [Complete.emit_eq_unoptimized]; rfl
-  · rewrite [Complete.emit_eq_unoptimized]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨prior_emit_eq _ _ _ _, ?_, ?_⟩
+  · rw [sep_emit_eq, sep_reference_emit_eq]; rfl
+  · rw [sep_emit_eq, sep_reference_emit_eq]
+    refine ⟨rfl, ?_, ?_, rfl, rfl⟩
+    · rw [runBatch_append, sep_base_eq]
+      exact placeFast_trace _ _ _ _ sep_place_eq
+    · rw [runBatch_append, sep_base_eq]
+      exact placeReference_trace _ _ _ _ sep_reference_place_eq
 
 /-! ### Direct Tail-Recursive Helper Witnesses (`updatePropsIndexed`, `trimCheckedIndexed`, `allAbsentIndexed`, `concatSiblings`, `ofLeafList`) -/
 
@@ -953,3 +1090,16 @@ def main (args : List String) : IO Unit := do
 end FastInitialRegression
 
 def main (args : List String) : IO Unit := FastInitialRegression.main args
+
+#print axioms FastInitialRegression.prior_emit_eq
+#print axioms FastInitialRegression.nested_base_eq
+#print axioms FastInitialRegression.nested_place_eq
+#print axioms FastInitialRegression.nested_emit_eq
+#print axioms FastInitialRegression.comb_base_eq
+#print axioms FastInitialRegression.comb_place_eq
+#print axioms FastInitialRegression.comb_emit_eq
+#print axioms FastInitialRegression.sep_base_eq
+#print axioms FastInitialRegression.sep_place_eq
+#print axioms FastInitialRegression.sep_emit_eq
+#print axioms FastInitialRegression.sep_reference_place_eq
+#print axioms FastInitialRegression.sep_reference_emit_eq

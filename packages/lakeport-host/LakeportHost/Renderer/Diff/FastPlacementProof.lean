@@ -114,65 +114,254 @@ private def reparentBefore : HState :=
 private def reparentAfter : HState :=
   (runOp reparentBefore (.place k0 (some c1) 0)).toOption.getD reparentBefore
 
+private def s4Concrete : HState :=
+  ⟨ep, 5, 16, .node (n0, .element {})
+    (.node (n1, .text "a") .nil
+      (.node (n2, .text "b") .nil
+        (.node (n3, .text "c") .nil
+          (.node (n4, .text "d") .nil .nil)))) .nil⟩
+
+private theorem s4_normalize : s4 = s4Concrete := by
+  dsimp only [s4, s4Concrete, w5, w4, w3, w2, w1, w0, n4, n3, n2, n1, n0, ep]
+  simp only [runBatch, runOp, HostForest.detach_eq_ref]
+  rfl
+
+
+private def witnessLeafs (xs : List (NodeId × Host.Props)) : HostForest :=
+  xs.foldr (fun a rest => .node a .nil rest) .nil
+
+private def s4HeadConcrete : HState :=
+  { s4Concrete with
+    forest := .node (n0, .element {})
+      (witnessLeafs [(n2, .text "b"), (n3, .text "c"), (n4, .text "d"), (n1, .text "a")]) .nil }
+private theorem s4HeadToTail_normalize : s4HeadToTail = s4HeadConcrete := by
+  dsimp only [s4HeadToTail]
+  rw [s4_normalize]
+  simp only [runOp, HostForest.detach_eq_ref]
+  rfl
+
+private def s4TailConcrete : HState :=
+  { s4Concrete with
+    forest := .node (n0, .element {})
+      (witnessLeafs [(n4, .text "d"), (n1, .text "a"), (n2, .text "b"), (n3, .text "c")]) .nil }
+private theorem s4TailToHead_normalize : s4TailToHead = s4TailConcrete := by
+  dsimp only [s4TailToHead]
+  rw [s4_normalize]
+  simp only [runOp, HostForest.detach_eq_ref]
+  rfl
+
+private def r4HeadConcrete : HState :=
+  ⟨ep, 5, 16, witnessLeafs [(n2, .text "b"), (n3, .text "c"), (n4, .text "d"), (n1, .text "a")]⟩
+private theorem r4HeadToTail_normalize : r4HeadToTail = r4HeadConcrete := by
+  dsimp only [r4HeadToTail]
+  simp only [runOp, HostForest.detach_eq_ref]
+  rfl
+
+private def reparentBeforeConcrete : HState :=
+  ⟨ep, 3, 16, .node (c0, .element {}) (.node (k0, .text "x") .nil .nil)
+    (.node (c1, .element {}) .nil .nil)⟩
+private theorem reparentBefore_normalize : reparentBefore = reparentBeforeConcrete := by
+  dsimp only [reparentBefore]
+  simp only [runOp, HostForest.detach_eq_ref]
+  rfl
+
+private def reparentAfterConcrete : HState :=
+  ⟨ep, 3, 16, .node (c0, .element {}) .nil
+    (.node (c1, .element {}) (.node (k0, .text "x") .nil .nil) .nil)⟩
+private theorem reparentAfter_normalize : reparentAfter = reparentAfterConcrete := by
+  dsimp only [reparentAfter]
+  rw [reparentBefore_normalize]
+  simp only [runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem r4_normalize :
+    r4 = ⟨ep, 5, 16, witnessLeafs [(n1, .text "a"), (n2, .text "b"), (n3, .text "c"), (n4, .text "d")]⟩ := rfl
+
+private theorem head_fast_normalize :
+    placeFast s4 s4HeadToTail = .ok (s4HeadToTail, [.place n1 (some n0) 3]) := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  unfold placeFast placeWithFallbackWith
+  have hp : planPlacement s4Concrete s4HeadConcrete = [.place n1 (some n0) 3] := by decide
+  rw [hp]
+  simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem head_reference_normalize :
+    placeReference s4 s4HeadToTail =
+      .ok (s4HeadToTail, [.place n2 (some n0) 0, .place n3 (some n0) 1, .place n4 (some n0) 2]) := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  dsimp only [s4Concrete, s4HeadConcrete, s4TailConcrete, r4HeadConcrete, witnessLeafs]
+  simp only [placeReference, List.foldr, HostForest.rootIds, fixChildren, fixList, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem tail_reference_normalize :
+    placeReference s4 s4TailToHead = .ok (s4TailToHead, [.place n4 (some n0) 0]) := by
+  simp only [s4_normalize, s4TailToHead_normalize]
+  dsimp only [s4Concrete, s4HeadConcrete, s4TailConcrete, r4HeadConcrete, witnessLeafs]
+  simp only [placeReference, List.foldr, HostForest.rootIds, fixChildren, fixList, runOp, HostForest.detach_eq_ref]
+  rfl
+
+private theorem root_head_reference_normalize :
+    placeReference r4 r4HeadToTail =
+      .ok (r4HeadToTail, [.place n2 none 0, .place n3 none 1, .place n4 none 2]) := by
+  simp only [r4_normalize, r4HeadToTail_normalize]
+  dsimp only [s4Concrete, s4HeadConcrete, s4TailConcrete, r4HeadConcrete, witnessLeafs]
+  simp only [placeReference, List.foldr, HostForest.rootIds, fixChildren, fixList, runOp, HostForest.detach_eq_ref]
+  rfl
+
 -- 1. Productive no-op witness: planner emits [], validator admits it.
 theorem witness_noop_plan :
-    planPlacement s4 s4 = [] := by decide
+    planPlacement s4 s4 = [] := by
+  simp only [s4_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_noop_validated :
-    (validatePlacement s4 s4 (planPlacement s4 s4)).isSome = true := by decide
+    (validatePlacement s4 s4 (planPlacement s4 s4)).isSome = true := by
+  rw [witness_noop_plan]
+  simp only [s4_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_noop_complete_emit :
-    (Complete.emit s4.forest s4.forest s4 s4).toOption = some [] := by decide
+    (Complete.emit s4.forest s4.forest s4 s4).toOption = some [] := by
+  simp only [s4_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 -- 2. Productive head-to-tail rotation witness:
 --    Optimized emits 1 op (admitted by validator); reference emits 3 ops.
 theorem witness_headToTail_plan :
-    planPlacement s4 s4HeadToTail = [.place n1 (some n0) 3] := by decide
+    planPlacement s4 s4HeadToTail = [.place n1 (some n0) 3] := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_headToTail_validated :
-    (validatePlacement s4 s4HeadToTail (planPlacement s4 s4HeadToTail)).isSome = true := by decide
+    (validatePlacement s4 s4HeadToTail (planPlacement s4 s4HeadToTail)).isSome = true := by
+  rw [witness_headToTail_plan]
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_headToTail_renderer_emit :
-    (Renderer.emit s4 s4HeadToTail).toOption = some [.place n1 (some n0) 3] := by decide
+    (Renderer.emit s4 s4HeadToTail).toOption = some [.place n1 (some n0) 3] := by
+  unfold Renderer.emit
+  have hi : removeAbsent s4.forest s4HeadToTail.forest ++
+      createFresh s4.forest s4HeadToTail.forest ++ setKept s4.forest s4HeadToTail.forest = [] := by
+    simp only [s4_normalize, s4HeadToTail_normalize]
+    decide
+  rw [hi]
+  dsimp only [runBatch, bind, Except.bind]
+  rw [head_fast_normalize]
+  rfl
 
 theorem witness_headToTail_complete_emit :
     (Complete.emit s4.forest s4.forest s4 s4HeadToTail).toOption =
-      some [.place n1 (some n0) 3] := by decide
+      some [.place n1 (some n0) 3] := by
+  rw [Complete.emit_eq_unoptimized]
+  have hi : removeAbsent s4.forest s4HeadToTail.forest ++
+      createFresh s4.forest s4HeadToTail.forest ++ Complete.setKept s4.forest s4.forest s4.forest s4HeadToTail.forest = [] := by
+    simp only [s4_normalize, s4HeadToTail_normalize]
+    decide
+  rw [hi]
+  dsimp only [runBatch, bind, Except.bind]
+  rw [head_fast_normalize]
+  rfl
 
 theorem witness_headToTail_reference_nonminimal :
     (Complete.emitReference s4.forest s4.forest s4 s4HeadToTail).toOption =
-      some [.place n2 (some n0) 0, .place n3 (some n0) 1, .place n4 (some n0) 2] := by decide
+      some [.place n2 (some n0) 0, .place n3 (some n0) 1, .place n4 (some n0) 2] := by
+  unfold Complete.emitReference
+  have hi : removeAbsent s4.forest s4HeadToTail.forest ++
+      createFresh s4.forest s4HeadToTail.forest ++ Complete.setKept s4.forest s4.forest s4.forest s4HeadToTail.forest = [] := by
+    simp only [s4_normalize, s4HeadToTail_normalize]
+    decide
+  rw [hi]
+  dsimp only [runBatch, bind, Except.bind]
+  rw [head_reference_normalize]
+  rfl
 
 -- 3. Tail-to-head counterexample witness:
 --    Both optimized AND reference emit 1 op (refuting research claim of O(N) on tail-to-head).
 theorem witness_tailToHead_plan :
-    planPlacement s4 s4TailToHead = [.place n4 (some n0) 0] := by decide
+    planPlacement s4 s4TailToHead = [.place n4 (some n0) 0] := by
+  simp only [s4_normalize, s4TailToHead_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_tailToHead_validated :
-    (validatePlacement s4 s4TailToHead (planPlacement s4 s4TailToHead)).isSome = true := by decide
+    (validatePlacement s4 s4TailToHead (planPlacement s4 s4TailToHead)).isSome = true := by
+  rw [witness_tailToHead_plan]
+  simp only [s4_normalize, s4TailToHead_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_tailToHead_reference_is_one :
     (Complete.emitReference s4.forest s4.forest s4 s4TailToHead).toOption =
-      some [.place n4 (some n0) 0] := by decide
+      some [.place n4 (some n0) 0] := by
+  unfold Complete.emitReference
+  have hi : removeAbsent s4.forest s4TailToHead.forest ++
+      createFresh s4.forest s4TailToHead.forest ++ Complete.setKept s4.forest s4.forest s4.forest s4TailToHead.forest = [] := by
+    simp only [s4_normalize, s4TailToHead_normalize]
+    decide
+  rw [hi]
+  dsimp only [runBatch, bind, Except.bind]
+  rw [tail_reference_normalize]
+  rfl
 
 -- 4. Root permutation productive witness (1 op vs 3 ops).
 theorem witness_rootHeadToTail_plan :
-    planPlacement r4 r4HeadToTail = [.place n1 none 3] := by decide
+    planPlacement r4 r4HeadToTail = [.place n1 none 3] := by
+  simp only [r4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_rootHeadToTail_validated :
-    (validatePlacement r4 r4HeadToTail (planPlacement r4 r4HeadToTail)).isSome = true := by decide
+    (validatePlacement r4 r4HeadToTail (planPlacement r4 r4HeadToTail)).isSome = true := by
+  rw [witness_rootHeadToTail_plan]
+  simp only [r4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_rootHeadToTail_reference_nonminimal :
     (Renderer.emitReference r4 r4HeadToTail).toOption =
-      some [.place n2 none 0, .place n3 none 1, .place n4 none 2] := by decide
+      some [.place n2 none 0, .place n3 none 1, .place n4 none 2] := by
+  unfold Renderer.emitReference
+  have hi : removeAbsent r4.forest r4HeadToTail.forest ++
+      createFresh r4.forest r4HeadToTail.forest ++ setKept r4.forest r4HeadToTail.forest = [] := by
+    simp only [r4HeadToTail_normalize]
+    decide
+  rw [hi]
+  dsimp only [runBatch, bind, Except.bind]
+  rw [root_head_reference_normalize]
+  rfl
 
 -- 5. Cross-parent reparenting productive witness.
 theorem witness_reparent_plan :
-    planPlacement reparentBefore reparentAfter = [.place k0 (some c1) 0] := by decide
+    planPlacement reparentBefore reparentAfter = [.place k0 (some c1) 0] := by
+  simp only [reparentBefore_normalize, reparentAfter_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_reparent_validated :
     (validatePlacement reparentBefore reparentAfter
-      (planPlacement reparentBefore reparentAfter)).isSome = true := by decide
+      (planPlacement reparentBefore reparentAfter)).isSome = true := by
+  rw [witness_reparent_plan]
+  simp only [reparentBefore_normalize, reparentAfter_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 -- 6. Malformed/adversarial planner rejection & exact reference fallback witnesses.
 private def mutantNonPlace (_ _ : HState) : List Host.Op := [.remove n1]
@@ -182,19 +371,41 @@ private def mutantTruncated (_ _ : HState) : List Host.Op := []
 private def mutantCycle (_ _ : HState) : List Host.Op := [.place n0 (some n1) 0]
 
 theorem witness_reject_nonPlace :
-    validatePlacement s4 s4HeadToTail (mutantNonPlace s4 s4HeadToTail) = none := by decide
+    validatePlacement s4 s4HeadToTail (mutantNonPlace s4 s4HeadToTail) = none := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_reject_setText :
-    validatePlacement s4 s4HeadToTail (mutantSetText s4 s4HeadToTail) = none := by decide
+    validatePlacement s4 s4HeadToTail (mutantSetText s4 s4HeadToTail) = none := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_reject_badIndex :
-    validatePlacement s4 s4HeadToTail (mutantBadIndex s4 s4HeadToTail) = none := by decide
+    validatePlacement s4 s4HeadToTail (mutantBadIndex s4 s4HeadToTail) = none := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  dsimp only [mutantBadIndex]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_reject_truncated :
-    validatePlacement s4 s4HeadToTail (mutantTruncated s4 s4HeadToTail) = none := by decide
+    validatePlacement s4 s4HeadToTail (mutantTruncated s4 s4HeadToTail) = none := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_reject_cycle :
-    validatePlacement s4 s4HeadToTail (mutantCycle s4 s4HeadToTail) = none := by decide
+    validatePlacement s4 s4HeadToTail (mutantCycle s4 s4HeadToTail) = none := by
+  simp only [s4_normalize, s4HeadToTail_normalize]
+  dsimp only [mutantCycle]
+  first
+  | decide
+  | simp only [validatePlacement, runBatch, runOp, HostForest.detach_eq_ref]; decide
 
 theorem witness_fallback_nonPlace_eq_reference :
     placeWithFallbackWith mutantNonPlace s4 s4HeadToTail =
@@ -207,6 +418,44 @@ theorem witness_fallback_badIndex_eq_reference :
       placeReference s4 s4HeadToTail :=
   placeWithFallbackWith_reject_eq_reference mutantBadIndex s4 s4HeadToTail
     witness_reject_badIndex
+
+#print axioms no_bad_batch_admitted
+#print axioms placeWithFallbackWith_adversarial_safe
+#print axioms emitPresented_refines_reference
+#print axioms s4_normalize
+#print axioms s4HeadToTail_normalize
+#print axioms s4TailToHead_normalize
+#print axioms r4HeadToTail_normalize
+#print axioms reparentBefore_normalize
+#print axioms reparentAfter_normalize
+#print axioms r4_normalize
+#print axioms head_fast_normalize
+#print axioms head_reference_normalize
+#print axioms tail_reference_normalize
+#print axioms root_head_reference_normalize
+#print axioms witness_noop_plan
+#print axioms witness_noop_validated
+#print axioms witness_noop_complete_emit
+#print axioms witness_headToTail_plan
+#print axioms witness_headToTail_validated
+#print axioms witness_headToTail_renderer_emit
+#print axioms witness_headToTail_complete_emit
+#print axioms witness_headToTail_reference_nonminimal
+#print axioms witness_tailToHead_plan
+#print axioms witness_tailToHead_validated
+#print axioms witness_tailToHead_reference_is_one
+#print axioms witness_rootHeadToTail_plan
+#print axioms witness_rootHeadToTail_validated
+#print axioms witness_rootHeadToTail_reference_nonminimal
+#print axioms witness_reparent_plan
+#print axioms witness_reparent_validated
+#print axioms witness_reject_nonPlace
+#print axioms witness_reject_setText
+#print axioms witness_reject_badIndex
+#print axioms witness_reject_truncated
+#print axioms witness_reject_cycle
+#print axioms witness_fallback_nonPlace_eq_reference
+#print axioms witness_fallback_badIndex_eq_reference
 
 end Witnesses
 

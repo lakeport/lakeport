@@ -823,6 +823,7 @@ def build_plan(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
         )
 
     native_runs = [
+        {"label": "native:detach:10000", "cmd": [str(nat_bin), "detach", "10000"]},
         {"label": "native:adversarial", "cmd": [str(nat_bin), "adversarial"]},
         {"label": f"native:compare:{args.compare_samples}", "cmd": [str(nat_bin), "compare", str(args.compare_samples)]},
         *[{"label": f"native:flat:{n}", "cmd": [str(nat_bin), "flat", str(n)]} for n in flat_sizes],
@@ -834,6 +835,7 @@ def build_plan(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
     wasm_runs = []
     if not args.skip_wasm:
         wasm_runs = [
+            {"label": "wasm:detach:10000", "cmd": ["node", str(node_runner), "6", "10000"]},
             {"label": "wasm:adversarial", "cmd": ["node", str(node_runner), "4", "0"]},
             {"label": f"wasm:compare:{args.compare_samples}", "cmd": ["node", str(node_runner), "0", str(args.compare_samples)]},
             *[{"label": f"wasm:flat:{n}", "cmd": ["node", str(node_runner), "1", str(n)]} for n in flat_sizes],

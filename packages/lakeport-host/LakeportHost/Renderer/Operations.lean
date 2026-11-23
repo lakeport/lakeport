@@ -170,7 +170,7 @@ theorem kidsOf_erase_absent (f : HostForest) (parent id : NodeId)
     have hnone : id ∉ xs := by
       intro hm
       exact hnot (kidsOf_child_mem_ids f parent id xs hc hm)
-    simp [hc, List.erase_of_not_mem hnone]
+    simp [List.erase_of_not_mem hnone]
 def childrenLegal : HostForest → Prop
   | .nil => True
   | .node (_, props) kids rest =>
@@ -323,23 +323,133 @@ theorem childrenLegal_prune (f : HostForest) (id : NodeId)
 
 /-- Detach one node while retaining its descendants. On a valid forest there
     is exactly one match, so the first branch selected is unambiguous. -/
-def detach (f : HostForest) (id : NodeId) : Option (HostForest × HostForest) :=
+def detachRef (f : HostForest) (id : NodeId) : Option (HostForest × HostForest) :=
   match f with
   | .nil => none
   | .node a kids rest =>
       if a.1 == id then some (rest, .node a kids .nil)
       else
-        match detach kids id with
+        match detachRef kids id with
         | some (newKids, cut) => some (.node a newKids rest, cut)
         | none =>
-          match detach rest id with
+          match detachRef rest id with
           | some (newRest, cut) => some (.node a kids newRest, cut)
           | none => none
+
+private inductive DetachFrame where
+  | down (a : NodeId × Host.Props) (originalKids rest : HostForest)
+  | side (a : NodeId × Host.Props) (originalKids : HostForest)
+
+private def detachWeight : HostForest → Nat
+  | .nil => 0
+  | .node _ kids rest => 3 + detachWeight kids + detachWeight rest
+
+private def detachPending : List DetachFrame → Nat
+  | [] => 0
+  | .down _ _ rest :: frames => detachWeight rest + 2 + detachPending frames
+  | .side _ _ :: frames => 1 + detachPending frames
+
+private def detachRebuild (remaining cut : HostForest)
+    (frames : List DetachFrame) : HostForest × HostForest :=
+  match frames with
+  | [] => (remaining, cut)
+  | .down a _ rest :: frames =>
+      detachRebuild (.node a remaining rest) cut frames
+  | .side a kids :: frames =>
+      detachRebuild (.node a kids remaining) cut frames
+
+private def detachSearch (cursor : HostForest) (id : NodeId)
+    (frames : List DetachFrame) : Option (HostForest × HostForest) :=
+  match cursor with
+  | .node a kids rest =>
+      if a.1 == id then some (detachRebuild rest (.node a kids .nil) frames)
+      else detachSearch kids id (.down a kids rest :: frames)
+  | .nil =>
+      match frames with
+      | [] => none
+      | .down a kids rest :: frames =>
+          detachSearch rest id (.side a kids :: frames)
+      | .side _ _ :: frames => detachSearch .nil id frames
+termination_by detachWeight cursor + detachPending frames
+decreasing_by all_goals (simp_all [detachWeight, detachPending] <;> omega)
+
+/-- Structural, proof-only continuation; failure in children resumes siblings. -/
+private def detachContinue (id : NodeId) (frames : List DetachFrame)
+    (result : Option (HostForest × HostForest)) : Option (HostForest × HostForest) :=
+  match frames with
+  | [] => result
+  | .down a kids rest :: frames =>
+      detachContinue id frames (match result with
+        | some (remaining, cut) => some (.node a remaining rest, cut)
+        | none => (detachRef rest id).map fun (remaining, cut) =>
+            (.node a kids remaining, cut))
+  | .side a kids :: frames =>
+      detachContinue id frames (result.map fun (remaining, cut) =>
+        (.node a kids remaining, cut))
+
+private theorem detachRebuild_eq (remaining cut : HostForest)
+    (frames : List DetachFrame) (id : NodeId) :
+    some (detachRebuild remaining cut frames) =
+      detachContinue id frames (some (remaining, cut)) := by
+  induction frames generalizing remaining with
+  | nil => rfl
+  | cons frame frames ih =>
+      cases frame <;> simp only [detachRebuild, detachContinue] <;> apply ih
+
+private theorem detachSearch_eq (cursor : HostForest) (id : NodeId)
+    (frames : List DetachFrame) :
+    detachSearch cursor id frames = detachContinue id frames (detachRef cursor id) := by
+  cases cursor with
+  | node a kids rest =>
+      by_cases hit : (a.1 == id) = true
+      · simp only [detachSearch, detachRef, hit, ↓reduceIte]
+        exact detachRebuild_eq rest (.node a kids .nil) frames id
+      · have ih := detachSearch_eq kids id (.down a kids rest :: frames)
+        rw [detachSearch, ite_eq_right hit, ih]
+        cases h : detachRef kids id with
+        | none =>
+            cases hr : detachRef rest id <;> simp [detachContinue, detachRef, hit, h, hr]
+        | some pair => cases pair; simp [detachContinue, detachRef, hit, h]
+  | nil =>
+      cases frames with
+      | nil => simp [detachSearch, detachContinue, detachRef]
+      | cons frame frames =>
+          cases frame with
+          | down a kids rest =>
+              simpa [detachSearch, detachContinue, detachRef] using
+                detachSearch_eq rest id (.side a kids :: frames)
+          | side a kids =>
+              simpa [detachSearch, detachContinue, detachRef] using
+                detachSearch_eq .nil id frames
+termination_by detachWeight cursor + detachPending frames
+decreasing_by all_goals (simp_all [detachWeight, detachPending] <;> omega)
+
+/-- Root, children, siblings: unconditional first-match DFS, including duplicates. -/
+def detach (f : HostForest) (id : NodeId) : Option (HostForest × HostForest) :=
+  detachSearch f id []
+
+theorem detach_eq_ref (f : HostForest) (id : NodeId) :
+    detach f id = detachRef f id := by
+  simpa [detach, detachContinue] using detachSearch_eq f id []
+
+-- Explicit equations for structural proof consumers; no global simp attributes.
+theorem detach_nil (id : NodeId) : detach .nil id = none := by
+  rw [detach_eq_ref]; rfl
+
+theorem detach_node (a : NodeId × Host.Props) (kids rest : HostForest) (id : NodeId) :
+    detach (.node a kids rest) id =
+      if a.1 == id then some (rest, .node a kids .nil)
+      else match detach kids id with
+        | some (newKids, cut) => some (.node a newKids rest, cut)
+        | none => match detach rest id with
+          | some (newRest, cut) => some (.node a kids newRest, cut)
+          | none => none := by
+  simp only [detach_eq_ref, detachRef]
 
 theorem detach_target_mem (f remaining single : HostForest) (id : NodeId)
     (h : detach f id = some (remaining, single)) : id ∈ f.ids := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
     · simp [HostForest.ids, Forest.labels, hid]
@@ -351,7 +461,7 @@ theorem detach_target_mem (f remaining single : HostForest) (id : NodeId)
         simpa [HostForest.ids, Forest.labels, List.map_append] using ht
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
           have hm := hr newRest cut hs
@@ -365,41 +475,41 @@ theorem detach_some_of_mem_ids (f : HostForest) (id : NodeId)
   | nil => simp [ids, Forest.labels] at hmem
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · exact ⟨rest, .node a kids .nil, by simp [detach, hid]⟩
+    · exact ⟨rest, .node a kids .nil, by simp [detach_node, hid]⟩
     · have hm : id ∈ a.1 :: (ids kids ++ ids rest) := by
         simpa [ids, Forest.labels, List.map_append] using hmem
       rcases List.mem_cons.mp hm with hhead | htail
       · exact False.elim (hid hhead.symm)
       · rcases List.mem_append.mp htail with hkids | hrest
         · obtain ⟨newKids, cut, hc⟩ := hk hkids
-          exact ⟨.node a newKids rest, cut, by simp [detach, hid, hc]⟩
+          exact ⟨.node a newKids rest, cut, by simp [detach_node, hid, hc]⟩
         · cases hc : detach kids id with
           | some pair =>
             obtain ⟨newKids, cut⟩ := pair
-            exact ⟨.node a newKids rest, cut, by simp [detach, hid, hc]⟩
+            exact ⟨.node a newKids rest, cut, by simp [detach_node, hid, hc]⟩
           | none =>
             obtain ⟨newRest, cut, hs⟩ := hr hrest
-            exact ⟨.node a kids newRest, cut, by simp [detach, hid, hc, hs]⟩
+            exact ⟨.node a kids newRest, cut, by simp [detach_node, hid, hc, hs]⟩
 
 theorem rootIds_detach_erase (f remaining single : HostForest) (id : NodeId)
     (hnodup : f.ids.Nodup)
     (h : detach f id = some (remaining, single)) :
     rootIds remaining = (rootIds f).erase id := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     have hn : (a.1 :: (ids kids ++ ids rest)).Nodup := by
       simpa [ids, Forest.labels, List.map_append] using hnodup
     obtain ⟨hhead, htail⟩ := List.nodup_cons.mp hn
     obtain ⟨hkn, hrn, hdisj⟩ := List.nodup_append.mp htail
     by_cases hid : a.1 = id
-    · simp [detach, hid] at h
+    · simp [detach_node, hid] at h
       rcases h with ⟨rfl, rfl⟩
       simp [rootIds, hid]
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at h
+        simp [detach_node, hid, hc] at h
         rcases h with ⟨rfl, rfl⟩
         have hkid := detach_target_mem kids newKids cut id hc
         have hrestNot : id ∉ ids rest := by
@@ -415,10 +525,10 @@ theorem rootIds_detach_erase (f remaining single : HostForest) (id : NodeId)
         rfl
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at h
+          simp [detach_node, hid, hc, hs] at h
           rcases h with ⟨rfl, rfl⟩
           have hne : ¬(a.1 == id) := by simpa using hid
           simpa [rootIds, List.erase_cons_tail hne] using
@@ -443,14 +553,14 @@ theorem kidsOf_detach_outside (f remaining single : HostForest)
     remaining.kidsOf parent =
       (f.kidsOf parent).map (fun xs => xs.erase id) := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at hdet
+  | nil => simp [detach_nil] at hdet
   | node a kids rest hk hr =>
     have hn : (a.1 :: (ids kids ++ ids rest)).Nodup := by
       simpa [ids, Forest.labels, List.map_append] using hnodup
     obtain ⟨hhead, htail⟩ := List.nodup_cons.mp hn
     obtain ⟨hkn, hrn, hdisj⟩ := List.nodup_append.mp htail
     by_cases hid : a.1 = id
-    · simp [detach, hid] at hdet
+    · simp [detach_node, hid] at hdet
       rcases hdet with ⟨rfl, rfl⟩
       have hpnot : a.1 ≠ parent := by
         intro heq
@@ -473,7 +583,7 @@ theorem kidsOf_detach_outside (f remaining single : HostForest)
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at hdet
+        simp [detach_node, hid, hc] at hdet
         rcases hdet with ⟨rfl, rfl⟩
         have hkid := detach_target_mem kids newKids cut id hc
         have hrestNot : id ∉ ids rest := by
@@ -488,10 +598,10 @@ theorem kidsOf_detach_outside (f remaining single : HostForest)
           rw [hkidFrame, map_or_erase, hrestFrame]
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at hdet
+        | none => simp [detach_node, hid, hc, hs] at hdet
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at hdet
+          simp [detach_node, hid, hc, hs] at hdet
           rcases hdet with ⟨rfl, rfl⟩
           have hrestMem := detach_target_mem rest newRest cut id hs
           have hkidsNot : id ∉ ids kids := by
@@ -503,7 +613,7 @@ theorem kidsOf_detach_outside (f remaining single : HostForest)
           · have hrootNot : id ∉ rootIds kids := by
               intro hm
               exact hkidsNot (rootIds_mem_ids kids id hm)
-            simpa [kidsOf, hp, List.erase_of_not_mem hrootNot]
+            simp [kidsOf, hp, List.erase_of_not_mem hrootNot]
           · simp [kidsOf, hp]
             rw [hrestFrame, map_or_erase, hkidsFrame]
 
@@ -512,30 +622,30 @@ theorem childrenLegal_detach (f remaining single : HostForest)
     (h : detach f id = some (remaining, single)) :
     childrenLegal remaining ∧ childrenLegal single := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     rcases hf with ⟨hleaf, hkids, hrest⟩
     by_cases hid : a.1 = id
-    · simp [detach, hid] at h
+    · simp [detach_node, hid] at h
       rcases h with ⟨rfl, rfl⟩
       exact ⟨hrest, ⟨hleaf, hkids, trivial⟩⟩
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at h
+        simp [detach_node, hid, hc] at h
         rcases h with ⟨rfl, rfl⟩
         have ⟨hklegal, hcut⟩ := hk newKids cut hkids hc
         have hleafNew : a.2.allowsChildren ≠ true → newKids = .nil := by
           intro hnot
           have hnil := hleaf hnot
-          simp [hnil, detach] at hc
+          simp [hnil, detach_nil] at hc
         exact ⟨⟨hleafNew, hklegal, hrest⟩, hcut⟩
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at h
+          simp [detach_node, hid, hc, hs] at h
           rcases h with ⟨rfl, rfl⟩
           have ⟨hrlegal, hcut⟩ := hr newRest cut hrest hs
           exact ⟨⟨hleaf, hkids, hrlegal⟩, hcut⟩
@@ -544,17 +654,17 @@ theorem ids_detach_perm (f remaining single : HostForest) (id : NodeId)
     (h : detach f id = some (remaining, single)) :
     List.Perm (ids f) (ids remaining ++ ids single) := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · simp [detach, hid] at h
+    · simp [detach_node, hid] at h
       rcases h with ⟨rfl, rfl⟩
       simpa [ids, Forest.labels, List.map_append] using
         (List.perm_append_comm (l₁ := a.1 :: ids kids) (l₂ := ids rest))
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at h
+        simp [detach_node, hid, hc] at h
         rcases h with ⟨rfl, rfl⟩
         have hkids := hk newKids cut hc
         have hstep : List.Perm (ids kids ++ ids rest)
@@ -568,10 +678,10 @@ theorem ids_detach_perm (f remaining single : HostForest) (id : NodeId)
           (hstep.trans hswap).cons a.1
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at h
+          simp [detach_node, hid, hc, hs] at h
           rcases h with ⟨rfl, rfl⟩
           simpa [ids, Forest.labels, List.map_append, List.append_assoc] using
             (hr newRest cut hs).append_left (a.1 :: ids kids)
@@ -581,10 +691,10 @@ theorem labels_detach_perm (f remaining single : HostForest) (id : NodeId)
     List.Perm (Forest.labels f)
       (Forest.labels remaining ++ Forest.labels single) := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · simp [detach, hid] at h
+    · simp [detach_node, hid] at h
       rcases h with ⟨rfl, rfl⟩
       simpa [Forest.labels, List.append_assoc] using
         (List.perm_append_comm (l₁ := a :: Forest.labels kids)
@@ -592,7 +702,7 @@ theorem labels_detach_perm (f remaining single : HostForest) (id : NodeId)
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at h
+        simp [detach_node, hid, hc] at h
         rcases h with ⟨rfl, rfl⟩
         have hstep : List.Perm (Forest.labels kids ++ Forest.labels rest)
             ((Forest.labels newKids ++ Forest.labels cut) ++
@@ -607,10 +717,10 @@ theorem labels_detach_perm (f remaining single : HostForest) (id : NodeId)
           (hstep.trans hswap).cons a
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at h
+          simp [detach_node, hid, hc, hs] at h
           rcases h with ⟨rfl, rfl⟩
           simpa [Forest.labels, List.append_assoc] using
             (hr newRest cut hs).append_left (a :: Forest.labels kids)
@@ -639,24 +749,24 @@ theorem detach_singleton (f remaining single : HostForest) (id : NodeId)
     (h : detach f id = some (remaining, single)) :
     ∃ a kids, single = .node a kids .nil := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · simp [detach, hid] at h
+    · simp [detach_node, hid] at h
       rcases h with ⟨rfl, rfl⟩
       exact ⟨a, kids, rfl⟩
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at h
+        simp [detach_node, hid, hc] at h
         rcases h with ⟨rfl, rfl⟩
         exact hk newKids cut hc
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at h
+          simp [detach_node, hid, hc, hs] at h
           rcases h with ⟨rfl, rfl⟩
           exact hr newRest cut hs
 
@@ -664,10 +774,10 @@ theorem detach_single_root (f remaining single : HostForest) (id : NodeId)
     (h : detach f id = some (remaining, single)) :
     ∃ props kids, single = .node (id, props) kids .nil := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at h
+  | nil => simp [detach_nil] at h
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · simp [detach, hid] at h
+    · simp [detach_node, hid] at h
       rcases h with ⟨rfl, rfl⟩
       cases a with
       | mk aid props =>
@@ -677,32 +787,71 @@ theorem detach_single_root (f remaining single : HostForest) (id : NodeId)
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at h
+        simp [detach_node, hid, hc] at h
         rcases h with ⟨rfl, rfl⟩
         exact hk newKids cut hc
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at h
+        | none => simp [detach_node, hid, hc, hs] at h
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at h
+          simp [detach_node, hid, hc, hs] at h
           rcases h with ⟨rfl, rfl⟩
           exact hr newRest cut hs
 
 /-- Insert a singleton at a post-detach sibling index. -/
-def insertSibling (f single : HostForest) (index : Nat) : Option HostForest :=
+def insertSiblingRef (f single : HostForest) (index : Nat) : Option HostForest :=
   match index, f, single with
   | 0, _, .node a kids .nil => some (.node a kids f)
   | _ + 1, .node a kids rest, _ =>
-      (insertSibling rest single (index - 1)).map (.node a kids ·)
+      (insertSiblingRef rest single (index - 1)).map (.node a kids ·)
   | _, _, _ => none
+
+/-- Reattach a reversed sibling prefix without growing the control stack. -/
+private def rebuildSiblingPrefix (revPrefix out : HostForest) : HostForest :=
+  match revPrefix with
+  | .nil => out
+  | .node a kids rest => rebuildSiblingPrefix rest (.node a kids out)
+
+private def insertSiblingLoop (f single : HostForest) (index : Nat)
+    (revPrefix : HostForest) : Option HostForest :=
+  match index, f, single with
+  | 0, _, .node a kids .nil => some (rebuildSiblingPrefix revPrefix (.node a kids f))
+  | n + 1, .node a kids rest, _ =>
+      insertSiblingLoop rest single n (.node a kids revPrefix)
+  | _, _, _ => none
+
+private theorem insertSiblingLoop_eq (f single : HostForest) (index : Nat)
+    (revPrefix : HostForest) :
+    insertSiblingLoop f single index revPrefix =
+      (insertSiblingRef f single index).map (rebuildSiblingPrefix revPrefix) := by
+  induction index generalizing f revPrefix with
+  | zero =>
+    cases single with
+    | nil => simp [insertSiblingLoop, insertSiblingRef]
+    | node a kids rest => cases rest <;> simp [insertSiblingLoop, insertSiblingRef]
+  | succ n ih =>
+    cases f with
+    | nil => simp [insertSiblingLoop, insertSiblingRef]
+    | node a kids rest =>
+      rw [insertSiblingLoop, ih]
+      simp [insertSiblingRef, Option.map_map, Function.comp_def, rebuildSiblingPrefix]
+
+/-- Insert a singleton at a post-detach sibling index. -/
+def insertSibling (f single : HostForest) (index : Nat) : Option HostForest :=
+  insertSiblingLoop f single index .nil
+
+theorem insertSibling_eq_ref (f single : HostForest) (index : Nat) :
+    insertSibling f single index = insertSiblingRef f single index := by
+  simp [insertSibling, insertSiblingLoop_eq, rebuildSiblingPrefix]
 
 theorem insertSibling_some_of_le (f kids : HostForest)
     (a : NodeId × Host.Props) (index : Nat)
     (hle : index ≤ f.rootIds.length) :
     ∃ out, insertSibling f (.node a kids .nil) index = some out := by
+  simp only [insertSibling_eq_ref] at *
   induction index generalizing f with
-  | zero => exact ⟨.node a kids f, by simp [insertSibling]⟩
+  | zero => exact ⟨.node a kids f, by simp [insertSiblingRef]⟩
   | succ n ih =>
     cases f with
     | nil => simp [rootIds] at hle
@@ -710,24 +859,25 @@ theorem insertSibling_some_of_le (f kids : HostForest)
       have htail : n ≤ (rootIds rest).length := by
         simpa [rootIds] using hle
       obtain ⟨later, hlater⟩ := ih rest htail
-      exact ⟨.node b own later, by simp [insertSibling, hlater]⟩
+      exact ⟨.node b own later, by simp [insertSiblingRef, hlater]⟩
 
 /-- The insertion index is measured in the sibling list after detachment. -/
 theorem rootIds_insertSibling (f kids out : HostForest) (id : NodeId)
     (props : Host.Props) (index : Nat)
     (h : insertSibling f (.node (id, props) kids .nil) index = some out) :
     rootIds out = (rootIds f).take index ++ id :: (rootIds f).drop index := by
+  simp only [insertSibling_eq_ref] at *
   induction index generalizing f out with
   | zero =>
-    simp [insertSibling] at h
+    simp [insertSiblingRef] at h
     cases h
     simp [rootIds]
   | succ n ih =>
     cases f with
-    | nil => simp [insertSibling] at h
+    | nil => simp [insertSiblingRef] at h
     | node a c rest =>
-      simp only [insertSibling] at h
-      cases hi : insertSibling rest (.node (id, props) kids .nil) n with
+      simp only [insertSiblingRef] at h
+      cases hi : insertSiblingRef rest (.node (id, props) kids .nil) n with
       | none => simp [hi] at h
       | some later =>
         simp [hi] at h
@@ -740,6 +890,7 @@ theorem kidsOf_insertSibling_outside (f kids out : HostForest)
     (houtside : q ∉ ids (.node (id, props) kids .nil))
     (h : insertSibling f (.node (id, props) kids .nil) index = some out) :
     out.kidsOf q = f.kidsOf q := by
+  simp only [insertSibling_eq_ref] at *
   have hneq : id ≠ q := by
     intro heq
     apply houtside
@@ -753,17 +904,17 @@ theorem kidsOf_insertSibling_outside (f kids out : HostForest)
   have hkidsNone := kidsOf_absent kids q hkidsNot
   induction index generalizing f out with
   | zero =>
-    simp [insertSibling] at h
+    simp [insertSiblingRef] at h
     cases h
     simp [kidsOf, hneq, hkidsNone]
   | succ n ih =>
     cases f with
-    | nil => simp [insertSibling] at h
+    | nil => simp [insertSiblingRef] at h
     | node a own rest =>
-      cases hi : insertSibling rest (.node (id, props) kids .nil) n with
-      | none => simp [insertSibling, hi] at h
+      cases hi : insertSiblingRef rest (.node (id, props) kids .nil) n with
+      | none => simp [insertSiblingRef, hi] at h
       | some later =>
-        simp [insertSibling, hi] at h
+        simp [insertSiblingRef, hi] at h
         cases h
         by_cases hq : a.1 = q
         · simp [kidsOf, hq]
@@ -775,21 +926,22 @@ theorem childrenLegal_insertSibling (f kids out : HostForest)
     (hs : childrenLegal (.node a kids .nil))
     (h : insertSibling f (.node a kids .nil) index = some out) :
     childrenLegal out := by
+  simp only [insertSibling_eq_ref] at *
   induction index generalizing f out with
   | zero =>
-    simp [insertSibling] at h
+    simp [insertSiblingRef] at h
     cases h
     rcases hs with ⟨hleaf, hkids, _⟩
     exact ⟨hleaf, hkids, hf⟩
   | succ n ih =>
     cases f with
-    | nil => simp [insertSibling] at h
+    | nil => simp [insertSiblingRef] at h
     | node b bk rest =>
       rcases hf with ⟨hleaf, hbk, hrest⟩
-      cases hi : insertSibling rest (.node a kids .nil) n with
-      | none => simp [insertSibling, hi] at h
+      cases hi : insertSiblingRef rest (.node a kids .nil) n with
+      | none => simp [insertSiblingRef, hi] at h
       | some later =>
-        simp [insertSibling, hi] at h
+        simp [insertSiblingRef, hi] at h
         cases h
         exact ⟨hleaf, hbk, ih rest later hrest hi⟩
 
@@ -797,20 +949,21 @@ theorem ids_insertSibling_perm (f kids out : HostForest)
     (a : NodeId × Host.Props) (index : Nat)
     (h : insertSibling f (.node a kids .nil) index = some out) :
     List.Perm (ids out) (ids f ++ ids (.node a kids .nil)) := by
+  simp only [insertSibling_eq_ref] at *
   induction index generalizing f out with
   | zero =>
-    simp [insertSibling] at h
+    simp [insertSiblingRef] at h
     cases h
     simpa [ids, Forest.labels, List.map_append] using
       (List.perm_append_comm (l₁ := a.1 :: ids kids) (l₂ := ids f))
   | succ n ih =>
     cases f with
-    | nil => simp [insertSibling] at h
+    | nil => simp [insertSiblingRef] at h
     | node b bk rest =>
-      cases hi : insertSibling rest (.node a kids .nil) n with
-      | none => simp [insertSibling, hi] at h
+      cases hi : insertSiblingRef rest (.node a kids .nil) n with
+      | none => simp [insertSiblingRef, hi] at h
       | some later =>
-        simp [insertSibling, hi] at h
+        simp [insertSiblingRef, hi] at h
         cases h
         simpa [ids, Forest.labels, List.map_append, List.append_assoc] using
           (ih rest later hi).append_left (b.1 :: ids bk)
@@ -820,21 +973,22 @@ theorem labels_insertSibling_perm (f kids out : HostForest)
     (h : insertSibling f (.node a kids .nil) index = some out) :
     List.Perm (Forest.labels out)
       (Forest.labels f ++ Forest.labels (.node a kids .nil)) := by
+  simp only [insertSibling_eq_ref] at *
   induction index generalizing f out with
   | zero =>
-    simp [insertSibling] at h
+    simp [insertSiblingRef] at h
     cases h
     simpa [Forest.labels] using
       (List.perm_append_comm (l₁ := a :: Forest.labels kids)
         (l₂ := Forest.labels f))
   | succ n ih =>
     cases f with
-    | nil => simp [insertSibling] at h
+    | nil => simp [insertSiblingRef] at h
     | node b bk rest =>
-      cases hi : insertSibling rest (.node a kids .nil) n with
-      | none => simp [insertSibling, hi] at h
+      cases hi : insertSiblingRef rest (.node a kids .nil) n with
+      | none => simp [insertSiblingRef, hi] at h
       | some later =>
-        simp [insertSibling, hi] at h
+        simp [insertSiblingRef, hi] at h
         cases h
         simpa [Forest.labels, List.append_assoc] using
           (ih rest later hi).append_left (b :: Forest.labels bk)
@@ -1228,7 +1382,7 @@ theorem propsOf_changeProps_target (f : HostForest) (id : NodeId)
   have ht : (id, p) ∈ Forest.labels (changeProps f id p) := by
     rw [labels_changeProps]
     have heq : (id == id) = true := by simp
-    exact List.mem_map.mpr ⟨(id, old), hm, by simp [heq]⟩
+    exact List.mem_map.mpr ⟨(id, old), hm, by simp ⟩
   apply propsOf_of_mem
   · simpa [ids_changeProps] using hnodup
   · exact ht
@@ -1467,7 +1621,7 @@ theorem runBatch_create_serials (s : HState)
     runBatch s (labels.map (fun a => Host.Op.create a.1 a.2)) =
       .ok ({s with nextId := s.nextId + labels.length, forest := appendLabels s.forest labels}) := by
   induction labels generalizing s with
-  | nil => simp [appendLabels, runBatch]
+  | nil => simp [appendLabels]
   | cons a rest ih =>
     have hfirst : a.1.serial = s.nextId := by
       have ht := congrArg (fun xs : List Nat => xs.head?) hserials
@@ -1732,7 +1886,7 @@ theorem runOp_place_below_targetKids (s next : HState)
             have hdetKids := HostForest.kidsOf_detach_outside s.forest remaining
               (.node (id, props) kids .nil) id parent hv.2.1 hd hsingleNot
             exact ⟨remaining, .node (id, props) kids .nil, prior,
-              by simpa only [hd], hprior, hdetKids.symm.trans hprior, hnew,
+              by simp only, hprior, hdetKids.symm.trans hprior, hnew,
               by
                 intro q hneq houtside
                 exact (HostForest.kidsOf_insertBelow_outside remaining placed kids
@@ -1774,7 +1928,7 @@ theorem runOp_place_root_otherKids (s next : HState) (id : NodeId)
     | some placed =>
       simp [runOp, hd, hi, optionOrError, bind, Except.bind] at h
       cases h
-      refine ⟨remaining, .node (id, props) kids .nil, by simpa only [hd], ?_⟩
+      refine ⟨remaining, .node (id, props) kids .nil, by simp only, ?_⟩
       intro q houtside
       exact (HostForest.kidsOf_insertSibling_outside remaining kids placed
         id q props index houtside hi).trans

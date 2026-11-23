@@ -357,14 +357,15 @@ theorem kidsOf_insertSibling_inside (f kids out : HostForest)
     (hmem : q ∈ ids (.node a kids .nil))
     (h : insertSibling f (.node a kids .nil) index = some out) :
     kidsOf out q = kidsOf (.node a kids .nil) q := by
+  simp only [insertSibling_eq_ref] at *
   induction index generalizing f out with
   | zero =>
-    simp [insertSibling] at h
+    simp [insertSiblingRef] at h
     subst out
     exact kidsOf_node_single_eq a kids f q hmem
   | succ n ih =>
     cases f with
-    | nil => simp [insertSibling] at h
+    | nil => simp [insertSiblingRef] at h
     | node b own rest =>
       have hm : q ∉ b.1 :: (ids own ++ ids rest) := by
         simpa [ids, Forest.labels, List.map_append] using hnot
@@ -378,10 +379,10 @@ theorem kidsOf_insertSibling_inside (f kids out : HostForest)
         intro hq
         exact hm (by simp [hq])
       have hownNone := kidsOf_absent own q hown
-      cases hi : insertSibling rest (.node a kids .nil) n with
-      | none => simp [insertSibling, hi] at h
+      cases hi : insertSiblingRef rest (.node a kids .nil) n with
+      | none => simp [insertSiblingRef, hi] at h
       | some later =>
-        simp [insertSibling, hi] at h
+        simp [insertSiblingRef, hi] at h
         subst out
         simpa [kidsOf, hb, hownNone] using ih rest later hrest hi
 
@@ -444,20 +445,20 @@ theorem kidsOf_detach_inside (f remaining single : HostForest)
     (hmem : q ∈ ids single) :
     kidsOf f q = kidsOf single q := by
   induction f generalizing remaining single with
-  | nil => simp [detach] at hdet
+  | nil => simp [detach_nil] at hdet
   | node a kids rest hk hr =>
     have hn : (a.1 :: (ids kids ++ ids rest)).Nodup := by
       simpa [ids, Forest.labels, List.map_append] using hnodup
     obtain ⟨hhead, htail⟩ := List.nodup_cons.mp hn
     obtain ⟨hkn, hrn, hdisj⟩ := List.nodup_append.mp htail
     by_cases hid : a.1 = id
-    · simp [detach, hid] at hdet
+    · simp [detach_node, hid] at hdet
       rcases hdet with ⟨rfl, rfl⟩
       exact kidsOf_node_single_eq a kids rest q hmem
     · cases hc : detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [detach, hid, hc] at hdet
+        simp [detach_node, hid, hc] at hdet
         rcases hdet with ⟨rfl, rfl⟩
         have hqKids : q ∈ ids kids :=
           (ids_detach_perm kids newKids cut id hc).mem_iff.mpr
@@ -470,10 +471,10 @@ theorem kidsOf_detach_inside (f remaining single : HostForest)
         simp [kidsOf, hneq, hkid, hxs]
       | none =>
         cases hs : detach rest id with
-        | none => simp [detach, hid, hc, hs] at hdet
+        | none => simp [detach_node, hid, hc, hs] at hdet
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [detach, hid, hc, hs] at hdet
+          simp [detach_node, hid, hc, hs] at hdet
           rcases hdet with ⟨rfl, rfl⟩
           have hqRest : q ∈ ids rest :=
             (ids_detach_perm rest newRest cut id hs).mem_iff.mpr
@@ -516,7 +517,7 @@ theorem runOp_place_inside (s next : HState) (id : NodeId)
       | some placed =>
         simp [runOp, hd, hi, optionOrError, bind, Except.bind] at h
         cases h
-        refine ⟨remaining, .node (id, props) kids .nil, by simpa only [hd], ?_⟩
+        refine ⟨remaining, .node (id, props) kids .nil, by simp only [hd], ?_⟩
         intro q hq
         have hnot := detach_disjoint s.forest remaining
           (.node (id, props) kids .nil) id q hv.2.1 hd hq
@@ -539,7 +540,7 @@ theorem runOp_place_inside (s next : HState) (id : NodeId)
               simp [runOp, hd, hc, hp, hg, hi, optionOrError, bind, Except.bind] at h
               cases h
               refine ⟨remaining, .node (id, props) kids .nil,
-                by simpa only [hd], ?_⟩
+                by simp only [hd], ?_⟩
               intro q hq
               have hnot := detach_disjoint s.forest remaining
                 (.node (id, props) kids .nil) id q hv.2.1 hd hq
@@ -704,10 +705,10 @@ theorem ranked_detach_single (f remaining single : HostForest)
     (hdet : f.detach id = some (remaining, single))
     (hrank : Ranked rank f) : Ranked rank single := by
   induction f generalizing remaining single with
-  | nil => simp [HostForest.detach] at hdet
+  | nil => simp [HostForest.detach_nil] at hdet
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · simp [HostForest.detach, hid] at hdet
+    · simp [HostForest.detach_node, hid] at hdet
       rcases hdet with ⟨rfl, rfl⟩
       intro p c hedge
       rcases hedge with hhead | hkids
@@ -718,7 +719,7 @@ theorem ranked_detach_single (f remaining single : HostForest)
     · cases hc : HostForest.detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [HostForest.detach, hid, hc] at hdet
+        simp [HostForest.detach_node, hid, hc] at hdet
         rcases hdet with ⟨rfl, rfl⟩
         have hkr : Ranked rank kids := by
           intro p c hedge
@@ -726,10 +727,10 @@ theorem ranked_detach_single (f remaining single : HostForest)
         exact hk newKids cut hc hkr
       | none =>
         cases hs : HostForest.detach rest id with
-        | none => simp [HostForest.detach, hid, hc, hs] at hdet
+        | none => simp [HostForest.detach_node, hid, hc, hs] at hdet
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [HostForest.detach, hid, hc, hs] at hdet
+          simp [HostForest.detach_node, hid, hc, hs] at hdet
           rcases hdet with ⟨rfl, rfl⟩
           have hrr : Ranked rank rest := by
             intro p c hedge
@@ -742,10 +743,10 @@ theorem directEdge_detach_single_sub (f remaining single : HostForest)
     (hedge : DirectEdge single parent child) :
     DirectEdge f parent child := by
   induction f generalizing remaining single with
-  | nil => simp [HostForest.detach] at hdet
+  | nil => simp [HostForest.detach_nil] at hdet
   | node a kids rest hk hr =>
     by_cases hid : a.1 = id
-    · simp [HostForest.detach, hid] at hdet
+    · simp [HostForest.detach_node, hid] at hdet
       rcases hdet with ⟨rfl, rfl⟩
       rcases hedge with hhead | htail
       · exact Or.inl hhead
@@ -755,15 +756,15 @@ theorem directEdge_detach_single_sub (f remaining single : HostForest)
     · cases hc : HostForest.detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [HostForest.detach, hid, hc] at hdet
+        simp [HostForest.detach_node, hid, hc] at hdet
         rcases hdet with ⟨rfl, rfl⟩
         exact Or.inr (Or.inl (hk newKids cut hc hedge))
       | none =>
         cases hs : HostForest.detach rest id with
-        | none => simp [HostForest.detach, hid, hc, hs] at hdet
+        | none => simp [HostForest.detach_node, hid, hc, hs] at hdet
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [HostForest.detach, hid, hc, hs] at hdet
+          simp [HostForest.detach_node, hid, hc, hs] at hdet
           rcases hdet with ⟨rfl, rfl⟩
           exact Or.inr (Or.inr (hr newRest cut hs hedge))
 
@@ -774,20 +775,20 @@ theorem directEdge_detach_remaining_sub (f remaining single : HostForest)
     (hedge : DirectEdge remaining parent child) :
     DirectEdge f parent child := by
   induction f generalizing remaining single with
-  | nil => simp [HostForest.detach] at hdet
+  | nil => simp [HostForest.detach_nil] at hdet
   | node a kids rest hk hr =>
     have hn : (a.1 :: (ids kids ++ ids rest)).Nodup := by
       simpa [ids, Forest.labels, List.map_append] using hnodup
     obtain ⟨_, htail⟩ := List.nodup_cons.mp hn
     obtain ⟨hkn, hrn, _⟩ := List.nodup_append.mp htail
     by_cases hid : a.1 = id
-    · simp [HostForest.detach, hid] at hdet
+    · simp [HostForest.detach_node, hid] at hdet
       rcases hdet with ⟨rfl, rfl⟩
       exact Or.inr (Or.inr hedge)
     · cases hc : HostForest.detach kids id with
       | some pair =>
         obtain ⟨newKids, cut⟩ := pair
-        simp [HostForest.detach, hid, hc] at hdet
+        simp [HostForest.detach_node, hid, hc] at hdet
         rcases hdet with ⟨rfl, rfl⟩
         rcases hedge with hhead | hkids | hrest
         · have hroots := HostForest.rootIds_detach_erase kids newKids cut
@@ -798,10 +799,10 @@ theorem directEdge_detach_remaining_sub (f remaining single : HostForest)
         · exact Or.inr (Or.inr hrest)
       | none =>
         cases hs : HostForest.detach rest id with
-        | none => simp [HostForest.detach, hid, hc, hs] at hdet
+        | none => simp [HostForest.detach_node, hid, hc, hs] at hdet
         | some pair =>
           obtain ⟨newRest, cut⟩ := pair
-          simp [HostForest.detach, hid, hc, hs] at hdet
+          simp [HostForest.detach_node, hid, hc, hs] at hdet
           rcases hdet with ⟨rfl, rfl⟩
           rcases hedge with hhead | hkids | hrest
           · exact Or.inl hhead

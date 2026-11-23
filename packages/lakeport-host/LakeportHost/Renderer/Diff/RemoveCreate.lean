@@ -499,9 +499,10 @@ theorem directEdge_insertSibling_classify (f kids out : HostForest)
     (hedge : DirectEdge out parent child) :
     DirectEdge f parent child ∨
       DirectEdge (.node a kids .nil) parent child := by
+  simp only [HostForest.insertSibling_eq_ref] at *
   induction index generalizing f out with
   | zero =>
-    simp [HostForest.insertSibling] at hinsert
+    simp [HostForest.insertSiblingRef] at hinsert
     cases hinsert
     rcases hedge with hhead | htail
     · exact Or.inr (Or.inl hhead)
@@ -510,18 +511,18 @@ theorem directEdge_insertSibling_classify (f kids out : HostForest)
       · exact Or.inl hrest
   | succ n ih =>
     cases f with
-    | nil => simp [HostForest.insertSibling] at hinsert
+    | nil => simp [HostForest.insertSiblingRef] at hinsert
     | node b own rest =>
-      cases hi : HostForest.insertSibling rest (.node a kids .nil) n with
-      | none => simp [HostForest.insertSibling, hi] at hinsert
+      cases hi : HostForest.insertSiblingRef rest (.node a kids .nil) n with
+      | none => simp [HostForest.insertSiblingRef, hi] at hinsert
       | some later =>
-        simp [HostForest.insertSibling, hi] at hinsert
+        simp [HostForest.insertSiblingRef, hi] at hinsert
         cases hinsert
         rcases hedge with hhead | htail
         · exact Or.inl (Or.inl hhead)
         · rcases htail with hown | hrest
           · exact Or.inl (Or.inr (Or.inl hown))
-          · rcases ih rest later hi hrest with hold | hsingle
+          · rcases ih rest later hrest hi with hold | hsingle
             · exact Or.inl (Or.inr (Or.inr hold))
             · exact Or.inr hsingle
 

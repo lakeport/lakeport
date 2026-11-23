@@ -13,7 +13,7 @@ All tree constructors use `O(1)` C-stack traversals (`Array.foldr`, `ofLeafList`
 tail-recursive `List.foldl`) so test-input construction cannot mask or trigger
 stack overflow at `n = 10000..50000` or `depth = 5000`.
 
-Modes (`@[export bench_run_mode] def runMode (mode : UInt32) (arg : UInt32)`):
+Modes:
 - `0` (`compare <samples>`): Reference-checked control & comparable timings (`n = 100, 500, 1000`)
   plus direct `*_eq_ref` runtime parity checks on flat, deep, and 3-level branching trees.
 - `1` (`flat <n>`): Full flat-tree stress covering all 4 original Gate 4 workloads
@@ -527,6 +527,23 @@ private def runMode5BaseIndexFlat (n : Nat) : IO Unit := do
   IO.println s!"STRESS_BASEINDEX|n={n}|upd_us={tUpd / 1000}|trim_us={tTrim / 1000}|abs_us={tAbs / 1000}|leaf_us={tLeaf / 1000}|cat_us={tCat / 1000}"
   IO.println s!"MODE5_BASEINDEX_OK|n={n}"
 
+/-- Direct tail removal, with full remaining/singleton comparison and teardown.
+    Run in addition to all seven full-flat rows, never as their substitute. -/
+private def runMode6DetachTail (n : Nat) : IO Unit := do
+  let items := mkTextItems n
+  let forest := mkLeafForestArr items
+  if n == 0 then
+    check "detach-empty" ((forest.detach (mkNodeId 1)).isNone)
+  else
+    match forest.detach (mkNodeId n) with
+    | none => check "detach-tail-found" false
+    | some (remaining, single) =>
+        check "detach-tail-remaining"
+          (forestEq remaining (mkLeafForestArr (items.extract 0 (n - 1))))
+        check "detach-tail-single"
+          (forestEq single (.node (mkNodeId n, itemProps n) .nil .nil))
+  IO.println s!"DETACH_TAIL_COMPLETE n={n}"
+
 @[export bench_run_mode]
 def runMode (mode : UInt32) (arg : UInt32) : IO UInt32 := do
   if mode == 0 then
@@ -546,6 +563,9 @@ def runMode (mode : UInt32) (arg : UInt32) : IO UInt32 := do
     return 0
   else if mode == 5 then
     runMode5BaseIndexFlat arg.toNat
+    return 0
+  else if mode == 6 then
+    runMode6DetachTail arg.toNat
     return 0
   else
     throw (IO.userError s!"unknown mode: {mode}")
@@ -568,6 +588,9 @@ def main (args : List String) : IO Unit := do
     pure ()
   | ["adversarial"] =>
     let _ ← RendererTailRecStress.runMode 4 0
+    pure ()
+  | ["detach", n] =>
+    let _ ← RendererTailRecStress.runMode 6 (n.toNat?.getD 10000).toUInt32
     pure ()
   | ["flat-baseindex", n] =>
     let _ ← RendererTailRecStress.runMode 5 (n.toNat?.getD 25000).toUInt32
