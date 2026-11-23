@@ -54,3 +54,20 @@ statistics with the admitted graph rather than relabeling historical summaries.
 Finally replay affected proof subjects in the independent kernels. All of those
 compiled gates remain pending; active CLI work and historical evidence are
 untouched.
+
+## Reconciliation after the independent cache review
+
+The original patch above remains unchanged. After integrating review
+`42c76f30` as `8229c1ba`, the reconciled candidate is
+`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/proof-header-repair-prep/official-header-source-binding-after-cache-review.patch`,
+SHA-256 `b8f73ff190ba24349f7d4d273e9081460b9a0dd371202d79cf4d051b16593d6d`.
+It retains the reviewed transitive build keys, memo checks and stale-output
+cleanup. Early header binding holds the canonical locks around inspector
+construction and reporting, including native linking, with a resource check
+before the link launch.
+
+Applicability and prepared Python AST checks pass. Three controlled reporter
+tests exercise graph replacement, missing-row refusal and source-mutation
+refusal without launching an inspector or acquiring real locks. The full parent
+Python suites pass 30 proof-audit groups and 10 renderer-runner groups. These
+results do not compile the new Lean reporter or close any logical/runtime gate.

@@ -195,3 +195,12 @@ rejects volatile resolver paths for persistent named databases. Five controlled
 Node groups and 11 web contract cases pass; the real engine is explicitly
 skipped locally. Hosted real-provider re-acceptance remains pending. Configured
 VFS/persistence/WAL metadata remains caller-declared; no OPFS proof is implied.
+
+The [independent Python evidence review](python-evidence-cache-independent-review.md)
+found and repaired transitive cache-key/memo drift, stale companions after a
+recompile, borrow destination handling, incomplete Mode 5 stdout admission and
+mutable/invalid Wasm stack-bound metadata. Integrated review commit `8229c1ba`
+passes parent reruns of 30 proof-audit and 10 renderer fixture groups. Six
+SHA-verified before/after controls flip from accepting to rejecting their bad
+cases. The official-header candidate is separately reconciled in an unapplied
+patch; all Lean/codegen/kernel/SDK/Wasm/browser gates retain their open status.
