@@ -59,10 +59,31 @@ if [[ -z "$OUT_DIR" ]]; then
   echo "package-cli.sh: --out-dir is required" >&2
   exit 2
 fi
-if [[ "$OUT_DIR" == /dev/shm* ]]; then
-  echo "package-cli.sh: refusing /dev/shm output directory: $OUT_DIR" >&2
-  exit 2
-fi
+
+canonicalize_path() {
+  local raw="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$raw"
+  elif command -v realpath >/dev/null 2>&1; then
+    realpath -m "$raw"
+  else
+    printf '%s\n' "$raw"
+  fi
+}
+
+assert_not_dev_shm() {
+  local label="$1"
+  local raw="$2"
+  local resolved
+  resolved="$(canonicalize_path "$raw")"
+  if [[ "$raw" == "/dev/shm" || "$raw" == /dev/shm/* || "$resolved" == "/dev/shm" || "$resolved" == /dev/shm/* ]]; then
+    echo "package-cli.sh: refusing /dev/shm path for $label ($raw -> $resolved)" >&2
+    exit 2
+  fi
+}
+
+assert_not_dev_shm "--out-dir" "$OUT_DIR"
+assert_not_dev_shm "--sdk-source-dir" "$SDK_SOURCE_DIR"
 
 if [[ -z "$TARGET" ]]; then
   RAW_OS="$(uname -s)"
@@ -87,7 +108,8 @@ case "$TARGET" in
 esac
 
 mkdir -p "$OUT_DIR"
-OUT_DIR="$(realpath "$OUT_DIR")"
+OUT_DIR="$(canonicalize_path "$OUT_DIR")"
+assert_not_dev_shm "--out-dir (post-mkdir)" "$OUT_DIR"
 WORK="$OUT_DIR/work-${TARGET}"
 STAGE="$WORK/stage"
 rm -rf "$WORK"
@@ -364,6 +386,12 @@ for root_dir, dirnames, filenames in os.walk(em_cache_src, followlinks=False):
 git_commit = subprocess.check_output(
     ["git", "-C", str(sdk_source_dir), "rev-parse", "HEAD"], text=True
 ).strip()
+sdk_status_raw = subprocess.check_output(
+    ["git", "-C", str(sdk_source_dir), "status", "--porcelain", "--",
+     *contract["sdk_tracked_dirs"], *contract["sdk_tracked_files"]],
+    text=True,
+).strip()
+sdk_git_dirty = bool(sdk_status_raw)
 
 tracked_paths = []
 for rel_dir in contract["sdk_tracked_dirs"]:
@@ -399,37 +427,58 @@ marker_payload = json.dumps({
     "version": version,
     "target": target,
     "sdk_git_commit": git_commit,
+    "sdk_git_dirty": sdk_git_dirty,
 }, indent=2).encode("utf-8") + b"\n"
 write_bytes_tracked(marker_payload, "sdk/packages/lakeport-cli/src/.lakeport-sdk-marker")
 
 # 5. Verify closure historical receipt coherence & emit closure/relocation-manifest.json
 archives_map = hist_receipt.get("archives") or {}
-hist_arch_key = None
-for k, v in archives_map.items():
-    if k.endswith("/archives/libComponentEntry2Closure.a"):
-        hist_arch_key = k
-        if str(v).lower() != closure_arch_sha:
-            raise SystemExit(f"closure archive SHA mismatch: receipt={v}, staged={closure_arch_sha}")
-        break
-if not hist_arch_key:
-    raise SystemExit("historical closure receipt does not bind libComponentEntry2Closure.a")
+hist_arch_matches = [
+    (k, v) for k, v in archives_map.items()
+    if k.endswith("/archives/libComponentEntry2Closure.a")
+]
+if len(hist_arch_matches) != 1:
+    raise SystemExit(
+        f"historical closure receipt must bind exactly one libComponentEntry2Closure.a (found {len(hist_arch_matches)})"
+    )
+hist_arch_key, hist_arch_val = hist_arch_matches[0]
+if str(hist_arch_val).lower() != closure_arch_sha:
+    raise SystemExit(f"closure archive SHA mismatch: receipt={hist_arch_val}, staged={closure_arch_sha}")
 
 hist_prefix = hist_arch_key[:-len("/archives/libComponentEntry2Closure.a")]
 hist_lib_pfx = hist_prefix + "/lib/"
 
-roots = set(hist_receipt.get("roots") or [])
+roots = list(hist_receipt.get("roots") or [])
+if not roots:
+    raise SystemExit("historical closure receipt roots list is empty")
+roots_set = set(roots)
 for req_root in contract["required_closure_roots"]:
-    if req_root not in roots:
+    if req_root not in roots_set:
         raise SystemExit(f"historical closure receipt missing required root '{req_root}'")
+
+modules_rows = hist_receipt.get("modules")
+if not isinstance(modules_rows, list) or not modules_rows:
+    raise SystemExit("historical closure receipt modules array is missing or empty")
 
 req_sdk_pkgs = set(contract["required_sdk_packages"])
 expected_lib_rels = set()
+module_names = set()
 matched_sdk_modules = 0
 
-for row in hist_receipt.get("modules") or []:
-    mod_name = row["module"]
-    rec_src = row["source"]
-    rec_sha = str(row["source_sha256"]).lower()
+for row in modules_rows:
+    mod_name = row.get("module")
+    if not isinstance(mod_name, str) or not mod_name:
+        raise SystemExit("historical closure receipt contains module row with missing/empty 'module'")
+    module_names.add(mod_name)
+    rec_src = row.get("source")
+    rec_sha = str(row.get("source_sha256") or "").lower()
+    if not isinstance(rec_src, str) or not rec_src:
+        raise SystemExit(f"closure module '{mod_name}' missing 'source'")
+    if not re.fullmatch(r"[0-9a-f]{64}", rec_sha) or rec_sha == "0" * 64:
+        raise SystemExit(f"closure module '{mod_name}' has invalid source_sha256 '{rec_sha}'")
+    imps = row.get("imports")
+    if not isinstance(imps, list) or not all(isinstance(x, str) for x in imps):
+        raise SystemExit(f"closure module '{mod_name}' missing string-array 'imports'")
     if "/packages/" in rec_src:
         pkg_rel = "packages/" + rec_src.split("/packages/")[-1]
         parts = pkg_rel.split("/")
@@ -459,11 +508,135 @@ for row in hist_receipt.get("modules") or []:
     if not saw_own:
         raise SystemExit(f"closure module '{mod_name}' missing its own .olean '{own_olean}' in historical receipt")
 
+for r in roots:
+    if r not in module_names:
+        raise SystemExit(f"historical closure receipt root '{r}' is not present in modules")
+
 stray_libs = set(closure_lib_files.keys()) - expected_lib_rels
 if stray_libs:
     raise SystemExit(f"closure/lib contains unattested stray files: {sorted(stray_libs)[:5]}")
 if matched_sdk_modules == 0:
     raise SystemExit("closure receipt did not match any bundled SDK modules")
+
+# 6. Validate shared contract invariants & real Wasm v1 archive member headers BEFORE emitting manifest.json
+# Note: inspecting ar container + per-member \x00asm\x01\x00\x00\x00 headers catches ELF/COFF/Mach-O/bitcode/
+# empty/truncated archives that share the !<arch>\n container magic; full linkability still requires
+# isolated fresh-project `lakeport init -> check -> build web`.
+WASM_V1_MAGIC = b"\x00asm\x01\x00\x00\x00"
+AR_SPECIAL_MEMBERS = frozenset({
+    "/", "/SYM64/", "__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED",
+})
+
+def classify_non_wasm_member(payload: bytes) -> str:
+    if len(payload) < 8:
+        return f"CORRUPT_TRUNCATED({len(payload)}B)"
+    head4 = payload[:4]
+    if head4 == b"\x7fELF":
+        return "ELF"
+    if head4 in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b"):
+        return "LLVM_BITCODE"
+    if head4 in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+        return "MACH_O"
+    if head4 == b"\x00asm":
+        return f"WASM_BAD_VERSION({payload[:8].hex()})"
+    if len(payload) >= 20:
+        sig1 = int.from_bytes(payload[0:2], "little")
+        sig2 = int.from_bytes(payload[2:4], "little")
+        if sig1 == 0x0000 and sig2 == 0xFFFF:
+            return "COFF_ANON_OR_BIGOBJ"
+        if sig1 in (0x014C, 0x01C0, 0x01C4, 0x8664, 0xAA64):
+            return f"COFF(machine=0x{sig1:04x})"
+    return f"UNKNOWN({payload[:8].hex()})"
+
+def inspect_wasm_ar_archive(rel_arch: str, ap: pathlib.Path) -> list[str]:
+    raw = ap.read_bytes()
+    if len(raw) < 8 or raw[:8] != b"!<arch>\n":
+        raise SystemExit(f"contract violation: '{rel_arch}' does not start with valid ar magic ('!<arch>\\n')")
+    pos = 8
+    long_names = b""
+    member_names = []
+    while pos < len(raw):
+        if pos + 60 > len(raw):
+            raise SystemExit(f"contract violation: '{rel_arch}' has truncated ar member header at offset {pos}")
+        hdr = raw[pos:pos + 60]
+        if hdr[58:60] != b"`\n":
+            raise SystemExit(f"contract violation: '{rel_arch}' has invalid ar member header trailer at offset {pos}")
+        try:
+            raw_name = hdr[:16].decode("ascii")
+            size_str = hdr[48:58].decode("ascii").strip()
+        except UnicodeDecodeError:
+            raise SystemExit(f"contract violation: '{rel_arch}' has non-ASCII ar member header at offset {pos}")
+        if not size_str.isdigit():
+            raise SystemExit(f"contract violation: '{rel_arch}' has invalid ar member size '{size_str}' at offset {pos}")
+        size = int(size_str)
+        start = pos + 60
+        end = start + size
+        if end > len(raw):
+            raise SystemExit(f"contract violation: '{rel_arch}' has truncated ar member payload at offset {pos} (need {end}, have {len(raw)})")
+        payload = raw[start:end]
+        pad = size & 1
+        if end + pad > len(raw):
+            raise SystemExit(f"contract violation: '{rel_arch}' missing ar member alignment padding byte at offset {end}")
+        pos = end + pad
+
+        stripped = raw_name.strip()
+        if stripped in AR_SPECIAL_MEMBERS:
+            continue
+        if stripped == "//":
+            long_names = payload
+            continue
+        if stripped.startswith("/") and stripped[1:].isdigit():
+            off = int(stripped[1:])
+            if off >= len(long_names):
+                raise SystemExit(f"contract violation: '{rel_arch}' has out-of-range GNU longname offset {off}")
+            tail = long_names[off:]
+            slash_idx = tail.find(b"/")
+            nl_idx = tail.find(b"\n")
+            if slash_idx >= 0 and (nl_idx < 0 or slash_idx < nl_idx):
+                name = tail[:slash_idx].decode("utf-8", errors="strict")
+            elif nl_idx >= 0:
+                name = tail[:nl_idx].rstrip(b"/\r").decode("utf-8", errors="strict")
+            else:
+                name = tail.rstrip(b"/\r\n\x00").decode("utf-8", errors="strict")
+        elif stripped.startswith("#1/") and stripped[3:].isdigit():
+            nlen = int(stripped[3:])
+            if nlen > len(payload):
+                raise SystemExit(f"contract violation: '{rel_arch}' has invalid BSD extended name length {nlen}")
+            name = payload[:nlen].rstrip(b"\x00").decode("utf-8", errors="strict")
+            payload = payload[nlen:]
+        else:
+            name = stripped.rstrip("/")
+
+        if len(payload) < 8 or payload[:8] != WASM_V1_MAGIC:
+            fmt = classify_non_wasm_member(payload)
+            raise SystemExit(
+                f"contract violation: '{rel_arch}' member '{name}' is not a WebAssembly v1 object (detected {fmt})"
+            )
+        member_names.append(name)
+
+    if pos != len(raw):
+        raise SystemExit(f"contract violation: '{rel_arch}' has trailing bytes ({pos} != {len(raw)})")
+    if not member_names:
+        raise SystemExit(f"contract violation: '{rel_arch}' contains zero Wasm object members")
+    return member_names
+
+required_archives = sorted(
+    set(contract["required_archive_files"])
+    | {f for f in contract["required_files"] if f.endswith(".a")}
+)
+wasm_archive_member_counts = {}
+for req_arch in required_archives:
+    if req_arch not in manifest_files:
+        raise SystemExit(f"contract violation: missing required archive '{req_arch}'")
+    members = inspect_wasm_ar_archive(req_arch, rt_stage / req_arch)
+    wasm_archive_member_counts[req_arch] = len(members)
+    if req_arch == "closure/archives/libComponentEntry2Closure.a":
+        member_set = set(members)
+        missing_objs = sorted(f"{m}.o" for m in module_names if f"{m}.o" not in member_set)
+        if missing_objs:
+            raise SystemExit(
+                f"contract violation: '{req_arch}' missing Wasm object member(s) for closure receipt modules: {missing_objs[:5]}"
+            )
 
 reloc_manifest = {
     "schema": "lakeport.closure-relocation/1",
@@ -475,28 +648,30 @@ reloc_manifest = {
     "lib_dir_rel": "closure/lib",
     "sdk_root_rel": "sdk",
     "sdk_git_commit": git_commit,
-    "module_count": len(hist_receipt["modules"]),
+    "sdk_git_dirty": sdk_git_dirty,
+    "module_count": len(modules_rows),
     "lib_file_count": len(closure_lib_files),
     "verified_sdk_module_count": matched_sdk_modules,
+    "wasm_v1_archive_member_counts": wasm_archive_member_counts,
 }
 write_bytes_tracked(
     json.dumps(reloc_manifest, indent=2).encode("utf-8") + b"\n",
     "closure/relocation-manifest.json",
 )
 
-# 6. Validate shared contract invariants BEFORE emitting manifest.json
+allowed_dirs = set(contract["allowed_top_level_dirs"])
+for rel_path in manifest_files:
+    if rel_path == "closure/receipt.json":
+        raise SystemExit("contract violation: closure/receipt.json must not be prebaked into runtime tarball")
+    top = rel_path.split("/", 1)[0]
+    if top not in allowed_dirs:
+        raise SystemExit(f"contract violation: staged path '{rel_path}' outside allowed_top_level_dirs")
+
 for req_file in contract["required_files"]:
     if req_file == "manifest.json":
         continue
     if req_file not in manifest_files:
         raise SystemExit(f"contract violation: missing required file '{req_file}'")
-
-for req_arch in contract["required_archive_files"]:
-    ap = rt_stage / req_arch
-    with ap.open("rb") as f:
-        hdr = f.read(9)
-    if len(hdr) < 9 or hdr[:8] != b"!<arch>\n":
-        raise SystemExit(f"contract violation: '{req_arch}' is not a valid ar archive")
 
 for pin_rel, pin_sha in contract["required_webrt_pins"].items():
     got = manifest_files.get(pin_rel)
@@ -513,16 +688,20 @@ manifest = {
     "version": version,
     "target": target,
     "sdk_git_commit": git_commit,
+    "sdk_git_dirty": sdk_git_dirty,
     "pins": contract["pins"],
     "capabilities": contract["capabilities"],
     "files": dict(sorted(manifest_files.items())),
 }
 (rt_stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 os.chmod(rt_stage / "manifest.json", 0o644)
+total_wasm_objs = sum(wasm_archive_member_counts.values())
 print(
     f"Staged {contract['bundle_schema']} bundle: {len(manifest_files)} files, "
-    f"{len(hist_receipt['modules'])} closure modules, {len(closure_lib_files)} closure/lib artifacts, "
-    f"{matched_sdk_modules} verified SDK closure modules (commit {git_commit[:12]})"
+    f"{len(modules_rows)} closure modules, {len(closure_lib_files)} closure/lib artifacts, "
+    f"{matched_sdk_modules} verified SDK closure modules, "
+    f"{total_wasm_objs} Wasm v1 archive members across {len(wasm_archive_member_counts)} archives "
+    f"(commit {git_commit[:12]}{'-dirty' if sdk_git_dirty else ''})"
 )
 PY
   RUNTIME_ARCHIVE="lakeport-runtime-${VERSION}-${TARGET}.tar.gz"
