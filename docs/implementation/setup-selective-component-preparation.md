@@ -77,3 +77,10 @@ The parent also rechecked `macos-vm` via its existing SSH alias: conservative fr
 RAM was 65% of 24 GiB (15.6 GiB), below the 16 GiB launch floor. No Apple build or
 simulator action followed; unrelated host occupancy was left untouched. Local
 renderer work remains separately reserved and was not polled.
+
+The [member-mutation fixture correction](runtime-bundle-member-mutation-admission.md)
+replaces appended GNU long-name tables with inline BSD member names. Use the
+current parent `runtime_bundle_mutations.py` when running the selective patch:
+its extra/duplicate-object cases now preserve every original archive name and
+agree with both the production inspector and GNU `ar t`. This is lightweight
+fixture admission; actual Setup refusal remains a fresh-binary gate.

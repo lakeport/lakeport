@@ -4,9 +4,11 @@ import json
 import pathlib
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
-from runtime_bundle_mutations import ARCHIVE, HISTORICAL, RELOCATION, MANIFEST, KINDS, encode, sha, mutate_closure_bijection
+from runtime_bundle_mutations import ARCHIVE, HISTORICAL, RELOCATION, MANIFEST, KINDS, encode, sha, mutate_closure_bijection, appended_object_member
 from test_runtime_bundle_packager import make_ar, PKG_SH, TASK_BASE
 
 
@@ -52,6 +54,42 @@ class ClosureMutationTests(unittest.TestCase):
                     self.assertEqual(reloc['wasm_v1_archive_member_counts'][ARCHIVE], len(members))
                     exact = len(names) == len(set(names)) and len(members) == len(set(members)) and set(members) == {n + '.o' for n in names}
                     self.assertFalse(exact, kind)
+                    expected = [n + '.o' for n in self.names]
+                    if kind == 'extra-object':
+                        expected.append('LakeportFixtureUnattested.o')
+                    elif kind == 'duplicate-object':
+                        expected.append(self.names[0] + '.o')
+                    self.assertEqual(members, expected, 'only the intended member delta is allowed')
+                    if kind != 'duplicate-module-row':
+                        self.assertTrue(result[ARCHIVE].startswith(original[ARCHIVE]))
+                    # Independent real ar listing catches a second GNU // table,
+                    # which the installer's streaming parser can otherwise accept.
+                    if shutil.which('ar'):
+                        listed = subprocess.run(['ar', 't', str(path)], check=True,
+                                                capture_output=True, text=True, timeout=5)
+                        self.assertEqual(listed.stdout.splitlines(), expected)
+
+    def test_inline_names_preserve_unicode_lengths_and_member_alignment(self):
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='bsd-member-fixture-', dir=TASK_BASE) as work:
+            path = Path(work) / 'archive.a'
+            base = self.files[ARCHIVE]
+            for name in ('秘密.module.o', 'x.o', 'ModuleWithAnEspeciallyLongName.o'):
+                for payload in (b'\0asm\1\0\0\0', b'\0asm\1\0\0\0x'):
+                    with self.subTest(name=name, length=len(payload)):
+                        member = appended_object_member(name, payload)
+                        self.assertEqual(len(member) % 2, 0)
+                        path.write_bytes(base + member)
+                        self.assertEqual(self.inspect('fixture.a', path),
+                                         [n + '.o' for n in self.names] + [name])
+                        if shutil.which('ar'):
+                            listed = subprocess.run(['ar', 't', str(path)], check=True,
+                                                    capture_output=True, text=True, timeout=5)
+                            self.assertEqual(listed.stdout.splitlines(),
+                                             [n + '.o' for n in self.names] + [name])
+        for name in ('', 'dir/name.o', 'dir\\name.o', 'bad\nname.o', 'bad\0name.o'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                appended_object_member(name, b'\0asm\1\0\0\0')
 
     def test_invalid_kind_or_ambiguous_base_is_rejected(self):
         with self.assertRaises(ValueError): mutate_closure_bijection(self.files, 'unknown')
