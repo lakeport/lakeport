@@ -52,7 +52,9 @@ class IndexedBundleTests(unittest.TestCase):
         receipt = receipts['renderer_indexed_base_diff']
         self.assertEqual([call.args[0] for call in self.obj.compile_module.call_args_list], self.modules)
         self.assertEqual(receipt['target_modules'], self.modules)
-        self.assertEqual(len(receipt['source_files']), 7)
+        self.assertIn('LakeportHost.Renderer.Operations', receipt['target_modules'])
+        self.assertIn('LakeportHost.Renderer.Operations.theorem', self.obj.export_and_replay.call_args.kwargs['target_decls'])
+        self.assertEqual(len(receipt['source_files']), 8)
         self.assertEqual(receipt['fast_placement_regression_48_count'], 48)
         kw = self.obj.export_and_replay.call_args.kwargs
         self.assertEqual(kw['kernels'], ['leanchecker'])
@@ -64,7 +66,7 @@ class IndexedBundleTests(unittest.TestCase):
         self.lock_mock.assert_called_once_with('bundle:renderer_indexed_base_diff')
         path = self.obj.evidence_dir / 'bundles/renderer_indexed_base_diff.json'
         self.assertEqual(json.loads(path.read_text())['coverage_scope'],
-                         'six_renderer_library_modules_and_fast_initial_regression')
+                         'operations_and_six_renderer_library_modules_and_fast_initial_regression')
         self.assertFalse((path.parent / 'renderer_fast_placement.json').exists())
 
     def test_missing_inventory_or_wrong_required_subject_count_refuses_before_compile(self):
