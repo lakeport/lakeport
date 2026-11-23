@@ -323,3 +323,8 @@ exact native environment keying and a separate clean-environment graph namespace
 Apply and lexical/source-flow checks pass; its three Lean witnesses and subprocess
 test are uncompiled/unrun. Compiler/backend/configuration and publication gaps
 remain open alongside the production initializer semantics repair.
+
+The [Setup test workspace admission repair](setup-test-workspace-admission.md)
+removes destructive reuse of caller-supplied work directories and existing summary
+evidence. Five lightweight groups pass; a mocked before/after main-entrypoint
+control confirms preservation. No actual installer or compiler gate is closed.

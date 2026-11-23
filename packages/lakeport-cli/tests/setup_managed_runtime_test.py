@@ -48,6 +48,38 @@ DEFAULT_OVERLAY_CFG = pathlib.Path("/home/ubuntu/.cache/lakeport/tasks/cli-accep
 DEFAULT_SDK_SOURCE = pathlib.Path("/home/ubuntu/.t3/worktrees/lakeport/t3-aad236e4")
 
 
+def disk_backed_destination(path: pathlib.Path) -> pathlib.Path:
+    raw = path.absolute()
+    if raw.is_symlink():
+        raise ValueError(f"refusing symlink destination: {raw}")
+    resolved = raw.resolve()
+    if resolved == pathlib.Path("/dev/shm") or pathlib.Path("/dev/shm") in resolved.parents:
+        raise ValueError(f"refusing shared-memory destination: {raw}")
+    return resolved
+
+
+def new_summary_destination(path: pathlib.Path | None) -> pathlib.Path | None:
+    if path is None:
+        return None
+    resolved = disk_backed_destination(path)
+    if resolved.exists():
+        raise ValueError(f"refusing existing summary evidence: {resolved}")
+    return resolved
+
+
+def prepare_work_directory(requested: pathlib.Path | None,
+                           default_base: pathlib.Path | None = None) -> tuple[pathlib.Path, bool]:
+    if requested is not None:
+        work = disk_backed_destination(requested)
+        if work.exists():
+            raise ValueError(f"refusing existing work directory: {work}")
+        work.mkdir(parents=True, exist_ok=False)
+        return work, False
+    base = disk_backed_destination(default_base or pathlib.Path.home() / ".cache/lakeport/tasks")
+    base.mkdir(parents=True, exist_ok=True)
+    return pathlib.Path(tempfile.mkdtemp(prefix="setup-managed-runtime-test-", dir=str(base))), True
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -785,19 +817,8 @@ def main() -> int:
     assert cli_bin.is_file(), f"CLI binary not found: {cli_bin}"
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
 
-    created_tmp = False
-    if args.work_dir is not None:
-        work = args.work_dir.resolve()
-        if str(work).startswith("/dev/shm"):
-            raise SystemExit(f"refusing /dev/shm work-dir: {work}")
-        if work.exists():
-            shutil.rmtree(work)
-        work.mkdir(parents=True, exist_ok=True)
-    else:
-        base = pathlib.Path.home() / ".cache/lakeport/tasks"
-        base.mkdir(parents=True, exist_ok=True)
-        work = pathlib.Path(tempfile.mkdtemp(prefix="setup-managed-runtime-test-", dir=str(base)))
-        created_tmp = True
+    summary_out = new_summary_destination(args.summary_out)
+    work, created_tmp = prepare_work_directory(args.work_dir)
 
     try:
         test_repro1_and_url_routing(cli_bin, work)
@@ -808,9 +829,10 @@ def main() -> int:
         summary["cli_bin"] = str(cli_bin)
         summary["cli_bin_sha256"] = sha256_file(cli_bin)
         summary["contract_sha256"] = sha256_file(CONTRACT_PATH)
-        if args.summary_out:
-            args.summary_out.parent.mkdir(parents=True, exist_ok=True)
-            args.summary_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        if summary_out:
+            summary_out.parent.mkdir(parents=True, exist_ok=True)
+            with summary_out.open("x", encoding="utf-8") as stream:
+                stream.write(json.dumps(summary, indent=2) + "\n")
         print("ALL SETUP MANAGED-RUNTIME TESTS PASSED")
         return 0
     finally:
