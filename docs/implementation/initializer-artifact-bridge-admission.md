@@ -20,6 +20,11 @@ compiled-reference path. It does not change the pure planner or claim productive
 optimization. Apply it after the IO-after-pure tranche, before any attempted CLI
 admission until a real bridge replaces it.
 
+The subsequent [physical association probe](initializer-physical-association-probe.md)
+executes exact recompilation/member comparison and observable-effect controls. It
+confirms a productive route for a Lean IO implementation, without admitting the
+queued loader or optimizer.
+
 - Patch: `/home/ubuntu/.cache/lakeport/tasks/initializer-artifact-bridge-quarantine-20261123/external-descriptor-quarantine.patch`
 - SHA-256: `9503da2dc18177e12226d438b5d5340776e7e88274efc6ba7d808f6e97463096`
 - Input `WasmCache.lean`: `b983758ec183e9e383e8fdae672fd6587a0a0fe30fe404bce6321960df149f82`
