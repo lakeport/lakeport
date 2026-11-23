@@ -1,5 +1,6 @@
 import Std.Data.HashMap
 import Lean.Data.Json
+import Lean.Parser.Module
 import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
@@ -728,132 +729,39 @@ private def moduleSourceLoc (st : PipelineState) (m : Module) : System.FilePath 
   else
     (st.genDir, m.rel ++ ".lean")
 
-/-- Scan a Lean 4.35 module header for `(moduleName, line1, col1)` imports,
-    supporting `module`, `prelude`, `[public] [meta] import [all] <Mod>`,
-    line/block comments, and guillemet identifiers, stopping at the first
-    non-header token (e.g. `public def`, `def`, or module/doc comments). -/
-def scanLeanHeaderImports (src : String) : Array (String × Nat × Nat) := Id.run do
-  let chars := src.toList.toArray
-  let n := chars.size
-  let mut i : Nat := 0
-  let mut line : Nat := 1
-  let mut col : Nat := 1
+/-- Parsed Lean 4.35 module header metadata extracted via official `Lean.Parser.parseHeader`. -/
+structure LeanHeaderInfo where
+  isModule : Bool := false
+  imports  : Array (String × Nat × Nat) := #[]
+  deriving Repr, Inhabited, BEq
+
+/-- Parse a Lean 4.35 module header via the official pinned `Lean.Parser.parseHeader`,
+    returning whether the file declares a split `module` and all `(moduleName, line1, col1)`
+    imports. Handles `module`, `prelude`, `[public] [meta] import [all] <Mod>`, arbitrary
+    whitespace, newlines, line comments, nested block comments between keywords and module
+    names, consecutive imports on one line, guillemet/Unicode identifiers, and exact
+    header/body boundaries (module docs, doc comments, `public def`, `meta def`, etc.)
+    without lexical approximation. -/
+def parseLeanHeaderInfo (src : String) (fileName : String := "<input>") : IO LeanHeaderInfo := do
+  let inputCtx := Lean.Parser.mkInputContext src fileName
+  let (header, _, _) ← Lean.Parser.parseHeader inputCtx
+  let mut isMod := false
   let mut out : Array (String × Nat × Nat) := #[]
+  if let `(Lean.Parser.Module.header| $[module%$modTk?]? $[prelude]? $importsStx*) := header then
+    isMod := modTk?.isSome
+    for impStx in importsStx do
+      if let `(Lean.Parser.Module.import| $[public]? $[meta]? import $[all]? $mod) := impStx then
+        let id := mod.getId
+        if !id.isAnonymous then
+          let pos := inputCtx.fileMap.toPosition (mod.raw.getPos?.getD 0)
+          out := out.push (id.toStringWithSep "." false, pos.line, pos.column + 1)
+  return { isModule := isMod, imports := out }
 
-  let isWs (c : Char) : Bool := c == ' ' || c == '\t' || c == '\r' || c == '\n'
-  let peekWord (pos : Nat) : String × Nat := Id.run do
-    let mut k := pos
-    while k < n && (chars[k]! == ' ' || chars[k]! == '\t') do
-      k := k + 1
-    let start := k
-    while k < n && !isWs chars[k]! do
-      if chars[k]! == '/' && k + 1 < n && chars[k + 1]! == '-' then break
-      if chars[k]! == '-' && k + 1 < n && chars[k + 1]! == '-' then break
-      k := k + 1
-    (String.ofList (chars.extract start k).toList, k)
-
-  while i < n do
-    let c := chars[i]!
-    if c == '\n' then
-      i := i + 1; line := line + 1; col := 1
-      continue
-    if c == ' ' || c == '\t' || c == '\r' then
-      i := i + 1; col := col + 1
-      continue
-    if c == '-' && i + 1 < n && chars[i + 1]! == '-' then
-      while i < n && chars[i]! != '\n' do
-        i := i + 1; col := col + 1
-      continue
-    if c == '/' && i + 1 < n && chars[i + 1]! == '-' then
-      if i + 2 < n && (chars[i + 2]! == '!' || chars[i + 2]! == '-') &&
-          !(i + 2 < n && chars[i + 2]! == '-' && i + 3 < n && chars[i + 3]! == '/') then
-        break
-      let mut depth : Nat := 1
-      i := i + 2; col := col + 2
-      while i < n && depth > 0 do
-        if chars[i]! == '/' && i + 1 < n && chars[i + 1]! == '-' then
-          depth := depth + 1; i := i + 2; col := col + 2
-        else if chars[i]! == '-' && i + 1 < n && chars[i + 1]! == '/' then
-          depth := depth - 1; i := i + 2; col := col + 2
-        else if chars[i]! == '\n' then
-          i := i + 1; line := line + 1; col := 1
-        else
-          i := i + 1; col := col + 1
-      continue
-
-    let kwStart := i
-    while i < n && !isWs chars[i]! do
-      if chars[i]! == '/' && i + 1 < n && chars[i + 1]! == '-' then break
-      if chars[i]! == '-' && i + 1 < n && chars[i + 1]! == '-' then break
-      i := i + 1; col := col + 1
-    let kw := String.ofList (chars.extract kwStart i).toList
-    if kw == "prelude" || kw == "module" then
-      continue
-    if kw == "public" then
-      let (w1, p1) := peekWord i
-      if w1 == "import" then
-        col := col + (p1 - i); i := p1
-      else if w1 == "meta" then
-        let (w2, p2) := peekWord p1
-        if w2 == "import" then
-          col := col + (p2 - i); i := p2
-        else
-          break
-      else
-        break
-    else if kw == "meta" then
-      let (w1, p1) := peekWord i
-      if w1 == "import" then
-        col := col + (p1 - i); i := p1
-      else
-        break
-    else if kw != "import" then
-      break
-
-    while i < n && chars[i]! != '\n' do
-      let ch := chars[i]!
-      if ch == ' ' || ch == '\t' || ch == '\r' then
-        i := i + 1; col := col + 1
-      else if ch == '-' && i + 1 < n && chars[i + 1]! == '-' then
-        while i < n && chars[i]! != '\n' do
-          i := i + 1; col := col + 1
-      else if ch == '/' && i + 1 < n && chars[i + 1]! == '-' then
-        let mut depth : Nat := 1
-        i := i + 2; col := col + 2
-        while i < n && depth > 0 do
-          if chars[i]! == '/' && i + 1 < n && chars[i + 1]! == '-' then
-            depth := depth + 1; i := i + 2; col := col + 2
-          else if chars[i]! == '-' && i + 1 < n && chars[i + 1]! == '/' then
-            depth := depth - 1; i := i + 2; col := col + 2
-          else if chars[i]! == '\n' then
-            i := i + 1; line := line + 1; col := 1
-          else
-            i := i + 1; col := col + 1
-      else
-        let modLine := line
-        let modCol := col
-        let mut inGuillemet := false
-        let mStart := i
-        while i < n do
-          let mc := chars[i]!
-          if inGuillemet then
-            i := i + 1; col := col + 1
-            if mc == '»' then inGuillemet := false
-          else if mc == '«' then
-            inGuillemet := true; i := i + 1; col := col + 1
-          else if isWs mc then
-            break
-          else if mc == '-' && i + 1 < n && chars[i + 1]! == '-' then
-            break
-          else if mc == '/' && i + 1 < n && chars[i + 1]! == '-' then
-            break
-          else
-            i := i + 1; col := col + 1
-        let modTok := String.ofList (chars.extract mStart i).toList
-        if modTok != "all" && modTok != "public" && modTok != "meta" && !modTok.isEmpty then
-          out := out.push (modTok, modLine, modCol)
-
-  return out
+/-- Scan a Lean 4.35 module header for `(moduleName, line1, col1)` imports via the official
+    pinned `Lean.Parser.parseHeader`. -/
+def scanLeanHeaderImports (src : String) (fileName : String := "<input>") :
+    IO (Array (String × Nat × Nat)) :=
+  return (← parseLeanHeaderInfo src fileName).imports
 
 private partial def stepGraph (st0 : PipelineState) : IO (Except CliError PipelineState) := do
   let mut st := st0
@@ -873,8 +781,9 @@ private partial def stepGraph (st0 : PipelineState) : IO (Except CliError Pipeli
         let lpRes := st.lpResults.get! m.name
         pure (lpRes.imports.push ("LakeportStyle", 1, 1))
       else
-        let text ← IO.FS.readFile (root / rel)
-        pure (scanLeanHeaderImports text)
+        let srcPath := root / rel
+        let text ← IO.FS.readFile srcPath
+        scanLeanHeaderImports text srcPath.toString
     let mut ds : Array String := #[]
     for (imp, l, c) in imps do
       if allm.contains imp then
@@ -1091,8 +1000,9 @@ private def pruneModuleArtifacts (st : PipelineState) (stampsDir : System.FilePa
   for name in st.order do
     if let some m := st.allModules.get? name then
       let (root, rel) := moduleSourceLoc st m
-      let source ← IO.FS.readFile (root / rel)
-      let split := ((stripLeanComments source).splitOn "\n").any (fun line => strTrim line == "module")
+      let srcPath := root / rel
+      let source ← IO.FS.readFile srcPath
+      let split := (← parseLeanHeaderInfo source srcPath.toString).isModule
       let olean := System.FilePath.mk (m.rel ++ ".olean")
       oleans := oleans ++ ((#[olean, System.FilePath.mk (m.rel ++ ".ilean")] ++ leanCompanions olean split).map (·.toString))
       sources := sources.push (name ++ ".c")
@@ -1191,7 +1101,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         if st.rootMod.isSome then !linkClosure.contains name
         else !(st.order.any fun other => (st.deps.getD other #[]).contains name)
       let srcText ← IO.FS.readFile src
-      let splitModule := ((stripLeanComments srcText).splitOn "\n").any (fun line => strTrim line == "module")
+      let splitModule := (← parseLeanHeaderInfo srcText src.toString).isModule
       let proofOnly := (m.kind == "lean") && isUnreferencedLeaf && isProofOnlyLeanText srcText
       if proofOnly then
         proofOnlyNames := proofOnlyNames.push name

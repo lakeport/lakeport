@@ -138,6 +138,7 @@ def clean_env(base_env: dict[str, str], tmp_dir: Path, overrides: dict[str, str 
     env["TMP"] = str(tmp_dir)
     env.pop("LAKEPORT_JOBS", None)
     env.pop("LAKEPORT_LEAN_JOBS", None)
+    env.setdefault("EMCC_CORES", "1")
     for k, v in overrides.items():
         if v is None:
             env.pop(k, None)
@@ -396,13 +397,15 @@ end AaaMid
               f"BbbSlow settled, batch 1 & AaaMid not launched, locks released)", flush=True)
 
     # ------------------------------------------------------------------
-    # 4. Precedence check & positive 2-worker cold + warm web build + boot.mjs SHA256
+    # 4. Positive cold + warm web build + runtime SHA256 (honors LAKEPORT_TEST_MAX_JOBS)
     # ------------------------------------------------------------------
-    env_web2 = clean_env(os.environ, tmp_dir, {"LAKEPORT_JOBS": "2"})
+    web_jobs = os.environ.get("LAKEPORT_TEST_MAX_JOBS", "2")
+    web_jobs_int = int(web_jobs)
+    env_web_jobs = clean_env(os.environ, tmp_dir, {"LAKEPORT_JOBS": web_jobs})
     proj_web = run_dir / "web-2worker"
     manifest_path = proj_web / ".lakeport/build/web/build-manifest.json"
     if want("web") or want("precedence"):
-        print("[4/7] Positive 2-worker (LAKEPORT_JOBS=2) cold + warm web build + runtime SHA256...", flush=True)
+        print(f"[4/7] Positive (LAKEPORT_JOBS={web_jobs}) cold + warm web build + runtime SHA256...", flush=True)
         # Multi-module DAG so waves have >1 module in wave 0
         make_project(
             proj_web,
@@ -413,7 +416,7 @@ end AaaMid
                 "src/UtilB.lean": "namespace UtilB\ndef labelB : String := \"B\"\nend UtilB\n",
             },
         )
-        res_web_cold = run_cli_measured([str(cli), "build", "web", str(proj_web)], env_web2)
+        res_web_cold = run_cli_measured([str(cli), "build", "web", str(proj_web)], env_web_jobs)
         (run_dir / "web-cold.log").write_text(res_web_cold["output"])
         assert res_web_cold["returncode"] == 0, f"cold web build failed:\n{res_web_cold['output']}"
 
@@ -423,17 +426,19 @@ end AaaMid
         obj_ph = m_cold["phases"]["object_cache"]
         assert lean_ph["wave_plan_validated"] is True, f"wave_plan_validated not true: {lean_ph}"
         assert len(lean_ph["waves"]) >= 2, f"expected >=2 waves: {lean_ph['waves']}"
-        assert lean_ph["worker_budget"] == 2, f"expected lean worker_budget=2: {lean_ph}"
+        assert lean_ph["worker_budget"] == web_jobs_int, f"expected lean worker_budget={web_jobs_int}: {lean_ph}"
         assert lean_ph["worker_budget_source"] == "env:LAKEPORT_JOBS", f"unexpected lean budget source: {lean_ph}"
         assert lean_ph["worker_budget_default_max"] == 4
         assert lean_ph["worker_budget_hard_max"] == 16
-        assert obj_ph["worker_budget"] == 2, f"expected object_cache worker_budget=2: {obj_ph}"
+        assert lean_ph["proof_admission"]["policy"] == "lakeport-proof-admission/2"
+        assert lean_ph["proof_admission"]["all_modules_admitted"] is True
+        assert obj_ph["worker_budget"] == web_jobs_int, f"expected object_cache worker_budget={web_jobs_int}: {obj_ph}"
         assert obj_ph["worker_budget_source"] == "env:LAKEPORT_JOBS", f"unexpected obj budget source: {obj_ph}"
 
-        # Verify packaged boot.mjs and hydration-scheduler.mjs SHA256 against packages/lakeport-cli/web-runtime/ (dc8ddd86)
+        # Verify packaged boot.mjs, dom-renderer.mjs, and hydration-scheduler.mjs SHA256
         dist_rt = proj_web / "dist/web/runtime"
         rt_sha_receipt = {}
-        for rt_name in ["boot.mjs", "hydration-scheduler.mjs"]:
+        for rt_name in ["boot.mjs", "dom-renderer.mjs", "hydration-scheduler.mjs"]:
             src_sha = sha256_file(web_runtime_dir / rt_name)
             dst_sha = sha256_file(dist_rt / rt_name)
             manifest_sha = m_cold["phases"]["dist_web"]["runtime_sha256"][rt_name]
@@ -442,8 +447,8 @@ end AaaMid
             )
             rt_sha_receipt[rt_name] = dst_sha
 
-        # Warm web build with LAKEPORT_JOBS=2
-        res_web_warm = run_cli_measured([str(cli), "build", "web", str(proj_web)], env_web2)
+        # Warm web build with LAKEPORT_JOBS=<web_jobs>
+        res_web_warm = run_cli_measured([str(cli), "build", "web", str(proj_web)], env_web_jobs)
         (run_dir / "web-warm.log").write_text(res_web_warm["output"])
         assert res_web_warm["returncode"] == 0, f"warm web build failed:\n{res_web_warm['output']}"
 
@@ -464,6 +469,7 @@ end AaaMid
             "lean_worker_budget_source": lean_ph["worker_budget_source"],
             "emcc_worker_budget": obj_ph["worker_budget"],
             "emcc_worker_budget_source": obj_ph["worker_budget_source"],
+            "proof_admission_policy": lean_ph["proof_admission"]["policy"],
             "runtime_sha256": rt_sha_receipt,
         }
         save_receipt()
@@ -498,10 +504,10 @@ end AaaMid
         print("  PASS (Lean=1 via env:LAKEPORT_LEAN_JOBS, emcc=2 via env:LAKEPORT_JOBS)", flush=True)
 
     # ------------------------------------------------------------------
-    # 6. Positive 2-worker (LAKEPORT_JOBS=2) cold + warm Linux native build + --smoke
+    # 6. Positive cold + warm Linux native build + --smoke (honors LAKEPORT_TEST_MAX_JOBS)
     # ------------------------------------------------------------------
     if want("linux"):
-        print("[6/7] Positive 2-worker (LAKEPORT_JOBS=2) cold + warm Linux native build + --smoke...", flush=True)
+        print(f"[6/7] Positive (LAKEPORT_JOBS={web_jobs}) cold + warm Linux native build + --smoke...", flush=True)
         proj_linux = make_project(
             run_dir / "linux-2worker",
             heading="Linux 2-Worker Scheduling",
@@ -511,9 +517,13 @@ end AaaMid
                 "src/UtilB.lean": "namespace UtilB\ndef labelB : String := \"B\"\nend UtilB\n",
             },
         )
-        res_lin_cold = run_cli_measured([str(cli), "build", "linux", str(proj_linux)], env_web2)
+        res_lin_cold = run_cli_measured([str(cli), "build", "linux", str(proj_linux)], env_web_jobs)
         (run_dir / "linux-cold.log").write_text(res_lin_cold["output"])
         assert res_lin_cold["returncode"] == 0, f"cold linux build failed:\n{res_lin_cold['output']}"
+
+        lin_stamp = json.loads((proj_linux / ".lakeport/build/linux/stamps/App.json").read_text())
+        assert lin_stamp["schema"] == "lakeport-lean-stamp/5"
+        assert lin_stamp["admission"]["policy"] == "lakeport-proof-admission/2"
 
         dist_linux = proj_linux / "dist/linux"
         assert dist_linux.exists(), f"missing {dist_linux}"
@@ -525,21 +535,24 @@ end AaaMid
 
         res_smoke = run_cli_measured(
             [str(exe), "--smoke", "--expect-text", "Linux 2-Worker Scheduling", "--click-text", "Ping"],
-            env_web2,
+            env_web_jobs,
         )
         (run_dir / "linux-smoke.log").write_text(res_smoke["output"])
         assert res_smoke["returncode"] == 0, f"linux --smoke failed:\n{res_smoke['output']}"
 
-        res_lin_warm = run_cli_measured([str(cli), "build", "linux", str(proj_linux)], env_web2)
+        res_lin_warm = run_cli_measured([str(cli), "build", "linux", str(proj_linux)], env_web_jobs)
         (run_dir / "linux-warm.log").write_text(res_lin_warm["output"])
         assert res_lin_warm["returncode"] == 0, f"warm linux build failed:\n{res_lin_warm['output']}"
 
         receipt["checks"]["linux_2worker_cold_warm"] = {
             "pass": True,
+            "jobs": web_jobs_int,
             "cold": {"elapsed_s": res_lin_cold["elapsed_s"], "peak_child_rss_mib": res_lin_cold["peak_child_rss_mib"]},
             "warm": {"elapsed_s": res_lin_warm["elapsed_s"], "peak_child_rss_mib": res_lin_warm["peak_child_rss_mib"]},
             "exe": str(exe),
             "smoke_pass": True,
+            "stamp_schema": lin_stamp["schema"],
+            "proof_admission_policy": lin_stamp["admission"]["policy"],
         }
         save_receipt()
         print(f"  PASS (cold={res_lin_cold['elapsed_s']}s / {res_lin_cold['peak_child_rss_mib']} MiB, "
@@ -595,6 +608,11 @@ end AaaMid
              {
                  "src/DeepPrivMod.lean": "module\npublic def deepVal : Nat := 7\nprivate axiom deep_unused_ax : False\n",
                  "src/MidPrivMod.lean": "module\npublic import DeepPrivMod\npublic def okVal : Nat := deepVal\n",
+             }, None),
+            ("transitive_unused_private_axiom_comment_split_import", False, "deep_unused_ax", "", "import MidPrivCommentMod", "def useDeepComment : Nat := okCommentVal",
+             {
+                 "src/DeepPrivMod.lean": "module\npublic def deepVal : Nat := 7\nprivate axiom deep_unused_ax : False\n",
+                 "src/MidPrivCommentMod.lean": "module\npublic /- outer /- inner -/ outer -/ import DeepPrivMod\npublic def okCommentVal : Nat := deepVal\n",
              }, None),
             ("harmless_and_legit_extern", True, "", "", "import PrivCleanMod\nimport InitProbeMod",
              "-- sorry admit native_decide Lean.ofReduceBool axiom\n/- nested sorry -/\ndef harmlessText : String := \"sorry admit native_decide\"\ndef useCleanPriv : Nat := okCleanVal + initProbeVal\n@[extern \"lakeport_test_host_noop\"]\nopaque legitHostExtern : Nat → IO Nat\ntheorem ok_thm : 1 + 1 = 2 := rfl",
@@ -654,6 +672,50 @@ end AaaMid
                 st_fixed = json.loads(st_path.read_text())
                 assert st_fixed["admission"]["policy"] == "lakeport-proof-admission/2", "tampered cached admission receipt was accepted without re-audit!"
             adm_case_results.append({"case": label, "expect_ok": expect_ok, "returncode": res["returncode"]})
+
+        # Productive Lean 4.35 header syntax E2E check: nested block comments, newline-split
+        # modifiers, consecutive imports on one line, single-line `module public import`,
+        # guillemet identifiers, doc-comment/body boundaries, depPairs binding, and warm cache hit.
+        p_hdr = make_project(
+            run_dir / "adm-productive-lean435-headers",
+            extra_files={
+                "src/HdrModA.lean": "module\npublic def hdrA : Nat := 11\n",
+                "src/HdrModB.lean": "module\npublic def hdrB : Nat := 13\n",
+                "src/HdrCommentMod.lean": (
+                    "module public /- outer /- inner -/ outer -/ import HdrModA\n"
+                    "public def hdrCommentVal : Nat := hdrA\n"
+                ),
+                "src/HdrNewlineMod.lean": (
+                    "module\npublic\nmeta\nimport\nHdrModB\n"
+                    "public -- line comment\nimport\nHdrModA\n"
+                    "public def hdrNewlineVal : Nat := hdrA\n"
+                ),
+                "src/HdrConsecMod.lean": (
+                    "import HdrModA import «HdrModB» def hdrConsecVal : Nat := hdrA + hdrB\n"
+                    "/-! module doc mentioning import FakeMod -/\n"
+                    "def hdrHarmlessStr : String := \"public import FakeStr\"\n"
+                ),
+            },
+        )
+        (p_hdr / "src/App.lp").write_text(
+            make_adm_app(
+                "import HdrCommentMod\nimport HdrNewlineMod\nimport HdrConsecMod",
+                "def useHdrs : Nat := hdrCommentVal + hdrNewlineVal + hdrConsecVal",
+                "ProductiveHeaders",
+            )
+        )
+        res_hdr_cold = run_cli_measured([str(cli), "check", str(p_hdr), "--no-reachability"], env_adm)
+        assert res_hdr_cold["returncode"] == 0, f"productive Lean 4.35 header check failed:\n{res_hdr_cold['output']}"
+        hdr_comment_st = json.loads((p_hdr / ".lakeport/build/web/stamps/HdrCommentMod.json").read_text())
+        assert hdr_comment_st["admission"]["split_module"] is True, "single-line `module public ...` not tracked as split_module!"
+        assert "HdrModA" in hdr_comment_st["deps"], f"HdrModA missing from HdrCommentMod deps: {hdr_comment_st['deps']}"
+        hdr_nl_st = json.loads((p_hdr / ".lakeport/build/web/stamps/HdrNewlineMod.json").read_text())
+        assert sorted(hdr_nl_st["deps"].keys()) == ["HdrModA", "HdrModB"], f"newline-split deps mismatch: {hdr_nl_st['deps']}"
+        hdr_consec_st = json.loads((p_hdr / ".lakeport/build/web/stamps/HdrConsecMod.json").read_text())
+        assert sorted(hdr_consec_st["deps"].keys()) == ["HdrModA", "HdrModB"], f"consecutive/guillemet deps mismatch: {hdr_consec_st['deps']}"
+        res_hdr_warm = run_cli_measured([str(cli), "check", str(p_hdr), "--no-reachability"], env_adm)
+        assert res_hdr_warm["returncode"] == 0, f"warm recheck on productive Lean 4.35 headers failed:\n{res_hdr_warm['output']}"
+        adm_case_results.append({"case": "productive_lean435_headers_cold_warm", "expect_ok": True, "returncode": 0})
 
         # Verify shared cache hit also rejects corrupted .olean.private companion (isolated XDG_CACHE_HOME)
         shared_xdg = run_dir / "adm-shared-xdg"
