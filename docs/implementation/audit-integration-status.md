@@ -181,3 +181,9 @@ without launching another benchmark. The proposed same-parent planner proof
 could avoid repeated reference replay; it is unimplemented. The note also
 distinguishes configured Emscripten data-stack bounds from VM call-stack limits;
 the retained recursive failure does not identify which stack exhausted.
+
+The [official-header repair preparation](proof-audit-official-header-repair-preparation.md)
+adds five pure metadata-admission fixture groups and preserves a separate
+SHA-bound Lean/Python integration patch. The patch uses the official parser and
+compiled import metadata, but is unapplied and uncompiled. The live scanner gap
+remains open until parser, stale-cache, source-inventory and replay acceptance.
