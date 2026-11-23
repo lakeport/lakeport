@@ -237,3 +237,8 @@ review passes fifteen Node controlled groups and nine Python fixture groups.
 from main `4cf66f38` and awaits hosted Linux/Node/Lean/browser acceptance. Real
 OPFS execution remains unrun at this checkpoint; no persistence, crash-durability,
 WAL or all-platform readiness conclusion is inferred from controlled doubles.
+
+The [native Linux IME guard preparation](linux-native-ime-hmr-guard-preparation.md)
+adds a separately hashed unapplied companion to the password lifecycle review:
+HMR must observe mounted GtkText/GtkTextView/password preedit as well as the
+fallback context. Its C tests and real composition/HMR behavior remain unrun.
