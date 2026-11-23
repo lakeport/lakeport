@@ -179,3 +179,33 @@ All runs executed sequentially on `windows-dev` with `MemFree >= 5,305 MiB` and 
 - **Process-wide `libInit_shared.dll` lifetime:** While retired compiled-Lean `.lpdev.dll` modules now genuinely unmap and delete (`pinned = 0`), `libInit_shared.dll` remains mapped for the dev host process lifetime; any process-global allocations retained inside Lean's shared runtime across hundreds of reloads are reclaimed only on dev host process exit.
 - **Closure drift on `d6f3058b`:** `run11` verified against the exact source-bound 177-module closure (`b8f5dd65...`, `a0a4d327...`, `--closure-source-root t3-4a53839b`). Rebuilding a fresh closure for `d6f3058b`'s expanded SDK sources is outside this review's owned paths.
 - **No push, PR, merge, deploy, or publish:** All work remains committed locally on `t3/windows-hmr-runtime-review`.
+
+## 5. Parent integration review and remaining loader checks
+
+The parent integrated `639f0fc9` into the audit branch as `64c031c4`, without
+promoting it to `main`. All 18 owned source hashes in the inventory above match
+the reviewed files. Parent inspection of the retained run11 log confirms the
+141 conformance and 271 negative-check completion lines and the three successful
+compiled-Lean unmap/delete records. Six lightweight synthetic provenance test
+groups and shell syntax checks pass after integration. The old real-closure test
+was excluded from that six-group run because its source-bound archived closure
+does not match the new SDK; it is not counted as a passing current-closure test.
+
+Two source-review limits remain in addition to current-SDK rebuild acceptance:
+
+- The TLS callback allowance checks the observed MinGW image **shape** (two
+  callbacks, eight zero template bytes, no zero-fill or scanned GS access). It
+  does not bind callback function bytes to the pinned CRT implementation. The
+  existing dynamic-constructor/callback negative fixtures therefore do not prove
+  rejection of a different callback that fits the admitted shape. A stronger
+  callback identity check and a matching-shape negative fixture are still needed
+  before describing this as exact CRT-stub admission.
+- Hashing an app-local runtime file before loading does not by itself establish
+  the identity of an already-loaded same-name DLL, or eliminate file replacement
+  between inspection and loading. Loaded dependency identity and file lifetime
+  need explicit verification. This native development loader is not a sandbox
+  for hostile DLL code; the current finite PE checks do not establish one.
+
+The shared-runtime repair and executed component tests remain useful evidence
+within those limits. These follow-ups must not be hidden by the conditional-pass
+label or by the unchanged old SDK receipt.
