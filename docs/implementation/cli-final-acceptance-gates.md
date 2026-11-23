@@ -137,12 +137,13 @@ Isolated command-by-command diagnosis proved the exact boundary:
   - Cgroup `oom_kill` count remained unchanged at `11` throughout.
   - Read-only sibling tree `/home/ubuntu/.t3/worktrees/lakeport/t3-aad236e4` (`44145305`, retained binary `53e267fe...`), prior receipts (`/home/ubuntu/.cache/lakeport/tasks/cli-acceptance-audit-20261122/`), and shared 220-module closure (`/home/ubuntu/.cache/lakeport/tasks/web-acceptance-20261122/closure`) remain completely untouched.
 
-## 6. Parent Follow-Up: 31 In-Process Unit Cases
+## 6. Parent Follow-Up: 36 Bounded Unit Cases
 
-On 23 November, the parent ran three additional bounded filters using the same
+On 23 November, the parent ran eight additional bounded filters using the same
 observed binary `5038da1970b2674e30740ab8680ad4fc87c86f4639ae94bc8707ba05f87ef350`
-and its original source checkout/toolchain overlay. These actions perform
-in-process lowering, CSS/LPCS and utility checks; they launch no Lean/C compiler.
+and its original source checkout/toolchain overlay. The first three filters run
+in-process lowering, CSS/LPCS and utility checks; the additional project/pipeline
+filters use file fixtures and small Node helpers. None launch a Lean/C compiler.
 Both `LpTsx.lean` and `TestCompiler.lean` remain byte-identical to `2fc63f99`.
 The only current CLI source differences from that revision are the later Setup
 module and its embedded contract; this run does not cover those changes.
@@ -152,6 +153,11 @@ module and its embedded contract; this run does not cover those changes.
 | `tsx.` | 2/2 PASS | `eb4d5e959bae41971cfa4fe6abb824b12fce501b033c4a5681c711d13cc70d51` |
 | `css.` (also matches `lpcss.`) | 27/27 PASS | `6ab6a64b2a292be14cdbf613cf08819fa7ff345f83debfffeca49ebab458ce8a` |
 | `utilities.` | 2/2 PASS | `cb131665bceeb2d122fbb321c23fe00e9171c2df9456e595d130526e022daf9d` |
+| `project.desktop_variant_normalization` | 1/1 PASS | `3567ec594aed1ed41ff693983538b2fa2b884a7d5559d800164c7ef3c457bff2` |
+| `project.plugin_manifest_and_discovery` | 1/1 PASS | `2402df6f2225a4b174b2683712ad894c907667e683f19d668a0ea5d0a4e14968` |
+| `project.native_packaging_requires_app` | 1/1 PASS | `6d72b45da8471dc3c96fa0185ed83aa9c2b3a3007a2ed6f2f0c93976572c79ba` |
+| `project.plugin_web_staging` | 1/1 PASS | `86ccd810c8a7c6563834e947ba80a2fcb1d594941bebcba1b30778f3ba1ed741` |
+| `pipeline.vite_hooks_assets_env_tailwind_unit` | 1/1 PASS | `675df7d49976949eaccea4af475b70c6caf419399e6c936fd1ae68c6192bd01f` |
 
 Raw stdout/stderr, per-filter JSON and the component provenance summary are kept
 under `/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/pure-cli-filter-acceptance/`.
@@ -161,7 +167,12 @@ launch because `/usr/bin/time` was absent; the direct bounded runs above passed.
 Peak RSS was not measured, and these single runs are not performance benchmarks.
 
 Together with the original scheduler and object-cache filters, this supplies
-passing evidence for 33 of the original binary's 50 framework cases. Seventeen
+passing evidence for 38 of the original binary's 50 framework cases. Twelve
 remain unrun on that binary. This is not an unfiltered framework pass, acceptance
 of the unapplied site-link candidate, or a current combined Setup/cache CLI build
 receipt. The later source/SDK combinations still require their own verification.
+
+The remaining filter named `mcp.protocol_docs_and_registry_unit` calls
+`Inspect.inspectReachability` with `ensureCompiled := true`. Its name does not
+make it safe to run during another owner's compiler wave. It remains queued with
+the other compiler/native/Binaryen/web/integration cases.
