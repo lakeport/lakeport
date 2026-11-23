@@ -2,7 +2,7 @@
 
 This supersedes the pending-build status in the
 [selective Setup source acceptance](setup-selective-source-acceptance.md).
-The installer is not yet accepted end to end. Completed gates and interrupted
+The later [staged functional acceptance](setup-staged-functional-acceptance.md) completes the isolated build and actual Wasm codec gate. The checkpoint below retains its original interrupted-run status. Completed gates and interrupted
 runs are separated below; no package has been published or deployed.
 
 ## CLI and coherent SDK identities
