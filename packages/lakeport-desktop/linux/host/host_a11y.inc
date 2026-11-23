@@ -276,6 +276,26 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
         else if (mn->kind == LP_NODE_TEXT) out->role = GTK_ACCESSIBLE_ROLE_LABEL;
     }
 
+    if (out->role == GTK_ACCESSIBLE_ROLE_HEADING && out->heading_level == 0) {
+        const char *alev = mn->element ? lp_element_attr(mn->element, "aria-level") : NULL;
+        double dlev = 0.0;
+        if (host_a11y_parse_double(alev, &dlev) && dlev >= 1.0 && dlev <= 6.0) {
+            out->heading_level = (uint32_t)dlev;
+        } else if (has_ckind && ckind == LP_CONTENT_TEXT) {
+            uint32_t text_tag = 0;
+            if (lp_element_value_tag(lp_element_value_at(content, 1), &text_tag) &&
+                text_tag >= 1 && text_tag <= 6) {
+                out->heading_level = text_tag;
+            }
+        }
+        if (out->heading_level == 0 && mn->style) {
+            uint8_t tk = mn->style->tag_kind;
+            if (tk == LP_TAG_KIND_H1) out->heading_level = 1u;
+            else if (tk == LP_TAG_KIND_H2) out->heading_level = 2u;
+            else if (tk == LP_TAG_KIND_H3) out->heading_level = 3u;
+        }
+    }
+
     /* 2. Input extras (checked, indeterminate, min/max, required, readOnly, multiline) */
     if (mn->kind == LP_NODE_INPUT) {
         out->multiline = (ln && ln->multiline) ||
@@ -377,7 +397,15 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
             const char *alt = lp_element_attr(mn->element, "alt");
             if (alt && *alt) snprintf(out->label, sizeof(out->label), "%s", alt);
         } else if (mn->kind == LP_NODE_INPUT) {
-            const char *txt = (mn->value && *mn->value) ? mn->value : (out->placeholder[0] ? out->placeholder : "Text input");
+            bool is_pw = host_input_is_password(mn);
+            const char *txt = NULL;
+            if (mn->label && *mn->label) {
+                txt = mn->label;
+            } else if (is_pw) {
+                txt = out->placeholder[0] ? out->placeholder : "Password input";
+            } else {
+                txt = (mn->value && *mn->value) ? mn->value : (out->placeholder[0] ? out->placeholder : "Text input");
+            }
             snprintf(out->label, sizeof(out->label), "%s", txt);
         } else if (mn->label && *mn->label) {
             snprintf(out->label, sizeof(out->label), "%s", mn->label);
@@ -703,13 +731,17 @@ static void host_a11y_sync_focus(HostApp *app) {
         host_a11y_extract_info(mirror, mn, n, &info);
     }
     char label_buf[512];
-    if (info.label[0]) {
+    if (n && n->kind == LP_LN_INPUT && !host_native_input_is_mounted(app, n->id) &&
+        !host_input_is_password(mn) && n->text && *n->text) {
+        snprintf(label_buf, sizeof(label_buf), "%s", n->text);
+    } else if (info.label[0]) {
         snprintf(label_buf, sizeof(label_buf), "%s", info.label);
     } else if (n) {
         const char *primary = NULL;
         if (n->kind == LP_LN_INPUT) {
-            primary = (n->text && *n->text) ? n->text : lp_layout_placeholder_text(n);
-            if (!primary || !*primary) primary = "Text input";
+            bool is_pw = host_input_is_password(mn);
+            primary = (!is_pw && n->text && *n->text) ? n->text : lp_layout_placeholder_text(n);
+            if (!primary || !*primary) primary = is_pw ? "Password input" : "Text input";
         } else if (n->display_text && *n->display_text) {
             primary = n->display_text;
         } else {

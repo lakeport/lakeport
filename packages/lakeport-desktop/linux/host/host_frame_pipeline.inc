@@ -561,6 +561,9 @@ static void on_gtk_window_destroy(GtkWidget *win, gpointer user_data) {
     app->a11y_fixed = NULL;
     app->native_fixed = NULL;
     app->window = NULL;
+    for (size_t i = 0; i < app->native_view_count; i++) {
+        app->native_views[i].widget = NULL;
+    }
     host_native_inputs_destroy(app);
     host_a11y_destroy(app);
 }

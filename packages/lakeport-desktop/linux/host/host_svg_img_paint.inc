@@ -4,6 +4,7 @@
  */
 
 static bool host_native_input_is_mounted(HostApp *app, int64_t node_id);
+static bool host_input_is_password(const LpMirrorNode *mn);
 
 /* ---- Complete Inline <svg> Cairo Vector Renderer -------------------------------------------- */
 
@@ -2186,17 +2187,50 @@ static void paint_node_rec_3d(HostApp *app, cairo_t *cr, const LpLayoutNode *n,
         cairo_rectangle(cr, n->pad_left, n->pad_top, cw, ch);
         cairo_clip(cr);
 
-        const char *val = n->text ? n->text : "";
-        size_t val_len = strlen(val);
+        const LpMirrorNode *in_mn = n->id >= 0 ? lp_mirror_get(host_mirror(app), (uint32_t)n->id) : NULL;
+        bool is_pw = host_input_is_password(in_mn);
+        const char *raw_val = n->text ? n->text : "";
+        size_t raw_len = strlen(raw_val);
+        char *masked_val = NULL;
+        const char *val = raw_val;
+        size_t val_len = raw_len;
         bool focused = (app->inter.focus_id == n->id);
-        const char *preedit = (focused && app->ime_preedit && *app->ime_preedit) ? app->ime_preedit : NULL;
+        const char *preedit = (focused && !is_pw && app->ime_preedit && *app->ime_preedit) ? app->ime_preedit : NULL;
         size_t preedit_len = preedit ? strlen(preedit) : 0;
 
-        size_t cur_off = val_len;
-        size_t anc_off = val_len;
-        if (focused && app->edit_cursor_init && app->edit_node_id == n->id && app->edit_last_len == val_len) {
-            cur_off = app->edit_cursor <= val_len ? app->edit_cursor : val_len;
-            anc_off = app->edit_anchor <= val_len ? app->edit_anchor : val_len;
+        size_t cur_off = raw_len;
+        size_t anc_off = raw_len;
+        if (focused && app->edit_cursor_init && app->edit_node_id == n->id && app->edit_last_len == raw_len) {
+            cur_off = app->edit_cursor <= raw_len ? app->edit_cursor : raw_len;
+            anc_off = app->edit_anchor <= raw_len ? app->edit_anchor : raw_len;
+        }
+        if (is_pw && raw_len > 0) {
+            size_t cp_total = 0, cp_cur = 0, cp_anc = 0;
+            for (size_t i = 0; i < raw_len; i++) {
+                if (((unsigned char)raw_val[i] & 0xC0u) != 0x80u) {
+                    if (i < cur_off) cp_cur++;
+                    if (i < anc_off) cp_anc++;
+                    cp_total++;
+                }
+            }
+            masked_val = malloc(cp_total * 3 + 1);
+            if (masked_val) {
+                for (size_t i = 0; i < cp_total; i++) {
+                    masked_val[i * 3 + 0] = '\xE2';
+                    masked_val[i * 3 + 1] = '\x80';
+                    masked_val[i * 3 + 2] = '\xA2';
+                }
+                masked_val[cp_total * 3] = '\0';
+                val = masked_val;
+                val_len = cp_total * 3;
+                cur_off = cp_cur * 3;
+                anc_off = cp_anc * 3;
+            } else {
+                val = "";
+                val_len = 0;
+                cur_off = 0;
+                anc_off = 0;
+            }
         }
         size_t sel_lo = cur_off < anc_off ? cur_off : anc_off;
         size_t sel_hi = cur_off < anc_off ? anc_off : cur_off;
@@ -2323,6 +2357,7 @@ static void paint_node_rec_3d(HostApp *app, cairo_t *cr, const LpLayoutNode *n,
             }
         }
         free(composed);
+        free(masked_val);
         cairo_restore(cr);
         }
 

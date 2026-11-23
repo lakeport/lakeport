@@ -35,7 +35,28 @@ static bool host_input_is_readonly(const LpMirrorNode *mn) {
     return ro && ro->kind == LP_ELEMENT_BOOL && ro->as.boolean;
 }
 
+static bool host_input_is_password(const LpMirrorNode *mn) {
+    if (!mn || mn->kind != LP_NODE_INPUT) return false;
+    bool multiline = mn->style && ((mn->style->flags & LP_LPST_FLAG_MULTILINE) != 0 ||
+                                   mn->style->tag_kind == LP_TAG_KIND_TEXTAREA);
+    if (multiline) return false;
+    const char *itype = mn->element ? lp_element_attr(mn->element, "type") : NULL;
+    if (!itype && mn->style) itype = lp_node_style_attr(mn->style, "type");
+    if (itype && !strcasecmp(itype, "password")) return true;
+    if (mn->element) {
+        const LpElementValue *content = lp_element_value_at(mn->element, 0);
+        const LpElementValue *extras = lp_element_value_at(content, 5);
+        uint32_t it_tag = 0;
+        if (extras && extras->kind == LP_ELEMENT_VECTOR &&
+            lp_element_value_tag(lp_element_value_at(extras, 0), &it_tag) && it_tag == 1u) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static GtkInputPurpose host_input_purpose(const LpMirrorNode *mn) {
+    if (host_input_is_password(mn)) return GTK_INPUT_PURPOSE_PASSWORD;
     const char *itype = (mn && mn->element) ? lp_element_attr(mn->element, "type") : NULL;
     if (!itype && mn && mn->style) itype = lp_node_style_attr(mn->style, "type");
     if (!itype) return GTK_INPUT_PURPOSE_FREE_FORM;
@@ -58,7 +79,7 @@ static HostNativeInputInst *host_native_input_find(HostApp *app, int64_t node_id
 }
 
 static bool host_native_input_is_mounted(HostApp *app, int64_t node_id) {
-    if (!app || app->cfg.headless || !app->native_fixed) return false;
+    if (!app || app->cfg.headless || !app->overlay) return false;
     HostNativeInputInst *inst = host_native_input_find(app, node_id);
     return inst && inst->container != NULL && inst->editor != NULL;
 }
@@ -88,7 +109,7 @@ static void on_native_text_changed(GtkEditable *editable, gpointer user_data) {
     if (!app || app->terminal) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(editable), "lp-node-id"));
     HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
-    if (!inst || inst->syncing) return;
+    if (!inst || inst->syncing || inst->read_only || !inst->enabled) return;
 
     const char *text = gtk_editable_get_text(editable);
     if (!text) text = "";
@@ -115,7 +136,7 @@ static void on_native_textbuf_changed(GtkTextBuffer *buf, gpointer user_data) {
     if (!app || app->terminal) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(buf), "lp-node-id"));
     HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
-    if (!inst || inst->syncing) return;
+    if (!inst || inst->syncing || inst->read_only || !inst->enabled) return;
 
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(buf, &start, &end);
@@ -300,15 +321,18 @@ static void host_native_input_apply_css(HostNativeInputInst *inst, const LpCompu
 static void host_native_input_release_slot(HostApp *app, HostNativeInputInst *inst) {
     if (!inst) return;
     inst->syncing = true;
-    GdkDisplay *dpy = inst->editor ? gtk_widget_get_display(inst->editor) : gdk_display_get_default();
-    if (inst->editor) {
+    bool widgets_live = (app && app->overlay != NULL);
+    GdkDisplay *dpy = (widgets_live && inst->editor)
+                          ? gtk_widget_get_display(inst->editor)
+                          : gdk_display_get_default();
+    if (widgets_live && inst->editor) {
         g_signal_handlers_disconnect_by_data(inst->editor, app);
         if (inst->multiline) {
             GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(inst->editor));
             if (buf) g_signal_handlers_disconnect_by_data(buf, app);
         }
     }
-    if (inst->container && app && app->overlay &&
+    if (widgets_live && inst->container &&
         gtk_widget_get_parent(inst->container) == app->overlay) {
         gtk_overlay_remove_overlay(GTK_OVERLAY(app->overlay), inst->container);
     }
@@ -370,7 +394,9 @@ static bool host_native_input_create_slot(HostApp *app, HostNativeInputInst *ins
         inst->container = scroller;
         inst->editor = tv;
     } else {
-        GtkWidget *text = gtk_text_new();
+        GtkWidget *text = GTK_WIDGET(g_object_new(GTK_TYPE_TEXT,
+                                                  "accessible-role", GTK_ACCESSIBLE_ROLE_TEXT_BOX,
+                                                  NULL));
         gtk_text_set_propagate_text_width(GTK_TEXT(text), FALSE);
         g_object_set_data(G_OBJECT(text), "lp-node-id", GUINT_TO_POINTER(node_id));
         g_signal_connect(text, "changed", G_CALLBACK(on_native_text_changed), app);

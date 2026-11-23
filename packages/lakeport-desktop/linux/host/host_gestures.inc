@@ -633,7 +633,7 @@ static void host_edit_click_position(HostApp *app, const LpLayoutNode *hit, floa
 static bool host_edit_replace_range(HostApp *app, LpMirrorNode *mn,
                                     size_t from, size_t to,
                                     const char *insert, size_t insert_len) {
-    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled) return false;
+    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled || host_input_is_readonly(mn)) return false;
     const char *cur = mn->value ? mn->value : "";
     size_t cur_len = strlen(cur);
     if (from > cur_len) from = cur_len;
@@ -975,6 +975,9 @@ static gboolean on_gtk_key_pressed(GtkEventControllerKey *ctrl,
             return TRUE;
         }
         if (lower == GDK_KEY_c || lower == GDK_KEY_x) {
+            if (host_input_is_password(mn)) {
+                return TRUE;
+            }
             if (has_sel) {
                 char *clip = strndup(cur + sel_lo, sel_hi - sel_lo);
                 if (clip) {

@@ -220,6 +220,10 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   host_process_queued_work(app,false);
   if(!app->terminal)host_layout(app);
  }
+ host_sync_native_view_geometry(app);
+ host_sync_native_inputs(app);
+ host_sync_a11y_tree(app);
+ host_a11y_sync_focus(app);
  if(app->drawing_area)gtk_widget_queue_draw(app->drawing_area);
  return true;
 #undef HMR_REFUSE
@@ -247,6 +251,10 @@ static bool host_admit_stylesheet(HostApp *app,LpNativeStylesheet *styles,char *
  LpNativeFrame *old_frame=app->frame;LpNativeStylesheet *old_styles=app->styles;
  app->frame=next.frame;app->styles=styles;
  lp_native_frame_release(old_frame);lp_native_stylesheet_release(old_styles);
+ host_sync_native_view_geometry(app);
+ host_sync_native_inputs(app);
+ host_sync_a11y_tree(app);
+ host_a11y_sync_focus(app);
  if(app->drawing_area)gtk_widget_queue_draw(app->drawing_area);
  return true;
 }
