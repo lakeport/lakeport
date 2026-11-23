@@ -183,4 +183,3 @@ test("runtime VFS unregistration and post-open VFS mismatch both fail closed", a
   await assert.rejects(mismatch.driver.open("app"), /did not bind requested VFS 'opfs-sahpool'/);
   assert.deepEqual(mismatch.closes, [16]);
 });
-
