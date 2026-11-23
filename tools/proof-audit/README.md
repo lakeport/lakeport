@@ -90,15 +90,23 @@ Before this repair, controlled command-result tests returned exit zero for an un
 Module cache metadata now uses `lakeport.proof-audit.module-cache/2`. A split
 `module` requires all four companions (`.ir`, `.ir.sig`, `.olean.private`,
 `.olean.server`); an ordinary module requires none. Every present artifact is
-hashed on cache admission, and dependency companion hashes participate in the
-parent build key. A memoized module's own artifact set is rechecked on reuse.
-Borrowed files are verified again after copying, without modifying their source.
+hashed on cache admission, and dependency `dep_build_keys` plus companion hashes
+participate in the parent build key so transitive dependency edits invalidate
+dependents even when an intermediate module produces byte-identical artifacts.
+A memoized module's own source hash, artifact set, and transitive dependency
+digests are rechecked on reuse. Pre-existing output artifacts are cleared before
+compilation and cleaned up on failure or partial/unexpected compiler output.
+Borrowing pre-validates all destination paths (refusing symlinks, non-regular
+entries, `/dev/shm`, and self-borrow), copies via canonical artifact role
+mapping, verifies the copied set, and cleans up partial copies on failure
+without modifying the borrow source.
 
 Legacy metadata is a cache miss, not automatically upgraded by hashing old
 objects. Use a new writable cache and evidence directory for the next compiled
-wave; retain historical caches read-only. Seven synthetic cache groups and the
-existing command/resource groups pass without invoking Lean or acquiring shared
-locks (`python3 -B -m unittest discover -s tools/proof-audit -p 'test_*.py'`).
+wave; retain historical caches read-only. Ten synthetic cache groups and the
+existing command/resource groups pass (25 tests total) without invoking Lean or
+acquiring shared locks (`python3 -B -m unittest discover -s tools/proof-audit -p 'test_*.py'`).
 Actual Lean split-module cold/warm/rebuild acceptance remains pending. See the
-[cache review](../../docs/implementation/proof-audit-companion-cache-admission.md).
+[cache review](../../docs/implementation/proof-audit-companion-cache-admission.md)
+and the [independent review](../../docs/implementation/python-evidence-cache-independent-review.md).
 The separate header-scanner/source-closure finding remains open.

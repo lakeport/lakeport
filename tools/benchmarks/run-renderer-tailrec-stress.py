@@ -131,8 +131,10 @@ def expected_marker(label: str) -> str:
 
 def run_completed(label: str, result: dict[str, Any]) -> bool:
     lines = result["stdout"].splitlines()
-    if not result["ok"] or lines.count(expected_marker(label)) != 1:
+    marker = expected_marker(label)
+    if not result["ok"] or not lines or lines[-1] != marker or lines.count(marker) != 1:
         return False
+    body = lines[:-1]
     mode = label.split(":")[1]
     expected = {
         "flat": ("STRESS_FLAT", "n", {"noop", "text-edit-1", "text-edit-10pct", "text-edit-100pct", "head-to-tail", "del+prepend-10pct", "root-rem-cre-upd-10pct"}),
@@ -141,28 +143,36 @@ def run_completed(label: str, result: dict[str, Any]) -> bool:
     }
     if mode in expected:
         prefix, field, cases = expected[mode]
-        rows = [line for line in lines if line.startswith(prefix + "|")]
         pattern = rf"{prefix}\|{field}={label.split(':')[2]}\|([^|]+)\|ok\|ops=[0-9]+\|us=[0-9]+"
-        matches = [re.fullmatch(pattern, row) for row in rows]
-        return len(rows) == len(cases) and all(matches) and {m[1] for m in matches} == cases
+        matches = [re.fullmatch(pattern, row) for row in body]
+        return len(body) == len(cases) and all(matches) and {m[1] for m in matches} == cases
     if mode == "flat-baseindex":
-        rows = [line for line in lines if line.startswith("STRESS_BASEINDEX|")]
-        return len(rows) == 1 and re.fullmatch(
-            rf"STRESS_BASEINDEX\|n={label.split(':')[2]}\|upd_us=[0-9]+\|trim_us=[0-9]+\|abs_us=[0-9]+\|leaf_us=[0-9]+\|cat_us=[0-9]+", rows[0]) is not None
+        arg = label.split(":")[2]
+        bi_cases = {"bi-noop", "bi-text-edit-10pct", "bi-text-edit-100pct", "bi-root-rem-cre-upd-10pct"}
+        if len(body) != len(bi_cases) + 1:
+            return False
+        flat_pat = rf"STRESS_FLAT\|n={arg}\|([^|]+)\|ok\|ops=[0-9]+\|us=[0-9]+"
+        flat_matches = [re.fullmatch(flat_pat, row) for row in body[:-1]]
+        bi_match = re.fullmatch(
+            rf"STRESS_BASEINDEX\|n={arg}\|upd_us=[0-9]+\|trim_us=[0-9]+\|abs_us=[0-9]+\|leaf_us=[0-9]+\|cat_us=[0-9]+",
+            body[-1],
+        )
+        return all(flat_matches) and {m[1] for m in flat_matches} == bi_cases and bi_match is not None
     if mode == "compare":
         cases = {f"n={n}:{case}" for n in (100, 500, 1000)
                  for case in ("noop", "text-edit-1", "text-edit-10pct", "text-edit-100pct", "head-to-tail", "del+prepend-10pct")}
         cases |= {f"n={n}:{case}" for n in (100, 500) for case in ("reverse", "random-42")}
-        rows = [line for line in lines if line.startswith("COMPARE|")]
+        if len(body) != len(cases):
+            return False
         names = []
-        for row in rows:
+        for row in body:
             match = re.fullmatch(r"COMPARE\|([^|]+)\|ops=([0-9]+)\|prior_med_us=([0-9]+)\|opt_med_us=([0-9]+)\|samples=([0-9]+)\|checksum=([0-9]+)\|prior_us=(\[.*\])\|opt_us=(\[.*\])", row)
             if not match or int(match[5]) != int(label.split(":")[2]):
                 return False
             try:
                 samples = [json.loads(match[i]) for i in (7, 8)]
                 if any(not isinstance(xs, list) or len(xs) != int(match[5]) or
-                       any(type(x) not in (int, float) or not math.isfinite(x) or x < 0 for x in xs) for xs in samples):
+                       any(type(x) is not int or x < 0 for x in xs) for xs in samples):
                     return False
                 # The companion harness uses one warmup, two evaluators, and
                 # adds (ops.length + 1) from each evaluation to the sink.
@@ -174,9 +184,9 @@ def run_completed(label: str, result: dict[str, Any]) -> bool:
                 return False
             names.append(match[1])
         return len(names) == len(cases) and set(names) == cases
-    # Adversarial checks throw on failure and emit one completion marker.
+    # Adversarial checks throw on failure and emit one completion marker with no extra lines.
     # Unlike timed modes, that harness currently emits no per-case records.
-    return mode == "adversarial"
+    return mode == "adversarial" and body == []
 
 
 def tree_hashes(root: P) -> dict[str, str]:
@@ -196,27 +206,79 @@ def tree_hashes(root: P) -> dict[str, str]:
 
 
 def copy_private_cache(source: P, destination: P) -> dict[str, str]:
-    before = tree_hashes(source)
+    source = disk_path(source)
     if destination.exists() or destination.is_symlink():
         raise ValueError("private cache destination must be new")
+    destination = disk_path(destination)
+    before = tree_hashes(source)
     size = sum((source / name).stat().st_size for name in before)
-    if shutil.disk_usage(destination.parent).free - size < 10 * 1024**3:
+    probe = destination.parent
+    while not probe.exists():
+        probe = probe.parent
+    if shutil.disk_usage(probe).free - size < 10 * 1024**3:
         raise ValueError("private cache copy would leave less than 10 GiB disk free")
-    shutil.copytree(source, destination)
+    shutil.copytree(source, destination, symlinks=True)
     if tree_hashes(source) != before or tree_hashes(destination) != before:
         raise ValueError("cache changed during private copy")
     return before
+
+
+SANITIZED_ENV_KEYS = (
+    "LEAN_PATH",
+    "LEAN_SRC_PATH",
+    "LEAN_CC",
+    "EMCC_CFLAGS",
+    "EMMAKEN_CFLAGS",
+    "EM_CONFIG",
+    "EM_LLVM_ROOT",
+    "EM_BINARYEN_ROOT",
+    "EM_PORTS",
+    "EMCC_FORCE_STDLIBS",
+    "EMSDK_NODE",
+    "EMSDK_PYTHON",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "LIBRARY_PATH",
+    "COMPILER_PATH",
+    "GCC_EXEC_PREFIX",
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+)
+
+
+def build_execution_env(
+    cfg: dict[str, Any], out_dir: P, repo: P, base_env: dict[str, str] | None = None
+) -> dict[str, str]:
+    tc = P(cfg["leanTcDir"])
+    env = dict(os.environ if base_env is None else base_env)
+    for key in SANITIZED_ENV_KEYS:
+        env.pop(key, None)
+    env["TMPDIR"] = str(out_dir / "tmp")
+    env["EM_CACHE"] = str(out_dir / "em-cache")
+    env["LC_ALL"] = "C"
+    env["EMCC_CORES"] = "1"
+    env["LEAN_NUM_THREADS"] = "1"
+    env["LAKEPORT_LEAN_TC"] = str(tc)
+    env["LAKEPORT_REPO"] = str(repo)
+    env["PATH"] = execution_path(cfg, env.get("PATH", ""))
+    return env
 
 
 def execution_inputs(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
     tc = P(cfg["leanTcDir"])
     paths = [P(__file__), args.src or args.repo_root / "packages/lakeport-host/tests/RendererTailRecStress.lean",
              args.toolchain_config, tc / "bin/lean", tc / "include/lean/lean.h"]
+    resolved_commands = {}
     for command in ("cc", "node") if not args.skip_wasm else ("cc",):
         resolved = shutil.which(command, path=execution_path(cfg))
         if not resolved:
             raise ValueError(f"missing executable: {command}")
-        paths.append(P(resolved))
+        target = disk_path(P(resolved))
+        resolved_commands[command] = str(target)
+        paths.append(target)
     trees = {"lean_headers": tree_hashes(tc / "include")}
     # These are explicit selected inputs, not an attestation of all compiler/OS dependencies.
     native_runtime = sorted((tc / "lib/lean").glob("libleanshared*.so"))
@@ -231,17 +293,21 @@ def execution_inputs(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str,
                       webrt / "build/init/libInit.a", webrt / "build/leanrt/libleanrt.a", webrt / "build/libuv/libuv.a"])
         trees["cli_olean"] = tree_hashes(args.cli_olean_dir)
     return {"files": {str(disk_path(p)): sha256(disk_path(p)) for p in paths}, "trees": trees,
+            "resolved_commands": resolved_commands,
             "scope": "selected direct tools, headers, CLI oleans and runtime inputs; unsigned consistency snapshot"}
 
 
-def execution_path(cfg: dict[str, Any]) -> str:
-    return f"{P(cfg['leanTcDir']) / 'bin'}:{P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin'}:{os.environ.get('PATH', '')}"
+def execution_path(cfg: dict[str, Any], base_path: str | None = None) -> str:
+    tail = os.environ.get("PATH", "") if base_path is None else base_path
+    return f"{P(cfg['leanTcDir']) / 'bin'}:{P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin'}:{tail}"
 
 
 def verify_repair_symbols(path: P) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("invalid post-GC symbol map path")
     rows = path.read_text().splitlines()
     matches = [re.fullmatch(r"([0-9]+):(.+)", row) for row in rows]
-    if not rows or not all(matches) or len({m[1] for m in matches}) != len(rows):
+    if not rows or not all(matches) or len({int(m[1]) for m in matches}) != len(rows):
         raise ValueError("invalid post-GC symbol map")
     selected = {}
     for name in ("updatePropsLoop", "trimCheckedLoop"):
@@ -255,6 +321,8 @@ def verify_repair_symbols(path: P) -> dict[str, Any]:
 
 def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
     """Read linked exported stack bounds; never infer stack size from linker flags."""
+    if expected <= 0:
+        raise ValueError("expected positive Wasm stack size")
     data = path.read_bytes()
     if data[:8] != b"\0asm\1\0\0\0":
         raise ValueError("expected Wasm v1 binary")
@@ -264,15 +332,24 @@ def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
             if pos >= len(buf):
                 raise ValueError("truncated Wasm LEB")
             byte = buf[pos]; pos += 1
-            value |= (byte & 127) << shift
             if byte < 128:
+                if shift == 28:
+                    if signed:
+                        if not (byte < 0x08 or 0x78 <= byte <= 0x7f):
+                            raise ValueError("invalid i32 Wasm LEB")
+                    elif byte >= 0x10:
+                        raise ValueError("invalid u32 Wasm LEB")
+                value |= (byte & 127) << shift
                 if signed and byte & 64:
                     value -= 1 << (shift + 7)
                 return value, pos
+            value |= (byte & 127) << shift
         raise ValueError("oversized Wasm LEB")
     sections = {}; pos = 8
     while pos < len(data):
         kind = data[pos]; pos += 1
+        if kind > 13:
+            raise ValueError("invalid Wasm section")
         length, pos = leb(data, pos)
         end = pos + length
         if end > len(data) or (kind and kind in sections):
@@ -290,9 +367,13 @@ def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
         kind = imports[pos]; pos += 1
         if kind == 0: _, pos = leb(imports, pos)
         elif kind in (1, 2):
-            if kind == 1: pos += 1
+            if kind == 1:
+                if pos >= len(imports) or imports[pos] not in (0x70, 0x6f):
+                    raise ValueError("unsupported Wasm table import")
+                pos += 1
             flags, pos = leb(imports, pos)
-            if flags not in (0, 1, 3): raise ValueError("unsupported Wasm limits")
+            valid_flags = (0, 1) if kind == 1 else (0, 1, 3)
+            if flags not in valid_flags: raise ValueError("unsupported Wasm limits")
             _, pos = leb(imports, pos)
             if flags & 1: _, pos = leb(imports, pos)
         elif kind == 4:
@@ -300,26 +381,33 @@ def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
             if attribute != 0: raise ValueError("unsupported Wasm tag")
         else: raise ValueError("imported globals or unsupported Wasm imports")
     if pos != len(imports): raise ValueError("invalid Wasm import section")
-    globals_data = sections.get(6, b"\0"); count, pos = leb(globals_data, 0); values = []
+    globals_data = sections.get(6, b"\0"); count, pos = leb(globals_data, 0); globals_info = []
     for _ in range(count):
-        if globals_data[pos:pos+3] not in (b"\x7f\0\x41", b"\x7f\1\x41"):
+        head = globals_data[pos:pos+3]
+        if head not in (b"\x7f\0\x41", b"\x7f\1\x41"):
             raise ValueError("unsupported Wasm global initializer")
+        is_mutable = head[1] == 1
         pos += 3; value, pos = leb(globals_data, pos, signed=True)
         if globals_data[pos:pos+1] != b"\x0b": raise ValueError("invalid Wasm global expression")
-        pos += 1; values.append(value)
+        pos += 1; globals_info.append((is_mutable, value))
     if pos != len(globals_data): raise ValueError("invalid Wasm global section")
     exports = sections.get(7, b"\0"); count, pos = leb(exports, 0); bounds = {}
     for _ in range(count):
         length, pos = leb(exports, pos); name = exports[pos:pos+length]; pos += length
         if pos >= len(exports): raise ValueError("truncated Wasm export")
         kind = exports[pos]; pos += 1; index, pos = leb(exports, pos)
+        if kind not in (0, 1, 2, 3, 4):
+            raise ValueError("invalid Wasm export kind")
         if name in (b"__stack_low", b"__stack_high"):
-            if kind != 3 or index >= len(values) or name.decode() in bounds:
+            if kind != 3 or index >= len(globals_info) or name.decode() in bounds:
                 raise ValueError("invalid Wasm stack export")
-            bounds[name.decode()] = values[index]
+            is_mutable, value = globals_info[index]
+            if is_mutable:
+                raise ValueError("mutable Wasm stack bound refused")
+            bounds[name.decode()] = value
     if pos != len(exports) or set(bounds) != {"__stack_low", "__stack_high"}:
         raise ValueError("missing or invalid Wasm stack bounds")
-    if bounds["__stack_low"] < 0 or bounds["__stack_high"] - bounds["__stack_low"] != expected:
+    if bounds["__stack_low"] < 0 or bounds["__stack_high"] < bounds["__stack_low"] or bounds["__stack_high"] - bounds["__stack_low"] != expected:
         raise ValueError("linked Wasm stack size mismatch")
     return {**bounds, "verified_stack_size_bytes": expected}
 
@@ -626,7 +714,11 @@ def main(argv: list[str] | None = None) -> int:
     plan = build_plan(args, cfg)
     src = P(plan["src"])
     if not src.exists():
-        raise FileNotFoundError(f"Missing stress source (apply renderer_tailrec_repair.patch first): {src}")
+        raise FileNotFoundError(
+            f"Missing stress source (apply renderer_tailrec_repair.patch and renderer_tailrec_review_fixes.patch first): {src}"
+        )
+    if args.out_dir.is_symlink():
+        raise ValueError("REFUSED: output directory must not be a symlink")
     out_dir = disk_path(P(plan["out_dir"]))
     task_root = P("/home/ubuntu/.cache/lakeport/tasks").resolve()
     if task_root not in out_dir.parents:
@@ -644,18 +736,7 @@ def main(argv: list[str] | None = None) -> int:
     P(plan["driver_c"]).write_text(WASM_DRIVER_C, encoding="utf-8")
     P(plan["node_runner_mjs"]).write_text(WASM_NODE_RUNNER_MJS, encoding="utf-8")
 
-    tc = P(cfg["leanTcDir"])
-    env = os.environ.copy()
-    env["TMPDIR"] = str(out_dir / "tmp")
-    env["EM_CACHE"] = str(out_dir / "em-cache")
-    for key in ("LEAN_PATH", "EMCC_CFLAGS", "EMMAKEN_CFLAGS", "EM_CONFIG", "NODE_OPTIONS", "NODE_PATH"):
-        env.pop(key, None)
-    env["LC_ALL"] = "C"
-    env["EMCC_CORES"] = "1"
-    env["LEAN_NUM_THREADS"] = "1"
-    env["LAKEPORT_LEAN_TC"] = str(tc)
-    env["LAKEPORT_REPO"] = str(repo)
-    env["PATH"] = execution_path(cfg)
+    env = build_execution_env(cfg, out_dir, repo)
 
     def run_checked(name: str, cmd: list[str], step_env: dict[str, str], timeout_s: int, locked: bool) -> dict[str, Any]:
         cur = rs.resources(out_dir)
@@ -712,7 +793,8 @@ def main(argv: list[str] | None = None) -> int:
         products.extend([out_dir / "RendererTailRecStress.w32.c", out_dir / "RendererTailRecStress.o",
                          out_dir / "wasm_tailrec_driver.c", out_dir / "wasm_tailrec_driver.o", out_dir / "run_wasm_tailrec.mjs",
                          out_dir / "tailrec_stress_wasm.mjs", out_dir / "tailrec_stress_wasm.wasm", out_dir / "tailrec_stress_wasm.mjs.symbols"])
-    products.extend(out_dir.glob("RendererTailRecStress.olean.*"))
+    products.extend(sorted(out_dir.glob("RendererTailRecStress.olean.*")))
+    products.extend(sorted(out_dir.glob("RendererTailRecStress.ir*")))
     product_binding = {str(p): sha256(p) for p in products}
 
     def execute_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:

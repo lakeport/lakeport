@@ -26,7 +26,11 @@ class TailrecRunnerTests(unittest.TestCase):
             }[mode]
             rows = [f"{prefix}|{field}={label.split(':')[2]}|{case}|ok|ops=1|us=10" for case in cases]
         elif mode == "flat-baseindex":
-            rows = [f"STRESS_BASEINDEX|n={label.split(':')[2]}|upd_us=1|trim_us=2|abs_us=3|leaf_us=4|cat_us=5"]
+            arg = label.split(":")[2]
+            rows = [
+                f"STRESS_FLAT|n={arg}|{case}|ok|ops=1|us=10"
+                for case in ("bi-noop", "bi-text-edit-10pct", "bi-text-edit-100pct", "bi-root-rem-cre-upd-10pct")
+            ] + [f"STRESS_BASEINDEX|n={arg}|upd_us=1|trim_us=2|abs_us=3|leaf_us=4|cat_us=5"]
         elif mode == "compare":
             for n in (100, 500, 1000):
                 for case in ["noop", "text-edit-1", "text-edit-10pct", "text-edit-100pct", "head-to-tail", "del+prepend-10pct"] + (["reverse", "random-42"] if n <= 500 else []):
@@ -43,22 +47,36 @@ class TailrecRunnerTests(unittest.TestCase):
         for label in ("native:adversarial", "wasm:compare:10", "wasm:flat:10000",
                       "native:flat-baseindex:50000", "wasm:deep:5000", "wasm:branch:50"):
             marker = runner.expected_marker(label)
-            self.assertTrue(runner.run_completed(label, {"ok": True, "stdout": self.output_for(label)}))
+            valid = self.output_for(label)
+            self.assertTrue(runner.run_completed(label, {"ok": True, "stdout": valid}))
             for result in ({"ok": True, "stdout": ""},
                            {"ok": True, "stdout": marker + "-wrong"},
                            {"ok": True, "stdout": marker + "\n" + marker},
-                           {"ok": False, "stdout": marker}):
+                           {"ok": True, "stdout": "FAIL: injected error\n" + valid},
+                           {"ok": True, "stdout": valid + "trailing garbage\n"},
+                           {"ok": False, "stdout": valid}):
                 with self.subTest(label=label, result=result):
                     self.assertFalse(runner.run_completed(label, result))
 
     def test_workload_record_omission_duplicate_and_samples_are_rejected(self):
         for label in ("wasm:flat:10000", "wasm:deep:5000", "native:branch:50", "wasm:compare:10", "wasm:flat-baseindex:50000"):
             text = self.output_for(label); lines = text.splitlines()
-            for bad in (runner.expected_marker(label), "\n".join(lines[1:]), text + lines[0] + "\n"):
+            for bad in (runner.expected_marker(label), "\n".join(lines[1:]), text + lines[0] + "\n", "\n".join([lines[0]] + lines) + "\n"):
                 with self.subTest(label=label):
                     self.assertFalse(runner.run_completed(label, {"ok": True, "stdout": bad}))
+        # Mode 5 must reject missing bi-* rows even when STRESS_BASEINDEX + marker are present.
+        bi_lines = self.output_for("wasm:flat-baseindex:50000").splitlines()
+        self.assertFalse(runner.run_completed("wasm:flat-baseindex:50000", {"ok": True, "stdout": "\n".join(bi_lines[-2:]) + "\n"}))
+        # Mode 5 must reject swapped order where STRESS_BASEINDEX is not last before marker.
+        swapped_bi = [bi_lines[-2]] + bi_lines[:-2] + [bi_lines[-1]]
+        self.assertFalse(runner.run_completed("wasm:flat-baseindex:50000", {"ok": True, "stdout": "\n".join(swapped_bi) + "\n"}))
         text = self.output_for("wasm:compare:10")
+        # ops=0 is valid for noop with checksum = 2*(10+1)*(0+1) = 22.
+        noop_zero = text.replace("n=100:noop|ops=1|prior_med_us=10|opt_med_us=2|samples=10|checksum=44",
+                                 "n=100:noop|ops=0|prior_med_us=10|opt_med_us=2|samples=10|checksum=22", 1)
+        self.assertTrue(runner.run_completed("wasm:compare:10", {"ok": True, "stdout": noop_zero}))
         for bad in (text.replace("samples=10", "samples=9", 1), text.replace("prior_us=[10", "prior_us=[-10", 1),
+                    text.replace("prior_us=[10", "prior_us=[10.0", 1), text.replace("opt_us=[2", "opt_us=[true", 1),
                     text.replace("opt_us=[2", "opt_us=[NaN", 1), text.replace("n=100:noop", "n=100:invented", 1),
                     text.replace("checksum=44", "checksum=0", 1), text.replace("prior_med_us=10", "prior_med_us=11", 1)):
             self.assertFalse(runner.run_completed("wasm:compare:10", {"ok": True, "stdout": bad}))
@@ -68,9 +86,14 @@ class TailrecRunnerTests(unittest.TestCase):
             p = Path(td) / "fixture.symbols"
             p.write_text("1:l_private_updatePropsLoop\n2:l_private_trimCheckedLoop\n")
             self.assertEqual(set(runner.verify_repair_symbols(p)["matched_symbols"]), {"updatePropsLoop", "trimCheckedLoop"})
-            for bad in ("", "1:l_updatePropsLoop\n", "garbage updatePropsLoop trimCheckedLoop", "1:updatePropsLoop\n1:trimCheckedLoop\n"):
+            for bad in ("", "1:l_updatePropsLoop\n", "garbage updatePropsLoop trimCheckedLoop",
+                        "1:updatePropsLoop\n1:trimCheckedLoop\n", "01:updatePropsLoop\n1:trimCheckedLoop\n"):
                 p.write_text(bad)
                 with self.assertRaises(ValueError): runner.verify_repair_symbols(p)
+            p.write_text("1:l_private_updatePropsLoop\n2:l_private_trimCheckedLoop\n")
+            sym = Path(td) / "link.symbols"
+            sym.symlink_to(p)
+            with self.assertRaises(ValueError): runner.verify_repair_symbols(sym)
 
     def test_execution_snapshot_binds_lowering_cli_oleans_and_runtime_files(self):
         with tempfile.TemporaryDirectory() as td:
@@ -89,6 +112,7 @@ class TailrecRunnerTests(unittest.TestCase):
                    "webrtDir": str(root / "webrt"), "stdArchive": str(root / "std.a")}
             with mock.patch.object(runner.shutil, "which", return_value=str(root / "compiler")):
                 before = runner.execution_inputs(args, cfg)
+                self.assertEqual(before["resolved_commands"], {"cc": str((root / "compiler").resolve()), "node": str((root / "compiler").resolve())})
                 for name in ("closure/Lower.lean", "cli/M.olean", "std.a", "tc/include/lean/lean.h", "compiler"):
                     p = root / name; p.write_bytes(b"changed")
                     self.assertNotEqual(before, runner.execution_inputs(args, cfg))
@@ -96,6 +120,23 @@ class TailrecRunnerTests(unittest.TestCase):
                 self.assertEqual(before, runner.execution_inputs(args, cfg))
                 (root / "cli/M.olean").unlink()
                 with self.assertRaisesRegex(ValueError, "empty input tree"): runner.execution_inputs(args, cfg)
+
+    def test_execution_env_strips_compiler_linker_loader_and_runtime_overrides(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = {"leanTcDir": str(root / "tc"), "emsdkDir": str(root / "emsdk")}
+            dirty = {key: "poisoned" for key in runner.SANITIZED_ENV_KEYS}
+            dirty["PATH"] = "/usr/bin"
+            dirty["HOME"] = "/home/ubuntu"
+            cleaned = runner.build_execution_env(cfg, root / "out", root / "repo", base_env=dirty)
+            for key in runner.SANITIZED_ENV_KEYS:
+                self.assertNotIn(key, cleaned)
+            self.assertEqual(cleaned["EM_CACHE"], str(root / "out/em-cache"))
+            self.assertEqual(cleaned["TMPDIR"], str(root / "out/tmp"))
+            self.assertEqual(cleaned["EMCC_CORES"], "1")
+            self.assertEqual(cleaned["LEAN_NUM_THREADS"], "1")
+            self.assertEqual(cleaned["LC_ALL"], "C")
+            self.assertTrue(cleaned["PATH"].startswith(f"{root / 'tc/bin'}:{root / 'emsdk/node/16.20.0_64bit/bin'}:"))
 
     def test_private_cache_never_writes_source_and_refuses_unsafe_inputs(self):
         with tempfile.TemporaryDirectory() as td:
@@ -108,6 +149,10 @@ class TailrecRunnerTests(unittest.TestCase):
                 (root / "private/cache.o").write_bytes(b"private compiler write")
                 self.assertEqual(snapshot, runner.tree_hashes(source))
                 with self.assertRaises(ValueError): runner.copy_private_cache(source, root / "private")
+                shm_link = root / "shm-link"
+                shm_link.symlink_to("/dev/shm")
+                with self.assertRaisesRegex(ValueError, "/dev/shm"):
+                    runner.copy_private_cache(source, shm_link / "private-cache")
             with mock.patch.object(runner.shutil, "disk_usage", return_value=type("Usage", (), {"free": 1})()):
                 with self.assertRaisesRegex(ValueError, "10 GiB"): runner.copy_private_cache(source, root / "low-disk")
                 self.assertFalse((root / "low-disk").exists())
@@ -123,22 +168,72 @@ class TailrecRunnerTests(unittest.TestCase):
                 out.append(b if done else b | 128)
                 if done: return bytes(out)
         def section(kind, payload): return bytes([kind]) + leb(len(payload)) + payload
-        def wasm(high=1049600, exports=True, imported=False):
+        def wasm(high=1049600, exports=True, imported=False, mutable_bounds=False, include_mutable_sp_and_tag=False):
             data = b"\0asm\1\0\0\0"
             if imported: data += section(2, b"\1\1m\1g\3\x7f\0")
-            data += section(6, b"\2" + b"\x7f\0\x41" + leb(1024, True) + b"\x0b\x7f\0\x41" + leb(high, True) + b"\x0b")
+            mut = b"\1" if mutable_bounds else b"\0"
+            if include_mutable_sp_and_tag:
+                data += section(13, b"\1\0\0")
+                globals_payload = (
+                    b"\3"
+                    + b"\x7f\1\x41" + leb(high, True) + b"\x0b"
+                    + b"\x7f" + mut + b"\x41" + leb(1024, True) + b"\x0b"
+                    + b"\x7f" + mut + b"\x41" + leb(high, True) + b"\x0b"
+                )
+                export_base = 1
+            else:
+                globals_payload = (
+                    b"\2"
+                    + b"\x7f" + mut + b"\x41" + leb(1024, True) + b"\x0b"
+                    + b"\x7f" + mut + b"\x41" + leb(high, True) + b"\x0b"
+                )
+                export_base = 0
+            data += section(6, globals_payload)
             if exports:
                 payload = b"\2"
                 for i, name in enumerate((b"__stack_low", b"__stack_high")):
-                    payload += leb(len(name)) + name + b"\3" + leb(i)
+                    payload += leb(len(name)) + name + b"\3" + leb(export_base + i)
                 data += section(7, payload)
             return data
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "fixture.wasm"; path.write_bytes(wasm())
             self.assertEqual(runner.verify_wasm_stack(path, 1048576)["verified_stack_size_bytes"], 1048576)
-            for bad in (wasm(high=1049599), wasm(exports=False), wasm(imported=True), wasm()[:-1], b"invalid"):
+            # Realistic Emscripten shape: mutable __stack_pointer at global 0 + Tag section 13 + immutable bounds at 1,2.
+            path.write_bytes(wasm(include_mutable_sp_and_tag=True))
+            self.assertEqual(runner.verify_wasm_stack(path, 1048576)["verified_stack_size_bytes"], 1048576)
+            # Non-positive expected stack size rejected.
+            with self.assertRaises(ValueError): runner.verify_wasm_stack(path, 0)
+            # Malformed/adversarial Wasm inputs must all fail closed.
+            unknown_sec = wasm() + section(200, b"")
+            bad_u32_leb = b"\0asm\1\0\0\0" + section(6, b"\x80\x80\x80\x80\x10")
+            bad_i32_leb = (
+                b"\0asm\1\0\0\0"
+                + section(6, b"\2\x7f\0\x41\x80\x80\x80\x80\x08\x0b\x7f\0\x41" + leb(1049600, True) + b"\x0b")
+                + section(7, b"\2\x0b__stack_low\3\0\x0c__stack_high\3\1")
+            )
+            bad_table_elem = b"\0asm\1\0\0\0" + section(2, b"\1\1m\1t\1\x7f\0\1") + wasm()[8:]
+            bad_table_flags = b"\0asm\1\0\0\0" + section(2, b"\1\1m\1t\1\x70\3\1\2") + wasm()[8:]
+            bad_export_kind = (
+                b"\0asm\1\0\0\0"
+                + section(6, b"\2\x7f\0\x41" + leb(1024, True) + b"\x0b\x7f\0\x41" + leb(1049600, True) + b"\x0b")
+                + section(7, b"\3\1x\5\0\x0b__stack_low\3\0\x0c__stack_high\3\1")
+            )
+            for name, bad in (
+                ("short-stack", wasm(high=1049599)),
+                ("no-exports", wasm(exports=False)),
+                ("imported-global", wasm(imported=True)),
+                ("mutable-bounds", wasm(mutable_bounds=True)),
+                ("truncated", wasm()[:-1]),
+                ("invalid-magic", b"invalid"),
+                ("unknown-section", unknown_sec),
+                ("bad-u32-leb", bad_u32_leb),
+                ("bad-i32-leb", bad_i32_leb),
+                ("bad-table-elem", bad_table_elem),
+                ("bad-table-flags", bad_table_flags),
+                ("bad-export-kind", bad_export_kind),
+            ):
                 path.write_bytes(bad)
-                with self.subTest(bad=bad[-20:]), self.assertRaises(ValueError): runner.verify_wasm_stack(path, 1048576)
+                with self.subTest(case=name), self.assertRaises(ValueError): runner.verify_wasm_stack(path, 1048576)
 
     def test_shared_memory_symlink_and_invalid_limits_refused_before_output(self):
         with tempfile.TemporaryDirectory() as td:

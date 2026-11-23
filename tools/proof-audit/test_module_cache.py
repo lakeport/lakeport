@@ -76,14 +76,38 @@ class ModuleCacheTests(unittest.TestCase):
             if str(source).endswith('.private'): Path(target).write_bytes(b'changed during copy')
         with patch.object(audit.shutil, 'copy2', side_effect=corrupt):
             self.assertIsNone(self.borrow())
-        dest = self.a._olean_path('M'); dest.unlink()
+        dest = self.a._olean_path('M')
+        self.assertFalse(any(p.exists() for p in audit.module_artifact_candidates(dest).values()))
+        self.assertFalse(Path(str(dest) + '.audit_meta.json').exists())
         victim = self.root / 'victim'; victim.write_bytes(b'preserved')
         dest.symlink_to(victim)
         self.assertIsNone(self.borrow())
         self.assertEqual(victim.read_bytes(), b'preserved')
+        dest.unlink()
+        # Symlink on metadata or a later companion must fail before copying any artifact.
+        dest_meta = Path(str(dest) + '.audit_meta.json')
+        dest_meta.symlink_to(victim)
+        self.assertIsNone(self.borrow())
+        self.assertFalse(any(p.exists() for p in audit.module_artifact_candidates(dest).values()))
+        self.assertEqual(victim.read_bytes(), b'preserved')
+        dest_meta.unlink()
+        # Non-regular destination entry (directory) must not receive copied files inside it.
+        priv_dir = Path(str(dest) + '.private'); priv_dir.mkdir()
+        self.assertIsNone(self.borrow())
+        self.assertEqual(list(priv_dir.iterdir()), [])
+        self.assertFalse(dest.exists())
+        priv_dir.rmdir()
+        # Self-borrow must return None without deleting source artifacts.
+        self.a.borrow_olean_dir = self.a.olean_dir
+        self.write_artifacts(dest, True, b'self')
+        dig = audit.module_artifact_digests(dest, True)
+        dest_meta.write_text(json.dumps({'schema': audit.MODULE_CACHE_SCHEMA, 'build_key': 'expected',
+                                         'olean_sha256': dig['olean'], 'module_artifacts_sha256': dig}))
+        self.assertIsNone(self.borrow())
+        self.assertEqual(audit.module_artifact_digests(dest, True), dig)
 
-    def add_module(self, name, *, split=True, imports=()):
-        src = self.root / f'{name}.lean'; src.write_text('-- synthetic source, never compiled\n')
+    def add_module(self, name, *, split=True, imports=(), source='-- synthetic source, never compiled\n'):
+        src = self.root / f'{name}.lean'; src.write_text(source)
         self.a.mod_info[name] = {'abs_path': src, 'sha256': audit.sha256_file(src),
                                  'path': src.name, 'is_split_module': split, 'imports': list(imports)}
 
@@ -129,6 +153,94 @@ class ModuleCacheTests(unittest.TestCase):
         new = json.loads(meta_path.read_text())
         self.assertEqual(old['dep_olean_sha256'], new['dep_olean_sha256'])
         self.assertNotEqual(old['build_key'], new['build_key'])
+
+    def test_transitive_dependency_change_invalidates_parent_despite_identical_mid_outputs(self):
+        self.add_module('Base', source='-- base v1\n')
+        self.add_module('Mid', imports=['Base'], source='import Base\n')
+        self.add_module('Parent', imports=['Mid'], source='import Mid\n')
+        base_payload = [b'base-v1']
+        rebuilt = []
+        def stable_mid_compile(cmd, *args, **kwargs):
+            output = Path(cmd[cmd.index('-o') + 1])
+            mod = output.stem
+            rebuilt.append(mod)
+            payload = base_payload[0] if mod == 'Base' else b'identical-' + mod.encode()
+            self.write_artifacts(output, True, payload)
+            return {'ok': True, 'rc': 0, 'wall_s': 0.01, 'peak_rss_mb': 1, 'stderr': '', 'stdout': ''}
+        with patch.object(audit, 'check_resource_guard'), \
+             patch.object(audit, '_wrap_flock_nonblocking', side_effect=lambda cmd: cmd), \
+             patch.object(audit, 'run_bounded', side_effect=stable_mid_compile):
+            first = self.a.compile_module('Parent')
+        self.assertEqual(rebuilt, ['Base', 'Mid', 'Parent'])
+        rebuilt.clear()
+        # Mutate Base so Mid rebuilds with byte-identical artifacts; Parent must still miss cache.
+        self.add_module('Base', source='-- base v2\n')
+        base_payload[0] = b'base-v2'
+        self.a.compiled_ok.clear()
+        with patch.object(audit, 'check_resource_guard'), \
+             patch.object(audit, '_wrap_flock_nonblocking', side_effect=lambda cmd: cmd), \
+             patch.object(audit, 'run_bounded', side_effect=stable_mid_compile):
+            second = self.a.compile_module('Parent')
+        self.assertEqual(rebuilt, ['Base', 'Mid', 'Parent'])
+        self.assertFalse(second['cached'])
+        self.assertNotEqual(first['build_key'], second['build_key'])
+
+    def test_same_run_memo_rechecks_transitive_artifacts_and_source(self):
+        self.add_module('Base')
+        self.add_module('Mid', imports=['Base'])
+        self.add_module('Parent', imports=['Mid'])
+        self.compile('Mid')
+        # Tamper transitive dependency private artifact while Mid is memoized.
+        priv = Path(str(self.a._olean_path('Base')) + '.private')
+        orig_priv = priv.read_bytes()
+        priv.write_bytes(b'corrupted-transitive-private')
+        with self.assertRaisesRegex(RuntimeError, 'changed during audit'):
+            self.compile('Parent')
+        priv.write_bytes(orig_priv)
+        # Mutate memoized Mid source file on disk while Mid is memoized.
+        mid_src = self.a.mod_info['Mid']['abs_path']
+        mid_src.write_text('-- mutated after memo\n')
+        with self.assertRaisesRegex(RuntimeError, 'Source file changed during audit'):
+            self.compile('Parent')
+
+    def test_stale_companions_cleared_before_recompile_and_split_transition(self):
+        self.add_module('M', split=True, source='-- split v1\n')
+        self.compile('M')
+        # Source changes; partial compiler writes only .olean -> stale companions must NOT be reused!
+        self.add_module('M', split=True, source='-- split v2\n')
+        self.a.compiled_ok.clear()
+        ole = self.a._olean_path('M')
+        def partial(*args, **kwargs):
+            ole.write_bytes(b'new-olean-only')
+            return {'ok': True, 'rc': 0, 'wall_s': 0.01, 'peak_rss_mb': 1, 'stderr': '', 'stdout': ''}
+        with patch.object(audit, 'check_resource_guard'), \
+             patch.object(audit, '_wrap_flock_nonblocking', side_effect=lambda x: x), \
+             patch.object(audit, 'run_bounded', side_effect=partial), \
+             self.assertRaisesRegex(ValueError, 'incomplete'):
+            self.a.compile_module('M')
+        self.assertFalse(any(p.exists() for p in audit.module_artifact_candidates(ole).values()))
+        self.assertFalse(Path(str(ole) + '.audit_meta.json').exists())
+        # Rebuild as split, then transition to non-split: stale companions must be cleared cleanly.
+        self.compile('M')
+        self.add_module('M', split=False, source='-- non-split v3\n')
+        self.a.compiled_ok.clear()
+        rebuilt, calls = self.compile('M')
+        self.assertEqual(calls, 1)
+        self.assertEqual(set(rebuilt['module_artifacts_sha256']), {'olean'})
+        # Failed compile cleans up any partial output and leaves no stale artifacts.
+        self.add_module('M', split=False, source='-- failing v4\n')
+        self.a.compiled_ok.clear()
+        def fail_after_write(*args, **kwargs):
+            ole.write_bytes(b'partial-failed')
+            return {'ok': False, 'rc': 1, 'killed_reason': None, 'budget_refused': False, 'lock_busy': False,
+                    'wall_s': 0.01, 'peak_rss_mb': 1, 'stderr': 'err', 'stdout': ''}
+        with patch.object(audit, 'check_resource_guard'), \
+             patch.object(audit, '_wrap_flock_nonblocking', side_effect=lambda x: x), \
+             patch.object(audit, 'run_bounded', side_effect=fail_after_write):
+            failed = self.a.compile_module('M')
+        self.assertFalse(failed['ok'])
+        self.assertFalse(ole.exists())
+        self.assertFalse(Path(str(ole) + '.audit_meta.json').exists())
 
     def test_non_split_stray_companions_and_partial_compiler_outputs_refused(self):
         ole = self.a._olean_path('M'); self.write_artifacts(ole, False)

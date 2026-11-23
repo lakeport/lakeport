@@ -566,6 +566,8 @@ class ProofAuditor:
         # Refuse canonical shared-memory paths before creating any artifact directories.
         require_disk_backed_path(cache_dir)
         require_disk_backed_path(evidence_dir)
+        if borrow_olean_dir is not None:
+            require_disk_backed_path(borrow_olean_dir)
         self.tc_dir = tc_dir
         self.cache_dir = cache_dir
         self.evidence_dir = evidence_dir
@@ -670,6 +672,39 @@ class ProofAuditor:
             dfs(m)
         return order
 
+    def _clear_module_outputs(self, ole: pathlib.Path, meta_path: pathlib.Path) -> None:
+        targets = [meta_path, *module_artifact_candidates(ole).values()]
+        for path in targets:
+            if path.is_symlink():
+                raise ValueError(f"symlinked compiler output refused: {path}")
+            if path.exists() and not path.is_file():
+                raise ValueError(f"non-regular compiler output refused: {path}")
+        for path in targets:
+            if path.exists():
+                path.unlink()
+
+    def _cleanup_regular_outputs(self, ole: pathlib.Path, meta_path: pathlib.Path) -> None:
+        for path in [meta_path, *module_artifact_candidates(ole).values()]:
+            if not path.is_symlink() and path.is_file():
+                path.unlink(missing_ok=True)
+
+    def _verify_memoized(self, mod: str, seen: set[str]) -> None:
+        if mod in seen:
+            return
+        seen.add(mod)
+        info = self.mod_info[mod]
+        result = self.compiled_ok[mod]
+        if sha256_file(info["abs_path"]) != result["source_sha256"]:
+            raise RuntimeError(f"Source file changed during audit: {info['path']}")
+        actual = module_artifact_digests(self._olean_path(mod), bool(info.get("is_split_module")))
+        if result.get("module_artifacts_sha256") != actual:
+            raise RuntimeError(f"Compiled module artifacts changed during audit: {mod}")
+        for imp in info["imports"]:
+            if imp in self.mod_info:
+                if imp not in self.compiled_ok:
+                    raise RuntimeError(f"Memoized module missing dependency record: {mod} -> {imp}")
+                self._verify_memoized(imp, seen)
+
     def _try_borrow_olean(
         self,
         mod: str,
@@ -686,35 +721,44 @@ class ProofAuditor:
         b_meta = pathlib.Path(str(b_ole) + ".audit_meta.json")
         if b_meta.is_symlink() or not b_meta.is_file():
             return None
+        if b_ole.resolve() == dest_ole.resolve():
+            return None
+        copied = False
         try:
             cached = json.loads(b_meta.read_text(encoding="utf-8"))
-            if cached.get("schema") != MODULE_CACHE_SCHEMA or cached.get("build_key") != expected_key:
+            if (
+                not isinstance(cached, dict)
+                or cached.get("schema") != MODULE_CACHE_SCHEMA
+                or cached.get("build_key") != expected_key
+            ):
                 return None
+            src_paths = module_artifact_paths(b_ole, is_split)
             artifacts = module_artifact_digests(b_ole, is_split)
             if artifacts != cached.get("module_artifacts_sha256") or artifacts["olean"] != cached.get("olean_sha256"):
                 return None
-            dest_ole.parent.mkdir(parents=True, exist_ok=True)
-            # Refuse destination symlinks before copy2 can follow them.
-            for src in module_artifact_paths(b_ole, is_split).values():
-                dest = dest_ole.parent / src.name
-                if dest.is_symlink():
+            dest_candidates = module_artifact_candidates(dest_ole)
+            # Refuse any destination symlink or non-regular entry before modifying anything.
+            for path in [dest_meta, *dest_candidates.values()]:
+                if path.is_symlink() or (path.exists() and not path.is_file()):
                     return None
-                shutil.copy2(src, dest)
-            if module_artifact_digests(dest_ole, is_split) != artifacts:
-                return None
-            if dest_meta.is_symlink():
+            dest_ole.parent.mkdir(parents=True, exist_ok=True)
+            self._clear_module_outputs(dest_ole, dest_meta)
+            copied = True
+            for role, src in src_paths.items():
+                shutil.copy2(src, dest_candidates[role])
+            if module_artifact_digests(dest_ole, is_split) != artifacts or dest_meta.is_symlink():
+                self._cleanup_regular_outputs(dest_ole, dest_meta)
                 return None
             dest_meta.write_text(json.dumps(cached, indent=2) + "\n", encoding="utf-8")
             return cached
         except Exception:
+            if copied:
+                self._cleanup_regular_outputs(dest_ole, dest_meta)
             return None
 
     def compile_module(self, mod: str) -> dict[str, Any]:
         if mod in self.compiled_ok:
-            result = self.compiled_ok[mod]
-            actual = module_artifact_digests(self._olean_path(mod), bool(self.mod_info[mod].get("is_split_module")))
-            if result.get("module_artifacts_sha256") != actual:
-                raise RuntimeError(f"Compiled module artifacts changed during audit: {mod}")
+            self._verify_memoized(mod, set())
             return self.compiled_ok[mod]
         if mod in self.compile_failed:
             return self.compile_failed[mod]
@@ -728,6 +772,7 @@ class ProofAuditor:
         # Compile repo-internal dependencies first
         dep_shas: dict[str, str] = {}
         dep_artifacts: dict[str, dict[str, str]] = {}
+        dep_build_keys: dict[str, str] = {}
         for imp in info["imports"]:
             if imp in self.mod_info:
                 dep_res = self.compile_module(imp)
@@ -745,6 +790,7 @@ class ProofAuditor:
                     return res
                 dep_shas[imp] = dep_res["olean_sha256"]
                 dep_artifacts[imp] = dep_res["module_artifacts_sha256"]
+                dep_build_keys[imp] = dep_res["build_key"]
 
         ole = self._olean_path(mod)
         meta_path = pathlib.Path(str(ole) + ".audit_meta.json")
@@ -757,13 +803,15 @@ class ProofAuditor:
                 "lean_sha256": self.lean_sha,
                 "dep_olean_sha256": dep_shas,
                 "dep_artifacts_sha256": dep_artifacts,
+                "dep_build_keys": dep_build_keys,
             }
         )
         if meta_path.is_file() and not meta_path.is_symlink():
             try:
                 cached = json.loads(meta_path.read_text(encoding="utf-8"))
                 if (
-                    cached.get("schema") == MODULE_CACHE_SCHEMA
+                    isinstance(cached, dict)
+                    and cached.get("schema") == MODULE_CACHE_SCHEMA
                     and cached.get("build_key") == expected_key
                     and module_artifact_digests(ole, is_split) == cached.get("module_artifacts_sha256")
                     and cached["module_artifacts_sha256"]["olean"] == cached.get("olean_sha256")
@@ -772,6 +820,7 @@ class ProofAuditor:
                         "module": mod,
                         "path": info["path"],
                         "source_sha256": src_sha,
+                        "build_key": expected_key,
                         "olean_sha256": cached["olean_sha256"],
                         "module_artifacts_sha256": cached["module_artifacts_sha256"],
                         "ok": True,
@@ -791,6 +840,7 @@ class ProofAuditor:
                 "module": mod,
                 "path": info["path"],
                 "source_sha256": src_sha,
+                "build_key": expected_key,
                 "olean_sha256": borrowed["olean_sha256"],
                 "module_artifacts_sha256": borrowed["module_artifacts_sha256"],
                 "ok": True,
@@ -804,9 +854,7 @@ class ProofAuditor:
 
         check_resource_guard(self.baseline_oom_kill, disk_probe_dir=self.cache_dir)
         ole.parent.mkdir(parents=True, exist_ok=True)
-        for path in [meta_path, *module_artifact_candidates(ole).values()]:
-            if path.is_symlink():
-                raise ValueError(f"symlinked compiler output refused: {path}")
+        self._clear_module_outputs(ole, meta_path)
         root_dir = self._module_root_dir(mod, src)
         # Lock protocol: acquire pure-compile.lock then lean-build.lock via non-blocking flock
         cmd = _wrap_flock_nonblocking(
@@ -831,9 +879,11 @@ class ProofAuditor:
 
         # Verify source did not change during compilation
         if sha256_file(src) != src_sha:
+            self._cleanup_regular_outputs(ole, meta_path)
             raise RuntimeError(f"Source file mutated during compilation: {info['path']}")
 
         if not run_res["ok"] or not ole.exists():
+            self._cleanup_regular_outputs(ole, meta_path)
             status = (
                 "lock_busy_refused"
                 if run_res.get("lock_busy")
@@ -861,9 +911,14 @@ class ProofAuditor:
             self.compile_failed[mod] = res
             return res
 
-        artifacts = module_artifact_digests(ole, is_split)
+        try:
+            artifacts = module_artifact_digests(ole, is_split)
+        except Exception:
+            self._cleanup_regular_outputs(ole, meta_path)
+            raise
         ole_sha = artifacts["olean"]
         if meta_path.is_symlink():
+            self._cleanup_regular_outputs(ole, meta_path)
             raise ValueError(f"symlinked module metadata refused: {meta_path}")
         meta_path.write_text(
             json.dumps(
@@ -877,6 +932,7 @@ class ProofAuditor:
                     "module_artifacts_sha256": artifacts,
                     "dep_olean_sha256": dep_shas,
                     "dep_artifacts_sha256": dep_artifacts,
+                    "dep_build_keys": dep_build_keys,
                     "compiled_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 },
                 indent=2,
@@ -888,6 +944,7 @@ class ProofAuditor:
             "module": mod,
             "path": info["path"],
             "source_sha256": src_sha,
+            "build_key": expected_key,
             "olean_sha256": ole_sha,
             "module_artifacts_sha256": artifacts,
             "ok": True,
@@ -1870,6 +1927,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         require_disk_backed_path(args.cache_dir)
         require_disk_backed_path(args.evidence_dir)
+        if args.borrow_olean_dir is not None:
+            require_disk_backed_path(args.borrow_olean_dir)
         preflight = check_resource_guard(None, disk_probe_dir=args.cache_dir)
         auditor = ProofAuditor(
             tc_dir=args.toolchain,
