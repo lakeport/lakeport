@@ -129,3 +129,11 @@ Per parent compiler-wave coordination, after `task-149` settled and Tests 1–5 
   - Replacing `toolchains/runtime` symlink, `toolchains/repo` symlink, and `toolchains/toolchain.json` is three POSIX rename operations wrapped by `.runtime-tx-journal.json`, rollback on error, and crash-journal recovery on next run — not a single kernel transaction.
 - **Platform scope**:
   - Packaging and runtime bootstrap were executed on `linux-x64` only. `darwin-arm64`, `darwin-x64`, and `linux-arm64` runtime bundles were not packaged or executed on those host OSes, and `win32-*` honestly reports `os_action_required`.
+
+## Parent integration review — candidate remains unpromoted
+
+The audit branch integrates `9f809d65` as a review candidate, not final acceptance. Its final source after the pure reduction refactor, kernel proof suite, and isolated fresh-project check/build remain unrun until a coordinated compiler wave and coherent current SDK are available. Earlier tests used the separately identified pre-refactor binary.
+
+Parent source review identified follow-up transaction questions: crash recovery catches individual restoration failures and then deletes the journal; recovery runs under the setup-prefix lock before acquiring the canonical compile-lock pair; previous absent runtime/repo/config states are not fully represented or restored in every path. These require fault-injection acceptance before promotion. Archive `!<arch>` magic alone establishes a container format, not the actual Wasm object target or complete linkability.
+
+The embedded `runtime-bundle-contract.json` is also a CLI build input. Parent integration now hashes it for incremental `Setup` invalidation and includes it in the native build receipt's source closure. [The recording-compiler fixture](../../packages/lakeport-cli/tests/test_embedded_contract_build.py) executes the production Lean-stage body and verifies cold/unchanged builds, changed contract bytes with preserved timestamp, failed compile without stamp publication, and downstream rebuild. This fixture does not execute Lean or link a CLI. The observed build-capture recipe already hashes the full `src` directory, including JSON.

@@ -150,11 +150,24 @@ run_build() {
     local olean="$BUILD_DIR/olean/LakeportCli/$MOD.olean"
     local cfile="$BUILD_DIR/c/$MOD.c"
     mkdir -p "$(dirname "$olean")" "$(dirname "$cfile")" "$(dirname "$BUILD_DIR/obj/$MOD.o")"
-    if [[ "$any_rebuilt" == "1" ]] || [[ ! -f "$olean" ]] || [[ ! -f "$cfile" ]] || [[ "$src" -nt "$olean" ]]; then
+    # Setup embeds this JSON at compile time; its bytes are a build input too.
+    local contract_changed=0
+    local contract_sha=""
+    local contract_stamp="$BUILD_DIR/olean/LakeportCli/Setup.contract.sha256"
+    if [[ "$MOD" == "Setup" ]]; then
+      contract_sha=$(sha256_file "$CLI_DIR/src/LakeportCli/runtime-bundle-contract.json")
+      if [[ ! -f "$contract_stamp" ]] || [[ "$(cat "$contract_stamp")" != "$contract_sha" ]]; then
+        contract_changed=1
+      fi
+    fi
+    if [[ "$any_rebuilt" == "1" ]] || [[ "$contract_changed" == "1" ]] || [[ ! -f "$olean" ]] || [[ ! -f "$cfile" ]] || [[ "$src" -nt "$olean" ]]; then
       LEAN_PATH="$BUILD_DIR/olean" "$TC/bin/lean" -j1 --root="$CLI_DIR/src" \
         -o "$olean" \
         -c "$cfile" \
         "$src"
+      if [[ "$MOD" == "Setup" ]]; then
+        printf '%s\n' "$contract_sha" > "$contract_stamp"
+      fi
       any_rebuilt=1
     fi
   done
@@ -295,6 +308,7 @@ for mod in modules:
     source_closure[str(p.relative_to(repo_root))] = sha256_file(p)
 for extra in [
     cli_dir / "src" / "Main.lean",
+    cli_dir / "src" / "LakeportCli" / "runtime-bundle-contract.json",
     cli_dir / "c" / "cli_ffi.c",
     cli_dir / "build.sh",
     cli_dir / "build.ps1",

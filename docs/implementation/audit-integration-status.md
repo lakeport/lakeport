@@ -54,7 +54,7 @@ The [fresh web re-acceptance](web-wasm-browser-hmr-reacceptance.md) records 146 
 
 ## Managed runtime bootstrap remains a separate gate
 
-The [managed setup reproductions](managed-runtime-bootstrap-findings.md) show that the actual CLI still plans the old release route and accepts a checksum-valid incomplete runtime archive as installed, replacing prior owned-prefix state. This is separate from the merged shell/PowerShell installer repair. Runtime bundle completeness, portable SDK binding and rollback require repair before fresh-machine setup can be called accepted.
+The [managed setup reproductions](managed-runtime-bootstrap-findings.md) show that the actual CLI still plans the old release route and accepts a checksum-valid incomplete runtime archive as installed, replacing prior owned-prefix state. This is separate from the merged shell/PowerShell installer repair. The [managed runtime candidate](managed-runtime-bootstrap-repair.md) now adds a shared bundle-v2 contract, strict release routing/checksums/layout, portable SDK packaging and staged activation. It is integrated for review only: final refactored-source compilation, proof replay, fault-injected crash recovery and isolated fresh-project check/build remain pending. Parent review found recovery/journal and compile-lock gaps; fresh-machine setup is not yet accepted.
 
 ## Storage compatibility finding and repair under review
 
