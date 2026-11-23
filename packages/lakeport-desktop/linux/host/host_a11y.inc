@@ -65,6 +65,21 @@ static bool host_a11y_parse_double(const char *s, double *out) {
     return true;
 }
 
+/* Strictly parse integer ARIA heading level in 1..6 (rejects fractions, trailing text, signs). */
+static bool host_a11y_parse_heading_level(const char *s, uint32_t *out) {
+    if (!s || !out) return false;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p && isspace(*p)) p++;
+    if (*p == '+') p++;
+    if (!(*p >= '1' && *p <= '6')) return false;
+    uint32_t level = (uint32_t)(*p - '0');
+    p++;
+    while (*p && isspace(*p)) p++;
+    if (*p != '\0') return false;
+    *out = level;
+    return true;
+}
+
 /* Map canonical Core.AriaRole ordinal (0..66, matching semantic_aria_roles) to GtkAccessibleRole */
 static GtkAccessibleRole host_a11y_map_aria_role(uint32_t role_tag) {
     switch (role_tag) {
@@ -296,13 +311,13 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
         else if (mn->kind == LP_NODE_TEXT) out->role = GTK_ACCESSIBLE_ROLE_LABEL;
     }
 
-    if (out->role == GTK_ACCESSIBLE_ROLE_HEADING && out->heading_level == 0) {
+    if (out->role == GTK_ACCESSIBLE_ROLE_HEADING) {
         const char *alev = mn->element ? lp_element_attr(mn->element, "aria-level") : NULL;
-        double dlev = 0.0;
-        if (host_a11y_parse_double(alev, &dlev) && dlev >= 1.0 && dlev <= 6.0 &&
-            dlev == (double)(uint32_t)dlev) {
-            out->heading_level = (uint32_t)dlev;
-        } else if (has_ckind) {
+        if (!alev && mn->style) alev = lp_node_style_attr(mn->style, "aria-level");
+        uint32_t explicit_level = 0;
+        if (host_a11y_parse_heading_level(alev, &explicit_level)) {
+            out->heading_level = explicit_level;
+        } else if (out->heading_level == 0 && has_ckind) {
             uint32_t canonical_tag = 0;
             if (lp_element_value_tag(lp_element_value_at(content, 1), &canonical_tag)) {
                 out->heading_level = host_a11y_canonical_heading_level(ckind, canonical_tag);
@@ -341,7 +356,8 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
             const char *smax = lp_element_attr(mn->element, "max");
             if (host_a11y_parse_double(smin, &out->val_min)) out->has_val_min = true;
             if (host_a11y_parse_double(smax, &out->val_max)) out->has_val_max = true;
-            if ((out->has_val_min || out->has_val_max || out->role == GTK_ACCESSIBLE_ROLE_SLIDER ||
+            if (!host_input_is_password(mn) &&
+                (out->has_val_min || out->has_val_max || out->role == GTK_ACCESSIBLE_ROLE_SLIDER ||
                  out->role == GTK_ACCESSIBLE_ROLE_SPIN_BUTTON || out->role == GTK_ACCESSIBLE_ROLE_PROGRESS_BAR) &&
                 mn->value && host_a11y_parse_double(mn->value, &out->val_now)) {
                 out->has_val_now = true;
@@ -471,9 +487,13 @@ static void host_a11y_apply_to_accessible(GtkAccessible *acc, const HostA11yInfo
                                    -1);
     if (info->placeholder[0]) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_PLACEHOLDER, info->placeholder, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_PLACEHOLDER);
     }
     if (info->heading_level > 0) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_LEVEL, (int)info->heading_level, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_LEVEL);
     }
     if (info->required) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_REQUIRED, TRUE, -1);
@@ -487,18 +507,28 @@ static void host_a11y_apply_to_accessible(GtkAccessible *acc, const HostA11yInfo
     }
     if (info->multiline) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, TRUE, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE);
     }
     if (info->modal) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_MODAL, TRUE, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_MODAL);
     }
     if (info->has_val_now) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, info->val_now, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_NOW);
     }
     if (info->has_val_min) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, info->val_min, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_MIN);
     }
     if (info->has_val_max) {
         gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, info->val_max, -1);
+    } else {
+        gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX);
     }
 
     gtk_accessible_update_state(acc,
@@ -614,10 +644,12 @@ static void host_sync_a11y_tree(HostApp *app) {
         host_a11y_extract_info(mirror, mn, n, &info);
         if (!info.include_in_tree) continue;
 
-        /* If a native GTK4 input widget is mounted for this node, update it directly (no duplicate proxy) */
+        /* If a native GTK4 input widget is mounted for this node, update its exposed
+         * accessible surface directly (LpPasswordSurface for password, editor otherwise). */
         HostNativeInputInst *ni = host_native_input_find(app, n->id);
-        if (ni && ni->editor) {
-            host_a11y_apply_to_accessible(GTK_ACCESSIBLE(ni->editor), &info);
+        if (ni && (ni->accessible || ni->editor)) {
+            GtkWidget *acc_w = ni->accessible ? ni->accessible : ni->editor;
+            host_a11y_apply_to_accessible(GTK_ACCESSIBLE(acc_w), &info);
             continue;
         }
 
@@ -788,14 +820,12 @@ static void host_a11y_sync_focus(HostApp *app) {
                                     GTK_ACCESSIBLE_STATE_DISABLED,
                                     info.disabled ? TRUE : FALSE,
                                     -1);
-        if (n && n->id >= 0) {
-            HostA11yProxy *p = host_a11y_find_proxy(app, (uint32_t)n->id);
-            if (p && p->widget) {
-                gtk_accessible_update_relation(GTK_ACCESSIBLE(app->drawing_area),
-                                               GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT,
-                                               GTK_ACCESSIBLE(p->widget),
-                                               -1);
-            }
+        HostA11yProxy *p = (n && n->id >= 0) ? host_a11y_find_proxy(app, (uint32_t)n->id) : NULL;
+        if (p && p->widget) {
+            gtk_accessible_update_relation(GTK_ACCESSIBLE(app->drawing_area),
+                                           GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT,
+                                           GTK_ACCESSIBLE(p->widget),
+                                           -1);
         } else {
             gtk_accessible_reset_relation(GTK_ACCESSIBLE(app->drawing_area),
                                           GTK_ACCESSIBLE_RELATION_ACTIVE_DESCENDANT);

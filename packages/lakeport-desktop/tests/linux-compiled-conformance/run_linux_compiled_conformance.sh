@@ -106,6 +106,7 @@ for k, want in rcpt["tools_sha256"].items():
             raise SystemExit(f"Toolchain SHA-256 mismatch for {p}: expected {want}, got {got}")
 print("Verified 219-module Linux closure receipt, archive, App.c, LakeportAppRoot.c, bundle.lpcss, layout_native.c, and toolchain.")
 PY
+python3 -m unittest -v "$FIXTURE_DIR/test_password_accessibility_gate.py"
 
 echo "=== [3/6] Compiling Compiled-Lean Objects & Linux GTK4 Host (1 job at a time, -Wall -Wextra -Werror on owned C) ==="
 read -r -a GTK_CFLAGS <<< "$(pkg-config --cflags gtk4 pangocairo pangoft2 cairo fontconfig)"

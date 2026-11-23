@@ -833,7 +833,7 @@ static gboolean on_gtk_im_retrieve_surrounding(GtkIMContext *ctx, gpointer user_
     if (!host_reader.held) return FALSE;
     if (app->inter.focus_id < 0) return FALSE;
     LpMirrorNode *mn = lp_mirror_get(host_mirror(app), (uint32_t)app->inter.focus_id);
-    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled) return FALSE;
+    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled || host_input_is_password(mn)) return FALSE;
     const char *cur = mn->value ? mn->value : "";
     host_edit_sync_for_node(app, mn->id, cur);
     gtk_im_context_set_surrounding_with_selection(ctx, cur, (int)strlen(cur),
@@ -849,7 +849,7 @@ static gboolean on_gtk_im_delete_surrounding(GtkIMContext *ctx, gint offset, gin
     if (!host_reader.held) return FALSE;
     if (app->inter.focus_id < 0) return FALSE;
     LpMirrorNode *mn = lp_mirror_get(host_mirror(app), (uint32_t)app->inter.focus_id);
-    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled) return FALSE;
+    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled || host_input_is_readonly(mn)) return FALSE;
     const char *cur = mn->value ? mn->value : "";
     host_edit_sync_for_node(app, mn->id, cur);
     size_t start = app->edit_cursor;

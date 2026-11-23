@@ -22,7 +22,7 @@ from PIL import Image
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
+from gi.repository import Atspi, GLib
 
 
 class _XImage(ctypes.Structure):
@@ -161,6 +161,228 @@ def require_redacted_password_accessibility(node, secret: str) -> dict:
     if any(secret in value for value in (name, description, text) if value is not None):
         raise AssertionError("Password plaintext exposed through AT-SPI name, description or Text.GetText")
     return {"name": name, "description": description, "text_interface_exposed": text_iface is not None}
+
+
+def require_deep_redacted_password_accessibility(
+    node,
+    secret: str,
+    expected_len: int | None = None,
+    mask_char: str = "\u2022",
+) -> dict:
+    """Deep password confidentiality gate over all AT-SPI Text/EditableText/Component surfaces.
+
+    Does not suppress AT-SPI exceptions: any query failure is inconclusive and fails.
+    """
+    base = require_redacted_password_accessibility(node, secret)
+
+    child_count = node.get_child_count()
+    if child_count != 0:
+        raise AssertionError(
+            f"Password accessible must not expose internal child accessibles (child_count={child_count})"
+        )
+
+    editable_iface = node.get_editable_text_iface()
+    if editable_iface is not None:
+        raise AssertionError(
+            "Password accessible must not expose AT-SPI EditableText (CopyText/CutText bypass risk)"
+        )
+
+    text_iface = node.get_text_iface()
+    subranges_checked = []
+    granularities_checked = []
+    char_count = 0
+    caret_offset = 0
+    n_selections = 0
+    selection = None
+    attrs_checked = False
+    component_hit_checked = False
+
+    if text_iface is not None:
+        char_count = Atspi.Text.get_character_count(text_iface)
+        if not isinstance(char_count, int) or char_count < 0:
+            raise AssertionError(f"Invalid password character count: {char_count!r}")
+        if expected_len is not None and char_count != expected_len:
+            raise AssertionError(
+                f"Password AT-SPI CharacterCount mismatch: expected {expected_len}, got {char_count}"
+            )
+
+        full = Atspi.Text.get_text(text_iface, 0, -1)
+        if not isinstance(full, str):
+            raise AssertionError("Password Text.GetText(0, -1) returned non-string")
+        # Ensure strict valid UTF-8 and exact bullet masking.
+        if full.encode("utf-8").decode("utf-8") != full:
+            raise AssertionError("Password Text.GetText(0, -1) returned invalid UTF-8")
+        expected_mask = mask_char * char_count
+        if full != expected_mask:
+            raise AssertionError(
+                f"Password Text.GetText(0, -1) not strictly masked: len={len(full)} expected_len={char_count}"
+            )
+        if secret and secret in full:
+            raise AssertionError("Password plaintext exposed in Text.GetText(0, -1)")
+
+        if char_count > 0:
+            ranges = [
+                (0, min(3, char_count)),
+                (min(2, char_count), char_count),
+                (0, 1),
+                (char_count - 1, char_count),
+            ]
+            for start, end in ranges:
+                sub = Atspi.Text.get_text(text_iface, start, end)
+                if not isinstance(sub, str) or sub != mask_char * (end - start):
+                    raise AssertionError(
+                        f"Password subrange Text.GetText({start}, {end}) not masked (len={len(sub) if isinstance(sub, str) else 'bad'})"
+                    )
+                if secret and secret in sub:
+                    raise AssertionError(f"Password plaintext exposed in subrange ({start}, {end})")
+                subranges_checked.append([start, end])
+
+            for idx in range(char_count):
+                ch = Atspi.Text.get_character_at_offset(text_iface, idx)
+                if ch != ord(mask_char):
+                    raise AssertionError(
+                        f"Password Text.GetCharacterAtOffset({idx}) returned U+{ch:04X}, expected U+{ord(mask_char):04X}"
+                    )
+
+            for gran_name, gran in [
+                ("CHAR", Atspi.TextGranularity.CHAR),
+                ("WORD", Atspi.TextGranularity.WORD),
+                ("SENTENCE", Atspi.TextGranularity.SENTENCE),
+                ("LINE", Atspi.TextGranularity.LINE),
+                ("PARAGRAPH", Atspi.TextGranularity.PARAGRAPH),
+            ]:
+                tr = Atspi.Text.get_string_at_offset(text_iface, 0, gran)
+                if tr is None or not isinstance(tr.content, str):
+                    raise AssertionError(
+                        f"Password Text.GetStringAtOffset(0, {gran_name}) returned no verifiable TextRange"
+                    )
+                if tr.content.encode("utf-8").decode("utf-8") != tr.content:
+                    raise AssertionError(f"Invalid UTF-8 in GetStringAtOffset({gran_name})")
+                if secret and secret in tr.content:
+                    raise AssertionError(f"Password plaintext exposed in GetStringAtOffset({gran_name})")
+                want_end = 1 if gran_name == "CHAR" else char_count
+                want_str = mask_char * want_end
+                if tr.start_offset != 0 or tr.end_offset != want_end or tr.content != want_str:
+                    raise AssertionError(
+                        f"Password GetStringAtOffset(0, {gran_name}) mismatch: "
+                        f"got range=({tr.start_offset}, {tr.end_offset}) len={len(tr.content)}, "
+                        f"expected (0, {want_end}) masked"
+                    )
+                granularities_checked.append(gran_name)
+
+        caret_offset = Atspi.Text.get_caret_offset(text_iface)
+        if not isinstance(caret_offset, int) or caret_offset < 0 or caret_offset > char_count:
+            raise AssertionError(f"Password caret offset out of range: {caret_offset!r} (len={char_count})")
+
+        n_selections = Atspi.Text.get_n_selections(text_iface)
+        if not isinstance(n_selections, int) or n_selections < 0:
+            raise AssertionError(f"Invalid password selection count: {n_selections!r}")
+        if n_selections > 0:
+            sel = Atspi.Text.get_selection(text_iface, 0)
+            if sel is None or sel.start_offset < 0 or sel.end_offset > char_count or sel.start_offset > sel.end_offset:
+                raise AssertionError(f"Invalid password selection range: {sel!r}")
+            selection = [int(sel.start_offset), int(sel.end_offset)]
+
+        def_attrs = Atspi.Text.get_default_attributes(text_iface)
+        if not isinstance(def_attrs, dict):
+            raise AssertionError(f"GetDefaultAttributes returned non-dict: {type(def_attrs).__name__}")
+        run_attrs = Atspi.Text.get_text_attributes(text_iface, 0)
+        attr_run = Atspi.Text.get_attribute_run(text_iface, 0, False)
+        _ = Atspi.Text.get_text_attribute_value(text_iface, 0, "family-name")
+        for mapping in (def_attrs, run_attrs[0] if isinstance(run_attrs, tuple) else run_attrs,
+                        attr_run[0] if isinstance(attr_run, tuple) else attr_run):
+            if isinstance(mapping, dict) and secret:
+                for k, v in mapping.items():
+                    if secret in str(k) or secret in str(v):
+                        raise AssertionError("Password plaintext exposed in AT-SPI text attributes")
+        attrs_checked = True
+
+    comp_iface = node.get_component_iface()
+    if comp_iface is not None:
+        ext = comp_iface.get_extents(Atspi.CoordType.WINDOW)
+        if ext is not None and ext.width > 0 and ext.height > 0:
+            hit = Atspi.Component.get_accessible_at_point(
+                comp_iface,
+                int(ext.x + ext.width // 2),
+                int(ext.y + ext.height // 2),
+                Atspi.CoordType.WINDOW,
+            )
+            component_hit_checked = True
+            if hit is not None:
+                require_redacted_password_accessibility(hit, secret)
+                if hit.get_editable_text_iface() is not None:
+                    raise AssertionError(
+                        "Component.GetAccessibleAtPoint escaped to an EditableText accessible"
+                    )
+
+    return {
+        **base,
+        "child_count": child_count,
+        "editable_text_exposed": False,
+        "char_count": char_count,
+        "caret_offset": caret_offset,
+        "n_selections": n_selections,
+        "selection": selection,
+        "subranges_checked": subranges_checked,
+        "granularities_checked": granularities_checked,
+        "attrs_checked": attrs_checked,
+        "component_hit_checked": component_hit_checked,
+    }
+
+
+def require_redacted_text_changed_events(
+    events: list[dict],
+    secrets: list[str] | str,
+    mask_char: str = "\u2022",
+    require_insert: bool = True,
+    require_delete: bool = False,
+) -> dict:
+    """Verify live AT-SPI object:text-changed signals carry only masked bullets."""
+    secret_list = [secrets] if isinstance(secrets, str) else list(secrets)
+    secret_chars = {ch for s in secret_list for ch in s if ch != mask_char}
+    insert_count = 0
+    delete_count = 0
+    for ev in events:
+        etype = str(ev.get("type") or "")
+        if "insert" in etype:
+            insert_count += 1
+        elif "delete" in etype:
+            delete_count += 1
+        payload = ev.get("any_data")
+        if payload is not None:
+            if not isinstance(payload, str):
+                payload = str(payload)
+            if payload.encode("utf-8").decode("utf-8") != payload:
+                raise AssertionError(f"AT-SPI {etype} emitted invalid UTF-8 payload")
+            for s in secret_list:
+                if s and s in payload:
+                    raise AssertionError(f"Password plaintext exposed in AT-SPI {etype} event payload")
+            if any(ch in secret_chars for ch in payload):
+                raise AssertionError(f"Password plaintext character exposed in AT-SPI {etype} event payload")
+            if payload and any(ch != mask_char for ch in payload):
+                raise AssertionError(
+                    f"AT-SPI {etype} emitted non-masked payload (len={len(payload)})"
+                )
+    if require_insert and insert_count == 0:
+        raise AssertionError("No AT-SPI object:text-changed:insert events observed during password edit")
+    if require_delete and delete_count == 0:
+        raise AssertionError("No AT-SPI object:text-changed:delete events observed during password delete")
+    return {
+        "total_events": len(events),
+        "insert_events": insert_count,
+        "delete_events": delete_count,
+    }
+
+
+def pump_glib(duration_s: float) -> None:
+    ctx = GLib.MainContext.default()
+    deadline = time.monotonic() + duration_s
+    while True:
+        while ctx.iteration(False):
+            pass
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.015)
 
 
 def extents_of(node, coord_type=Atspi.CoordType.WINDOW) -> tuple[int, int, int, int] | None:
@@ -499,6 +721,9 @@ def main() -> int:
         )
         assert heading is not None, "AT-SPI heading 'LAKEPORT HYBRID CONFORMANCE' not found"
         heading_attrs = attrs_of(heading)
+        assert heading_attrs.get("level") == "1", (
+            f"Expected AT-SPI heading level='1' for H1, got attrs={heading_attrs!r}"
+        )
 
         name_node = find_first(frame, lambda n: (n.get_name() or "") == "Display name" and n.get_role_name() == "text")
         pass_node = find_first(
@@ -641,26 +866,87 @@ def main() -> int:
         summary["atspi_checks"]["tab_focus_to_passcode"] = True
         print("PASS [E2E-4b] keyboard Tab moved AT-SPI focused state from Display name -> Passcode")
 
-        # Step 5: Password input masking + AT-SPI label/desc no-leak + clipboard refusal
+        # Step 5: Password input masking + deep AT-SPI redaction + live event payload + clipboard refusal
         clip_sentinel = "LP_CLIP_SENTINEL_9421"
         clip_proc = start_clip_setter(clip_sentinel)
         assert read_clipboard() == clip_sentinel, "Clipboard sentinel setup failed"
 
-        xdotool("type", "--delay", "25", "Secr3t!")
-        st_pw = wait_for_status(frame, lambda s: "|PL=7|" in s, "password length 7")
-        time.sleep(0.15)
-        xdotool("key", "ctrl+a")
-        time.sleep(0.08)
-        xdotool("key", "ctrl+c")
-        time.sleep(0.15)
-        clip_after = read_clipboard()
-        assert "Secr3t!" not in clip_after and clip_after == clip_sentinel, (
-            f"Password leaked to X11 clipboard! got={clip_after!r}"
+        pw_events: list[dict] = []
+
+        def on_text_changed(ev):
+            try:
+                src_pid = ev.source.get_process_id() if ev.source else -1
+            except Exception:
+                src_pid = proc.pid
+            if src_pid == proc.pid:
+                pw_events.append(
+                    {
+                        "type": str(ev.type),
+                        "detail1": int(ev.detail1),
+                        "detail2": int(ev.detail2),
+                        "any_data": ev.any_data,
+                    }
+                )
+
+        text_listener = Atspi.EventListener.new(on_text_changed)
+        assert text_listener.register("object:text-changed"), "Failed to register AT-SPI object:text-changed listener"
+        try:
+            xdotool("type", "--delay", "25", "Secr3t!")
+            st_pw = wait_for_status(frame, lambda s: "|PL=7|" in s, "password length 7")
+            pump_glib(0.2)
+
+            xdotool("key", "ctrl+a")
+            pump_glib(0.12)
+            # Check selection + deep AT-SPI redaction while all 7 chars are selected
+            pw_deep_selected = require_deep_redacted_password_accessibility(
+                pass_node, "Secr3t!", expected_len=7
+            )
+            assert pw_deep_selected["selection"] == [0, 7], (
+                f"Expected password AT-SPI selection [0, 7] after Ctrl+A, got {pw_deep_selected['selection']!r}"
+            )
+
+            xdotool("key", "ctrl+c")
+            pump_glib(0.18)
+            clip_after = read_clipboard()
+            assert "Secr3t!" not in clip_after and clip_after == clip_sentinel, (
+                f"Password leaked to X11 clipboard! got={clip_after!r}"
+            )
+
+            # Collapse selection, delete 1 char, paste clipboard sentinel, then restore "Secr3t!"
+            # so live object:text-changed:insert and :delete payloads are verified across type/delete/paste.
+            xdotool("key", "Right", "BackSpace")
+            wait_for_status(frame, lambda s: "|PL=6|" in s, "password backspace to length 6")
+            pump_glib(0.18)
+            require_deep_redacted_password_accessibility(pass_node, "Secr3t", expected_len=6)
+
+            xdotool("key", "ctrl+v")
+            wait_for_status(frame, lambda s: f"|PL={6 + len(clip_sentinel)}|" in s, "password paste length")
+            pump_glib(0.18)
+            require_deep_redacted_password_accessibility(
+                pass_node, clip_sentinel, expected_len=6 + len(clip_sentinel)
+            )
+
+            xdotool("key", "ctrl+a", "BackSpace")
+            wait_for_status(frame, lambda s: "|PL=0|" in s, "password cleared")
+            pump_glib(0.15)
+            xdotool("type", "--delay", "25", "Secr3t!")
+            st_pw = wait_for_status(frame, lambda s: "|PL=7|" in s, "password restored length 7")
+            pump_glib(0.25)
+        finally:
+            text_listener.deregister("object:text-changed")
+
+        pw_event_summary = require_redacted_text_changed_events(
+            pw_events,
+            ["Secr3t!", clip_sentinel],
+            require_insert=True,
+            require_delete=True,
         )
 
         # Upstream GTK behavior does not exempt the host from confidentiality.
         # This must fail if the installed GTK exposes the native password buffer.
-        pw_accessibility = require_redacted_password_accessibility(pass_node, "Secr3t!")
+        pw_accessibility = require_deep_redacted_password_accessibility(
+            pass_node, "Secr3t!", expected_len=7
+        )
         pw_name = pw_accessibility["name"]
         pw_desc = pw_accessibility["description"]
         assert pw_name == "Passcode", f"Passcode AT-SPI name mutated: {pw_name!r}"
@@ -682,11 +968,22 @@ def main() -> int:
             "description": pw_desc,
             "plaintext_exposed": False,
             "text_interface_exposed": pw_accessibility["text_interface_exposed"],
+            "editable_text_exposed": pw_accessibility["editable_text_exposed"],
+            "child_count": pw_accessibility["child_count"],
+            "char_count": pw_accessibility["char_count"],
+            "caret_offset": pw_accessibility["caret_offset"],
+            "selection_after_ctrl_a": pw_deep_selected["selection"],
+            "subranges_checked": pw_accessibility["subranges_checked"],
+            "granularities_checked": pw_accessibility["granularities_checked"],
+            "attrs_checked": pw_accessibility["attrs_checked"],
+            "component_hit_checked": pw_accessibility["component_hit_checked"],
+            "text_changed_events": pw_event_summary,
             "clipboard_preserved_sentinel": clip_after == clip_sentinel,
             "dark_bullet_pixels": dark_pw,
         }
         print(
-            f"PASS [E2E-5] password masked: PL=7, AT-SPI name={pw_name!r} (name/description/Text checked), "
+            f"PASS [E2E-5] password masked: PL=7, AT-SPI name={pw_name!r}, role={pass_node.get_role_name()!r}, "
+            f"deep Text/EditableText/Component + {pw_event_summary['total_events']} live text-changed events checked, "
             f"clipboard preserved, bullets_px={dark_pw}"
         )
 

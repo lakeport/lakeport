@@ -2214,6 +2214,7 @@ static const char *host_element_property(HostApp *app, const LpLayoutNode *node,
  * 4. Hybrid Native GTK4 Controls, AT-SPI2 A11y Tree, Frame Pipeline & Gesture Arena
  * ============================================================================================== */
 
+#include "host/host_password_surface.inc"
 #include "host/host_native_inputs.inc"
 #include "host/host_a11y.inc"
 #include "host/host_frame_pipeline.inc"

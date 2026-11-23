@@ -221,9 +221,17 @@ int main(int argc, char **argv) {
     HostNativeInputInst *notes_ni = host_native_input_find(&app, notes_n->id);
     assert(name_ni && pass_ni && lock_ni && notes_ni);
     assert(!name_ni->multiline && !name_ni->is_password && !name_ni->read_only);
+    assert(!LP_IS_PASSWORD_SURFACE(name_ni->container) && name_ni->accessible == name_ni->editor);
     assert(!pass_ni->multiline && pass_ni->is_password && !gtk_text_get_visibility(GTK_TEXT(pass_ni->editor)));
+    assert(LP_IS_PASSWORD_SURFACE(pass_ni->container));
+    assert(pass_ni->accessible == pass_ni->container);
+    assert(pass_ni->editor == lp_password_surface_get_text(LP_PASSWORD_SURFACE(pass_ni->container)));
+    assert(!GTK_IS_EDITABLE(pass_ni->container));
+    assert(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(pass_ni->container)) == GTK_ACCESSIBLE_ROLE_TEXT_BOX);
+    assert(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(pass_ni->editor)) == GTK_ACCESSIBLE_ROLE_NONE);
+    assert(gtk_accessible_get_first_accessible_child(GTK_ACCESSIBLE(pass_ni->container)) == NULL);
     assert(!lock_ni->multiline && lock_ni->read_only && !gtk_editable_get_editable(GTK_EDITABLE(lock_ni->editor)));
-    assert(notes_ni->multiline && !notes_ni->read_only);
+    assert(notes_ni->multiline && !notes_ni->read_only && notes_ni->accessible == notes_ni->editor);
 
     /* 2. Canonical shared layout_native.c geometry before error */
     float name_x0, name_y0, name_w0, name_h0;
@@ -234,7 +242,7 @@ int main(int argc, char **argv) {
     assert(name_n->error_height == 0.0f);
     assert(name_ni->last_h == 22); /* 36 - (1+6)*2 = 22px content frame */
 
-    /* Verify Bug 8 fix: compiled-Lean H1 heading resolves heading_level == 1 */
+    /* Verify Bug 8 / canonical heading ordinal fix + strict aria-level parsing */
     {
         const LpStyledDocument *doc = lp_native_frame_document(app.frame);
         const LpViewMirror *mir = lp_native_frame_mirror(app.frame);
@@ -255,9 +263,32 @@ int main(int argc, char **argv) {
         host_a11y_extract_info(mir, h1_mn, h1_n, &h1_info);
         assert(h1_info.role == GTK_ACCESSIBLE_ROLE_HEADING);
         assert(h1_info.heading_level == 1);
+
+        /* Canonical TextTag (h1..h3=1..3, p=4 excluded, h4..h6=5..7) & ContainerTag (h1..h3=8..10, p=11 excluded, h4..h6=23..25) */
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 0u) == 0u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 1u) == 1u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 2u) == 2u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 3u) == 3u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 4u) == 0u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 5u) == 4u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 6u) == 5u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 7u) == 6u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_TEXT, 8u) == 0u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_CONTAINER, 8u) == 1u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_CONTAINER, 10u) == 3u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_CONTAINER, 11u) == 0u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_CONTAINER, 23u) == 4u);
+        assert(host_a11y_canonical_heading_level(LP_CONTENT_CONTAINER, 25u) == 6u);
+        uint32_t parsed = 0;
+        assert(host_a11y_parse_heading_level("2", &parsed) && parsed == 2u);
+        assert(host_a11y_parse_heading_level(" +6 ", &parsed) && parsed == 6u);
+        assert(!host_a11y_parse_heading_level("2.5", &parsed));
+        assert(!host_a11y_parse_heading_level("2px", &parsed));
+        assert(!host_a11y_parse_heading_level("0", &parsed));
+        assert(!host_a11y_parse_heading_level("7", &parsed));
     }
 
-    printf("PASS [1] initial compiled-Lean state, 4 native GTK inputs mounted, h1 level=1, badge NV#1, name_h=%.1f gtk_h=%d pass_y0=%.1f\n",
+    printf("PASS [1] initial compiled-Lean state, 4 native GTK inputs mounted (LpPasswordSurface isolated), h1 level=1, badge NV#1, name_h=%.1f gtk_h=%d pass_y0=%.1f\n",
            name_h0, name_ni->last_h, pass_y0);
 
     /* 3. Type "bad" via REAL GtkEditable signal -> Lean App.applyEdit -> nameError */
@@ -405,12 +436,80 @@ int main(int argc, char **argv) {
     assert(strcmp(app.a11y_last_label, "Passcode") == 0);
     assert(strstr(app.a11y_last_label, "TopS3cr3t") == NULL);
 
-    /* readOnly refusal via fallback host_edit_replace_range */
+#if GTK_CHECK_VERSION(4, 14, 0)
+    pass_ni = host_native_input_find(&app, pass_n->id);
+    assert(pass_ni && LP_IS_PASSWORD_SURFACE(pass_ni->container));
+    assert(GTK_IS_ACCESSIBLE_TEXT(pass_ni->container));
+    {
+        GtkAccessibleText *at = GTK_ACCESSIBLE_TEXT(pass_ni->container);
+        GtkAccessibleTextInterface *iface = GTK_ACCESSIBLE_TEXT_GET_IFACE(at);
+        assert(iface && iface->get_contents && iface->get_contents_at &&
+               iface->get_caret_position && iface->get_selection &&
+               iface->get_attributes && iface->get_default_attributes);
+
+        GBytes *full = iface->get_contents(at, 0u, 100u);
+        assert(full != NULL);
+        gsize blen = 0;
+        const char *bdata = (const char *)g_bytes_get_data(full, &blen);
+        const char expected_9_bullets[] =
+            "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
+            "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
+            "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+        assert(blen == sizeof(expected_9_bullets));
+        assert(memcmp(bdata, expected_9_bullets, sizeof(expected_9_bullets)) == 0);
+        assert(strstr(bdata, "TopS3cr3t") == NULL);
+        g_bytes_unref(full);
+
+        unsigned int gs = 99u, ge = 99u;
+        GBytes *ch = iface->get_contents_at(at, 0u, GTK_ACCESSIBLE_TEXT_GRANULARITY_CHARACTER, &gs, &ge);
+        assert(ch != NULL && gs == 0u && ge == 1u);
+        assert(strcmp((const char *)g_bytes_get_data(ch, NULL), "\xE2\x80\xA2") == 0);
+        g_bytes_unref(ch);
+
+        GBytes *wd = iface->get_contents_at(at, 2u, GTK_ACCESSIBLE_TEXT_GRANULARITY_WORD, &gs, &ge);
+        assert(wd != NULL && gs == 0u && ge == 9u);
+        assert(strcmp((const char *)g_bytes_get_data(wd, NULL), expected_9_bullets) == 0);
+        g_bytes_unref(wd);
+
+        gtk_editable_select_region(GTK_EDITABLE(pass_ni->editor), 1, 5);
+        gsize n_sel = 0;
+        GtkAccessibleTextRange *sel_ranges = NULL;
+        assert(iface->get_selection(at, &n_sel, &sel_ranges) == TRUE);
+        assert(n_sel == 1u && sel_ranges && sel_ranges[0].start == 1u && sel_ranges[0].length == 4u);
+        g_free(sel_ranges);
+
+        gsize n_attr_ranges = 99u;
+        GtkAccessibleTextRange *attr_ranges = NULL;
+        char **attr_names = NULL;
+        char **attr_vals = NULL;
+        assert(iface->get_attributes(at, 0u, &n_attr_ranges, &attr_ranges, &attr_names, &attr_vals) == TRUE);
+        assert(n_attr_ranges == 0u && attr_ranges == NULL);
+        assert(attr_names != NULL && attr_names[0] == NULL);
+        assert(attr_vals != NULL && attr_vals[0] == NULL);
+        g_strfreev(attr_names);
+        g_strfreev(attr_vals);
+
+        attr_names = NULL;
+        attr_vals = NULL;
+        iface->get_default_attributes(at, &attr_names, &attr_vals);
+        assert(attr_names != NULL && attr_names[0] == NULL);
+        assert(attr_vals != NULL && attr_vals[0] == NULL);
+        g_strfreev(attr_names);
+        g_strfreev(attr_vals);
+    }
+#endif
+
+    /* readOnly refusal via fallback host_edit_replace_range AND programmatic GTK buffer mutation */
     lock_n = find_node_by_dom_id(&app, "locked-input");
     LpMirrorNode *lock_mn = lp_mirror_get(&app.mirror, (uint32_t)lock_n->id);
     assert(host_edit_replace_range(&app, lock_mn, 0, 9, "MUTATED", 7) == false);
+    lock_ni = host_native_input_find(&app, lock_n->id);
+    assert(lock_ni && lock_ni->editor);
+    gtk_editable_set_text(GTK_EDITABLE(lock_ni->editor), "PROGRAMMATIC_HACK");
+    pump_gtk(20);
+    assert(strcmp(gtk_editable_get_text(GTK_EDITABLE(lock_ni->editor)), "LOCKED-42") == 0);
     assert_status(&app, "N=Ada Lovelace|PL=9|L=LOCKED-42|B=|C=0|E=0|F=0|SC=1|DH=0", "readonly-refused");
-    printf("PASS [6] password AT-SPI label='Passcode' (no plaintext leak), readOnly edit refused\n");
+    printf("PASS [6] password LpPasswordSurface GtkAccessibleText redacted (bullets-only), readOnly fallback + programmatic GTK edit reverted\n");
 
     /* 7. Real compiled .lpdev.so HMR candidate refusal before publish (native-view / no restore) */
     if (candidate_so && *candidate_so) {
