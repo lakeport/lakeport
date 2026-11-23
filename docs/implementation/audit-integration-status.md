@@ -389,3 +389,14 @@ retains complete member-hashed archives and branch refs while recovering space
 for a revised bounded detach acceptance wave. The disk floor and other resource
 and trust gates are unchanged. None of this promotes a release or closes the
 initializer, full renderer, host, device or final performance gates.
+
+The subsequent [detach core attempt](renderer-detach-core-acceptance.md) compiled
+the corrected Operations and downstream modules and ran direct regressions, but
+stopped at concrete witness reduction. The parent [witness transport repair](renderer-detach-witness-transport.md)
+now compiles the placement proof module (37 named axiom subjects) and compiles/runs
+FP48 and FI62 plus 12 new FI helper audits against verified regular candidate
+inputs. Original witness statements and runtime fixture definitions are preserved.
+Its SHA-bound candidate remains unapplied; fresh six-kernel, coherent SDK, codegen
+and unchanged linked-Wasm stress gates remain required. [Terminal source-restored
+checkout retirement](restored-wave-source-retirement.md) preserves complete Git
+source and task artifacts while recovering the next wave's resource margin.
