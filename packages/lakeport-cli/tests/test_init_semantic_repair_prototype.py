@@ -46,10 +46,12 @@ from init_semantic_repair_prototype import (
     PROTOTYPE_BANNER,
     SemanticInitNode,
     SymDef,
+    StubEntry,
     apply_decision_to_program,
     decide_conservative_init_closure,
     decide_init_treeshake,
     eval_init_sequence,
+    emit_non_flattening_c_stubs,
     parse_generated_c_unit,
     resolve_symbol_owners,
 )
@@ -80,6 +82,30 @@ def _lean_guarded_agg_c(sym: str, calls: list[str], rt_boot: bool = True) -> str
 
 
 class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
+    def test_emitted_bootstrap_preserves_every_call_boundary(self) -> None:
+        for idx in range(3):
+            with self.subTest(boundary=idx):
+                stub = StubEntry(sym="initialize_Order", guarded=True,
+                    calls=("initialize_First", "initialize_Last"),
+                    emit_runtime_bootstrap=True, bootstrap_before_call_idx=idx, is_noop=False)
+                source = emit_non_flattening_c_stubs([stub], {stub.sym})
+                body = source.split("lean_object* initialize_Order(uint8_t builtin) {", 1)[1]
+                actions = [line.strip() for line in body.splitlines()
+                    if line.strip() == "lean_initialize_runtime_module();" or line.strip().startswith("res = ")]
+                expected = ["initialize_First", "initialize_Last"]
+                expected.insert(idx, "bootstrap")
+                observed = ["bootstrap" if line == "lean_initialize_runtime_module();"
+                    else line.split("res = ", 1)[1].split("(", 1)[0] for line in actions]
+                self.assertEqual(observed, expected)
+
+    def test_emitter_refuses_malformed_bootstrap_boundaries(self) -> None:
+        for idx in [None, -1, 2, True, 0.0]:
+            with self.subTest(boundary=idx):
+                stub = StubEntry(sym="initialize_Order", guarded=True, calls=("initialize_One",),
+                    emit_runtime_bootstrap=True, bootstrap_before_call_idx=idx, is_noop=False)
+                with self.assertRaises(ValueError):
+                    emit_non_flattening_c_stubs([stub], {stub.sym})
+
     def test_02_side_effect_only_missing_desc_falls_back_to_reference_automatically(self) -> None:
         # Scenario 02 without semantic descriptors: actual decision MUST select fallback_reference!
         objs = [

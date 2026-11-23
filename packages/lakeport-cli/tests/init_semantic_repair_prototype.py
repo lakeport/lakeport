@@ -802,7 +802,7 @@ def decide_init_treeshake(
     objs: Sequence[ObjRecord],
     manual_disable: bool = False,
 ) -> InitTreeshakeDecision:
-    """Actual production admission/planning decision (VD-NFIE).
+    """Executable prototype admission/planning decision (VD-NFIE), not production CLI code.
     Returns:
       - `REJECTED` on malformed graph/identifiers.
       - `FALLBACK_REFERENCE` whenever pruning is manually disabled, required semantic
@@ -1136,6 +1136,12 @@ def emit_non_flattening_c_stubs(
     ext_decls: Set[str] = set()
     needs_rt_decl = False
     for st in stubs:
+        idx = st.bootstrap_before_call_idx
+        if st.emit_runtime_bootstrap:
+            if type(idx) is not int or not 0 <= idx <= len(st.calls):
+                raise ValueError("runtime bootstrap index must name a call boundary")
+        elif idx is not None:
+            raise ValueError("bootstrap index without runtime bootstrap")
         if st.emit_runtime_bootstrap:
             needs_rt_decl = True
         for c in st.calls:
@@ -1173,6 +1179,8 @@ def emit_non_flattening_c_stubs(
                 if st.emit_runtime_bootstrap and st.bootstrap_before_call_idx == c_idx and c_idx > 0:
                     lines.append("  lean_initialize_runtime_module();")
                 lines.append(f"  res = {c}(builtin); if (lean_io_result_is_error(res)) return res; lean_dec_ref(res);")
+            if st.emit_runtime_bootstrap and st.bootstrap_before_call_idx == len(st.calls) and st.calls:
+                lines.append("  lean_initialize_runtime_module();")
             lines.append("  return lean_io_result_mk_ok(lean_box(0));")
             lines.append("}")
     return "\n".join(lines) + "\n"

@@ -4,6 +4,15 @@
 - **Authority & Boundaries**: Preserves `observable semantics before optimization`, compiled Lean Wasm as primary web route (no JS or remote execution fallback), no global ban on user `initialize`, and all six host/platform boundaries (`docs/architecture.md`, `docs/implementation-roadmap.md`, `docs/research/08-decisions-and-counsel.md`).
 - **Execution Boundary**: Pure Python prototype + read-only source/C-corpus inspection ONLY. **ZERO** Lean/C/C++/`clang`/`emcc`/CLI compilations or runs, **ZERO** `nm`/archive scans, **ZERO** Wasm/Node/browser/device/remote runs, **ZERO** `/dev/shm` usage, **ZERO** uncompiled `.lean`/`.c` edits in git. Prototype results are explicitly **NOT** production CLI evidence.
 
+Parent source follow-up: the initial C generator omitted runtime bootstrap when
+its insertion boundary followed the last retained child call, although the trace
+model correctly retained that step. The generator now emits this terminal step
+and rejects malformed bootstrap indices. A before/after Python control confirms
+zero versus one emitted call for that case; all 44 combined prototype/control/
+harness tests pass, including two added generator-boundary tests. This is generated
+source evidence only, with no C/Lean/CLI execution. The control is retained at
+`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/initializer-terminal-bootstrap-control.json`.
+
 ---
 
 ## 1. Pinned-Code Diagnosis: Why Symbol Graphs & Flattening Fail
