@@ -157,3 +157,10 @@ records four observed Python header-scanner failures and the absence of a
 compiled-import closure cross-check. A compiled stale-cache reproduction and
 official-parser repair remain open; these controls do not add kernel coverage
 or invalidate historical receipts by themselves.
+
+The [renderer stress runner follow-up](renderer-tailrec-stress-runner-admission.md)
+adds private Emscripten cache copies, selected input/product snapshots, linked
+Wasm stack-bound checks, post-GC symbol requirements and complete timed-workload
+admission. Nine controlled Python groups and a command-plan dry run pass. Actual
+compiler/export compatibility, the queued Lean repair, six-kernel replay, fresh
+SDK and native/Wasm/browser execution remain unrun in this follow-up.

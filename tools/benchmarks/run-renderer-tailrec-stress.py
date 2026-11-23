@@ -21,7 +21,9 @@ import math
 import json
 import os
 import pathlib
+import re
 import shlex
+import shutil
 import sys
 from typing import Any
 
@@ -128,7 +130,198 @@ def expected_marker(label: str) -> str:
 
 
 def run_completed(label: str, result: dict[str, Any]) -> bool:
-    return bool(result["ok"] and result["stdout"].splitlines().count(expected_marker(label)) == 1)
+    lines = result["stdout"].splitlines()
+    if not result["ok"] or lines.count(expected_marker(label)) != 1:
+        return False
+    mode = label.split(":")[1]
+    expected = {
+        "flat": ("STRESS_FLAT", "n", {"noop", "text-edit-1", "text-edit-10pct", "text-edit-100pct", "head-to-tail", "del+prepend-10pct", "root-rem-cre-upd-10pct"}),
+        "deep": ("STRESS_DEEP", "depth", {"noop", "edit-1", "edit-gt4", "drop-tail-deep"}),
+        "branch": ("STRESS_BRANCH", "groups", {"noop", "edit-gt4", "mixed-rem-cre-upd"}),
+    }
+    if mode in expected:
+        prefix, field, cases = expected[mode]
+        rows = [line for line in lines if line.startswith(prefix + "|")]
+        pattern = rf"{prefix}\|{field}={label.split(':')[2]}\|([^|]+)\|ok\|ops=[0-9]+\|us=[0-9]+"
+        matches = [re.fullmatch(pattern, row) for row in rows]
+        return len(rows) == len(cases) and all(matches) and {m[1] for m in matches} == cases
+    if mode == "flat-baseindex":
+        rows = [line for line in lines if line.startswith("STRESS_BASEINDEX|")]
+        return len(rows) == 1 and re.fullmatch(
+            rf"STRESS_BASEINDEX\|n={label.split(':')[2]}\|upd_us=[0-9]+\|trim_us=[0-9]+\|abs_us=[0-9]+\|leaf_us=[0-9]+\|cat_us=[0-9]+", rows[0]) is not None
+    if mode == "compare":
+        cases = {f"n={n}:{case}" for n in (100, 500, 1000)
+                 for case in ("noop", "text-edit-1", "text-edit-10pct", "text-edit-100pct", "head-to-tail", "del+prepend-10pct")}
+        cases |= {f"n={n}:{case}" for n in (100, 500) for case in ("reverse", "random-42")}
+        rows = [line for line in lines if line.startswith("COMPARE|")]
+        names = []
+        for row in rows:
+            match = re.fullmatch(r"COMPARE\|([^|]+)\|ops=([0-9]+)\|prior_med_us=([0-9]+)\|opt_med_us=([0-9]+)\|samples=([0-9]+)\|checksum=([0-9]+)\|prior_us=(\[.*\])\|opt_us=(\[.*\])", row)
+            if not match or int(match[5]) != int(label.split(":")[2]):
+                return False
+            try:
+                samples = [json.loads(match[i]) for i in (7, 8)]
+                if any(not isinstance(xs, list) or len(xs) != int(match[5]) or
+                       any(type(x) not in (int, float) or not math.isfinite(x) or x < 0 for x in xs) for xs in samples):
+                    return False
+                # The companion harness uses one warmup, two evaluators, and
+                # adds (ops.length + 1) from each evaluation to the sink.
+                if int(match[6]) != 2 * (int(match[5]) + 1) * (int(match[2]) + 1):
+                    return False
+                if any(sorted(xs)[len(xs) // 2] != int(match[i]) for xs, i in zip(samples, (3, 4))):
+                    return False
+            except (ValueError, TypeError, OverflowError):
+                return False
+            names.append(match[1])
+        return len(names) == len(cases) and set(names) == cases
+    # Adversarial checks throw on failure and emit one completion marker.
+    # Unlike timed modes, that harness currently emits no per-case records.
+    return mode == "adversarial"
+
+
+def tree_hashes(root: P) -> dict[str, str]:
+    """Snapshot regular files without following directory or file symlinks."""
+    root = disk_path(root)
+    if not root.is_dir():
+        raise ValueError(f"missing input tree: {root}")
+    files = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError(f"unsupported input tree entry: {path}")
+        if path.is_file():
+            files[str(path.relative_to(root))] = sha256(path)
+    if not files:
+        raise ValueError(f"empty input tree: {root}")
+    return files
+
+
+def copy_private_cache(source: P, destination: P) -> dict[str, str]:
+    before = tree_hashes(source)
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("private cache destination must be new")
+    size = sum((source / name).stat().st_size for name in before)
+    if shutil.disk_usage(destination.parent).free - size < 10 * 1024**3:
+        raise ValueError("private cache copy would leave less than 10 GiB disk free")
+    shutil.copytree(source, destination)
+    if tree_hashes(source) != before or tree_hashes(destination) != before:
+        raise ValueError("cache changed during private copy")
+    return before
+
+
+def execution_inputs(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
+    tc = P(cfg["leanTcDir"])
+    paths = [P(__file__), args.src or args.repo_root / "packages/lakeport-host/tests/RendererTailRecStress.lean",
+             args.toolchain_config, tc / "bin/lean", tc / "include/lean/lean.h"]
+    for command in ("cc", "node") if not args.skip_wasm else ("cc",):
+        resolved = shutil.which(command, path=execution_path(cfg))
+        if not resolved:
+            raise ValueError(f"missing executable: {command}")
+        paths.append(P(resolved))
+    trees = {"lean_headers": tree_hashes(tc / "include")}
+    # These are explicit selected inputs, not an attestation of all compiler/OS dependencies.
+    native_runtime = sorted((tc / "lib/lean").glob("libleanshared*.so"))
+    if not native_runtime:
+        raise ValueError("missing native shared Lean runtime")
+    paths.extend(native_runtime)
+    if not args.skip_wasm:
+        em = P(cfg["emsdkDir"]) / "upstream/emscripten"
+        webrt = P(cfg["webrtDir"])
+        paths.extend([args.closure_dir / "Lower.lean", P(cfg["stdArchive"]),
+                      em / "emcc", em / "emcc.py", em / "em++", webrt / "build/init/cflags.txt",
+                      webrt / "build/init/libInit.a", webrt / "build/leanrt/libleanrt.a", webrt / "build/libuv/libuv.a"])
+        trees["cli_olean"] = tree_hashes(args.cli_olean_dir)
+    return {"files": {str(disk_path(p)): sha256(disk_path(p)) for p in paths}, "trees": trees,
+            "scope": "selected direct tools, headers, CLI oleans and runtime inputs; unsigned consistency snapshot"}
+
+
+def execution_path(cfg: dict[str, Any]) -> str:
+    return f"{P(cfg['leanTcDir']) / 'bin'}:{P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin'}:{os.environ.get('PATH', '')}"
+
+
+def verify_repair_symbols(path: P) -> dict[str, Any]:
+    rows = path.read_text().splitlines()
+    matches = [re.fullmatch(r"([0-9]+):(.+)", row) for row in rows]
+    if not rows or not all(matches) or len({m[1] for m in matches}) != len(rows):
+        raise ValueError("invalid post-GC symbol map")
+    selected = {}
+    for name in ("updatePropsLoop", "trimCheckedLoop"):
+        found = [m[0] for m in matches if name in m[2]]
+        if not found:
+            raise ValueError(f"missing post-GC indexed repair symbol: {name}")
+        selected[name] = found
+    return {"path": str(path), "sha256": sha256(path), "matched_symbols": selected,
+            "scope": "post-GC symbol presence; separate callgraph/codegen verification required"}
+
+
+def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
+    """Read linked exported stack bounds; never infer stack size from linker flags."""
+    data = path.read_bytes()
+    if data[:8] != b"\0asm\1\0\0\0":
+        raise ValueError("expected Wasm v1 binary")
+    def leb(buf: bytes, pos: int, signed: bool = False) -> tuple[int, int]:
+        value = 0
+        for shift in range(0, 35, 7):
+            if pos >= len(buf):
+                raise ValueError("truncated Wasm LEB")
+            byte = buf[pos]; pos += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                if signed and byte & 64:
+                    value -= 1 << (shift + 7)
+                return value, pos
+        raise ValueError("oversized Wasm LEB")
+    sections = {}; pos = 8
+    while pos < len(data):
+        kind = data[pos]; pos += 1
+        length, pos = leb(data, pos)
+        end = pos + length
+        if end > len(data) or (kind and kind in sections):
+            raise ValueError("invalid Wasm section")
+        if kind: sections[kind] = data[pos:end]
+        pos = end
+    # The standalone Emscripten stress target must not import globals. Parse
+    # imports to distinguish imported function/memory/table entries from globals.
+    imports = sections.get(2, b"\0"); count, pos = leb(imports, 0)
+    for _ in range(count):
+        for _ in range(2):
+            length, pos = leb(imports, pos); pos += length
+            if pos > len(imports): raise ValueError("truncated Wasm import")
+        if pos >= len(imports): raise ValueError("truncated Wasm import kind")
+        kind = imports[pos]; pos += 1
+        if kind == 0: _, pos = leb(imports, pos)
+        elif kind in (1, 2):
+            if kind == 1: pos += 1
+            flags, pos = leb(imports, pos)
+            if flags not in (0, 1, 3): raise ValueError("unsupported Wasm limits")
+            _, pos = leb(imports, pos)
+            if flags & 1: _, pos = leb(imports, pos)
+        elif kind == 4:
+            attribute, pos = leb(imports, pos); _, pos = leb(imports, pos)
+            if attribute != 0: raise ValueError("unsupported Wasm tag")
+        else: raise ValueError("imported globals or unsupported Wasm imports")
+    if pos != len(imports): raise ValueError("invalid Wasm import section")
+    globals_data = sections.get(6, b"\0"); count, pos = leb(globals_data, 0); values = []
+    for _ in range(count):
+        if globals_data[pos:pos+3] not in (b"\x7f\0\x41", b"\x7f\1\x41"):
+            raise ValueError("unsupported Wasm global initializer")
+        pos += 3; value, pos = leb(globals_data, pos, signed=True)
+        if globals_data[pos:pos+1] != b"\x0b": raise ValueError("invalid Wasm global expression")
+        pos += 1; values.append(value)
+    if pos != len(globals_data): raise ValueError("invalid Wasm global section")
+    exports = sections.get(7, b"\0"); count, pos = leb(exports, 0); bounds = {}
+    for _ in range(count):
+        length, pos = leb(exports, pos); name = exports[pos:pos+length]; pos += length
+        if pos >= len(exports): raise ValueError("truncated Wasm export")
+        kind = exports[pos]; pos += 1; index, pos = leb(exports, pos)
+        if name in (b"__stack_low", b"__stack_high"):
+            if kind != 3 or index >= len(values) or name.decode() in bounds:
+                raise ValueError("invalid Wasm stack export")
+            bounds[name.decode()] = values[index]
+    if pos != len(exports) or set(bounds) != {"__stack_low", "__stack_high"}:
+        raise ValueError("missing or invalid Wasm stack bounds")
+    if bounds["__stack_low"] < 0 or bounds["__stack_high"] - bounds["__stack_low"] != expected:
+        raise ValueError("linked Wasm stack size mismatch")
+    return {**bounds, "verified_stack_size_bytes": expected}
 
 
 def validate_closure(repo: P, closure: P, skip_wasm: bool) -> dict[str, Any]:
@@ -305,6 +498,7 @@ def build_plan(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
         "-sDYNAMIC_EXECUTION=0",
         "-sERROR_ON_UNDEFINED_SYMBOLS=1",
         "-Wl,--gc-sections",
+        "-Wl,--export=__stack_low,--export=__stack_high",
         "-sEXPORTED_FUNCTIONS=_lp_bench_init,_lp_bench_run",
         "--emit-symbol-map",
     ]
@@ -444,6 +638,7 @@ def main(argv: list[str] | None = None) -> int:
     baseline = rs.resources(out_dir)
     rs.admit(baseline)
     closure_binding = validate_closure(repo, P(plan["closure_dir"]), args.skip_wasm)
+    input_binding = execution_inputs(args, cfg)
     stress_source_sha256 = sha256(src)
     (out_dir / "tmp").mkdir(parents=True, exist_ok=False)
     P(plan["driver_c"]).write_text(WASM_DRIVER_C, encoding="utf-8")
@@ -452,12 +647,15 @@ def main(argv: list[str] | None = None) -> int:
     tc = P(cfg["leanTcDir"])
     env = os.environ.copy()
     env["TMPDIR"] = str(out_dir / "tmp")
-    env["EM_CACHE"] = str(cfg["emCacheSource"])
+    env["EM_CACHE"] = str(out_dir / "em-cache")
+    for key in ("LEAN_PATH", "EMCC_CFLAGS", "EMMAKEN_CFLAGS", "EM_CONFIG", "NODE_OPTIONS", "NODE_PATH"):
+        env.pop(key, None)
+    env["LC_ALL"] = "C"
     env["EMCC_CORES"] = "1"
     env["LEAN_NUM_THREADS"] = "1"
     env["LAKEPORT_LEAN_TC"] = str(tc)
     env["LAKEPORT_REPO"] = str(repo)
-    env["PATH"] = f"{tc / 'bin'}:{P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin'}:{env.get('PATH', '')}"
+    env["PATH"] = execution_path(cfg)
 
     def run_checked(name: str, cmd: list[str], step_env: dict[str, str], timeout_s: int, locked: bool) -> dict[str, Any]:
         cur = rs.resources(out_dir)
@@ -473,10 +671,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         if r.get("lock_busy"):
             raise pa.LockBusyRefusal(f"LOCK_BUSY in {name}")
+        log_name = name.replace(":", "-")
+        (out_dir / f"{log_name}.stdout.log").write_text(r["stdout"])
+        (out_dir / f"{log_name}.stderr.log").write_text(r["stderr"])
         return r
 
     compile_results = []
+    cache_source_binding = None
     with pa.acquire_compile_locks_nonblocking("renderer_tailrec_stress_build"):
+        if not args.skip_wasm:
+            rs.admit(rs.resources(out_dir), baseline)
+            cache_source_binding = copy_private_cache(disk_path(P(cfg["emCacheSource"])), out_dir / "em-cache")
         for step in plan["compile_steps"]:
             step_env = dict(env)
             if step["lean_path"]:
@@ -495,6 +700,20 @@ def main(argv: list[str] | None = None) -> int:
             if not r["ok"]:
                 raise RuntimeError(f"compile step {step['name']} failed rc={r['rc']}: {(r['stderr'] or r['stdout'])[-2000:]}")
             print(f"  [compile:{step['name']}] ok ({r['wall_s']}s, {r['peak_rss_mb']}MB)", flush=True)
+
+    linked_stack = None
+    symbols = None
+    if not args.skip_wasm:
+        linked_stack = verify_wasm_stack(out_dir / "tailrec_stress_wasm.wasm", args.stack_size)
+        symbol_path = out_dir / "tailrec_stress_wasm.mjs.symbols"
+        symbols = verify_repair_symbols(symbol_path)
+    products = [out_dir / "RendererTailRecStress.c", out_dir / "RendererTailRecStress.olean", out_dir / "tailrec_stress_native"]
+    if not args.skip_wasm:
+        products.extend([out_dir / "RendererTailRecStress.w32.c", out_dir / "RendererTailRecStress.o",
+                         out_dir / "wasm_tailrec_driver.c", out_dir / "wasm_tailrec_driver.o", out_dir / "run_wasm_tailrec.mjs",
+                         out_dir / "tailrec_stress_wasm.mjs", out_dir / "tailrec_stress_wasm.wasm", out_dir / "tailrec_stress_wasm.mjs.symbols"])
+    products.extend(out_dir.glob("RendererTailRecStress.olean.*"))
+    product_binding = {str(p): sha256(p) for p in products}
 
     def execute_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         results = []
@@ -524,12 +743,22 @@ def main(argv: list[str] | None = None) -> int:
     rs.admit(end_resources, baseline)
     if sha256(src) != stress_source_sha256 or validate_closure(repo, P(plan["closure_dir"]), args.skip_wasm) != closure_binding:
         raise ValueError("source or closure changed during execution")
+    if execution_inputs(args, cfg) != input_binding or any(sha256(P(p)) != h for p, h in product_binding.items()):
+        raise ValueError("execution input or compiled product changed during execution")
+    if cache_source_binding is not None and tree_hashes(P(cfg["emCacheSource"])) != cache_source_binding:
+        raise ValueError("shared cache source changed during execution; no stable binding claimed")
     all_ok = all(x["ok"] for x in compile_results + native_results + wasm_results)
     summary = {
         "ok": all_ok,
         "scope": "requested_workload_diagnostic_only_not_final_acceptance",
         "wasm_executed": not args.skip_wasm,
-        "one_mib_wasm_stack": not args.skip_wasm and args.stack_size == 1048576,
+        "one_mib_wasm_stack": linked_stack is not None and linked_stack["verified_stack_size_bytes"] == 1048576,
+        "linked_wasm_stack": linked_stack,
+        "post_gc_symbols": symbols,
+        "execution_inputs": input_binding,
+        "compiled_products_sha256": product_binding,
+        "raw_logs_sha256": {str(p.relative_to(out_dir)): sha256(p) for p in sorted(out_dir.glob("*.log"))},
+        "cache_isolation": {"private_path": env["EM_CACHE"], "source_snapshot": cache_source_binding},
         "stress_source_sha256": stress_source_sha256,
         "closure_binding": closure_binding,
         "plan": plan,
