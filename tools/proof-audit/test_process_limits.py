@@ -70,6 +70,24 @@ class ProcessLimitTests(unittest.TestCase):
                 audit._read_proc_rss_mb(os.getpid(), strict=True)
             self.assertEqual(audit._read_proc_rss_mb(os.getpid()), 0)
 
+    def test_missing_vmrss_uses_explicit_kernel_stat_pages(self):
+        fields = ['R'] + ['0'] * 21
+        fields[21] = '256'
+        stat = '123 (controlled) ' + ' '.join(fields)
+        from io import StringIO
+        with patch('builtins.open', return_value=StringIO('Name: controlled\n')), \
+             patch.object(Path, 'read_text', return_value=stat):
+            self.assertEqual(audit._read_proc_rss_mb(123, strict=True),
+                             256 * os.sysconf('SC_PAGE_SIZE') / 1024**2)
+
+    def test_rapid_detached_lifecycle_is_observed_without_false_refusal(self):
+        code = ("import subprocess; "
+                "[(lambda ps: [p.wait() for p in ps])"
+                "([subprocess.Popen(['/bin/sleep','0.03'],start_new_session=True) for _ in range(8)])"
+                " for _ in range(10)]")
+        result = self.run_child(code)
+        self.assertTrue(result['ok'], result)
+
     def test_unreadable_owned_rss_fails_closed(self):
         with patch.object(audit.OwnedProcessTree, 'rss_mb', side_effect=OSError('controlled')):
             result = self.run_child()
@@ -102,6 +120,26 @@ class ProcessLimitTests(unittest.TestCase):
                 self.run_child()
         self.assertEqual(len(children), 1)
         self.assertIsNotNone(children[0].poll())
+
+    def test_pidfd_error_for_demonstrably_exited_process_is_ignored(self):
+        tree = audit.OwnedProcessTree(100)
+        tree.identities = {100: 7}
+        rows = {100: (1, 7, 'S')}
+        with patch.object(tree, 'snapshot', side_effect=[rows, {}]), \
+             patch.object(audit.os, 'pidfd_open', side_effect=OSError(22, 'controlled')):
+            tree.signal_all(audit.signal.SIGKILL)
+
+    def test_live_pidfd_error_is_diagnostic_and_other_children_are_terminated(self):
+        tree = audit.OwnedProcessTree(100)
+        tree.identities = {100: 7, 101: 8}
+        rows = {100: (1, 7, 'S'), 101: (100, 8, 'S')}
+        with patch.object(tree, 'snapshot', return_value=rows), \
+             patch.object(audit.os, 'pidfd_open', side_effect=[OSError(22, 'controlled'), 999]), \
+             patch.object(audit.signal, 'pidfd_send_signal') as sent, \
+             patch.object(audit.os, 'close'):
+            with self.assertRaisesRegex(OSError, '101.*errno.*22'):
+                tree.signal_all(audit.signal.SIGKILL)
+        sent.assert_called_once_with(999, audit.signal.SIGKILL)
 
     def test_reused_pid_is_never_signaled(self):
         tree = audit.OwnedProcessTree(100)

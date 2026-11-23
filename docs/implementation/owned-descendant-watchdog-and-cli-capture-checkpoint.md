@@ -29,3 +29,15 @@ An additional **1,076** byte-identical files in the terminal failed Operations c
 The failed compiler wave ended, with no owned compiler/capture processes left. A future capture requires fresh admission, descendant-aware monitoring, sufficient reservation for finalization's temporary copies, and a new observed v2 receipt. Actual-planner semantic corpus execution, final-binary setup and scheduling gates, and downstream app/host admission remain open.
 
 Test log SHA-256: `064f557188f783d70c2bdc25695ab3069349b49caab44cb00f311f2a97310c66`. All raw commands, resource observations, refusals and preserved-source manifests remain under `/home/ubuntu/.cache/lakeport/tasks/initializer-production-io-20261123`.
+
+## Subsequent lifecycle failure and focused controls
+
+The next capture also remains **unadmitted**. It stopped after 226.4 seconds with `pidfd_open` returning `EINVAL` during termination. The original watchdog reason and aggregate peak were lost when termination raised; this is an evidence gap, not evidence of either a passing cap or an RSS overrun. A later inspection found no remaining owned compiler/capture processes. All C, olean and object files matched the preserved first-build inventory byte for byte.
+
+The unstripped 130,235,064-byte binary (`94a79348780d06fd25d6985f72c81ed71e969b92b8ebfcba77e29e9f79aa6114`) and 3,063,840-byte partial strip file (`bbf6e276d87fc4e2a83bf342fd2bcf340948d433dd0d7b9abdf1cad023628764`) were separately stream-verified and preserved under the task's `preserved-recapture-unadmitted/` restoration mapping. Neither executable was used for acceptance.
+
+The watchdog now ignores a pidfd failure only after a new observation demonstrates disappearance, changed start identity or death. A live matching identity remains a diagnostic failure, while termination continues for other positively identified descendants. Missing `VmRSS` fields use the kernel's explicit `/proc/PID/stat` RSS page count; permission and malformed-data failures remain refusals. Exceptional paths attach the watchdog reason and sampled peak so future wrappers can retain the original context. [Linux documents pidfds and their process identity rules](https://www.man7.org/linux/man-pages/man2/pidfd_open.2.html), and [the kernel documents the RSS fields](https://www.kernel.org/doc/html/v6.11/filesystems/proc.html).
+
+The expanded Python suite passes **56/56** checks, including rapid detached-child lifecycle controls and demonstrated-exit versus live-identity pidfd failures. Three additional actual Node -> detached GNU `strip` controls all pass under the owned-descendant monitor: each transforms a copy of the preserved unstripped binary to exact SHA-256 `5ca7f0c93297b8e475a2ff3e0af05bfad3e15fa992928826674217ced687427e`. Recorded peaks are 187.2, 140.7 and 140.7 MiB. Raw commands/results are retained in `actual-strip-control/results.json`. These are focused finalization controls, not a completed CLI capture, and do not establish the precise cause of the earlier lifecycle race.
+
+Final lifecycle unittest log SHA-256: `9949f6a246919a0f725a832fc278843ab3ff64e6978c7efd3c9193930dbd90de`.
