@@ -204,3 +204,11 @@ passes parent reruns of 30 proof-audit and 10 renderer fixture groups. Six
 SHA-verified before/after controls flip from accepting to rejecting their bad
 cases. The official-header candidate is separately reconciled in an unapplied
 patch; all Lean/codegen/kernel/SDK/Wasm/browser gates retain their open status.
+
+The [public authoring-pilot preparation](../../tools/authoring-pilot/README.md)
+now defines separate P05/P06/P18/P20 calibration briefs, public witnesses and
+five bad-variant outlines each. Five structure-check controls pass, while
+protected-run admission always refuses. Hidden oracles, executable mutants,
+evaluator isolation, frozen equal budgets and actual compiled app/agent runs
+remain unrun. Shared worktrees do not provide hidden-test confidentiality; no
+authorability, comparative quality or productivity claim follows from this prep.
