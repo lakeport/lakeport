@@ -27,6 +27,17 @@ cc --version > "$TASK/cc-version.txt"
 node --version > "$TASK/node-version.txt"
 TC=$(lean --print-prefix)
 export LEAN_PATH="$TASK/olean:$TC/lib/lean"
+run_logged() {
+  local log="$1"
+  shift
+  if "$@" > "$log" 2>&1; then
+    return 0
+  else
+    local status=$?
+    cat "$log" >&2
+    return "$status"
+  fi
+}
 
 # Compile this package and its repository dependency closure serially.
 while read -r module source; do
@@ -41,12 +52,17 @@ LakeportJson.Swar packages/lakeport-json/src/LakeportJson/Swar.lean
 LakeportJson.Serializer packages/lakeport-json/src/LakeportJson/Serializer.lean
 LakeportJson.Parser packages/lakeport-json/src/LakeportJson/Parser.lean
 LakeportJson.Codec packages/lakeport-json/src/LakeportJson/Codec.lean
+LakeportJson.Monoid packages/lakeport-json/src/LakeportJson/Monoid.lean
+LakeportJson.Tape packages/lakeport-json/src/LakeportJson/Tape.lean
+LakeportJson.Stream packages/lakeport-json/src/LakeportJson/Stream.lean
+LakeportJson.Laws packages/lakeport-json/src/LakeportJson/Laws.lean
+LakeportJson packages/lakeport-json/src/LakeportJson.lean
 LakeportStorage.SecureKV packages/lakeport-plugin-storage/src/LakeportStorage/SecureKV.lean
 LakeportStorage.Sqlite packages/lakeport-plugin-storage/src/LakeportStorage/Sqlite.lean
 LakeportStorage packages/lakeport-plugin-storage/src/LakeportStorage.lean
 MODULES
 timeout 120 "$TC/bin/leanchecker" LakeportStorage.Sqlite LakeportStorage
-timeout 120 lean -j1 --run "$HERE/lean_audit_and_fixtures.lean" --emit-fixtures > "$TASK/lean-audit.log" 2>&1
+run_logged "$TASK/lean-audit.log" timeout 120 lean -j1 --run "$HERE/lean_audit_and_fixtures.lean" --emit-fixtures
 python3 -B "$HERE/verify_axiom_log.py" "$TASK/lean-audit.log"
 grep '^FIXTURE_' "$TASK/lean-audit.log" > "$TASK/lean-wire-fixtures.txt"
 
@@ -101,8 +117,8 @@ assert d['wasmRealExecuted'] is True and d['leanFixtureInputsProvided'] is True
 assert d['skipped']==0 and d['passed']==d['total'] and d['passed']>=12
 PY
 for host in linux web; do
-  timeout 120 lean -j1 --run "$HERE/lean_audit_and_fixtures.lean" \
-    --verify-outputs "$TASK/$host-real-sqlite.out" > "$TASK/$host-lean-decode.log" 2>&1
+  run_logged "$TASK/$host-lean-decode.log" timeout 120 lean -j1 --run "$HERE/lean_audit_and_fixtures.lean" \
+    --verify-outputs "$TASK/$host-real-sqlite.out"
   grep -q '^LEAN_HOST_DECODE_SUMMARY count=' "$TASK/$host-lean-decode.log"
 done
 node --test "$HERE/test_web_test_provider.mjs"

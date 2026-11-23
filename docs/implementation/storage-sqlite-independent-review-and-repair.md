@@ -200,8 +200,8 @@ the revised harness and candidate CI remain required before promotion.
 
 The promotion candidate adds a five-minute storage step to the existing
 Ubuntu CLI/Lean CI job; it adds no runner or workflow trigger. Its workflow-only
-script refuses accidental local execution. It compiles the seven repository
-dependencies and three storage modules from the candidate checkout with pinned
+script refuses accidental local execution. It compiles the seven library dependencies, the test harness’s additional
+JSON aggregate closure, and three storage modules from the candidate checkout with pinned
 Lean 4.35.0, runs leanchecker and the named axiom policy, executes real Linux
 SQLite under ASan/UBSan and pinned official SQLite-Wasm in Node, and asks Lean to
 decode both engines' actual outputs. The official provider tarball is pinned
@@ -210,3 +210,12 @@ are mandatory. Source/tool/output hashes and raw outputs are retained in an
 unsigned component receipt with seven-day CI artifacts. This hosted step remains
 UNRUN until its PR workflow executes. Local source/coverage tests do not replace
 that gate or establish browser OPFS/Android-device behavior.
+
+The first hosted run (`45116603878`, PR head `ecc8d126`) compiled the package
+and completed leanchecker, then failed before the named audit/engine steps:
+`lean_audit_and_fixtures.lean` imports the `LakeportJson` aggregate, whose `.olean`
+was missing from the isolated test path. The runner now compiles its five
+additional unchanged JSON modules rather than borrowing an ambient cache, and
+prints captured Lean diagnostics on failure. The failed log and partial artifact
+are retained; this is a runner-dependency correction, not a library/adapter
+source change or a passing hosted storage result.
