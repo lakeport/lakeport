@@ -54,7 +54,10 @@ class IndexedBundleTests(unittest.TestCase):
         self.assertEqual(receipt['target_modules'], self.modules)
         self.assertIn('LakeportHost.Renderer.Operations', receipt['target_modules'])
         self.assertIn('LakeportHost.Renderer.Operations.theorem', self.obj.export_and_replay.call_args.kwargs['target_decls'])
-        self.assertEqual(len(receipt['source_files']), 8)
+        for module in ('LakeportHost.Renderer.Diff.Forest', 'LakeportHost.Renderer.Diff.RemoveCreate'):
+            self.assertIn(module, receipt['target_modules'])
+            self.assertIn(module + '.theorem', self.obj.export_and_replay.call_args.kwargs['target_decls'])
+        self.assertEqual(len(receipt['source_files']), 10)
         self.assertEqual(receipt['fast_placement_regression_48_count'], 48)
         kw = self.obj.export_and_replay.call_args.kwargs
         self.assertEqual(kw['kernels'], ['leanchecker'])
@@ -66,7 +69,7 @@ class IndexedBundleTests(unittest.TestCase):
         self.lock_mock.assert_called_once_with('bundle:renderer_indexed_base_diff')
         path = self.obj.evidence_dir / 'bundles/renderer_indexed_base_diff.json'
         self.assertEqual(json.loads(path.read_text())['coverage_scope'],
-                         'operations_and_six_renderer_library_modules_and_fast_initial_regression')
+                         'ten_modules_including_operations_forest_remove_create_and_fast_initial_regression')
         self.assertFalse((path.parent / 'renderer_fast_placement.json').exists())
 
     def test_missing_inventory_or_wrong_required_subject_count_refuses_before_compile(self):

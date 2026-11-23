@@ -71,6 +71,8 @@ ALL_KERNELS = [
 SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement", "renderer_indexed_base_diff")
 INDEXED_RENDERER_MODULES = (
     "LakeportHost.Renderer.Operations",
+    "LakeportHost.Renderer.Diff.Forest",
+    "LakeportHost.Renderer.Diff.RemoveCreate",
     "LakeportHost.Renderer.Diff.BaseIndex",
     "LakeportHost.Renderer.Diff.FastPlacement",
     "LakeportHost.Renderer.Diff.FastPlacementProof",
@@ -1820,7 +1822,7 @@ class ProofAuditor:
                 "resource_limits": {"rss_limit_mb": self.rss_limit_mb,
                                     "compile_timeout_s": self.compile_timeout,
                                     "checker_timeout_s": self.checker_timeout},
-                "coverage_scope": "operations_and_six_renderer_library_modules_and_fast_initial_regression",
+                "coverage_scope": "ten_modules_including_operations_forest_remove_create_and_fast_initial_regression",
                 "coverage_note": "All inspected non-helper theorems; no C/Wasm codegen, runtime stress, host conformance or benchmark claim. Standalone FastPlacementRegression execution is separate.",
                 "source_files": sources,
                 "transitive_source_files": self._collect_transitive_sources(modules),

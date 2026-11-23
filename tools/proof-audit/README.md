@@ -113,9 +113,10 @@ The separate header-scanner/source-closure finding remains open.
 
 ### Indexed renderer replay selector
 
-`--bundle renderer_indexed_base_diff` compiles the inventoried `BaseIndex`,
+`--bundle renderer_indexed_base_diff` compiles the inventoried `Operations`,
+`Diff.Forest`, `Diff.RemoveCreate`, `BaseIndex`,
 `FastPlacement`, `FastPlacementProof`, `Placement`, `CompleteDiff`, `Correctness`
-and standalone `FastInitialRegression` modules. It inspects all seven modules,
+and standalone `FastInitialRegression` modules. It inspects all ten modules,
 exports every non-helper theorem, requires the established 48 placement subjects,
 retains the export and records direct/transitive source bindings in a v2 bundle
 receipt. Missing modules, empty theorem modules, missing placement subjects or

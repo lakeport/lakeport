@@ -11,7 +11,20 @@ consumer was rebuilt, that an installed client was upgraded, or that a physical
 device behaves like a simulator. No production deployment or package publication
 has been performed by this follow-up.
 
-## Evidence and promotion
+## Current local checkpoint
+
+This page retains historical checkpoints and their original receipt identities.
+The following table records the latest completed local work; earlier queue
+descriptions below describe their own point in the audit.
+
+| Work | Latest completed evidence | Open gate |
+| --- | --- | --- |
+| Renderer Operations | The [strict Operations follow-up](renderer-runner-enforcement-and-strict-operations.md) fixes the 3 GiB default/cap and bounds linked-Wasm inspection. Its preserved candidate passes strict Lean C generation; 43 proof-audit and 13 stress-runner Python tests pass. | Full core remains NOT PASS. Fresh six-kernel replay, coherent 221-module SDK and unchanged native/linked-Wasm stress are unrun on the corrected candidate. |
+| Initializer semantic admission | The [pure component acceptance](initializer-pure-component-acceptance.md) typechecks all three modules, audits 63 source theorem closures plus three ground proofs and passes 16 executed Lean controls. The native target probe is composed into a separate unapplied IO tranche. | Production C-to-object provenance, compiled emitted-C differentials, IO/cache/target behavior, independent replay and a fresh observed CLI remain unaccepted. The rejected combined binary is not an admitted installer or optimizer. |
+| Managed setup | The [selective Setup component](setup-selective-component-preparation.md) excludes the rejected optimizer and preserves the current archive/workspace guards. | Fresh observed CLI, final Setup proofs, recovery faults and isolated init/check/web build are unrun on the selective candidate. |
+| Linux password lifecycle and IME/HMR | The [compiled lifecycle wave](linux-password-lifecycle-ime-hmr-acceptance.md) passes host compilation, sanitizers/private-bus probes and real compiled-Lean conformance/HMR against its recorded earlier 221-module SDK. | Current renderer/CLI consumer rebuilding, physical IME and spoken Orca remain separate gates. |
+
+## Historical component evidence and promotion boundaries
 
 | Work | What the receipts establish | Remaining acceptance gate |
 | --- | --- | --- |

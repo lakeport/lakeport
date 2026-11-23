@@ -29,5 +29,6 @@ The companion applies after the Apple-reference-fallback production v2 patch:
 Patch applicability, full-file forbidden-token checks and 33 prepared Lean guard
 fixtures were checked statically. The guards themselves are uncompiled. Native
 GCC/Clang, `-m32`/`-mx32`, Android wrapper/include-path, mismatch/failure, clean-env,
-cache and object-header runtime tests remain UNRUN. The pure semantic modules
-still need typechecking repairs before this IO tranche can be admitted.
+cache and object-header runtime tests remain UNRUN. The subsequent
+[pure component acceptance](initializer-pure-component-acceptance.md) typechecks
+the semantic modules; IO compilation and physical provenance remain separate gates.
