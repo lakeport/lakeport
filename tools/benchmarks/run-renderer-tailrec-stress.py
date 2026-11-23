@@ -16,6 +16,8 @@ without invoking Lean, C, Emscripten, Node, or acquiring compile locks.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import math
 import json
 import os
 import pathlib
@@ -84,9 +86,94 @@ process.exit(rc);
 
 def parse_csv_ints(spec: str) -> list[int]:
     spec = spec.strip()
-    if not spec:
-        return []
-    return [int(part.strip()) for part in spec.split(",") if part.strip()]
+    parts = spec.split(",")
+    if any(not part.strip() for part in parts):
+        raise ValueError("workload lists must be nonempty and contain positive integers")
+    values = [int(part.strip()) for part in parts]
+    if any(value <= 0 or value > 0xFFFFFFFF for value in values):
+        raise ValueError("workload sizes must fit positive UInt32")
+    if len(set(values)) != len(values):
+        raise ValueError("duplicate workload sizes")
+    return values
+
+
+def sha256(path: P) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def disk_path(path: P) -> P:
+    resolved = path.resolve()
+    if resolved == P("/dev/shm") or P("/dev/shm") in resolved.parents:
+        raise ValueError("REFUSED: path resolves into /dev/shm")
+    return resolved
+
+
+def expected_marker(label: str) -> str:
+    _, mode, *arg = label.split(":")
+    if mode == "compare":
+        return "MODE0_COMPARE_OK"
+    if mode == "adversarial":
+        return "MODE4_ADVERSARIAL_OK"
+    prefix, field = {
+        "flat": ("MODE1_FLAT_OK", "n"),
+        "deep": ("MODE2_DEEP_OK", "depth"),
+        "branch": ("MODE3_BRANCH_OK", "groups"),
+        "flat-baseindex": ("MODE5_BASEINDEX_OK", "n"),
+    }[mode]
+    return f"{prefix}|{field}={arg[0]}"
+
+
+def run_completed(label: str, result: dict[str, Any]) -> bool:
+    return bool(result["ok"] and result["stdout"].splitlines().count(expected_marker(label)) == 1)
+
+
+def validate_closure(repo: P, closure: P, skip_wasm: bool) -> dict[str, Any]:
+    """Bind this checkout and every retained artifact to the supplied local receipt.
+
+    This is a local consistency check, not an authenticated compiler certificate.
+    """
+    receipt_path = closure / "receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    if receipt["schema"] != "lakeport.current-runtime-closure/1":
+        raise ValueError("unsupported closure receipt schema")
+    rows = receipt["modules"]
+    if len(rows) != 221 or len({r["module"] for r in rows}) != 221:
+        raise ValueError("expected exactly 221 distinct closure modules")
+    if set(receipt["roots"]) != {"LakeportWeb.Entry2.Root", "LakeportStyle"} or receipt["lean_imports"]:
+        raise ValueError("wrong closure roots or runtime Lean imports")
+    source_hashes = {}
+    artifact_hashes = {}
+    for row in rows:
+        _, separator, rel = row["source"].partition("/packages/")
+        if not separator or ".." in P(rel).parts:
+            raise ValueError("invalid closure source path")
+        current = disk_path(repo / "packages" / rel)
+        if (repo / "packages").resolve() not in current.parents:
+            raise ValueError("closure source escapes repository packages")
+        if sha256(current) != row["source_sha256"]:
+            raise ValueError(f"STALE_SOURCE_SHA256: {current}")
+        source_hashes[str(current)] = row["source_sha256"]
+        olean = str(closure / "lib" / (row["module"].replace(".", "/") + ".olean"))
+        if olean not in row["artifacts"]:
+            raise ValueError(f"unbound imported olean: {olean}")
+        artifact_hashes.update(row["artifacts"])
+    for key in ("archives", "tools_sha256", "upstream_olean_sha256"):
+        artifact_hashes.update(receipt[key])
+    needed = [closure / "archives/libComponentEntry2Closure_linux.a"]
+    if not skip_wasm:
+        needed.append(closure / "archives/libComponentEntry2Closure.a")
+    if any(str(path) not in receipt["archives"] for path in needed):
+        raise ValueError("unbound linked closure archive")
+    for path, wanted in artifact_hashes.items():
+        if sha256(disk_path(P(path))) != wanted:
+            raise ValueError(f"ARTIFACT_SHA256_MISMATCH: {path}")
+    return {"receipt_sha256": sha256(receipt_path), "sources": source_hashes,
+            "archives": receipt["archives"], "artifact_count": len(artifact_hashes),
+            "trust_boundary": "unsigned_local_receipt_consistency_only"}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -153,7 +240,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print resolved plan as JSON and exit 0 without running any compiler/runtime commands.",
     )
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    for name in ("stack_size", "compare_samples", "compile_timeout", "run_timeout"):
+        if not 0 < getattr(args, name) <= 0xFFFFFFFF:
+            ap.error(f"--{name.replace('_', '-')} must be positive UInt32")
+    if not math.isfinite(args.rss_limit_mb) or not 0 < args.rss_limit_mb <= 3072:
+        ap.error("--rss-limit-mb must be finite, positive and at most 3072")
+    for name in ("flat_sizes", "baseindex_flat_sizes", "deep_depths", "branch_groups"):
+        try:
+            parse_csv_ints(getattr(args, name))
+        except ValueError as error:
+            ap.error(str(error))
+    for name in ("repo_root", "src", "closure_dir", "out_dir", "toolchain_config", "cli_olean_dir"):
+        path = getattr(args, name)
+        if path is not None:
+            disk_path(path)
+    return args
 
 
 def build_plan(args: argparse.Namespace, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -331,13 +433,21 @@ def main(argv: list[str] | None = None) -> int:
     src = P(plan["src"])
     if not src.exists():
         raise FileNotFoundError(f"Missing stress source (apply renderer_tailrec_repair.patch first): {src}")
-    out_dir = P(plan["out_dir"])
-    (out_dir / "tmp").mkdir(parents=True, exist_ok=True)
-    P(plan["driver_c"]).write_text(WASM_DRIVER_C, encoding="utf-8")
-    P(plan["node_runner_mjs"]).write_text(WASM_NODE_RUNNER_MJS, encoding="utf-8")
-
+    out_dir = disk_path(P(plan["out_dir"]))
+    task_root = P("/home/ubuntu/.cache/lakeport/tasks").resolve()
+    if task_root not in out_dir.parents:
+        raise ValueError("REFUSED: output must be under disk-backed Lakeport tasks")
+    if out_dir.exists():
+        raise ValueError("REFUSED: output directory must be new (preserve earlier results)")
+    for key in ("leanTcDir", "emsdkDir", "webrtDir", "stdArchive", "emCacheSource"):
+        disk_path(P(cfg[key]))
     baseline = rs.resources(out_dir)
     rs.admit(baseline)
+    closure_binding = validate_closure(repo, P(plan["closure_dir"]), args.skip_wasm)
+    stress_source_sha256 = sha256(src)
+    (out_dir / "tmp").mkdir(parents=True, exist_ok=False)
+    P(plan["driver_c"]).write_text(WASM_DRIVER_C, encoding="utf-8")
+    P(plan["node_runner_mjs"]).write_text(WASM_NODE_RUNNER_MJS, encoding="utf-8")
 
     tc = P(cfg["leanTcDir"])
     env = os.environ.copy()
@@ -392,7 +502,9 @@ def main(argv: list[str] | None = None) -> int:
             r = run_checked(item["label"], item["cmd"], env, args.run_timeout, locked=False)
             entry = {
                 "label": item["label"],
-                "ok": r["ok"],
+                "ok": run_completed(item["label"], r),
+                "process_ok": r["ok"],
+                "expected_marker": expected_marker(item["label"]),
                 "rc": r["rc"],
                 "wall_s": r["wall_s"],
                 "peak_rss_mb": r["peak_rss_mb"],
@@ -400,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
                 "stderr_tail": r["stderr"].strip()[-1000:],
             }
             results.append(entry)
-            print(f"  [{item['label']}] ok={r['ok']} rc={r['rc']} wall={r['wall_s']}s rss={r['peak_rss_mb']}MB", flush=True)
+            print(f"  [{item['label']}] ok={entry['ok']} rc={r['rc']} wall={r['wall_s']}s rss={r['peak_rss_mb']}MB", flush=True)
             if not r["ok"] and entry["stderr_tail"]:
                 print("    ERR:", entry["stderr_tail"], flush=True)
         return results
@@ -408,17 +520,28 @@ def main(argv: list[str] | None = None) -> int:
     native_results = execute_runs(plan["native_runs"])
     wasm_results = execute_runs(plan["wasm_runs"])
 
+    end_resources = rs.resources(out_dir)
+    rs.admit(end_resources, baseline)
+    if sha256(src) != stress_source_sha256 or validate_closure(repo, P(plan["closure_dir"]), args.skip_wasm) != closure_binding:
+        raise ValueError("source or closure changed during execution")
+    all_ok = all(x["ok"] for x in compile_results + native_results + wasm_results)
     summary = {
+        "ok": all_ok,
+        "scope": "requested_workload_diagnostic_only_not_final_acceptance",
+        "wasm_executed": not args.skip_wasm,
+        "one_mib_wasm_stack": not args.skip_wasm and args.stack_size == 1048576,
+        "stress_source_sha256": stress_source_sha256,
+        "closure_binding": closure_binding,
+        "plan": plan,
         "stack_size_bytes": args.stack_size,
         "compile": compile_results,
         "native": native_results,
         "wasm": wasm_results,
-        "end_resources": rs.resources(out_dir),
+        "end_resources": end_resources,
     }
     res_path = P(plan["results_json"])
     res_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("Wrote results to", res_path, flush=True)
-    all_ok = all(x["ok"] for x in compile_results + native_results + wasm_results)
     return 0 if all_ok else 1
 
 

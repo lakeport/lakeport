@@ -107,75 +107,23 @@ All other `BaseIndex.c` traversals (`labelsRev`, `forestEq`, `indexForestAcc`, `
 
 ---
 
-## 6. Repeatable Next-Wave Commands (When Compiler Slot Is Free)
+## 6. Parent Review and Next Compiler Wave
 
-Run sequentially (`-j1`, nonblocking compile lock, disk `TMPDIR`, never `/dev/shm`), keeping all outputs in a fresh task directory (e.g. `WAVE=/home/ubuntu/.cache/lakeport/tasks/renderer-tailrec-wave-20261123`) so prior accepted artifacts under `/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/` remain untouched:
+The preparation commit does not establish that the proposed Lean proofs compile or that generated C uses constant stack. Parent review added four lightweight test groups in `tools/benchmarks/test_renderer_tailrec_runner.py` (all PASS, no compiler invocation):
 
-```bash
-export WAVE=/home/ubuntu/.cache/lakeport/tasks/renderer-tailrec-wave-20261123
-export PATCH=/home/ubuntu/.cache/lakeport/tasks/renderer-tailrec-prep-20261123/renderer_tailrec_repair.patch
-export TC_CFG=/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/wasm-apps/workspace-board-task/toolchain.json
-export CLI_OLEAN=/home/ubuntu/.cache/lakeport/tasks/pre-release-unfreeze/semantic-integration-20261117T1635/cli-build/olean
-export LEAN_TC=/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux
-mkdir -p "$WAVE/tmp"
+- Empty, duplicate, zero, negative and UInt32-overflow workload sizes are refused. Invalid timeouts and non-finite or oversized RSS limits are refused.
+- Exit zero without exactly one matching workload completion marker is rejected, including mismatched sizes and duplicate markers.
+- Scratch and configured paths are checked for canonical `/dev/shm` escapes before creating outputs. Execution requires a new directory under the disk-backed task root and admission before closure hashing or file creation.
+- The runner binds all 221 current checkout sources, imported `.olean` paths, retained artifact hashes and the actual linked closure archives to its supplied receipt, rechecking after execution. Results record the source digest, closure binding, commands, requested workload coverage, actual stack size and whether Wasm ran. This is unsigned local consistency evidence. A successful requested subset is labelled diagnostic; it is not final acceptance.
 
-# 0. Verify patch SHA-256 and apply cleanly
-echo "ead4b8fe3dd7715bddf6263f3882891b0b9e6dd982024a76ca354966d24923a8  $PATCH" | sha256sum -c -
-git apply --check "$PATCH" && git apply "$PATCH"
+The original draft commands for the SDK rebuild and proof delta were removed after review. The generic `tools/build-runtime-closure.py` still contains legacy/blocking lock selection, while `audit.py --bundle renderer_indexed_base_diff` is not an implemented bundle selector. Neither command is a verified replacement for the bounded runners used in the prior accepted wave.
 
-# 1. Fresh 221-module SDK closure rebuild (recompiles 84-module dirty closure + emits fresh C/w32/o/archives/receipt)
-python3 tools/build-runtime-closure.py \
-  --config "$TC_CFG" \
-  --out "$WAVE/closure" \
-  --cli-olean "$CLI_OLEAN"
-python3 tools/verify-runtime-closure.py "$WAVE/closure/receipt.json"
+Once the Linux compiler/GUI reservation is released, the next exclusive renderer wave must:
 
-# 1b. Static C codegen verification on freshly emitted BaseIndex.c
-python3 -c '
-import pathlib, re
-c = pathlib.Path("'"$WAVE"'/closure/c/LakeportHost.Renderer.Diff.BaseIndex.c").read_text()
-for fn in ["updatePropsLoop", "trimCheckedLoop", "allAbsentLoop", "ofLeafListRevAux", "collectSiblingsRev", "rebuildSiblings"]:
-    assert fn in c, f"missing {fn}"
-for erased in ["forestWeight", "forestListWeight", "updateMeasure", "trimMeasure", "sizeOf"]:
-    assert erased not in c, f"erased measure leaked into C: {erased}"
-print("BaseIndex.c erased-measure check OK; inspect goto _start per loop function.")
-'
+1. Verify and apply the SHA-bound patch in an isolated checkout; compile the changed definitions and proofs with pinned Lean 4.35.0, repairing any real compile failures before committing Lean changes.
+2. Adapt and review the prior guarded task runners `build_closure_221.py` and `run_renderer_proof_delta.py` under `/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/`. Give them new source/output/evidence bindings and include the new stress module and all 62 regression axiom subjects. Preserve the prior files and receipts. Rebuild the 84 dirty modules, validating the 137 reused modules and all compiler/runtime inputs before reuse.
+3. Inspect regenerated C function bodies for self-tail jumps and erased measures, then perform six-kernel replay and strict transitive-source/export receipt verification. A substring search alone does not prove stack behavior.
+4. Run the native and Wasm stress runner against that newly rebuilt coherent closure. Keep `-sSTACK_SIZE=1048576` for the reproduced failure gate, including flat `n=10000` and more than four property updates. Record the known residual `Operations` stack limits separately from pure `BaseIndex` helper results.
+5. Rebuild representative real Wasm apps and serialize Node/SSG/browser acceptance, retaining exact new source and archive bindings. Prior accepted 221-module receipts stay historical if `BaseIndex.lean` changes.
 
-# 2. 6-kernel proof-audit replay + v2 receipt (borrowing read-only oleans, fresh evidence dir)
-python3 tools/proof-audit/audit.py \
-  --toolchain "$LEAN_TC" \
-  --cache-dir "$WAVE/proof-audit-cache" \
-  --borrow-olean-dir "$WAVE/closure/lib" \
-  --evidence-dir "tools/proof-audit/evidence/renderer-tailrec-repair" \
-  --bundle renderer_indexed_base_diff \
-  --test-harnesses \
-  --rss-limit-mb 3072
-python3 tools/proof-audit/verify_receipt.py --require-transitive-sources \
-  tools/proof-audit/evidence/renderer-tailrec-repair/bundles/renderer_indexed_base_diff.json
-# Expected fail-closed on AppArmor userns-restricted hosts:
-python3 tools/proof-audit/verify_receipt.py --require-transitive-sources --require-sandbox \
-  tools/proof-audit/evidence/renderer-tailrec-repair/bundles/renderer_indexed_base_diff.json || true
-
-# 3. Compile & run FastInitialRegression.lean native executable (exhaustive 4!/5!, adversarial, tailrec helpers)
-LEAN_PATH="$WAVE/closure/lib" "$LEAN_TC/bin/lean" -j1 \
-  --root=packages/lakeport-host/tests \
-  -o "$WAVE/FastInitialRegression.olean" \
-  -c "$WAVE/FastInitialRegression.c" \
-  packages/lakeport-host/tests/FastInitialRegression.lean
-cc -O2 "-I$LEAN_TC/include" "$WAVE/FastInitialRegression.c" \
-  "$WAVE/closure/archives/libComponentEntry2Closure_linux.a" \
-  "-L$LEAN_TC/lib/lean" "-Wl,-rpath,$LEAN_TC/lib/lean" \
-  -lleanshared -lm -lpthread -ldl -o "$WAVE/FastInitialRegression_native"
-"$WAVE/FastInitialRegression_native"
-
-# 4. Native + Wasm (-sSTACK_SIZE=1048576) tail-recursive stress & regression suite
-python3 tools/benchmarks/run-renderer-tailrec-stress.py \
-  --closure-dir "$WAVE/closure" \
-  --out-dir "$WAVE/stress" \
-  --toolchain-config "$TC_CFG" \
-  --cli-olean-dir "$CLI_OLEAN" \
-  --stack-size 1048576
-
-# 5. Serialized real Wasm Node/SSG/browser reacceptance (rebuilt 221-SDK + final CLI when available)
-# Rebuild workspace-board-task / representative Wasm apps against "$WAVE/closure" and run serialized Node/SSG/browser checks.
-```
+The stress runner's `--dry-run` may be used now to inspect its plan without compiling, running Node or creating outputs. Actual stress execution requires the patch to compile and the new closure to exist; the retained baseline closure must fail the source check after applying this patch.
