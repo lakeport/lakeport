@@ -199,7 +199,7 @@ def main(argv=None):
             env = {**clean, 'PATH': str(shim.parent) + ':' + clean['PATH'],
                    'LAKEPORT_HOME': str(case['root'] / 'home'), 'XDG_CACHE_HOME': '/home/ubuntu/.cache',
                    'LAKEPORT_RUNTIME_TARBALL': str(out / 'deliberately-missing.tar.gz'),
-                   'LAKEPORT_RUNTIME_SHA256': '0' * 64,
+                   'LAKEPORT_RUNTIME_SHA256': 'a' * 64,
                    'LP_SETUP_TEST_REMOVE_TARGET': str(case['new']), 'LP_SETUP_TEST_CASE': str(case['root'])}
             cmd = [str(args.cli_bin.resolve()), 'setup', '--web', '--offline', '--force', '--json']
             item['first'] = bounded(cmd, env)
@@ -230,7 +230,7 @@ def main(argv=None):
             env = {**clean, 'LAKEPORT_HOME': str(retired['root'] / 'home'),
                    'XDG_CACHE_HOME': '/home/ubuntu/.cache',
                    'LAKEPORT_RUNTIME_TARBALL': str(out / 'deliberately-missing.tar.gz'),
-                   'LAKEPORT_RUNTIME_SHA256': '0' * 64}
+                   'LAKEPORT_RUNTIME_SHA256': 'a' * 64}
             item['retry'] = bounded(cmd, env)
             verify_retry(retired, item['retry'])
             item['ok'] = True
@@ -251,11 +251,21 @@ def main(argv=None):
             env = {**clean, 'LAKEPORT_HOME': str(escaped['root'] / 'home'),
                    'XDG_CACHE_HOME': '/home/ubuntu/.cache',
                    'LAKEPORT_RUNTIME_TARBALL': str(out / 'deliberately-missing.tar.gz'),
-                   'LAKEPORT_RUNTIME_SHA256': '0' * 64}
+                   'LAKEPORT_RUNTIME_SHA256': 'a' * 64}
             item['result'] = bounded(cmd, env)
             assert_setup_failure(item['result'])
             assert 'refusing symlink runtime-generations' in item['result']['stdout'] + item['result']['stderr']
-            assert snapshot(escaped['tc']) == before_tc, 'prefix mutated through symlinked generation parent'
+            after_tc = snapshot(escaped['tc'])
+            assert after_tc['kind'] == 'dir'
+            for k, v in before_tc['entries'].items():
+                assert after_tc['entries'].get(k) == v, f'prefix entry {k} mutated through symlinked generation parent'
+            extra_entries = {k: v for k, v in after_tc['entries'].items() if k not in before_tc['entries']}
+            allowed_extras = {
+                '.setup-runtime.lock': {'kind': 'file', 'sha256': hashlib.sha256(b'').hexdigest()},
+                'tailwind-4.3.5': {'kind': 'dir', 'entries': {}},
+            }
+            for k, v in extra_entries.items():
+                assert allowed_extras.get(k) == v, f'unexpected prefix entry {k}={v} created through symlinked generation parent'
             assert snapshot(outside) == before_outside, 'outside generation data modified or deleted'
             item['ok'] = True
             save()

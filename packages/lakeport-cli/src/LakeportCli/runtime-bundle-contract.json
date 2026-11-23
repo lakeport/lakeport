@@ -80,6 +80,7 @@
     "sdk/packages/lakeport-host/native/web_codec_values.c",
     "sdk/packages/lakeport-host/native/web_projection.c",
     "sdk/packages/lakeport-desktop/linux/lp2_wire_native.c",
+    "sdk/packages/lakeport-desktop/linux/lp2_wire_native.h",
     "sdk/packages/lakeport-style/lakefile.toml",
     "sdk/packages/lakeport-router/lakefile.toml",
     "sdk/packages/lakeport-effects/lakefile.toml",
@@ -91,7 +92,11 @@
     "closure/archives/libComponentEntry2Closure.a",
     "webrt/build/init/libInit.a",
     "webrt/build/leanrt/libleanrt.a",
-    "webrt/build/libuv/libuv.a"
+    "webrt/build/libuv/libuv.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
   ],
   "required_webrt_pins": {
     "webrt/build/init/libInit.a": "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258",
@@ -126,7 +131,8 @@
     "packages/lakeport-cli/templates"
   ],
   "sdk_tracked_files": [
-    "packages/lakeport-desktop/linux/lp2_wire_native.c"
+    "packages/lakeport-desktop/linux/lp2_wire_native.c",
+    "packages/lakeport-desktop/linux/lp2_wire_native.h"
   ],
   "trust_boundary": {
     "integrity_only": "SHA256SUMS.txt from the same release authority verifies archive byte integrity (corruption/truncation detection), not independent publisher cryptographic authenticity.",

@@ -57,7 +57,6 @@ def disk_backed_destination(path: pathlib.Path) -> pathlib.Path:
         raise ValueError(f"refusing shared-memory destination: {raw}")
     return resolved
 
-
 def new_summary_destination(path: pathlib.Path | None) -> pathlib.Path | None:
     if path is None:
         return None
@@ -65,7 +64,6 @@ def new_summary_destination(path: pathlib.Path | None) -> pathlib.Path | None:
     if resolved.exists():
         raise ValueError(f"refusing existing summary evidence: {resolved}")
     return resolved
-
 
 def prepare_work_directory(requested: pathlib.Path | None,
                            default_base: pathlib.Path | None = None) -> tuple[pathlib.Path, bool]:
@@ -159,6 +157,34 @@ def make_tar_gz(dst: pathlib.Path, entries: list[tuple[str, bytes | str, int, in
     return sha256_file(dst)
 
 
+def make_ar_archive(members: list[tuple[str, bytes]]) -> bytes:
+    """Build a standard GNU/SysV ar archive with exact 60-byte headers."""
+    out = bytearray(b"!<arch>\n")
+    for name, payload in members:
+        nm = name if name.endswith("/") else f"{name}/"
+        if len(nm) > 16:
+            raise ValueError(f"test helper expects short ar member name <=16 chars: {nm}")
+        hdr = (
+            f"{nm:<16}"
+            f"{'0':<12}"
+            f"{'0':<6}"
+            f"{'0':<6}"
+            f"{'100644':<8}"
+            f"{len(payload):<10}"
+            f"`\n"
+        ).encode("ascii")
+        assert len(hdr) == 60
+        out.extend(hdr)
+        out.extend(payload)
+        if len(payload) % 2 == 1:
+            out.append(0x0A)
+    return bytes(out)
+
+
+def make_valid_wasm_ar(member_name: str = "LakeportStyle.o") -> bytes:
+    return make_ar_archive([(member_name, b"\x00asm\x01\x00\x00\x00")])
+
+
 def seed_existing_prefix(lp_home: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, bytes, bytes, bytes]:
     tc_dir = lp_home / "toolchains"
     rt_dir = tc_dir / "runtime"
@@ -200,11 +226,12 @@ def make_minimal_v2_files(contract: dict, *, target: str = "linux-x64", lean_pin
                           add_stray_file: str | None = None) -> list[tuple[str, bytes, int, int]]:
     """Build a synthetic v2 tar member set for targeted negative tests."""
     files_bytes: dict[str, bytes] = {}
-    ar_bytes = b"NOT_AN_ARCHIVE_HEADER_0000" if bad_ar_magic else b"!<arch>\nfake-ar-body"
+    ar_bytes = b"NOT_AN_ARCHIVE_HEADER_0000" if bad_ar_magic else make_valid_wasm_ar()
+    archive_set = set(contract["required_archive_files"])
     for req in contract["required_files"]:
         if req == "manifest.json":
             continue
-        if req in contract["required_archive_files"]:
+        if req in archive_set or req.endswith(".a"):
             files_bytes[req] = ar_bytes
         else:
             files_bytes[req] = f"content for {req}\n".encode("utf-8")
@@ -346,11 +373,12 @@ def test_repro1_and_url_routing(cli_bin: pathlib.Path, work: pathlib.Path) -> No
         assert pb.returncode == 1, f"bad version {bad_ver} should fail"
         assert get_step(parse_json_stdout(pb, f"bad-ver-{bad_ver}"), "setup.runtime")["outcome"] == "failed"
 
-    env_ftp = dict(env)
-    env_ftp["LAKEPORT_RELEASE_BASE_URL"] = "ftp://evil.example/releases"
-    pf = run_cli(cli_bin, ["setup", "--web", "--dry-run", "--force", "--json"], env_ftp)
-    assert pf.returncode == 1
-    assert get_step(parse_json_stdout(pf, "bad-scheme"), "setup.runtime")["outcome"] == "failed"
+    for bad_url in ("ftp://evil.example/releases", "http://", "https://", "http:///only-path", "https:///only-path"):
+        env_bad_url = dict(env)
+        env_bad_url["LAKEPORT_RELEASE_BASE_URL"] = bad_url
+        pf = run_cli(cli_bin, ["setup", "--web", "--dry-run", "--force", "--json"], env_bad_url)
+        assert pf.returncode == 1, f"unsafe/hostless URL {bad_url!r} must fail: {pf.stdout}"
+        assert get_step(parse_json_stdout(pf, f"bad-url-{bad_url}"), "setup.runtime")["outcome"] == "failed"
     assert not lp_home.exists(), "failed dry-runs must not create LAKEPORT_HOME!"
     print("  PASS")
 
@@ -485,6 +513,7 @@ def test_productive_package_302_locks_and_build(
     overlay_cfg: pathlib.Path,
     sdk_source: pathlib.Path,
     run_full_build: bool,
+    isolated_initializer_policy: str = "default",
 ) -> dict:
     print("[TEST 3] Productive v2 runtime packaging via package-cli.sh --runtime-only...")
     out_dir = work / "release-out"
@@ -517,40 +546,98 @@ def test_productive_package_302_locks_and_build(
     assert rel_manifest["runtime_bundle_contract_schema"] == "lakeport.runtime-bundle-contract/1"
     print(f"  Packaged {rt_tar.name} ({rt_tar.stat().st_size} bytes, sha256={rt_tar_sha[:16]}...)")
 
-    # Verify bad ar magic rejection against a SHA-256-consistent mutated copy of the productive bundle
+    # Verify non-ar and non-Wasm ar archive rejection against SHA-256-consistent mutations of the productive bundle
     bad_ar_stage = work / "bad-ar-stage"
     bad_ar_stage.mkdir(parents=True, exist_ok=True)
     with tarfile.open(rt_tar, "r:gz") as tf_in:
         tf_in.extractall(bad_ar_stage)
-    bad_std = bad_ar_stage / "archives/libStd.a"
-    bad_std.write_bytes(b"NOT_A_VALID_AR_ARCHIVE_HEADER\n")
-    bad_m_path = bad_ar_stage / "manifest.json"
-    bad_m = json.loads(bad_m_path.read_text(encoding="utf-8"))
-    bad_m["files"]["archives/libStd.a"] = sha256_file(bad_std)
-    bad_m_path.write_text(json.dumps(bad_m, indent=2) + "\n", encoding="utf-8")
-    bad_ar_tar = work / "bad-ar-magic.tar.gz"
-    with tarfile.open(bad_ar_tar, "w:gz") as tf_out:
-        for p in sorted(bad_ar_stage.rglob("*")):
-            if p.is_file():
-                tf_out.add(p, arcname=str(p.relative_to(bad_ar_stage)))
-    bad_ar_sha = sha256_file(bad_ar_tar)
     bad_ar_home = work / "bad-ar-home"
     _, _, s_m, s_o, s_c = seed_existing_prefix(bad_ar_home)
-    p_bad_ar = run_cli(cli_bin, ["setup", "--web", "--offline", "--json"], clean_env({
-        "HOME": str(work / "empty-home"),
-        "XDG_CACHE_HOME": str(work / "xdg-isolated"),
-        "LAKEPORT_HOME": str(bad_ar_home),
-        "LAKEPORT_RUNTIME_TARBALL": str(bad_ar_tar),
-        "LAKEPORT_RUNTIME_SHA256": bad_ar_sha,
-    }))
-    assert p_bad_ar.returncode == 1, f"bad ar magic bundle must fail: {p_bad_ar.stdout}"
-    bad_ar_detail = get_step(parse_json_stdout(p_bad_ar, "bad-ar-magic"), "setup.runtime")["detail"]
-    assert "!<arch>" in bad_ar_detail or "ar archive" in bad_ar_detail.lower(), bad_ar_detail
-    assert (bad_ar_home / "toolchains/runtime/manifest.json").read_bytes() == s_m
-    assert (bad_ar_home / "toolchains/runtime/old-generation.txt").read_bytes() == s_o
-    assert (bad_ar_home / "toolchains/toolchain.json").read_bytes() == s_c
+    archive_mutations = [
+        ("bad-ar-magic", "archives/libStd.a", b"NOT_A_VALID_AR_ARCHIVE_HEADER\n"),
+        ("truncated-9byte-ar", "archives/libStd.a", b"!<arch>\nX"),
+        ("empty-symtab-ar", "archives/libStd.a", make_ar_archive([("/", b"\x00\x00\x00\x00")])),
+        ("elf-in-ar", "archives/libStd.a", make_ar_archive([("evil.o", b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 16)])),
+        ("coff-in-ar", "archives/libStd.a", make_ar_archive([("evil.obj", b"\x64\x86" + b"\x00" * 18)])),
+        ("bitcode-in-ar", "archives/libStd.a", make_ar_archive([("evil.bc", b"BC\xc0\xde" + b"\x00" * 16)])),
+        ("mixed-wasm-elf-ar", "archives/libStd.a", make_ar_archive([
+            ("good.o", b"\x00asm\x01\x00\x00\x00"),
+            ("bad.o", b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 16),
+        ])),
+        ("elf-emcache-libc", "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
+         make_ar_archive([("evil.o", b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 16)])),
+    ]
+    bad_m_path = bad_ar_stage / "manifest.json"
+    orig_manifest_bytes = bad_m_path.read_bytes()
+    for mut_label, rel_target, mut_bytes in archive_mutations:
+        target_p = bad_ar_stage / rel_target
+        orig_target_bytes = target_p.read_bytes()
+        try:
+            target_p.write_bytes(mut_bytes)
+            bad_m = json.loads(orig_manifest_bytes.decode("utf-8"))
+            bad_m["files"][rel_target] = sha256_file(target_p)
+            bad_m_path.write_text(json.dumps(bad_m, indent=2) + "\n", encoding="utf-8")
+            mut_tar = work / f"{mut_label}.tar.gz"
+            top_entries = sorted(p.name for p in bad_ar_stage.iterdir())
+            tar_res = subprocess.run(
+                ["tar", "-czf", str(mut_tar), "-C", str(bad_ar_stage), *top_entries],
+                env={**os.environ, "GZIP": "-1"},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            assert tar_res.returncode == 0, f"tar failed for {mut_label}: {tar_res.stderr}"
+            mut_sha = sha256_file(mut_tar)
+            p_mut = run_cli(cli_bin, ["setup", "--web", "--offline", "--json"], clean_env({
+                "HOME": str(work / "empty-home"),
+                "XDG_CACHE_HOME": str(work / "xdg-isolated"),
+                "LAKEPORT_HOME": str(bad_ar_home),
+                "LAKEPORT_RUNTIME_TARBALL": str(mut_tar),
+                "LAKEPORT_RUNTIME_SHA256": mut_sha,
+            }))
+            assert p_mut.returncode == 1, f"{mut_label} must fail: {p_mut.stdout}"
+            assert (bad_ar_home / "toolchains/runtime/manifest.json").read_bytes() == s_m
+            assert (bad_ar_home / "toolchains/runtime/old-generation.txt").read_bytes() == s_o
+            assert (bad_ar_home / "toolchains/toolchain.json").read_bytes() == s_c
+        finally:
+            target_p.write_bytes(orig_target_bytes)
+            bad_m_path.write_bytes(orig_manifest_bytes)
+            if mut_tar.exists():
+                mut_tar.unlink()
+    # Coherently rehash every affected attestation so these cases reach the bijection gate.
+    from runtime_bundle_mutations import KINDS, mutate_closure_bijection
+    mutated_paths = ["closure/archives/libComponentEntry2Closure.a", "closure/historical-receipt.json",
+                     "closure/relocation-manifest.json", "manifest.json"]
+    originals = {rel: (bad_ar_stage / rel).read_bytes() for rel in mutated_paths}
+    for kind in KINDS:
+        mut_tar = work / f"bijection-{kind}.tar.gz"
+        try:
+            mutated = mutate_closure_bijection(originals, kind)
+            for rel in mutated_paths:
+                (bad_ar_stage / rel).write_bytes(mutated[rel])
+            top_entries = sorted(p.name for p in bad_ar_stage.iterdir())
+            tar_res = subprocess.run(
+                ["tar", "-czf", str(mut_tar), "-C", str(bad_ar_stage), *top_entries],
+                env={**os.environ, "GZIP": "-1"}, capture_output=True, text=True, timeout=120)
+            assert tar_res.returncode == 0, f"tar failed for {kind}: {tar_res.stderr}"
+            proc = run_cli(cli_bin, ["setup", "--web", "--offline", "--json"], clean_env({
+                "HOME": str(work / "empty-home"), "XDG_CACHE_HOME": str(work / "xdg-isolated"),
+                "LAKEPORT_HOME": str(bad_ar_home), "LAKEPORT_RUNTIME_TARBALL": str(mut_tar),
+                "LAKEPORT_RUNTIME_SHA256": sha256_file(mut_tar),
+            }))
+            assert proc.returncode == 1, f"{kind}: expected failed setup: {proc.stdout}"
+            report = parse_json_stdout(proc, kind)
+            step = get_step(report, "setup.runtime")
+            assert step["outcome"] == "failed" and "exact object/module bijection" in step["detail"], step
+            assert_existing_prefix_untouched(bad_ar_home, s_m, s_o, s_c, kind)
+        finally:
+            for rel, payload in originals.items():
+                (bad_ar_stage / rel).write_bytes(payload)
+            mut_tar.unlink(missing_ok=True)
+    print("  Verified all 3 checksum-coherent closure bijection refusals with prefix/config preservation")
     shutil.rmtree(bad_ar_stage)
-    print("  Verified bad !<arch> magic rejection with byte-for-byte prefix/config preservation")
+    print(f"  Verified {len(archive_mutations)} non-ar/non-Wasm archive rejections with byte-for-byte prefix/config preservation")
 
     overlay = json.loads(overlay_cfg.read_text(encoding="utf-8"))
     lean_tc = overlay["leanTcDir"]
@@ -613,7 +700,8 @@ def test_productive_package_302_locks_and_build(
 
         hist_receipt = rt_link / "closure/historical-receipt.json"
         derived_receipt = rt_link / "closure/receipt.json"
-        assert sha256_file(hist_receipt) == "84559092de021aff6cfac27ee0db9ffa3931bf4d0f32d37a2aedb1f35ec4f1a8"
+        expected_hist_sha = sha256_file(pathlib.Path(overlay["closureReleaseDir"]) / "receipt.json")
+        assert sha256_file(hist_receipt) == expected_hist_sha
         derived_data = json.loads(derived_receipt.read_text(encoding="utf-8"))
         assert derived_data["relocation_provenance"]["schema"] == "lakeport.closure-relocation-provenance/1"
         assert derived_data["relocation_provenance"]["historical_receipt_sha256"] == sha256_file(hist_receipt)
@@ -721,7 +809,109 @@ def test_productive_package_302_locks_and_build(
         assert not dangling_gen.exists(), "uncommitted dangling generation should be cleaned up on recovery"
         assert not (tc_dir / ".runtime-tx-journal.json").exists(), "journal should be removed after commit"
 
-        # Verify corruption detection: tampering with an installed file invalidates cache check!
+        # Verify compile-lock-before-recovery ordering: if compile lock is held, journal is NOT touched!
+        hold_gen = tc_dir / "runtime-generations/hold-lock-gen"
+        hold_gen.mkdir(parents=True, exist_ok=True)
+        (hold_gen / "keep.txt").write_text("must-stay-while-locked", encoding="utf-8")
+        journal_p = tc_dir / ".runtime-tx-journal.json"
+        journal_p.write_text(json.dumps({
+            "schema": "lakeport.runtime-tx-journal/2",
+            "phase": "staged",
+            "new_generation_name": "hold-lock-gen",
+            "prev_runtime_kind": "symlink",
+            "prev_runtime_target": os.readlink(rt_link),
+            "prev_runtime_backup_name": "",
+            "prev_repo_kind": "symlink",
+            "prev_repo_target": "runtime/sdk",
+            "prev_config_existed": True,
+            "prev_config_backup_name": "",
+        }), encoding="utf-8")
+        # Also verify --check fails closed while an active journal exists
+        p_jchk = run_cli(cli_bin, ["setup", "--web", "--check", "--json"], http_env)
+        assert p_jchk.returncode == 1, "active transaction journal must fail --check"
+        with iso_compile_lock.open("w") as cf:
+            fcntl.flock(cf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            p_lock_rec = run_cli(cli_bin, ["setup", "--web", "--offline", "--force", "--json"], {
+                **http_env,
+                "LAKEPORT_RELEASE_BASE_URL": f"file://{out_dir}",
+            })
+            fcntl.flock(cf.fileno(), fcntl.LOCK_UN)
+        assert p_lock_rec.returncode == 1
+        assert journal_p.is_file(), "compile-lock contention must NOT delete journal"
+        assert hold_gen.is_dir(), "compile-lock contention must NOT mutate generations"
+        journal_p.unlink()
+        shutil.rmtree(hold_gen)
+
+        # Verify malformed journal fails closed and is PRESERVED (never silently deleted)
+        journal_p.write_text("{not-valid-json", encoding="utf-8")
+        p_badj = run_cli(cli_bin, ["setup", "--web", "--offline", "--force", "--json"], {
+            **http_env,
+            "LAKEPORT_RELEASE_BASE_URL": f"file://{out_dir}",
+        })
+        assert p_badj.returncode == 1, "malformed journal must fail closed"
+        assert journal_p.is_file(), "malformed journal must be preserved for inspection"
+
+        # Verify path-escaped journal cannot delete outside tc_dir and is preserved
+        outside_victim = work / "outside-victim-dir"
+        outside_victim.mkdir(parents=True, exist_ok=True)
+        (outside_victim / "precious.txt").write_text("do-not-delete", encoding="utf-8")
+        journal_p.write_text(json.dumps({
+            "schema": "lakeport.runtime-tx-journal/1",
+            "phase": "staged",
+            "new_generation_dir": str(outside_victim),
+            "prev_runtime_kind": "symlink",
+            "prev_runtime_target": os.readlink(rt_link),
+            "prev_runtime_backup": "",
+            "prev_repo_target": "runtime/sdk",
+            "prev_config_backup": "",
+        }), encoding="utf-8")
+        p_escj = run_cli(cli_bin, ["setup", "--web", "--offline", "--force", "--json"], {
+            **http_env,
+            "LAKEPORT_RELEASE_BASE_URL": f"file://{out_dir}",
+        })
+        assert p_escj.returncode == 1, "path-escaped journal must fail closed"
+        assert (outside_victim / "precious.txt").is_file(), "escaped journal must NEVER delete outside tc_dir"
+        assert journal_p.is_file(), "escaped journal must be preserved"
+        journal_p.unlink()
+
+        # Verify symmetric prior-absent recovery (fresh install interrupted at repo_swapped)
+        absent_home = work / "absent-recovery-home"
+        absent_tc = absent_home / "toolchains"
+        absent_gen = absent_tc / "runtime-generations/gen-interrupted"
+        (absent_gen / "sdk").mkdir(parents=True, exist_ok=True)
+        os.symlink("runtime-generations/gen-interrupted", absent_tc / "runtime")
+        os.symlink("runtime/sdk", absent_tc / "repo")
+        (absent_tc / "toolchain.json").write_text('{"stale":"must-be-removed"}\n', encoding="utf-8")
+        (absent_tc / ".runtime-tx-journal.json").write_text(json.dumps({
+            "schema": "lakeport.runtime-tx-journal/2",
+            "phase": "repo_swapped",
+            "new_generation_name": "gen-interrupted",
+            "prev_runtime_kind": "none",
+            "prev_runtime_target": "",
+            "prev_runtime_backup_name": "",
+            "prev_repo_kind": "none",
+            "prev_repo_target": "",
+            "prev_config_existed": False,
+            "prev_config_backup_name": "",
+        }), encoding="utf-8")
+        # Run with a failing tarball so we observe ONLY recovery restoring the clean absent state
+        bad_tar = work / "absent-rec-fail.tar.gz"
+        bad_sha = make_tar_gz(bad_tar, [("manifest.json", b"{}", tarfile.REGTYPE, 0o644)])
+        p_abs = run_cli(cli_bin, ["setup", "--web", "--offline", "--json"], clean_env({
+            "HOME": str(empty_home),
+            "XDG_CACHE_HOME": str(work / "xdg-isolated"),
+            "LAKEPORT_HOME": str(absent_home),
+            "LAKEPORT_RUNTIME_TARBALL": str(bad_tar),
+            "LAKEPORT_RUNTIME_SHA256": bad_sha,
+        }))
+        assert p_abs.returncode == 1
+        assert not (absent_tc / "runtime").exists() and not (absent_tc / "runtime").is_symlink()
+        assert not (absent_tc / "repo").exists() and not (absent_tc / "repo").is_symlink()
+        assert not (absent_tc / "toolchain.json").exists()
+        assert not absent_gen.exists()
+        assert not (absent_tc / ".runtime-tx-journal.json").exists()
+
+        # Verify corruption detection: tampering with an installed file OR derived closure/receipt.json invalidates --check!
         marker = (rt_link / "sdk/packages/lakeport-cli/src/.lakeport-sdk-marker").resolve()
         orig_marker = marker.read_bytes()
         marker.write_bytes(orig_marker + b"TAMPERED")
@@ -731,6 +921,24 @@ def test_productive_package_302_locks_and_build(
         assert rt_tamp["outcome"] == "would_install", rt_tamp
         assert "failed validation" in rt_tamp["detail"], rt_tamp
         marker.write_bytes(orig_marker)
+
+        orig_derived = derived_receipt.read_bytes()
+        derived_receipt.write_text('{"schema":"corrupted"}\n', encoding="utf-8")
+        p_rtamp = run_cli(cli_bin, ["setup", "--web", "--check", "--json"], http_env)
+        assert p_rtamp.returncode == 1, "tampered closure/receipt.json must fail --check"
+        derived_receipt.write_bytes(orig_derived)
+
+        # Verify --check does NOT silently fall back to an ambient checkout .lakeport/toolchain.json when LAKEPORT_HOME is empty
+        amb_cwd = work / "ambient-checkout"
+        (amb_cwd / ".lakeport").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(overlay_cfg, amb_cwd / ".lakeport/toolchain.json")
+        p_amb = run_cli(cli_bin, ["setup", "--web", "--check", "--json"], clean_env({
+            "HOME": str(empty_home),
+            "XDG_CACHE_HOME": str(work / "xdg-isolated"),
+            "LAKEPORT_HOME": str(work / "empty-managed-home"),
+        }), cwd=amb_cwd)
+        assert p_amb.returncode == 1, f"ambient checkout fallback must NOT satisfy managed --check: {p_amb.stdout}"
+        assert get_step(parse_json_stdout(p_amb, "ambient-fallback"), "setup.runtime")["outcome"] == "would_install"
     finally:
         srv.shutdown()
         srv.server_close()
@@ -744,6 +952,11 @@ def test_productive_package_302_locks_and_build(
         "http302_verified": True,
         "locks_and_recovery_verified": True,
     }
+
+    if isolated_initializer_policy not in ("default", "reference"):
+        raise ValueError("unknown initializer policy")
+    summary["isolated_initializer_policy"] = isolated_initializer_policy if run_full_build else "unrun"
+    summary["initializer_semantic_admission"] = "not_established"
 
     if run_full_build:
         print("[TEST 6] Isolated fresh-project init -> check -> build web (ZERO ambient repo/cache vars)...")
@@ -776,16 +989,21 @@ def test_productive_package_302_locks_and_build(
             "HOME": str(iso_user_home),
             "LAKEPORT_HOME": str(iso_home),
             "LAKEPORT_TASK_DIR": str(iso_task),
+            "EMCC_CORES": "1",
+            "LEAN_NUM_THREADS": "1",
         }, preserve_host_locks=True)
+
+        if isolated_initializer_policy == "reference":
+            isolated_build_env["LAKEPORT_NO_INIT_TREESHAKE"] = "1"
 
         app_dir = iso_root / "fresh-app"
         p_init = run_cli(iso_cli, ["init", str(app_dir), "--template", "blank", "--no-tailwind", "--yes"], isolated_build_env, cwd=iso_root)
         assert p_init.returncode == 0, f"lakeport init failed:\n{p_init.stdout}\n{p_init.stderr}"
 
-        p_check = run_cli(iso_cli, ["check"], isolated_build_env, cwd=app_dir)
+        p_check = run_cli(iso_cli, ["check", str(app_dir)], isolated_build_env, cwd=app_dir)
         assert p_check.returncode == 0, f"isolated lakeport check failed:\n{p_check.stdout}\n{p_check.stderr}"
 
-        p_build = run_cli(iso_cli, ["build", "web"], isolated_build_env, cwd=app_dir)
+        p_build = run_cli(iso_cli, ["build", "web", str(app_dir)], isolated_build_env, cwd=app_dir)
         assert p_build.returncode == 0, f"isolated lakeport build web failed:\n{p_build.stdout}\n{p_build.stderr}"
 
         dist_web = app_dir / "dist/web"
@@ -810,6 +1028,8 @@ def main() -> int:
     ap.add_argument("--overlay-config", type=pathlib.Path, default=DEFAULT_OVERLAY_CFG)
     ap.add_argument("--sdk-source-dir", type=pathlib.Path, default=DEFAULT_SDK_SOURCE)
     ap.add_argument("--skip-full-build", action="store_true")
+    ap.add_argument("--initializer-policy", choices=("default", "reference"), default="default",
+                    help="reference isolates Setup acceptance from unapproved initializer pruning; not optimizer acceptance")
     ap.add_argument("--summary-out", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -824,7 +1044,8 @@ def main() -> int:
         test_repro1_and_url_routing(cli_bin, work)
         test_repro2_and_negative_matrix(cli_bin, work, contract)
         summary = test_productive_package_302_locks_and_build(
-            cli_bin, work, args.overlay_config, args.sdk_source_dir, run_full_build=not args.skip_full_build
+            cli_bin, work, args.overlay_config, args.sdk_source_dir, run_full_build=not args.skip_full_build,
+            isolated_initializer_policy=args.initializer_policy
         )
         summary["cli_bin"] = str(cli_bin)
         summary["cli_bin_sha256"] = sha256_file(cli_bin)

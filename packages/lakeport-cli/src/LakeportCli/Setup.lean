@@ -1,3 +1,4 @@
+import Init.Data.List.Perm
 import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
@@ -198,8 +199,14 @@ def loadEmbeddedContract : Except String RuntimeBundleContract :=
 def pureIsWs (c : Char) : Bool :=
   c == ' ' || c == '\t' || c == '\n' || c == '\r'
 
+def pureIsWsByte (b : UInt8) : Bool :=
+  b == 32 || b == 9 || b == 10 || b == 13
+
 def pureTrim (s : String) : String :=
-  String.ofList (((s.toList.dropWhile pureIsWs).reverse.dropWhile pureIsWs).reverse)
+  let bs := s.toByteArray
+  if bs.size == 0 then s
+  else if !pureIsWsByte (bs.get! 0) && !pureIsWsByte (bs.get! (bs.size - 1)) then s
+  else String.ofList (((s.toList.dropWhile pureIsWs).reverse.dropWhile pureIsWs).reverse)
 
 def pureDrop (s : String) (n : Nat) : String :=
   String.ofList (s.toList.drop n)
@@ -208,19 +215,50 @@ def pureTake (s : String) (n : Nat) : String :=
   String.ofList (s.toList.take n)
 
 def pureToLower (s : String) : String :=
-  String.ofList (s.toList.map fun c =>
-    if c >= 'A' && c <= 'Z' then Char.ofNat (c.toNat + 32) else c)
+  if s.toByteArray.data.toList.all (fun b => !(b >= 65 && b <= 90)) then s
+  else
+    String.ofList (s.toList.map fun c =>
+      if c >= 'A' && c <= 'Z' then Char.ofNat (c.toNat + 32) else c)
 
 def listHasPrefix : List Char → List Char → Bool
   | _, [] => true
   | [], _ :: _ => false
   | x :: xs, y :: ys => x == y && listHasPrefix xs ys
 
+def listHasPrefixBytes : List UInt8 → List UInt8 → Bool
+  | _, [] => true
+  | [], _ :: _ => false
+  | x :: xs, y :: ys => x == y && listHasPrefixBytes xs ys
+
+def bytesMatchAtAux (hay needle : ByteArray) (offset : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+    if hay.get! (offset + i) == needle.get! i then
+      bytesMatchAtAux hay needle offset fuel (i + 1)
+    else
+      false
+
 def pureStartsWith (s pfx : String) : Bool :=
-  listHasPrefix s.toList pfx.toList
+  listHasPrefixBytes s.toByteArray.data.toList pfx.toByteArray.data.toList
 
 def pureEndsWith (s sfx : String) : Bool :=
-  listHasPrefix s.toList.reverse sfx.toList.reverse
+  let hb := s.toByteArray
+  let sb := sfx.toByteArray
+  if sb.size > hb.size then false
+  else bytesMatchAtAux hb sb (hb.size - sb.size) sb.size 0
+
+private def pureBytesToStr (bs : List UInt8) : String :=
+  match String.fromUTF8? (ByteArray.mk bs.toArray) with
+  | some s => s
+  | none => ""
+
+private def pureSplitByteAux (sep : UInt8) : List UInt8 → List UInt8 → List String
+  | [], cur => [pureBytesToStr cur.reverse]
+  | b :: bs, cur =>
+    if b == sep then
+      pureBytesToStr cur.reverse :: pureSplitByteAux sep bs []
+    else
+      pureSplitByteAux sep bs (b :: cur)
 
 def pureSplitCharAux (sep : Char) : List Char → List Char → List String
   | [], cur => [String.ofList cur.reverse]
@@ -231,7 +269,10 @@ def pureSplitCharAux (sep : Char) : List Char → List Char → List String
       pureSplitCharAux sep cs (c :: cur)
 
 def pureSplitChar (s : String) (sep : Char) : List String :=
-  pureSplitCharAux sep s.toList []
+  if sep.toNat < 128 then
+    pureSplitByteAux (UInt8.ofNat sep.toNat) s.toByteArray.data.toList []
+  else
+    pureSplitCharAux sep s.toList []
 
 def listCharLt : List Char → List Char → Bool
   | [], [] => false
@@ -240,8 +281,15 @@ def listCharLt : List Char → List Char → Bool
   | x :: xs, y :: ys =>
     if x == y then listCharLt xs ys else x.toNat < y.toNat
 
+def listByteLt : List UInt8 → List UInt8 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys =>
+    if x == y then listByteLt xs ys else x.toNat < y.toNat
+
 def pureStrLt (a b : String) : Bool :=
-  listCharLt a.toList b.toList
+  listByteLt a.toByteArray.data.toList b.toByteArray.data.toList
 
 def pureDropRightWhile (s : String) (p : Char → Bool) : String :=
   String.ofList ((s.toList.reverse.dropWhile p).reverse)
@@ -309,11 +357,12 @@ def pureHasDuplicateSortedKeys (sorted : Array (String × String)) : Option Stri
 def isHexChar (c : Char) : Bool :=
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
+def isHexByte (b : UInt8) : Bool :=
+  (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+
 def isValidHex64 (s : String) : Bool :=
-  let cs := s.toList
-  cs.length == 64 &&
-  cs.all isHexChar &&
-  s != "0000000000000000000000000000000000000000000000000000000000000000"
+  let bs := s.toByteArray.data.toList
+  bs.length == 64 && bs.all isHexByte && bs.any (fun b => b != 48)
 
 def isAsciiAlphaNum (c : Char) : Bool :=
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -322,7 +371,7 @@ def isAllowedVersionChar (c : Char) : Bool :=
   isAsciiAlphaNum c || c == '.' || c == '-' || c == '_' || c == '+'
 
 def hasControlOrWhitespace (s : String) : Bool :=
-  s.toList.any fun c => c.toNat < 33 || c.toNat == 127
+  s.toByteArray.data.toList.any fun b => b < 33 || b == 127
 
 def hasDoubleDot : List Char → Bool
   | '.' :: '.' :: _ => true
@@ -392,9 +441,13 @@ def normalizeReleaseBaseUrl (rawBase : String) : Except String ReleaseBaseSpec :
     else
       .ok { kind := .localDir, normalizedBase := stripTrailingSlashes localPart, normalizedFromLegacy := false }
   else if pureStartsWith trimmed "http://" || pureStartsWith trimmed "https://" then
+    let schemeLen := if pureStartsWith trimmed "https://" then 8 else 7
+    let afterScheme := pureDrop trimmed schemeLen
     let clean := stripTrailingSlashes trimmed
-    if clean == "http://" || clean == "https://" then
+    if afterScheme.isEmpty || pureStartsWith afterScheme "/" || clean.toList.length <= schemeLen then
       .error s!"release base URL is missing host: '{trimmed}'"
+    else if (pureSplitChar afterScheme '/').any (· == "..") then
+      .error s!"release base URL must not contain '..' path traversal: '{trimmed}'"
     else if pureEndsWith clean "/releases/download" then
       let stripped := pureTake clean (clean.toList.length - 9)
       .ok { kind := .githubReleases, normalizedBase := stripped, normalizedFromLegacy := true }
@@ -513,7 +566,8 @@ def parseSha256SumsStrict (sumsText : String) : Except String (Array (String × 
   let mut lineNo : Nat := 0
   for rawLine in pureSplitChar sumsText '\n' do
     lineNo := lineNo + 1
-    let line := pureTrim (pureDropRightWhile rawLine (· == '\r'))
+    let noCr := if pureEndsWith rawLine "\r" then pureDropRightWhile rawLine (· == '\r') else rawLine
+    let line := pureTrim noCr
     if line.isEmpty || pureStartsWith line "#" then
       continue
     let parts := (pureSplitChar line ' ').foldl (init := ([] : List String)) fun acc seg =>
@@ -766,9 +820,12 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     throw s!"runtime bundle EMSDK pin mismatch: got '{pEmsdk}', expected '{contract.pinEmsdk}'"
   if pTailwind != contract.pinTailwind then
     throw s!"runtime bundle Tailwind pin mismatch: got '{pTailwind}', expected '{contract.pinTailwind}'"
-  let caps ← match manifestJson.getObjValAs? (Array String) "capabilities" with
-    | .ok cs => pure cs
-    | .error _ => throw "manifest.json missing string-array field 'capabilities'"
+  let caps : Array String ← match manifestJson.getObjVal? "capabilities" with
+    | .ok (.arr elems) =>
+      match elems.toList.mapM (·.getStr?) with
+      | .ok cs => pure cs.toArray
+      | .error _ => throw "manifest.json 'capabilities' must be an array of strings"
+    | _ => throw "manifest.json missing string-array field 'capabilities'"
   for reqCap in contract.capabilities.toList do
     if !pureContains caps reqCap then
       throw s!"runtime bundle missing required capability '{reqCap}'"
@@ -797,6 +854,8 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
 
   let diskSorted := pureMergeSort (fun a b => pureStrLt a.1 b.1)
     ((diskFiles.toList.map fun (rel, sha) => (rel, pureToLower sha)).toArray)
+  if let some dupDisk := pureHasDuplicateSortedKeys diskSorted then
+    throw s!"extracted runtime bundle disk inventory contains duplicate path '{dupDisk}'"
 
   if (pureSortedLookup diskSorted "manifest.json").isNone then
     throw "extracted runtime bundle is missing manifest.json on disk"
@@ -883,6 +942,357 @@ def mergeToolchainConfigJson (existing : Lean.Json)
     else mergedTop ++ [("sha256", Lean.Json.mkObj mergedShas)]
   Lean.Json.mkObj finalFields
 
+/-! ## Pure WebAssembly `ar` Archive Member Validation & Transaction Journal Validation -/
+
+def arMagicBytes : Array UInt8 := #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a]
+def wasmV1MagicBytes : Array UInt8 := #[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+
+def byteArrayHasBytesAux (bs : ByteArray) (off : Nat) (want : Array UInt8) : Nat → Nat → Bool
+  | 0, _ => true
+  | rem + 1, i =>
+    if bs.get! (off + i) != want[i]! then false
+    else byteArrayHasBytesAux bs off want rem (i + 1)
+
+def byteArrayHasBytesAt (bs : ByteArray) (off : Nat) (want : Array UInt8) : Bool :=
+  if off + want.size > bs.size then false
+  else byteArrayHasBytesAux bs off want want.size 0
+
+def byteSliceToAsciiAux (bs : ByteArray) (off : Nat) : Nat → Nat → List Char → Option String
+  | 0, _, acc => some (String.ofList acc.reverse)
+  | rem + 1, i, acc =>
+    let b := bs.get! (off + i)
+    if b.toNat >= 128 then none
+    else byteSliceToAsciiAux bs off rem (i + 1) (Char.ofNat b.toNat :: acc)
+
+def byteSliceToAscii (bs : ByteArray) (off len : Nat) : Option String :=
+  if off + len > bs.size then none
+  else byteSliceToAsciiAux bs off len 0 []
+
+def parseAsciiDecNatAux : List Char → Nat → Option Nat
+  | [], acc => some acc
+  | c :: cs, acc =>
+    if c >= '0' && c <= '9' then parseAsciiDecNatAux cs (acc * 10 + (c.toNat - '0'.toNat))
+    else none
+
+def parseAsciiDecNat (s : String) : Option Nat :=
+  let t := pureTrim s
+  match t.toList with
+  | [] => none
+  | cs => parseAsciiDecNatAux cs 0
+
+def classifyNonWasmMemberBytes (bs : ByteArray) (off len : Nat) : String :=
+  if len < 8 || off + len > bs.size then
+    s!"CORRUPT_TRUNCATED({len}B)"
+  else if byteArrayHasBytesAt bs off #[0x7f, 0x45, 0x4c, 0x46] then
+    "ELF"
+  else if byteArrayHasBytesAt bs off #[0x42, 0x43, 0xc0, 0xde] ||
+          byteArrayHasBytesAt bs off #[0xde, 0xc0, 0x17, 0x0b] then
+    "LLVM_BITCODE"
+  else if byteArrayHasBytesAt bs off #[0xfe, 0xed, 0xfa, 0xce] ||
+          byteArrayHasBytesAt bs off #[0xce, 0xfa, 0xed, 0xfe] ||
+          byteArrayHasBytesAt bs off #[0xfe, 0xed, 0xfa, 0xcf] ||
+          byteArrayHasBytesAt bs off #[0xcf, 0xfa, 0xed, 0xfe] ||
+          byteArrayHasBytesAt bs off #[0xca, 0xfe, 0xba, 0xbe] then
+    "MACH_O"
+  else if byteArrayHasBytesAt bs off #[0x00, 0x61, 0x73, 0x6d] then
+    "WASM_BAD_VERSION"
+  else if len >= 20 then
+    let sig1 : Nat := (bs.get! off).toNat + (bs.get! (off + 1)).toNat * 256
+    let sig2 : Nat := (bs.get! (off + 2)).toNat + (bs.get! (off + 3)).toNat * 256
+    if sig1 == 0x0000 && sig2 == 0xFFFF then "COFF_ANON_OR_BIGOBJ"
+    else if sig1 == 0x014C || sig1 == 0x01C0 || sig1 == 0x01C4 || sig1 == 0x8664 || sig1 == 0xAA64 then "COFF"
+    else "UNKNOWN"
+  else
+    "UNKNOWN"
+
+def isArSpecialMember (name : String) : Bool :=
+  name == "/" || name == "/SYM64/" ||
+  name == "__.SYMDEF" || name == "__.SYMDEF SORTED" ||
+  name == "__.SYMDEF_64" || name == "__.SYMDEF_64 SORTED"
+
+def extractGnuLongNameAux (bs : ByteArray) (lnOff : Nat) : Nat → Nat → List Char → List Char
+  | 0, _, acc => acc.reverse
+  | rem + 1, i, acc =>
+    let b := bs.get! (lnOff + i)
+    if b == 0x2f || b == 0x0a || b == 0x00 then acc.reverse
+    else extractGnuLongNameAux bs lnOff rem (i + 1) (Char.ofNat b.toNat :: acc)
+
+def extractGnuLongName (bs : ByteArray) (lnOff lnLen relOff : Nat) : Option String :=
+  if relOff >= lnLen || lnOff + lnLen > bs.size then none
+  else
+    let chars := extractGnuLongNameAux bs lnOff (lnLen - relOff) relOff []
+    some (pureDropRightWhile (String.ofList chars) (fun c => c == '/' || c == '\r'))
+
+def validateWasmArLoop (bs : ByteArray) :
+    Nat → Nat → Nat → Nat → Array String → Except String (Array String)
+  | 0, pos, _, _, _ =>
+    .error s!"ar archive parsing exceeded step budget at offset {pos}"
+  | fuel + 1, pos, lnOff, lnLen, members =>
+    if pos == bs.size then
+      if members.isEmpty then .error "ar archive contains zero WebAssembly object members"
+      else .ok members
+    else if pos + 60 > bs.size then
+      .error s!"truncated ar member header at offset {pos}"
+    else if bs.get! (pos + 58) != 0x60 || bs.get! (pos + 59) != 0x0a then
+      .error s!"invalid ar member header trailer at offset {pos}"
+    else
+      match byteSliceToAscii bs pos 16, byteSliceToAscii bs (pos + 48) 10 with
+      | none, _ | _, none =>
+        .error s!"non-ASCII ar member header at offset {pos}"
+      | some rawName, some rawSize =>
+        match parseAsciiDecNat rawSize with
+        | none => .error s!"invalid ar member size '{pureTrim rawSize}' at offset {pos}"
+        | some sz =>
+          let dataStart := pos + 60
+          let dataEnd := dataStart + sz
+          let pad := sz % 2
+          if dataEnd > bs.size then
+            .error s!"truncated ar member payload at offset {pos} (need {dataEnd}, have {bs.size})"
+          else if dataEnd + pad > bs.size then
+            .error s!"missing ar member alignment padding byte at offset {dataEnd}"
+          else
+            let nextPos := dataEnd + pad
+            let stripped := pureTrim rawName
+            if isArSpecialMember stripped then
+              validateWasmArLoop bs fuel nextPos lnOff lnLen members
+            else if stripped == "//" then
+              validateWasmArLoop bs fuel nextPos dataStart sz members
+            else
+              let resolved : Except String (String × Nat × Nat) :=
+                if pureStartsWith stripped "/" then
+                  match parseAsciiDecNat (pureDrop stripped 1) with
+                  | none => .error s!"invalid GNU longname reference '{stripped}'"
+                  | some off =>
+                    match extractGnuLongName bs lnOff lnLen off with
+                    | none => .error s!"out-of-range GNU longname offset {off}"
+                    | some nm => .ok (nm, dataStart, sz)
+                else if pureStartsWith stripped "#1/" then
+                  match parseAsciiDecNat (pureDrop stripped 3) with
+                  | none => .error s!"invalid BSD extended member name '{stripped}'"
+                  | some nlen =>
+                    if nlen > sz then .error s!"BSD extended name length {nlen} exceeds member size {sz}"
+                    else
+                      let nm := (byteSliceToAscii bs dataStart nlen).getD stripped
+                      .ok (pureDropRightWhile nm (· == '\x00'), dataStart + nlen, sz - nlen)
+                else
+                  .ok (pureDropRightWhile stripped (· == '/'), dataStart, sz)
+              match resolved with
+              | .error e => .error e
+              | .ok (memberName, objOff, objLen) =>
+                if objLen < 8 || !byteArrayHasBytesAt bs objOff wasmV1MagicBytes then
+                  let fmt := classifyNonWasmMemberBytes bs objOff objLen
+                  .error s!"ar archive member '{memberName}' is not a WebAssembly v1 object (detected {fmt})"
+                else
+                  validateWasmArLoop bs fuel nextPos lnOff lnLen (members.push memberName)
+
+/-- Pure full-archive `ar` container + per-member WebAssembly v1 (`\x00asm\x01\x00\x00\x00`) validator.
+    Rejects non-ar files, truncated headers/payloads, empty/symbol-table-only archives, and any
+    non-Wasm member (ELF, COFF, Mach-O, LLVM bitcode, mixed, or wrong-version Wasm). -/
+def validateWasmArArchiveBytes (bs : ByteArray) : Except String (Array String) :=
+  if bs.size < 8 || !byteArrayHasBytesAt bs 0 arMagicBytes then
+    .error "archive does not start with valid ar magic ('!<arch>\\n')"
+  else
+    validateWasmArLoop bs (bs.size + 1) 8 0 0 #[]
+
+inductive TxPhase where
+  | preparing
+  | staged
+  | runtimeSwapped
+  | repoSwapped
+  | committed
+  | rolledBack
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def TxPhase.toString : TxPhase → String
+  | .preparing => "preparing"
+  | .staged => "staged"
+  | .runtimeSwapped => "runtime_swapped"
+  | .repoSwapped => "repo_swapped"
+  | .committed => "committed"
+  | .rolledBack => "rolled_back"
+
+def parseTxPhase (s : String) : Except String TxPhase :=
+  match s with
+  | "preparing" => .ok .preparing
+  | "staged" => .ok .staged
+  | "runtime_swapped" => .ok .runtimeSwapped
+  | "repo_swapped" => .ok .repoSwapped
+  | "committed" => .ok .committed
+  | "rolled_back" => .ok .rolledBack
+  | other => .error s!"unknown transaction journal phase '{other}'"
+
+inductive PrevRuntimeKind where
+  | none
+  | symlink
+  | dir
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def PrevRuntimeKind.toString : PrevRuntimeKind → String
+  | .none => "none"
+  | .symlink => "symlink"
+  | .dir => "dir"
+
+inductive PrevRepoKind where
+  | none
+  | symlink
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def PrevRepoKind.toString : PrevRepoKind → String
+  | .none => "none"
+  | .symlink => "symlink"
+
+structure ValidatedTxJournal where
+  phase : TxPhase
+  newGenName : String
+  prevRuntimeKind : PrevRuntimeKind
+  prevRuntimeTarget : String
+  prevRuntimeBackupName : String
+  prevRepoKind : PrevRepoKind
+  prevRepoTarget : String
+  prevConfigExisted : Bool
+  prevConfigBackupName : String
+  deriving Repr, Inhabited, BEq
+
+def isSafeGenChildName (s : String) : Bool :=
+  isSafeBasename s && !pureStartsWith s "."
+
+def extractConfinedBasename (expectedDirPrefix rawPath : String) : Except String String :=
+  let cleanPrefix := stripTrailingSlashes expectedDirPrefix ++ "/"
+  if !pureStartsWith rawPath cleanPrefix then
+    .error s!"journal path '{rawPath}' escapes expected prefix '{cleanPrefix}'"
+  else
+    let rest := pureDrop rawPath cleanPrefix.toList.length
+    if !isSafeBasename rest then
+      .error s!"journal path '{rawPath}' does not name a direct safe child under '{cleanPrefix}'"
+    else
+      .ok rest
+
+/-- Pure fail-closed validator for `.runtime-tx-journal.json`.
+    Confines every generation/backup path strictly to `tcDir` before any recovery or deletion. -/
+def validateRuntimeTxJournalPure (tcDirPrefix : String) (j : Lean.Json) :
+    Except String ValidatedTxJournal := do
+  let schema ← match j.getObjValAs? String "schema" with
+    | .ok s => pure s
+    | .error _ => throw "transaction journal missing string field 'schema'"
+  if schema != "lakeport.runtime-tx-journal/2" && schema != "lakeport.runtime-tx-journal/1" then
+    throw s!"unsupported transaction journal schema '{schema}'"
+  let phaseStr ← match j.getObjValAs? String "phase" with
+    | .ok s => pure s
+    | .error _ => throw "transaction journal missing string field 'phase'"
+  let phase ← parseTxPhase phaseStr
+  let gensPrefix := stripTrailingSlashes tcDirPrefix ++ "/runtime-generations"
+  let newGenName ←
+    if schema == "lakeport.runtime-tx-journal/2" then
+      let nm ← match j.getObjValAs? String "new_generation_name" with
+        | .ok s => pure s
+        | .error _ => throw "transaction journal missing 'new_generation_name'"
+      if !isSafeGenChildName nm then
+        throw s!"transaction journal invalid new_generation_name '{nm}'"
+      pure nm
+    else
+      let rawDir ← match j.getObjValAs? String "new_generation_dir" with
+        | .ok s => pure s
+        | .error _ => throw "transaction journal missing 'new_generation_dir'"
+      let nm ← extractConfinedBasename gensPrefix rawDir
+      if !isSafeGenChildName nm then
+        throw s!"transaction journal invalid generation child name '{nm}'"
+      pure nm
+  let prevRtStr ← match j.getObjValAs? String "prev_runtime_kind" with
+    | .ok s => pure s
+    | .error _ => throw "transaction journal missing 'prev_runtime_kind'"
+  let prevRuntimeKind ← match prevRtStr with
+    | "none" => pure PrevRuntimeKind.none
+    | "symlink" => pure PrevRuntimeKind.symlink
+    | "dir" => pure PrevRuntimeKind.dir
+    | other => throw s!"transaction journal invalid prev_runtime_kind '{other}'"
+  let prevRuntimeTarget := (j.getObjValAs? String "prev_runtime_target").toOption.getD ""
+  if prevRuntimeKind == .symlink && (prevRuntimeTarget.isEmpty || hasControlOrWhitespace prevRuntimeTarget) then
+    throw "transaction journal prev_runtime_kind='symlink' requires valid prev_runtime_target"
+  let prevRuntimeBackupName ←
+    if prevRuntimeKind == .dir then
+      if schema == "lakeport.runtime-tx-journal/2" then
+        let nm ← match j.getObjValAs? String "prev_runtime_backup_name" with
+          | .ok s => pure s
+          | .error _ => throw "transaction journal prev_runtime_kind='dir' missing 'prev_runtime_backup_name'"
+        if !isSafeGenChildName nm || !pureStartsWith nm "legacy-prev-" then
+          throw s!"transaction journal invalid prev_runtime_backup_name '{nm}'"
+        pure nm
+      else
+        let rawBk ← match j.getObjValAs? String "prev_runtime_backup" with
+          | .ok s => pure s
+          | .error _ => throw "transaction journal prev_runtime_kind='dir' missing 'prev_runtime_backup'"
+        let nm ← extractConfinedBasename gensPrefix rawBk
+        if !isSafeGenChildName nm || !pureStartsWith nm "legacy-prev-" then
+          throw s!"transaction journal invalid legacy backup name '{nm}'"
+        pure nm
+    else
+      pure ""
+  let prevRepoTarget := (j.getObjValAs? String "prev_repo_target").toOption.getD ""
+  let prevRepoKind ←
+    if schema == "lakeport.runtime-tx-journal/2" then
+      let kStr ← match j.getObjValAs? String "prev_repo_kind" with
+        | .ok s => pure s
+        | .error _ => throw "transaction journal missing 'prev_repo_kind'"
+      match kStr with
+      | "none" => pure PrevRepoKind.none
+      | "symlink" =>
+        if prevRepoTarget.isEmpty || hasControlOrWhitespace prevRepoTarget then
+          throw "transaction journal prev_repo_kind='symlink' requires valid prev_repo_target"
+        pure PrevRepoKind.symlink
+      | other => throw s!"transaction journal invalid prev_repo_kind '{other}'"
+    else
+      if prevRepoTarget.isEmpty then pure PrevRepoKind.none
+      else if hasControlOrWhitespace prevRepoTarget then
+        throw "transaction journal invalid prev_repo_target"
+      else pure PrevRepoKind.symlink
+  let (prevConfigExisted, prevConfigBackupName) ←
+    if schema == "lakeport.runtime-tx-journal/2" then
+      let existed ← match j.getObjValAs? Bool "prev_config_existed" with
+        | .ok b => pure b
+        | .error _ => throw "transaction journal missing boolean 'prev_config_existed'"
+      if existed then
+        let nm ← match j.getObjValAs? String "prev_config_backup_name" with
+          | .ok s => pure s
+          | .error _ => throw "transaction journal prev_config_existed=true missing 'prev_config_backup_name'"
+        if !isSafeBasename nm || !pureStartsWith nm ".toolchain.json.backup." then
+          throw s!"transaction journal invalid prev_config_backup_name '{nm}'"
+        pure (true, nm)
+      else
+        pure (false, "")
+    else
+      let rawCfgBk := (j.getObjValAs? String "prev_config_backup").toOption.getD ""
+      if rawCfgBk.isEmpty then pure (false, "")
+      else
+        let nm ← extractConfinedBasename tcDirPrefix rawCfgBk
+        if !isSafeBasename nm || !pureStartsWith nm ".toolchain.json.backup." then
+          throw s!"transaction journal invalid prev_config_backup '{rawCfgBk}'"
+        pure (true, nm)
+  return {
+    phase := phase
+    newGenName := newGenName
+    prevRuntimeKind := prevRuntimeKind
+    prevRuntimeTarget := prevRuntimeTarget
+    prevRuntimeBackupName := prevRuntimeBackupName
+    prevRepoKind := prevRepoKind
+    prevRepoTarget := prevRepoTarget
+    prevConfigExisted := prevConfigExisted
+    prevConfigBackupName := prevConfigBackupName
+  }
+
+def retiredRollbackJournal (tx : ValidatedTxJournal) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-tx-journal/2"),
+    ("phase", .str TxPhase.rolledBack.toString),
+    ("new_generation_name", .str tx.newGenName),
+    ("prev_runtime_kind", .str tx.prevRuntimeKind.toString),
+    ("prev_runtime_target", .str tx.prevRuntimeTarget),
+    ("prev_runtime_backup_name", .str tx.prevRuntimeBackupName),
+    ("prev_repo_kind", .str tx.prevRepoKind.toString),
+    ("prev_repo_target", .str tx.prevRepoTarget),
+    ("prev_config_existed", .bool tx.prevConfigExisted),
+    ("prev_config_backup_name", .str tx.prevConfigBackupName)
+  ]
+
 /-! ## Live Tool Path State & Safe IO Helpers -/
 
 structure DiscoveredToolPaths where
@@ -936,8 +1346,10 @@ private def fetchToFile (urlOrPath : String) (dst : System.FilePath) (offline : 
         "-fsSL",
         "--proto", "=https,http",
         "--proto-redir", "=https,http",
+        "--max-redirs", "5",
         "--retry", "2",
         "--connect-timeout", "15",
+        "--max-time", "600",
         "-w", "%{url_effective}",
         "-o", dst.toString,
         urlOrPath
@@ -962,19 +1374,16 @@ private def parentUrlOf (url : String) : String :=
     let init := parts.dropLast
     "/".intercalate init
 
-private def arMagicBytes : Array UInt8 := #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a]
+private def isWindowsPlatform (platformKey : String) : Bool :=
+  platformKey.startsWith "win32" || platformKey.startsWith "windows"
 
-private def verifyArArchiveMagic (path : System.FilePath) : IO (Except String Unit) := do
+private def verifyWasmArArchive (path : System.FilePath) : IO (Except String (Array String)) := do
   if !(← path.pathExists) then
     return .error s!"required archive missing: {path}"
-  let handle ← IO.FS.Handle.mk path .read
-  let hdr ← handle.read 9
-  if hdr.size < 9 then
-    return .error s!"required archive is truncated or empty ({hdr.size} bytes): {path}"
-  for i in [0:8] do
-    if hdr.get! i != arMagicBytes[i]! then
-      return .error s!"required archive does not start with valid ar magic ('!<arch>\\n'): {path}"
-  return .ok ()
+  let bytes ← IO.FS.readBinFile path
+  match validateWasmArArchiveBytes bytes with
+  | .ok members => return .ok members
+  | .error e => return .error s!"{path}: {e}"
 
 /-! ## Non-Blocking POSIX `flock(2)` Lock Guard -/
 
@@ -987,6 +1396,7 @@ private def acquireFlockNonBlocking (lockPaths : Array System.FilePath) (label :
   if !(← flockBin.pathExists) then
     return .ok { child := none }
   for lp in lockPaths do
+    ensureDiskBacked "coordination lock path" lp
     if let some par := lp.parent then
       IO.FS.createDirAll par
   let mut args : Array String := #[]
@@ -1074,14 +1484,18 @@ private def safeExtractAndAuditTarGz (contract : RuntimeBundleContract)
     cmd := "find"
     args := #[dstDir.toString, "-type", "f", "-links", "+1"]
   }
-  if hardlinkOut.exitCode == 0 && !(strTrim hardlinkOut.stdout).isEmpty then
+  if hardlinkOut.exitCode != 0 then
+    return .error s!"post-extraction hardlink audit failed: {firstLine hardlinkOut.stderr}"
+  if !(strTrim hardlinkOut.stdout).isEmpty then
     return .error s!"post-extraction audit rejected hardlinked file: {firstLine hardlinkOut.stdout}"
 
   let suidOut ← IO.Process.output {
     cmd := "find"
-    args := #[dstDir.toString, "-perm", "/6000"]
+    args := #[dstDir.toString, "(", "-perm", "-4000", "-o", "-perm", "-2000", ")"]
   }
-  if suidOut.exitCode == 0 && !(strTrim suidOut.stdout).isEmpty then
+  if suidOut.exitCode != 0 then
+    return .error s!"post-extraction setuid/setgid audit failed: {firstLine suidOut.stderr}"
+  if !(strTrim suidOut.stdout).isEmpty then
     return .error s!"post-extraction audit rejected setuid/setgid entry: {firstLine suidOut.stdout}"
 
   let walked ← Toolchain.walkTree dstDir
@@ -1097,6 +1511,11 @@ private def safeExtractAndAuditTarGz (contract : RuntimeBundleContract)
 
 /-! ## Closure Validation & Derived `closure/receipt.json` Materialization -/
 
+/-- Exact object/module correspondence, preserving multiplicity rather than set inclusion. -/
+def closureObjectBijectionPure (moduleNames objectNames : List String) : Bool :=
+  decide (moduleNames.Nodup ∧ objectNames.Nodup ∧
+    objectNames.Perm (moduleNames.map (fun name => name ++ ".o")))
+
 private def extractPackagesSuffix? (recordedSource : String) : Option String :=
   let parts := recordedSource.splitOn "/packages/"
   if parts.length < 2 then none
@@ -1109,11 +1528,25 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
   for (rel, sha) in bundle.files do
     fileMap := fileMap.insert rel sha.toLower
 
-  -- 1. Check ar archive magic on every required archive
-  for reqArch in contract.requiredArchiveFiles do
-    match ← verifyArArchiveMagic (stagedDir / reqArch) with
+  -- 1. Check full ar container & per-member WebAssembly v1 headers on every required .a archive
+  let mut checkedArchives : Std.HashMap String Bool := {}
+  let mut closureMemberSet : Std.HashMap String Bool := {}
+  let mut closureObjectMembers : Array String := #[]
+  let mut allRequiredArchives : Array String := contract.requiredArchiveFiles
+  for reqFile in contract.requiredFiles do
+    if reqFile.endsWith ".a" && !allRequiredArchives.contains reqFile then
+      allRequiredArchives := allRequiredArchives.push reqFile
+  for reqArch in allRequiredArchives do
+    if checkedArchives.contains reqArch then
+      continue
+    match ← verifyWasmArArchive (stagedDir / reqArch) with
     | .error e => return .error e
-    | .ok () => pure ()
+    | .ok members =>
+      checkedArchives := checkedArchives.insert reqArch true
+      if reqArch == "closure/archives/libComponentEntry2Closure.a" then
+        closureObjectMembers := members
+        for m in members do
+          closureMemberSet := closureMemberSet.insert m true
 
   -- 2. Parse & validate closure/relocation-manifest.json
   let relocPath := stagedDir / "closure/relocation-manifest.json"
@@ -1183,6 +1616,7 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
   -- Validate every module row, verify closure/lib bijection and SDK source coherence
   let histLibPfx := histPrefix ++ "/lib/"
   let mut modNames : Std.HashMap String Bool := {}
+  let mut declaredModuleNames : List String := []
   let mut verifiedClosureLib : Std.HashMap String Bool := {}
   let mut verifiedSdkCount : Nat := 0
   let mut derivedModules : Array Lean.Json := #[]
@@ -1192,6 +1626,7 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
       | return .error "closure/historical-receipt.json module row missing 'module'"
     if modName.isEmpty then
       return .error "closure/historical-receipt.json contains empty module name"
+    declaredModuleNames := modName :: declaredModuleNames
     modNames := modNames.insert modName true
     let some recSource := (row.getObjValAs? String "source").toOption
       | return .error s!"closure module '{modName}' missing 'source'"
@@ -1262,6 +1697,14 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
     if !modNames.contains r then
       return .error s!"closure/historical-receipt.json root '{r}' is not present in modules"
 
+  for (modName, _) in modNames.toList do
+    let objName := modName ++ ".o"
+    if !closureMemberSet.contains objName then
+      return .error s!"closure/archives/libComponentEntry2Closure.a missing Wasm v1 object member '{objName}' declared in closure receipt"
+
+  if !closureObjectBijectionPure declaredModuleNames closureObjectMembers.toList then
+    return .error "closure archive requires exact object/module bijection (no extra objects, duplicate members or duplicate module rows)"
+
   if verifiedSdkCount == 0 then
     return .error "runtime bundle closure does not bind any bundled SDK package source modules"
 
@@ -1294,15 +1737,75 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
 
   return .ok ()
 
+/-- Verify the derived relocated `closure/receipt.json` on disk matches the validated bundle & historical receipt. -/
+private def verifyDerivedClosureReceipt (runtimeDir : System.FilePath)
+    (bundle : ValidatedBundleManifest) : IO (Except String Unit) := do
+  let derivedPath := runtimeDir / "closure/receipt.json"
+  if !(← derivedPath.pathExists) then
+    return .error s!"managed runtime missing relocated closure/receipt.json in {runtimeDir}"
+  let derivedJson ← match Lean.Json.parse (← IO.FS.readFile derivedPath) with
+    | .ok j => pure j
+    | .error e => return .error s!"corrupt relocated closure/receipt.json: {e}"
+  if (derivedJson.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
+    return .error "relocated closure/receipt.json has invalid schema"
+  let prov ← match derivedJson.getObjVal? "relocation_provenance" with
+    | .ok j => pure j
+    | .error _ => return .error "relocated closure/receipt.json missing relocation_provenance"
+  if (prov.getObjValAs? String "schema").toOption != some "lakeport.closure-relocation-provenance/1" then
+    return .error "relocated closure/receipt.json has invalid relocation_provenance schema"
+  let histSha ← Ffi.sha256File (runtimeDir / "closure/historical-receipt.json").toString
+  if (prov.getObjValAs? String "historical_receipt_sha256").toOption != some histSha.toLower then
+    return .error "relocated closure/receipt.json historical_receipt_sha256 mismatch"
+  let activeArchKey := (runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString
+  let archivesObj ← match derivedJson.getObjVal? "archives" with
+    | .ok j => pure j
+    | .error _ => return .error "relocated closure/receipt.json missing archives"
+  if (archivesObj.getObjValAs? String activeArchKey).toOption.map (·.toLower) != some bundle.closureArchiveSha then
+    return .error s!"relocated closure/receipt.json does not bind active closure archive '{activeArchKey}' with matching SHA-256"
+  let mut fileMap : Std.HashMap String String := {}
+  for (rel, sha) in bundle.files do
+    fileMap := fileMap.insert rel sha.toLower
+  let modulesArr ← match derivedJson.getObjValAs? (Array Lean.Json) "modules" with
+    | .ok ms => if ms.isEmpty then return .error "relocated closure/receipt.json modules array is empty" else pure ms
+    | .error _ => return .error "relocated closure/receipt.json missing modules array"
+  let activeLibPfx := (runtimeDir / "closure/lib").toString ++ "/"
+  for row in modulesArr do
+    let some modName := (row.getObjValAs? String "module").toOption
+      | return .error "relocated closure/receipt.json module row missing 'module'"
+    let expectedOleanKey := activeLibPfx ++ modName.replace "." "/" ++ ".olean"
+    let arts ← match row.getObjVal? "artifacts" with
+      | .ok j => pure j
+      | .error _ => return .error s!"relocated closure/receipt.json module '{modName}' missing artifacts"
+    let some wantOleanSha := (arts.getObjValAs? String expectedOleanKey).toOption
+      | return .error s!"relocated closure/receipt.json module '{modName}' missing relocated .olean key '{expectedOleanKey}'"
+    let bundleKey := "closure/lib/" ++ modName.replace "." "/" ++ ".olean"
+    if fileMap.get? bundleKey != some wantOleanSha.toLower then
+      return .error s!"relocated closure/receipt.json SHA-256 drift for '{bundleKey}'"
+  return .ok ()
+
 /-- Verify an already-installed managed runtime prefix end-to-end before treating it as `.cached`. -/
 private def validateInstalledRuntimeBundle (contract : RuntimeBundleContract)
-    (runtimeDir : System.FilePath) (expectedTarget : String) : IO (Except String ValidatedBundleManifest) := do
+    (tcDir runtimeDir : System.FilePath) (expectedTarget : String) : IO (Except String ValidatedBundleManifest) := do
+  let journalPath := tcDir / ".runtime-tx-journal.json"
+  if (← journalPath.pathExists) || (← Ffi.isSymlink journalPath.toString) then
+    return .error s!"interrupted transaction journal exists ({journalPath}); run `lakeport setup --web` to recover"
   let manifestPath := runtimeDir / "manifest.json"
   if !(← manifestPath.pathExists) then
     return .error s!"managed runtime missing manifest.json in {runtimeDir}"
-  let derivedReceiptPath := runtimeDir / "closure/receipt.json"
-  if !(← derivedReceiptPath.pathExists) then
-    return .error s!"managed runtime missing relocated closure/receipt.json in {runtimeDir}"
+  let repoPath := tcDir / "repo"
+  if !(← Ffi.isSymlink repoPath.toString) then
+    return .error s!"managed runtime missing repo symlink {repoPath}"
+  let repoReal? ← try some <$> IO.FS.realPath repoPath catch _ => pure none
+  let sdkReal? ← try some <$> IO.FS.realPath (runtimeDir / "sdk") catch _ => pure none
+  if repoReal?.isNone || repoReal? != sdkReal? then
+    return .error s!"managed repo symlink {repoPath} does not resolve to {runtimeDir / "sdk"}"
+  let cfgPath := tcDir / "toolchain.json"
+  if !(← cfgPath.pathExists) then
+    return .error s!"managed toolchain config missing: {cfgPath}"
+  let cfgJson : Lean.Json ← match Lean.Json.parse (← IO.FS.readFile cfgPath) with
+    | .ok (Lean.Json.obj kvs) => pure (Lean.Json.obj kvs)
+    | .ok _ => return .error s!"managed toolchain config {cfgPath} must be a JSON object"
+    | .error e => return .error s!"invalid managed toolchain config {cfgPath}: {e}"
   let manifestJson ← match Lean.Json.parse (← IO.FS.readFile manifestPath) with
     | .ok j => pure j
     | .error e => return .error s!"invalid manifest.json in {runtimeDir}: {e}"
@@ -1317,7 +1820,34 @@ private def validateInstalledRuntimeBundle (contract : RuntimeBundleContract)
     | .error e => return .error e
   match ← validateAndMaterializeClosure contract runtimeDir runtimeDir validated false with
   | .error e => return .error e
-  | .ok () => return .ok validated
+  | .ok () => pure ()
+  match ← verifyDerivedClosureReceipt runtimeDir validated with
+  | .error e => return .error e
+  | .ok () => pure ()
+  -- Verify managed toolchain.json binds this active runtime and its SHA-256 pins coherently
+  let expectStr (k : String) (want : String) : Except String Unit :=
+    if (cfgJson.getObjValAs? String k).toOption == some want then .ok ()
+    else .error s!"managed toolchain.json field '{k}' does not match active runtime '{want}'"
+  for check in #[
+    expectStr "closureReleaseDir" (runtimeDir / "closure").toString,
+    expectStr "closureArchive" (runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString,
+    expectStr "stdArchive" (runtimeDir / "archives/libStd.a").toString,
+    expectStr "webrtDir" (runtimeDir / "webrt").toString,
+    expectStr "oleanBaseSource" (runtimeDir / "closure/lib").toString,
+    expectStr "emCacheSource" (runtimeDir / "em-cache").toString
+  ] do
+    if let .error e := check then return .error e
+  let shaObj : Lean.Json ← match cfgJson.getObjVal? "sha256" with
+    | .ok (Lean.Json.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => return .error s!"managed toolchain.json missing 'sha256' object"
+  for (p, wantSha) in #[
+    ((runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString, validated.closureArchiveSha),
+    ((runtimeDir / "archives/libStd.a").toString, validated.stdArchiveSha),
+    ((runtimeDir / "webrt/build/leanrt/libleanrt.a").toString, validated.libleanrtSha)
+  ] do
+    if (shaObj.getObjValAs? String p).toOption.map (·.toLower) != some wantSha then
+      return .error s!"managed toolchain.json sha256 entry mismatch for '{p}'"
+  return .ok validated
 
 /-! ## Transactional Activation, Rollback & Crash Recovery -/
 
@@ -1338,78 +1868,153 @@ private def atomicWriteJsonUnique (dst : System.FilePath) (j : Lean.Json) (tag :
   IO.FS.writeFile tmp (j.pretty 2 ++ "\n")
   IO.FS.rename tmp dst
 
-/-- Recover any interrupted runtime activation transaction recorded in `.runtime-tx-journal.json`.
-    Must ONLY be called on apply runs inside `.setup-runtime.lock` (never on `--dry-run`/`--check`). -/
-private def recoverInterruptedTransaction (tcDir : System.FilePath) : IO Unit := do
+private def removeSymlinkChecked (p : System.FilePath) : IO Unit := do
+  if ← Ffi.isSymlink p.toString then
+    IO.FS.removeFile p
+
+private def removeFileIfExistsChecked (p : System.FilePath) : IO Unit := do
+  if (← p.pathExists) || (← Ffi.isSymlink p.toString) then
+    if ← p.isDir then
+      throw <| IO.userError s!"refusing to remove directory as regular file: {p}"
+    IO.FS.removeFile p
+
+private def runtimePointsToGen (runtimePath newGenPath : System.FilePath) (genName : String) : IO Bool := do
+  let expectedRel := s!"runtime-generations/{genName}"
+  if ← Ffi.isSymlink runtimePath.toString then
+    let target ← Ffi.readLink runtimePath.toString
+    if target == expectedRel || target == newGenPath.toString then
+      return true
+  let activeReal? ← try some <$> IO.FS.realPath runtimePath catch _ => pure none
+  let newReal? ← try some <$> IO.FS.realPath newGenPath catch _ => pure none
+  if activeReal?.isSome && activeReal? == newReal? then
+    return true
+  return false
+
+/-- Symmetrically restore prior `runtime`, `repo`, and `toolchain.json` state recorded in a
+    validated transaction journal, clean up the uncommitted generation only when runtime no longer
+    resolves into it, and remove `.runtime-tx-journal.json` ONLY if every restoration succeeds. -/
+private def rollbackTransactionState (tcDir : System.FilePath) (tx : ValidatedTxJournal)
+    (tag : String) : IO (Except String Unit) := do
   let journalPath := tcDir / ".runtime-tx-journal.json"
-  if !(← journalPath.pathExists) then
-    return
-  let tag ← uniqueTag
+  let gensDir := tcDir / "runtime-generations"
   let runtimePath := tcDir / "runtime"
   let repoPath := tcDir / "repo"
   let cfgPath := tcDir / "toolchain.json"
-  let jOpt ← try
-    match Lean.Json.parse (← IO.FS.readFile journalPath) with
-    | .ok j => pure (some j)
-    | .error _ => pure none
-  catch _ => pure none
-  if let some j := jOpt then
-    let phase := (j.getObjValAs? String "phase").toOption.getD ""
-    if phase != "committed" then
-      let prevRuntimeKind := (j.getObjValAs? String "prev_runtime_kind").toOption.getD "none"
-      let prevRuntimeTarget := (j.getObjValAs? String "prev_runtime_target").toOption.getD ""
-      let prevRuntimeBackup := (j.getObjValAs? String "prev_runtime_backup").toOption.getD ""
-      let prevRepoTarget := (j.getObjValAs? String "prev_repo_target").toOption.getD ""
-      let prevCfgBackup := (j.getObjValAs? String "prev_config_backup").toOption.getD ""
-      let newGenDir := (j.getObjValAs? String "new_generation_dir").toOption.getD ""
+  let newGenPath := gensDir / tx.newGenName
+  try
+    -- Confined child names do not confine deletion through a symlinked parent.
+    if ← Ffi.isSymlink gensDir.toString then
+      throw <| IO.userError s!"refusing symlink runtime-generations directory {gensDir}"
+    if tx.phase == .committed || tx.phase == .rolledBack then
+      if tx.prevConfigExisted && !tx.prevConfigBackupName.isEmpty then
+        let bkCfg := tcDir / tx.prevConfigBackupName
+        if ← Ffi.isSymlink bkCfg.toString then
+          throw <| IO.userError s!"refusing symlink config backup {bkCfg}"
+        removeFileIfExistsChecked bkCfg
+      removeFileIfExistsChecked journalPath
+      return .ok ()
 
-      -- Restore previous runtime pointer/directory if needed
-      if prevRuntimeKind == "symlink" && !prevRuntimeTarget.isEmpty then
-        try atomicReplaceSymlink prevRuntimeTarget runtimePath tag catch _ => pure ()
-      else if prevRuntimeKind == "dir" && !prevRuntimeBackup.isEmpty then
-        let bkPath := System.FilePath.mk prevRuntimeBackup
-        if (← bkPath.pathExists) then
-          if ← Ffi.isSymlink runtimePath.toString then
-            let _ ← IO.Process.output { cmd := "rm", args := #["-f", runtimePath.toString] }
-          if !(← runtimePath.pathExists) then
-            try IO.FS.rename bkPath runtimePath catch _ => pure ()
+    -- 1. Restore previous runtime state symmetrically (symlink / legacy dir / absent)
+    match tx.prevRuntimeKind with
+    | .symlink =>
+      atomicReplaceSymlink tx.prevRuntimeTarget runtimePath s!"rb-{tag}"
+    | .dir =>
+      let bkPath := gensDir / tx.prevRuntimeBackupName
+      if ← Ffi.isSymlink bkPath.toString then
+        throw <| IO.userError s!"refusing symlink legacy runtime backup {bkPath}"
+      if ← bkPath.pathExists then
+        removeSymlinkChecked runtimePath
+        if (← runtimePath.pathExists) || (← Ffi.isSymlink runtimePath.toString) then
+          throw <| IO.userError s!"cannot restore legacy runtime directory; {runtimePath} still exists"
+        IO.FS.rename bkPath runtimePath
+      else if tx.phase == .runtimeSwapped || tx.phase == .repoSwapped then
+        if (← Ffi.isSymlink runtimePath.toString) || !(← runtimePath.pathExists) then
+          throw <| IO.userError s!"cannot restore legacy runtime directory; backup {bkPath} is missing"
+    | .none =>
+      removeSymlinkChecked runtimePath
 
-      -- Restore previous repo symlink if recorded
-      if !prevRepoTarget.isEmpty then
-        try atomicReplaceSymlink prevRepoTarget repoPath tag catch _ => pure ()
+    -- 2. Restore previous repo state symmetrically (symlink / absent regardless of prevRuntimeKind)
+    match tx.prevRepoKind with
+    | .symlink =>
+      atomicReplaceSymlink tx.prevRepoTarget repoPath s!"rb-{tag}"
+    | .none =>
+      removeSymlinkChecked repoPath
 
-      -- Restore previous toolchain.json if backed up
-      if !prevCfgBackup.isEmpty then
-        let bkCfg := System.FilePath.mk prevCfgBackup
-        if ← bkCfg.pathExists then
-          try
-            let bytes ← IO.FS.readBinFile bkCfg
-            let tmpCfg := System.FilePath.mk s!"{cfgPath}.recover.{tag}"
-            IO.FS.writeBinFile tmpCfg bytes
-            IO.FS.rename tmpCfg cfgPath
-            let _ ← IO.Process.output { cmd := "rm", args := #["-f", bkCfg.toString] }
-          catch _ => pure ()
-
-      -- Clean up uncommitted new generation ONLY if runtime does not resolve into it
-      if !newGenDir.isEmpty then
-        let newGenPath := System.FilePath.mk newGenDir
-        let activeReal? ← try some <$> IO.FS.realPath runtimePath catch _ => pure none
-        let newReal? ← try some <$> IO.FS.realPath newGenPath catch _ => pure none
-        if activeReal? != newReal? && (← newGenPath.pathExists) then
-          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", newGenPath.toString] }
+    -- 3. Restore previous toolchain.json symmetrically (backed-up file / previously absent)
+    if tx.prevConfigExisted then
+      let bkCfg := tcDir / tx.prevConfigBackupName
+      if ← Ffi.isSymlink bkCfg.toString then
+        throw <| IO.userError s!"refusing symlink config backup {bkCfg}"
+      if ← bkCfg.pathExists then
+        let bytes ← IO.FS.readBinFile bkCfg
+        let tmpCfg := System.FilePath.mk s!"{cfgPath}.recover.{tag}"
+        IO.FS.writeBinFile tmpCfg bytes
+        IO.FS.rename tmpCfg cfgPath
+        -- Keep the backup until durable rollback retirement. Cleanup may fail below;
+        -- a repeated recovery must still be able to restore these exact bytes.
+      else if tx.phase == .repoSwapped then
+        throw <| IO.userError s!"cannot restore previous toolchain.json; backup {bkCfg} is missing"
     else
-      -- Already committed; clean up leftover backup file if any
-      let prevCfgBackup := (j.getObjValAs? String "prev_config_backup").toOption.getD ""
-      if !prevCfgBackup.isEmpty then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-f", prevCfgBackup] }
-  let _ ← IO.Process.output { cmd := "rm", args := #["-f", journalPath.toString] }
+      if tx.phase == .repoSwapped then
+        removeFileIfExistsChecked cfgPath
+
+    -- 4. Clean up uncommitted new generation ONLY if it is a confined non-symlink dir AND runtime does not point to it
+    if ← Ffi.isSymlink newGenPath.toString then
+      throw <| IO.userError s!"refusing to delete symlink generation path {newGenPath}"
+    if ← newGenPath.pathExists then
+      if ← runtimePointsToGen runtimePath newGenPath tx.newGenName then
+        throw <| IO.userError s!"refusing to delete generation {newGenPath} while {runtimePath} still references it"
+      let rmOut ← IO.Process.output { cmd := "rm", args := #["-rf", newGenPath.toString] }
+      if rmOut.exitCode != 0 then
+        throw <| IO.userError s!"failed to remove uncommitted generation {newGenPath}: {firstLine rmOut.stderr}"
+
+    -- 5. Mark restoration complete BEFORE discarding the saved config. A crash or
+    -- cleanup failure after this atomic journal update retries cleanup only; it must
+    -- never re-enter restoration with a backup which has already been removed.
+    atomicWriteJsonUnique journalPath (retiredRollbackJournal tx) s!"rb-done-{tag}"
+    if tx.prevConfigExisted then
+      removeFileIfExistsChecked (tcDir / tx.prevConfigBackupName)
+    removeFileIfExistsChecked journalPath
+    return .ok ()
+  catch e =>
+    return .error s!"{e}"
+
+/-- Recover any interrupted runtime activation transaction recorded in `.runtime-tx-journal.json`.
+    When a journal exists, acquires the canonical compile-lock pair (`pure-compile.lock` ->
+    `lean-build.lock`) non-blockingly BEFORE reading or mutating any active runtime/repo/config state.
+    Preserves the journal and fails closed on parse/schema/path/restoration errors. -/
+private def recoverInterruptedTransaction (tcDir : System.FilePath) : IO (Except String Unit) := do
+  let journalPath := tcDir / ".runtime-tx-journal.json"
+  if !(← journalPath.pathExists) && !(← Ffi.isSymlink journalPath.toString) then
+    return .ok ()
+  let compileLocks : Array System.FilePath := Toolchain.locks.map System.FilePath.mk
+  withFlockNonBlocking compileLocks "compile coordination lock (crash recovery)" do
+    if !(← journalPath.pathExists) && !(← Ffi.isSymlink journalPath.toString) then
+      return .ok ()
+    if ← Ffi.isSymlink journalPath.toString then
+      return .error s!"refusing symlink transaction journal {journalPath}; manual inspection required"
+    let raw ← IO.FS.readFile journalPath
+    let j ← match Lean.Json.parse raw with
+      | .ok parsed => pure parsed
+      | .error e =>
+        return .error s!"malformed transaction journal {journalPath} preserved (refusing deletion): {e}"
+    let tx ← match validateRuntimeTxJournalPure tcDir.toString j with
+      | .ok v => pure v
+      | .error e =>
+        return .error s!"invalid transaction journal {journalPath} preserved (refusing deletion): {e}"
+    let tag ← uniqueTag
+    match ← rollbackTransactionState tcDir tx tag with
+    | .ok () => return .ok ()
+    | .error e =>
+      return .error s!"interrupted transaction recovery failed (journal preserved at {journalPath}): {e}"
 
 private def readExistingConfigJson (cfgPath : System.FilePath) : IO Lean.Json := do
   if !(← cfgPath.pathExists) then
     return Lean.Json.mkObj []
   let raw ← IO.FS.readFile cfgPath
   match Lean.Json.parse raw with
-  | .ok j => return j
+  | .ok (.obj kvs) => return (.obj kvs)
+  | .ok _ => throw <| IO.userError s!"existing {cfgPath} must be a JSON object"
   | .error e => throw <| IO.userError s!"cannot parse existing {cfgPath}: {e}"
 
 private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.FilePath)
@@ -1478,117 +2083,125 @@ private def activateStagedRuntimeTransaction
     (tools : DiscoveredToolPaths) : IO (Except String System.FilePath) := do
   let compileLocks : Array System.FilePath := Toolchain.locks.map System.FilePath.mk
   withFlockNonBlocking compileLocks "compile coordination lock" do
-    let tag ← uniqueTag
     let gensDir := tcDir / "runtime-generations"
-    IO.FS.createDirAll gensDir
-    let genName := s!"{bundle.version}-{bundle.target}-{tag}"
-    let genRelTarget := s!"runtime-generations/{genName}"
-    let newGenDir := gensDir / genName
     let runtimePath := tcDir / "runtime"
     let repoPath := tcDir / "repo"
     let cfgPath := tcDir / "toolchain.json"
     let journalPath := tcDir / ".runtime-tx-journal.json"
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/runtime-generations" gensDir
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/runtime" runtimePath
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/repo" repoPath
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/toolchain.json" cfgPath
+    if ← Ffi.isSymlink gensDir.toString then
+      return .error s!"refusing symlink runtime-generations directory {gensDir}"
+    IO.FS.createDirAll gensDir
+
+    let baseTag ← uniqueTag
+    let mut tag := baseTag
+    let mut genName := s!"{bundle.version}-{bundle.target}-{tag}"
+    for attempt in [1:32] do
+      if !(← (gensDir / genName).pathExists) then
+        break
+      tag := s!"{baseTag}-{attempt}"
+      genName := s!"{bundle.version}-{bundle.target}-{tag}"
+    if ← (gensDir / genName).pathExists then
+      return .error s!"cannot allocate unique runtime generation directory under {gensDir}"
+    let genRelTarget := s!"runtime-generations/{genName}"
+    let newGenDir := gensDir / genName
 
     let existingCfg ← readExistingConfigJson cfgPath
     let mergedCfg ← buildManagedConfigJson existingCfg runtimePath bundle tools
 
-    -- Snapshot previous runtime/repo/config state for rollback
+    -- Snapshot previous runtime/repo/config state for symmetric rollback
     let prevIsSymlink ← Ffi.isSymlink runtimePath.toString
     let prevExists ← runtimePath.pathExists
-    let prevRuntimeKind :=
-      if prevIsSymlink then "symlink"
-      else if prevExists then "dir"
-      else "none"
+    let prevRuntimeKind : PrevRuntimeKind :=
+      if prevIsSymlink then .symlink
+      else if prevExists then .dir
+      else .none
     let prevRuntimeTarget ← if prevIsSymlink then Ffi.readLink runtimePath.toString else pure ""
-    let prevRuntimeBackup :=
-      if prevRuntimeKind == "dir" then (gensDir / s!"legacy-prev-{tag}").toString else ""
+    let prevRuntimeBackupName :=
+      if prevRuntimeKind == .dir then s!"legacy-prev-{tag}" else ""
 
     let prevRepoIsSymlink ← Ffi.isSymlink repoPath.toString
+    let prevRepoKind : PrevRepoKind := if prevRepoIsSymlink then .symlink else .none
     let prevRepoTarget ← if prevRepoIsSymlink then Ffi.readLink repoPath.toString else pure ""
 
-    let prevCfgBackup :=
-      if (← cfgPath.pathExists) then (tcDir / s!".toolchain.json.backup.{tag}").toString else ""
-    if !prevCfgBackup.isEmpty then
+    let prevConfigExisted ← cfgPath.pathExists
+    let prevConfigBackupName :=
+      if prevConfigExisted then s!".toolchain.json.backup.{tag}" else ""
+    if prevConfigExisted then
       let bytes ← IO.FS.readBinFile cfgPath
-      IO.FS.writeBinFile (System.FilePath.mk prevCfgBackup) bytes
+      IO.FS.writeBinFile (tcDir / prevConfigBackupName) bytes
 
-    let writeJournal (phase : String) : IO Unit := do
+    let mut curPhase : TxPhase := .preparing
+    let mkTx (phase : TxPhase) : ValidatedTxJournal := {
+      phase := phase
+      newGenName := genName
+      prevRuntimeKind := prevRuntimeKind
+      prevRuntimeTarget := prevRuntimeTarget
+      prevRuntimeBackupName := prevRuntimeBackupName
+      prevRepoKind := prevRepoKind
+      prevRepoTarget := prevRepoTarget
+      prevConfigExisted := prevConfigExisted
+      prevConfigBackupName := prevConfigBackupName
+    }
+    let writeJournal (phase : TxPhase) : IO Unit := do
       let j := Lean.Json.mkObj [
-        ("schema", .str "lakeport.runtime-tx-journal/1"),
-        ("phase", .str phase),
+        ("schema", .str "lakeport.runtime-tx-journal/2"),
+        ("phase", .str phase.toString),
+        ("new_generation_name", .str genName),
         ("new_generation_dir", .str newGenDir.toString),
-        ("prev_runtime_kind", .str prevRuntimeKind),
+        ("prev_runtime_kind", .str prevRuntimeKind.toString),
         ("prev_runtime_target", .str prevRuntimeTarget),
-        ("prev_runtime_backup", .str prevRuntimeBackup),
+        ("prev_runtime_backup_name", .str prevRuntimeBackupName),
+        ("prev_repo_kind", .str prevRepoKind.toString),
         ("prev_repo_target", .str prevRepoTarget),
-        ("prev_config_backup", .str prevCfgBackup)
+        ("prev_config_existed", .bool prevConfigExisted),
+        ("prev_config_backup_name", .str prevConfigBackupName)
       ]
       atomicWriteJsonUnique journalPath j tag
 
-    writeJournal "preparing"
+    writeJournal .preparing
 
     try
       -- 1. Move verified staged directory into immutable generation directory
       IO.FS.rename stagedDir newGenDir
-      writeJournal "staged"
+      curPhase := .staged
+      writeJournal .staged
 
       -- 2. Swap toolchains/runtime (preserving legacy directory by atomic rename, never deleting active!)
-      if prevRuntimeKind == "dir" then
-        IO.FS.rename runtimePath (System.FilePath.mk prevRuntimeBackup)
+      if prevRuntimeKind == .dir then
+        IO.FS.rename runtimePath (gensDir / prevRuntimeBackupName)
       atomicReplaceSymlink genRelTarget runtimePath tag
-      writeJournal "runtime_swapped"
+      curPhase := .runtimeSwapped
+      writeJournal .runtimeSwapped
 
       -- 3. Ensure toolchains/repo -> runtime/sdk (relative symlink swaps atomically with runtime!)
       if (← repoPath.pathExists) && !(← Ffi.isSymlink repoPath.toString) then
         throw <| IO.userError s!"refusing to overwrite non-symlink directory {repoPath}"
       atomicReplaceSymlink "runtime/sdk" repoPath tag
-      writeJournal "repo_swapped"
+      curPhase := .repoSwapped
+      writeJournal .repoSwapped
 
       -- 4. Atomically write merged toolchains/toolchain.json
       atomicWriteJsonUnique cfgPath mergedCfg tag
-      writeJournal "committed"
+      curPhase := .committed
+      writeJournal .committed
 
-      -- 5. Remove transaction journal & config backup
-      let _ ← IO.Process.output { cmd := "rm", args := #["-f", journalPath.toString] }
-      if !prevCfgBackup.isEmpty then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-f", prevCfgBackup] }
+      -- 5. Remove config backup BEFORE transaction journal so crash between them finishes cleanly under committed recovery
+      if prevConfigExisted then
+        removeFileIfExistsChecked (tcDir / prevConfigBackupName)
+      removeFileIfExistsChecked journalPath
 
       return .ok cfgPath
     catch e =>
-      -- Rollback on any activation failure without ever deleting the active/previous generation
-      try
-        if prevRuntimeKind == "symlink" && !prevRuntimeTarget.isEmpty then
-          atomicReplaceSymlink prevRuntimeTarget runtimePath s!"rb-{tag}"
-        else if prevRuntimeKind == "dir" && !prevRuntimeBackup.isEmpty then
-          if ← Ffi.isSymlink runtimePath.toString then
-            let _ ← IO.Process.output { cmd := "rm", args := #["-f", runtimePath.toString] }
-          if !(← runtimePath.pathExists) && (← (System.FilePath.mk prevRuntimeBackup).pathExists) then
-            IO.FS.rename (System.FilePath.mk prevRuntimeBackup) runtimePath
-        else if prevRuntimeKind == "none" then
-          if ← Ffi.isSymlink runtimePath.toString then
-            let _ ← IO.Process.output { cmd := "rm", args := #["-f", runtimePath.toString] }
-
-        if !prevRepoTarget.isEmpty then
-          atomicReplaceSymlink prevRepoTarget repoPath s!"rb-{tag}"
-        else if prevRuntimeKind == "none" then
-          if ← Ffi.isSymlink repoPath.toString then
-            let _ ← IO.Process.output { cmd := "rm", args := #["-f", repoPath.toString] }
-
-        if !prevCfgBackup.isEmpty && (← (System.FilePath.mk prevCfgBackup).pathExists) then
-          let bytes ← IO.FS.readBinFile (System.FilePath.mk prevCfgBackup)
-          let tmpCfg := System.FilePath.mk s!"{cfgPath}.rb.{tag}"
-          IO.FS.writeBinFile tmpCfg bytes
-          IO.FS.rename tmpCfg cfgPath
-          let _ ← IO.Process.output { cmd := "rm", args := #["-f", prevCfgBackup] }
-
-        -- Remove failed new generation ONLY if runtime no longer resolves to it
-        let activeReal? ← try some <$> IO.FS.realPath runtimePath catch _ => pure none
-        let newReal? ← try some <$> IO.FS.realPath newGenDir catch _ => pure none
-        if activeReal? != newReal? && (← newGenDir.pathExists) then
-          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", newGenDir.toString] }
-        let _ ← IO.Process.output { cmd := "rm", args := #["-f", journalPath.toString] }
-      catch _ => pure ()
-      return .error s!"transactional runtime activation failed and was rolled back: {e}"
+      -- Symmetric rollback inside the held compile locks; preserve journal on rollback failure!
+      match ← rollbackTransactionState tcDir (mkTx curPhase) tag with
+      | .ok () =>
+        return .error s!"transactional runtime activation failed and was rolled back: {e}"
+      | .error rbErr =>
+        return .error s!"transactional runtime activation failed ({e}) AND rollback failed ({rbErr}); journal preserved at {journalPath}"
 
 /-! ## Component Bootstrap Steps -/
 
@@ -1610,7 +2223,7 @@ private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupSt
     }, some Toolchain.leanTcDir.toString)
   let elanHome := tcDir / "elan"
   let pinFile := tcDir / "lean-toolchain"
-  if platformKey.startsWith "win32" then
+  if isWindowsPlatform platformKey then
     let winCmd := s!"winget install --id LeanProver.Elan -e && elan toolchain install {pinnedLeanToolchain}"
     return ({
       id := "setup.lean"
@@ -1723,7 +2336,7 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
         path := some existing.toString
       }, some existing.toString)
   let dst := tcDir / s!"emsdk-{pinnedEmsdkVersion}"
-  if platformKey.startsWith "win32" then
+  if isWindowsPlatform platformKey then
     let winCmd := s!"git clone --depth 1 https://github.com/emscripten-core/emsdk.git \"{dst}\" && \"{dst}\\emsdk.bat\" install {pinnedEmsdkVersion} && \"{dst}\\emsdk.bat\" activate {pinnedEmsdkVersion}"
     return ({
       id := "setup.emsdk"
@@ -1831,7 +2444,7 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
 private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (SetupStepResult × Option String) := do
   let tcDir := Toolchain.toolchainsDir
   let dstDir := tcDir / s!"tailwind-{pinnedTailwindVersion}"
-  let exeName := if platformKey.startsWith "win32" then "tailwindcss.exe" else "tailwindcss"
+  let exeName := if isWindowsPlatform platformKey then "tailwindcss.exe" else "tailwindcss"
   let dstBin := dstDir / exeName
   if !opts.force then
     if let some existing ← findTailwindBin then
@@ -1861,7 +2474,7 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
       command := some "npm install -D @tailwindcss/cli@4.3.5 tailwindcss@4.3.5"
     }, none)
   let installCmd :=
-    if platformKey.startsWith "win32" then
+    if isWindowsPlatform platformKey then
       s!"curl -fsSL \"{url}\" -o \"{dstBin}\""
     else
       s!"curl -fsSL \"{url}\" -o \"{dstBin}\" && chmod +x \"{dstBin}\""
@@ -1903,7 +2516,7 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
               detail := e
             }, none)
           | .ok () => pure ()
-        if !platformKey.startsWith "win32" then
+        if !isWindowsPlatform platformKey then
           let _ ← IO.Process.output { cmd := "chmod", args := #["+x", tmpBin.toString] }
         IO.FS.rename tmpBin dstBin
         let sha ← Ffi.sha256File dstBin.toString
@@ -1936,8 +2549,7 @@ private def resolveSiblingChecksumForLocalTarball (tarballSrc : String) : IO (Ex
     else System.FilePath.mk tarballSrc
   let some baseName := localPath.fileName
     | return .error s!"cannot determine filename for LAKEPORT_RUNTIME_TARBALL '{tarballSrc}'"
-  let some parentDir := localPath.parent
-    | return .error s!"missing LAKEPORT_RUNTIME_SHA256 and no parent directory for '{tarballSrc}'"
+  let parentDir := localPath.parent.getD (System.FilePath.mk ".")
   let siblingSums := parentDir / "SHA256SUMS.txt"
   if !(← siblingSums.pathExists) then
     return .error s!"missing checksum for LAKEPORT_RUNTIME_TARBALL '{tarballSrc}': set LAKEPORT_RUNTIME_SHA256 or place sibling SHA256SUMS.txt in {parentDir}"
@@ -1950,6 +2562,28 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
   let runtimeDir := tcDir / "runtime"
   let localFallbackCmd :=
     "scripts/release/package-cli.sh --with-runtime-tarball --out-dir ~/.cache/lakeport/tasks/release && LAKEPORT_RUNTIME_TARBALL=<tarball> LAKEPORT_RUNTIME_SHA256=<sha256> lakeport setup --web"
+
+  if isWindowsPlatform platformKey then
+    return {
+      id := "setup.runtime"
+      target := "web"
+      name := "Prebuilt Lakeport runtime cache"
+      outcome := .osActionRequired
+      detail := s!"Windows host detected ({platformKey}): managed POSIX runtime tarball bootstrap is not supported natively on Windows; configure a Windows toolchain/closure overlay or build via WSL2/Linux"
+      path := some runtimeDir.toString
+    }
+
+  try
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
+  catch e =>
+    return {
+      id := "setup.runtime"
+      target := "web"
+      name := "Prebuilt Lakeport runtime cache"
+      outcome := .failed
+      detail := s!"{e}"
+      path := some runtimeDir.toString
+    }
 
   let contract ← match loadEmbeddedContract with
     | .ok c => pure c
@@ -1967,11 +2601,11 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
   let baseUrlEnv := (← IO.getEnv "LAKEPORT_RELEASE_BASE_URL")
   let versionEnv := (← IO.getEnv "LAKEPORT_RELEASE_VERSION")
 
-  -- 1. Cache validity check (NEVER trust bare manifest.json existence!)
+  -- 1. Cache validity check (NEVER trust bare manifest.json or unverified dev-checkout fallback!)
   let mut existingInvalidNote : Option String := none
   if tarballEnv.isNone && !opts.force then
     if (← runtimeDir.pathExists) || (← Ffi.isSymlink runtimeDir.toString) then
-      match ← validateInstalledRuntimeBundle contract runtimeDir platformKey with
+      match ← validateInstalledRuntimeBundle contract tcDir runtimeDir platformKey with
       | .ok v =>
         return {
           id := "setup.runtime"
@@ -1984,14 +2618,41 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
       | .error e =>
         existingInvalidNote := some s!"existing runtime in {runtimeDir} failed validation ({e})"
     else
-      -- Check if active checkout toolchain.json already provides verified closure & webrt
-      let hasClosure ← hasConfiguredResource "closureArchive" "LAKEPORT_CLOSURE_ARCHIVE"
-      let hasWebrt ← hasConfiguredResource "webrtDir" "LAKEPORT_WEBRT_DIR"
-      if hasClosure && hasWebrt then
+      -- Only honor an explicit operator overlay (never silent ambient developer checkout fallback),
+      -- and require full receipt, olean, webrt header, em-cache sysroot, SDK repo, and Wasm archive integrity.
+      let hasExplicitCfg := ((← IO.getEnv "LAKEPORT_TOOLCHAIN_CONFIG").map strTrim).filter (!·.isEmpty) |>.isSome
+      let hasExplicitEnv :=
+        (((← IO.getEnv "LAKEPORT_CLOSURE_ARCHIVE").map strTrim).filter (!·.isEmpty) |>.isSome) &&
+        (((← IO.getEnv "LAKEPORT_WEBRT_DIR").map strTrim).filter (!·.isEmpty) |>.isSome)
+      if hasExplicitCfg || hasExplicitEnv then
         let ok ← try
           Toolchain.validateResource Toolchain.closureArchive
           Toolchain.validateResource Toolchain.stdArchive
           let _ ← Toolchain.checkPins Toolchain.webrtPins "web runtime"
+          if !(← (Toolchain.closureReleaseDir / "receipt.json").pathExists) then
+            throw <| IO.userError "missing closure receipt.json"
+          if !(← (Toolchain.webrtDir / "build/include/lean/lean.h").pathExists) then
+            throw <| IO.userError "missing webrt lean.h header"
+          if !(← Toolchain.hasDiscoveredRepo) then
+            throw <| IO.userError "missing SDK repository sources"
+          let oleanReal ← IO.FS.realPath Toolchain.oleanBaseSource
+          let libReal ← IO.FS.realPath (Toolchain.closureReleaseDir / "lib")
+          if oleanReal != libReal then
+            throw <| IO.userError "oleanBaseSource does not match closureReleaseDir/lib"
+          for arch in #[
+            Toolchain.closureArchive,
+            Toolchain.stdArchive,
+            Toolchain.webrtDir / "build/init/libInit.a",
+            Toolchain.webrtDir / "build/leanrt/libleanrt.a",
+            Toolchain.webrtDir / "build/libuv/libuv.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
+          ] do
+            match ← verifyWasmArArchive arch with
+            | .ok _ => pure ()
+            | .error e => throw <| IO.userError e
           pure true
         catch _ => pure false
         if ok then
@@ -2000,7 +2661,7 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
             target := "web"
             name := "Prebuilt Lakeport runtime cache"
             outcome := .cached
-            detail := "Verified prebuilt Wasm runtime & closure archives active via toolchain.json"
+            detail := "Verified explicit overlay Wasm runtime, closure receipt, headers, em-cache, and SDK sources"
             path := some Toolchain.closureArchive.toString
           }
 
@@ -2091,7 +2752,9 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
     IO.FS.createDirAll tcDir
     let prefixLock := tcDir / ".setup-runtime.lock"
     let res ← withFlockNonBlocking #[prefixLock] "managed runtime setup lock" do
-      recoverInterruptedTransaction tcDir
+      match ← recoverInterruptedTransaction tcDir with
+      | .error e => return .error e
+      | .ok () => pure ()
 
       let tag ← uniqueTag
       let stageRoot := tcDir / s!".staging-runtime-{tag}"
@@ -2105,6 +2768,11 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
         let (tarballSrc, assetName, expectedSha, expectedVersionOpt) ←
           match tarballEnv, releasePlanOpt with
           | some explicit, _ =>
+            if hasControlOrWhitespace explicit || explicit.toList.any (fun c => c == '?' || c == '#') then
+              return .error s!"invalid LAKEPORT_RUNTIME_TARBALL '{explicit}'"
+            if containsSchemeSep explicit &&
+               !(explicit.startsWith "http://" || explicit.startsWith "https://" || explicit.startsWith "file://") then
+              return .error s!"unsupported LAKEPORT_RUNTIME_TARBALL scheme '{explicit}'"
             let bn := (System.FilePath.mk explicit).fileName.getD "lakeport-runtime.tar.gz"
             let shaOpt := ((← IO.getEnv "LAKEPORT_RUNTIME_SHA256").map strTrim).filter (!·.isEmpty)
             let expectedSha ← match shaOpt with

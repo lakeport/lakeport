@@ -61,6 +61,7 @@ private def testContract : RuntimeBundleContract := {
 
 /-! ## 1. Embedded Contract Presence Proof -/
 
+set_option maxRecDepth 65536 in
 theorem embedded_contract_is_json_object :
     pureStartsWith embeddedRuntimeBundleContractJson "{" = true := by
   rfl
@@ -141,11 +142,15 @@ theorem file_base_url_supports_flat_layout :
 
 theorem unsafe_release_base_urls_rejected :
     (normalizeReleaseBaseUrl "").isOk = false ∧
+    (normalizeReleaseBaseUrl "http://").isOk = false ∧
+    (normalizeReleaseBaseUrl "https://").isOk = false ∧
+    (normalizeReleaseBaseUrl "http:///").isOk = false ∧
+    (normalizeReleaseBaseUrl "https://example.com/../evil/releases").isOk = false ∧
     (normalizeReleaseBaseUrl "ftp://example.com/releases").isOk = false ∧
     (normalizeReleaseBaseUrl "https://example.com/releases?foo=bar").isOk = false ∧
     (normalizeReleaseBaseUrl "https://example.com/releases#frag").isOk = false ∧
     (normalizeReleaseBaseUrl "file://").isOk = false := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ## 4. Strict `SHA256SUMS.txt` Resolution Proofs -/
 
@@ -153,6 +158,7 @@ private def validSumsText : String :=
   s!"{sampleShaA}  lakeport-0.0.0-starter.1-linux-x64.tar.gz\n" ++
   s!"{sampleShaB}  lakeport-runtime-0.0.0-starter.1-linux-x64.tar.gz\n"
 
+set_option maxRecDepth 2048 in
 theorem latest_resolves_unique_versioned_runtime_asset :
     (match resolveRuntimeChecksumEntry testContract validSumsText "linux-x64" "latest" with
      | .ok r =>
@@ -162,16 +168,19 @@ theorem latest_resolves_unique_versioned_runtime_asset :
      | .error _ => false) = true := by
   rfl
 
+set_option maxRecDepth 2048 in
 theorem explicit_raw_and_v_resolve_from_checksums :
     (resolveRuntimeChecksumEntry testContract validSumsText "linux-x64" "0.0.0-starter.1").isOk = true ∧
     (resolveRuntimeChecksumEntry testContract validSumsText "linux-x64" "v0.0.0-starter.1").isOk = true := by
   exact ⟨rfl, rfl⟩
 
+set_option maxRecDepth 2048 in
 theorem unversioned_runtime_asset_never_admitted :
     let unversionedSums := s!"{sampleShaB}  lakeport-runtime-linux-x64.tar.gz\n"
     (resolveRuntimeChecksumEntry testContract unversionedSums "linux-x64" "latest").isOk = false := by
   rfl
 
+set_option maxRecDepth 2048 in
 theorem ambiguous_latest_checksums_rejected :
     let ambigSums :=
       s!"{sampleShaA}  lakeport-runtime-0.0.0-starter.1-linux-x64.tar.gz\n" ++
@@ -179,6 +188,7 @@ theorem ambiguous_latest_checksums_rejected :
     (resolveRuntimeChecksumEntry testContract ambigSums "linux-x64" "latest").isOk = false := by
   rfl
 
+set_option maxRecDepth 2048 in
 theorem malformed_duplicate_and_zero_checksums_rejected :
     let dupSums :=
       s!"{sampleShaA}  lakeport-runtime-0.0.0-starter.1-linux-x64.tar.gz\n" ++
@@ -213,9 +223,6 @@ theorem tar_non_regular_non_dir_always_rejected
       by_cases hy : (y == '\r') = true
       · simp [hy]; exact ih
       · simp [hy]
-        have hrev : (y :: (ys ++ [ftype])).reverse = ftype :: (ys.reverse ++ [y]) := by
-          simp [List.reverse_append]
-        rw [hrev]
   have hrev0 : (ftype :: rest).reverse = rest.reverse ++ [ftype] := by simp
   have h1 := htail_head rest.reverse
   rw [← hrev0] at h1
@@ -233,6 +240,7 @@ theorem tar_non_regular_non_dir_always_rejected
         simp [h1', h2']
       simp [hlt, hcond, Except.isOk, Except.toBool]
 
+set_option maxRecDepth 2048 in
 theorem tar_unsafe_entries_rejected :
     let okNames := "./\n./manifest.json\n"
     let okVerb := "drwxr-xr-x 0/0 0 2026-01-01 00:00 ./\n-rw-r--r-- 0/0 10 2026-01-01 00:00 ./manifest.json\n"
@@ -348,16 +356,161 @@ theorem mergeToolchainConfigJson_preserves_operator_fields_and_shas :
      | .error _ => false) = true := by
   exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-! ## 8. WebAssembly `ar` Archive Inspection & Transaction Journal Validation Proofs -/
+
+/-- Universal theorem: any archive shorter than 8 bytes is rejected by `validateWasmArArchiveBytes`. -/
+theorem validateWasmArArchiveBytes_short_rejected (bs : ByteArray) (h : bs.size < 8) :
+    (validateWasmArArchiveBytes bs).isOk = false := by
+  unfold validateWasmArArchiveBytes
+  simp [h, Except.isOk, Except.toBool]
+
+private def validWasmArSample : ByteArray :=
+  ByteArray.mk #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a, 0x6d, 0x6f, 0x64, 0x2e, 0x6f, 0x2f, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x31, 0x30, 0x30, 0x36, 0x34, 0x34, 0x20, 0x20, 0x38, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x60, 0x0a, 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+
+private def elfArSample : ByteArray :=
+  ByteArray.mk #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a, 0x6d, 0x6f, 0x64, 0x2e, 0x6f, 0x2f, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x31, 0x30, 0x30, 0x36, 0x34, 0x34, 0x20, 0x20, 0x38, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x60, 0x0a, 0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]
+
+private def bitcodeArSample : ByteArray :=
+  ByteArray.mk #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a, 0x6d, 0x6f, 0x64, 0x2e, 0x6f, 0x2f, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x31, 0x30, 0x30, 0x36, 0x34, 0x34, 0x20, 0x20, 0x38, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x60, 0x0a, 0x42, 0x43, 0xc0, 0xde, 0x00, 0x00, 0x00, 0x00]
+
+private def emptySymtabArSample : ByteArray :=
+  ByteArray.mk #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a, 0x2f, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x30, 0x20, 0x20, 0x20, 0x20, 0x20, 0x31, 0x30, 0x30, 0x36, 0x34, 0x34, 0x20, 0x20, 0x34, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x60, 0x0a, 0x00, 0x00, 0x00, 0x00]
+
+private def truncated9ByteArSample : ByteArray :=
+  ByteArray.mk #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a, 0x58]
+
+theorem wasm_ar_member_inspection_examples :
+    (validateWasmArArchiveBytes validWasmArSample).isOk = true ∧
+    (validateWasmArArchiveBytes elfArSample).isOk = false ∧
+    (validateWasmArArchiveBytes bitcodeArSample).isOk = false ∧
+    (validateWasmArArchiveBytes emptySymtabArSample).isOk = false ∧
+    (validateWasmArArchiveBytes truncated9ByteArSample).isOk = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem tx_journal_validation_rejects_malformed_and_escaped_paths :
+    let tc := "/home/ubuntu/.cache/lakeport/toolchains"
+    let badSchema := Lean.Json.mkObj [("schema", .str "wrong/1"), ("phase", .str "staged")]
+    let badPhase := Lean.Json.mkObj [
+      ("schema", .str "lakeport.runtime-tx-journal/2"),
+      ("phase", .str "unknown_phase"),
+      ("new_generation_name", .str "gen1"),
+      ("prev_runtime_kind", .str "none"),
+      ("prev_repo_kind", .str "none"),
+      ("prev_config_existed", .bool false)
+    ]
+    let escapedGen := Lean.Json.mkObj [
+      ("schema", .str "lakeport.runtime-tx-journal/1"),
+      ("phase", .str "staged"),
+      ("new_generation_dir", .str "/etc/passwd"),
+      ("prev_runtime_kind", .str "none")
+    ]
+    let escapedCfgBk := Lean.Json.mkObj [
+      ("schema", .str "lakeport.runtime-tx-journal/1"),
+      ("phase", .str "committed"),
+      ("new_generation_dir", .str (tc ++ "/runtime-generations/gen1")),
+      ("prev_runtime_kind", .str "none"),
+      ("prev_config_backup", .str "/etc/important")
+    ]
+    let validFresh := Lean.Json.mkObj [
+      ("schema", .str "lakeport.runtime-tx-journal/2"),
+      ("phase", .str "runtime_swapped"),
+      ("new_generation_name", .str "0.0.0-starter.1-linux-x64-1"),
+      ("prev_runtime_kind", .str "none"),
+      ("prev_repo_kind", .str "none"),
+      ("prev_config_existed", .bool false)
+    ]
+    (validateRuntimeTxJournalPure tc badSchema).isOk = false ∧
+    (validateRuntimeTxJournalPure tc badPhase).isOk = false ∧
+    (validateRuntimeTxJournalPure tc escapedGen).isOk = false ∧
+    (validateRuntimeTxJournalPure tc escapedCfgBk).isOk = false ∧
+    (validateRuntimeTxJournalPure tc validFresh).isOk = true := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem duplicate_disk_file_rejected :
+    let dupDisk := validDiskFiles.push ("archives/libStd.a", sampleShaB)
+    (validateBundleManifestPure testContract "linux-x64" validV2ManifestJson dupDisk).isOk = false := by
+  rfl
+
+theorem parseTxPhase_toString_roundtrip (p : TxPhase) :
+    parseTxPhase p.toString = .ok p := by
+  cases p <;> rfl
+
+theorem retiredRollbackJournal_validates_as_rolledBack :
+    let tc := "/home/ubuntu/.lakeport/toolchains"
+    let txSym : ValidatedTxJournal := {
+      phase := .repoSwapped
+      newGenName := "0.0.0-starter.1-linux-x64-1"
+      prevRuntimeKind := .symlink
+      prevRuntimeTarget := "runtime-generations/gen-prev"
+      prevRuntimeBackupName := ""
+      prevRepoKind := .symlink
+      prevRepoTarget := "runtime/sdk"
+      prevConfigExisted := true
+      prevConfigBackupName := ".toolchain.json.backup.1"
+    }
+    let txDir : ValidatedTxJournal := {
+      phase := .runtimeSwapped
+      newGenName := "0.0.0-starter.1-linux-x64-2"
+      prevRuntimeKind := .dir
+      prevRuntimeTarget := ""
+      prevRuntimeBackupName := "legacy-prev-2"
+      prevRepoKind := .none
+      prevRepoTarget := ""
+      prevConfigExisted := false
+      prevConfigBackupName := ""
+    }
+    validateRuntimeTxJournalPure tc (retiredRollbackJournal txSym) = .ok { txSym with phase := .rolledBack } ∧
+    validateRuntimeTxJournalPure tc (retiredRollbackJournal txDir) = .ok { txDir with phase := .rolledBack } := by
+  exact ⟨rfl, rfl⟩
+
+/-! ## Exact Archive Object / Receipt Module Bijection -/
+
+theorem closureObjectBijectionPure_sound (modules objects : List String)
+    (h : closureObjectBijectionPure modules objects = true) :
+    modules.Nodup ∧ objects.Nodup ∧
+      objects.Perm (modules.map (fun name => name ++ ".o")) := by
+  exact of_decide_eq_true h
+
+theorem closure_object_bijection_productive_and_negative_witnesses :
+    closureObjectBijectionPure ["One", "Two"] ["Two.o", "One.o"] = true ∧
+    closureObjectBijectionPure ["One", "Two"] ["One.o", "Two.o", "Extra.o"] = false ∧
+    closureObjectBijectionPure ["One", "Two"] ["One.o", "Two.o", "One.o"] = false ∧
+    closureObjectBijectionPure ["One", "One", "Two"] ["One.o", "Two.o"] = false ∧
+    closureObjectBijectionPure ["One", "Two"] ["One.o"] = false := by
+  decide
+
+#print axioms closureObjectBijectionPure_sound
+#print axioms closure_object_bijection_productive_and_negative_witnesses
+
+#print axioms validateWasmArArchiveBytes_short_rejected
+#print axioms wasm_ar_member_inspection_examples
+#print axioms tx_journal_validation_rejects_malformed_and_escaped_paths
+#print axioms duplicate_disk_file_rejected
+#print axioms parseTxPhase_toString_roundtrip
+#print axioms retiredRollbackJournal_validates_as_rolledBack
 #print axioms embedded_contract_is_json_object
+#print axioms zero_sha_rejected
+#print axioms valid_versions_accepted
+#print axioms tag_injection_versions_rejected
 #print axioms version_non_alnum_leading_rejected
 #print axioms default_release_route_is_canonical_latest_download
 #print axioms legacy_releases_download_override_normalizes
+#print axioms explicit_raw_and_v_versions_route_identically
+#print axioms file_base_url_supports_flat_layout
+#print axioms unsafe_release_base_urls_rejected
 #print axioms latest_resolves_unique_versioned_runtime_asset
+#print axioms explicit_raw_and_v_resolve_from_checksums
+#print axioms unversioned_runtime_asset_never_admitted
+#print axioms ambiguous_latest_checksums_rejected
+#print axioms malformed_duplicate_and_zero_checksums_rejected
 #print axioms tar_non_regular_non_dir_always_rejected
 #print axioms tar_unsafe_entries_rejected
 #print axioms valid_v2_manifest_admitted
 #print axioms legacy_v1_manifest_rejected
 #print axioms repro2_wrong_schema_incomplete_bundle_rejected
+#print axioms target_mismatch_manifest_rejected
+#print axioms stray_undeclared_disk_file_rejected
+#print axioms corrupted_disk_file_sha_rejected
 #print axioms mergeAssocList_preserves_unrelated
 #print axioms mergeToolchainConfigJson_preserves_operator_fields_and_shas
 
