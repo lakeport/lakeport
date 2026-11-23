@@ -216,3 +216,28 @@ However, this review identifies **8 principal findings** (4 P0 promotion blocker
 7. **UNRUN**: Actual production Linux native and Android ABI enabled-vs-`LAKEPORT_NO_INIT_TREESHAKE=1` differential runtime equivalence.
 8. **UNRUN**: macOS / iOS Mach-O `nm` + BSD `awk` + `clang`/`swiftc` acceptance on a macOS host.
 9. **UNRUN**: Isolated managed-SDK Setup tests 1–6 and final scheduling/admission promotion gates.
+
+## Parent disposition and semantic-oracle qualification
+
+The parent integrated this historical-recipe review as `85f829a1` and delivered
+its cases to the existing combined CLI owner without restarting that task or
+inspecting its active checkout. The review is bound to patch `a41d96a6`, not to
+any later candidate assembled by that owner. Each finding must be reconciled
+against the actual candidate before promotion; source-only findings do not
+establish a compiled failure on a different revision.
+
+Finding 3 needs an explicit qualification: a differential test that detects an
+observable initializer effect being removed is a safety failure for supported
+semantics. It cannot become an optimization PASS merely by relabeling the
+observed divergence as expected. A fixture that claims its dead code has no
+observable effect should not insert a stdout effect there; pruning can instead
+be checked through retained symbols or artifact size. Genuine side-effect,
+initializer-phase, ordering, reentrancy and failure-short-circuit canaries must
+retain exact observable behavior, or the optimizer must decline that rewrite
+and use the reference path. Boundary demonstrations may document unsupported
+inputs but do not count as semantic-equivalence acceptance.
+
+The promotion gates remain the compiled definitions, actual header/tool/cache
+IO negatives, observed CLI and retained build-artifact binding, and real enabled
+versus disabled Linux/Wasm execution. No code or fixture was weakened by this
+review integration.
