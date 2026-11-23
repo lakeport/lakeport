@@ -284,3 +284,9 @@ mostly confirmed, but exact archive-member bijection still needs repair. Parent
 reruns all five lightweight review controls; no candidate source or historical
 receipt is changed. Separate Setup admission requires a fresh selectively repaired
 binary and receipt, not reuse of the rejected combined binary.
+
+The [Setup bijection preparation](setup-exact-object-bijection-preparation.md)
+adds an unapplied exact-multiplicity/permutation decision and proof/test patch.
+Two Python groups validate three checksum-coherent attack fixtures against the
+production archive inspector. Actual Lean/kernel/CLI refusal and productive
+packaging acceptance remain unrun; the rejected combined binary is unchanged.
