@@ -122,3 +122,12 @@ Unmodified canonical shared files verified: `packages/lakeport-desktop/linux/lay
 - **Resource & Lock Health:**
   - Every heavy compile/GUI step passed `audit.check_resource_guard(11)`: `MemAvailable` 40.0–45.1 GiB (≥16 GiB floor), raw ancestor cgroup headroom 17.28–24.10 GiB (≥16 GiB floor), disk free 26.15–29.84 GiB (≥10 GiB floor), `cgroup_oom_kill = 11` unchanged throughout (zero new OOMs).
   - Both canonical locks (`pure-compile.lock`, `lean-build.lock`) released cleanly; zero lingering Xvfb/D-Bus/AT-SPI/GTK/compiler processes owned by this task.
+
+
+## 5. Parent integration review
+
+The candidate was integrated on the audit branch as `4f4a50f6` after parent source inspection, verification of all 15 documented source digests and the retained primary source manifest, three receipt digests, twelve screenshots and six current-221 executable/module digests. Parent inspected the masked-password screenshot and actual HMR completion log. No additional compiler or GUI run was performed by the parent while the combined CLI wave owns the compiler reservation.
+
+Parent also tightened the two current-221 runners' printed-axiom checks with `verify_lean_axioms.py`. The previous first-match search could ignore a second contradictory record. The new policy requires exactly the fully qualified fixture subjects and rejects missing, duplicate, malformed, unexpected and non-standard records. Four policy-test groups and all retained seven-subject App / three one-subject Hmr logs pass; the six password-gate fixture tests and shell syntax checks pass. This is compiler-output policy validation, not independent kernel replay. Historical runner digests above remain the original executed revision; the tightened wrapper has not repeated the full compile/GUI wave.
+
+The zero-child redaction gate is supported by the recorded live probes. Additional focused challenges should cover delayed clipboard completion across canonical value/focus/readonly changes and custom caret styling. Source inspection alone does not establish those behaviors. The pending combined CLI and prepared tail-recursive renderer patch retain their own acceptance gates.

@@ -160,32 +160,7 @@ mkdir -p "$LOCK_DIR"
     "$LEAN_HOME/bin/lean" "$AUDIT_LEAN" > "$PROOF_LOG" 2>&1
 )
 cat "$PROOF_LOG"
-python3 - "$PROOF_LOG" <<'PY'
-import pathlib, re, sys
-txt = pathlib.Path(sys.argv[1]).read_text()
-allowed = {"propext", "Classical.choice", "Quot.sound"}
-theorems = [
-    "App.applyEvent_increment_clicks",
-    "App.applyEvent_scrollClick_increments",
-    "App.applyEvent_submitName_enter",
-    "App.applyEvent_submitName_nonEnter",
-    "App.applyEdit_name_updates",
-    "App.applyEdit_passcode_preserves_name",
-    "App.applyEvent_reset_restores_locked",
-]
-for thm in theorems:
-    m = re.search(rf"'{re.escape(thm)}' (does not depend on any axioms|depends on axioms: \[([^\]]*)\])", txt)
-    if not m:
-        raise SystemExit(f"Missing axiom report for {thm}")
-    if m.group(2) is not None:
-        used = {x.strip() for x in m.group(2).split(",") if x.strip()}
-        extra = used - allowed
-        if extra:
-            raise SystemExit(f"Forbidden axioms in {thm}: {sorted(extra)}")
-if "sorryAx" in txt or "Lean.ofReduceBool" in txt or "Lean.trustCompiler" in txt:
-    raise SystemExit("Forbidden axiom marker found in proof audit log")
-print(f"Verified all {len(theorems)} App theorems under 221 closure (standard 3 axioms only, zero sorry/native_decide).")
-PY
+python3 "$FIXTURE_DIR/verify_lean_axioms.py" --log "$PROOF_LOG" --fixture "$AUDIT_LEAN"
 
 echo "=== [4/7] Compiling 221 Objects & Candidate Linux GTK4 Host (-Wall -Wextra -Werror) ==="
 check_guard "compile-221"

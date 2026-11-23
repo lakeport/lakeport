@@ -295,23 +295,7 @@ for name in gen1 gen2 bad; do
       "$LEAN_HOME/bin/lean" "$AUDIT_LEAN" > "$LOG" 2>&1
   )
   cat "$LOG"
-  python3 - "$LOG" "$name" <<'PY'
-import pathlib, re, sys
-txt = pathlib.Path(sys.argv[1]).read_text()
-name = sys.argv[2]
-allowed = {"propext", "Classical.choice", "Quot.sound"}
-m = re.search(r"'Hmr\.law' (does not depend on any axioms|depends on axioms: \[([^\]]*)\])", txt)
-if not m:
-    raise SystemExit(f"Missing Hmr.law axiom report for {name}: {txt}")
-if m.group(2) is not None:
-    used = {x.strip() for x in m.group(2).split(",") if x.strip()}
-    extra = used - allowed
-    if extra:
-        raise SystemExit(f"Forbidden axioms in {name} Hmr.law: {sorted(extra)}")
-if "sorryAx" in txt or "Lean.ofReduceBool" in txt or "Lean.trustCompiler" in txt:
-    raise SystemExit(f"Forbidden axiom marker in {name}")
-print(f"Verified {name} Hmr.law uses only standard Lean axioms.")
-PY
+  python3 "$FIXTURE_DIR/verify_lean_axioms.py" --log "$LOG" --fixture "$AUDIT_LEAN"
 done
 
 echo "=== [4/5] Compiling Gen1 In-Proc Test + Gen2/Bad .lpdev.so Modules (-Wall -Wextra -Werror) ==="
