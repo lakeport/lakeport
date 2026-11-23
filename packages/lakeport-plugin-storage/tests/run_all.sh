@@ -145,6 +145,10 @@ run_web_gate() {
     cat "$LOG_DIR/official-driver-capability.log" >&2
     return 1
   }
+  node --test "$SCRIPT_DIR/test_browser_opfs_admission.mjs" > "$LOG_DIR/browser-opfs-admission.log" 2>&1 || {
+    cat "$LOG_DIR/browser-opfs-admission.log" >&2
+    return 1
+  }
   local wasm_mod="${LAKEPORT_SQLITE_WASM_MODULE:-}"
   if [ -z "$wasm_mod" ] && [ -f "$CACHE_DIR/wasm-sqlite/node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs" ]; then
     wasm_mod="$CACHE_DIR/wasm-sqlite/node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs"

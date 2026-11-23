@@ -19,7 +19,11 @@ if p.exists():
 PY
 mkdir -p "$TASK/tmp" "$TASK/olean" "$TASK/provider"
 export TMPDIR="$TASK/tmp" PYTHONDONTWRITEBYTECODE=1
-unset LAKEPORT_STORAGE_TEST_ONLY_CONTRACT LAKEPORT_STORAGE_TEST_REQUIRE_REAL LAKEPORT_SQLITE_WASM_MODULE LAKEPORT_LEAN_FIXTURES_FILE
+unset LAKEPORT_STORAGE_TEST_ONLY_CONTRACT LAKEPORT_STORAGE_TEST_REQUIRE_REAL \
+      LAKEPORT_SQLITE_WASM_MODULE LAKEPORT_SQLITE_WASM_BROWSER_DIR \
+      LAKEPORT_LEAN_FIXTURES_FILE LAKEPORT_WASM_OUTPUTS_FILE \
+      LAKEPORT_BROWSER_PROFILE_ROOT LAKEPORT_BROWSER_OUTPUTS_FILE \
+      LAKEPORT_BROWSER_REPORT_FILE LAKEPORT_BROWSER_TIMEOUT_MS
 cd "$ROOT"
 lean --version | tee "$TASK/lean-version.txt"
 lean --version | grep -Eq 'version 4\.35\.0([^0-9]|$)'
@@ -100,11 +104,19 @@ with tarfile.open(archive) as tf:
         assert parts and parts[0] == 'package' and '..' not in parts
         assert m.isfile() or m.isdir(), 'Non-regular provider archive member'
     tf.extractall(root/'provider', filter='data')
+dist = root/'provider'/'package'/'dist'
+dist_sha256 = {
+    rel: hashlib.sha256((dist/rel).read_bytes()).hexdigest()
+    for rel in ('node.mjs', 'index.mjs', 'sqlite3.wasm', 'sqlite3-opfs-async-proxy.js')
+}
 (root/'provider-integrity.json').write_text(json.dumps({
     'package':'@sqlite.org/sqlite-wasm', 'version':'3.54.1-build1',
-    'sha512_base64':actual, 'publisher_authentication':'npm registry/TLS trust; unsigned local receipt'
+    'sha512_base64':actual, 'dist_sha256':dist_sha256,
+    'publisher_authentication':'npm registry/TLS trust; unsigned local receipt'
 }, indent=2)+'\n')
 PY
+
+# Real official SQLite-Wasm in Node.
 LAKEPORT_STORAGE_TEST_REQUIRE_REAL=1 \
 LAKEPORT_SQLITE_WASM_MODULE="$TASK/provider/package/dist/node.mjs" \
 LAKEPORT_LEAN_FIXTURES_FILE="$TASK/lean-wire-fixtures.txt" \
@@ -116,12 +128,45 @@ d=json.load(open(sys.argv[1]))
 assert d['wasmRealExecuted'] is True and d['leanFixtureInputsProvided'] is True
 assert d['skipped']==0 and d['passed']==d['total'] and d['passed']>=12
 PY
-for host in linux web; do
+
+# Real official SQLite-Wasm in headless Chromium Dedicated Workers with OPFS SAHPool VFS (bounded <= 60s).
+run_logged "$TASK/browser-opfs.log" \
+  env LAKEPORT_SQLITE_WASM_BROWSER_DIR="$TASK/provider/package/dist" \
+      LAKEPORT_LEAN_FIXTURES_FILE="$TASK/lean-wire-fixtures.txt" \
+      LAKEPORT_BROWSER_PROFILE_ROOT="$TASK/tmp" \
+      LAKEPORT_BROWSER_OUTPUTS_FILE="$TASK/browser-real-sqlite.out" \
+      LAKEPORT_BROWSER_REPORT_FILE="$TASK/browser-opfs-report.json" \
+      LAKEPORT_BROWSER_TIMEOUT_MS=45000 \
+      timeout 60 node "$HERE/test_browser_opfs_worker.mjs"
+python3 - "$TASK/browser-opfs-report.json" "$TASK/browser-real-sqlite.out" <<'PY'
+import json, pathlib, sys
+d = json.loads(pathlib.Path(sys.argv[1]).read_text())
+raw_text = pathlib.Path(sys.argv[2]).read_text()
+assert d['schema'] == 'lakeport.storage-browser-opfs-report/1'
+assert d['browserExecuted'] is True and d['leanFixtureInputsProvided'] is True
+assert d['skipped'] == 0 and d['passed'] == d['total'] and d['passed'] >= 2
+assert d['pageErrors'] == [] and d['consoleErrors'] == [] and d['workerErrors'] == []
+w1, w2 = d['worker1'], d['worker2']
+assert w1['isDedicatedWorkerGlobalScope'] is True and w2['isDedicatedWorkerGlobalScope'] is True
+assert w1['hasWindow'] is False and w2['hasWindow'] is False
+assert w1['workerInstanceId'] != w2['workerInstanceId']
+assert w1['sqliteModuleInstanceId'] != w2['sqliteModuleInstanceId']
+assert w1['poolPausedBeforeTerminate'] is True and w1['terminatedByHost'] is True
+assert w2['persistedSentinelMatched'] is True and w2['persistedLeanRowsMatched'] is True
+assert w2['persistedMigrationVersion'] == 2 and w2['readOnlyEnforcementVerified'] is True
+assert w2['opfsCleanupRemoved'] is True and w2['opfsTaskDirAbsentAfterCleanup'] is True
+assert len(d['rawOutputs']) >= 6 and raw_text == '\n'.join(d['rawOutputs']) + '\n'
+PY
+
+# Lean cross-decoding of actual real SQLite outputs across Linux, Node Wasm, and Browser OPFS/Worker.
+for host in linux web browser; do
   run_logged "$TASK/$host-lean-decode.log" timeout 120 lean -j1 --run "$HERE/lean_audit_and_fixtures.lean" \
     --verify-outputs "$TASK/$host-real-sqlite.out"
-  grep -q '^LEAN_HOST_DECODE_SUMMARY count=' "$TASK/$host-lean-decode.log"
+  grep -Eq '^LEAN_HOST_DECODE_SUMMARY count=[1-9][0-9]* ' "$TASK/$host-lean-decode.log"
 done
+
 run_logged "$TASK/official-driver-capability.log" node --test "$HERE/test_official_driver_capability.mjs"
+run_logged "$TASK/browser-opfs-admission.log" node --test "$HERE/test_browser_opfs_admission.mjs"
 node --test "$HERE/test_web_test_provider.mjs"
 python3 -B -m unittest discover -s "$HERE" -p 'test_*.py' -v
 python3 - "$TASK" "$TC" <<'RECEIPT'
@@ -142,11 +187,13 @@ receipt={
  'schema':'lakeport.storage-hosted-component/1',
  'source_head':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
  'source_files_sha256':files, 'outputs_sha256':outputs,
+ 'provider_integrity':json.loads((task/'provider-integrity.json').read_text()),
  'lean_executable_sha256':sha(tc/'bin/lean'),
  'leanchecker_executable_sha256':sha(tc/'bin/leanchecker'),
  'web_results':json.loads((task/'web-tests.json').read_text()),
- 'scope':'Lean kernel/axiom plus real Linux SQLite and SQLite-Wasm in Node; no browser OPFS/worker, Android-device, Apple or Windows rerun',
- 'trust_boundary':'Unsigned hosted build/test receipt; compilers, runtime, native glue and CI platform trusted'
+ 'browser_opfs_results':json.loads((task/'browser-opfs-report.json').read_text()),
+ 'scope':'Lean kernel/axiom plus real Linux SQLite, Node SQLite-Wasm, and headless Chromium Dedicated Worker OPFS SAHPool SQLite-Wasm; not full app/GUI, physical-device, Safari/Firefox, WAL, crash-durability/security, or all-platform readiness',
+ 'trust_boundary':'Unsigned hosted build/test receipt; compilers, browser, JS/Wasm/OPFS/OS runtime, native glue and CI platform trusted; Lean theorems do not transfer to JS/C/OPFS/OS behavior'
 }
 (task/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
 RECEIPT

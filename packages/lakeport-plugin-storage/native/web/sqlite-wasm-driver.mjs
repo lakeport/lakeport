@@ -25,6 +25,8 @@ const SQLITE_DONE = 101;
 
 const utf8Encoder = new TextEncoder();
 
+const VALID_VFS_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+
 function isVolatileFilename(filename) {
   if (filename === ":memory:" || filename === "") return true;
   if (!filename.startsWith("file:")) return false;
@@ -34,6 +36,20 @@ function isVolatileFilename(filename) {
   const query = separator < 0 ? "" : withoutFragment.slice(separator + 1);
   return decodeURIComponent(name) === ":memory:" || name === "" ||
     new URLSearchParams(query).getAll("mode").includes("memory");
+}
+
+function validateRequestedVfsName(vfsName) {
+  if (typeof vfsName !== "string" || !VALID_VFS_NAME_RE.test(vfsName) || vfsName.includes("..")) {
+    throw new Error(
+      "options.vfsName must be a non-empty valid SQLite VFS identifier (1-128 chars, [A-Za-z0-9_][A-Za-z0-9._-]*, no '..')"
+    );
+  }
+  return vfsName;
+}
+
+function isValidWasmPointer(ptr) {
+  return (typeof ptr === "number" && Number.isSafeInteger(ptr) && ptr > 0) ||
+    (typeof ptr === "bigint" && ptr > 0n);
 }
 
 /**
@@ -48,6 +64,24 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
   const wasm = sqlite3.wasm;
   const sqliteVersion =
     typeof capi.sqlite3_libversion === "function" ? String(capi.sqlite3_libversion()) : "";
+
+  function verifyRegisteredVfs(vfsName) {
+    if (typeof capi.sqlite3_vfs_find !== "function") {
+      throw new Error(`requested SQLite VFS '${vfsName}' cannot be verified: capi.sqlite3_vfs_find unavailable`);
+    }
+    const vfsPtr = capi.sqlite3_vfs_find(vfsName);
+    if (!isValidWasmPointer(vfsPtr)) {
+      throw new Error(`requested SQLite VFS '${vfsName}' is not registered`);
+    }
+    return vfsPtr;
+  }
+
+  const requestedVfsName = options.vfsName === undefined
+    ? null
+    : validateRequestedVfsName(options.vfsName);
+  if (requestedVfsName !== null) {
+    verifyRegisteredVfs(requestedVfsName);
+  }
 
   const supportsBigInt =
     typeof capi.sqlite3_bind_int64 === "function" &&
@@ -65,6 +99,9 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
   const isPersistent = options.persistent === true && options.persistenceVerified === true && hasPathResolver;
   const isWal = isPersistent && options.walSupported === true && options.walVerified === true;
   const capabilityNotes = [];
+  if (requestedVfsName !== null) {
+    capabilityNotes.push(`explicit VFS '${requestedVfsName}' selected (VFS selection alone does not prove persistence)`);
+  }
   if (options.persistent === true && !hasPathResolver) {
     capabilityNotes.push("persistence refused: no database path resolver; named databases use memory");
   }
@@ -199,10 +236,24 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
   return {
     contractVersion: SQLITE_WASM_DRIVER_CONTRACT,
     async probe() {
+      if (requestedVfsName !== null) {
+        try {
+          verifyRegisteredVfs(requestedVfsName);
+        } catch (err) {
+          return {
+            ready: false,
+            reason: String(err?.message || err),
+            backend: options.backend || "sqlite-wasm-memory",
+            sqliteVersion,
+            vfsName: requestedVfsName,
+          };
+        }
+      }
       return {
         ready: Boolean(sqliteVersion) && supportsBigInt,
         backend: options.backend || "sqlite-wasm-memory",
         sqliteVersion,
+        ...(requestedVfsName !== null ? { vfsName: requestedVfsName } : {}),
         persistent: isPersistent,
         persistenceVerified: isPersistent,
         persistenceMechanism: isPersistent ? (options.persistenceMechanism || "opfs") : "memory",
@@ -226,6 +277,9 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
       if (isPersistent && dbName !== ":memory:" && isVolatileFilename(filename)) {
         throw new Error("persistent SQLite driver refused a volatile path for a named database");
       }
+      const useRequestedVfs = requestedVfsName !== null && filename !== ":memory:";
+      const expectedVfsPtr = useRequestedVfs ? verifyRegisteredVfs(requestedVfsName) : null;
+      const vfsArg = useRequestedVfs ? requestedVfsName : 0;
       const flags = readOnly && filename !== ":memory:"
         ? SQLITE_OPEN_READONLY
         : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
@@ -233,7 +287,7 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
       const pDbPtr = wasm.allocPtr();
       let dbPtr = 0;
       try {
-        const rc = capi.sqlite3_open_v2(filename, pDbPtr, flags, 0);
+        const rc = capi.sqlite3_open_v2(filename, pDbPtr, flags, vfsArg);
         dbPtr = wasm.peekPtr(pDbPtr);
         if (rc !== SQLITE_OK || !dbPtr) {
           const msg = dbPtr ? capi.sqlite3_errmsg(dbPtr) : `sqlite3_open_v2 failed (rc=${rc})`;
@@ -245,6 +299,12 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
       }
 
       try {
+        if (useRequestedVfs && typeof capi.sqlite3_js_db_vfs === "function") {
+          const actualVfsPtr = capi.sqlite3_js_db_vfs(dbPtr, 0);
+          if (actualVfsPtr !== expectedVfsPtr) {
+            throw new Error(`opened SQLite database did not bind requested VFS '${requestedVfsName}'`);
+          }
+        }
         if (typeof capi.sqlite3_busy_timeout === "function") {
           capi.sqlite3_busy_timeout(dbPtr, busyTimeoutMs);
         }
