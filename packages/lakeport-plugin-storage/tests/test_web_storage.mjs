@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import storagePluginMod from "../native/web/storage.mjs";
 import { createOfficialSqliteWasmDriver } from "../native/web/sqlite-wasm-driver.mjs";
+import { selectSqliteWasmTestProvider } from "./web_test_provider.mjs";
 
 const storagePlugin = {
   async invoke(method, payload) {
@@ -37,6 +38,11 @@ const storagePlugin = {
 };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Resolve the requested coverage before invoking any adapter or mock driver.
+const wasmModPath = selectSqliteWasmTestProvider({ candidates: [
+  path.resolve(__dirname, "../node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs"),
+  path.resolve(__dirname, "../node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs"),
+] });
 const results = [];
 const origNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
 
@@ -69,14 +75,21 @@ function resetGlobals() {
 
 function loadLeanFixtures() {
   const fpath = process.env.LAKEPORT_LEAN_FIXTURES_FILE;
-  if (!fpath || !fs.existsSync(fpath)) return {};
+  if (!fpath) return {};
+  if (!fs.statSync(fpath).isFile()) throw new Error(`Configured Lean fixtures are not a file: ${fpath}`);
   const map = {};
   for (const raw of fs.readFileSync(fpath, "utf8").split("\n")) {
     const line = raw.trim();
     const idx = line.indexOf("=");
     if (idx > 0 && line.startsWith("FIXTURE_")) {
-      map[line.slice(0, idx)] = line.slice(idx + 1);
+      const key = line.slice(0, idx);
+      if (Object.hasOwn(map, key)) throw new Error(`Duplicate Lean fixture: ${key}`);
+      map[key] = line.slice(idx + 1);
     }
+  }
+  for (const key of ['FIXTURE_QV2', 'FIXTURE_TXV2']) {
+    if (!map[key]) throw new Error(`Configured Lean fixtures are missing ${key}`);
+    JSON.parse(map[key]);
   }
   return map;
 }
@@ -449,23 +462,6 @@ await runTest("migration V1 optional name vs V2 required non-empty name", async 
 // PART B: Real Official `@sqlite.org/sqlite-wasm` Integration Tests
 // =========================================================================
 
-async function locateSqliteWasmModule() {
-  if (process.env.LAKEPORT_SQLITE_WASM_MODULE && fs.existsSync(process.env.LAKEPORT_SQLITE_WASM_MODULE)) {
-    return process.env.LAKEPORT_SQLITE_WASM_MODULE;
-  }
-  const candidates = [
-    path.resolve(__dirname, "../node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs"),
-    path.resolve(__dirname, "../node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs"),
-    "/home/ubuntu/.cache/lakeport/tasks/storage-p0-review-6ee85d46/wasm-sqlite/node_modules/@sqlite.org/sqlite-wasm/dist/node.mjs",
-    "/home/ubuntu/.cache/lakeport/tasks/storage-p0-review-6ee85d46/wasm-sqlite/node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs"
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return null;
-}
-
-const wasmModPath = await locateSqliteWasmModule();
 const wasmOutLines = [];
 
 if (wasmModPath) {
@@ -635,11 +631,14 @@ if (wasmModPath) {
     await storagePlugin.invoke("sqlite.close.v2", JSON.stringify({ handleId: roOpen.handleId }));
   });
 } else {
-  results.push({ name: "REAL @sqlite.org/sqlite-wasm", pass: true, skipped: true, reason: "LAKEPORT_SQLITE_WASM_MODULE not present" });
+  results.push({ name: "REAL @sqlite.org/sqlite-wasm", skipped: true, reason: "real provider not selected" });
 }
 
 if (process.env.LAKEPORT_WASM_OUTPUTS_FILE && wasmOutLines.length > 0) {
   fs.writeFileSync(process.env.LAKEPORT_WASM_OUTPUTS_FILE, wasmOutLines.join("\n") + "\n", "utf8");
 }
 
-console.log(JSON.stringify({ passed: results.filter(r => r.pass).length, total: results.length, wasmRealExecuted: Boolean(wasmModPath), tests: results }, null, 2));
+console.log(JSON.stringify({ passed: results.filter(r => r.pass === true && !r.skipped).length,
+  skipped: results.filter(r => r.skipped === true).length, total: results.length,
+  wasmRealExecuted: Boolean(wasmModPath), leanFixtureInputsProvided: Object.keys(leanFixtures).length > 0,
+  tests: results }, null, 2));

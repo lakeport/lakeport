@@ -170,3 +170,28 @@ Auditing `7660a342` (Lean `Sqlite.lean` + ~4,900 lines of handwritten RFC 8259 /
 The runner previously accepted a minimum of 40 matching log lines and searched for a short list of forbidden axiom names on the first output line. That did not establish all 55 expected subjects or reject arbitrary custom axioms, especially in multiline Lean output. It now uses [verify_axiom_log.py](../../packages/lakeport-plugin-storage/tests/verify_axiom_log.py) to require exactly one complete record for every named `#print axioms` subject in the committed fixture and allow only `propext`, `Classical.choice`, and `Quot.sound`.
 
 Four lightweight test groups reject missing, duplicate, wrong or truncated records, custom/forbidden axioms on continuation lines, and empty/duplicate expected subject inventories. The historical real Lean log verifies as 55 subjects with the standard three-axiom union. This is a printed-output policy check, not a fresh Lean execution or an independent logical kernel replay. The other engine and device acceptance boundaries above remain unchanged.
+
+## Parent promotion preparation and deterministic Web test coverage
+
+A storage-only candidate was checked against `main` `b9569bc6`: all seven
+transitive Lean source hashes in the storage replay receipt and all six native
+plugin interface files match that base. The package and two storage notes apply
+cleanly without CLI, renderer or other host implementation changes. This is
+promotion preparation, not a merged revision or a new whole-host acceptance run.
+
+The parent removed hard-coded historical task-provider lookup from the Web test
+harness. `LAKEPORT_SQLITE_WASM_MODULE` now selects an exact existing provider file;
+a missing explicit provider fails instead of falling back. Set
+`LAKEPORT_STORAGE_TEST_REQUIRE_REAL=1` to require real-engine execution, or
+`LAKEPORT_STORAGE_TEST_ONLY_CONTRACT=1` for deterministic contracts-only checks.
+These modes cannot be combined. An explicitly supplied Lean-fixture file must
+contain nonduplicate `FIXTURE_QV2` and `FIXTURE_TXV2` JSON payloads instead of
+silently falling back to handwritten values.
+
+Eight provider/coverage fixture groups pass. The actual contracts-only suite
+reports **11 passed, 1 skipped**, `wasmRealExecuted=false` and
+`leanFixtureInputsProvided=false`; skipped real-engine coverage is no longer
+counted as a pass. No C/Lean/Wasm compiler or real SQLite-Wasm engine was launched
+for this preparation. Native adapter and Lean library sources remain byte-exact
+with the previously recorded package acceptance. Fresh real-engine execution of
+the revised harness and candidate CI remain required before promotion.
