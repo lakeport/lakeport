@@ -214,31 +214,8 @@ run_build() {
   fi
 }
 
-BUILD_START_EPOCH="$(python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)"
-LOCK_PURE="$LOCK_DIR/pure-compile.lock"
-LOCK_BUILD="$LOCK_DIR/lean-build.lock"
-
-if command -v flock >/dev/null 2>&1; then
-  export CLI_DIR TC BUILD_DIR HOST_OS CC_BIN
-  export -f sha256_file run_build
-  # Pass MODULES via positional args so subshell has exact array
-  flock "$LOCK_PURE" flock "$LOCK_BUILD" bash -euo pipefail -c '
-    MODULES=("$@")
-    run_build
-  ' _ "${MODULES[@]}"
-else
-  # Portable mkdir-based lock for macOS / systems without flock
-  LOCK_SENTINEL="$LOCK_DIR/lakeport-cli-build.lockdir"
-  cleanup_lock() { rmdir "$LOCK_SENTINEL" 2>/dev/null || true; }
-  trap cleanup_lock EXIT
-  while ! mkdir "$LOCK_SENTINEL" 2>/dev/null; do
-    sleep 0.2
-  done
-  run_build
-  cleanup_lock
-  trap - EXIT
-fi
-
+# Publish the binary, retained object manifest, and optional receipt before releasing build locks.
+finalize_build() {
 if [[ "$HOST_OS" == "Darwin" ]]; then
   strip -x "$CLI_DIR/bin/lakeport.new" 2>/dev/null || true
 else
@@ -246,6 +223,48 @@ else
 fi
 mv -f "$CLI_DIR/bin/lakeport.new" "$CLI_DIR/bin/lakeport"
 chmod +x "$CLI_DIR/bin/lakeport"
+
+if [[ "${KEEP_BUILD_DIR:-0}" == "1" ]]; then
+  python3 - "$BUILD_DIR" "$CLI_DIR" "${MODULES[@]}" <<'PYOBJ'
+import hashlib, json, pathlib, sys
+
+build_dir = pathlib.Path(sys.argv[1]).resolve()
+cli_dir = pathlib.Path(sys.argv[2]).resolve()
+modules = sys.argv[3:]
+
+def sha256_file(p: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+bin_path = cli_dir / "bin" / "lakeport"
+mods = {}
+for mod in modules:
+    src = cli_dir / "src" / "LakeportCli" / f"{mod}.lean"
+    olean = build_dir / "olean" / "LakeportCli" / f"{mod}.olean"
+    cfile = build_dir / "c" / f"{mod}.c"
+    ofile = build_dir / "obj" / f"{mod}.o"
+    mods[mod] = {
+        "source_sha256": sha256_file(src),
+        "olean_sha256": sha256_file(olean),
+        "c_sha256": sha256_file(cfile),
+        "obj_sha256": sha256_file(ofile),
+    }
+
+receipt = {
+    "schema": "lakeport.cli-build-objects/1",
+    "cli_sha256": sha256_file(bin_path),
+    "cli_ffi": {
+        "source_sha256": sha256_file(cli_dir / "c" / "cli_ffi.c"),
+        "obj_sha256": sha256_file(build_dir / "obj" / "cli_ffi.o"),
+    },
+    "modules": mods,
+}
+(build_dir / "build-objects-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+PYOBJ
+fi
 
 if [[ -n "${LAKEPORT_CLI_BUILD_RECEIPT:-}" ]]; then
   mkdir -p "$(dirname "$LAKEPORT_CLI_BUILD_RECEIPT")"
@@ -390,3 +409,42 @@ fi
 if [[ "${KEEP_BUILD_DIR:-0}" != "1" ]]; then
   rm -rf "$BUILD_DIR"
 fi
+}
+
+BUILD_START_EPOCH="$(python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)"
+LOCK_PURE="$LOCK_DIR/pure-compile.lock"
+LOCK_BUILD="$LOCK_DIR/lean-build.lock"
+
+export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-1}"
+
+if command -v flock >/dev/null 2>&1; then
+  export CLI_DIR TC BUILD_DIR HOST_OS CC_BIN REPO_ROOT BUILD_START_EPOCH
+  export -f sha256_file run_build finalize_build
+  # Pass MODULES via positional args so subshell has exact array; fail fast (75) if either canonical lock is busy.
+  rc=0
+  flock -n -E 75 "$LOCK_PURE" flock -n -E 75 "$LOCK_BUILD" bash -euo pipefail -c '
+    MODULES=("$@")
+    run_build
+    finalize_build
+  ' _ "${MODULES[@]}" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    if [[ "$rc" -eq 75 ]]; then
+      echo "build.sh: refusing concurrent compile; canonical lock busy ($LOCK_PURE / $LOCK_BUILD)" >&2
+    fi
+    exit "$rc"
+  fi
+else
+  # Portable non-blocking mkdir-based lock for macOS / systems without flock
+  LOCK_SENTINEL="$LOCK_DIR/lakeport-cli-build.lockdir"
+  cleanup_lock() { rmdir "$LOCK_SENTINEL" 2>/dev/null || true; }
+  if ! mkdir "$LOCK_SENTINEL" 2>/dev/null; then
+    echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_SENTINEL)" >&2
+    exit 75
+  fi
+  trap cleanup_lock EXIT
+  run_build
+  finalize_build
+  cleanup_lock
+  trap - EXIT
+fi
+

@@ -335,3 +335,11 @@ and current workspace guards, excluding rejected optimizer and weaker checker
 changes. Five prepared-driver guard groups pass; its 33 proof subjects and all
 fresh CLI/installer gates remain unrun. An explicit reference-only Test 6 policy
 records the component boundary without claiming initializer semantic admission.
+
+The [CLI publication lock repair](cli-build-publication-locking.md) retains build
+exclusion through binary rename, retained metadata, receipt writing and cleanup.
+A controlled shell before-case admits a second build and loses the owner's stage
+file; the repaired case refuses the contender with exit 75. Three publication
+fixture groups and the embedded-contract fixture pass without any compiler or
+actual compile-lock acquisition. Fresh observed CLI/native-platform acceptance
+remains unrun.
