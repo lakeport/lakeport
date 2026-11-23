@@ -87,7 +87,7 @@ The harness now uses fresh owned prefixes for each positive version/legacy
 routing install. It preserves their installed metadata before retiring redundant
 bundle copies. Forced offline recovery explicitly requires successful local
 runtime installation alongside truthful `needs_artifact` core-tool steps and
-exit 1. Production `--force` semantics are unchanged. Curl/git guard tools reject
+exit 0 with `ready: false` in apply mode. Production `--force` semantics are unchanged. Curl/git guard tools reject
 external downloads and remote git operations in those harness calls; local
 file/curl and local git operations still execute the real tools. This is a
 controlled test guard, not an OS network sandbox. Four new controls plus ten
@@ -108,3 +108,5 @@ cases and isolated init/check/web still need a passing complete run. Current
 app/browser/cross-host integration, final performance and main integration remain
 separate. Hashes, local receipts and pure Lean proofs do not prove all compiler,
 OS, filesystem or C/FFI behavior, or independent publisher authenticity.
+
+The next guarded attempt (`operational-v3`) also passed the positive HTTP routing, installed-state checks and initial lock contention cases. It stopped at a harness assertion that incorrectly expected exit 1 for a successful partial offline apply. The report correctly showed zero failed steps, two core `needs_artifact` steps, runtime `installed` and `ready: false`. The assertion now requires exit 0 plus those exact readiness outcomes; the failed result is preserved.

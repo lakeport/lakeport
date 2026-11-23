@@ -872,8 +872,9 @@ def test_productive_package_302_locks_and_build(
         })
         # --force applies to all toolchains. Offline mode deliberately reports
         # unavailable core reinstalls, while the local runtime must still install.
-        assert p_rec.returncode == 1, f"expected unavailable forced core reinstall:\n{p_rec.stdout}\n{p_rec.stderr}"
+        assert p_rec.returncode == 0, f"local runtime recovery/install failed:\n{p_rec.stdout}\n{p_rec.stderr}"
         rec_report = parse_json_stdout(p_rec, "forced-offline-recovery")
+        assert rec_report["ready"] is False and rec_report["summary"]["failed"] == 0, rec_report
         assert get_step(rec_report, "setup.lean")["outcome"] == "needs_artifact", rec_report
         assert get_step(rec_report, "setup.emsdk")["outcome"] == "needs_artifact", rec_report
         assert get_step(rec_report, "setup.runtime")["outcome"] == "installed", rec_report
