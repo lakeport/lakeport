@@ -393,6 +393,9 @@ export function validateBuildSample(rec, errors, warnings = []) {
     errors.push(`synthetic_data: ${id} is marked synthetic/backfilled`);
   }
   if (rec.outcome === 'ok') {
+    if (rec.exitCode !== 0 || rec.timedOut !== false) {
+      errors.push(`build_outcome: ${id} ok requires exitCode=0 and timedOut=false`);
+    }
     if (!isFiniteNum(rec.totalWallMs) || rec.totalWallMs < 0) {
       errors.push(`bad_clock: ${id} invalid totalWallMs (${rec.totalWallMs})`);
     }
@@ -437,6 +440,20 @@ export function validateRunData({
 
   if (!manifest || typeof manifest !== 'object') {
     return { ok: false, errors: ['missing_manifest: manifest.json missing or invalid'], warnings, counts: {} };
+  }
+  if (!Array.isArray(records)) {
+    return { ok: false, errors: ['schema: sample records must be an array'], warnings, counts: {} };
+  }
+  for (const [name, value] of Object.entries({ minEditSamples, minBuildRepeats })) {
+    if (!Number.isSafeInteger(value) || value < 1) {
+      errors.push(`schema: ${name} must be a positive safe integer`);
+    }
+  }
+  for (const name of ['editSamples', 'buildRepeats']) {
+    const value = manifest[name];
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+      errors.push(`schema: ${name} must be a nonnegative safe integer`);
+    }
   }
 
   // Provenance, build receipt & trust-boundary checks
@@ -644,7 +661,19 @@ export function validateRunData({
     errors.push(`provenance: invalid pollGranularityMs (${manifest.pollGranularityMs})`);
   }
 
-  const requestedClasses = Array.isArray(manifest.requestedClasses) ? manifest.requestedClasses : [];
+  const knownClasses = new Set([...BUILD_CLASSES, ...EDIT_CLASSES, ...LIFECYCLE_SCENARIO_CLASSES]);
+  const declaredClasses = Array.isArray(manifest.requestedClasses) ? manifest.requestedClasses : [];
+  if (declaredClasses.length === 0 || declaredClasses.some((c) => !knownClasses.has(c)) ||
+      new Set(declaredClasses).size !== declaredClasses.length) {
+    errors.push('schema: requestedClasses must be a nonempty array of unique supported class names');
+  }
+  const requestedClasses = [...new Set(declaredClasses.filter((c) => knownClasses.has(c)))];
+  if (requestedClasses.some((c) => BUILD_CLASSES.includes(c)) && manifest.buildRepeats === 0) {
+    errors.push('schema: buildRepeats must be positive when build classes are requested');
+  }
+  if (requestedClasses.some((c) => EDIT_CLASSES.includes(c)) && manifest.editSamples === 0) {
+    errors.push('schema: editSamples must be positive when edit classes are requested');
+  }
   const hasBrowserClasses = requestedClasses.some(
     (c) => EDIT_CLASSES.includes(c) || LIFECYCLE_SCENARIO_CLASSES.includes(c)
   );
@@ -669,8 +698,13 @@ export function validateRunData({
   }
 
   for (const rec of records) {
-    if (!rec || typeof rec !== 'object' || !rec.className || !Number.isInteger(rec.sampleIndex)) {
-      errors.push('schema: malformed sample record missing className or integer sampleIndex');
+    if (!rec || typeof rec !== 'object' || !rec.className ||
+        !Number.isSafeInteger(rec.sampleIndex) || rec.sampleIndex < 0) {
+      errors.push('schema: malformed sample record; className and nonnegative safe integer sampleIndex required');
+      continue;
+    }
+    if (!byClass.has(rec.className)) {
+      errors.push(`schema: sample belongs to unrequested class '${rec.className}'`);
       continue;
     }
     const key = `${rec.className}:${rec.sampleIndex}`;
@@ -680,9 +714,6 @@ export function validateRunData({
     }
     seenKeys.add(key);
 
-    if (!byClass.has(rec.className)) {
-      byClass.set(rec.className, { ok: [], failed: [], rejected: [], all: [] });
-    }
     const bucket = byClass.get(rec.className);
     bucket.all.push(rec);
 
@@ -709,6 +740,10 @@ export function validateRunData({
 
   for (const cls of requestedClasses) {
     const bucket = byClass.get(cls);
+    const orderedIndices = bucket.all.map((rec) => rec.sampleIndex).sort((a, b) => a - b);
+    if (orderedIndices.some((value, index) => value !== index)) {
+      errors.push(`sample_indices: class '${cls}' must retain contiguous sampleIndex values starting at zero`);
+    }
     counts[cls] = {
       total: bucket.all.length,
       ok: bucket.ok.length,

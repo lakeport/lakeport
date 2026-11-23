@@ -157,6 +157,58 @@ function makeValidEditRecord(className, sampleIndex, overrides = {}) {
 }
 
 describe('benchmark harness validator & negative fixture checks', () => {
+  test('admission selection: rejects empty, unknown or duplicate requested classes', () => {
+    for (const requireFinal of [false, true]) for (const requestedClasses of [undefined, [], ['unknown_class'], ['edit_css', 'edit_css']]) {
+      const result = validateRunData({
+        manifest: makeValidManifest({ requestedClasses }), records: [], minEditSamples: 1, requireFinal,
+      });
+      assert.equal(result.ok, false, JSON.stringify(requestedClasses));
+      assert.ok(result.errors.some((e) => e.includes('requestedClasses')), result.errors.join('; '));
+    }
+  });
+
+  test('admission selection: cannot hide a failed record in an unrequested known class', () => {
+    const result = validateRunData({
+      manifest: makeValidManifest({ requestedClasses: ['edit_css'] }),
+      records: [makeValidEditRecord('edit_css', 0), makeValidEditRecord('edit_css', 1),
+        { className: 'warm_build', sampleIndex: 0, outcome: 'failed', exitCode: 1 }],
+      minEditSamples: 2,
+    });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((e) => e.includes('unrequested')), result.errors.join('; '));
+  });
+
+  test('admission selection: rejects malformed sample counts and missing sample indices', () => {
+    for (const editSamples of ['not-a-count', -1, 1.5, Number.NaN]) {
+      const result = validateRunData({
+        manifest: makeValidManifest({ requestedClasses: ['edit_css'], editSamples }),
+        records: [], minEditSamples: 1,
+      });
+      assert.equal(result.ok, false, String(editSamples));
+      assert.ok(result.errors.some((e) => e.includes('editSamples')), result.errors.join('; '));
+    }
+    for (const indices of [[-1, 0], [0, 2], [0, Number.MAX_SAFE_INTEGER + 1]]) {
+      const result = validateRunData({
+        manifest: makeValidManifest({ requestedClasses: ['edit_css'] }),
+        records: indices.map((i) => makeValidEditRecord('edit_css', i)), minEditSamples: 2,
+      });
+      assert.equal(result.ok, false, JSON.stringify(indices));
+      assert.ok(result.errors.some((e) => /sampleIndex|sample_indices/.test(e)), result.errors.join('; '));
+    }
+  });
+
+  test('admission selection: ok build outcome cannot conceal nonzero exit or timeout', () => {
+    for (const bad of [{ exitCode: 1 }, { exitCode: 0, timedOut: true }]) {
+      const result = validateRunData({
+        manifest: makeValidManifest({ requestedClasses: ['cold_build'] }),
+        records: [{ className: 'cold_build', sampleIndex: 0, outcome: 'ok', totalWallMs: 10,
+          resources: { peakRssBytes: 1024 }, exitCode: 0, timedOut: false, ...bad }],
+      });
+      assert.equal(result.ok, false, JSON.stringify(bad));
+      assert.ok(result.errors.some((e) => e.includes('build_outcome')), result.errors.join('; '));
+    }
+  });
+
   test('accepts a valid calibrated, phase-complete, non-vacuous state-retaining record set', () => {
     const manifest = makeValidManifest();
     const records = [
@@ -593,6 +645,8 @@ describe('benchmark harness validator & negative fixture checks', () => {
         sampleIndex: 0,
         cachePolicy: 'cold-project',
         outcome: 'ok',
+        exitCode: 0,
+        timedOut: false,
         totalWallMs: 500,
         resources: { peakRssBytes: 1024 * 1024 },
         cache: { leanHits: 0, leanSharedHits: 2, leanMisses: 0, objHits: 0, objSharedHits: 0, objMisses: 1 },

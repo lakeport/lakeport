@@ -1015,6 +1015,8 @@ describe('benchmark provenance capture & admission hardening', () => {
             sampleIndex: 0,
             cachePolicy: 'cold-project',
             outcome: 'ok',
+            exitCode: 0,
+            timedOut: false,
             totalWallMs: 50,
             resources: { peakRssBytes: 1024 },
             cache: { leanHits: 0, leanSharedHits: 0, leanMisses: 1, objHits: 0, objSharedHits: 0, objMisses: 1 },

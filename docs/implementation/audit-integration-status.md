@@ -125,4 +125,16 @@ The resumed task now supplies a coherent 221-module Entry2+Style closure: 133 ve
 
 Current Wasm/Node/SSG/browser component gates pass under the new SDK. The 1 MiB stack stress found a failure at 10,000 flat siblings in the indexed property-update traversal; it remains a concrete runtime repair item, not an unsupported all-size correctness claim. Smaller tested flat sizes and depth 5,000 passed. Ten-sample comparative native/Wasm measurements are bounded microbenchmarks, not final application latency/FPS or the required 100-sample matrix.
 
-The [Linux password surface candidate](linux-gtk-password-accessibility-candidate.md) is integrated for compiled acceptance only. Its public GTK accessible surface returns bullets and hides the raw editable delegate from accessible traversal, with source-level lifecycle/readonly fixes and six lightweight Python checks. C compilation, sanitizers and external AT-SPI tests remain unrun, so the password confidentiality gate is still open. The reserved Linux acceptance wave will execute those tests before the combined managed-setup CLI acceptance.
+The first [Linux password acceptance](linux-gtk-password-accessibility-acceptance.md) subsequently passed compiled, sanitizer and live AT-SPI checks using the zero-child surface. The later [independent source review](linux-gtk-password-surface-independent-review.md) found conditional callback-lifetime and stale-paste defects and prepared an unapplied correction. Its repair wave is queued **after** the currently reserved combined CLI wave and **before** renderer tail-recursion acceptance. Broad lifecycle acceptance remains withheld; the earlier redaction receipts retain their exact revision and scope.
+
+## Benchmark sample admission follow-up
+
+The [benchmark harness](../../tools/benchmarks/README.md#sample-set-admission)
+now rejects empty/unknown/duplicate requested classes, unrequested raw records,
+malformed counts, negative/unsafe/noncontiguous indices, and successful build
+labels inconsistent with exit/timeout fields. Four new negative groups fail
+against the prior validator and pass after repair. The complete selected
+validator/provenance fixture suites pass 27 groups without compiler or browser
+execution. The retained two-sample web smoke still validates diagnostically with
+its manual-receipt/runtime-drift warnings and still fails final admission. This
+is validator coverage, not a new performance measurement or final matrix pass.

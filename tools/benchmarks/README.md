@@ -16,7 +16,7 @@ Durable, resumable, zero-dependency (Node 22 + max ONE headless Chromium via CDP
 
 > **Important Epistemic & Trust-Boundary Status:**
 > - Harness completion is **not** Lakeport final measurement completion.
-> - `examples/benchmark-conformance` has been **diagnostically compiled (`lakeport check`, 5 modules), independently kernel-axiom audited (`#print axioms`, 10/10 clean, zero `sorryAx`/compiler-trust axioms), and built to real WebAssembly (`lakeport build web`, `app_lp2.wasm` 1,430,622 B)** using borrowed read-only CLI `3e7aca69` + full 219-module diagnostic closure (`unify-history.drzeyr/root-promotion/closure`) and `61d72340` runtime assets; see `docs/implementation/benchmark-fixture-readiness.md`. Final `n >= 100` Lakeport timings remain **UNRUN / BLOCKED** until current-HEAD observed CLI build + proof-admission repair + Entry2 closure parity + `boot.mjs` IME supersession fix land.
+> - The [initial fixture readiness](../../docs/implementation/benchmark-fixture-readiness.md) remains historical. Later [web smoke](../../docs/implementation/web-wasm-browser-hmr-reacceptance.md) and [current-221 SDK acceptance](../../docs/implementation/renderer-indexed-base-diff-replay-and-sdk-acceptance.md) compile the real app and exercise HMR/IME; the smoke uses `n=2` and manual/drift provenance and is explicitly non-final. Final `n >= 100` Lakeport timings remain **UNRUN**, pending the combined current-source CLI acceptance and renderer stack repair/rebuilt SDK before source freeze. Prior observed CLI receipts retain their original source identities.
 > - Runs executed against `tools/benchmarks/fixtures/mock-lakeport-cli.mjs` are explicitly stamped `evidenceClass: "protocol-fixture-NOT-lakeport-timings"` (`isLakeportTiming: false`) and are **NOT Lakeport timings**.
 > - Real Lakeport runs **require** a v2 CLI build receipt (`schemaVersion: "lakeport-cli-build-receipt/2"`) via `--cli-receipt`.
 > - **`--require-final` admits ONLY observed build capture receipts** (`captureMode: "observed-build-capture"`, `trustBoundary.kind: "observed-local-build-receipt"`, `eligibleForFinal: true`, `runtimeAssetsDrift: false`) produced by `capture-build`, which actually executes structured `argv` (`shell: false`), hashes declared CLI source inputs and runtime assets (`packages/lakeport-cli/web-runtime`, `packages/lakeport-web/host`) before & after, hashes compiler executables + toolchain manifest, captures stdout/stderr/combined logs, and hashes the declared output binary.
@@ -200,3 +200,16 @@ node tools/benchmarks/run-benchmark.mjs validate \
   "/home/ubuntu/.cache/lakeport/tasks/lakeport-bench-runs/${SRC_SHA}-cold-project" \
   --require-final
 ```
+
+### Sample-set admission
+
+Validation requires a nonempty, unique list of supported requested classes,
+nonnegative integer manifest counts and positive integer validation minima.
+Every raw record must belong to a requested class; class-local sample indices
+must be nonnegative safe integers contiguous from zero. Unknown or unrequested
+classes cannot hide failed samples outside completeness/censoring checks. An
+`ok` build requires both `exitCode: 0` and `timedOut: false`, in addition to
+clock/resource/cache checks. These rules apply to diagnostic and final runs;
+`--require-final` additionally enforces observed provenance and sample minima.
+These structural checks are unsigned local-data validation, not proof that a
+sample was observed or that recorded command outcomes are authentic.
