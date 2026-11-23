@@ -391,6 +391,14 @@ def buildNativeInitTreeshakeWith
       writeNativeDecisionJson workDir j
       return .ok { stubObj := none, decision := dec, json := j }
     let inputPins ← WasmCache.pinLinkInputs ((taggedArchives.map (·.path)) ++ appObjs)
+    if !taggedArchives.isEmpty && !(← WasmCache.hasArchiveDescriptorBundle taggedArchives) then
+      WasmCache.verifyInputPins inputPins
+      let decision : InitTreeshakeDecision := .fallbackReference .missingSemanticDescriptor
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      let json := WasmCache.decisionToJson targetTag decision false false "" secs
+      writeNativeDecisionJson workDir json
+      return .ok { stubObj := none, decision, json }
     let sgOutcome ← WasmCache.loadCachedArchiveSymGraphV4Detailed nmBin cleanHome scratchTmp platformVars taggedArchives
     let nmReal ← WasmCache.resolveExecutablePath nmBin.toString #[("PATH", some "/usr/bin:/bin")]
     let nmDir := nmReal.parent.getD (System.FilePath.mk "/usr/bin")

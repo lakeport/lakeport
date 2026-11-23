@@ -2252,6 +2252,18 @@ structure TaggedArchiveInput where
   descBundle : Option System.FilePath := none
   deriving Repr, Inhabited
 
+/-- Presence is not admission. If no archive descriptor bundle exists, no
+    archive initializer can be verified inert; retain the compiled reference
+    without constructing a symbol graph. Any present bundle, even an invalid
+    one, continues through the complete existing observer and planner. -/
+def hasArchiveDescriptorBundle (archives : Array TaggedArchiveInput) : IO Bool := do
+  for archive in archives do
+    let path := archive.descBundle.getD
+      (System.FilePath.mk (archive.path.toString ++ ".init-desc.json"))
+    Toolchain.assertNotDevShm "initializer descriptor bundle" path
+    if ← path.pathExists then return true
+  return false
+
 structure SymGraphLoadOutcomeV4 where
   objs       : List SymGraphObjV4
   key        : String
@@ -2838,6 +2850,14 @@ def buildWasmInitTreeshakeWith
       { linkPos := 5, tag := "leanrt", path := Toolchain.webrtDir / "build/libuv/libuv.a", mode := .singlePass }
     ]
     let inputPins ← pinLinkInputs ((archives.map (·.path)) ++ appObjs)
+    if !archives.isEmpty && !(← hasArchiveDescriptorBundle archives) then
+      verifyInputPins inputPins
+      let decision : InitTreeshakeDecision := .fallbackReference .missingSemanticDescriptor
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      return .ok (some {
+        stubObj := none, decision,
+        json := decisionToJson profile decision false false "" secs })
     let sgOutcome ← loadCachedArchiveSymGraphV4Detailed nmBin cleanHome scratchTmp platformVars archives
     let nmReal ← resolveExecutablePath nmBin.toString #[("PATH", some "/usr/bin:/bin")]
     let nmDir := nmReal.parent.getD (System.FilePath.mk "/usr/bin")
