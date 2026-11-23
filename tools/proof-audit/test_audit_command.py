@@ -89,6 +89,7 @@ class AuditCommandTests(unittest.TestCase):
                      ['--bundle', 'scheduler', '--rss-limit-mb', 'nan'],
                      ['--bundle', 'scheduler', '--rss-limit-mb', 'inf'],
                      ['--bundle', 'scheduler', '--rss-limit-mb', '0'],
+                     ['--bundle', 'scheduler', '--rss-limit-mb', '4096'],
                      ['--bundle', 'scheduler', '--compile-timeout', '0'],
                      ['--bundle', 'scheduler', '--checker-timeout', '-1']):
             with self.subTest(args=args):

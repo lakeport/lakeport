@@ -24,9 +24,8 @@ import pathlib
 import re
 import shlex
 import shutil
-import subprocess
 import sys
-from typing import Any
+from typing import Any, Callable
 
 P = pathlib.Path
 REPO_ROOT = P(__file__).resolve().parents[2]
@@ -329,7 +328,8 @@ def verify_repair_symbols(path: P) -> dict[str, Any]:
             "scope": "post-GC symbol presence; separate callgraph/codegen verification required"}
 
 
-def verify_linked_repair_codegen(symbol_path: P, wasm_path: P, wasm_dis_path: P) -> dict[str, Any]:
+def verify_linked_repair_codegen(symbol_path: P, wasm_path: P, wasm_dis_path: P,
+                                 run_command: Callable[[str, list[str], int], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Verify post-GC survival AND iterative Wasm loop codegen (no self-calls) in the linked binary.
 
     Under Emscripten `-O3`, LLVM/Binaryen may inline private `*Loop` helpers into their public
@@ -346,7 +346,12 @@ def verify_linked_repair_codegen(symbol_path: P, wasm_path: P, wasm_dis_path: P)
     wasm_dis_path = disk_path(wasm_dis_path)
     if not wasm_path.is_file() or not wasm_dis_path.is_file():
         raise ValueError("missing linked wasm or wasm-dis binary")
-    wat = subprocess.check_output([str(wasm_dis_path), str(wasm_path)], text=True, timeout=120)
+    if run_command is None:
+        raise ValueError("bounded command runner required for linked codegen inspection")
+    result = run_command("inspect-linked-codegen", [str(wasm_dis_path), str(wasm_path)], 120)
+    if not result["ok"]:
+        raise ValueError(f"linked codegen inspection failed: {result.get('killed_reason') or result['rc']}")
+    wat = result["stdout"]
     imports = re.findall(r"^\s*\(import\b.*\(func\s+(\$[^\s)]+)", wat, re.M)
     funcs = re.findall(r"^\s*\(func\s+(\$[^\s)]+)", wat, re.M)
     all_names = imports + funcs
@@ -524,7 +529,8 @@ def verify_wasm_stack(path: P, expected: int) -> dict[str, int]:
     return {**bounds, "verified_stack_size_bytes": expected}
 
 
-def verify_linked_wasm_stack(wasm_path: P, mjs_path: P, expected: int, env: dict[str, str]) -> dict[str, Any]:
+def verify_linked_wasm_stack(wasm_path: P, mjs_path: P, expected: int, env: dict[str, str],
+                             run_command: Callable[[str, list[str], int], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Verify linked Wasm C-stack size from immutable global exports or Emscripten -O3 stack getters.
 
     Under Emscripten `-O3`, wasm-metadce / export minification strips unreferenced linker global
@@ -554,16 +560,12 @@ def verify_linked_wasm_stack(wasm_path: P, mjs_path: P, expected: int, env: dict
         "}"
         "console.log(JSON.stringify({base: Number(mod._emscripten_stack_get_base()), end: Number(mod._emscripten_stack_get_end())}));"
     )
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", probe],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    if proc.returncode != 0:
-        raise ValueError(f"linked Wasm stack getter probe failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[-500:]}")
-    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if run_command is None:
+        raise ValueError("bounded command runner required for linked stack getter probe")
+    result = run_command("inspect-linked-stack", ["node", "--input-type=module", "-e", probe], 30)
+    if not result["ok"]:
+        raise ValueError(f"linked Wasm stack getter probe failed: {result.get('killed_reason') or result['rc']}")
+    lines = [line for line in result["stdout"].splitlines() if line.strip()]
     if not lines:
         raise ValueError("empty Wasm stack getter probe output")
     parsed = json.loads(lines[-1])
@@ -910,6 +912,10 @@ def main(argv: list[str] | None = None) -> int:
 
     env = build_execution_env(cfg, out_dir, repo)
 
+    def continuous_guard() -> bool:
+        rs.admit(rs.resources(out_dir), baseline)
+        return True
+
     def run_checked(name: str, cmd: list[str], step_env: dict[str, str], timeout_s: int, locked: bool) -> dict[str, Any]:
         cur = rs.resources(out_dir)
         rs.admit(cur, baseline)
@@ -921,6 +927,8 @@ def main(argv: list[str] | None = None) -> int:
             rss_limit_mb=args.rss_limit_mb,
             cwd=out_dir,
             flock_wrapped=locked,
+            preserve_stack_limit=not locked,
+            resource_guard=continuous_guard,
         )
         if r.get("lock_busy"):
             raise pa.LockBusyRefusal(f"LOCK_BUSY in {name}")
@@ -959,10 +967,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_wasm:
         wasm_path = out_dir / "tailrec_stress_wasm.wasm"
         mjs_path = out_dir / "tailrec_stress_wasm.mjs"
-        linked_stack = verify_linked_wasm_stack(wasm_path, mjs_path, args.stack_size, env)
+        def inspect_command(name: str, cmd: list[str], timeout_s: int) -> dict[str, Any]:
+            return run_checked(name, cmd, env, timeout_s, locked=False)
+        linked_stack = verify_linked_wasm_stack(wasm_path, mjs_path, args.stack_size, env, inspect_command)
         symbol_path = out_dir / "tailrec_stress_wasm.mjs.symbols"
         wasm_dis_path = P(cfg["emsdkDir"]) / "upstream/bin/wasm-dis"
-        symbols = verify_linked_repair_codegen(symbol_path, wasm_path, wasm_dis_path)
+        symbols = verify_linked_repair_codegen(symbol_path, wasm_path, wasm_dis_path, inspect_command)
     products = [out_dir / "RendererTailRecStress.c", out_dir / "RendererTailRecStress.olean", out_dir / "tailrec_stress_native"]
     if not args.skip_wasm:
         products.extend([out_dir / "RendererTailRecStress.w32.c", out_dir / "RendererTailRecStress.o",

@@ -14,7 +14,7 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
    - Acquires `/home/ubuntu/.cache/lakeport/locks/pure-compile.lock` then `/home/ubuntu/.cache/lakeport/locks/lean-build.lock` in exact protocol order via **non-blocking** `flock(2)` (`LOCK_EX | LOCK_NB` per bundle/package/harness unit, releasing cleanly between units; fallback `/usr/bin/flock -E 75 -n`). Contention exits cleanly with code `3` (`LOCK_BUSY_REFUSAL`, zero wait/poll loops).
    - Runs strictly **one** Lean compiler, inspector, exporter, or external checker process at a time (`lean -j1`, `con-leche --verified --jobs=1`, `con-ron --verified --jobs=1`, `nanoda_bin` with `num_threads: 1` and `unpermitted_axiom_hard_error: true`).
    - Enforces BOTH host `MemAvailable >= 16 GiB` AND the minimum raw `memory.max - memory.current >= 16 GiB` across the current unified cgroup and every finite ancestor, unchanged hierarchical cgroup `oom_kill`, and disk free `>= 10 GiB` before every heavy launch (fail-closed `ResourceGuardHalt`, exit code `2`, zero polling loops).
-   - Enforces a **process-group** RSS watchdog (`--rss-limit-mb`, default `4096 MiB`, summing `VmRSS` across child processes under `flock`) and walltime timeout; records `budget_refused` explicitly and never claims PASS on refusal, timeout, or upstream checker crash.
+   - Enforces a **process-group** RSS watchdog (`--rss-limit-mb`, default `3072 MiB`, summing `VmRSS` across child processes under `flock`) and walltime timeout; records `budget_refused` explicitly and never claims PASS on refusal, timeout, or upstream checker crash.
    - All caches/oleans/exports/logs/`TMPDIR` live disk-backed under `/home/ubuntu/.cache/lakeport/tasks/...` (never `/dev/shm`). Supports `--borrow-olean-dir` for hash-verified read-only borrowing from a prior cache without mutating it.
    - Emits `transitive_source_files`, `toolchain.checker_binaries`, per-kernel `binary_sha256`/`cmd`/`status`/`log_path`, and explicit package `coverage_scope` (`complete_library`, `complete_library_excl_example_bound`, `selected_proof_module_only`, `no_library_modules_test_only`).
    - Replays exported NDJSON sequentially through all 6 bundled Lean 4.35.0 independent kernels:
@@ -37,12 +37,12 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
 # 1. Pre-check inventory & source hash manifest for a continuation revision
 python3 tools/proof-audit/inventory.py --out-dir tools/proof-audit/evidence/continuation-7639fbb7
 
-# 2. Priority bundles + test harnesses + packages (6 independent kernels, 4 GiB RSS cap, read-only borrow)
+# 2. Priority bundles + test harnesses + packages (6 independent kernels, 3 GiB RSS cap, read-only borrow)
 python3 tools/proof-audit/audit.py \
   --cache-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit-cont \
   --borrow-olean-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit/olean \
   --evidence-dir tools/proof-audit/evidence/continuation-7639fbb7 \
-  --rss-limit-mb 4096 \
+  --rss-limit-mb 3072 \
   --priority-bundles --packages lakeport-cli
 
 # 3. Audit remaining packages sequentially (one compiler/checker at a time)
@@ -50,7 +50,7 @@ python3 tools/proof-audit/audit.py \
   --cache-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit-cont \
   --borrow-olean-dir /home/ubuntu/.cache/lakeport/tasks/proof-audit/olean \
   --evidence-dir tools/proof-audit/evidence/continuation-7639fbb7 \
-  --rss-limit-mb 4096 \
+  --rss-limit-mb 3072 \
   --packages lakeport-router,lakeport-effects,lakeport-virtual,lakeport-primitives,lakeport-shadcn
 
 # 4. Run rejecting canary suite

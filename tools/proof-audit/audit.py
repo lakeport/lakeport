@@ -8,7 +8,7 @@ Core guarantees:
   `/home/ubuntu/.cache/lakeport/locks/lean-build.lock` in exact protocol order using non-blocking
   `flock -E 75 -n` (bounded refusal on contention, zero wait/poll loops).
 - Enforces host MemAvailable >= 16 GiB, raw cgroup headroom >= 16 GiB, oom_kill unchanged, disk >= 10 GiB.
-- Enforces per-process-group RSS limit (default 4096 MiB, tracking child processes under flock) and walltime
+- Enforces per-process-group RSS limit (default 3072 MiB, tracking child processes under flock) and walltime
   timeout; records budget refusals explicitly and NEVER claims PASS on refusal/timeout/crash.
 - All scratch/olean/export/log/TMPDIR paths are disk-backed under `/home/ubuntu/.cache/lakeport/tasks/...`
   (NEVER `/dev/shm`).
@@ -33,7 +33,7 @@ import signal
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 from ndjson_axioms import STANDARD_PERMITTED_AXIOMS, analyze_export
 from header_binding import admit_headers, admit_inspected_modules
@@ -56,7 +56,8 @@ FLOCK_BUSY_RC = 75
 MIN_MEM_AVAIL_GIB = 16.0
 MIN_CGROUP_HEADROOM_GIB = 16.0
 MIN_DISK_FREE_GIB = 10.0
-DEFAULT_RSS_LIMIT_MB = 4096.0  # 4 GiB per-process-group RSS cap
+MAX_RSS_LIMIT_MB = 3072.0
+DEFAULT_RSS_LIMIT_MB = MAX_RSS_LIMIT_MB
 
 ALL_KERNELS = [
     "leanchecker",
@@ -443,12 +444,19 @@ def run_bounded(
     stdout_path: pathlib.Path | None = None,
     cwd: pathlib.Path = REPO_ROOT,
     flock_wrapped: bool = False,
+    *,
+    preserve_stack_limit: bool = False,
+    resource_guard: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run a single owned subprocess with walltime + process-group RSS watchdog and os.wait4 peak RSS.
     Uses disk-backed temporary files under TMPDIR instead of pipes to prevent >64 KiB pipe deadlocks."""
     import resource
     import tempfile
 
+    if not math.isfinite(rss_limit_mb) or not 0 < rss_limit_mb <= MAX_RSS_LIMIT_MB:
+        raise ValueError("RSS limit must be finite, positive and at most 3072 MiB")
+    if resource_guard is not None and not resource_guard():
+        raise ResourceGuardHalt("per-command resource guard refused before launch")
     t0 = time.monotonic()
     tmp_base = env.get("TMPDIR") or str(CACHE_ROOT / "tmp")
     pathlib.Path(tmp_base).mkdir(parents=True, exist_ok=True)
@@ -457,6 +465,8 @@ def run_bounded(
 
     def _child_setup() -> None:
         os.setsid()
+        if preserve_stack_limit:
+            return
         try:
             soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
             target = 64 * 1024 * 1024
@@ -508,8 +518,15 @@ def run_bounded(
                     pass
                 pid, status, rusage = os.wait4(proc.pid, 0)
                 break
-            if rss > rss_limit_mb:
-                killed_reason = f"rss_limit_{int(rss_limit_mb)}MB_exceeded_{int(rss)}MB"
+            guard_reason = None
+            if resource_guard is not None:
+                try:
+                    if not resource_guard():
+                        guard_reason = "resource_guard_refused"
+                except Exception as error:
+                    guard_reason = f"resource_guard_error_{type(error).__name__}"
+            if rss > rss_limit_mb or guard_reason is not None:
+                killed_reason = guard_reason or f"rss_limit_{int(rss_limit_mb)}MB_exceeded_{int(rss)}MB"
                 try:
                     os.killpg(proc.pid, signal.SIGTERM)
                     time.sleep(0.5)
@@ -527,6 +544,9 @@ def run_bounded(
         stderr_f.seek(0)
         err_txt = stderr_f.read().decode("utf-8", "replace")
         rc = os.waitstatus_to_exitcode(status)
+        # wait4 reaped the child outside Popen; retain its status so Popen does
+        # not mistake the completed process for a live child during cleanup.
+        proc.returncode = rc
         peak_rss_mb = max(rusage.ru_maxrss / 1024.0, peak_sampled_rss)
         lock_busy = bool(flock_wrapped and killed_reason is None and rc == FLOCK_BUSY_RC)
         budget_refused = killed_reason is not None
@@ -538,6 +558,8 @@ def run_bounded(
             "lock_busy": lock_busy,
             "wall_s": round(dt, 3),
             "peak_rss_mb": round(peak_rss_mb, 1),
+            "rss_limit_mb": rss_limit_mb,
+            "preserve_stack_limit": preserve_stack_limit,
             "stdout": out_txt,
             "stderr": err_txt,
         }
@@ -2018,8 +2040,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("select --bundle, --priority-bundles, --packages, or --test-harnesses")
     if args.compile_timeout <= 0 or args.checker_timeout <= 0:
         ap.error("compile and checker timeouts must be positive")
-    if not math.isfinite(args.rss_limit_mb) or args.rss_limit_mb <= 0:
-        ap.error("--rss-limit-mb must be finite and positive")
+    if not math.isfinite(args.rss_limit_mb) or not 0 < args.rss_limit_mb <= MAX_RSS_LIMIT_MB:
+        ap.error("--rss-limit-mb must be finite, positive and at most 3072")
     try:
         kernels = [] if args.kernels.strip().lower() == "none" else parse_selector_list(args.kernels, ALL_KERNELS, "kernel")
         selected_bundles = set(parse_selector_list(args.bundle, SUPPORTED_BUNDLES, "bundle")) if args.bundle else None
