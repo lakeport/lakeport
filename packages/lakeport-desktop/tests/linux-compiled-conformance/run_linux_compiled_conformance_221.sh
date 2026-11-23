@@ -77,6 +77,7 @@ PY
 
 echo "=== [1/7] Resource Guard & 221 Closure Verification ==="
 check_guard "preflight-221"
+python3 "$FIXTURE_DIR/source_inventory.py" capture --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json"
 python3 "$ROOT/tools/verify-runtime-closure.py" "$CLOSURE_RECEIPT"
 python3 - "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$OVERLAY_221" "$CLI_BIN" "$L/layout_native.c" <<'PY'
 import hashlib, json, pathlib, sys
@@ -178,12 +179,12 @@ INPROC_BIN="$TASK/build/linux_compiled_inproc_conformance_test_221"
   flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
 
   cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \
-    -I "$LEAN_HOME/include" -c "$APP_C" -o "$TASK/build/App.o"
+    -I "$LEAN_HOME/include" -c "$APP_C" -MMD -MF "$TASK/build/App.o.d" -o "$TASK/build/App.o"
   cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \
-    -I "$LEAN_HOME/include" -c "$ROOT_C" -o "$TASK/build/LakeportAppRoot.o"
+    -I "$LEAN_HOME/include" -c "$ROOT_C" -MMD -MF "$TASK/build/LakeportAppRoot.o.d" -o "$TASK/build/LakeportAppRoot.o"
   cc -std=c11 -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections \
     -I "$LEAN_HOME/include" -I "$W" -DLP_ROOT_INIT=initialize_LakeportAppRoot \
-    -c "$W/lakeport_runtime.c" -o "$TASK/build/lakeport_runtime.o"
+    -c "$W/lakeport_runtime.c" -MMD -MF "$TASK/build/lakeport_runtime.o.d" -o "$TASK/build/lakeport_runtime.o"
 
   for src in \
     "$L/lp2_wire_native.c" \
@@ -200,16 +201,16 @@ INPROC_BIN="$TASK/build/linux_compiled_inproc_conformance_test_221"
     base=$(basename "$src" .c)
     cc -std=c11 -O2 -fPIC -ffunction-sections -fdata-sections \
       -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-      -c "$src" -o "$TASK/build/${base}.o"
+      -c "$src" -MMD -MF "$TASK/build/${base}.o.d" -o "$TASK/build/${base}.o"
   done
 
   cc -std=c11 -O2 -fPIC -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-    -c "$L/lakeport_linux_host.c" -o "$TASK/build/lakeport_linux_host.o"
+    -c "$L/lakeport_linux_host.c" -MMD -MF "$TASK/build/lakeport_linux_host.o.d" -o "$TASK/build/lakeport_linux_host.o"
 
   cc -std=c11 -O2 -fPIC -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-    -c "$FIXTURE_DIR/linux_conformance_badge_plugin.c" -o "$TASK/build/linux_conformance_badge_plugin.o"
+    -c "$FIXTURE_DIR/linux_conformance_badge_plugin.c" -MMD -MF "$TASK/build/linux_conformance_badge_plugin.o.d" -o "$TASK/build/linux_conformance_badge_plugin.o"
 
   LEAN_STATIC_LIBS=(
     "$CLOSURE_ARCHIVE"
@@ -268,6 +269,7 @@ JSON
 
   cc -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections \
     -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
+    -MMD -MF "$INPROC_BIN.o.d" \
     "$FIXTURE_DIR/linux_compiled_inproc_conformance_test.c" \
     "${COMMON_OBJS[@]}" \
     "${LEAN_STATIC_LIBS[@]}" \
@@ -361,6 +363,8 @@ dbus-run-session -- bash -euo pipefail -c '
     --screen-size 640x900 | tee "'"$TASK"'/evidence/standalone_e2e.log"
 '
 
+python3 "$FIXTURE_DIR/source_inventory.py" verify --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json" --build "$TASK/build" --out "$TASK/evidence/compiler-dependencies.json"
+
 echo "=== [7/7] Writing Current-221 Component Acceptance Receipt ==="
 python3 - "$TASK" "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$OVERLAY_221" "$CLI_BIN" \
   "$APP_C" "$ROOT_C" "$BUNDLE_LPCSS" "$APP_LP" "$APP_CSS" "$L/layout_native.c" \
@@ -418,6 +422,11 @@ receipt = {
         "proof_axioms_221_log": sha256(proof_log),
     },
     "host_sources_sha256": {k: sha256(p) for k, p in host_sources.items()},
+    "source_inventory_and_user_dependencies": {
+        "path": str(task / "evidence" / "compiler-dependencies.json"),
+        "sha256": sha256(task / "evidence" / "compiler-dependencies.json"),
+        "system_headers_included": False,
+    },
     "outputs_sha256": {
         "lakeport_linux_conformance_app_221": sha256(app_bin),
         "candidate_app_221_lpdev_so": sha256(cand_so),

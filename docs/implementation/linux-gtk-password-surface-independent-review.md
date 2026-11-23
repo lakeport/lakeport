@@ -203,3 +203,30 @@ The lightweight runner/policy changes were integrated as `7135b18a`. Parent rech
 The callback teardown finding is conditional on a later completion reaching a live GLib loop after host teardown; the source establishes a lifetime hazard, not an observed sanitizer crash in this review. Prior live redaction evidence remains historical evidence for its exact revision. Broad Linux lifecycle acceptance is withheld until the prepared patch is compiled and challenged under plain/sanitized GTK and private-bus probes, current-221 conformance and actual-Lean HMR.
 
 The next local Linux wave should also challenge active native-input preedit during HMR and confirm complete candidate host/user-header dependency inventories. The current added receipt dictionaries hash the named host files; compiler dependency files or a verified include-tree inventory are needed before describing them as an exhaustive compilation-input closure. The existing compiler reservation remains with the combined CLI wave; the Linux lifecycle repair should run before the renderer tail-recursion wave once that reservation is released.
+
+### Parent source inventory preparation
+
+The parent added [source_inventory.py](../../packages/lakeport-desktop/tests/linux-compiled-conformance/source_inventory.py)
+and wired it into the host-only password runner and both current-221 runners.
+It snapshots tracked and non-ignored untracked files across the Linux host,
+shared native host, web host headers, conformance harness, and app fixture trees
+before compilation. A local capture inventories 521 files. This intentionally
+includes unused files; it is a conservative repository input inventory, not a
+claim that every captured file was compiled.
+
+Each individual compilation is now configured to retain a distinct GCC `-MMD`
+dependency file. Before a new PASS receipt, verification requires every object in the runner’s host build tree
+to have such a file, hashes the actual user dependencies, rejects
+repository dependencies omitted from the snapshot, and checks that the whole
+repository input inventory is unchanged. Current-221 receipts bind the resulting
+JSON by SHA-256. System headers are excluded by `-MMD`; external toolchain headers
+and generated app inputs are hashed after compilation and retain their separate
+provenance. These unsigned snapshots do not prove that a source was never changed
+and restored during a build.
+
+Five fixture-only groups cover previously unlisted headers, source mutation,
+addition/deletion, symlinks, missing dependency files, out-of-inventory repository
+headers, Make escaping, and malformed rules. Three shell syntax checks pass.
+No C compiler was launched: actual GCC depfile capture and compiled/live
+acceptance of this runner revision remain required in the next Linux wave.
+The SHA-bound C lifecycle patch remains unapplied.

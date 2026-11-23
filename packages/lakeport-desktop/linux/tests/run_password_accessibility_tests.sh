@@ -61,6 +61,7 @@ PY
 
 echo "=== [1/5] Resource Guard Check ==="
 check_guard "preflight"
+python3 "$CONFORMANCE_DIR/source_inventory.py" capture --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json"
 
 echo "=== [2/5] Pure-Python Password Confidentiality Gate Self-Test ==="
 python3 -m unittest -v "$CONFORMANCE_DIR/test_password_accessibility_gate.py" 2>&1 \
@@ -106,13 +107,13 @@ for mode in plain sanitized; do
       obj="$mode_dir/${base}.o"
       cc -std=c11 -O1 -g -fPIC -ffunction-sections -fdata-sections "${san_flags[@]}" \
         -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-        -c "$src" -o "$obj"
+        -c "$src" -MMD -MF "$obj.d" -o "$obj"
       objs+=("$obj")
     done
 
     cc -std=c11 -O1 -g -fPIC -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections \
       "${san_flags[@]}" -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-      -c "$L/tests/password_accessibility_test.c" -o "$mode_dir/password_accessibility_test.o"
+      -c "$L/tests/password_accessibility_test.c" -MMD -MF "$mode_dir/password_accessibility_test.o.d" -o "$mode_dir/password_accessibility_test.o"
 
     cc -O1 -g "${san_flags[@]}" -Wl,--gc-sections \
       "$mode_dir/password_accessibility_test.o" "${objs[@]}" \
@@ -220,6 +221,8 @@ dbus-run-session -- bash -euo pipefail -c '
     --out-json "'"$TASK"'/evidence/atspi_probe_sanitized.json" 2>&1 \
     | tee "'"$TASK"'/evidence/atspi_probe_sanitized.log"
 '
+
+python3 "$CONFORMANCE_DIR/source_inventory.py" verify --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json" --build "$TASK/build" --out "$TASK/evidence/compiler-dependencies.json"
 
 echo "=== [5/5] Recording Source SHA-256 Digest ==="
 sha256sum \

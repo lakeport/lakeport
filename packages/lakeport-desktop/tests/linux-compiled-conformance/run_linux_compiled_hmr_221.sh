@@ -267,6 +267,7 @@ LEAN
 
 echo "=== [1/5] Resource Guard & 221 Closure Verification ==="
 check_guard "preflight-hmr-221"
+python3 "$FIXTURE_DIR/source_inventory.py" capture --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json"
 python3 "$ROOT/tools/verify-runtime-closure.py" "$CLOSURE_RECEIPT"
 
 echo "=== [2/5] Emitting Gen1 (+1, v1), Gen2 (+2, v1), and Bad (+1, v2) Against 221 Closure ==="
@@ -315,7 +316,7 @@ BAD_SO="$TASK/build/bad/bad.lpdev.so"
 
   cc -std=c11 -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections \
     -I "$LEAN_HOME/include" -I "$W" -DLP_ROOT_INIT=initialize_LakeportAppRoot \
-    -c "$W/lakeport_runtime.c" -o "$TASK/build/lakeport_runtime.o"
+    -c "$W/lakeport_runtime.c" -MMD -MF "$TASK/build/lakeport_runtime.o.d" -o "$TASK/build/lakeport_runtime.o"
 
   for src in \
     "$L/lp2_wire_native.c" \
@@ -332,7 +333,7 @@ BAD_SO="$TASK/build/bad/bad.lpdev.so"
     base=$(basename "$src" .c)
     cc -std=c11 -O2 -fPIC -ffunction-sections -fdata-sections \
       -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
-      -c "$src" -o "$TASK/build/${base}.o"
+      -c "$src" -MMD -MF "$TASK/build/${base}.o.d" -o "$TASK/build/${base}.o"
   done
 
   for name in gen1 gen2 bad; do
@@ -343,7 +344,7 @@ BAD_SO="$TASK/build/bad/bad.lpdev.so"
     for cf in "$cdir"/*.c; do
       bn=$(basename "$cf" .c)
       cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \
-        -I "$LEAN_HOME/include" -c "$cf" -o "$bdir/${bn}.o"
+        -I "$LEAN_HOME/include" -c "$cf" -MMD -MF "$bdir/${bn}.o.d" -o "$bdir/${bn}.o"
       objs+=("$bdir/${bn}.o")
     done
     if [ "$name" != "gen1" ]; then
@@ -366,6 +367,7 @@ BAD_SO="$TASK/build/bad/bad.lpdev.so"
 
   cc -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -ffunction-sections -fdata-sections \
     -I "$W" -I "$L" -I "$N" "${GTK_CFLAGS[@]}" \
+    -MMD -MF "$TEST_BIN.o.d" \
     "$FIXTURE_DIR/linux_compiled_hmr_inproc_test.c" \
     "${GEN1_OBJS[@]}" \
     "$TASK/build/lakeport_runtime.o" \
@@ -445,6 +447,8 @@ dbus-run-session -- bash -euo pipefail -c '
     | tee "'"$TASK/evidence/hmr_inproc_221.log"'"
 '
 
+python3 "$FIXTURE_DIR/source_inventory.py" verify --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json" --build "$TASK/build" --out "$TASK/evidence/compiler-dependencies.json"
+
 python3 - "$TASK" "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$OVERLAY_221" "$CLI_BIN" \
   "$L/layout_native.c" "$GEN2_SO" "$BAD_SO" "$TEST_BIN" "$L" "$FIXTURE_DIR" <<'PY'
 import hashlib, json, pathlib, sys
@@ -485,6 +489,11 @@ receipt = {
         "hmr_axioms_bad_log": sha256(task / "evidence" / "hmr_axioms_bad.log"),
     },
     "host_sources_sha256": {k: sha256(p) for k, p in host_sources.items()},
+    "source_inventory_and_user_dependencies": {
+        "path": str(task / "evidence" / "compiler-dependencies.json"),
+        "sha256": sha256(task / "evidence" / "compiler-dependencies.json"),
+        "system_headers_included": False,
+    },
     "outputs_sha256": {
         "linux_compiled_hmr_inproc_test_221": sha256(test_bin),
         "gen2_lpdev_so": sha256(gen2_so),
