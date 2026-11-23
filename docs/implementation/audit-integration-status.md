@@ -316,3 +316,10 @@ design retains direct initializer guards and source call order, promotes unknown
 effects, and proposes an actual production reference fallback. Its Lean interface
 patch is unapplied and uncompiled; neither this prototype nor the prior counter
 app evidence admits the rejected production optimizer.
+
+The [native stub environment preparation](native-stub-clean-environment-preparation.md)
+adds a SHA-bound unapplied patch using Lean's explicit no-inheritance spawn field,
+exact native environment keying and a separate clean-environment graph namespace.
+Apply and lexical/source-flow checks pass; its three Lean witnesses and subprocess
+test are uncompiled/unrun. Compiler/backend/configuration and publication gaps
+remain open alongside the production initializer semantics repair.
