@@ -545,6 +545,9 @@ def ensureDirs : IO (System.FilePath × System.FilePath × System.FilePath × Sy
   let task ← getTaskDir
   let tmp := task / "tmp"
   let emCache := task / "em-cache"
+  for (label, path) in #[("compiler temporary directory", tmp), ("compiler cache", emCache),
+                          ("compiler lock directory", cacheHome / "lakeport/locks")] do
+    assertNotDevShm label path
   IO.FS.createDirAll task
   IO.FS.createDirAll tmp
   IO.FS.createDirAll (cacheHome / "lakeport/locks")
@@ -592,7 +595,7 @@ def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (Strin
   pure (base ++ extra)
 
 def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900) : String × Array String :=
-  ("/usr/bin/flock", #[locks[0]!, "/usr/bin/flock", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
+  ("/usr/bin/flock", #["-n", locks[0]!, "/usr/bin/flock", "-n", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
 
 structure RunLeanResult where
   exitCode : UInt32
@@ -698,18 +701,25 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
     (flockBin : System.FilePath := "/usr/bin/flock")
     (timeoutBin : System.FilePath := "/usr/bin/timeout")
     (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
-  if lockPaths.size < 2 then
-    throw <| IO.userError s!"withCompileLocksUsing requires 2 lock paths, got {lockPaths.size}"
+  if lockPaths.size != 2 then
+    throw <| IO.userError s!"withCompileLocksUsing requires exactly 2 lock paths, got {lockPaths.size}"
+  if timeoutSec == 0 then
+    throw <| IO.userError "compiler lock lifetime must be positive"
   for lp in lockPaths do
-    if let some par := (System.FilePath.mk lp).parent then
-      IO.FS.createDirAll par
+    if (strTrim lp).isEmpty then
+      throw <| IO.userError "compiler lock path must be nonempty"
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
   let hasFlock ← flockBin.pathExists
   let hasTimeout ← timeoutBin.pathExists
   if !hasFlock || !hasTimeout then
-    return ← act
+    throw <| IO.userError s!"compiler coordination requires flock ({flockBin}) and timeout ({timeoutBin})"
+  for lp in lockPaths do
+    if let some par := (System.FilePath.mk lp).parent then
+      IO.FS.createDirAll par
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
   let child ← IO.Process.spawn {
     cmd := flockBin.toString
-    args := #[lockPaths[0]!, flockBin.toString, lockPaths[1]!, timeoutBin.toString, toString timeoutSec,
+    args := #["-n", lockPaths[0]!, flockBin.toString, "-n", lockPaths[1]!, timeoutBin.toString, toString timeoutSec,
               "/bin/sh", "-c", "echo LAKEPORT_LOCKS_HELD; read _lakeport_release || true"]
     stdin := .piped
     stdout := .piped
@@ -726,7 +736,7 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
       throw e
   if strTrim line != "LAKEPORT_LOCKS_HELD" then
     killAndWait
-    throw <| IO.userError s!"could not acquire compile locks {lockPaths}"
+    throw <| IO.userError s!"compile locks busy or holder failed: {lockPaths}"
   let release : IO Unit := do
     let signaled ←
       try
@@ -748,11 +758,10 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
 
 /-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
     duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
-    critical section. The holder is `flock A flock B timeout N sh -c 'echo …; read _'`; it releases
+    critical section. The holder is `flock -n A flock -n B timeout N sh -c 'echo …; read _'`; it releases
     when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
     locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
 def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
-  IO.FS.createDirAll (cacheHome / "lakeport/locks")
   withCompileLocksUsing locks "/usr/bin/flock" "/usr/bin/timeout" act timeoutSec
 
 /-- Run `emcc`/`em++` WITHOUT taking the locks; only valid inside `withCompileLocks`. -/
