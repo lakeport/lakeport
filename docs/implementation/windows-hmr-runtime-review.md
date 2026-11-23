@@ -209,3 +209,18 @@ Two source-review limits remain in addition to current-SDK rebuild acceptance:
 The shared-runtime repair and executed component tests remain useful evidence
 within those limits. These follow-ups must not be hidden by the conditional-pass
 label or by the unchanged old SDK receipt.
+
+---
+
+## 6. Follow-up Repair of §5 Loader Identity Gaps & 221-SDK Acceptance (`t3/windows-hmr-loader-identity`)
+
+Both §5 loader-identity objections were independently reproduced against unmodified `79bd36ad` (`before-repro.log`), repaired in `packages/lakeport-desktop/windows/dev_hmr.inc` (`sha256 = 51b8f4ed...`), and verified with permanent negative fixtures, fresh-process probes, and current 221-module SDK component acceptance (full receipts and trust boundaries in [`docs/implementation/windows-hmr-loader-identity-repair.md`](windows-hmr-loader-identity-repair.md)):
+
+- **TLS callback identity:** Replaced shape-only admission with a toolchain-bound structural + masked-instruction & table classifier (`lpw_dev_verify_pinned_mingw_crt_tls_callbacks`) pinned to Lean 4.35.0 `libmingw32.a` (`tlssup.o` `__dyn_tls_init` / `__dyn_tls_dtor`, empty `[__xd_a, __xd_z)` `.CRT$XD*` table, `tlsthrd.o` `__mingw_TLScallback` + 4-entry switch table + `fninit;ret` `_fpreset`, with bounded `E9 rel32` thunk unwrapping and relocation checks). Both `neg_tls_callback_matching_shape.dll` and `neg_mingw_xd_ctor.dll` are now refused before `LoadLibraryExW` with zero callback execution.
+- **Already-loaded dependency identity & inspect-to-load lock:** Added pre-checkpoint/pre-load `GetModuleHandleExW` + `K32EnumProcessModules` + backing-file SHA-256 + in-memory PE64 header/`.text`/`.buildid` verification for already-loaded `libInit_shared.dll`, plus `FILE_SHARE_READ`-only handle locking across inspection, `hmr_save`, and `LoadLibraryExW` with post-load `BY_HANDLE_FILE_INFORMATION` and PE header checks. Verified via fresh-process `win32_hmr_loader_identity_probe.exe` (`wrong-preloaded` `21/21` checks, `fresh-unicode-and-reuse` `17/17` checks) and Group E2 deterministic TOCTOU lock checks (`9/9` replace/rename/write/delete attempts blocked with `ERROR_ACCESS_DENIED`/`ERROR_SHARING_VIOLATION`).
+- **Executed verification receipts (preserving `run11` and old 177-module cache `a0a4d327...` untouched):**
+  - Core 177-module closure (`core-run4`, `run-20261123T031106Z-1545640.log`): `141` conformance + `21` wrong-preloaded + `17` fresh-Unicode-reuse + `291` negative acceptance + `11` std-3-axiom theorems.
+  - MSVC `-W4` plain + `/fsanitize=address` + 120-swap soak (`msvc-asan.log`): **PASS**.
+  - Current 221-module SDK component acceptance (`t3-4d640d7a@22be75c7`, `receipt.json` `7c1c9858...`, new remote COFF cache `/c/Users/russell/Lakeport/windows-runtime-435-cache-221-t3-ef57bd45`, `archive_sha256 = 329f2a9d...`, `221/221` AMD64 COFF members verified by unmodified `verify_windows_provenance.py` `4ad3898b...`, `sdk221-run1` `run-20261123T032238Z-1557502.log`): `141` conformance + `21` wrong-preloaded + `17` fresh-Unicode-reuse + `291` negative acceptance + `11` std-3-axiom theorems.
+- **Preserved non-claims:** Not a universal x86-64 proof or hostile-DLL sandbox; OS loader, NTFS handle semantics, admitted native DLLs, and host glue remain part of the explicit trusted boundary; Session 0 only; remains local/unpromoted.
+

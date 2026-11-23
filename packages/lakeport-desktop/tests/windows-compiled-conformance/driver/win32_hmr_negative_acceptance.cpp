@@ -227,6 +227,77 @@ static HWND probe_nv_create(HWND parent, const LpElementValue *, void *) {
     return CreateWindowExW(0, L"STATIC", L"nv", WS_CHILD | WS_VISIBLE, 0, 0, 40, 20, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
 }
 
+struct ToctouHookCtx {
+    std::wstring marker_wpath;
+    std::wstring wrong_rt_wpath;
+    std::wstring cand_renamed_wpath;
+    std::wstring rt_renamed_wpath;
+    std::wstring dir_wpath;
+    std::wstring dir_renamed_wpath;
+    int hook_calls;
+    bool cand_replace_blocked;
+    bool cand_rename_blocked;
+    bool cand_write_blocked;
+    bool cand_delete_blocked;
+    bool rt_replace_blocked;
+    bool rt_rename_blocked;
+    bool rt_write_blocked;
+    bool rt_delete_blocked;
+    bool dir_rename_blocked;
+    DWORD errs[9];
+};
+
+static void toctou_between_inspect_and_load_hook(const wchar_t *cand_wpath, const wchar_t *rt_wpath, void *ctx_ptr) {
+    ToctouHookCtx *c = (ToctouHookCtx *)ctx_ptr;
+    c->hook_calls++;
+    if (cand_wpath && *cand_wpath) {
+        BOOL r0 = MoveFileExW(c->marker_wpath.c_str(), cand_wpath, MOVEFILE_REPLACE_EXISTING);
+        c->errs[0] = r0 ? 0 : GetLastError();
+        c->cand_replace_blocked = (r0 == 0);
+
+        BOOL r1 = MoveFileW(cand_wpath, c->cand_renamed_wpath.c_str());
+        c->errs[1] = r1 ? 0 : GetLastError();
+        c->cand_rename_blocked = (r1 == 0);
+
+        HANDLE wh = CreateFileW(cand_wpath, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        c->errs[2] = (wh != INVALID_HANDLE_VALUE) ? 0 : GetLastError();
+        c->cand_write_blocked = (wh == INVALID_HANDLE_VALUE);
+        if (wh != INVALID_HANDLE_VALUE) CloseHandle(wh);
+
+        BOOL r3 = DeleteFileW(cand_wpath);
+        c->errs[3] = r3 ? 0 : GetLastError();
+        c->cand_delete_blocked = (r3 == 0);
+    }
+    if (rt_wpath && *rt_wpath) {
+        BOOL r4 = MoveFileExW(c->wrong_rt_wpath.c_str(), rt_wpath, MOVEFILE_REPLACE_EXISTING);
+        c->errs[4] = r4 ? 0 : GetLastError();
+        c->rt_replace_blocked = (r4 == 0);
+
+        BOOL r5 = MoveFileW(rt_wpath, c->rt_renamed_wpath.c_str());
+        c->errs[5] = r5 ? 0 : GetLastError();
+        c->rt_rename_blocked = (r5 == 0);
+
+        HANDLE rwh = CreateFileW(rt_wpath, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        c->errs[6] = (rwh != INVALID_HANDLE_VALUE) ? 0 : GetLastError();
+        c->rt_write_blocked = (rwh == INVALID_HANDLE_VALUE);
+        if (rwh != INVALID_HANDLE_VALUE) CloseHandle(rwh);
+
+        BOOL r7 = DeleteFileW(rt_wpath);
+        c->errs[7] = r7 ? 0 : GetLastError();
+        c->rt_delete_blocked = (r7 == 0);
+    }
+    if (!c->dir_wpath.empty()) {
+        BOOL r8 = MoveFileW(c->dir_wpath.c_str(), c->dir_renamed_wpath.c_str());
+        c->errs[8] = r8 ? 0 : GetLastError();
+        c->dir_rename_blocked = (r8 == 0);
+    }
+}
+
+static bool env_marker_set(const char *name) {
+    char buf[32] = {};
+    return GetEnvironmentVariableA(name, buf, sizeof(buf)) > 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 6) {
         fprintf(stderr,
@@ -443,8 +514,16 @@ int main(int argc, char **argv) {
         {"neg_reloc_tls.dll", "base relocation inside TLS", "refuse base relocation inside .tls template"},
         {"neg_dyn_tls_ctor.dll", "TLS", "refuse C++ dynamic thread_local constructor/destructor DLL"},
         {"neg_tls_callback.dll", "dynamic TLS callbacks", "refuse .CRT$XLB user TLS callback DLL"},
+        {"neg_tls_callback_matching_shape.dll", "does not match pinned MinGW CRT __dyn_tls_init identity",
+         "refuse matching-shape (cb=2, raw=8 zero, zfill=0, gs58=0, libInit_shared) user TLS callback DLL"},
+        {"neg_mingw_xd_ctor.dll", ".CRT$XD*",
+         "refuse real MinGW tlssup.o DLL with non-empty .CRT$XDB dynamic TLS initializer"},
         {"neg_unknown_rt_client.dll", "unknown/unapproved runtime DLL", "refuse DLL importing unknown/unapproved runtime DLL"},
     };
+    /* Clear owned callback markers before Group B */
+    SetEnvironmentVariableA("LPW_NEG_MATCHING_SHAPE_CB1", nullptr);
+    SetEnvironmentVariableA("LPW_NEG_MATCHING_SHAPE_CB2", nullptr);
+    SetEnvironmentVariableA("LPW_NEG_MINGW_XD_CTOR", nullptr);
     /* Stage the unapproved dependency beside staging_dir so even if LoadLibraryExW ran, it would find it */
     check_true(copy_file_utf8(neg_dir + "\\neg_unknown_rt_dep.dll", staging_dir + "\\neg_unknown_rt_dep.dll"),
                "GROUP_B", "stage unapproved dependency DLL beside candidate");
@@ -467,6 +546,10 @@ int main(int argc, char **argv) {
         verify_live_state_preserved(app, "GROUP_B", "live Gen1 state/focus/selection/scroll/timer untouched after refusal",
                                     1u, "GEN1 c=1 ", text_id, scroll_id, 40.0f, kArmedTimerId, ui_tid);
     }
+    check_true(!env_marker_set("LPW_NEG_MATCHING_SHAPE_CB1") &&
+                   !env_marker_set("LPW_NEG_MATCHING_SHAPE_CB2") &&
+                   !env_marker_set("LPW_NEG_MINGW_XD_CTOR"),
+               "GROUP_B", "matching-shape user TLS callbacks and MinGW .CRT$XDB ctor NEVER executed");
 
     /* Group B.8: Bad libInit_shared.dll SHA-256 fingerprint refusal */
     {
@@ -661,6 +744,82 @@ int main(int argc, char **argv) {
                "GROUP_E", "20 consecutive compiled-Lean swaps achieved 100% FreeLibrary unload parity (pinned=0, unloaded+=20)");
     fprintf(stdout, "INFO [GROUP_E] 20 compiled-Lean swaps complete: counter=%d reload=%u unloaded=%zu pinned=%zu\n",
             expected_counter, app->epoch.reload, dev_unloaded_module_count, dev_pinned_module_count);
+
+    /* ==========================================================================================
+     * GROUP E2: Deterministic TOCTOU lock verification between inspect/hmr_save and LoadLibraryExW
+     * ========================================================================================== */
+    {
+        std::string toctou_dir = staging_dir + "\\toctou dir caf\xC3\xA9-\xCE\xBB";
+        check_true(create_dir_utf8(toctou_dir), "GROUP_E2", "create Unicode + spaces TOCTOU staging directory");
+        check_true(copy_file_utf8(init_shared_src, toctou_dir + "\\libInit_shared.dll"),
+                   "GROUP_E2", "stage pinned libInit_shared.dll in TOCTOU directory");
+        std::string toctou_cand = toctou_dir + "\\toctou_gen2.lpdev.dll";
+        check_true(copy_file_utf8(gen2_src, toctou_cand), "GROUP_E2", "stage compiled-Lean Gen2 in TOCTOU directory");
+        std::string toctou_marker = staging_dir + "\\neg_toctou_marker_src.dll";
+        std::string wrong_rt_src = staging_dir + "\\neg_wrong_rt_src.dll";
+        check_true(copy_file_utf8(neg_dir + "\\neg_toctou_marker.dll", toctou_marker),
+                   "GROUP_E2", "stage TOCTOU replacement marker DLL");
+        check_true(copy_file_utf8(neg_dir + "\\neg_wrong_init_shared.dll", wrong_rt_src),
+                   "GROUP_E2", "stage wrong libInit_shared.dll replacement source");
+
+        SetEnvironmentVariableA("LPW_TOCTOU_REPLACED_LOADED", nullptr);
+        ToctouHookCtx tctx = {};
+        wchar_t *w_marker = config_wide(toctou_marker.c_str());
+        wchar_t *w_wrong_rt = config_wide(wrong_rt_src.c_str());
+        wchar_t *w_cand_ren = config_wide((toctou_dir + "\\toctou_cand_renamed.dll").c_str());
+        wchar_t *w_rt_ren = config_wide((toctou_dir + "\\toctou_rt_renamed.dll").c_str());
+        wchar_t *w_dir = config_wide(toctou_dir.c_str());
+        wchar_t *w_dir_ren = config_wide((staging_dir + "\\toctou_dir_renamed").c_str());
+        tctx.marker_wpath = w_marker ? w_marker : L"";
+        tctx.wrong_rt_wpath = w_wrong_rt ? w_wrong_rt : L"";
+        tctx.cand_renamed_wpath = w_cand_ren ? w_cand_ren : L"";
+        tctx.rt_renamed_wpath = w_rt_ren ? w_rt_ren : L"";
+        tctx.dir_wpath = w_dir ? w_dir : L"";
+        tctx.dir_renamed_wpath = w_dir_ren ? w_dir_ren : L"";
+        free(w_marker); free(w_wrong_rt); free(w_cand_ren); free(w_rt_ren); free(w_dir); free(w_dir_ren);
+
+        /* Pass mixed forward/backslash + dot-dot + spaces + Unicode path */
+        std::string mixed_toctou_path = staging_dir + "/toctou dir caf\xC3\xA9-\xCE\xBB/../toctou dir caf\xC3\xA9-\xCE\xBB\\toctou_gen2.lpdev.dll";
+        g_dev_between_inspect_and_load_hook = toctou_between_inspect_and_load_hook;
+        g_dev_between_inspect_and_load_ctx = &tctx;
+        char terr[512] = {};
+        bool swapped = host_admit_module_styled(app, mixed_toctou_path.c_str(), app->styles, terr, sizeof(terr));
+        g_dev_between_inspect_and_load_hook = nullptr;
+        g_dev_between_inspect_and_load_ctx = nullptr;
+
+        if (!swapped) fprintf(stderr, "DIAG [GROUP_E2] swap failed: %s\n", terr);
+        fprintf(stdout,
+                "INFO [GROUP_E2] TOCTOU hook_calls=%d errs=[%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu] replaced_loaded=%d\n",
+                tctx.hook_calls,
+                (unsigned long)tctx.errs[0], (unsigned long)tctx.errs[1], (unsigned long)tctx.errs[2],
+                (unsigned long)tctx.errs[3], (unsigned long)tctx.errs[4], (unsigned long)tctx.errs[5],
+                (unsigned long)tctx.errs[6], (unsigned long)tctx.errs[7], (unsigned long)tctx.errs[8],
+                (int)env_marker_set("LPW_TOCTOU_REPLACED_LOADED"));
+        fflush(stdout);
+
+        check_true(tctx.hook_calls == 1, "GROUP_E2", "between-inspect-and-load hook invoked exactly once");
+        check_true(tctx.cand_replace_blocked && tctx.cand_rename_blocked &&
+                       tctx.cand_write_blocked && tctx.cand_delete_blocked,
+                   "GROUP_E2", "locked candidate DLL deterministically blocked replace, rename, write, and delete");
+        check_true(tctx.rt_replace_blocked && tctx.rt_rename_blocked &&
+                       tctx.rt_write_blocked && tctx.rt_delete_blocked && tctx.dir_rename_blocked,
+                   "GROUP_E2", "locked app-local libInit_shared.dll and parent Unicode dir deterministically blocked replace/rename/write/delete");
+        check_true(swapped && !env_marker_set("LPW_TOCTOU_REPLACED_LOADED"),
+                   "GROUP_E2", "inspected compiled-Lean Gen2 loaded cleanly while replacement DLL never executed");
+        expected_reload++;
+        check_true(app->epoch.reload == expected_reload, "GROUP_E2", "reload epoch incremented after locked TOCTOU swap");
+        check_true(!is_module_mapped_utf8(prev_live_dll) && delete_file_utf8(prev_live_dll) && dev_pinned_module_count == 0,
+                   "GROUP_E2", "retired previous generation unmapped and deleted after locked TOCTOU swap");
+        check_true(click_element_by_id(app, "btn-inc"), "GROUP_E2", "click btn-inc on TOCTOU-protected Gen2");
+        expected_counter += 2;
+        char expect_tag[64];
+        snprintf(expect_tag, sizeof(expect_tag), "GEN2 c=%d ", expected_counter);
+        check_true(current_banner_text(app).find(expect_tag) != std::string::npos,
+                   "GROUP_E2", "TOCTOU-protected Gen2 executed expected compiled-Lean transition");
+        prev_live_dll = toctou_cand;
+        (void)delete_file_utf8(toctou_marker);
+        (void)delete_file_utf8(wrong_rt_src);
+    }
 
     /* ==========================================================================================
      * GROUP F: Pinned-generation cap >= 16 with real compiled-Lean DLLs + canonicalization +

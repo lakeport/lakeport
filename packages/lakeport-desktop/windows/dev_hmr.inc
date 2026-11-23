@@ -14,16 +14,31 @@
  *   lib/lean/libInit_shared.dll.a), which uses proper Windows DLL _tls_index
  *   indexing (85/85 TLS sites, zero local-exec) and allows .lpdev.dll generations
  *   to contain zero local-exec TLS, zero FlsAlloc, and genuine FreeLibrary unload.
- * - Before LoadLibraryExW is ever called, dev_hmr.inc inspects the candidate PE64
- *   image on disk and fails closed on: malformed/oversized TLS, nonzero TLS raw
- *   template bytes, base relocations inside .tls, unsupported dynamic TLS
- *   callbacks/constructors, local-exec gs:[58h][0] machine code, unapproved or
- *   unfingerprinted runtime DLL imports, or host slot-0 layout mismatch.
+ * - Before LoadLibraryExW is ever called, dev_hmr.inc opens the candidate PE64
+ *   image (and app-local libInit_shared.dll when imported) with deny-write /
+ *   deny-delete sharing (FILE_SHARE_READ only), reads directly from those open
+ *   handles, and fails closed on: malformed/oversized TLS, nonzero TLS raw
+ *   template bytes, base relocations inside .tls, unsupported TLS callbacks or
+ *   non-empty .CRT$XD* dynamic initializers (admitting ONLY the pinned Lean
+ *   4.35.0 MinGW CRT tlssup.o/tlsthrd.o callback & table fingerprint, which is
+ *   a toolchain-bound structural + masked-instruction classifier — NOT a
+ *   universal x86-64 proof or hostile-DLL sandbox), local-exec gs:[58h][0]
+ *   sequences, unapproved or unfingerprinted runtime DLL imports, inconsistent
+ *   already-loaded libInit_shared.dll mappings, or host slot-0 layout mismatch.
+ * - File handles remain locked (FILE_SHARE_READ only) across checkpointing and
+ *   LoadLibraryExW, followed by post-load file-identity (BY_HANDLE_FILE_INFORMATION)
+ *   and loaded-dependency verification before releasing the handles. Windows OS
+ *   loader, NTFS share semantics, DllMain/admitted native code, and host glue
+ *   remain part of the explicit trusted boundary.
  * - All 23 LpDevRuntimeApi calls are proxied synchronously from the single UI
  *   owner thread to a per-generation heap-allocated worker thread with checked
  *   SetEvent, bounded WaitForMultipleObjects(done_ev, thread), non-reentrancy
  *   guards, zero TerminateThread, and canonicalized address+path pin accounting. */
 #include <intrin.h>
+#ifndef PSAPI_VERSION
+#define PSAPI_VERSION 2
+#endif
+#include <psapi.h>
 
 #ifndef LPW_DEV_MAX_PINNED_GENERATIONS
 #define LPW_DEV_MAX_PINNED_GENERATIONS 16u
@@ -112,6 +127,8 @@ static size_t dev_pinned_module_count;
 
 /* ---------- Self-contained SHA-256 & PE64/TLS/Host-Layout admission guards ---------- */
 
+static wchar_t *lpw_dev_module_canonical_path(HMODULE hmod);
+
 static bool lpw_dev_sha256_bytes(const uint8_t *bytes, size_t size, char out[65]) {
  if (!out || size > ULONG_MAX) return false;
  BCRYPT_ALG_HANDLE alg = nullptr;
@@ -138,38 +155,87 @@ static bool lpw_dev_sha256_bytes(const uint8_t *bytes, size_t size, char out[65]
  return true;
 }
 
-static bool lpw_dev_read_file_wide(const wchar_t *wpath, size_t max_bytes, uint8_t **out_bytes, size_t *out_len) {
- if (!wpath || !out_bytes || !out_len) return false;
+static bool lpw_dev_read_from_handle(HANDLE h, size_t max_bytes, uint8_t **out_bytes, size_t *out_len) {
+ if (!h || h == INVALID_HANDLE_VALUE || !out_bytes || !out_len) return false;
  *out_bytes = nullptr;
  *out_len = 0;
- HANDLE h = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
- if (h == INVALID_HANDLE_VALUE) return false;
+ if (GetFileType(h) != FILE_TYPE_DISK) return false;
+ LARGE_INTEGER zero = {};
+ if (!SetFilePointerEx(h, zero, nullptr, FILE_BEGIN)) return false;
  LARGE_INTEGER sz = {};
  if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || (uint64_t)sz.QuadPart > (uint64_t)max_bytes) {
-  CloseHandle(h);
   return false;
  }
  size_t total = (size_t)sz.QuadPart;
  uint8_t *buf = (uint8_t *)malloc(total);
- if (!buf) { CloseHandle(h); return false; }
+ if (!buf) return false;
  size_t off = 0;
  while (off < total) {
   DWORD want = (total - off > 0x1000000u) ? 0x1000000u : (DWORD)(total - off);
   DWORD got = 0;
   if (!ReadFile(h, buf + off, want, &got, nullptr) || got == 0) {
    free(buf);
-   CloseHandle(h);
    return false;
   }
   off += got;
  }
- CloseHandle(h);
  *out_bytes = buf;
  *out_len = total;
  return true;
 }
 
-static bool lpw_pe_rva_to_off(const IMAGE_SECTION_HEADER *secs, uint16_t nsec, uint32_t rva, size_t file_len, size_t *out_off) {
+static bool lpw_dev_file_info_eq(const BY_HANDLE_FILE_INFORMATION &a, const BY_HANDLE_FILE_INFORMATION &b) {
+ return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+        a.nFileIndexHigh == b.nFileIndexHigh &&
+        a.nFileIndexLow == b.nFileIndexLow &&
+        a.nFileSizeHigh == b.nFileSizeHigh &&
+        a.nFileSizeLow == b.nFileSizeLow;
+}
+
+static wchar_t *lpw_dev_final_dos_path_from_handle(HANDLE h) {
+ if (!h || h == INVALID_HANDLE_VALUE) return nullptr;
+ DWORD need = GetFinalPathNameByHandleW(h, nullptr, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+ if (need == 0 || need > 32768u) return nullptr;
+ wchar_t *raw = (wchar_t *)malloc(((size_t)need + 1) * sizeof(wchar_t));
+ if (!raw) return nullptr;
+ DWORD got = GetFinalPathNameByHandleW(h, raw, need + 1, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+ if (got == 0 || got > need) { free(raw); return nullptr; }
+ /* Strip \\?\UNC\ -> \\ or \\?\X:\ -> X:\ so LoadLibraryExW & module_loader.c see standard DOS/UNC paths. */
+ wchar_t *norm = nullptr;
+ if (wcsncmp(raw, L"\\\\?\\UNC\\", 8) == 0) {
+  size_t rem = wcslen(raw + 8);
+  norm = (wchar_t *)malloc((rem + 3) * sizeof(wchar_t));
+  if (norm) {
+   norm[0] = L'\\'; norm[1] = L'\\';
+   memcpy(norm + 2, raw + 8, (rem + 1) * sizeof(wchar_t));
+  }
+ } else if (wcsncmp(raw, L"\\\\?\\", 4) == 0 && raw[4] != 0 && raw[5] == L':' && raw[6] == L'\\' && got < 260u) {
+  size_t rem = wcslen(raw + 4);
+  norm = (wchar_t *)malloc((rem + 1) * sizeof(wchar_t));
+  if (norm) memcpy(norm, raw + 4, (rem + 1) * sizeof(wchar_t));
+ } else {
+  norm = raw;
+  raw = nullptr;
+ }
+ free(raw);
+ return norm;
+}
+
+static char *lpw_dev_wide_to_utf8(const wchar_t *ws) {
+ if (!ws) return nullptr;
+ int need = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ws, -1, nullptr, 0, nullptr, nullptr);
+ if (need <= 0) return nullptr;
+ char *out = (char *)malloc((size_t)need);
+ if (!out) return nullptr;
+ if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ws, -1, out, need, nullptr, nullptr) <= 0) {
+  free(out);
+  return nullptr;
+ }
+ return out;
+}
+
+static bool lpw_pe_rva_to_off_ex(const IMAGE_SECTION_HEADER *secs, uint16_t nsec, uint32_t rva, size_t file_len,
+                                 size_t *out_off, uint32_t *out_chars, size_t *out_avail_in_sec) {
  for (uint16_t i = 0; i < nsec; i++) {
   uint32_t va = secs[i].VirtualAddress;
   uint32_t span = secs[i].Misc.VirtualSize > secs[i].SizeOfRawData ? secs[i].Misc.VirtualSize : secs[i].SizeOfRawData;
@@ -178,9 +244,55 @@ static bool lpw_pe_rva_to_off(const IMAGE_SECTION_HEADER *secs, uint16_t nsec, u
    if (delta >= secs[i].SizeOfRawData) return false;
    size_t foff = (size_t)secs[i].PointerToRawData + (size_t)delta;
    if (foff >= file_len) return false;
-   *out_off = foff;
+   size_t sec_rem = (size_t)(secs[i].SizeOfRawData - delta);
+   if (foff + sec_rem > file_len) sec_rem = file_len - foff;
+   if (out_off) *out_off = foff;
+   if (out_chars) *out_chars = secs[i].Characteristics;
+   if (out_avail_in_sec) *out_avail_in_sec = sec_rem;
    return true;
   }
+ }
+ return false;
+}
+
+static bool lpw_pe_rva_to_off(const IMAGE_SECTION_HEADER *secs, uint16_t nsec, uint32_t rva, size_t file_len, size_t *out_off) {
+ return lpw_pe_rva_to_off_ex(secs, nsec, rva, file_len, out_off, nullptr, nullptr);
+}
+
+/* Returns true if any non-ABSOLUTE base relocation overlaps [range_rva, range_rva + range_len),
+ * or if the base relocation directory itself is malformed (fail-closed). */
+static bool lpw_pe_range_has_reloc(const uint8_t *buf, size_t len, const IMAGE_SECTION_HEADER *secs, uint16_t nsec,
+                                   const IMAGE_NT_HEADERS64 *nt, uint32_t range_rva, uint32_t range_len, uint32_t *first_hit_rva) {
+ if (range_len == 0) return false;
+ if (nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_BASERELOC) return false;
+ const IMAGE_DATA_DIRECTORY &rel_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+ if (rel_dir.VirtualAddress == 0 || rel_dir.Size == 0) return false;
+ if (rel_dir.Size < sizeof(IMAGE_BASE_RELOCATION)) return true;
+ size_t rel_off = 0;
+ if (!lpw_pe_rva_to_off(secs, nsec, rel_dir.VirtualAddress, len, &rel_off)) return true;
+ uint64_t r_start = (uint64_t)range_rva;
+ uint64_t r_end = r_start + (uint64_t)range_len;
+ size_t pos = 0;
+ while (pos + sizeof(IMAGE_BASE_RELOCATION) <= rel_dir.Size && rel_off + pos + sizeof(IMAGE_BASE_RELOCATION) <= len) {
+  IMAGE_BASE_RELOCATION blk = {};
+  memcpy(&blk, buf + rel_off + pos, sizeof(blk));
+  if (blk.SizeOfBlock < sizeof(IMAGE_BASE_RELOCATION)) return true;
+  if (pos + blk.SizeOfBlock > rel_dir.Size || rel_off + pos + blk.SizeOfBlock > len) return true;
+  size_t count = (blk.SizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / sizeof(uint16_t);
+  for (size_t ri = 0; ri < count; ri++) {
+   uint16_t ent = 0;
+   memcpy(&ent, buf + rel_off + pos + sizeof(IMAGE_BASE_RELOCATION) + ri * sizeof(uint16_t), sizeof(ent));
+   uint16_t rtype = (uint16_t)(ent >> 12);
+   if (rtype == IMAGE_REL_BASED_ABSOLUTE) continue;
+   uint64_t erva = (uint64_t)blk.VirtualAddress + (uint64_t)(ent & 0x0FFFu);
+   uint64_t esize = (rtype == IMAGE_REL_BASED_DIR64) ? 8ull :
+                    (rtype == IMAGE_REL_BASED_HIGHLOW) ? 4ull : 2ull;
+   if (erva < r_end && (erva + esize) > r_start) {
+    if (first_hit_rva) *first_hit_rva = (uint32_t)erva;
+    return true;
+   }
+  }
+  pos += blk.SizeOfBlock;
  }
  return false;
 }
@@ -321,20 +433,509 @@ static bool lpw_dev_verify_host_tls_layout(char *error, size_t cap) {
  return true;
 }
 
-static bool lpw_dev_verify_pinned_init_shared_beside(const wchar_t *candidate_wpath, char *error, size_t cap) {
- if (!candidate_wpath || !*candidate_wpath) {
+static wchar_t *lpw_dev_module_canonical_path(HMODULE hmod);
+
+/* Toolchain-bound MinGW CRT TLS callback fingerprints extracted from the pinned
+ * Lean 4.35.0 Windows toolchain lib/libmingw32.a
+ *   libmingw32.a sha256                 = 0892dac181bb2c587ac8bfe34bdd0418074e07f997aa8807b1c22986d4baf71e
+ *   lib64_libmingw32_a-tlssup.o sha256  = 0825c171522522552bda4ebed1190f20e309825050421494cfa5feb952cba57f
+ *   lib64_libmingw32_a-tlsthrd.o sha256 = 9de3618092bf5ac4953c742e16636f6ac41eafe04ef670e6d446528ef15250cc
+ *
+ * Distinction: this is a toolchain-bound structural + masked-instruction/table
+ * classifier for the pinned MinGW CRT stubs. It is NOT a universal x86-64
+ * instruction semantics proof or a hostile-DLL sandbox. */
+static const char kMinGwDynTlsInitMaskedSha256[] =
+ "9cc80c4a60da2b901395a9bbab5301dcf42bf3f01406ae454a8d07e2c3254f01";
+static const char kMinGwDynTlsDtorMaskedSha256[] =
+ "9e30f6bb2c1b57817000e38893f86d82df55375d34a75eade335b96c680c40fe";
+static const char kMinGwTlsCallbackMaskedSha256[] =
+ "2c0a9909c1fb07945af34bbc7998bcd6fb88cee5fc3bb76ef9c4a1359ea6887b";
+
+static bool lpw_pe_resolve_rel32(uint32_t fn_rva, const uint8_t *buf, size_t fn_off, size_t fn_len,
+                                 size_t disp_off, uint32_t *out_rva) {
+ if (!out_rva || disp_off + 4u > fn_len) return false;
+ int32_t disp = 0;
+ memcpy(&disp, buf + fn_off + disp_off, sizeof(disp));
+ int64_t next_ip = (int64_t)fn_rva + (int64_t)(disp_off + 4u);
+ int64_t target = next_ip + (int64_t)disp;
+ if (target < 0 || target > 0xFFFFFFFFll) return false;
+ *out_rva = (uint32_t)target;
+ return true;
+}
+
+/* Follow up to 4 linker-emitted x64 near-JMP thunks (E9 rel32) inside executable sections. */
+static bool lpw_pe_unwrap_jmp_thunk(const uint8_t *buf, size_t len, const IMAGE_SECTION_HEADER *secs, uint16_t nsec,
+                                    const IMAGE_NT_HEADERS64 *nt, uint32_t start_rva,
+                                    uint32_t *out_rva, size_t *out_off, size_t *out_avail) {
+ uint32_t cur = start_rva;
+ for (int hop = 0; hop < 4; hop++) {
+  size_t off = 0, avail = 0;
+  uint32_t chars = 0;
+  if (!lpw_pe_rva_to_off_ex(secs, nsec, cur, len, &off, &chars, &avail)) return false;
+  if ((chars & IMAGE_SCN_MEM_EXECUTE) == 0) return false;
+  if (avail >= 5u && buf[off] == 0xE9u) {
+   if (lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, cur, 5u, nullptr)) return false;
+   uint32_t next = 0;
+   if (!lpw_pe_resolve_rel32(cur, buf, off, avail, 1u, &next)) return false;
+   if (next == cur) return false;
+   cur = next;
+   continue;
+  }
+  if (out_rva) *out_rva = cur;
+  if (out_off) *out_off = off;
+  if (out_avail) *out_avail = avail;
+  return true;
+ }
+ return false;
+}
+
+static bool lpw_pe_verify_masked_fn_sha256(const uint8_t *buf, size_t len, const IMAGE_SECTION_HEADER *secs, uint16_t nsec,
+                                           const IMAGE_NT_HEADERS64 *nt, uint32_t fn_rva, size_t fn_len,
+                                           const uint16_t *rel32_offs, size_t rel32_count, const char *expected_sha,
+                                           size_t *out_off) {
+ if (fn_len == 0 || fn_len > 512u || !expected_sha) return false;
+ size_t off = 0, avail = 0;
+ uint32_t chars = 0;
+ if (!lpw_pe_rva_to_off_ex(secs, nsec, fn_rva, len, &off, &chars, &avail)) return false;
+ if ((chars & IMAGE_SCN_MEM_EXECUTE) == 0 || avail < fn_len) return false;
+ if (lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, fn_rva, (uint32_t)fn_len, nullptr)) return false;
+ uint8_t masked[512] = {};
+ memcpy(masked, buf + off, fn_len);
+ for (size_t i = 0; i < rel32_count; i++) {
+  if ((size_t)rel32_offs[i] + 4u > fn_len) return false;
+  memset(masked + rel32_offs[i], 0, 4u);
+ }
+ char actual_sha[65] = {};
+ if (!lpw_dev_sha256_bytes(masked, fn_len, actual_sha)) return false;
+ if (strcmp(actual_sha, expected_sha) != 0) return false;
+ if (out_off) *out_off = off;
+ return true;
+}
+
+static bool lpw_dev_verify_pinned_mingw_crt_tls_callbacks(
+    const uint8_t *buf, size_t len, const IMAGE_SECTION_HEADER *secs, uint16_t nsec,
+    const IMAGE_NT_HEADERS64 *nt, uint64_t image_base, uint32_t cb_table_rva,
+    const uint64_t cb_vas[2], char *error, size_t cap) {
+ /* Null terminator of the 2-entry callback array must not be overwritten by a relocation. */
+ if (lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, cb_table_rva + 16u, 8u, nullptr)) {
+  snprintf(error, cap, "candidate PE TLS callback terminator has unexpected base relocation");
+  return false;
+ }
+ if (cb_vas[0] < image_base || (cb_vas[0] - image_base) > 0xFFFFFFFFull ||
+     cb_vas[1] < image_base || (cb_vas[1] - image_base) > 0xFFFFFFFFull) {
+  snprintf(error, cap, "candidate PE TLS callback VA out of image range");
+  return false;
+ }
+
+ /* 1. Verify cb[0] == pinned tlssup.o __dyn_tls_init (0x69 bytes, 5 REL32 fixups). */
+ uint32_t cb0_rva = 0;
+ size_t cb0_off = 0, cb0_avail = 0;
+ if (!lpw_pe_unwrap_jmp_thunk(buf, len, secs, nsec, nt, (uint32_t)(cb_vas[0] - image_base),
+                              &cb0_rva, &cb0_off, &cb0_avail)) {
+  snprintf(error, cap, "candidate PE TLS callback[0] unmapped, non-executable, or invalid thunk");
+  return false;
+ }
+ static const uint16_t kInitRelocs[] = {0x09u, 0x25u, 0x2Cu, 0x53u, 0x65u};
+ if (!lpw_pe_verify_masked_fn_sha256(buf, len, secs, nsec, nt, cb0_rva, 0x69u,
+                                     kInitRelocs, sizeof(kInitRelocs) / sizeof(kInitRelocs[0]),
+                                     kMinGwDynTlsInitMaskedSha256, &cb0_off)) {
+  snprintf(error, cap, "candidate PE TLS callback[0] does not match pinned MinGW CRT __dyn_tls_init identity");
+  return false;
+ }
+ /* Verify .refptr._CRT_MT and __guard_dispatch_icall_fptr targets map inside the PE image. */
+ uint32_t crt_mt_ref_rva = 0, guard_fptr_rva = 0;
+ size_t dummy_off = 0;
+ if (!lpw_pe_resolve_rel32(cb0_rva, buf, cb0_off, 0x69u, 0x09u, &crt_mt_ref_rva) ||
+     !lpw_pe_rva_to_off(secs, nsec, crt_mt_ref_rva, len, &dummy_off) ||
+     !lpw_pe_resolve_rel32(cb0_rva, buf, cb0_off, 0x69u, 0x53u, &guard_fptr_rva) ||
+     !lpw_pe_rva_to_off(secs, nsec, guard_fptr_rva, len, &dummy_off)) {
+  snprintf(error, cap, "candidate PE TLS callback[0] CRT table reference unmapped");
+  return false;
+ }
+ /* Verify __dyn_tls_init's .CRT$XD* dynamic TLS initializer range [__xd_a, __xd_z) is empty / all-zero. */
+ uint32_t xd_end_rva = 0, xd_start_rva = 0;
+ if (!lpw_pe_resolve_rel32(cb0_rva, buf, cb0_off, 0x69u, 0x25u, &xd_end_rva) ||
+     !lpw_pe_resolve_rel32(cb0_rva, buf, cb0_off, 0x69u, 0x2Cu, &xd_start_rva)) {
+  snprintf(error, cap, "candidate PE TLS callback[0] .CRT$XD* range invalid");
+  return false;
+ }
+ if (xd_end_rva < xd_start_rva || (xd_end_rva - xd_start_rva) > 4096u || ((xd_end_rva - xd_start_rva) % 8u) != 0) {
+  snprintf(error, cap, "candidate PE TLS .CRT$XD* table bounds invalid (start=0x%x end=0x%x)", xd_start_rva, xd_end_rva);
+  return false;
+ }
+ if (xd_end_rva > xd_start_rva) {
+  uint32_t xd_len = xd_end_rva - xd_start_rva;
+  size_t xd_off = 0, xd_avail = 0;
+  if (!lpw_pe_rva_to_off_ex(secs, nsec, xd_start_rva, len, &xd_off, nullptr, &xd_avail) || xd_avail < xd_len) {
+   snprintf(error, cap, "candidate PE TLS .CRT$XD* dynamic initializer table unmapped");
+   return false;
+  }
+  uint32_t hit_rva = 0;
+  if (lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, xd_start_rva, xd_len, &hit_rva)) {
+   snprintf(error, cap, "candidate PE has dynamic TLS initializer in .CRT$XD* (reloc rva=0x%x)", hit_rva);
+   return false;
+  }
+  for (uint32_t i = 0; i < xd_len; i++) {
+   if (buf[xd_off + i] != 0) {
+    snprintf(error, cap, "candidate PE has non-empty .CRT$XD* dynamic TLS initializer table (offset=0x%x)", i);
+    return false;
+   }
+  }
+ }
+ uint32_t raw_t0_rva = 0, helper_rva = 0;
+ size_t helper_off = 0, helper_avail = 0;
+ if (!lpw_pe_resolve_rel32(cb0_rva, buf, cb0_off, 0x69u, 0x65u, &raw_t0_rva) ||
+     !lpw_pe_unwrap_jmp_thunk(buf, len, secs, nsec, nt, raw_t0_rva, &helper_rva, &helper_off, &helper_avail)) {
+  snprintf(error, cap, "candidate PE TLS callback[0] __mingw_TLScallback target invalid");
+  return false;
+ }
+
+ /* 2. Verify cb[1] == pinned tlssup.o __dyn_tls_dtor (0x12 bytes, 2 REL32 fixups targeting helper_rva). */
+ uint32_t cb1_rva = 0;
+ size_t cb1_off = 0, cb1_avail = 0;
+ if (!lpw_pe_unwrap_jmp_thunk(buf, len, secs, nsec, nt, (uint32_t)(cb_vas[1] - image_base),
+                              &cb1_rva, &cb1_off, &cb1_avail)) {
+  snprintf(error, cap, "candidate PE TLS callback[1] unmapped, non-executable, or invalid thunk");
+  return false;
+ }
+ static const uint16_t kDtorRelocs[] = {0x05u, 0x0Du};
+ if (!lpw_pe_verify_masked_fn_sha256(buf, len, secs, nsec, nt, cb1_rva, 0x12u,
+                                     kDtorRelocs, sizeof(kDtorRelocs) / sizeof(kDtorRelocs[0]),
+                                     kMinGwDynTlsDtorMaskedSha256, &cb1_off)) {
+  snprintf(error, cap, "candidate PE TLS callback[1] does not match pinned MinGW CRT __dyn_tls_dtor identity");
+  return false;
+ }
+ uint32_t raw_t1_rva = 0, raw_t2_rva = 0, t1_rva = 0, t2_rva = 0;
+ if (!lpw_pe_resolve_rel32(cb1_rva, buf, cb1_off, 0x12u, 0x05u, &raw_t1_rva) ||
+     !lpw_pe_resolve_rel32(cb1_rva, buf, cb1_off, 0x12u, 0x0Du, &raw_t2_rva) ||
+     !lpw_pe_unwrap_jmp_thunk(buf, len, secs, nsec, nt, raw_t1_rva, &t1_rva, nullptr, nullptr) ||
+     !lpw_pe_unwrap_jmp_thunk(buf, len, secs, nsec, nt, raw_t2_rva, &t2_rva, nullptr, nullptr) ||
+     t1_rva != helper_rva || t2_rva != helper_rva) {
+  snprintf(error, cap, "candidate PE TLS callback[1] does not target the same __mingw_TLScallback helper as callback[0]");
+  return false;
+ }
+
+ /* 3. Verify shared helper == pinned tlsthrd.o __mingw_TLScallback (0x192 bytes, 31 REL32 fixups). */
+ static const uint16_t kHelperRelocs[] = {
+  0x17u, 0x26u, 0x34u, 0x3Au, 0x41u, 0x51u, 0x58u, 0x89u,
+  0x90u, 0x9Bu, 0xA9u, 0xAFu, 0xB6u, 0xC2u, 0xC9u, 0xF5u,
+  0xFDu, 0x107u, 0x10Du, 0x113u, 0x120u, 0x126u, 0x12Fu, 0x135u,
+  0x13Bu, 0x147u, 0x155u, 0x164u, 0x16Eu, 0x179u, 0x17Fu
+ };
+ if (!lpw_pe_verify_masked_fn_sha256(buf, len, secs, nsec, nt, helper_rva, 0x192u,
+                                     kHelperRelocs, sizeof(kHelperRelocs) / sizeof(kHelperRelocs[0]),
+                                     kMinGwTlsCallbackMaskedSha256, &helper_off)) {
+  snprintf(error, cap, "candidate PE TLS helper does not match pinned MinGW CRT __mingw_TLScallback identity");
+  return false;
+ }
+ /* Verify the 4-entry switch jump table in .rdata referenced at helper_rva + 0x17. */
+ uint32_t jt_rva = 0;
+ size_t jt_off = 0, jt_avail = 0;
+ if (!lpw_pe_resolve_rel32(helper_rva, buf, helper_off, 0x192u, 0x17u, &jt_rva) ||
+     !lpw_pe_rva_to_off_ex(secs, nsec, jt_rva, len, &jt_off, nullptr, &jt_avail) ||
+     jt_avail < 16u ||
+     lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, jt_rva, 16u, nullptr)) {
+  snprintf(error, cap, "candidate PE TLS helper switch jump table invalid or relocated");
+  return false;
+ }
+ static const uint32_t kExpectedCaseOffs[4] = {0x24u, 0xFBu, 0x8Fu, 0x99u};
+ for (size_t k = 0; k < 4; k++) {
+  int32_t rel = 0;
+  memcpy(&rel, buf + jt_off + k * sizeof(int32_t), sizeof(rel));
+  int64_t dest = (int64_t)jt_rva + (int64_t)rel;
+  if (dest != (int64_t)helper_rva + (int64_t)kExpectedCaseOffs[k]) {
+   snprintf(error, cap, "candidate PE TLS helper jump table entry[%zu] target mismatch", k);
+   return false;
+  }
+ }
+ /* Verify _fpreset target called at helper_rva + 0x90 is exact fninit; ret (DB E3 C3). */
+ uint32_t raw_fp_rva = 0, fp_rva = 0;
+ size_t fp_off = 0, fp_avail = 0;
+ if (!lpw_pe_resolve_rel32(helper_rva, buf, helper_off, 0x192u, 0x90u, &raw_fp_rva) ||
+     !lpw_pe_unwrap_jmp_thunk(buf, len, secs, nsec, nt, raw_fp_rva, &fp_rva, &fp_off, &fp_avail) ||
+     fp_avail < 3u ||
+     lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, fp_rva, 3u, nullptr) ||
+     buf[fp_off] != 0xDBu || buf[fp_off + 1] != 0xE3u || buf[fp_off + 2] != 0xC3u) {
+  snprintf(error, cap, "candidate PE TLS helper _fpreset target does not match pinned fninit;ret");
+  return false;
+ }
+ return true;
+}
+
+static bool lpw_wstr_ieq(const wchar_t *a, const wchar_t *b) {
+ if (!a || !b) return false;
+ while (*a && *b) {
+  wchar_t ca = (*a >= L'A' && *a <= L'Z') ? (wchar_t)(*a + 32) : *a;
+  wchar_t cb = (*b >= L'A' && *b <= L'Z') ? (wchar_t)(*b + 32) : *b;
+  if (ca != cb) return false;
+  a++; b++;
+ }
+ return *a == 0 && *b == 0;
+}
+
+static const wchar_t *lpw_wpath_basename(const wchar_t *p) {
+ if (!p) return L"";
+ const wchar_t *base = p;
+ for (const wchar_t *q = p; *q; q++) {
+  if (*q == L'\\' || *q == L'/') base = q + 1;
+ }
+ return base;
+}
+
+/* Verify that an already-loaded HMODULE in memory matches the verified pinned PE64 file bytes
+ * across DOS/NT headers, section headers, and non-relocated executable + .buildid sections. */
+static bool lpw_dev_verify_in_memory_pe_matches_file(HMODULE hmod, const uint8_t *file_bytes, size_t file_len,
+                                                     char *error, size_t cap) {
+ if (!hmod || !file_bytes || file_len < sizeof(IMAGE_DOS_HEADER)) {
+  snprintf(error, cap, "already-loaded libInit_shared.dll in-memory verification invalid arguments");
+  return false;
+ }
+ const IMAGE_DOS_HEADER *fdos = (const IMAGE_DOS_HEADER *)file_bytes;
+ if (fdos->e_magic != IMAGE_DOS_SIGNATURE || fdos->e_lfanew <= 0 ||
+     (size_t)fdos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > file_len) {
+  snprintf(error, cap, "pinned libInit_shared.dll file headers invalid");
+  return false;
+ }
+ const IMAGE_NT_HEADERS64 *fnt = (const IMAGE_NT_HEADERS64 *)(file_bytes + fdos->e_lfanew);
+ size_t fsec_off = (size_t)fdos->e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + fnt->FileHeader.SizeOfOptionalHeader;
+ uint16_t fnsec = fnt->FileHeader.NumberOfSections;
+ if (fnt->Signature != IMAGE_NT_SIGNATURE || fnt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+     fnsec == 0 || fsec_off + (size_t)fnsec * sizeof(IMAGE_SECTION_HEADER) > file_len) {
+  snprintf(error, cap, "pinned libInit_shared.dll file section table invalid");
+  return false;
+ }
+ const IMAGE_SECTION_HEADER *fsecs = (const IMAGE_SECTION_HEADER *)(file_bytes + fsec_off);
+
+ const uint8_t *mem = (const uint8_t *)hmod;
+ const IMAGE_DOS_HEADER *mdos = (const IMAGE_DOS_HEADER *)mem;
+ if (mdos->e_magic != IMAGE_DOS_SIGNATURE || mdos->e_lfanew != fdos->e_lfanew) {
+  snprintf(error, cap, "already-loaded libInit_shared.dll in-memory DOS header mismatch");
+  return false;
+ }
+ const IMAGE_NT_HEADERS64 *mnt = (const IMAGE_NT_HEADERS64 *)(mem + mdos->e_lfanew);
+ if (mnt->Signature != IMAGE_NT_SIGNATURE ||
+     mnt->FileHeader.Machine != fnt->FileHeader.Machine ||
+     mnt->FileHeader.NumberOfSections != fnsec ||
+     mnt->FileHeader.TimeDateStamp != fnt->FileHeader.TimeDateStamp ||
+     mnt->FileHeader.Characteristics != fnt->FileHeader.Characteristics ||
+     mnt->OptionalHeader.Magic != fnt->OptionalHeader.Magic ||
+     mnt->OptionalHeader.SizeOfImage != fnt->OptionalHeader.SizeOfImage ||
+     mnt->OptionalHeader.SizeOfHeaders != fnt->OptionalHeader.SizeOfHeaders ||
+     mnt->OptionalHeader.AddressOfEntryPoint != fnt->OptionalHeader.AddressOfEntryPoint ||
+     mnt->OptionalHeader.CheckSum != fnt->OptionalHeader.CheckSum) {
+  snprintf(error, cap, "already-loaded libInit_shared.dll in-memory PE64 header mismatch (ts=0x%lx vs 0x%lx, img=0x%lx vs 0x%lx)",
+           (unsigned long)mnt->FileHeader.TimeDateStamp, (unsigned long)fnt->FileHeader.TimeDateStamp,
+           (unsigned long)mnt->OptionalHeader.SizeOfImage, (unsigned long)fnt->OptionalHeader.SizeOfImage);
+  return false;
+ }
+ const IMAGE_SECTION_HEADER *msecs = (const IMAGE_SECTION_HEADER *)(mem + fsec_off);
+ for (uint16_t i = 0; i < fnsec; i++) {
+  if (memcmp(msecs[i].Name, fsecs[i].Name, 8) != 0 ||
+      msecs[i].VirtualAddress != fsecs[i].VirtualAddress ||
+      msecs[i].Misc.VirtualSize != fsecs[i].Misc.VirtualSize ||
+      msecs[i].SizeOfRawData != fsecs[i].SizeOfRawData ||
+      msecs[i].Characteristics != fsecs[i].Characteristics) {
+   snprintf(error, cap, "already-loaded libInit_shared.dll in-memory section[%u] header mismatch", (unsigned)i);
+   return false;
+  }
+ }
+ uint32_t img_size = fnt->OptionalHeader.SizeOfImage;
+ for (uint16_t i = 0; i < fnsec; i++) {
+  bool check_sec = ((fsecs[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) ||
+                   (memcmp(fsecs[i].Name, ".buildid", 8) == 0);
+  if (!check_sec) continue;
+  uint32_t va = fsecs[i].VirtualAddress;
+  uint32_t cmp_len = (fsecs[i].Misc.VirtualSize < fsecs[i].SizeOfRawData)
+                     ? fsecs[i].Misc.VirtualSize : fsecs[i].SizeOfRawData;
+  if (cmp_len == 0) continue;
+  if ((uint64_t)va + (uint64_t)cmp_len > (uint64_t)img_size ||
+      (size_t)fsecs[i].PointerToRawData + (size_t)cmp_len > file_len) {
+   snprintf(error, cap, "already-loaded libInit_shared.dll section[%u] bounds invalid", (unsigned)i);
+   return false;
+  }
+  if (lpw_pe_range_has_reloc(file_bytes, file_len, fsecs, fnsec, fnt, va, cmp_len, nullptr)) {
+   snprintf(error, cap, "already-loaded libInit_shared.dll executable/buildid section[%u] unexpectedly relocated", (unsigned)i);
+   return false;
+  }
+  if (memcmp(mem + va, file_bytes + fsecs[i].PointerToRawData, cmp_len) != 0) {
+   snprintf(error, cap, "already-loaded libInit_shared.dll in-memory section[%u] bytes differ from pinned runtime", (unsigned)i);
+   return false;
+  }
+ }
+ return true;
+}
+
+/* Verify that if any module named libInit_shared.dll is already loaded in this process,
+ * there is at most one such module, its backing file hashes to the pinned SHA-256, AND
+ * its in-memory PE64 headers + .text + .buildid match the verified pinned runtime bytes. */
+static bool lpw_dev_verify_loaded_init_shared_mapping(
+    const uint8_t *pinned_rt_bytes, size_t pinned_rt_len, const BY_HANDLE_FILE_INFORMATION *beside_rt_fi,
+    bool *out_was_preloaded, HMODULE *out_preloaded_mod, char *error, size_t cap) {
+ if (out_was_preloaded) *out_was_preloaded = false;
+ if (out_preloaded_mod) *out_preloaded_mod = nullptr;
+ HMODULE loaded_by_name = nullptr;
+ bool has_by_name = (GetModuleHandleExW(0, L"libInit_shared.dll", &loaded_by_name) != 0 && loaded_by_name != nullptr);
+
+ /* Sweep all process modules so duplicate or unexpected same-basename mappings are never missed. */
+ DWORD cap_bytes = 512u * (DWORD)sizeof(HMODULE);
+ HMODULE *mods = nullptr;
+ DWORD needed = 0;
+ bool enum_ok = false;
+ for (int attempt = 0; attempt < 4; attempt++) {
+  mods = (HMODULE *)malloc(cap_bytes);
+  if (!mods) break;
+  if (K32EnumProcessModules(GetCurrentProcess(), mods, cap_bytes, &needed)) {
+   if (needed <= cap_bytes) { enum_ok = true; break; }
+   cap_bytes = needed + 64u * (DWORD)sizeof(HMODULE);
+   free(mods);
+   mods = nullptr;
+  } else {
+   free(mods);
+   mods = nullptr;
+   break;
+  }
+ }
+ if (!enum_ok) {
+  if (has_by_name) FreeLibrary(loaded_by_name);
+  snprintf(error, cap, "K32EnumProcessModules failed while verifying loaded libInit_shared.dll identity");
+  return false;
+ }
+ size_t mod_count = needed / sizeof(HMODULE);
+ size_t matching_count = 0;
+ HMODULE swept_match = nullptr;
+ for (size_t i = 0; i < mod_count; i++) {
+  wchar_t *mpath = lpw_dev_module_canonical_path(mods[i]);
+  if (!mpath) continue;
+  if (lpw_wstr_ieq(lpw_wpath_basename(mpath), L"libInit_shared.dll")) {
+   matching_count++;
+   swept_match = mods[i];
+  }
+  free(mpath);
+ }
+ free(mods);
+
+ if (matching_count > 1) {
+  if (has_by_name) FreeLibrary(loaded_by_name);
+  snprintf(error, cap, "already-loaded libInit_shared.dll identity mismatch: multiple same-basename modules loaded (%zu)", matching_count);
+  return false;
+ }
+ if (!has_by_name && matching_count == 0) {
+  return true;
+ }
+ HMODULE target_mod = has_by_name ? loaded_by_name : swept_match;
+ if (has_by_name && matching_count == 1 && swept_match != loaded_by_name) {
+  FreeLibrary(loaded_by_name);
+  snprintf(error, cap, "already-loaded libInit_shared.dll identity mismatch: loader handle disagrees with EnumProcessModules");
+  return false;
+ }
+
+ /* Check backing file of the already-loaded libInit_shared.dll. */
+ wchar_t *loaded_wpath = lpw_dev_module_canonical_path(target_mod);
+ if (!loaded_wpath) {
+  if (has_by_name) FreeLibrary(loaded_by_name);
+  snprintf(error, cap, "already-loaded libInit_shared.dll identity mismatch: GetModuleFileNameW failed");
+  return false;
+ }
+ HANDLE lh = CreateFileW(loaded_wpath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+ if (lh == INVALID_HANDLE_VALUE) {
+  free(loaded_wpath);
+  if (has_by_name) FreeLibrary(loaded_by_name);
+  snprintf(error, cap, "already-loaded libInit_shared.dll identity mismatch: backing file unreadable or exclusively locked");
+  return false;
+ }
+ BY_HANDLE_FILE_INFORMATION lfi = {};
+ bool got_lfi = GetFileInformationByHandle(lh, &lfi) != 0;
+ bool same_as_beside = (got_lfi && beside_rt_fi != nullptr && lpw_dev_file_info_eq(lfi, *beside_rt_fi));
+ if (!same_as_beside) {
+  uint8_t *lbytes = nullptr;
+  size_t llen = 0;
+  bool r_ok = lpw_dev_read_from_handle(lh, 64u * 1024u * 1024u, &lbytes, &llen);
+  CloseHandle(lh);
+  if (!r_ok) {
+   free(loaded_wpath);
+   if (has_by_name) FreeLibrary(loaded_by_name);
+   snprintf(error, cap, "already-loaded libInit_shared.dll identity mismatch: failed reading loaded backing file");
+   return false;
+  }
+  char loaded_sha[65] = {};
+  bool h_ok = lpw_dev_sha256_bytes(lbytes, llen, loaded_sha);
+  free(lbytes);
+  if (!h_ok || g_dev_expected_init_shared_sha256[0] == '\0' || strcmp(loaded_sha, g_dev_expected_init_shared_sha256) != 0) {
+   free(loaded_wpath);
+   if (has_by_name) FreeLibrary(loaded_by_name);
+   snprintf(error, cap, "already-loaded libInit_shared.dll identity mismatch: loaded sha256=%.16s != pinned %.16s",
+            h_ok ? loaded_sha : "error", g_dev_expected_init_shared_sha256);
+   return false;
+  }
+ } else {
+  CloseHandle(lh);
+ }
+ free(loaded_wpath);
+
+ /* Also verify the already-mapped in-memory PE64 image matches the verified pinned bytes. */
+ bool mem_ok = lpw_dev_verify_in_memory_pe_matches_file(target_mod, pinned_rt_bytes, pinned_rt_len, error, cap);
+ if (mem_ok) {
+  if (out_was_preloaded) *out_was_preloaded = true;
+  if (out_preloaded_mod) *out_preloaded_mod = target_mod;
+ }
+ if (has_by_name) FreeLibrary(loaded_by_name);
+ return mem_ok;
+}
+
+/* File-lifetime lock held across PE inspection, live checkpointing (hmr_save),
+ * and LoadLibraryExW so deterministic replace/rename/overwrite/delete cannot alter
+ * the inspected candidate or app-local libInit_shared.dll bytes before load. */
+struct LpDevLockedModule {
+ HANDLE cand_handle;
+ HANDLE rt_handle;
+ BY_HANDLE_FILE_INFORMATION cand_fi;
+ BY_HANDLE_FILE_INFORMATION rt_fi;
+ wchar_t *cand_final_wpath;
+ char *cand_load_utf8;
+ wchar_t *rt_final_wpath;
+ bool imports_lean_init_shared;
+ bool has_rt_handle;
+ bool rt_was_preloaded;
+ HMODULE preloaded_rt_mod;
+ uint32_t cand_timedatestamp;
+ uint32_t cand_size_of_image;
+ uint32_t cand_entry_rva;
+ uint16_t cand_num_sections;
+ uint32_t rt_timedatestamp;
+ uint32_t rt_size_of_image;
+ uint32_t rt_entry_rva;
+ uint16_t rt_num_sections;
+};
+
+typedef void (*LpDevBetweenInspectAndLoadHook)(const wchar_t *cand_wpath, const wchar_t *rt_wpath, void *ctx);
+static LpDevBetweenInspectAndLoadHook g_dev_between_inspect_and_load_hook = nullptr;
+static void *g_dev_between_inspect_and_load_ctx = nullptr;
+
+static void lpw_dev_release_locked_module(LpDevLockedModule *lm) {
+ if (!lm) return;
+ if (lm->rt_handle && lm->rt_handle != INVALID_HANDLE_VALUE) CloseHandle(lm->rt_handle);
+ if (lm->cand_handle && lm->cand_handle != INVALID_HANDLE_VALUE) CloseHandle(lm->cand_handle);
+ free(lm->cand_final_wpath);
+ free(lm->cand_load_utf8);
+ free(lm->rt_final_wpath);
+ memset(lm, 0, sizeof(*lm));
+}
+
+static bool lpw_dev_verify_and_lock_pinned_init_shared(
+    const wchar_t *candidate_final_wpath, LpDevLockedModule *lm, char *error, size_t cap) {
+ if (!candidate_final_wpath || !*candidate_final_wpath || !lm) {
   snprintf(error, cap, "missing candidate path for libInit_shared.dll verification");
   return false;
  }
  const wchar_t *slash = nullptr;
- for (const wchar_t *p = candidate_wpath; *p; p++) {
+ for (const wchar_t *p = candidate_final_wpath; *p; p++) {
   if (*p == L'\\' || *p == L'/') slash = p;
  }
  if (!slash) {
   snprintf(error, cap, "candidate path has no directory component for app-local libInit_shared.dll");
   return false;
  }
- size_t dir_len = (size_t)(slash - candidate_wpath) + 1;
+ size_t dir_len = (size_t)(slash - candidate_final_wpath) + 1;
  const wchar_t *kName = L"libInit_shared.dll";
  size_t name_len = wcslen(kName);
  wchar_t *rt_path = (wchar_t *)malloc((dir_len + name_len + 1) * sizeof(wchar_t));
@@ -342,75 +943,169 @@ static bool lpw_dev_verify_pinned_init_shared_beside(const wchar_t *candidate_wp
   snprintf(error, cap, "out of memory resolving app-local libInit_shared.dll");
   return false;
  }
- memcpy(rt_path, candidate_wpath, dir_len * sizeof(wchar_t));
+ memcpy(rt_path, candidate_final_wpath, dir_len * sizeof(wchar_t));
  memcpy(rt_path + dir_len, kName, (name_len + 1) * sizeof(wchar_t));
+
+ /* Open app-local libInit_shared.dll with FILE_SHARE_READ ONLY (deny write, deny delete/rename)
+  * and hold this handle open until after LoadLibraryExW + post-load verification finish. */
+ HANDLE rh = CreateFileW(rt_path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+ free(rt_path);
+ if (rh == INVALID_HANDLE_VALUE) {
+  snprintf(error, cap, "candidate imports libInit_shared.dll but app-local libInit_shared.dll is missing or write-locked");
+  return false;
+ }
+ BY_HANDLE_FILE_INFORMATION rfi = {};
+ if (!GetFileInformationByHandle(rh, &rfi) || (rfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+  CloseHandle(rh);
+  snprintf(error, cap, "app-local libInit_shared.dll file identity query failed");
+  return false;
+ }
+ wchar_t *rt_final = lpw_dev_final_dos_path_from_handle(rh);
+ if (!rt_final) {
+  CloseHandle(rh);
+  snprintf(error, cap, "app-local libInit_shared.dll canonical path resolution failed");
+  return false;
+ }
  uint8_t *rt_bytes = nullptr;
  size_t rt_len = 0;
- bool read_ok = lpw_dev_read_file_wide(rt_path, 64u * 1024u * 1024u, &rt_bytes, &rt_len);
- free(rt_path);
- if (!read_ok) {
-  snprintf(error, cap, "candidate imports libInit_shared.dll but app-local libInit_shared.dll is missing");
+ if (!lpw_dev_read_from_handle(rh, 64u * 1024u * 1024u, &rt_bytes, &rt_len)) {
+  free(rt_final);
+  CloseHandle(rh);
+  snprintf(error, cap, "failed reading app-local libInit_shared.dll from locked handle");
   return false;
  }
  char actual_sha[65] = {};
  bool hash_ok = lpw_dev_sha256_bytes(rt_bytes, rt_len, actual_sha);
  if (!hash_ok) {
   free(rt_bytes);
+  free(rt_final);
+  CloseHandle(rh);
   snprintf(error, cap, "failed to hash app-local libInit_shared.dll");
   return false;
  }
  if (g_dev_expected_init_shared_sha256[0] == '\0' || strcmp(actual_sha, g_dev_expected_init_shared_sha256) != 0) {
   free(rt_bytes);
+  free(rt_final);
+  CloseHandle(rh);
   snprintf(error, cap, "unknown runtime fingerprint: app-local libInit_shared.dll sha256=%.16s != pinned %.16s",
            actual_sha, g_dev_expected_init_shared_sha256);
   return false;
  }
- /* Also confirm the pinned libInit_shared.dll itself has zero local-exec gs:[58h][0] TLS sites. */
- if (rt_len >= sizeof(IMAGE_DOS_HEADER)) {
-  const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)rt_bytes;
-  if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0 &&
-      (size_t)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) <= rt_len) {
-   const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(rt_bytes + dos->e_lfanew);
-   size_t sec_off = (size_t)dos->e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader;
-   uint16_t nsec = nt->FileHeader.NumberOfSections;
-   if (nt->Signature == IMAGE_NT_SIGNATURE && nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
-       sec_off + (size_t)nsec * sizeof(IMAGE_SECTION_HEADER) <= rt_len) {
-    const IMAGE_SECTION_HEADER *secs = (const IMAGE_SECTION_HEADER *)(rt_bytes + sec_off);
-    size_t rt_le = lpw_dev_scan_local_exec_tls_in_pe(rt_bytes, rt_len, secs, nsec, nullptr);
-    if (rt_le > 0) {
-     free(rt_bytes);
-     snprintf(error, cap, "app-local libInit_shared.dll unexpectedly uses local-exec TLS (%zu sites)", rt_le);
-     return false;
-    }
-   }
-  }
+ /* Verify PE64 headers & confirm zero local-exec gs:[58h][0] TLS sites in pinned libInit_shared.dll. */
+ if (rt_len < sizeof(IMAGE_DOS_HEADER)) {
+  free(rt_bytes); free(rt_final); CloseHandle(rh);
+  snprintf(error, cap, "app-local libInit_shared.dll truncated");
+  return false;
  }
+ const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)rt_bytes;
+ if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 ||
+     (size_t)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > rt_len) {
+  free(rt_bytes); free(rt_final); CloseHandle(rh);
+  snprintf(error, cap, "app-local libInit_shared.dll is not a valid PE64 DLL");
+  return false;
+ }
+ const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(rt_bytes + dos->e_lfanew);
+ size_t sec_off = (size_t)dos->e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt->FileHeader.SizeOfOptionalHeader;
+ uint16_t nsec = nt->FileHeader.NumberOfSections;
+ if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+     nsec == 0 || sec_off + (size_t)nsec * sizeof(IMAGE_SECTION_HEADER) > rt_len) {
+  free(rt_bytes); free(rt_final); CloseHandle(rh);
+  snprintf(error, cap, "app-local libInit_shared.dll PE64 section table invalid");
+  return false;
+ }
+ const IMAGE_SECTION_HEADER *secs = (const IMAGE_SECTION_HEADER *)(rt_bytes + sec_off);
+ size_t rt_le = lpw_dev_scan_local_exec_tls_in_pe(rt_bytes, rt_len, secs, nsec, nullptr);
+ if (rt_le > 0) {
+  free(rt_bytes); free(rt_final); CloseHandle(rh);
+  snprintf(error, cap, "app-local libInit_shared.dll unexpectedly uses local-exec TLS (%zu sites)", rt_le);
+  return false;
+ }
+
+ /* Check whether any libInit_shared.dll is ALREADY loaded in this process and verify its exact identity
+  * BEFORE checkpointing, LoadLibraryExW, or effect cancellation. */
+ bool rt_was_preloaded = false;
+ HMODULE preloaded_rt_mod = nullptr;
+ if (!lpw_dev_verify_loaded_init_shared_mapping(rt_bytes, rt_len, &rfi, &rt_was_preloaded, &preloaded_rt_mod, error, cap)) {
+  free(rt_bytes); free(rt_final); CloseHandle(rh);
+  return false;
+ }
+
+ lm->rt_handle = rh;
+ lm->rt_fi = rfi;
+ lm->rt_final_wpath = rt_final;
+ lm->has_rt_handle = true;
+ lm->rt_was_preloaded = rt_was_preloaded;
+ lm->preloaded_rt_mod = preloaded_rt_mod;
+ lm->rt_timedatestamp = nt->FileHeader.TimeDateStamp;
+ lm->rt_size_of_image = nt->OptionalHeader.SizeOfImage;
+ lm->rt_entry_rva = nt->OptionalHeader.AddressOfEntryPoint;
+ lm->rt_num_sections = nsec;
  free(rt_bytes);
  return true;
 }
 
-static bool lpw_dev_inspect_candidate_pe_tls(const char *path, char *error, size_t cap) {
+static bool lpw_dev_inspect_and_lock_candidate(const char *path, LpDevLockedModule *out_lock, char *error, size_t cap) {
+ if (!out_lock) {
+  snprintf(error, cap, "missing candidate lock output");
+  return false;
+ }
+ memset(out_lock, 0, sizeof(*out_lock));
  if (!lpw_dev_verify_host_tls_layout(error, cap)) return false;
  wchar_t *wpath = config_wide(path);
  if (!wpath) {
   snprintf(error, cap, "invalid candidate DLL path");
   return false;
  }
- uint8_t *buf = nullptr;
- size_t len = 0;
- bool read_ok = lpw_dev_read_file_wide(wpath, LPW_DEV_MAX_DLL_BYTES, &buf, &len);
- if (!read_ok) {
-  free(wpath);
+ /* Open candidate with FILE_SHARE_READ ONLY (deny write, deny delete/rename) so inspected bytes
+  * remain immutable until after LoadLibraryExW + post-load verification complete. */
+ HANDLE ch = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+ free(wpath);
+ if (ch == INVALID_HANDLE_VALUE) {
+  snprintf(error, cap, "candidate PE unreadable, missing, or write-locked");
+  return false;
+ }
+ BY_HANDLE_FILE_INFORMATION cfi = {};
+ if (!GetFileInformationByHandle(ch, &cfi) || (cfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+  CloseHandle(ch);
+  snprintf(error, cap, "candidate PE is not a regular file");
+  return false;
+ }
+ uint64_t fbytes = ((uint64_t)cfi.nFileSizeHigh << 32) | (uint64_t)cfi.nFileSizeLow;
+ if (fbytes == 0 || fbytes > LPW_DEV_MAX_DLL_BYTES) {
+  CloseHandle(ch);
   snprintf(error, cap, "candidate PE unreadable or exceeds %u byte bound", (unsigned)LPW_DEV_MAX_DLL_BYTES);
   return false;
  }
+ wchar_t *final_wpath = lpw_dev_final_dos_path_from_handle(ch);
+ char *load_utf8 = final_wpath ? lpw_dev_wide_to_utf8(final_wpath) : nullptr;
+ if (!final_wpath || !load_utf8) {
+  free(final_wpath);
+  free(load_utf8);
+  CloseHandle(ch);
+  snprintf(error, cap, "candidate PE canonical path resolution failed");
+  return false;
+ }
+ uint8_t *buf = nullptr;
+ size_t len = 0;
+ if (!lpw_dev_read_from_handle(ch, LPW_DEV_MAX_DLL_BYTES, &buf, &len)) {
+  free(final_wpath);
+  free(load_utf8);
+  CloseHandle(ch);
+  snprintf(error, cap, "candidate PE unreadable or exceeds %u byte bound", (unsigned)LPW_DEV_MAX_DLL_BYTES);
+  return false;
+ }
+ out_lock->cand_handle = ch;
+ out_lock->cand_fi = cfi;
+ out_lock->cand_final_wpath = final_wpath;
+ out_lock->cand_load_utf8 = load_utf8;
+
  auto fail_cleanup = [&](const char *fmt, ...) -> bool {
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(error, cap, fmt, ap);
   va_end(ap);
   free(buf);
-  free(wpath);
+  lpw_dev_release_locked_module(out_lock);
   return false;
  };
 
@@ -434,6 +1129,10 @@ static bool lpw_dev_inspect_candidate_pe_tls(const char *path, char *error, size
  }
  const IMAGE_SECTION_HEADER *secs = (const IMAGE_SECTION_HEADER *)(buf + sec_off);
  uint64_t image_base = nt->OptionalHeader.ImageBase;
+ out_lock->cand_timedatestamp = nt->FileHeader.TimeDateStamp;
+ out_lock->cand_size_of_image = nt->OptionalHeader.SizeOfImage;
+ out_lock->cand_entry_rva = nt->OptionalHeader.AddressOfEntryPoint;
+ out_lock->cand_num_sections = nsec;
 
  /* 1. Scan all executable sections for unsupported local-exec TLS (gs:[58h][0]). */
  size_t gs58_total = 0;
@@ -492,6 +1191,7 @@ static bool lpw_dev_inspect_candidate_pe_tls(const char *path, char *error, size
    }
   }
  }
+ out_lock->imports_lean_init_shared = imports_lean_init_shared;
 
  /* 3. Inspect PE TLS directory: footprint, nonzero template data, .tls base relocations, and callbacks. */
  if (nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_TLS) {
@@ -521,38 +1221,13 @@ static bool lpw_dev_inspect_candidate_pe_tls(const char *path, char *error, size
      return fail_cleanup("candidate PE TLS template VA out of image range");
     }
     raw_start_rva = (uint32_t)(td.StartAddressOfRawData - image_base);
-    size_t raw_off = 0;
-    if (!lpw_pe_rva_to_off(secs, nsec, raw_start_rva, len, &raw_off) || raw_off + (size_t)raw_len > len) {
+    size_t raw_off = 0, raw_avail = 0;
+    if (!lpw_pe_rva_to_off_ex(secs, nsec, raw_start_rva, len, &raw_off, nullptr, &raw_avail) || raw_avail < (size_t)raw_len) {
      return fail_cleanup("candidate PE TLS raw template bytes unmapped");
     }
-    /* Reject any base relocation targeting the .tls raw template (relocated pointer initializers). */
-    if (nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) {
-     const IMAGE_DATA_DIRECTORY &rel_dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
-     if (rel_dir.VirtualAddress != 0 && rel_dir.Size >= sizeof(IMAGE_BASE_RELOCATION)) {
-      size_t rel_off = 0;
-      if (!lpw_pe_rva_to_off(secs, nsec, rel_dir.VirtualAddress, len, &rel_off)) {
-       return fail_cleanup("candidate PE base relocation directory unmapped");
-      }
-      size_t pos = 0;
-      while (pos + sizeof(IMAGE_BASE_RELOCATION) <= rel_dir.Size && rel_off + pos + sizeof(IMAGE_BASE_RELOCATION) <= len) {
-       IMAGE_BASE_RELOCATION blk = {};
-       memcpy(&blk, buf + rel_off + pos, sizeof(blk));
-       if (blk.SizeOfBlock < sizeof(IMAGE_BASE_RELOCATION)) break;
-       if (pos + blk.SizeOfBlock > rel_dir.Size || rel_off + pos + blk.SizeOfBlock > len) break;
-       size_t count = (blk.SizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / sizeof(uint16_t);
-       for (size_t ri = 0; ri < count; ri++) {
-        uint16_t ent = 0;
-        memcpy(&ent, buf + rel_off + pos + sizeof(IMAGE_BASE_RELOCATION) + ri * sizeof(uint16_t), sizeof(ent));
-        uint16_t rtype = (uint16_t)(ent >> 12);
-        uint32_t rva = blk.VirtualAddress + (uint32_t)(ent & 0x0FFFu);
-        if (rtype != IMAGE_REL_BASED_ABSOLUTE &&
-            rva >= raw_start_rva && rva < raw_start_rva + (uint32_t)raw_len) {
-         return fail_cleanup("candidate PE has base relocation inside TLS template (rva=0x%x)", rva);
-        }
-       }
-       pos += blk.SizeOfBlock;
-      }
-     }
+    uint32_t rel_hit = 0;
+    if (lpw_pe_range_has_reloc(buf, len, secs, nsec, nt, raw_start_rva, (uint32_t)raw_len, &rel_hit)) {
+     return fail_cleanup("candidate PE has base relocation inside TLS template (rva=0x%x)", rel_hit);
     }
     for (size_t bi = 0; bi < (size_t)raw_len; bi++) {
      if (buf[raw_off + bi] != 0) {
@@ -563,54 +1238,181 @@ static bool lpw_dev_inspect_candidate_pe_tls(const char *path, char *error, size
    }
    /* Count and validate TLS callbacks. */
    size_t cb_count = 0;
+   uint32_t cb_table_rva = 0;
+   uint64_t cb_vas[2] = {0, 0};
    if (td.AddressOfCallBacks != 0) {
     if (td.AddressOfCallBacks < image_base || (td.AddressOfCallBacks - image_base) > 0xFFFFFFFFull) {
      return fail_cleanup("candidate PE TLS callback table VA invalid");
     }
-    size_t cb_off = 0;
-    if (!lpw_pe_rva_to_off(secs, nsec, (uint32_t)(td.AddressOfCallBacks - image_base), len, &cb_off)) {
+    cb_table_rva = (uint32_t)(td.AddressOfCallBacks - image_base);
+    size_t cb_off = 0, cb_avail = 0;
+    if (!lpw_pe_rva_to_off_ex(secs, nsec, cb_table_rva, len, &cb_off, nullptr, &cb_avail)) {
      return fail_cleanup("candidate PE TLS callback table unmapped");
     }
-    while (cb_off + sizeof(uint64_t) <= len && cb_count < 64) {
+    size_t cur_off = cb_off;
+    bool found_term = false;
+    while (cur_off + sizeof(uint64_t) <= cb_off + cb_avail && cb_count < 64) {
      uint64_t cb_va = 0;
-     memcpy(&cb_va, buf + cb_off, sizeof(cb_va));
-     if (cb_va == 0) break;
+     memcpy(&cb_va, buf + cur_off, sizeof(cb_va));
+     if (cb_va == 0) { found_term = true; break; }
+     if (cb_count < 2) cb_vas[cb_count] = cb_va;
      cb_count++;
-     cb_off += sizeof(uint64_t);
+     cur_off += sizeof(uint64_t);
     }
-    if (cb_count >= 64) return fail_cleanup("candidate PE TLS callback table unterminated or excessive");
+    if (!found_term || cb_count >= 64) return fail_cleanup("candidate PE TLS callback table unterminated or excessive");
    }
    if (cb_count > 0) {
-    /* Only the exact empty MinGW dllcrt2.o CRT stub on a pinned libInit_shared.dll module
-     * (8 zero template bytes, 0 zero-fill, 0 gs:[58h] instructions, exactly 2 CRT stubs) is admitted.
-     * Any user TLS callback, C++ dynamic thread_local constructor/destructor, or MSVC TLS callback is refused. */
-    bool is_mingw_empty_stub = (imports_lean_init_shared && raw_len == 8 && zero_fill == 0 &&
-                                gs58_total == 0 && cb_count == 2);
-    if (!is_mingw_empty_stub) {
+    /* Structural pre-check + toolchain-bound masked-instruction & table classifier for pinned
+     * Lean 4.35.0 MinGW CRT (tlssup.o __dyn_tls_init / __dyn_tls_dtor + tlsthrd.o __mingw_TLScallback
+     * + empty .CRT$XD* table + 4-entry switch table + fninit;ret _fpreset). */
+    bool shape_ok = (imports_lean_init_shared && raw_len == 8 && zero_fill == 0 &&
+                     gs58_total == 0 && cb_count == 2);
+    if (!shape_ok) {
      return fail_cleanup("candidate PE has unsupported dynamic TLS callbacks/initializers (callbacks=%zu raw=%llu gs58=%zu)",
                          cb_count, (unsigned long long)raw_len, gs58_total);
+    }
+    char cb_err[256] = {};
+    if (!lpw_dev_verify_pinned_mingw_crt_tls_callbacks(buf, len, secs, nsec, nt, image_base, cb_table_rva, cb_vas, cb_err, sizeof(cb_err))) {
+     return fail_cleanup("candidate PE has unsupported dynamic TLS callbacks/initializers: %s", cb_err);
     }
    }
   }
  }
 
- /* 4. If candidate imports libInit_shared.dll, verify app-local SHA-256 fingerprint & non-local-exec TLS. */
+ /* 4. If candidate imports libInit_shared.dll, lock & verify app-local SHA-256 fingerprint,
+  *    zero local-exec TLS, and already-loaded process mapping identity. */
  if (imports_lean_init_shared) {
-  if (!lpw_dev_verify_pinned_init_shared_beside(wpath, error, cap)) {
+  if (!lpw_dev_verify_and_lock_pinned_init_shared(out_lock->cand_final_wpath, out_lock, error, cap)) {
    free(buf);
-   free(wpath);
+   lpw_dev_release_locked_module(out_lock);
    return false;
   }
  }
 
  free(buf);
- free(wpath);
  return true;
 }
 
+/* Post-load verification: confirm LoadLibraryExW actually mapped the exact locked file
+ * (same NTFS volume serial + file index + size + PE64 header fields) and that any loaded
+ * libInit_shared.dll mapping matches the pinned runtime headers. */
+static bool lpw_dev_verify_post_load_identity(const LpDevLockedModule *lm, const LpDevModule *mod, char *error, size_t cap) {
+ if (!lm || !mod || !mod->library) {
+  snprintf(error, cap, "post-load identity check missing module handle");
+  return false;
+ }
+ HMODULE hm = (HMODULE)mod->library;
+ wchar_t *loaded_wpath = lpw_dev_module_canonical_path(hm);
+ if (!loaded_wpath) {
+  snprintf(error, cap, "post-load candidate GetModuleFileNameW failed");
+  return false;
+ }
+ HANDLE lh = CreateFileW(loaded_wpath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+ free(loaded_wpath);
+ if (lh == INVALID_HANDLE_VALUE) {
+  snprintf(error, cap, "post-load candidate backing file unreadable");
+  return false;
+ }
+ BY_HANDLE_FILE_INFORMATION lfi = {};
+ bool got_fi = GetFileInformationByHandle(lh, &lfi) != 0;
+ CloseHandle(lh);
+ if (!got_fi || !lpw_dev_file_info_eq(lfi, lm->cand_fi)) {
+  snprintf(error, cap, "post-load candidate file identity mismatch (loaded different file than inspected)");
+  return false;
+ }
+ const uint8_t *base = (const uint8_t *)hm;
+ const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+ if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) {
+  snprintf(error, cap, "post-load candidate in-memory DOS header invalid");
+  return false;
+ }
+ const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+ if (nt->Signature != IMAGE_NT_SIGNATURE ||
+     nt->FileHeader.TimeDateStamp != lm->cand_timedatestamp ||
+     nt->FileHeader.NumberOfSections != lm->cand_num_sections ||
+     nt->OptionalHeader.SizeOfImage != lm->cand_size_of_image ||
+     nt->OptionalHeader.AddressOfEntryPoint != lm->cand_entry_rva) {
+  snprintf(error, cap, "post-load candidate in-memory PE64 header mismatch");
+  return false;
+ }
+ if (lm->imports_lean_init_shared) {
+  HMODULE rt_mod = nullptr;
+  if (!GetModuleHandleExW(0, L"libInit_shared.dll", &rt_mod) || !rt_mod) {
+   snprintf(error, cap, "post-load libInit_shared.dll mapping absent");
+   return false;
+  }
+  bool rt_identity_ok = true;
+  if (lm->rt_was_preloaded) {
+   rt_identity_ok = (rt_mod == lm->preloaded_rt_mod);
+  } else if (lm->has_rt_handle) {
+   wchar_t *rt_loaded_wpath = lpw_dev_module_canonical_path(rt_mod);
+   if (!rt_loaded_wpath) {
+    rt_identity_ok = false;
+   } else {
+    HANDLE rlh = CreateFileW(rt_loaded_wpath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    free(rt_loaded_wpath);
+    if (rlh == INVALID_HANDLE_VALUE) {
+     rt_identity_ok = false;
+    } else {
+     BY_HANDLE_FILE_INFORMATION rlfi = {};
+     rt_identity_ok = (GetFileInformationByHandle(rlh, &rlfi) != 0 && lpw_dev_file_info_eq(rlfi, lm->rt_fi));
+     CloseHandle(rlh);
+    }
+   }
+  }
+  const uint8_t *rbase = (const uint8_t *)rt_mod;
+  const IMAGE_DOS_HEADER *rdos = (const IMAGE_DOS_HEADER *)rbase;
+  bool rt_hdr_ok = false;
+  if (rt_identity_ok && rdos->e_magic == IMAGE_DOS_SIGNATURE && rdos->e_lfanew > 0) {
+   const IMAGE_NT_HEADERS64 *rnt = (const IMAGE_NT_HEADERS64 *)(rbase + rdos->e_lfanew);
+   rt_hdr_ok = (rnt->Signature == IMAGE_NT_SIGNATURE &&
+                rnt->FileHeader.TimeDateStamp == lm->rt_timedatestamp &&
+                rnt->FileHeader.NumberOfSections == lm->rt_num_sections &&
+                rnt->OptionalHeader.SizeOfImage == lm->rt_size_of_image &&
+                rnt->OptionalHeader.AddressOfEntryPoint == lm->rt_entry_rva);
+  }
+  FreeLibrary(rt_mod);
+  if (!rt_identity_ok) {
+   snprintf(error, cap, "post-load libInit_shared.dll file/handle identity mismatch");
+   return false;
+  }
+  if (!rt_hdr_ok) {
+   snprintf(error, cap, "post-load libInit_shared.dll in-memory PE64 header mismatch");
+   return false;
+  }
+ }
+ return true;
+}
+
+static bool lpw_dev_load_locked_module(const LpDevLockedModule *lm, LpDevModule *out, char *error, size_t cap) {
+ if (!lm || !lm->cand_load_utf8 || !out) {
+  snprintf(error, cap, "invalid locked candidate module state");
+  return false;
+ }
+ if (g_dev_between_inspect_and_load_hook) {
+  g_dev_between_inspect_and_load_hook(lm->cand_final_wpath, lm->rt_final_wpath, g_dev_between_inspect_and_load_ctx);
+ }
+ if (!lp_dev_module_load(lm->cand_load_utf8, out, error, cap)) return false;
+ if (!lpw_dev_verify_post_load_identity(lm, out, error, cap)) {
+  lp_dev_module_discard_uninitialized(out);
+  return false;
+ }
+ return true;
+}
+
+static bool lpw_dev_inspect_candidate_pe_tls(const char *path, char *error, size_t cap) {
+ LpDevLockedModule locked = {};
+ bool ok = lpw_dev_inspect_and_lock_candidate(path, &locked, error, cap);
+ lpw_dev_release_locked_module(&locked);
+ return ok;
+}
+
 static bool lpw_dev_load_module_checked(const char *path, LpDevModule *out, char *error, size_t cap) {
- if (!lpw_dev_inspect_candidate_pe_tls(path, error, cap)) return false;
- return lp_dev_module_load(path, out, error, cap) != 0;
+ LpDevLockedModule locked = {};
+ if (!lpw_dev_inspect_and_lock_candidate(path, &locked, error, cap)) return false;
+ bool ok = lpw_dev_load_locked_module(&locked, out, error, cap);
+ lpw_dev_release_locked_module(&locked);
+ return ok;
 }
 
 /* ---------- Per-generation isolated worker thread with bounded wait & ownership guards ---------- */
@@ -962,34 +1764,37 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
  if(app->epoch.reload==UINT32_MAX)HMR_REFUSE("reload epoch exhausted");
  if(dev_pinned_module_count>=LPW_DEV_MAX_PINNED_GENERATIONS)
   HMR_REFUSE("pinned native module budget exhausted (restart dev host)");
- wchar_t *wide=config_wide(path);WIN32_FILE_ATTRIBUTE_DATA facts={};
- if(!wide)HMR_REFUSE("invalid native module path");
- bool regular=GetFileAttributesExW(wide,GetFileExInfoStandard,&facts)!=0 && !(facts.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY);
- free(wide);uint64_t bytes=((uint64_t)facts.nFileSizeHigh<<32)|facts.nFileSizeLow;
- if(!regular||bytes>LPW_DEV_MAX_DLL_BYTES)HMR_REFUSE("native module file size bound");
- /* Fail-closed PE64/TLS/host-layout/import-fingerprint inspection BEFORE checkpointing or LoadLibraryExW. */
- if(!lpw_dev_inspect_candidate_pe_tls(path,error,cap)){
+ /* Open, lock (FILE_SHARE_READ only), and fail-closed inspect PE64/TLS/CRT-callback/import/loaded-runtime
+  * BEFORE checkpointing (hmr_save), LoadLibraryExW, or effect cancellation. Hold locks across hmr_save and load. */
+ LpDevLockedModule locked={};
+ if(!lpw_dev_inspect_and_lock_candidate(path,&locked,error,cap)){
   InterlockedExchange(&g_dev_admit_in_progress,0);
   return false;
  }
+ uint64_t bytes=((uint64_t)locked.cand_fi.nFileSizeHigh<<32)|locked.cand_fi.nFileSizeLow;
  const LpDevRuntimeApi *old=host_api(app);
  int32_t n=old->hmr_save(app->runtime_handle);
- if(n<0)HMR_REFUSE("live canonical checkpoint refused");
+ if(n<0){lpw_dev_release_locked_module(&locked);HMR_REFUSE("live canonical checkpoint refused");}
  uint8_t *checkpoint=(uint8_t *)malloc(n?(size_t)n:1);
- if(!checkpoint)HMR_REFUSE("checkpoint allocation refused");
+ if(!checkpoint){lpw_dev_release_locked_module(&locked);HMR_REFUSE("checkpoint allocation refused");}
  if(n){
   uintptr_t old_in=old->in_buf(app->runtime_handle);
-  if(!old_in){free(checkpoint);HMR_REFUSE("live input buffer unavailable");}
+  if(!old_in){free(checkpoint);lpw_dev_release_locked_module(&locked);HMR_REFUSE("live input buffer unavailable");}
   memcpy(checkpoint,(const void *)old_in,(size_t)n);
  }
  LpDevModule module={};
- if(!lp_dev_module_load(path,&module,error,cap)){free(checkpoint);InterlockedExchange(&g_dev_admit_in_progress,0);return false;}
+ bool loaded=lpw_dev_load_locked_module(&locked,&module,error,cap);
+ char *loaded_path_copy=loaded&&locked.cand_load_utf8?_strdup(locked.cand_load_utf8):nullptr;
+ lpw_dev_release_locked_module(&locked);
+ if(!loaded){free(loaded_path_copy);free(checkpoint);InterlockedExchange(&g_dev_admit_in_progress,0);return false;}
  int staging_slot=(dev_active_slot==0)?1:0;
- if(!lpw_dev_worker_start(staging_slot,module,path)){
+ if(!lpw_dev_worker_start(staging_slot,module,loaded_path_copy?loaded_path_copy:path)){
+  free(loaded_path_copy);
   lp_dev_module_unload(&module);
   free(checkpoint);
   HMR_REFUSE("failed to create candidate worker thread");
  }
+ free(loaded_path_copy);
  const LpDevRuntimeApi *cand_api=lpw_dev_worker_api_for(staging_slot);
  HostApp next={};next.runtime=cand_api;next.dev_staging=true;
  next.cfg=app->cfg;next.engine=app->engine;next.measurer=app->measurer;

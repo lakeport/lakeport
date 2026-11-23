@@ -357,6 +357,7 @@ cp -pr "${WIN_DIR}/runtime/crt-min" "${WIN_DIR}/runtime/lp2_win_msvc_compat.c" "
 cp -p "${SCRIPT_DIR}/lean/"*.lean "${STAGE}/lean/"
 cp -p "${SCRIPT_DIR}/driver/win32_conformance_driver.cpp" \
       "${SCRIPT_DIR}/driver/win32_hmr_negative_acceptance.cpp" \
+      "${SCRIPT_DIR}/driver/win32_hmr_loader_identity_probe.cpp" \
       "${SCRIPT_DIR}/driver/win32_host_tls_mismatch_probe.cpp" \
       "${SCRIPT_DIR}/driver/bad_abi_module.c" "${STAGE}/driver/"
 cp -pr "${SCRIPT_DIR}/driver/neg_fixtures" "${STAGE}/driver/"
@@ -534,6 +535,36 @@ env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
   driver/neg_fixtures/neg_unknown_rt_client.c obj/host/neg_unknown_rt_dep.lib \
   -Foobj/host/neg_unknown_rt_client.obj -Fedist/neg/neg_unknown_rt_client.dll
 
+# Build loader-identity negative fixtures: wrong-identity libInit_shared.dll (with matching import name),
+# matching-shape user TLS callback DLL, wrong-runtime consumer DLL, TOCTOU replacement marker DLL, and
+# real MinGW tlssup.o .CRT$XDB dynamic TLS constructor DLL.
+check_ram "cl loader-identity fixtures"
+mkdir -p obj/host/wrong_rt_tmp
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS \
+  driver/neg_fixtures/neg_wrong_init_shared.c -Foobj/host/neg_wrong_init_shared.obj \
+  -Feobj/host/wrong_rt_tmp/libInit_shared.dll -link -implib:obj/host/libInit_shared_stub.lib
+cp -f obj/host/wrong_rt_tmp/libInit_shared.dll dist/neg/neg_wrong_init_shared.dll
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+  driver/neg_fixtures/neg_tls_callback_matching_shape.c obj/host/libInit_shared_stub.lib \
+  -Foobj/host/neg_tls_callback_matching_shape.obj -Fedist/neg/neg_tls_callback_matching_shape.dll
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+  driver/neg_fixtures/neg_wrong_rt_consumer.c obj/host/libInit_shared_stub.lib \
+  -Foobj/host/neg_wrong_rt_consumer.obj -Fedist/neg/neg_wrong_rt_consumer.dll
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+  driver/neg_fixtures/neg_toctou_marker.c \
+  -Foobj/host/neg_toctou_marker.obj -Fedist/neg/neg_toctou_marker.dll
+check_ram "clang neg_mingw_xd_ctor.dll"
+"${CC}" --target=x86_64-w64-windows-gnu --sysroot="${TCW}" -isystem "${TCW}/include/clang" -I lakeport-host -fuse-ld=lld -shared -O2 \
+  -o dist/neg/neg_mingw_xd_ctor.dll driver/neg_fixtures/neg_mingw_xd_ctor.c \
+  "${TCW}/lib/lean/libInit_shared.dll.a" -lkernel32
+for f in neg_wrong_init_shared neg_tls_callback_matching_shape neg_wrong_rt_consumer neg_toctou_marker neg_mingw_xd_ctor; do
+  echo "INFO [NEG_DLL] ${f}.dll bytes=$(stat -c %s "dist/neg/${f}.dll") sha256=$(sha256sum "dist/neg/${f}.dll" | awk '{print $1}')"
+done
+
 # Build Windows host objects & conformance / negative acceptance drivers sequentially
 for f in lakeport-host/native/json_mini.c lakeport-desktop/linux/lp2_wire_native.c lakeport-desktop/linux/lpcss_native.c \
          lakeport-desktop/linux/lp_native_pure.c lakeport-desktop/linux/layout_native.c \
@@ -580,8 +611,9 @@ link_host_driver() {
 link_host_driver win32_conformance_driver driver/win32_conformance_driver.cpp
 link_host_driver win32_host_tls_mismatch_probe driver/win32_host_tls_mismatch_probe.cpp
 link_host_driver win32_hmr_negative_acceptance driver/win32_hmr_negative_acceptance.cpp
+link_host_driver win32_hmr_loader_identity_probe driver/win32_hmr_loader_identity_probe.cpp
 
-# Step C: Execute Gates 1, 2, 3 in ONE host PID, then host TLS mismatch probe, then negative acceptance + cap-16 suite
+# Step C: Execute Gates 1, 2, 3 in ONE host PID, then host TLS mismatch probe, then fresh-process loader identity probes, then negative acceptance + cap-16 suite
 WIN_W="$(cygpath -w "${W}")"
 ./dist/win32_conformance_driver.exe \
   "${WIN_W}\\bundle.lpcss" \
@@ -595,6 +627,20 @@ WIN_W="$(cygpath -w "${W}")"
 echo "INFO [PNG] conformance_frame.png bytes=$(stat -c %s dist/conformance_frame.png) sha256=$(sha256sum dist/conformance_frame.png | awk '{print $1}')"
 
 ./dist/win32_host_tls_mismatch_probe.exe "${WIN_W}\\dist\\gen1.lpdev.dll"
+
+./dist/win32_hmr_loader_identity_probe.exe wrong-preloaded \
+  "${WIN_W}\\bundle.lpcss" \
+  "${WIN_W}\\dist\\gen1.lpdev.dll" \
+  "${WIN_W}\\dist\\gen2.lpdev.dll" \
+  "${WIN_W}\\dist\\neg" \
+  "${WIN_W}\\staging_probe_wrong"
+
+./dist/win32_hmr_loader_identity_probe.exe fresh-unicode-and-reuse \
+  "${WIN_W}\\bundle.lpcss" \
+  "${WIN_W}\\dist\\gen1.lpdev.dll" \
+  "${WIN_W}\\dist\\gen2.lpdev.dll" \
+  "${WIN_W}\\dist\\neg" \
+  "${WIN_W}\\staging_probe_unicode"
 
 ./dist/win32_hmr_negative_acceptance.exe \
   "${WIN_W}\\bundle.lpcss" \
