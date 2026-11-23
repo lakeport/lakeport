@@ -9,7 +9,7 @@
   - **Zero** compile locks acquired; **zero** `/dev/shm` usage (including `TMPDIR`).
 - **Historical provenance preserved:** [`docs/implementation/linux-gtk-password-accessibility-acceptance.md`](linux-gtk-password-accessibility-acceptance.md) and all retained task artifacts under `~/.cache/lakeport/tasks/` were inspected read-only and left unmodified.
 - **Explicit proof vs runtime boundaries (preserved verbatim):**
-  - *Confirmed (source-proven):* defects directly established from reading the C/Python/shell sources and retained JSON/log artifacts.
+  - *Confirmed (source-confirmed):* defects directly established from reading the C/Python/shell sources and retained JSON/log artifacts.
   - *Inference / Policy nuance:* behavioral differences or design trade-offs where upstream GTK4 does not mandate one single rule (explicitly distinguished from defects).
   - *Unresolved / Unrun runtime:* all compiled C/ASan/UBSan/AT-SPI2 re-checks of the prepared C patch, physical IBus/Fcitx/CJK/Orca verification, and the final current-HEAD combined CLI build (`UNRUN`; prior 221 runs used borrowed prior CLI + 221 SDK closure + candidate host).
   - Lightweight Python/shell checks executed in this review cover **controlled-double policy gates, runner-script hygiene, syntax checks, and retained axiom-log replay only** — they do **not** establish C/GTK/ASan/AT-SPI2 runtime closure.
@@ -18,7 +18,7 @@
 
 ## 2. Challenge 1 — Delayed `gdk_clipboard_read_text_async`, Strong Ref, `paste_cancellable`, Request Epoch, Disposal, Handler Disconnection & Slot Identity
 
-### 2.1 Confirmed Defects (Source-Proven)
+### 2.1 Confirmed Defects (Confirmed by Source Inspection)
 
 1. **[High — Confirmed] `GtkWindow::destroy` + in-flight async paste UAF / dangling signal delivery to `HostApp *app`:**
    - **Call chain:** `lp_password_trigger_paste` (`packages/lakeport-desktop/linux/host/host_password_surface.inc:549-561`) passes `g_object_ref(self)` to `gdk_clipboard_read_text_async` using a single `self->paste_cancellable` that is cancelled **only** inside `lp_password_surface_dispose` (`host_password_surface.inc:899-903`).
@@ -48,7 +48,7 @@
 
 ## 3. Challenge 2 — Custom `snapshot` Caret Color & Style Semantics vs Ordinary `GtkText`
 
-### 3.1 Confirmed Defect (Source-Proven, Exact Bypassed Call Chain)
+### 3.1 Confirmed Defect (Confirmed by Source Inspection, Exact Bypassed Call Chain)
 
 - **[Medium — Confirmed] Authored/inherited CSS `caret-color` (including `caret-color: transparent`) is bypassed on `LpPasswordSurface`:**
   - **Call chain:** `host_sync_native_inputs` (`host_native_inputs.inc:639`) -> `host_native_input_apply_css` (`host_native_inputs.inc:325, 356, 363`) resolves `uint32_t caret = lp_style_resolve_caret_color(cs)` (parsed by `lpcss_native.c:28023` and inherited via `layout_native.c:490-491`) and emits `caret-color: rgba(%u,%u,%u,%.3f);` onto `inst->css_provider` for `.lp-native-input-<id>`.
@@ -66,7 +66,7 @@
 
 ## 4. Challenge 3 — Buffer Arithmetic, Secret Aliasing, Selection/Drag Bounds, IME Reset/Reentrancy & `syncing_layout`
 
-### 4.1 Confirmed Defects (Source-Proven)
+### 4.1 Confirmed Defects (Confirmed by Source Inspection)
 
 1. **[Medium — Confirmed] Broken reentrancy guard in `lp_password_on_click_pressed`:**
    - `host_password_surface.inc:701-706` takes `g_object_ref(self)` before `gtk_widget_grab_focus`, then checks `if (self->disposed)`. Because the local strong ref suppresses `dispose()` if Lean's `onFocus` handler unmounts/recreates the slot, `self->disposed` stays `FALSE` and the click handler continues mutating the detached widget. Must check `self->disposed || self->unrooted`.
@@ -194,3 +194,12 @@ test -s "$HOME/.cache/lakeport/tasks/linux-password-review-accept/pw-suite/evide
 python3 -m unittest -v packages/lakeport-desktop/tests/linux-compiled-conformance/test_password_accessibility_gate.py
 python3 -m unittest -v packages/lakeport-desktop/tests/linux-compiled-conformance/test_lean_axiom_policy.py
 ```
+
+
+## Parent review and integration
+
+The lightweight runner/policy changes were integrated as `7135b18a`. Parent rechecked the C/test patch digest (`acda9701541acaaa1db26e34d992620a66fe2b6bdd64615d65f91997cd32feb7`) and clean applicability without applying it. All eleven Python policy/runner groups and syntax checks for four shell runners pass in the integrated checkout. This does not execute the proposed C fixes.
+
+The callback teardown finding is conditional on a later completion reaching a live GLib loop after host teardown; the source establishes a lifetime hazard, not an observed sanitizer crash in this review. Prior live redaction evidence remains historical evidence for its exact revision. Broad Linux lifecycle acceptance is withheld until the prepared patch is compiled and challenged under plain/sanitized GTK and private-bus probes, current-221 conformance and actual-Lean HMR.
+
+The next local Linux wave should also challenge active native-input preedit during HMR and confirm complete candidate host/user-header dependency inventories. The current added receipt dictionaries hash the named host files; compiler dependency files or a verified include-tree inventory are needed before describing them as an exhaustive compilation-input closure. The existing compiler reservation remains with the combined CLI wave; the Linux lifecycle repair should run before the renderer tail-recursion wave once that reservation is released.
