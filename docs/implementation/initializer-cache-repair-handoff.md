@@ -18,7 +18,7 @@
 ### Committed Non-Lean Deliverables (Worktree)
 
 - `packages/lakeport-cli/tests/initializer_cache_fixtures.py`: Lightweight patch/ownership/shortcut audit, in-memory extraction + standalone Linux `sh -n` / POSIX `awk` verification of patched `appleInitTreeshakeShellLines`, 7-scenario differential C fixture corpus generator, 10-fixture cache-tamper corpus generator, and future guarded `--run-differential` runner.
-- `packages/lakeport-cli/tests/run_initializer_cache_wave.sh`: Disk-backed (`never /dev/shm`) runner supporting `--mode self-test` (lightweight) and `--mode full-wave` (for the parent's later guarded CLI compile/proof/runtime/differential wave).
+- `packages/lakeport-cli/tests/run_initializer_cache_wave.sh`: Disk-backed (`never /dev/shm`) runner supporting lightweight `--mode self-test`; the unverified `full-wave` path now refuses before mutation (see Section 5).
 - `docs/implementation/initializer-cache-repair-handoff.md`: This handoff note.
 
 ### Preserved Public APIs (Zero Caller Edits Required)
@@ -35,7 +35,7 @@ All existing public call sites (`WebBuild.lean`, `DesktopPackager.lean`, `IosPac
 
 ---
 
-## 2. Source Defects Repaired in the Lean Patch
+## 2. Proposed Source Repairs in the Uncompiled Lean Patch
 
 ### A. Strict Versioned Symbol-Graph Cache (`lakeport-symgraph/3` + `lakeport-symgraph-receipt/3`)
 - **Key identity (`SymGraphKeyInput` -> `computeSymGraphKey`)**: Canonical bijectively escaped, sentinel-delimited key preimage hashed to full 64-hex SHA-256 (no 24-char truncation). Binds schema, requested + `realPath`-resolved `nm` binary path, actual `nm` executable SHA-256 bytes, `nm` arguments (`-g -P`), `LC_ALL`, and ordered canonical `(tag, realPath, sha256)` archive specs.
@@ -74,8 +74,8 @@ All existing public call sites (`WebBuild.lean`, `DesktopPackager.lean`, `IosPac
 
 ## 3. Formal Scope, Proof Obligations & Explicit Trust Boundaries
 
-### What the Kernel Theorems in `WasmCache.lean` & `initializer_cache_admission_proofs.lean` Cover (UNRUN until compile wave)
-Standard Lean axioms only (zero `sorry`, `admit`, `native_decide`, `implemented_by`, `Lean.ofReduceBool`, `Lean.trustCompiler`):
+### Proposed Theorem Subjects (Kernel Checking Remains UNRUN)
+The source-only shortcut scan detects no `sorry`, `admit`, `native_decide`, `implemented_by`, `Lean.ofReduceBool`, `Lean.trustCompiler`. This is not a kernel or axiom-closure result. Intended subjects:
 1. **Bijective escaping & canonical key-preimage injectivity**:
    - `unescapeChars_escapeChars`, `unescapeField_escapeField`, `escapeChars_injective`, `escapeField_injective`, `escapeChars_no_delim`
    - `encodeKeyFieldsChars_injective`, `encodeKeyFields_injective`
@@ -89,7 +89,7 @@ Standard Lean axioms only (zero `sorry`, `admit`, `native_decide`, `implemented_
    - Concrete `rfl` witnesses: Wasm32, LLVM bitcode, ELF64 x86_64/AArch64 `ET_REL`, wrong `e_type` (`ET_EXEC`), wrong machine/class, truncation, stub receipt schema/key/target/hash/tool/header/flags/env/zero-sha rejections, and `parseMakeDepfileStrict` witnesses.
 
 ### Explicit Trust Boundaries (NOT Proved by Kernel Theorems)
-1. **SHA-256 collision resistance**: Theorems prove collision-freedom of the structured key preimage strings; collision resistance of finite 256-bit SHA-256 digests is an explicit cryptographic assumption, never asserted as injectivity.
+1. **SHA-256 collision resistance**: Proposed theorem statements concern collision-freedom of structured key preimage strings (kernel checking remains unrun); collision resistance of finite 256-bit SHA-256 digests is an explicit cryptographic assumption, never asserted as injectivity.
 2. **Unsigned local receipts**: Local `.receipt.json` files detect corruption, truncation, stale artifacts, target mismatches, and compiler/header drift; they do **not** cryptographically authenticate against hostile same-UID rewrites of both artifact and receipt.
 3. **External tools & C/linker/FFI semantics**: `llvm-nm`/`nm`, `emcc`/`clang`/`gcc`, linker archive resolution, and runtime initializer equivalence for arbitrary C/FFI side effects, initializer-only dependencies (scenario `02_initializer_only_dep_boundary`), source sibling order inside pruned aggregators (`03_sibling_order_and_reentrancy`), and opaque FFI hooks (`07_opaque_ffi_ctor_boundary`) are empirical boundaries gated by differential testing against `LAKEPORT_NO_INIT_TREESHAKE=1`.
 4. **Apple Mach-O boundary**: `appleInitTreeshakeShellLines` is a separate POSIX `sh` + `awk` implementation. Linux `sh -n` + POSIX `awk` verification checks syntax, determinism, and synthetic `.nm` fail-closed handling only — it is **not** macOS/Mach-O acceptance.
@@ -115,21 +115,56 @@ Standard Lean axioms only (zero `sorry`, `admit`, `native_decide`, `implemented_
 
 ---
 
-## 5. Exact Next Commands for the Parent's Guarded Combined Wave
+## 5. Parent Harness Review and Next Compiled Wave
 
-Once the active Linux compiler/GUI wave (`8a0b010b-bb87-4e05-b187-f8cc95bdb4cf`) settles, apply this patch (alongside the pending `Setup` review patch — zero file overlap!) and run:
+Parent integrated the non-Lean handoff as `664dca97`; the Lean patch remains
+unapplied. The original `full-wave` driver was not a verified compile driver:
+it redirected `XDG_CACHE_HOME` (and therefore compile-lock identity), referenced
+nonexistent `.build/lib` artifacts, had no per-launch resource admission, and
+checked only a forbidden-axiom denylist. It now refuses before patch application,
+output mutation or compilation. The combined CLI wave must supply a replacement
+using the actual retained `LAKEPORT_CLI_BUILD_DIR/olean` and `obj` outputs,
+canonical non-blocking compile locks, per-launch resource checks, strict complete
+axiom-subject/allowlist checking, and an observed source-bound CLI receipt.
+Neither that future build nor the proposed proofs are accepted by this handoff.
 
-```bash
-# 1. Verify clean application on the combined target tree
-git apply --check /home/ubuntu/.cache/lakeport/tasks/initializer-cache-repair-20261123/initializer-cache-lean-repair.patch
+The differential runner also previously allowed a PASS without `--awk-script`,
+compared only return codes for one category, and ignored trace differences in
+order/reentrancy and boundary scenarios. Parent repaired these paths: an existing
+planner is mandatory before outputs/compilers; exit status, stdout and stderr
+must match for all seven scenarios, and each reference fixture must exit zero; mismatch receipts say `ok: false` and return
+nonzero. A boundary label explains uncertainty and cannot exempt a mismatch.
+Direct C-corpus execution now uses the existing proof-audit resource guard,
+canonical non-blocking lock pair, bounded process-group execution, and a 2 GiB
+RSS limit before each subprocess. Nested output aliases cannot escape the owned
+task directory or resolve into shared memory.
 
-# 2. Run the guarded full verification wave (applies patch, builds CLI, checks proofs/axioms,
-#    runs Lean runtime tamper/drift IO tests, and runs the 7-case differential C corpus)
+Parent executed seven non-compiler regression groups in
+`packages/lakeport-cli/tests/test_initializer_cache_harness.py`, including missing
+planner rejection, equal-exit trace/order/stderr mismatches, all corpus categories,
+missing guarded entry, nested output escape, symlinked shared-memory scratch and
+full-wave refusal before mutation. Recording tool doubles are used for the corpus
+loop test; that test is not actual C or production planner execution.
+
+The lightweight self-test remains runnable:
+
+```sh
 packages/lakeport-cli/tests/run_initializer_cache_wave.sh \
-  --mode full-wave \
-  --apply-patch \
+  --mode self-test \
   --patch /home/ubuntu/.cache/lakeport/tasks/initializer-cache-repair-20261123/initializer-cache-lean-repair.patch \
-  --task-dir /home/ubuntu/.cache/lakeport/tasks/initializer-cache-repair-20261123
+  --task-dir /home/ubuntu/.cache/lakeport/tasks/initializer-parent-selftest
+python3 -m unittest discover -s packages/lakeport-cli/tests -p test_initializer_cache_harness.py -v
 ```
 
-Followed by a paired Wasm/native CLI differential build (`LAKEPORT_NO_INIT_TREESHAKE=1` vs. default pruned) once `lakeport` is rebuilt in that guarded wave.
+Parent's actual self-test receipt is retained under
+`/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/initializer-parent-selftest/`.
+It verifies extracted Linux shell/AWK handling and materializes uncompiled
+corpora. It does not execute the new Lean planner, test the real cache-hit paths,
+prove initializer-effect equivalence, or establish macOS/Wasm acceptance.
+
+After Linux releases its compiler wave, the required work remains: apply the
+non-overlapping Setup/cache patches in a prepared build checkout, compile/fix the
+actual CLI, kernel-check the proof subjects, run the production tamper/differential
+paths against the unpruned oracle, then capture the clean combined build and run
+isolated managed-SDK setup Tests 1–6. Preserve every refusal/mismatch and all
+historical receipts; do not turn boundary failures into optimization passes.

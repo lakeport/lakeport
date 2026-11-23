@@ -16,7 +16,7 @@ Modes:
          cache-tamper binary/TSV fixture corpus under `<out-dir>` (uncompiled).
       4. Emits `<out-dir>/self-test-receipt.json` with explicit `UNRUN` gates.
 
-  --run-differential --cc <cc> --ar <ar> --nm <nm> --out-dir <disk-dir> [--awk-script <path>]
+  --run-differential --cc <cc> --ar <ar> --nm <nm> --out-dir <disk-dir> --awk-script <path>
       FOR FUTURE GUARDED COMPILE/TEST WAVE ONLY (never invoked by --self-test):
       Compiles and runs the 7 differential C initializer fixtures comparing pruned vs
       unpruned behavior (side effects, sibling order, reentrancy, error propagation,
@@ -69,6 +69,15 @@ def assert_not_dev_shm(path: Path) -> None:
     for candidate in (raw, resolved):
         if candidate == "/dev/shm" or candidate.startswith("/dev/shm/"):
             raise ValueError(f"Refusing /dev/shm path: {path}")
+
+
+
+def owned_output_path(root: Path, path: Path) -> Path:
+    assert_not_dev_shm(path)
+    resolved_root, resolved = root.resolve(), path.resolve()
+    if resolved != resolved_root and resolved_root not in resolved.parents:
+        raise ValueError("output escapes owned task directory: " + str(path))
+    return path
 
 
 def sha256_file(path: Path) -> str:
@@ -308,7 +317,7 @@ def extract_patched_apple_shell_from_patch(repo_root: Path, patch_path: Path) ->
 
 
 def run_apple_awk_boundary_checks(repo_root: Path, patch_path: Path, out_dir: Path) -> Dict[str, object]:
-    awk_dir = out_dir / "apple-awk-fixtures"
+    awk_dir = owned_output_path(out_dir, out_dir / "apple-awk-fixtures")
     if awk_dir.exists():
         shutil.rmtree(awk_dir)
     awk_dir.mkdir(parents=True)
@@ -446,7 +455,7 @@ def materialize_differential_corpus(out_dir: Path) -> Dict[str, object]:
     Write the 7 self-contained C differential fixture scenarios to `<out_dir>/differential-corpus/`.
     Pure file generation in --self-test mode (NO C compiler invoked).
     """
-    corpus_dir = out_dir / "differential-corpus"
+    corpus_dir = owned_output_path(out_dir, out_dir / "differential-corpus")
     if corpus_dir.exists():
         shutil.rmtree(corpus_dir)
     corpus_dir.mkdir(parents=True)
@@ -809,7 +818,7 @@ void lp_trace(const char* event) {
 
 def materialize_cache_tamper_corpus(out_dir: Path) -> Dict[str, object]:
     """Write synthetic corrupt/valid symgraph & object-header byte fixtures for future runtime/CLI waves."""
-    tdir = out_dir / "cache-tamper-corpus"
+    tdir = owned_output_path(out_dir, out_dir / "cache-tamper-corpus")
     if tdir.exists():
         shutil.rmtree(tdir)
     tdir.mkdir(parents=True)
@@ -895,70 +904,124 @@ def run_self_test(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_differential_wave(args: argparse.Namespace) -> int:
+def require_awk_script(raw):
+    if not raw or not Path(raw).is_file():
+        raise ValueError("differential execution requires an existing --awk-script; no comparison is not a pass")
+    return Path(raw).resolve()
+
+
+def trace_matches(reference, optimized):
+    # Boundary labels explain a mismatch; they never exempt it from rejection.
+    return reference.returncode == 0 and (reference.returncode, reference.stdout, reference.stderr) == (
+        optimized.returncode, optimized.stdout, optimized.stderr)
+
+
+_WAVE_GUARD = None
+_WAVE_BASELINE = None
+_WAVE_ENV = None
+
+
+def guarded_run(cmd, *, check=False, capture_output=False, text=False):
+    if _WAVE_GUARD is None:
+        raise RuntimeError("compiler execution requires the guarded differential entry point")
+    _WAVE_GUARD.check_resource_guard(baseline_oom_kill=_WAVE_BASELINE,
+                                    disk_probe_dir=Path(_WAVE_ENV["TMPDIR"]))
+    result = _WAVE_GUARD.run_bounded([str(x) for x in cmd], env=_WAVE_ENV,
+                                    timeout_s=120, rss_limit_mb=2048)
+    completed = subprocess.CompletedProcess(cmd, result["rc"], result["stdout"], result["stderr"])
+    if result["killed_reason"]:
+        raise RuntimeError("bounded compiler/runtime refused: " + result["killed_reason"])
+    if check and completed.returncode:
+        raise subprocess.CalledProcessError(completed.returncode, cmd,
+                                            completed.stdout, completed.stderr)
+    return completed
+
+
+def run_differential_wave(args):
+    global _WAVE_GUARD, _WAVE_BASELINE, _WAVE_ENV
+    require_awk_script(args.awk_script)  # BEFORE any output creation or compiler launch.
+    out = Path(args.out_dir).resolve()
+    assert_not_dev_shm(out)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/proof-audit"))
+    import audit
+    audit.require_disk_backed_path(out)
+    resource = audit.check_resource_guard(baseline_oom_kill=None, disk_probe_dir=out)
+    with audit.acquire_compile_locks_nonblocking("initializer synthetic differential corpus"):
+        tmp = owned_output_path(out, out / "compiler-tmp")
+        tmp.mkdir(parents=True, exist_ok=True)
+        _WAVE_GUARD, _WAVE_BASELINE = audit, resource["cgroup_oom_kill"]
+        _WAVE_ENV = dict(os.environ, TMPDIR=str(tmp))
+        try:
+            return _run_differential_locked(args)
+        finally:
+            _WAVE_GUARD = _WAVE_BASELINE = _WAVE_ENV = None
+
+
+def _run_differential_locked(args: argparse.Namespace) -> int:
     """
     Execute the 7 differential C scenarios with a real host C compiler/ar/nm.
     INTENDED ONLY FOR THE PARENT'S FUTURE GUARDED COMPILE/TEST WAVE.
     """
     out_dir = Path(args.out_dir).resolve()
     assert_not_dev_shm(out_dir)
+    awk_script = require_awk_script(args.awk_script)
     corpus_info = materialize_differential_corpus(out_dir)
     corpus_dir = Path(str(corpus_info["corpus_dir"]))
     inc_dir = corpus_dir / "include"
     trace_c = corpus_dir / "trace_runtime.c"
-    awk_script = Path(args.awk_script).resolve() if args.awk_script else None
 
     results: List[Dict[str, object]] = []
     manifest = json.loads((corpus_dir / "manifest.json").read_text(encoding="utf-8"))
     for sc in manifest["scenarios"]:
         sid = sc["id"]
         sdir = corpus_dir / sid
-        build_dir = out_dir / "diff-build" / sid
+        build_dir = owned_output_path(out_dir, out_dir / "diff-build" / sid)
         if build_dir.exists():
             shutil.rmtree(build_dir)
         build_dir.mkdir(parents=True)
 
         # Compile trace runtime + app + lib objects
         trace_o = build_dir / "trace_runtime.o"
-        subprocess.run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(trace_c), "-o", str(trace_o)], check=True)
+        guarded_run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(trace_c), "-o", str(trace_o)], check=True)
         app_o = build_dir / "app.o"
-        subprocess.run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(sdir / "app.c"), "-o", str(app_o)], check=True)
+        guarded_run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(sdir / "app.c"), "-o", str(app_o)], check=True)
 
         lib_objs: List[Path] = []
         for cfile in sorted(sdir.glob("lib_*.c")):
             ofile = build_dir / (cfile.stem + ".o")
-            subprocess.run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(cfile), "-o", str(ofile)], check=True)
+            guarded_run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(cfile), "-o", str(ofile)], check=True)
             lib_objs.append(ofile)
 
         lib_a = build_dir / "libfixture.a"
-        subprocess.run([args.ar, "rcs", str(lib_a)] + [str(o) for o in lib_objs], check=True)
+        guarded_run([args.ar, "rcs", str(lib_a)] + [str(o) for o in lib_objs], check=True)
 
         # Unpruned reference binary (equivalent to LAKEPORT_NO_INIT_TREESHAKE=1)
         unpruned_bin = build_dir / "unpruned"
-        subprocess.run(
+        guarded_run(
             [args.cc, str(app_o), str(trace_o), str(lib_a), "-o", str(unpruned_bin)],
             check=True,
         )
-        unpruned_run = subprocess.run([str(unpruned_bin)], capture_output=True, text=True)
+        unpruned_run = guarded_run([str(unpruned_bin)], capture_output=True, text=True)
 
         entry: Dict[str, object] = {
             "id": sid,
             "category": sc["category"],
             "unpruned_exit": unpruned_run.returncode,
             "unpruned_stdout": unpruned_run.stdout,
+            "unpruned_stderr": unpruned_run.stderr,
         }
 
-        if awk_script and awk_script.is_file():
+        if awk_script.is_file():
             nm_dir = build_dir / "nm"
             nm_dir.mkdir()
-            nm_app = subprocess.run([args.nm, "-g", "-P", str(app_o), str(trace_o)], capture_output=True, text=True, check=True)
-            nm_lib = subprocess.run([args.nm, "-g", "-P", str(lib_a)], capture_output=True, text=True, check=True)
+            nm_app = guarded_run([args.nm, "-g", "-P", str(app_o), str(trace_o)], capture_output=True, text=True, check=True)
+            nm_lib = guarded_run([args.nm, "-g", "-P", str(lib_a)], capture_output=True, text=True, check=True)
             (nm_dir / "app.nm").write_text(nm_app.stdout, encoding="utf-8")
             (nm_dir / "fw.nm").write_text(nm_lib.stdout, encoding="utf-8")
             (nm_dir / "std.nm").write_text("dummy_std.o:\n_dummy_std T 0 4\n", encoding="utf-8")
             (nm_dir / "init.nm").write_text("dummy_init.o:\n_initialize_Init_Core T 0 4\n", encoding="utf-8")
             (nm_dir / "leanrt.nm").write_text("dummy_rt.o:\n_lean_mark_mt T 0 4\n", encoding="utf-8")
-            gen = subprocess.run(
+            gen = guarded_run(
                 ["awk", "-v", f"dir={nm_dir}", "-f", str(awk_script), "/dev/null"],
                 capture_output=True,
                 text=True,
@@ -967,25 +1030,28 @@ def run_differential_wave(args: argparse.Namespace) -> int:
             stub_c = build_dir / "init_treeshake.c"
             stub_o = build_dir / "init_treeshake.o"
             stub_c.write_text(gen.stdout, encoding="utf-8")
-            subprocess.run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(stub_c), "-o", str(stub_o)], check=True)
+            guarded_run([args.cc, "-O1", f"-I{inc_dir}", "-c", str(stub_c), "-o", str(stub_o)], check=True)
             pruned_bin = build_dir / "pruned"
-            subprocess.run(
+            guarded_run(
                 [args.cc, str(app_o), str(trace_o), str(stub_o), str(lib_a), "-o", str(pruned_bin)],
                 check=True,
             )
-            pruned_run = subprocess.run([str(pruned_bin)], capture_output=True, text=True)
+            pruned_run = guarded_run([str(pruned_bin)], capture_output=True, text=True)
             entry["pruned_exit"] = pruned_run.returncode
             entry["pruned_stdout"] = pruned_run.stdout
+            entry["pruned_stderr"] = pruned_run.stderr
             entry["exit_matches"] = pruned_run.returncode == unpruned_run.returncode
-            if sc["category"] == "must_match_pruned_vs_unpruned" and pruned_run.returncode != unpruned_run.returncode:
-                raise AssertionError(f"Differential exit mismatch on {sid}: {entry}")
+            entry["trace_matches"] = trace_matches(unpruned_run, pruned_run)
+            entry["unpruned_sha256"] = sha256_file(unpruned_bin)
+            entry["pruned_sha256"] = sha256_file(pruned_bin)
 
         results.append(entry)
 
     out_receipt = out_dir / "differential-wave-receipt.json"
-    out_receipt.write_text(json.dumps({"results": results}, indent=2) + "\n", encoding="utf-8")
-    print(f"PASS: differential wave completed ({len(results)} scenarios, receipt: {out_receipt})")
-    return 0
+    ok = len(results) == 7 and all(r.get("trace_matches") is True for r in results)
+    out_receipt.write_text(json.dumps({"ok": ok, "scope": "synthetic C corpus via extracted Apple AWK, not production Lean planner/Wasm", "results": results}, indent=2) + "\n", encoding="utf-8")
+    print(f"{'PASS' if ok else 'FAIL'}: differential wave compared {len(results)} scenarios; receipt: {out_receipt}")
+    return 0 if ok else 1
 
 
 def main() -> int:
@@ -998,7 +1064,7 @@ def main() -> int:
     parser.add_argument("--cc", default="cc", help="C compiler for --run-differential")
     parser.add_argument("--ar", default="ar", help="Archiver for --run-differential")
     parser.add_argument("--nm", default="nm", help="Symbol lister for --run-differential")
-    parser.add_argument("--awk-script", help="Optional treeshake.awk path for --run-differential")
+    parser.add_argument("--awk-script", help="Required treeshake.awk path for --run-differential")
     args = parser.parse_args()
 
     if args.self_test:
