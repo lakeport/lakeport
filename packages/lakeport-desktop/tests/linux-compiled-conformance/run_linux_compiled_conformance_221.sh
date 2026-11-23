@@ -364,10 +364,10 @@ dbus-run-session -- bash -euo pipefail -c '
 echo "=== [7/7] Writing Current-221 Component Acceptance Receipt ==="
 python3 - "$TASK" "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$OVERLAY_221" "$CLI_BIN" \
   "$APP_C" "$ROOT_C" "$BUNDLE_LPCSS" "$APP_LP" "$APP_CSS" "$L/layout_native.c" \
-  "$PROOF_LOG" "$APP_BIN" "$CANDIDATE_SO" "$INPROC_BIN" <<'PY'
+  "$PROOF_LOG" "$APP_BIN" "$CANDIDATE_SO" "$INPROC_BIN" "$L" "$FIXTURE_DIR" <<'PY'
 import hashlib, json, pathlib, sys
 (task, rcpt, arch, ovl, cli, app_c, root_c, lpcss, app_lp, app_css, layout_c,
- proof_log, app_bin, cand_so, inproc_bin) = [pathlib.Path(x) for x in sys.argv[1:]]
+ proof_log, app_bin, cand_so, inproc_bin, linux_dir, fixture_dir) = [pathlib.Path(x) for x in sys.argv[1:]]
 
 def sha256(p: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -375,6 +375,20 @@ def sha256(p: pathlib.Path) -> str:
         for ch in iter(lambda: f.read(1 << 20), b""):
             h.update(ch)
     return h.hexdigest()
+
+host_sources = {
+    "lakeport_linux_host.c": linux_dir / "lakeport_linux_host.c",
+    "host/host_state.h": linux_dir / "host" / "host_state.h",
+    "host/host_password_surface.inc": linux_dir / "host" / "host_password_surface.inc",
+    "host/host_native_inputs.inc": linux_dir / "host" / "host_native_inputs.inc",
+    "host/host_frame_pipeline.inc": linux_dir / "host" / "host_frame_pipeline.inc",
+    "host/host_a11y.inc": linux_dir / "host" / "host_a11y.inc",
+    "host/host_gestures.inc": linux_dir / "host" / "host_gestures.inc",
+    "dev_hmr.inc": linux_dir / "dev_hmr.inc",
+    "linux_compiled_inproc_conformance_test.c": fixture_dir / "linux_compiled_inproc_conformance_test.c",
+    "drive_linux_gtk_e2e.py": fixture_dir / "drive_linux_gtk_e2e.py",
+    "verify_lean_axioms.py": fixture_dir / "verify_lean_axioms.py",
+}
 
 e2e = json.loads((task / "evidence" / "e2e_summary.json").read_text())
 screenshots = {}
@@ -403,6 +417,7 @@ receipt = {
         "layout_native_c": sha256(layout_c),
         "proof_axioms_221_log": sha256(proof_log),
     },
+    "host_sources_sha256": {k: sha256(p) for k, p in host_sources.items()},
     "outputs_sha256": {
         "lakeport_linux_conformance_app_221": sha256(app_bin),
         "candidate_app_221_lpdev_so": sha256(cand_so),

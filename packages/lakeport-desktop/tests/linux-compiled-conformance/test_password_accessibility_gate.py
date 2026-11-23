@@ -250,6 +250,11 @@ class DeepPasswordGateTests(unittest.TestCase):
             with self.subTest(bad_payload=bad_payload), self.assertRaises(AssertionError):
                 require_redacted_events(ev, ['Secr3t!', 'é秘密🔐!'])
 
+        for missing_payload in [None, '', '•']:
+            ev = [{'type': 'object:text-changed:insert', 'detail1': 0, 'detail2': 3, 'any_data': missing_payload}]
+            with self.subTest(missing_payload=missing_payload), self.assertRaisesRegex(AssertionError, 'unverifiable payload'):
+                require_redacted_events(ev, 'Secr3t!')
+
         with self.assertRaisesRegex(AssertionError, 'insert'):
             require_redacted_events([], 'Secr3t!', require_insert=True)
         with self.assertRaisesRegex(AssertionError, 'delete'):
@@ -259,6 +264,14 @@ class DeepPasswordGateTests(unittest.TestCase):
                 require_insert=True,
                 require_delete=True,
             )
+
+    def test_runner_script_log_and_source_manifest_hygiene(self):
+        # Lightweight runner-script check only (not C/GTK/AT-SPI runtime proof).
+        runner = Path(__file__).resolve().parents[2] / 'linux' / 'tests' / 'run_password_accessibility_tests.sh'
+        text = runner.read_text()
+        self.assertIn('test_password_accessibility_gate.py" 2>&1', text)
+        self.assertIn('"$L/host/host_frame_pipeline.inc"', text)
+        self.assertIn('"$L/dev_hmr.inc"', text)
 
 
 if __name__ == '__main__': unittest.main()

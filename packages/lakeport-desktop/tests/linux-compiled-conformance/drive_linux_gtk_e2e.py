@@ -349,6 +349,13 @@ def require_redacted_text_changed_events(
         elif "delete" in etype:
             delete_count += 1
         payload = ev.get("any_data")
+        detail2 = ev.get("detail2")
+        if isinstance(detail2, int) and detail2 > 0:
+            if not isinstance(payload, str) or len(payload) != detail2:
+                raise AssertionError(
+                    f"AT-SPI {etype} reported detail2={detail2} with unverifiable payload "
+                    f"(type={type(payload).__name__}, len={len(payload) if isinstance(payload, str) else 'n/a'})"
+                )
         if payload is not None:
             if not isinstance(payload, str):
                 payload = str(payload)

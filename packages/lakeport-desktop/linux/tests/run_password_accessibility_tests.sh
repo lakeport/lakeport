@@ -63,7 +63,7 @@ echo "=== [1/5] Resource Guard Check ==="
 check_guard "preflight"
 
 echo "=== [2/5] Pure-Python Password Confidentiality Gate Self-Test ==="
-python3 -m unittest -v "$CONFORMANCE_DIR/test_password_accessibility_gate.py" \
+python3 -m unittest -v "$CONFORMANCE_DIR/test_password_accessibility_gate.py" 2>&1 \
   | tee "$TASK/evidence/python_gate_unittest.log"
 
 echo "=== [3/5] Compiling Host-Only Password Accessibility Suite (plain + ASan/UBSan, 1 job at a time) ==="
@@ -194,21 +194,21 @@ dbus-run-session -- bash -euo pipefail -c '
 
   echo "--- [4a] Plain in-process heading + LpPasswordSurface + transition test ---"
   check_guard "inproc-plain"
-  timeout 45 "'"$TASK"'/build/password_accessibility_test_plain" \
+  timeout 45 "'"$TASK"'/build/password_accessibility_test_plain" 2>&1 \
     | tee "'"$TASK"'/evidence/inproc_plain.log"
 
   echo "--- [4b] Plain external private-bus AT-SPI2 transition/event/redaction probe ---"
   check_guard "atspi-probe-plain"
   timeout 60 python3 -u "'"$L"'/tests/probe_password_atspi.py" \
     --bin "'"$TASK"'/build/password_accessibility_test_plain" \
-    --out-json "'"$TASK"'/evidence/atspi_probe_plain.json" \
+    --out-json "'"$TASK"'/evidence/atspi_probe_plain.json" 2>&1 \
     | tee "'"$TASK"'/evidence/atspi_probe_plain.log"
 
   echo "--- [4c] ASan/UBSan in-process heading + LpPasswordSurface + transition test ---"
   check_guard "inproc-sanitized"
   ASAN_OPTIONS="detect_leaks='"$DETECT_LEAKS"':abort_on_error=1" \
   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
-    timeout 60 "'"$TASK"'/build/password_accessibility_test_sanitized" \
+    timeout 60 "'"$TASK"'/build/password_accessibility_test_sanitized" 2>&1 \
     | tee "'"$TASK"'/evidence/inproc_sanitized.log"
 
   echo "--- [4d] ASan/UBSan external private-bus AT-SPI2 transition/event/redaction probe ---"
@@ -217,7 +217,7 @@ dbus-run-session -- bash -euo pipefail -c '
   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
     timeout 75 python3 -u "'"$L"'/tests/probe_password_atspi.py" \
     --bin "'"$TASK"'/build/password_accessibility_test_sanitized" \
-    --out-json "'"$TASK"'/evidence/atspi_probe_sanitized.json" \
+    --out-json "'"$TASK"'/evidence/atspi_probe_sanitized.json" 2>&1 \
     | tee "'"$TASK"'/evidence/atspi_probe_sanitized.log"
 '
 
@@ -227,10 +227,13 @@ sha256sum \
   "$L/host/host_state.h" \
   "$L/host/host_password_surface.inc" \
   "$L/host/host_native_inputs.inc" \
+  "$L/host/host_frame_pipeline.inc" \
   "$L/host/host_a11y.inc" \
   "$L/host/host_gestures.inc" \
+  "$L/dev_hmr.inc" \
   "$L/tests/password_accessibility_test.c" \
   "$L/tests/probe_password_atspi.py" \
+  "$L/tests/run_password_accessibility_tests.sh" \
   "$CONFORMANCE_DIR/drive_linux_gtk_e2e.py" \
   "$CONFORMANCE_DIR/test_password_accessibility_gate.py" \
   | tee "$TASK/evidence/source-sha256.txt"

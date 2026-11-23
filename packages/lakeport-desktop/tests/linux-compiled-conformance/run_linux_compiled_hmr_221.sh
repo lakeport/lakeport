@@ -418,6 +418,11 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.1
 done
+if [ ! -S "/tmp/.X11-unix/X${PICK_DISPLAY#:}" ]; then
+  echo "FATAL: Xvfb failed to start on $PICK_DISPLAY" >&2
+  cat "$TASK/evidence/xvfb.log" >&2 || true
+  exit 1
+fi
 
 export DISPLAY="$PICK_DISPLAY"
 export GDK_BACKEND=x11
@@ -429,24 +434,41 @@ export GALLIUM_NUM_THREADS=1
 export LP_NUM_THREADS=1
 export MESA_GLTHREAD=false
 export LIBGL_ALWAYS_SOFTWARE=1
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
 
 dbus-run-session -- bash -euo pipefail -c '
   timeout 60 "'"$TEST_BIN"'" \
     "'"$TASK/build/gen1/bundle.lpcss"'" \
     "'"$BAD_SO"'" \
-    "'"$GEN2_SO"'" \
+    "'"$GEN2_SO"'" 2>&1 \
     | tee "'"$TASK/evidence/hmr_inproc_221.log"'"
 '
 
-python3 - "$TASK" "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$GEN2_SO" "$BAD_SO" "$TEST_BIN" <<'PY'
+python3 - "$TASK" "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$OVERLAY_221" "$CLI_BIN" \
+  "$L/layout_native.c" "$GEN2_SO" "$BAD_SO" "$TEST_BIN" "$L" "$FIXTURE_DIR" <<'PY'
 import hashlib, json, pathlib, sys
-task, rcpt, arch, gen2_so, bad_so, test_bin = [pathlib.Path(x) for x in sys.argv[1:]]
+(task, rcpt, arch, ovl, cli, layout_c, gen2_so, bad_so, test_bin,
+ linux_dir, fixture_dir) = [pathlib.Path(x) for x in sys.argv[1:]]
 def sha256(p: pathlib.Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as f:
         for ch in iter(lambda: f.read(1 << 20), b""):
             h.update(ch)
     return h.hexdigest()
+
+host_sources = {
+    "lakeport_linux_host.c": linux_dir / "lakeport_linux_host.c",
+    "host/host_state.h": linux_dir / "host" / "host_state.h",
+    "host/host_password_surface.inc": linux_dir / "host" / "host_password_surface.inc",
+    "host/host_native_inputs.inc": linux_dir / "host" / "host_native_inputs.inc",
+    "host/host_frame_pipeline.inc": linux_dir / "host" / "host_frame_pipeline.inc",
+    "host/host_a11y.inc": linux_dir / "host" / "host_a11y.inc",
+    "host/host_gestures.inc": linux_dir / "host" / "host_gestures.inc",
+    "dev_hmr.inc": linux_dir / "dev_hmr.inc",
+    "linux_compiled_hmr_inproc_test.c": fixture_dir / "linux_compiled_hmr_inproc_test.c",
+    "verify_lean_axioms.py": fixture_dir / "verify_lean_axioms.py",
+}
 
 receipt = {
     "schema": "lakeport.linux-compiled-hmr-221/1",
@@ -455,10 +477,14 @@ receipt = {
     "inputs_sha256": {
         "closure_221_receipt_json": sha256(rcpt),
         "libComponentEntry2Closure_linux_a_221": sha256(arch),
+        "toolchain_overlay_221_json": sha256(ovl),
+        "borrowed_prior_cli_bin": sha256(cli),
+        "layout_native_c": sha256(layout_c),
         "hmr_axioms_gen1_log": sha256(task / "evidence" / "hmr_axioms_gen1.log"),
         "hmr_axioms_gen2_log": sha256(task / "evidence" / "hmr_axioms_gen2.log"),
         "hmr_axioms_bad_log": sha256(task / "evidence" / "hmr_axioms_bad.log"),
     },
+    "host_sources_sha256": {k: sha256(p) for k, p in host_sources.items()},
     "outputs_sha256": {
         "linux_compiled_hmr_inproc_test_221": sha256(test_bin),
         "gen2_lpdev_so": sha256(gen2_so),
