@@ -447,4 +447,3 @@ else
   cleanup_lock
   trap - EXIT
 fi
-
