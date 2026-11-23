@@ -241,13 +241,10 @@ if ! "${SCRIPT_DIR}/build_windows_runtime.sh" --check >/dev/null 2>&1; then
 fi
 
 if [[ "${DEV_MODULE}" == 1 ]]; then
-  # Original archives are read-only inputs. Suppress only COFF dllexport tokens
-  # in an owned copy, retaining all machine code/data/relocations and CRT options.
+  # Windows dev modules link against the unmodified pinned Lean 4.35.0
+  # libInit_shared.dll.a (proper Windows _tls_index TLS, zero local-exec TLS,
+  # zero static libc++ FlsAlloc pinning). Stage the runtime cache manifest for receipts.
   "${SSH[@]}" "cat '${REMOTE_CACHE}/manifest.json'" > "${STAGE}/runtime/windows-runtime-manifest.json"
-  "${SSH[@]}" "cat '${REMOTE_TC}/lib/lean/libleanrt.a'" > "${STAGE}/runtime/libleanrt-input.a"
-  python3 "${SCRIPT_DIR}/private_module_archive.py" "${STAGE}/runtime/libleanrt-input.a" \
-    "${STAGE}/runtime/libleanrt-module.a" "${STAGE}/runtime/windows-runtime-manifest.json"
-  rm "${STAGE}/runtime/libleanrt-input.a"
 fi
 python3 "${SCRIPT_DIR}/host_source_pins.py" "${STAGE}" "${REPO_ROOT}" \
   "${LAKEPORT_WIN_SOURCE_DIR:-${SCRIPT_DIR}}" "${LAKEPORT_WIN_PLUGIN_DIR:-}" > "${STAGE}/host-source-pins.json"
@@ -374,21 +371,28 @@ t_compile=$(( $(date +%s) - t0 ))
 DEV_HOST_OBJS=()
 if [[ "${DEV_MODULE}" == 1 ]]; then
   "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" -c lakeport-host/native/dev/module_loader.c -o obj/module_loader.o
-  "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" -c lakeport-host/native/dev/runtime_module.c -o obj/runtime_module.o
+  "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" -DLP_DEV_MODULE_BUILD=1 -c lakeport-host/native/dev/runtime_module.c -o obj/runtime_module.o
   DEV_HOST_OBJS+=(obj/module_loader.o)
-  "${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -shared -pthread -Wl,--gc-sections,--exclude-all-symbols -s \
+  "${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -shared -Wl,--gc-sections,--exclude-all-symbols -s \
     -o "dist/windows/${EXE_NAME}.lpdev.dll" obj/runtime_module.o obj/lakeport_runtime.o obj/lp2_win_msvc_compat.o obj/app/*.o \
     "${CACHEW}/libComponentEntry2Closure.a" "${CACHEW}/libStd.a" \
-    -Wl,--start-group "${TCW}/lib/lean/libInit.a" runtime/libleanrt-module.a -Wl,--end-group \
-    -L "${TCW}/lib" -lc++ -lc++abi -lunwind -luv -lgmp \
-    -lpsapi -luser32 -ladvapi32 -liphlpapi -luserenv -lws2_32 -ldbghelp -lole32 -lshell32 -lgdi32 -lbcrypt -licu -lm \
+    "${TCW}/lib/lean/libInit_shared.dll.a" \
     -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lvcruntime \
     "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a" "${TCW}/lib/libmingwex.a"
   "${DUMPBIN}" //exports "dist/windows/${EXE_NAME}.lpdev.dll" > module-exports.txt
   mapfile -t DEV_EXPORTS < <(awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9A-F]+$/ && $3 ~ /^[0-9A-F]+$/ {print $4}' module-exports.txt)
   [[ "${#DEV_EXPORTS[@]}" == 1 && "${DEV_EXPORTS[0]}" == lp_dev_module_api ]] || { cat module-exports.txt;echo "FATAL native module export isolation";exit 1; }
   echo "DEV_MODULE bytes=$(stat -c %s "dist/windows/${EXE_NAME}.lpdev.dll") sha256=$(sha256sum "dist/windows/${EXE_NAME}.lpdev.dll" | awk '{print $1}')"
-  cp runtime/libleanrt-module.receipt.json dist/windows/module-archive-rewrite.json
+  cat > dist/windows/module-runtime-link.json <<MJSON
+{
+  "schema": "lakeport.windows-dev-module-runtime/1",
+  "runtime_link": "pinned_libInit_shared",
+  "tls_model": "windows_pe_tls_index",
+  "libinit_shared_dll_sha256": "$(sha256sum "${TC}/bin/libInit_shared.dll" | awk '{print $1}')",
+  "libinit_shared_dll_bytes": $(stat -c %s "${TC}/bin/libInit_shared.dll"),
+  "libinit_shared_import_lib_sha256": "$(sha256sum "${TC}/lib/lean/libInit_shared.dll.a" | awk '{print $1}')"
+}
+MJSON
 fi
 
 t1=$(date +%s)
@@ -422,8 +426,8 @@ echo "SUBSYSTEM $("${DUMPBIN}" //headers "${EXE}" | grep -i 'subsystem (' | head
 bash runtime/stage_msvc_runtime.sh "${EXE}" dist/windows "${REDIST}" "${DUMPBIN}"
 cp dist/windows/runtime-dependencies.tsv dist/windows/executable-runtime-dependencies.tsv
 if [[ "${DEV_MODULE}" == 1 ]]; then
-  # The module has the same pinned C/UCRT boundary, but audit its own transitive imports.
-  bash runtime/stage_msvc_runtime.sh "dist/windows/${EXE_NAME}.lpdev.dll" dist/windows "${REDIST}" "${DUMPBIN}" > module-imports.txt
+  # Audit transitive imports and stage pinned app-local libInit_shared.dll + VC redistributables.
+  bash runtime/stage_msvc_runtime.sh "dist/windows/${EXE_NAME}.lpdev.dll" dist/windows "${REDIST}" "${DUMPBIN}" "${TC}/bin" > module-imports.txt
   sed 's/^/MODULE_/' module-imports.txt
   cp dist/windows/runtime-dependencies.tsv dist/windows/module-runtime-dependencies.tsv
   cat dist/windows/executable-runtime-dependencies.tsv dist/windows/module-runtime-dependencies.tsv | LC_ALL=C sort -u > dist/windows/runtime-dependencies.tsv
@@ -539,9 +543,10 @@ from pathlib import Path
 module=Path(sys.argv[1]);receipt=Path(sys.argv[2]);data=json.loads(receipt.read_text())
 data['dev_module']={'schema':'lakeport.dev-native-module/1','platform':'windows','moduleAbi':2,
  'path':str(module),'sha256':hashlib.sha256(module.read_bytes()).hexdigest(),'bytes':module.stat().st_size,
- 'exports':['lp_dev_module_api'],'isolation':'private app/instance/static Lean runtime; byte-only C API',
- 'reclamation':'initialized libraries retained until exit; bounded attempts/bytes',
- 'archive_rewrite':json.loads((module.parent/'module-archive-rewrite.json').read_text())}
+ 'exports':['lp_dev_module_api'],
+ 'isolation':'private app/Std/Entry2Closure/instance registry; shared pinned Lean 4.35.0 libInit_shared.dll (_tls_index TLS); byte-only C API',
+ 'reclamation':'genuine FreeLibrary unload (zero local-exec TLS, zero static libc++ FlsAlloc); bounded pinned-generation cap=16 if OS pins',
+ 'runtime_link':json.loads((module.parent/'module-runtime-link.json').read_text())}
 receipt.write_text(json.dumps(data,indent=2)+'\n')
 PY_MODULE
 fi

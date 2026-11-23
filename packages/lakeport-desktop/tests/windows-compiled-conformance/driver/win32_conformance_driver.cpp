@@ -335,8 +335,20 @@ int main(int argc, char **argv) {
     const std::string staged_bad_abi = staging_dir + "\\bad_abi.lpdev.dll";
     const std::string staged_gen1_rebound = staging_dir + "\\gen1_rebound.lpdev.dll";
     const std::string manifest_path = staging_dir + "\\current.json";
+    std::string init_shared_src = gen1_src;
+    {
+        size_t sl = init_shared_src.find_last_of("/\\");
+        if (sl != std::string::npos) {
+            init_shared_src.resize(sl + 1);
+            init_shared_src += "libInit_shared.dll";
+        } else {
+            init_shared_src = "libInit_shared.dll";
+        }
+    }
+    const std::string staged_init_shared = staging_dir + "\\libInit_shared.dll";
 
     check_true(CopyFileA(css_src.c_str(), staged_css.c_str(), FALSE) != 0, "SETUP", "stage bundle.lpcss");
+    check_true(CopyFileA(init_shared_src.c_str(), staged_init_shared.c_str(), FALSE) != 0, "SETUP", "stage app-local pinned libInit_shared.dll");
     check_true(CopyFileA(gen1_src.c_str(), staged_gen1_init.c_str(), FALSE) != 0, "SETUP", "stage gen1 initial DLL");
     check_true(CopyFileA(gen2_src.c_str(), staged_gen2.c_str(), FALSE) != 0, "SETUP", "stage gen2 DLL");
     check_true(CopyFileA(bad_restore_src.c_str(), staged_bad_restore.c_str(), FALSE) != 0, "SETUP", "stage bad_restore DLL");
@@ -363,8 +375,8 @@ int main(int argc, char **argv) {
     char load_err[256] = {};
     LpDevModule init_mod = {};
     check_true(
-        lp_dev_module_load(staged_gen1_init.c_str(), &init_mod, load_err, sizeof(load_err)) != 0,
-        "GATE1", "load actual compiled-Lean Gen1 PE DLL via module_loader.c");
+        lpw_dev_load_module_checked(staged_gen1_init.c_str(), &init_mod, load_err, sizeof(load_err)),
+        "GATE1", "load actual compiled-Lean Gen1 PE DLL via checked PE/TLS guard + module_loader.c");
 
     HostApp *app = (HostApp *)calloc(1, sizeof(HostApp));
     check_true(app != nullptr, "GATE1", "allocate HostApp");
@@ -1066,9 +1078,8 @@ int main(int argc, char **argv) {
         bool unmapped = (GetModuleHandleA(staged_bad_restore.c_str()) == nullptr);
         bool deleted = (DeleteFileA(staged_bad_restore.c_str()) != 0);
         check_true((dev_unloaded_module_count + dev_pinned_module_count) == retired_before_br + 1 &&
-                       dev_pinned_module_count <= LPW_DEV_MAX_PINNED_GENERATIONS &&
-                       ((unmapped && deleted) || (!unmapped && dev_pinned_module_count > 0)),
-                   "GATE3", "BadRestore DLL worker stopped and FreeLibrary result accurately accounted (unloaded or bounded-pinned)");
+                       dev_pinned_module_count == 0 && unmapped && deleted,
+                   "GATE3", "BadRestore compiled-Lean DLL genuinely unmapped by FreeLibrary and deleted (pinned=0)");
         fprintf(stdout, "INFO [GATE3] BadRestore post-FreeLibrary: unmapped=%d deleted=%d unloaded=%zu pinned=%zu/%u\n",
                 (int)unmapped, (int)deleted, dev_unloaded_module_count, dev_pinned_module_count,
                 (unsigned)LPW_DEV_MAX_PINNED_GENERATIONS);
@@ -1093,9 +1104,8 @@ int main(int argc, char **argv) {
         bool unmapped = (GetModuleHandleA(staged_gen1_init.c_str()) == nullptr);
         bool deleted = (DeleteFileA(staged_gen1_init.c_str()) != 0);
         check_true((dev_unloaded_module_count + dev_pinned_module_count) == retired_before_g1 + 1 &&
-                       dev_pinned_module_count <= LPW_DEV_MAX_PINNED_GENERATIONS &&
-                       ((unmapped && deleted) || (!unmapped && dev_pinned_module_count > 0)),
-                   "GATE3", "retired Gen1 DLL worker stopped and FreeLibrary result accurately accounted (unloaded or bounded-pinned)");
+                       dev_pinned_module_count == 0 && unmapped && deleted,
+                   "GATE3", "retired Gen1 compiled-Lean DLL genuinely unmapped by FreeLibrary and deleted (pinned=0)");
         fprintf(stdout, "INFO [GATE3] Gen1 post-FreeLibrary: unmapped=%d deleted=%d unloaded=%zu pinned=%zu/%u\n",
                 (int)unmapped, (int)deleted, dev_unloaded_module_count, dev_pinned_module_count,
                 (unsigned)LPW_DEV_MAX_PINNED_GENERATIONS);
@@ -1122,9 +1132,8 @@ int main(int argc, char **argv) {
         bool unmapped = (GetModuleHandleA(staged_gen2.c_str()) == nullptr);
         bool deleted = (DeleteFileA(staged_gen2.c_str()) != 0);
         check_true((dev_unloaded_module_count + dev_pinned_module_count) == retired_before_g2 + 1 &&
-                       dev_pinned_module_count <= LPW_DEV_MAX_PINNED_GENERATIONS &&
-                       ((unmapped && deleted) || (!unmapped && dev_pinned_module_count > 0)),
-                   "GATE3", "retired Gen2 DLL worker stopped and FreeLibrary result accurately accounted (unloaded or bounded-pinned)");
+                       dev_pinned_module_count == 0 && unmapped && deleted,
+                   "GATE3", "retired Gen2 compiled-Lean DLL genuinely unmapped by FreeLibrary and deleted (pinned=0)");
         fprintf(stdout, "INFO [GATE3] Gen2 post-FreeLibrary: unmapped=%d deleted=%d unloaded=%zu pinned=%zu/%u\n",
                 (int)unmapped, (int)deleted, dev_unloaded_module_count, dev_pinned_module_count,
                 (unsigned)LPW_DEV_MAX_PINNED_GENERATIONS);

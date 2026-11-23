@@ -3,8 +3,8 @@
 # All arguments are build-owned paths. No library is taken from PATH/System32 as
 # a substitute for the versioned redistributable input.
 set -euo pipefail
-[[ $# == 4 ]] || exit 2
-EXE=$1; DIST=$2; REDIST=$3; DUMPBIN=$4
+[[ $# == 4 || $# == 5 ]] || exit 2
+EXE=$1; DIST=$2; REDIST=$3; DUMPBIN=$4; LEAN_BIN=${5:-}
 : > "${DIST}/runtime-dependencies.tsv"
 queue=("${EXE}"); seen=(); index=0; nonsystem_count=0
 while [[ ${index} -lt ${#queue[@]} ]]; do
@@ -27,6 +27,18 @@ while [[ ${index} -lt ${#queue[@]} ]]; do
         echo "IMPORT ${name} app-local"
         nonsystem_count=$((nonsystem_count + 1))
         queue+=("${DIST}/${lower}")
+        ;;
+      libinit_shared.dll)
+        [[ -n "${LEAN_BIN}" ]] || { echo "IMPORT ${name} NONSYSTEM"; echo "FATAL libInit_shared.dll not permitted without explicit pinned LEAN_BIN" >&2; exit 1; }
+        source="${LEAN_BIN}/libInit_shared.dll"
+        [[ -f "${source}" ]] || { echo "FATAL required pinned Lean shared runtime missing: ${source}" >&2; exit 1; }
+        hash=$(sha256sum "${source}" | awk '{print $1}')
+        cp -p "${source}" "${DIST}/libInit_shared.dll"
+        [[ $(sha256sum "${DIST}/libInit_shared.dll" | awk '{print $1}') == "${hash}" ]] || exit 1
+        printf '%s\t%s\t%s\n' "libInit_shared.dll" "${hash}" "${source}" >> "${DIST}/runtime-dependencies.tsv"
+        echo "IMPORT ${name} app-local-lean-shared"
+        nonsystem_count=$((nonsystem_count + 1))
+        queue+=("${DIST}/libInit_shared.dll")
         ;;
       *)
         if [[ -f "/c/Windows/System32/${lower}" || -f "/c/Windows/System32/downlevel/${lower}" || "${lower}" == api-ms-win-* ]]; then

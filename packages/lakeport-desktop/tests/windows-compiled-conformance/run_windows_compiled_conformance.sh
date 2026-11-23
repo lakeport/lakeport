@@ -36,6 +36,7 @@ REMOTE_BASE="${LAKEPORT_WIN_REMOTE_BASE:-/c/Users/russell/Lakeport/win-conforman
 REMOTE_TC="${LAKEPORT_WIN_TOOLCHAIN:-/c/Users/russell/Lakeport/windows-runtime-435-20261110-a/lean-4.35.0-windows}"
 REMOTE_CACHE="${LAKEPORT_WIN_CACHE:-/c/Users/russell/Lakeport/windows-runtime-435-cache}"
 CLOSURE_DIR="${LAKEPORT_CLOSURE_DIR:-/home/ubuntu/.cache/lakeport/tasks/integration-validation-20261122/closure}"
+CLOSURE_SOURCE_ROOT="${LAKEPORT_CLOSURE_SOURCE_ROOT:-${REPO_ROOT}}"
 MIN_FREE_MIB="${LAKEPORT_WIN_MIN_FREE_MIB:-3072}"
 LOCAL_TMP_ROOT="${LAKEPORT_WIN_CONFORMANCE_TMP:-${XDG_CACHE_HOME:-$HOME/.cache}/lakeport/tasks/windows-conformance}"
 OUT_DIR="${LAKEPORT_WIN_CONFORMANCE_OUT:-${LOCAL_TMP_ROOT}/receipts}"
@@ -49,11 +50,12 @@ while [[ $# -gt 0 ]]; do
     --host) REMOTE_HOST="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --closure-dir) CLOSURE_DIR="$2"; shift 2 ;;
+    --closure-source-root) CLOSURE_SOURCE_ROOT="$2"; shift 2 ;;
     --min-free-mib) MIN_FREE_MIB="$2"; shift 2 ;;
     --keep-remote) KEEP_REMOTE=1; shift ;;
     --preflight-only) PREFLIGHT_ONLY=1; shift ;;
     -h|--help)
-      echo "Usage: $0 [--host windows-dev] [--out-dir <dir>] [--closure-dir <dir>] [--min-free-mib 3072] [--preflight-only] [--keep-remote]"
+      echo "Usage: $0 [--host windows-dev] [--out-dir <dir>] [--closure-dir <dir>] [--closure-source-root <dir>] [--min-free-mib 3072] [--preflight-only] [--keep-remote]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -117,7 +119,7 @@ VERIFIER_FLAGS=()
 [[ "${SKIP_UPSTREAM_OLEANS}" == 1 ]] && VERIFIER_FLAGS+=(--skip-upstream-oleans)
 python3 "${VERIFIER}" verify-local-closure \
   --receipt "${CLOSURE_RECEIPT}" \
-  --repo-root "${REPO_ROOT}" \
+  --repo-root "${CLOSURE_SOURCE_ROOT}" \
   --closure-dir "${CLOSURE_DIR}" \
   --out-json "${LOCAL_PROV_JSON}" \
   "${VERIFIER_FLAGS[@]}"
@@ -353,7 +355,11 @@ cp -p "${WIN_DIR}/host/"* "${STAGE}/lakeport-desktop/windows/host/"
 cp -pr "${WIN_DIR}/runtime/crt-min" "${WIN_DIR}/runtime/lp2_win_msvc_compat.c" "${WIN_DIR}/runtime/stage_msvc_runtime.sh" \
        "${STAGE}/lakeport-desktop/windows/runtime/"
 cp -p "${SCRIPT_DIR}/lean/"*.lean "${STAGE}/lean/"
-cp -p "${SCRIPT_DIR}/driver/win32_conformance_driver.cpp" "${SCRIPT_DIR}/driver/bad_abi_module.c" "${STAGE}/driver/"
+cp -p "${SCRIPT_DIR}/driver/win32_conformance_driver.cpp" \
+      "${SCRIPT_DIR}/driver/win32_hmr_negative_acceptance.cpp" \
+      "${SCRIPT_DIR}/driver/win32_host_tls_mismatch_probe.cpp" \
+      "${SCRIPT_DIR}/driver/bad_abi_module.c" "${STAGE}/driver/"
+cp -pr "${SCRIPT_DIR}/driver/neg_fixtures" "${STAGE}/driver/"
 cp -p "${BUNDLE_LPCSS}" "${STAGE}/bundle.lpcss"
 if [[ -d "${CLOSURE_DIR}/lib" ]]; then
   cp -pr "${CLOSURE_DIR}/lib/." "${STAGE}/closure-lib/"
@@ -366,16 +372,7 @@ python3 "${WIN_DIR}/private_module_archive.py" "${STAGE}/libleanrt-input.a" \
   "${STAGE}/libleanrt-module.a" "${STAGE}/windows-runtime-manifest.json"
 rm -f "${STAGE}/libleanrt-input.a" "${STAGE}/remote-probe.raw"
 
-(cd "${STAGE}" && find . -type f ! -name inputs.sha256 -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > "${STAGE}/inputs.sha256"
-
-# 4. Ship snapshot & execute strictly sequential (--jobs 1) compile/audit/run on windows-dev
-"${SSH[@]}" "mkdir -p '${REMOTE_DIR}'"
-REMOTE_CREATED=1
-tar -C "${STAGE}" --owner=0 --group=0 --numeric-owner -cf - . | "${SSH[@]}" "tar -C '${REMOTE_DIR}' -xmf -"
-
-REMOTE_LOG="${OUT_DIR}/${RUN_ID}.log"
-AXIOMS_LOCAL="${OUT_DIR}/${RUN_ID}.axioms-audit.txt"
-"${SSH[@]}" "W='${REMOTE_DIR}' TC='${REMOTE_TC}' CACHE='${REMOTE_CACHE}' MIN_FREE_MIB='${MIN_FREE_MIB}' bash -s" <<'EOS' 2>&1 | tr -d '\r' | tee "${REMOTE_LOG}"
+cat <<'EOS' > "${STAGE}/run_remote.sh"
 set -euo pipefail
 cd "${W}"
 sha256sum -c --quiet inputs.sha256
@@ -465,18 +462,20 @@ check_ram "host runtime/compat"
 "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" -c lakeport-host/native/dev/module_loader.c -o obj/host/module_loader.o
 "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" -DLP_DEV_MODULE_BUILD=1 -c lakeport-host/native/dev/runtime_module.c -o obj/host/runtime_module.o
 
-# Build the 3 real compiled-Lean PE DLL generations (Gen1, Gen2, BadRestore)
+# Build the 3 real compiled-Lean PE DLL generations (Gen1, Gen2, BadRestore) against pinned Lean 4.35.0 libInit_shared.dll.a
+echo "INFO [RUNTIME] libInit_shared.dll bytes=$(stat -c %s "${TC}/bin/libInit_shared.dll") sha256=$(sha256sum "${TC}/bin/libInit_shared.dll" | awk '{print $1}')"
+echo "INFO [RUNTIME] libInit_shared.dll.a bytes=$(stat -c %s "${TC}/lib/lean/libInit_shared.dll.a") sha256=$(sha256sum "${TC}/lib/lean/libInit_shared.dll.a" | awk '{print $1}')"
+
 link_lean_dll() {
   local name="$1" root_init="$2" mod_obj="$3"
   check_ram "link ${name}.lpdev.dll"
   "${CC}" "${HOST_CFLAGS[@]}" -I "${TCW}/include" "-DLP_ROOT_INIT=${root_init}" \
     -c host/lakeport_runtime.c -o "obj/host/rt_${name}.o"
-  "${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -shared -pthread -Wl,--gc-sections,--exclude-all-symbols \
+  "${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -shared -pthread -Wl,--gc-sections,--exclude-all-symbols \
     -o "dist/${name}.lpdev.dll" obj/host/runtime_module.o "obj/host/rt_${name}.o" obj/host/lp2_win_msvc_compat.o \
     obj/lean/WindowsConformanceShared.o "${mod_obj}" \
     "${CACHEW}/libComponentEntry2Closure.a" "${CACHEW}/libStd.a" \
-    -Wl,--start-group "${TCW}/lib/lean/libInit.a" libleanrt-module.a -Wl,--end-group \
-    -L "${TCW}/lib" -lc++ -lc++abi -lunwind -luv -lgmp \
+    "${TCW}/lib/lean/libInit_shared.dll.a" \
     -lpsapi -luser32 -ladvapi32 -liphlpapi -luserenv -lws2_32 -ldbghelp -lole32 -lshell32 -lgdi32 -lbcrypt -licu -lm \
     -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lvcruntime \
     "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a" "${TCW}/lib/libmingwex.a"
@@ -489,15 +488,53 @@ link_lean_dll() {
 link_lean_dll gen1 initialize_WindowsConformanceGen1 obj/lean/WindowsConformanceGen1.o
 link_lean_dll gen2 initialize_WindowsConformanceGen2 obj/lean/WindowsConformanceGen2.o
 link_lean_dll bad_restore initialize_WindowsConformanceBadRestore obj/lean/WindowsConformanceBadRestore.o
+bash lakeport-desktop/windows/runtime/stage_msvc_runtime.sh dist/gen1.lpdev.dll dist "${REDIST}" "${DUMPBIN}" "${TC}/bin"
+bash lakeport-desktop/windows/runtime/stage_msvc_runtime.sh dist/gen2.lpdev.dll dist "${REDIST}" "${DUMPBIN}" "${TC}/bin"
+bash lakeport-desktop/windows/runtime/stage_msvc_runtime.sh dist/bad_restore.lpdev.dll dist "${REDIST}" "${DUMPBIN}" "${TC}/bin"
 
-# Build negative bad-ABI DLL
+# Build negative bad-ABI DLL (MSVC zero-TLS so Gate 3d exercises module_loader.c ABI check directly)
+MSVC_ENV_INC="${MSVC}/include;${KI}/ucrt;${KI}/um;${KI}/shared"
+MSVC_ENV_LIB="${MSVC_LIB};${K}/Lib/10.0.26100.0/ucrt/x64;${KL}"
 check_ram "bad_abi_module.dll"
-"${CC}" "${HOST_CFLAGS[@]}" -DLP_DEV_MODULE_BUILD=1 -c driver/bad_abi_module.c -o obj/host/bad_abi_module.o
-"${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -shared -Wl,--exclude-all-symbols \
-  -o dist/bad_abi_module.dll obj/host/bad_abi_module.o \
-  -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lvcruntime "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a"
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -DLP_DEV_MODULE_BUILD=1 -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+  driver/bad_abi_module.c -Foobj/host/bad_abi_module.obj -Fedist/bad_abi_module.dll
 
-# Build Windows host objects & conformance driver sequentially
+# Build negative acceptance fixture DLLs (including legacy static-libleanrt.a local-exec gs:[58h][0] DLL)
+mkdir -p dist/neg staging_neg
+check_ram "neg_local_exec_static.lpdev.dll"
+"${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -shared -pthread -Wl,--gc-sections,--exclude-all-symbols \
+  -o dist/neg/neg_local_exec_static.lpdev.dll obj/host/runtime_module.o obj/host/rt_gen2.o obj/host/lp2_win_msvc_compat.o \
+  obj/lean/WindowsConformanceShared.o obj/lean/WindowsConformanceGen2.o \
+  "${CACHEW}/libComponentEntry2Closure.a" "${CACHEW}/libStd.a" \
+  -Wl,--start-group "${TCW}/lib/lean/libInit.a" libleanrt-module.a -Wl,--end-group \
+  -L "${TCW}/lib" -lc++ -lc++abi -lunwind -luv -lgmp \
+  -lpsapi -luser32 -ladvapi32 -liphlpapi -luserenv -lws2_32 -ldbghelp -lole32 -lshell32 -lgdi32 -lbcrypt -licu -lm \
+  -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lvcruntime \
+  "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a" "${TCW}/lib/libmingwex.a"
+echo "INFO [NEG_DLL] neg_local_exec_static.lpdev.dll bytes=$(stat -c %s dist/neg/neg_local_exec_static.lpdev.dll)"
+
+for nf in neg_oversized_tls neg_nonzero_tls neg_reloc_tls neg_tls_callback neg_dying_worker neg_hanging_worker neg_api_audit; do
+  check_ram "cl ${nf}.dll"
+  env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+    "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+    "driver/neg_fixtures/${nf}.c" "-Foobj/host/${nf}.obj" "-Fedist/neg/${nf}.dll"
+done
+check_ram "cl neg_dyn_tls_ctor.dll"
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -std:c++17 -EHsc -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+  driver/neg_fixtures/neg_dyn_tls_ctor.cpp -Foobj/host/neg_dyn_tls_ctor.obj -Fedist/neg/neg_dyn_tls_ctor.dll
+check_ram "cl neg_unknown_rt_dep.dll + neg_unknown_rt_client.dll"
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS \
+  driver/neg_fixtures/neg_unknown_rt_dep.c -Foobj/host/neg_unknown_rt_dep.obj -Fedist/neg/neg_unknown_rt_dep.dll \
+  -link -implib:obj/host/neg_unknown_rt_dep.lib
+env INCLUDE="${MSVC_ENV_INC}" LIB="${MSVC_ENV_LIB}" \
+  "${CL}" -nologo -LD -MD -O2 -D_CRT_SECURE_NO_WARNINGS -I lakeport-host \
+  driver/neg_fixtures/neg_unknown_rt_client.c obj/host/neg_unknown_rt_dep.lib \
+  -Foobj/host/neg_unknown_rt_client.obj -Fedist/neg/neg_unknown_rt_client.dll
+
+# Build Windows host objects & conformance / negative acceptance drivers sequentially
 for f in lakeport-host/native/json_mini.c lakeport-desktop/linux/lp2_wire_native.c lakeport-desktop/linux/lpcss_native.c \
          lakeport-desktop/linux/lp_native_pure.c lakeport-desktop/linux/layout_native.c \
          lakeport-host/native/native_text.c lakeport-host/native/native_style_engine.c; do
@@ -507,7 +544,7 @@ done
 check_ram "clang effects_win.c"
 "${CC}" "${HOST_CFLAGS[@]}" -std=c11 -Wall -Wno-unused-parameter -c lakeport-desktop/windows/effects_win.c -o obj/host/effects_win.o
 check_ram "cl text_dwrite.cpp"
-env INCLUDE="${MSVC}/include;${KI}/ucrt;${KI}/um;${KI}/shared" \
+env INCLUDE="${MSVC_ENV_INC}" \
   "${CL}" -nologo -c -std:c++17 -EHsc -MD -O2 -DLAKEPORT_MSVC_STL_RUNTIME=1 -D_CRT_SECURE_NO_WARNINGS \
   -I lakeport-desktop/linux -I lakeport-desktop/windows lakeport-desktop/windows/text_dwrite.cpp -Foobj/host/text_dwrite.o
 for f in lakeport-desktop/windows/render_d2d.cpp lakeport-desktop/windows/svg_d2d.cpp; do
@@ -515,29 +552,36 @@ for f in lakeport-desktop/windows/render_d2d.cpp lakeport-desktop/windows/svg_d2
   "${CC}" "${HOST_CFLAGS[@]}" -std=c++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-parameter -Wno-missing-field-initializers \
     -c "$f" -o "obj/host/$(basename "$f" .cpp).o"
 done
-check_ram "cl win32_conformance_driver.cpp"
-env INCLUDE="${MSVC}/include;${KI}/ucrt;${KI}/um;${KI}/shared" \
-  "${CL}" -nologo -c -std:c++17 -EHsc -MD -O2 -DLAKEPORT_MSVC_STL_RUNTIME=1 -D_CRT_SECURE_NO_WARNINGS -Dssize_t=ptrdiff_t \
-  -I host -I lakeport-host -I lakeport-desktop/windows/runtime -I lakeport-desktop/linux -I lakeport-desktop/windows \
-  driver/win32_conformance_driver.cpp -Foobj/host/win32_conformance_driver.o
 
-check_ram "link win32_conformance_driver.exe"
-"${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -pthread -Wl,--gc-sections \
-  -o dist/win32_conformance_driver.exe \
-  obj/host/win32_conformance_driver.o obj/host/render_d2d.o obj/host/svg_d2d.o obj/host/effects_win.o \
+HOST_COMMON_OBJS=(obj/host/render_d2d.o obj/host/svg_d2d.o obj/host/effects_win.o \
   obj/host/text_dwrite.o obj/host/layout_native.o obj/host/native_text.o obj/host/native_style_engine.o \
   obj/host/json_mini.o obj/host/lpcss_native.o obj/host/lp2_wire_native.o obj/host/lp_native_pure.o \
-  obj/host/lp2_win_msvc_compat.o obj/host/module_loader.o \
-  -L "${TCW}/lib" -lc++ -lc++abi -lunwind \
-  -lpsapi -luser32 -ladvapi32 -lws2_32 -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -lbcrypt -lm \
-  -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lmsvcprt -lvcruntime \
-  "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a" "${TCW}/lib/libmingwex.a" \
-  -L "${KL}" -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lwinhttp
+  obj/host/lp2_win_msvc_compat.o obj/host/module_loader.o)
 
-bash lakeport-desktop/windows/runtime/stage_msvc_runtime.sh dist/win32_conformance_driver.exe dist "${REDIST}" "${DUMPBIN}"
-echo "INFO [EXE] win32_conformance_driver.exe bytes=$(stat -c %s dist/win32_conformance_driver.exe) sha256=$(sha256sum dist/win32_conformance_driver.exe | awk '{print $1}')"
+link_host_driver() {
+  local name="$1" src="$2"
+  check_ram "cl ${name}.cpp"
+  env INCLUDE="${MSVC_ENV_INC}" \
+    "${CL}" -nologo -c -std:c++17 -EHsc -MD -O2 -DLAKEPORT_MSVC_STL_RUNTIME=1 -D_CRT_SECURE_NO_WARNINGS -Dssize_t=ptrdiff_t \
+    -I host -I lakeport-host -I lakeport-desktop/windows/runtime -I lakeport-desktop/linux -I lakeport-desktop/windows \
+    "${src}" "-Foobj/host/${name}.o"
+  check_ram "link ${name}.exe"
+  "${CC}" --target=x86_64-w64-windows-gnu -fuse-ld=lld -static -pthread -Wl,--gc-sections \
+    -o "dist/${name}.exe" "obj/host/${name}.o" "${HOST_COMMON_OBJS[@]}" \
+    -L "${TCW}/lib" -lc++ -lc++abi -lunwind \
+    -lpsapi -luser32 -ladvapi32 -lws2_32 -lole32 -loleaut32 -luuid -lshell32 -lgdi32 -lbcrypt -lm \
+    -L "${MSVC_LIB}" -L "${K}/Lib/10.0.26100.0/ucrt/x64" -lmsvcprt -lvcruntime \
+    "${TCW}/lib/libmsvcrt.a" "${TCW}/lib/libucrtbase.a" "${TCW}/lib/libmingwex.a" \
+    -L "${KL}" -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lwinhttp
+  bash lakeport-desktop/windows/runtime/stage_msvc_runtime.sh "dist/${name}.exe" dist "${REDIST}" "${DUMPBIN}"
+  echo "INFO [EXE] ${name}.exe bytes=$(stat -c %s "dist/${name}.exe") sha256=$(sha256sum "dist/${name}.exe" | awk '{print $1}')"
+}
 
-# Step C: Execute Gates 1, 2, 3 in ONE host PID
+link_host_driver win32_conformance_driver driver/win32_conformance_driver.cpp
+link_host_driver win32_host_tls_mismatch_probe driver/win32_host_tls_mismatch_probe.cpp
+link_host_driver win32_hmr_negative_acceptance driver/win32_hmr_negative_acceptance.cpp
+
+# Step C: Execute Gates 1, 2, 3 in ONE host PID, then host TLS mismatch probe, then negative acceptance + cap-16 suite
 WIN_W="$(cygpath -w "${W}")"
 ./dist/win32_conformance_driver.exe \
   "${WIN_W}\\bundle.lpcss" \
@@ -549,11 +593,31 @@ WIN_W="$(cygpath -w "${W}")"
   "${WIN_W}\\dist\\conformance_frame.png"
 
 echo "INFO [PNG] conformance_frame.png bytes=$(stat -c %s dist/conformance_frame.png) sha256=$(sha256sum dist/conformance_frame.png | awk '{print $1}')"
+
+./dist/win32_host_tls_mismatch_probe.exe "${WIN_W}\\dist\\gen1.lpdev.dll"
+
+./dist/win32_hmr_negative_acceptance.exe \
+  "${WIN_W}\\bundle.lpcss" \
+  "${WIN_W}\\dist\\gen1.lpdev.dll" \
+  "${WIN_W}\\dist\\gen2.lpdev.dll" \
+  "${WIN_W}\\dist\\neg" \
+  "${WIN_W}\\staging_neg"
 EOS
 
+(cd "${STAGE}" && find . -type f ! -name inputs.sha256 -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > "${STAGE}/inputs.sha256"
+
+# 4. Ship snapshot & execute strictly sequential (--jobs 1) compile/audit/run on windows-dev
+"${SSH[@]}" -n "mkdir -p '${REMOTE_DIR}'"
+REMOTE_CREATED=1
+tar -C "${STAGE}" --owner=0 --group=0 --numeric-owner -cf - . | "${SSH[@]}" "tar -C '${REMOTE_DIR}' -xmf -"
+
+REMOTE_LOG="${OUT_DIR}/${RUN_ID}.log"
+AXIOMS_LOCAL="${OUT_DIR}/${RUN_ID}.axioms-audit.txt"
+"${SSH[@]}" -n "W='${REMOTE_DIR}' TC='${REMOTE_TC}' CACHE='${REMOTE_CACHE}' MIN_FREE_MIB='${MIN_FREE_MIB}' bash '${REMOTE_DIR}/run_remote.sh'" 2>&1 | sed -u 's/\r$//' | tee "${REMOTE_LOG}"
+
 # Authoritative local allowlist verification of the remote #print axioms transcript
-"${SSH[@]}" "cat '${REMOTE_DIR}/axioms-audit.txt'" | tr -d '\r' > "${AXIOMS_LOCAL}"
-"${SSH[@]}" "cat '${REMOTE_DIR}/dist/conformance_frame.png'" > "${OUT_DIR}/${RUN_ID}.conformance_frame.png"
+"${SSH[@]}" -n "cat '${REMOTE_DIR}/axioms-audit.txt'" | tr -d '\r' > "${AXIOMS_LOCAL}"
+"${SSH[@]}" -n "cat '${REMOTE_DIR}/dist/conformance_frame.png'" > "${OUT_DIR}/${RUN_ID}.conformance_frame.png"
 python3 "${VERIFIER}" verify-axiom-audit --audit-file "${AXIOMS_LOCAL}"
 
 log "conformance run finished; receipt log: ${REMOTE_LOG}"
