@@ -349,3 +349,11 @@ requires the shared producer/consumer staging inventory (107 current files) and
 rejects omitted, duplicate-mapped and newly unbound inputs. Nine controlled groups
 pass; no actual native run is claimed. `windows-dev` MemFree remains below its
 5 GiB launch floor, so the fresh-chat refusal gate remains unrun.
+
+The [initializer semantic review reconciliation](initializer-semantic-review-parent-reconciliation.md)
+integrates parser/3 and planner/2 prototype fixes with all production blockers
+preserved. Parent verifies retained hashes, reruns 51 tests, and adds a symmetric
+simulation-invariant regression (52 now pass). The separate v3 Lean draft remains
+uncompiled. The [non-text web handoff review](web-nontext-input-handoff-review.md)
+reproduces four predicate discrepancies without changing runtime bytes; canonical
+packet, actual Lean and browser repair acceptance remain pending.

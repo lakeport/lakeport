@@ -188,6 +188,25 @@ def _parse_emitted_c_stubs_to_nodes(c_source: str) -> dict[str, SemanticInitNode
 
 
 class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
+    def test_simulation_bootstrap_invariant_is_required_for_pruned_state_too(self) -> None:
+        # The v2 draft's inductive obligation admits arbitrary pairs satisfying
+        # SimState. Its visited=>bootstrap condition constrained only the reference
+        # side, allowing an unreachable pruned state to skip required bootstrap.
+        sym = "initialize_BootInert"
+        program = {sym: SemanticInitNode(sym, True, BootstrapKind.RUNTIME_MODULE, ())}
+        ref = ExecState()
+        pruned = ExecState(visited={sym})
+        inert_needs_rt = {sym}
+        one_sided = (ref.trace == pruned.trace and ref.bootstrapped == pruned.bootstrapped and
+            (ref.visited - inert_needs_rt) == (pruned.visited - inert_needs_rt) and
+            all(s not in ref.visited or ref.bootstrapped for s in inert_needs_rt))
+        self.assertTrue(one_sided)
+        self.assertNotEqual(eval_init_sequence(program, [sym], initial_state=ref),
+                            eval_init_sequence(program, [sym], initial_state=pruned))
+        symmetric = one_sided and all(s not in pruned.visited or pruned.bootstrapped
+                                     for s in inert_needs_rt)
+        self.assertFalse(symmetric)
+
     def test_guard_storage_must_be_private_zero_and_unobserved(self) -> None:
         source = _lean_guarded_agg_c("initialize_Guard", [], False)
         for declaration in ["extern bool _G_initialized;", "bool _G_initialized = false;",

@@ -7,6 +7,12 @@ Lean subprocesses inherit the remaining parent environment. Variables such as
 selectors can therefore affect execution without changing the declared key.
 The combined candidate remains rejected.
 
+The later [independent review reconciliation](initializer-semantic-review-parent-reconciliation.md)
+also blocks this prepared patch from standalone production admission: its key
+namespace and volatile scratch-path identity must be composed with the new
+semantic bridge/cache contract. Preserve it as a source draft, not an accepted
+cache-performance repair.
+
 Pinned Lean 4.35 `Init/System/IO.lean` provides
 `IO.Process.SpawnArgs.inheritEnv : Bool := true`. The prepared repair uses this
 existing field, rather than a shell wrapper, to make the native environment
