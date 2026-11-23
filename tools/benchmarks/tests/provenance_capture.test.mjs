@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -209,6 +210,48 @@ console.log('synthetic-build: wrote ' + outPath);
 }
 
 describe('benchmark provenance capture & admission hardening', () => {
+  test('observed capture binds an optional retained build manifest and rejects its tampering', async () => {
+    const workDir = join(DEFAULT_TASK_ROOT, `bench-retained-manifest-${process.pid}-${Date.now()}`);
+    mkdirSync(workDir, { recursive: true });
+    try {
+      const env = setupSyntheticRepo(workDir);
+      const manifestPath = join(workDir, 'build-objects-receipt.json');
+      const contents = JSON.stringify({ scope: 'synthetic fixture; not a real compiler manifest' }) + '\n';
+      writeFileSync(manifestPath, contents);
+      const options = {
+        sourceRoot: env.repoDir, buildArgv: [process.execPath, env.buildScriptPath],
+        declaredOutputPath: env.cliOutPath,
+        inputPaths: ['packages/lakeport-cli/build.sh', 'packages/lakeport-cli/c', 'packages/lakeport-cli/src'],
+        toolchainManifestPath: env.tcManifestPath,
+        compilerBins: [{ role: 'lean', path: env.leanBin }, { role: 'emcc', path: env.emccBin }],
+        taskDir: join(workDir, 'capture'), retainedBuildManifestPath: manifestPath,
+      };
+      const { receipt } = await captureCliBuild(options);
+      assert.equal(receipt.retainedBuildManifest.sha256, sha256File(manifestPath));
+      assert.equal(receipt.retainedBuildManifest.sizeBytes, Buffer.byteLength(contents));
+      const validate = (r = receipt, path = manifestPath) => validateCliBuildReceipt(r, {
+        requireObservedCapture: true, expectedRetainedBuildManifestPath: path,
+      });
+      assert.equal(validate().ok, true);
+      assert.equal(validate(receipt, '').ok, false, 'empty expected path cannot disable the binding');
+      writeFileSync(manifestPath, contents + 'tampered');
+      assert.ok(validate().errors.some(e => e.includes('manifest digest/size mismatch')));
+      writeFileSync(manifestPath, contents);
+      const alternate = join(workDir, 'other-manifest.json');
+      writeFileSync(alternate, contents);
+      assert.ok(validate(receipt, alternate).errors.some(e => e.includes('selected build directory')));
+      const missing = { ...receipt, retainedBuildManifest: null };
+      assert.ok(validate(missing).errors.some(e => e.includes('missing or malformed')));
+      assert.equal(validateCliBuildReceipt(missing).ok, true, 'old binary-only receipt scope remains valid');
+      const link = join(workDir, 'manifest-link.json');
+      symlinkSync(manifestPath, link);
+      const throughLink = { ...receipt, retainedBuildManifest: { ...receipt.retainedBuildManifest, path: link } };
+      assert.equal(validateCliBuildReceipt(throughLink, { requireRetainedBuildManifest: true }).ok, false);
+      await assert.rejects(captureCliBuild({ ...options, retainedBuildManifestPath: alternate + '.missing' }),
+        /retained build manifest capture failed/);
+    } finally { rmSync(workDir, { recursive: true, force: true }); }
+  });
+
   test('NEGATIVE (exact parent 109b9c1b fixture): createCliBuildReceipt refuses implicit defaults & validateCliBuildReceipt rejects null manifest when expected known', () => {
     // 1. Exact invocation that previously produced exitCode:0, sourceTreeDirty:false, manifestSha256:null
     assert.throws(

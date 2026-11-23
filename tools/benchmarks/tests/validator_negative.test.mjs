@@ -157,6 +157,25 @@ function makeValidEditRecord(className, sampleIndex, overrides = {}) {
 }
 
 describe('benchmark harness validator & negative fixture checks', () => {
+  test('artifact paths reject dangling and multi-hop shared-memory links before mkdir', () => {
+    const work = join(DEFAULT_TASK_ROOT, `bench-path-guard-${process.pid}-${Date.now()}`);
+    mkdirSync(work, { recursive: true });
+    const target = `/dev/shm/lakeport-bench-must-not-create-${process.pid}`;
+    try {
+      assert.equal(existsSync(target), false);
+      const link = join(work, 'link');
+      const alias = join(work, 'alias');
+      symlinkSync(target, link);
+      symlinkSync(link, alias);
+      for (const path of [link, join(link, 'child'), join(alias, 'child')]) {
+        assert.throws(() => assertDiskBackedPath(path), /\/dev\/shm/);
+      }
+      assert.equal(existsSync(target), false);
+      symlinkSync('cycle', join(work, 'cycle'));
+      assert.throws(() => assertDiskBackedPath(join(work, 'cycle', 'child')), /cycle|ELOOP/);
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+
   test('retention admission: rejects impossible caret offsets and changed direction', () => {
     const manifest = makeValidManifest({ requestedClasses: ['edit_css'], editSamples: 1 });
     const selection = { start: 2, end: 8, dir: 'forward' };

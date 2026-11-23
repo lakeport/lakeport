@@ -112,7 +112,7 @@ def run(args):
     # The small read-only Node preflight uses audit's existing disk-backed temp area.
     env['TMPDIR'] = str(tasks_root)
     validation = audit.run_bounded(['node', str(Path(__file__).with_name('check_initializer_cli_receipt.mjs')),
-        str(ROOT), args.cli_bin, args.cli_receipt, str(config)], env=env, timeout_s=60, rss_limit_mb=512)
+        str(ROOT), args.cli_bin, args.cli_receipt, str(config), str(build / 'build-objects-receipt.json')], env=env, timeout_s=60, rss_limit_mb=512)
     if not validation['ok']:
         raise ValueError('observed CLI binding refused: ' + validation['stderr'])
     receipt = json.loads(Path(args.cli_receipt).read_text())
@@ -175,7 +175,7 @@ def run(args):
     if {str(p): digest(p) for p in [proof, runtime]} != test_sources or digest(awk) != awk_sha256:
         raise ValueError('proof/runtime/planner fixture changed during post-build wave')
     final_validation = audit.run_bounded(['node', str(Path(__file__).with_name('check_initializer_cli_receipt.mjs')),
-        str(ROOT), args.cli_bin, args.cli_receipt, str(config)], env=env, timeout_s=60, rss_limit_mb=512)
+        str(ROOT), args.cli_bin, args.cli_receipt, str(config), str(build / 'build-objects-receipt.json')], env=env, timeout_s=60, rss_limit_mb=512)
     if not final_validation['ok']:
         raise ValueError('CLI/source binding changed during post-build wave')
     report = {'ok': True, 'scope': 'post-build proof policy, mocked cache IO and extracted-AWK C corpus',

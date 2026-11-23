@@ -8,8 +8,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export const DEFAULT_TASK_ROOT = join(
   process.env.XDG_CACHE_HOME || join(process.env.HOME || '/home/ubuntu', '.cache'),
@@ -20,12 +20,34 @@ export const HARD_MAX_JOBS = 4;
 export const DEFAULT_MIN_MEM_GIB = 16;
 export const DEFAULT_MIN_DISK_GIB = 5;
 
+function canonicalDestination(path, seen = new Set()) {
+  let current = path;
+  const suffix = [];
+  for (;;) {
+    let stat;
+    try { stat = lstatSync(current); }
+    catch (error) {
+      if (error.code !== 'ENOENT' || dirname(current) === current) throw error;
+      suffix.unshift(basename(current));
+      current = dirname(current);
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      if (seen.has(current) || seen.size >= 64) throw new Error('symlink cycle/depth in artifact path');
+      seen.add(current);
+      return canonicalDestination(resolve(dirname(current), readlinkSync(current), ...suffix), seen);
+    }
+    return resolve(realpathSync(current), ...suffix);
+  }
+}
+
 export function assertDiskBackedPath(targetPath, label = 'path') {
   if (!targetPath || typeof targetPath !== 'string') {
     throw new Error(`${label} must be a non-empty disk-backed path`);
   }
   const resolved = resolve(targetPath);
-  if (resolved === '/dev/shm' || resolved.startsWith('/dev/shm/')) {
+  const canonical = canonicalDestination(resolved);
+  if ([resolved, canonical].some(p => p === '/dev/shm' || p.startsWith('/dev/shm/'))) {
     throw new Error(`Refusing ${label} under /dev/shm (${resolved}); must be disk-backed under ${DEFAULT_TASK_ROOT}`);
   }
   return resolved;

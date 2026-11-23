@@ -290,3 +290,11 @@ adds an unapplied exact-multiplicity/permutation decision and proof/test patch.
 Two Python groups validate three checksum-coherent attack fixtures against the
 production archive inspector. Actual Lean/kernel/CLI refusal and productive
 packaging acceptance remain unrun; the rejected combined binary is unchanged.
+
+The [retained build-manifest admission repair](cli-retained-build-manifest-admission.md)
+binds an optional retained object manifest into observed CLI receipts and requires
+it for initializer post-build preflights. Thirty-one Node tests and six Python
+fixture groups pass. The historical receipt still validates its binary-only scope
+and correctly refuses the newly required object-manifest scope. A fresh observed
+build and operational acceptance remain required; initializer promotion blockers
+are unchanged.

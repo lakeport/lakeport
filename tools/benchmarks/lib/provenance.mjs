@@ -50,6 +50,16 @@ const GIT_SHA40_RE = /^[0-9a-f]{40}$/;
 const CLOSURE_EXCLUDED_DIRS = new Set(['.git', '.lake', '.lakeport', 'dist', 'node_modules', 'bin']);
 const PLACEHOLDER_COMPILER_STRINGS = new Set(['', 'unknown', 'none', 'n/a', 'placeholder']);
 
+function retainedBuildManifestSnapshot(filePath) {
+  const path = assertDiskBackedPath(filePath, 'retainedBuildManifestPath');
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error('retained build manifest must be a regular non-symlink file');
+  }
+  return { schema: 'lakeport.cli-retained-build-manifest/1', path: realpathSync(path),
+    sizeBytes: stat.size, sha256: sha256File(path) };
+}
+
 export function sha256File(filePath) {
   const hash = createHash('sha256');
   hash.update(readFileSync(filePath));
@@ -754,6 +764,7 @@ export async function captureCliBuild({
   extraEnv = {},
   timeoutMs = 1800000,
   writeFailedReceipt = false,
+  retainedBuildManifestPath = null,
 }) {
   if (!sourceRoot || typeof sourceRoot !== 'string') {
     throw new Error('captureCliBuild requires explicit sourceRoot');
@@ -761,6 +772,7 @@ export async function captureCliBuild({
   const absSourceRoot = realpathSync(resolve(sourceRoot));
   const safeTaskDir = assertDiskBackedPath(taskDir, 'taskDir');
   if (outPath) assertDiskBackedPath(outPath, 'outPath');
+  if (retainedBuildManifestPath !== null) assertDiskBackedPath(retainedBuildManifestPath, 'retainedBuildManifestPath');
 
   let recipeDef = null;
   if (recipe) {
@@ -965,6 +977,12 @@ export async function captureCliBuild({
     runtimeAssetsBefore.treeSha256 !== runtimeAssetsAfter.treeSha256;
 
   const outputAfter = inspectBinarySnapshot(effectiveOutputPath);
+  let retainedBuildManifest = null;
+  let retainedManifestError = null;
+  if (retainedBuildManifestPath !== null) {
+    try { retainedBuildManifest = retainedBuildManifestSnapshot(retainedBuildManifestPath); }
+    catch (error) { retainedManifestError = error.message; }
+  }
   let versionOutput = '';
   let versionCheckError = null;
   if (outputAfter.exists && outputAfter.isFile && exitCode === 0 && !signal && !timedOut && !spawnError) {
@@ -990,6 +1008,7 @@ export async function captureCliBuild({
     cliPath: effectiveOutputPath,
     cliSha256: outputAfter.sha256,
     cliSizeBytes: outputAfter.sizeBytes,
+    retainedBuildManifest,
     versionOutput,
     sourceRoot: absSourceRoot,
     sourceSha: sourceBefore.gitHead,
@@ -1100,6 +1119,7 @@ export async function captureCliBuild({
   };
 
   const failureReasons = [];
+  if (retainedManifestError) failureReasons.push(`retained build manifest capture failed: ${retainedManifestError}`);
   if (spawnError) failureReasons.push(`build spawn error: ${spawnError}`);
   if (timedOut) failureReasons.push(`build command timed out after ${timeoutMs}ms`);
   if (signal !== null) failureReasons.push(`build command terminated by signal ${signal}`);
@@ -1129,6 +1149,7 @@ export async function captureCliBuild({
       expectedToolchainManifestSha256: tc.sha256,
       requireObservedCapture: true,
       verifyLogFiles: true,
+      expectedRetainedBuildManifestPath: retainedBuildManifestPath,
     });
     if (!selfCheck.ok) {
       failureReasons.push(...selfCheck.errors);
@@ -1427,6 +1448,8 @@ export function validateCliBuildReceipt(
     requireObservedCapture = false,
     requireFinal = false,
     verifyLogFiles = false,
+    expectedRetainedBuildManifestPath = null,
+    requireRetainedBuildManifest = false,
   } = {}
 ) {
   const errors = [];
@@ -1461,6 +1484,31 @@ export function validateCliBuildReceipt(
   const captureMode = receipt.captureMode;
   const isObserved = captureMode === RECEIPT_CAPTURE_MODES.OBSERVED_BUILD_CAPTURE;
   const isManual = captureMode === RECEIPT_CAPTURE_MODES.OPERATOR_ASSERTED_MANUAL;
+
+  const retained = receipt.retainedBuildManifest;
+  if (requireRetainedBuildManifest || expectedRetainedBuildManifestPath !== null || retained != null) {
+    if (!isObserved) errors.push('cli_receipt: retained build manifest requires observed build capture');
+    const valid = retained && retained.schema === 'lakeport.cli-retained-build-manifest/1' &&
+      typeof retained.path === 'string' && isAbsolute(retained.path) &&
+      typeof retained.sha256 === 'string' && SHA256_RE.test(retained.sha256) &&
+      Number.isSafeInteger(retained.sizeBytes) && retained.sizeBytes > 0;
+    if (!valid) {
+      errors.push('cli_receipt: missing or malformed retained build manifest binding; re-capture with --retained-build-manifest');
+    } else {
+      try {
+        if (expectedRetainedBuildManifestPath !== null &&
+            realpathSync(expectedRetainedBuildManifestPath) !== retained.path) {
+          errors.push('cli_receipt: retained build manifest path differs from selected build directory');
+        }
+        if (verifyLogFiles || requireRetainedBuildManifest || expectedRetainedBuildManifestPath !== null) {
+          const actual = retainedBuildManifestSnapshot(retained.path);
+          if (actual.sha256 !== retained.sha256 || actual.sizeBytes !== retained.sizeBytes) {
+            errors.push('cli_receipt: retained build manifest digest/size mismatch');
+          }
+        }
+      } catch (error) { errors.push(`cli_receipt: retained build manifest verification failed: ${error.message}`); }
+    }
+  }
 
   if (!isObserved && !isManual) {
     errors.push(

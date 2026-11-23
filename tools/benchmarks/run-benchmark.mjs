@@ -103,6 +103,7 @@ Capture-Build Options:
   --allow-unrelated-dirty     Allow dirty files strictly outside declared CLI input closure
   --timeout-ms N              Build command timeout in ms (default: 1800000)
   --write-failed-receipt      Write diagnostic failed receipt JSON to --out on build failure (still exits non-zero)
+  --retained-build-manifest PATH  Hash-bind a retained object/source manifest after the observed build
 
 Record-Receipt Options (operator-asserted manual; INELIGIBLE for --require-final):
   --repo-dir PATH             Source repository checkout directory (default: cwd; must be a real git repo)
@@ -302,6 +303,7 @@ async function main() {
       allowUnrelatedDirty: Boolean(flags['allow-unrelated-dirty']),
       timeoutMs: flags['timeout-ms'] !== undefined ? Number(flags['timeout-ms']) : 1800000,
       writeFailedReceipt: Boolean(flags['write-failed-receipt']),
+      retainedBuildManifestPath: flags['retained-build-manifest'] ?? null,
     });
     console.log(JSON.stringify(res, null, 2));
     process.exit(res.ok ? 0 : 1);
