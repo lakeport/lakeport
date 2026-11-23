@@ -25,6 +25,7 @@ import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -40,6 +41,53 @@ const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 
 export function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+function sourceTree(dir, prefix = '') {
+  if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) {
+    throw new Error(`Expected a regular source directory: ${dir}`);
+  }
+  const rows = [];
+  const entries = readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  for (const entry of entries) {
+    if (entry.name === 'dist' || entry.name === '.lakeport') continue;
+    const path = join(dir, entry.name);
+    const rel = `${prefix}${entry.name}`;
+    if (entry.isDirectory()) {
+      rows.push([rel, 'directory'], ...sourceTree(path, `${rel}/`));
+    } else if (entry.isFile()) {
+      rows.push([rel, sha256File(path)]);
+    } else {
+      throw new Error(`Unsupported source entry: ${path}`);
+    }
+  }
+  return rows;
+}
+
+/** Reuse generated caches only after exact source parity; the CLI still builds. */
+export function stageWorkspaceSources(repoDir, stageDir, reuseStage = false) {
+  const names = ['workspace-board', 'ui-kit'];
+  const expected = Object.fromEntries(names.map((name) => [
+    name, sourceTree(join(repoDir, 'examples', name)),
+  ]));
+  if (!reuseStage) {
+    rmSync(stageDir, { recursive: true, force: true });
+    mkdirSync(stageDir, { recursive: true });
+    for (const name of names) {
+      cpSync(join(repoDir, 'examples', name), join(stageDir, name), {
+        recursive: true,
+        filter: (src) => !src.endsWith('/dist') && !src.endsWith('/.lakeport'),
+      });
+    }
+  }
+  for (const name of names) {
+    if (JSON.stringify(sourceTree(join(stageDir, name))) !== JSON.stringify(expected[name]) ||
+        JSON.stringify(sourceTree(join(repoDir, 'examples', name))) !== JSON.stringify(expected[name])) {
+      throw new Error(`Stage source drift: ${name}; refusing cache reuse`);
+    }
+  }
+  return { reused: reuseStage, sourceTrees: expected };
 }
 
 export function assertDiskBackedPath(label, dirPath) {
@@ -372,17 +420,8 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   mkdirSync(tmpDir, { recursive: true });
   mkdirSync(cliTaskDir, { recursive: true });
 
-  // Stage clean copies of workspace-board + sibling ui-kit (never touch repo examples/).
-  rmSync(stageDir, { recursive: true, force: true });
-  mkdirSync(stageDir, { recursive: true });
-  cpSync(join(repoDir, 'examples/workspace-board'), join(stageDir, 'workspace-board'), {
-    recursive: true,
-    filter: (src) => !src.endsWith('/dist') && !src.endsWith('/.lakeport'),
-  });
-  cpSync(join(repoDir, 'examples/ui-kit'), join(stageDir, 'ui-kit'), {
-    recursive: true,
-    filter: (src) => !src.endsWith('/dist') && !src.endsWith('/.lakeport'),
-  });
+  // An explicit reuse keeps compiler caches, never skips the actual CLI build.
+  const stagedSources = stageWorkspaceSources(repoDir, stageDir, opts.reuseStage === true);
 
   // Copy em-cache once into own scratch (never mutate upstream closure em-cache).
   const baseCfg = JSON.parse(readFileSync(baseToolchainPath, 'utf8'));
@@ -436,7 +475,9 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   const elapsedMs = Date.now() - t0;
   const logsDir = join(taskDir, 'logs');
   mkdirSync(logsDir, { recursive: true });
-  const buildLogPath = join(logsDir, 'workspace-board-build.log');
+  const buildLogPath = join(logsDir, opts.reuseStage
+    ? `workspace-board-build-reused-${Date.now()}-${process.pid}.log`
+    : 'workspace-board-build.log');
   writeFileSync(
     buildLogPath,
     `# cmd: ${cliBin} ${args.join(' ')}\n# exit: ${build.status}\n# elapsedMs: ${elapsedMs}\n\n## STDOUT\n${build.stdout ?? ''}\n\n## STDERR\n${build.stderr ?? ''}\n`,
@@ -496,6 +537,7 @@ export function bootstrapWorkspaceBoardDist(opts = {}) {
   }
   const receipt = {
     schema: 'lakeport.workspace-board-bootstrap-receipt/1',
+    stagedSources,
     builtAt: new Date().toISOString(),
     elapsedMs,
     mode,
@@ -561,6 +603,7 @@ function parseCliArgs(argv) {
     else if (a === '--repo-dir') opts.repoDir = argv[++i];
     else if (a === '--mode') opts.mode = argv[++i];
     else if (a === '--check-only') opts.checkOnly = true;
+    else if (a === '--reuse-stage') opts.reuseStage = true;
     else if (a === '--require-receipt') opts.requireReceipt = true;
     else if (a === '--require-repo-parity') opts.requireRepoParity = true;
     else if (a === '--skip-mem-check') opts.skipMemCheck = true;
