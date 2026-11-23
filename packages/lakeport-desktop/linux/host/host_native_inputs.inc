@@ -90,6 +90,7 @@ static void host_native_input_dispatch_submit(HostApp *app, uint32_t node_id) {
     if (!host_reader.held) return;
     uint32_t gen = host_frame_generation(app);
     const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), (int64_t)node_id);
+    if (!n || !n->enabled) return;
     for (const LpLayoutNode *cur = n; cur; cur = cur->parent) {
         if (cur->id < 0 || !cur->enabled) continue;
         LpMirrorNode *m = lp_mirror_get(host_mirror(app), (uint32_t)cur->id);
@@ -127,7 +128,7 @@ static void host_native_handle_singleline_changed(GObject *widget, HostApp *app)
     if (!app || app->terminal || !widget) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(widget, "lp-node-id"));
     HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
-    if (!inst || inst->syncing) return;
+    if (!inst || inst->editor != GTK_WIDGET(widget) || inst->syncing) return;
     if (inst->read_only || !inst->enabled) {
         const LpMirrorNode *mn = lp_mirror_get(&app->mirror, node_id);
         const char *canonical = (mn && mn->value) ? mn->value : "";
@@ -136,7 +137,7 @@ static void host_native_handle_singleline_changed(GObject *widget, HostApp *app)
             inst->syncing = true;
             host_native_singleline_set_text(widget, canonical);
             inst = host_native_input_find(app, (int64_t)node_id);
-            if (inst) inst->syncing = false;
+            if (inst && inst->editor == GTK_WIDGET(widget)) inst->syncing = false;
         }
         return;
     }
@@ -168,8 +169,10 @@ static void on_native_password_changed(LpPasswordSurface *surface, gpointer user
 
 static void on_native_text_activate(GtkWidget *text_widget, gpointer user_data) {
     HostApp *app = (HostApp *)user_data;
-    if (!app || app->terminal) return;
+    if (!app || app->terminal || !text_widget) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(text_widget), "lp-node-id"));
+    HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
+    if (!inst || inst->editor != text_widget || !inst->enabled) return;
     host_native_input_dispatch_submit(app, node_id);
 }
 
@@ -178,7 +181,8 @@ static void on_native_textbuf_changed(GtkTextBuffer *buf, gpointer user_data) {
     if (!app || app->terminal) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(buf), "lp-node-id"));
     HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
-    if (!inst || inst->syncing) return;
+    if (!inst || !inst->multiline || !inst->editor ||
+        gtk_text_view_get_buffer(GTK_TEXT_VIEW(inst->editor)) != buf || inst->syncing) return;
     if (inst->read_only || !inst->enabled) {
         const LpMirrorNode *mn = lp_mirror_get(&app->mirror, node_id);
         const char *canonical = (mn && mn->value) ? mn->value : "";
@@ -189,7 +193,10 @@ static void on_native_textbuf_changed(GtkTextBuffer *buf, gpointer user_data) {
             inst->syncing = true;
             gtk_text_buffer_set_text(buf, canonical, -1);
             inst = host_native_input_find(app, (int64_t)node_id);
-            if (inst) inst->syncing = false;
+            if (inst && inst->multiline && inst->editor &&
+                gtk_text_view_get_buffer(GTK_TEXT_VIEW(inst->editor)) == buf) {
+                inst->syncing = false;
+            }
         }
         g_free(cur);
         return;
@@ -212,7 +219,10 @@ static void on_native_input_focus_enter(GtkEventControllerFocus *ctrl, gpointer 
     HostApp *app = (HostApp *)user_data;
     if (!app || app->terminal || app->native_inputs_syncing_focus) return;
     GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl));
+    if (!w) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "lp-node-id"));
+    HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
+    if (!inst || inst->editor != w) return;
     if (app->inter.focus_id == (int64_t)node_id) return;
 
     HOST_READ(app);
@@ -234,7 +244,10 @@ static void on_native_input_focus_leave(GtkEventControllerFocus *ctrl, gpointer 
     HostApp *app = (HostApp *)user_data;
     if (!app || app->terminal || app->native_inputs_syncing_focus) return;
     GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl));
+    if (!w) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "lp-node-id"));
+    HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
+    if (!inst || inst->editor != w) return;
     if (app->inter.focus_id != (int64_t)node_id) return;
 
     HOST_READ(app);
@@ -295,7 +308,10 @@ static gboolean on_native_input_key_pressed(GtkEventControllerKey *ctrl, guint k
     HostApp *app = (HostApp *)user_data;
     if (!app || app->terminal) return FALSE;
     GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl));
+    if (!w) return FALSE;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "lp-node-id"));
+    HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
+    if (!inst || inst->editor != w) return FALSE;
 
     if (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab) {
         bool backward = (keyval == GDK_KEY_ISO_Left_Tab) || ((state & GDK_SHIFT_MASK) != 0);
@@ -315,7 +331,10 @@ static void on_native_input_key_released(GtkEventControllerKey *ctrl, guint keyv
     HostApp *app = (HostApp *)user_data;
     if (!app || app->terminal) return;
     GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl));
+    if (!w) return;
     uint32_t node_id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "lp-node-id"));
+    HostNativeInputInst *inst = host_native_input_find(app, (int64_t)node_id);
+    if (!inst || inst->editor != w) return;
     host_native_input_forward_key(app, node_id, LP_EVENT_KEY_UP, keyval, keycode, state);
 }
 
@@ -323,6 +342,9 @@ static void host_native_input_apply_css(HostNativeInputInst *inst, const LpCompu
     if (!inst || !inst->editor || !cs) return;
     uint32_t c = cs->color;
     uint32_t caret = lp_style_resolve_caret_color(cs);
+    if (LP_IS_PASSWORD_SURFACE(inst->editor)) {
+        lp_password_surface_set_caret_color(LP_PASSWORD_SURFACE(inst->editor), caret);
+    }
     int font_px = (int)lroundf(fmaxf(8.0f, cs->font_size));
     int font_w = cs->font_weight > 0 ? (int)cs->font_weight : 400;
     const char *fam = (cs->font_family && *cs->font_family) ? cs->font_family : "sans-serif";
@@ -375,6 +397,9 @@ static void host_native_input_apply_css(HostNativeInputInst *inst, const LpCompu
     inst->style_hash = h;
 }
 
+static void host_native_input_clear_ime_flag(GtkWidget *editor);
+static void host_native_input_detach_ime_signals(GtkWidget *editor);
+
 static void host_native_input_release_slot(HostApp *app, HostNativeInputInst *inst) {
     if (!inst) return;
     inst->syncing = true;
@@ -385,7 +410,25 @@ static void host_native_input_release_slot(HostApp *app, HostNativeInputInst *in
     GtkWidget *container = inst->container;
     GtkWidget *editor = inst->editor;
     if (widgets_live && editor) {
+        if (LP_IS_PASSWORD_SURFACE(editor)) {
+            lp_password_cancel_pending_paste(LP_PASSWORD_SURFACE(editor));
+        } else {
+            host_native_input_clear_ime_flag(editor);
+            host_native_input_detach_ime_signals(editor);
+        }
         g_signal_handlers_disconnect_by_data(editor, app);
+        GListModel *ctrls = gtk_widget_observe_controllers(editor);
+        if (ctrls) {
+            guint n_ctrls = g_list_model_get_n_items(ctrls);
+            for (guint ci = 0; ci < n_ctrls; ci++) {
+                GObject *ctrl = (GObject *)g_list_model_get_item(ctrls, ci);
+                if (ctrl) {
+                    g_signal_handlers_disconnect_by_data(ctrl, app);
+                    g_object_unref(ctrl);
+                }
+            }
+            g_object_unref(ctrls);
+        }
         if (inst->multiline) {
             GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(editor));
             if (buf) g_signal_handlers_disconnect_by_data(buf, app);
@@ -434,6 +477,103 @@ static gboolean on_overlay_get_child_position(GtkOverlay *overlay, GtkWidget *wi
         }
     }
     return FALSE;
+}
+
+/* Keep only a boolean; never retain IME text in host object metadata.
+ * Callbacks intentionally carry no HostApp pointer and never reenter HMR;
+ * existing manifest polling resumes after composition clears. */
+static void host_native_input_clear_ime_flag(GtkWidget *editor) {
+    if (!editor) return;
+    g_object_set_data(G_OBJECT(editor), "lp-native-ime-active", NULL);
+}
+
+static bool host_native_input_editor_is_editable(GtkWidget *editor) {
+    if (!editor || !gtk_widget_get_sensitive(editor)) return false;
+    if (GTK_IS_TEXT_VIEW(editor)) {
+        return gtk_text_view_get_editable(GTK_TEXT_VIEW(editor)) ? true : false;
+    }
+    if (GTK_IS_EDITABLE(editor)) {
+        return gtk_editable_get_editable(GTK_EDITABLE(editor)) ? true : false;
+    }
+    return false;
+}
+
+static void on_native_input_preedit_changed(GtkWidget *editor, const char *preedit,
+                                            gpointer unused) {
+    (void)unused;
+    bool active = preedit && *preedit && host_native_input_editor_is_editable(editor);
+    g_object_set_data(G_OBJECT(editor), "lp-native-ime-active",
+                      GINT_TO_POINTER(active ? 1 : 0));
+}
+
+static void on_native_input_ime_notify_has_focus(GObject *obj, GParamSpec *pspec,
+                                                 gpointer unused) {
+    (void)pspec; (void)unused;
+    GtkWidget *editor = GTK_WIDGET(obj);
+    if (!gtk_widget_has_focus(editor)) {
+        host_native_input_clear_ime_flag(editor);
+    }
+}
+
+static void on_native_input_ime_notify_sensitive(GObject *obj, GParamSpec *pspec,
+                                                 gpointer unused) {
+    (void)pspec; (void)unused;
+    GtkWidget *editor = GTK_WIDGET(obj);
+    if (!gtk_widget_get_sensitive(editor)) {
+        host_native_input_clear_ime_flag(editor);
+    }
+}
+
+static void on_native_input_ime_notify_editable(GObject *obj, GParamSpec *pspec,
+                                                gpointer unused) {
+    (void)pspec; (void)unused;
+    GtkWidget *editor = GTK_WIDGET(obj);
+    if (!host_native_input_editor_is_editable(editor)) {
+        host_native_input_clear_ime_flag(editor);
+    }
+}
+
+static void on_native_input_ime_unmap(GtkWidget *editor, gpointer unused) {
+    (void)unused;
+    host_native_input_clear_ime_flag(editor);
+}
+
+static void host_native_input_attach_ime_signals(GtkWidget *editor) {
+    if (!editor || LP_IS_PASSWORD_SURFACE(editor)) return;
+    g_signal_connect(editor, "preedit-changed",
+                     G_CALLBACK(on_native_input_preedit_changed), NULL);
+    g_signal_connect(editor, "notify::has-focus",
+                     G_CALLBACK(on_native_input_ime_notify_has_focus), NULL);
+    g_signal_connect(editor, "notify::sensitive",
+                     G_CALLBACK(on_native_input_ime_notify_sensitive), NULL);
+    g_signal_connect(editor, "notify::editable",
+                     G_CALLBACK(on_native_input_ime_notify_editable), NULL);
+    g_signal_connect(editor, "unmap",
+                     G_CALLBACK(on_native_input_ime_unmap), NULL);
+}
+
+static void host_native_input_detach_ime_signals(GtkWidget *editor) {
+    if (!editor || LP_IS_PASSWORD_SURFACE(editor)) return;
+    g_signal_handlers_disconnect_by_func(editor, (gpointer)(uintptr_t)on_native_input_preedit_changed, NULL);
+    g_signal_handlers_disconnect_by_func(editor, (gpointer)(uintptr_t)on_native_input_ime_notify_has_focus, NULL);
+    g_signal_handlers_disconnect_by_func(editor, (gpointer)(uintptr_t)on_native_input_ime_notify_sensitive, NULL);
+    g_signal_handlers_disconnect_by_func(editor, (gpointer)(uintptr_t)on_native_input_ime_notify_editable, NULL);
+    g_signal_handlers_disconnect_by_func(editor, (gpointer)(uintptr_t)on_native_input_ime_unmap, NULL);
+}
+
+static bool G_GNUC_UNUSED host_native_input_ime_active(const HostApp *app) {
+    if (!app) return false;
+    for (size_t i = 0; i < app->native_input_count; ++i) {
+        GtkWidget *editor = app->native_inputs[i].editor;
+        if (!editor) continue;
+        if (LP_IS_PASSWORD_SURFACE(editor)) {
+            if (lp_password_surface_has_preedit(LP_PASSWORD_SURFACE(editor))) return true;
+        } else if (host_native_input_editor_is_editable(editor) &&
+                   g_object_get_data(G_OBJECT(editor), "lp-native-ime-active")) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool host_native_input_create_slot(HostApp *app, HostNativeInputInst *inst,
@@ -485,6 +625,10 @@ static bool host_native_input_create_slot(HostApp *app, HostNativeInputInst *ins
         inst->accessible = text;
     }
 
+    if (!inst->is_password) {
+        host_native_input_attach_ime_signals(inst->editor);
+    }
+
     GtkEventController *focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "enter", G_CALLBACK(on_native_input_focus_enter), app);
     g_signal_connect(focus, "leave", G_CALLBACK(on_native_input_focus_leave), app);
@@ -517,6 +661,9 @@ static void host_sync_native_inputs(HostApp *app) {
     const LpStyledDocument *doc = lp_native_frame_document(app->frame);
     const LpViewMirror *mirror = lp_native_frame_mirror(app->frame);
     if (!doc || !mirror) return;
+
+    bool prev_syncing_layout = app->syncing_layout;
+    app->syncing_layout = true;
 
     for (size_t i = 0; i < doc->node_count; i++) {
         const LpLayoutNode *n = doc->all_nodes[i];
@@ -594,6 +741,7 @@ static void host_sync_native_inputs(HostApp *app) {
             gtk_text_buffer_get_bounds(buf, &s, &e);
             char *cur = gtk_text_buffer_get_text(buf, &s, &e, FALSE);
             if (!cur || strcmp(cur, val) != 0) {
+                host_native_input_clear_ime_flag(inst->editor);
                 gtk_text_buffer_set_text(buf, val, -1);
             }
             g_free(cur);
@@ -614,6 +762,7 @@ static void host_sync_native_inputs(HostApp *app) {
         } else {
             const char *cur = gtk_editable_get_text(GTK_EDITABLE(inst->editor));
             if (!cur || strcmp(cur, val) != 0) {
+                host_native_input_clear_ime_flag(inst->editor);
                 gtk_editable_set_text(GTK_EDITABLE(inst->editor), val);
             }
             gtk_text_set_visibility(GTK_TEXT(inst->editor), TRUE);
@@ -711,6 +860,7 @@ static void host_sync_native_inputs(HostApp *app) {
         }
     }
     app->native_input_count = keep;
+    app->syncing_layout = prev_syncing_layout;
 }
 
 /* Fast scroll-only geometry reposition of mounted native inputs without full layout rebuild */

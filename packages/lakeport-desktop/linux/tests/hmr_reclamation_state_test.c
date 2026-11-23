@@ -201,10 +201,13 @@ int main(int argc, char **argv) {
   assert(host_schedule_work_timer(&app, 777u, 25u));
   assert(app.work_timers != NULL);
 
-  /* --- Test 1: IME composition deferral on direct admit & poll --- */
+  /* --- Test 1: IME composition deferral on direct admit (module + stylesheet) & poll --- */
   app.ime_composing = true;
   app.ime_preedit = strdup("\xe3\x81\xab\xe3\x81\xbb\xe3\x82\x93");
   assert(!host_admit_module_styled(&app, gen_b_path, app.styles, mod_err, sizeof(mod_err)));
+  assert(strstr(mod_err, "IME") != NULL);
+  mod_err[0] = '\0';
+  assert(!host_admit_stylesheet(&app, app.styles, mod_err, sizeof(mod_err)));
   assert(strstr(mod_err, "IME") != NULL);
   assert(app.epoch.reload == 0);
   assert(app.work_timers != NULL); /* old generation still untouched! */

@@ -76,7 +76,8 @@ static void host_cancel_generation_effects(HostApp *app) {
 }
 
 static bool host_hmr_ime_active(const HostApp *app) {
- return app && (app->ime_composing || (app->ime_preedit && *app->ime_preedit));
+ return app && (app->ime_composing || (app->ime_preedit && *app->ime_preedit) ||
+                host_native_input_ime_active(app));
 }
 
 static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStylesheet *candidate_styles,char *error,size_t cap){
@@ -169,7 +170,7 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   lp_native_stylesheet_release(next.styles);
   for(size_t i=0;i<next.queued_effect_count;i++)lp_effect_req_free(&next.queued_effects[i]);
   free(next.queued_effects);
-  snprintf(error,cap,"candidate refused: %s",next.terminal_msg[0]?next.terminal_msg:"migration/init/frame/native-view admission");
+  snprintf(error,cap,"candidate refused: %.180s",next.terminal_msg[0]?next.terminal_msg:"migration/init/frame/native-view admission");
   return false;
  }
  /* Cancel old-generation timers/HTTP/WebSockets/queued effects before cutover
@@ -235,6 +236,9 @@ static bool host_admit_module(HostApp *app,const char *path,char *error,size_t c
 static bool host_admit_stylesheet(HostApp *app,LpNativeStylesheet *styles,char *error,size_t cap){
  if(app->terminal||app->read_frame||app->native_view_count||host_has_native_views(&app->mirror)){
   snprintf(error,cap,"stylesheet adoption requires an idle frame reader and supported views");return false;
+ }
+ if(host_hmr_ime_active(app)){
+  snprintf(error,cap,"HMR deferred: active IME composition in progress");return false;
  }
  HostApp next={0};next.cfg=app->cfg;next.epoch=app->epoch;next.engine=app->engine;
  next.styles=styles;next.mirror=app->mirror;next.vp=app->vp;next.inter=app->inter;

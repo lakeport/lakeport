@@ -42,7 +42,7 @@ LEAN_HOME="${LAKEPORT_LEAN_HOME:-$HOME/shm-offload-20261110/lakeport-contract-to
 CLOSURE_RECEIPT="$CLOSURE_221_DIR/receipt.json"
 CLOSURE_ARCHIVE="$CLOSURE_221_DIR/archives/libComponentEntry2Closure_linux.a"
 
-mkdir -p "$TASK/tmp" "$TASK/build/gen1" "$TASK/build/gen2" "$TASK/build/bad" "$TASK/evidence"
+mkdir -p "$TASK/tmp" "$TASK/build/gen1" "$TASK/build/gen2" "$TASK/build/gen3" "$TASK/build/bad" "$TASK/evidence"
 export TMPDIR="$TASK/tmp"
 
 BASELINE_OOM_KILL=$(python3 - "$ROOT" <<'PY'
@@ -112,19 +112,22 @@ outDir = "dist"
 TOML
 
   cat > "$proj/src/app.css" <<'CSS'
-.root { width: 100%; min-height: 100vh; padding: 16px; background: #ffffff; color: #111827; display: flex; flex-direction: column; gap: 12px; }
+.root { width: 100%; min-height: 100vh; padding: 12px; background: #ffffff; color: #111827; display: flex; flex-direction: column; gap: 8px; }
 .status { font-size: 14px; color: #111827; }
-.field { width: 100%; height: 36px; border: 1px solid #9ca3af; padding: 6px 10px; font-size: 14px; }
-.btn { width: 160px; height: 36px; background: #2563eb; color: #ffffff; font-size: 14px; }
+.field { width: 100%; height: 34px; border: 1px solid #9ca3af; padding: 6px 10px; font-size: 14px; }
+.textarea { width: 100%; height: 56px; border: 1px solid #9ca3af; padding: 6px 10px; font-size: 14px; }
+.btnRow { display: flex; flex-direction: row; gap: 8px; }
+.btn { width: 160px; height: 34px; background: #2563eb; color: #ffffff; font-size: 14px; }
 CSS
 
   cat > "$proj/src/HmrState.lean" <<'LEAN'
 namespace HmrState
 
 structure State where
-  count   : Nat := 0
-  draft   : String := ""
-  commits : Nat := 0
+  count      : Nat := 0
+  draft      : String := ""
+  commits    : Nat := 0
+  showSecret : Bool := true
   deriving Repr, DecidableEq, Inhabited
 
 end HmrState
@@ -166,32 +169,32 @@ def versionTag : UInt8 := ${version_byte}
 
 def save (s : State) : ByteArray :=
   toArray
-    (versionTag ::
+    (versionTag :: (if s.showSecret then (1 : UInt8) else 0) ::
       (List.replicate s.count (0 : UInt8) ++
         (0xFE : UInt8) :: (List.replicate s.commits (0 : UInt8) ++
           (0xFF : UInt8) :: utf8Bytes s.draft)))
 
 def load (b : ByteArray) : Option State :=
   match toList b with
-  | v :: rest0 =>
+  | v :: sec :: rest0 =>
     if v == versionTag then
       match splitCount rest0 0 with
       | some (count, rest1) =>
         match splitCommits rest1 0 with
         | some (commits, rest2) =>
           match parseUTF8 rest2 with
-          | .ok draft => some { count, draft, commits }
+          | .ok draft => some { count, draft, commits, showSecret := sec != 0 }
           | .error _ => none
         | none => none
       | none => none
     else
       none
-  | [] => none
+  | _ => none
 
 theorem law (s : State) : load (save s) = some s := by
   cases s with
-  | mk count draft commits =>
-    simp [load, save, splitCount_replicate, splitCommits_replicate, utf8_roundtrip]
+  | mk count draft commits showSecret =>
+    cases showSecret <;> simp [load, save, splitCount_replicate, splitCommits_replicate, utf8_roundtrip]
 
 end Hmr
 LEAN
@@ -208,24 +211,45 @@ open LakeportStyle Lakeport.Signals HmrState
 
 inductive Field where
   | draft
+  | notes
+  | secret
   deriving Repr, DecidableEq, Inhabited
 
 inductive Action where
   | inc
+  | toggleSecret
   deriving Repr, DecidableEq, Inhabited
 
 def applyEdit (s : State) (field : Field) (value : String) : Option (State × List Unit) :=
   match field with
-  | .draft => some ({ s with draft := value, commits := s.commits + 1 }, [])
+  | .draft  => some ({ s with draft := value, commits := s.commits + 1 }, [])
+  | .notes  => some ({ s with commits := s.commits + 1 }, [])
+  | .secret => some ({ s with commits := s.commits + 1 }, [])
 
 def applyEvent (s : State) (action : Action) (ev : ViewApi.ElementEvent) : Option (State × List Unit) :=
   match action, ev with
   | .inc, ⟨.click, _⟩ =>
     some ({ s with count := s.count + ${step_delta}, commits := s.commits + 1 }, [])
+  | .toggleSecret, ⟨.click, _⟩ =>
+    some ({ s with showSecret := !s.showSecret, commits := s.commits + 1 }, [])
   | _, _ => none
 
 def statusText (s : State) : String :=
   s!"GEN=${gen_label}|C={s.count}|D={s.draft}"
+
+def secretSlot (s : State) : StyledView Action Field :=
+  if s.showSecret then
+    <input
+      id="secret-input"
+      class={Css.field}
+      type="password"
+      label="Secret"
+      placeholder="Enter secret"
+      value=""
+      field={Field.secret}
+    />
+  else
+    <p id="secret-hidden" class={Css.status}>SECRET_HIDDEN</p>
 
 def view (s : State) : StyledView Action Field :=
   <div class={Css.root}>
@@ -238,7 +262,19 @@ def view (s : State) : StyledView Action Field :=
       value={s.draft}
       field={Field.draft}
     />
-    <button id="inc-btn" class={Css.btn} onClick={Action.inc}>Increment</button>
+    <textarea
+      id="notes-input"
+      class={Css.textarea}
+      label="Notes"
+      placeholder="Enter notes"
+      value=""
+      field={Field.notes}
+    />
+    {secretSlot s}
+    <div class={Css.btnRow}>
+      <button id="inc-btn" class={Css.btn} onClick={Action.inc}>Increment</button>
+      <button id="toggle-secret-btn" class={Css.btn} onClick={Action.toggleSecret}>Toggle Secret</button>
+    </div>
   </div>
 
 def app : StyledApp State Unit Action Field Unit where
@@ -270,9 +306,10 @@ check_guard "preflight-hmr-221"
 python3 "$FIXTURE_DIR/source_inventory.py" capture --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json"
 python3 "$ROOT/tools/verify-runtime-closure.py" "$CLOSURE_RECEIPT"
 
-echo "=== [2/5] Emitting Gen1 (+1, v1), Gen2 (+2, v1), and Bad (+1, v2) Against 221 Closure ==="
+echo "=== [2/5] Emitting Gen1 (+1, v1), Gen2 (+2, v1), Gen3 (+5, v1), and Bad (+1, v2) Against 221 Closure ==="
 emit_hmr_variant "gen1" "1" "1" "0x01"
 emit_hmr_variant "gen2" "2" "2" "0x01"
+emit_hmr_variant "gen3" "3" "5" "0x01"
 emit_hmr_variant "bad"  "9" "1" "0x02"
 
 echo "=== [3/5] Auditing Hmr.law Axioms (Standard 3 Axioms Only, Zero sorry/native_decide) ==="
@@ -285,7 +322,7 @@ import Hmr
 #print axioms Hmr.law
 LEAN
 
-for name in gen1 gen2 bad; do
+for name in gen1 gen2 gen3 bad; do
   LOG="$TASK/evidence/hmr_axioms_${name}.log"
   (
     exec 9>"$LOCK_DIR/pure-compile.lock"
@@ -299,13 +336,14 @@ for name in gen1 gen2 bad; do
   python3 "$FIXTURE_DIR/verify_lean_axioms.py" --log "$LOG" --fixture "$AUDIT_LEAN"
 done
 
-echo "=== [4/5] Compiling Gen1 In-Proc Test + Gen2/Bad .lpdev.so Modules (-Wall -Wextra -Werror) ==="
+echo "=== [4/5] Compiling Gen1 In-Proc Test + Gen2/Gen3/Bad .lpdev.so Modules (-Wall -Wextra -Werror) ==="
 check_guard "compile-hmr-221"
 read -r -a GTK_CFLAGS <<< "$(pkg-config --cflags gtk4 pangocairo pangoft2 cairo fontconfig)"
 read -r -a GTK_LIBS <<< "$(pkg-config --libs gtk4 pangocairo pangoft2 cairo fontconfig)"
 
 TEST_BIN="$TASK/build/linux_compiled_hmr_inproc_test_221"
 GEN2_SO="$TASK/build/gen2/gen2.lpdev.so"
+GEN3_SO="$TASK/build/gen3/gen3.lpdev.so"
 BAD_SO="$TASK/build/bad/bad.lpdev.so"
 
 (
@@ -336,7 +374,7 @@ BAD_SO="$TASK/build/bad/bad.lpdev.so"
       -c "$src" -MMD -MF "$TASK/build/${base}.o.d" -o "$TASK/build/${base}.o"
   done
 
-  for name in gen1 gen2 bad; do
+  for name in gen1 gen2 gen3 bad; do
     cdir="$TASK/projects/$name/.lakeport/native/linux/c"
     bdir="$TASK/build/$name"
     cp -f "$TASK/projects/$name/.lakeport/native/linux/bundle.lpcss" "$bdir/bundle.lpcss"
@@ -387,7 +425,7 @@ BAD_SO="$TASK/build/bad/bad.lpdev.so"
     -o "$TEST_BIN"
 )
 
-echo "=== [5/5] Running Live GTK4 Positive No-Native-View HMR Test Under Xvfb + Private D-Bus ==="
+echo "=== [5/5] Running Live GTK4 Positive No-Native-View HMR + Native Composition Test Under Xvfb + Private D-Bus ==="
 check_guard "run-hmr-221"
 PICK_DISPLAY=""
 for d in $(seq 81 99); do
@@ -410,7 +448,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-/usr/bin/Xvfb "$PICK_DISPLAY" -screen 0 640x480x24 -nolisten tcp -noreset \
+/usr/bin/Xvfb "$PICK_DISPLAY" -screen 0 640x600x24 -nolisten tcp -noreset \
   >"$TASK/evidence/xvfb.log" 2>&1 &
 XVFB_PID=$!
 
@@ -443,16 +481,18 @@ dbus-run-session -- bash -euo pipefail -c '
   timeout 60 "'"$TEST_BIN"'" \
     "'"$TASK/build/gen1/bundle.lpcss"'" \
     "'"$BAD_SO"'" \
-    "'"$GEN2_SO"'" 2>&1 \
+    "'"$GEN2_SO"'" \
+    "'"$GEN3_SO"'" \
+    "'"$TASK/build"'" 2>&1 \
     | tee "'"$TASK/evidence/hmr_inproc_221.log"'"
 '
 
 python3 "$FIXTURE_DIR/source_inventory.py" verify --repo "$ROOT" --snapshot "$TASK/evidence/source-inventory-before.json" --build "$TASK/build" --out "$TASK/evidence/compiler-dependencies.json"
 
 python3 - "$TASK" "$CLOSURE_RECEIPT" "$CLOSURE_ARCHIVE" "$OVERLAY_221" "$CLI_BIN" \
-  "$L/layout_native.c" "$GEN2_SO" "$BAD_SO" "$TEST_BIN" "$L" "$FIXTURE_DIR" <<'PY'
+  "$L/layout_native.c" "$GEN2_SO" "$GEN3_SO" "$BAD_SO" "$TEST_BIN" "$L" "$FIXTURE_DIR" <<'PY'
 import hashlib, json, pathlib, sys
-(task, rcpt, arch, ovl, cli, layout_c, gen2_so, bad_so, test_bin,
+(task, rcpt, arch, ovl, cli, layout_c, gen2_so, gen3_so, bad_so, test_bin,
  linux_dir, fixture_dir) = [pathlib.Path(x) for x in sys.argv[1:]]
 def sha256(p: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -470,6 +510,7 @@ host_sources = {
     "host/host_a11y.inc": linux_dir / "host" / "host_a11y.inc",
     "host/host_gestures.inc": linux_dir / "host" / "host_gestures.inc",
     "dev_hmr.inc": linux_dir / "dev_hmr.inc",
+    "dev_watch.inc": linux_dir / "dev_watch.inc",
     "linux_compiled_hmr_inproc_test.c": fixture_dir / "linux_compiled_hmr_inproc_test.c",
     "verify_lean_axioms.py": fixture_dir / "verify_lean_axioms.py",
 }
@@ -477,7 +518,7 @@ host_sources = {
 receipt = {
     "schema": "lakeport.linux-compiled-hmr-221/1",
     "component_scope": "borrowed-prior-cli-220-compiler + current-221-sdk-closure + candidate-linux-gtk-host",
-    "hmr_mode": "positive-actual-lean-no-native-view-checkpoint-restore",
+    "hmr_mode": "positive-actual-lean-no-native-view-checkpoint-restore-and-synthetic-native-ime-deferral",
     "inputs_sha256": {
         "closure_221_receipt_json": sha256(rcpt),
         "libComponentEntry2Closure_linux_a_221": sha256(arch),
@@ -486,6 +527,7 @@ receipt = {
         "layout_native_c": sha256(layout_c),
         "hmr_axioms_gen1_log": sha256(task / "evidence" / "hmr_axioms_gen1.log"),
         "hmr_axioms_gen2_log": sha256(task / "evidence" / "hmr_axioms_gen2.log"),
+        "hmr_axioms_gen3_log": sha256(task / "evidence" / "hmr_axioms_gen3.log"),
         "hmr_axioms_bad_log": sha256(task / "evidence" / "hmr_axioms_bad.log"),
     },
     "host_sources_sha256": {k: sha256(p) for k, p in host_sources.items()},
@@ -497,6 +539,7 @@ receipt = {
     "outputs_sha256": {
         "linux_compiled_hmr_inproc_test_221": sha256(test_bin),
         "gen2_lpdev_so": sha256(gen2_so),
+        "gen3_lpdev_so": sha256(gen3_so),
         "bad_lpdev_so": sha256(bad_so),
         "hmr_inproc_221_log": sha256(task / "evidence" / "hmr_inproc_221.log"),
     },

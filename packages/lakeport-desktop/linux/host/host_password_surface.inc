@@ -67,8 +67,19 @@ struct _LpPasswordSurface {
     gboolean       dragging;
     unsigned int   drag_anchor;
     GCancellable  *paste_cancellable;
+    uint64_t       paste_epoch;
+    gboolean       unrooted;
+    gboolean       resetting_im;
+    gboolean       has_caret_color;
+    uint32_t       caret_color_argb;
     gboolean       disposed;
 };
+
+typedef struct {
+    LpPasswordSurface *self;
+    GCancellable      *cancellable;
+    uint64_t           epoch;
+} LpPasswordPasteReq;
 
 struct _LpPasswordSurfaceClass {
     GtkWidgetClass parent_class;
@@ -114,7 +125,7 @@ static size_t lp_password_char_to_byte(const char *s, size_t bytes, unsigned int
 }
 
 static gboolean lp_password_ensure_cap(LpPasswordSurface *self, size_t needed_bytes) {
-    if (!self) return FALSE;
+    if (!self || needed_bytes >= SIZE_MAX) return FALSE;
     size_t want = needed_bytes + 1u;
     if (want <= self->secret_cap && self->secret != NULL) return TRUE;
     size_t nc = self->secret_cap ? self->secret_cap : 64u;
@@ -326,6 +337,31 @@ static void lp_password_emit_activate_safe(LpPasswordSurface *self) {
     g_object_unref(self);
 }
 
+static void lp_password_cancel_pending_paste(LpPasswordSurface *self) {
+    if (!self) return;
+    self->paste_epoch++;
+    if (self->paste_cancellable) {
+        g_cancellable_cancel(self->paste_cancellable);
+        g_object_unref(self->paste_cancellable);
+        self->paste_cancellable = NULL;
+    }
+}
+
+static void lp_password_reset_im_safe(LpPasswordSurface *self) {
+    if (!self || self->disposed) return;
+    g_object_ref(self);
+    if (self->im_context && !self->resetting_im) {
+        self->resetting_im = TRUE;
+        gtk_im_context_reset(self->im_context);
+        self->resetting_im = FALSE;
+    }
+    if (!self->disposed && self->preedit_chars != 0u) {
+        self->preedit_chars = 0u;
+        gtk_widget_queue_draw(GTK_WIDGET(self));
+    }
+    g_object_unref(self);
+}
+
 static gboolean lp_password_delete_range_internal(LpPasswordSurface *self,
                                                   unsigned int start,
                                                   unsigned int end,
@@ -335,6 +371,7 @@ static gboolean lp_password_delete_range_internal(LpPasswordSurface *self,
     if (end > self->char_len) end = self->char_len;
     if (end <= start) return FALSE;
 
+    lp_password_cancel_pending_paste(self);
     unsigned int prev_len = self->char_len;
     size_t b0 = lp_password_char_to_byte(self->secret, self->secret_bytes, start);
     size_t b1 = lp_password_char_to_byte(self->secret, self->secret_bytes, end);
@@ -353,6 +390,8 @@ static gboolean lp_password_delete_range_internal(LpPasswordSurface *self,
     self->char_len = prev_len - (end - start);
     self->caret = start;
     self->sel_bound = start;
+    if (self->drag_anchor > self->char_len) self->drag_anchor = self->char_len;
+    if (self->char_len == 0u) self->dragging = FALSE;
 
 #if GTK_CHECK_VERSION(4, 14, 0)
     self->override_len_active = TRUE;
@@ -400,13 +439,23 @@ static gboolean lp_password_insert_at_internal(LpPasswordSurface *self,
         src = cleaned;
         in_bytes = out_i;
     }
+    /* Copy aliased input before secret reallocation/memmove to avoid UAF/overlap UB. */
+    if (!cleaned && self->secret && self->secret_cap > 0u &&
+        src >= self->secret && src < self->secret + self->secret_cap) {
+        cleaned = (char *)g_malloc(in_bytes + 1u);
+        memcpy(cleaned, src, in_bytes);
+        cleaned[in_bytes] = '\0';
+        src = cleaned;
+    }
     if (in_bytes == 0u) {
         if (cleaned) g_free(cleaned);
         return FALSE;
     }
     glong n_chars_l = g_utf8_strlen(src, (gssize)in_bytes);
     unsigned int n_chars = n_chars_l > 0 ? (unsigned int)n_chars_l : 0u;
-    if (n_chars == 0u) {
+    const unsigned int max_count = ((unsigned int)G_MAXINT - 1u) / 3u;
+    if (n_chars == 0u || n_chars > max_count || self->char_len > max_count - n_chars ||
+        in_bytes > SIZE_MAX - self->secret_bytes - 1u) {
         if (cleaned) {
             lp_password_secure_zero(cleaned, in_bytes);
             g_free(cleaned);
@@ -422,6 +471,7 @@ static gboolean lp_password_insert_at_internal(LpPasswordSurface *self,
         return FALSE;
     }
 
+    lp_password_cancel_pending_paste(self);
     size_t bpos = lp_password_char_to_byte(self->secret, self->secret_bytes, pos);
     size_t tail = self->secret_bytes - bpos;
     if (tail > 0u) {
@@ -454,7 +504,7 @@ static gboolean lp_password_insert_at_internal(LpPasswordSurface *self,
 static void lp_password_replace_selection_and_insert(LpPasswordSurface *self,
                                                      const char *utf8,
                                                      gboolean strip_newlines) {
-    if (!self || self->disposed || !self->editable || !gtk_widget_get_sensitive(GTK_WIDGET(self))) return;
+    if (!self || self->disposed || self->unrooted || !self->editable || !gtk_widget_get_sensitive(GTK_WIDGET(self))) return;
     gboolean changed = FALSE;
     if (self->caret != self->sel_bound) {
         unsigned int s = self->caret < self->sel_bound ? self->caret : self->sel_bound;
@@ -477,6 +527,7 @@ static void lp_password_surface_set_caret_internal(LpPasswordSurface *self,
     self->caret = next_caret;
     if (!extend_selection) self->sel_bound = next_caret;
     if (self->caret != prev_caret || self->sel_bound != prev_bound) {
+        lp_password_cancel_pending_paste(self);
         lp_password_notify_caret_selection(self);
         lp_password_update_im_cursor(self);
         gtk_widget_queue_draw(GTK_WIDGET(self));
@@ -488,7 +539,7 @@ static void lp_password_surface_set_caret_internal(LpPasswordSurface *self,
 static void lp_password_on_im_commit(GtkIMContext *im, const char *str, gpointer user_data) {
     (void)im;
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
-    if (!self || self->disposed || !str || !*str) return;
+    if (!self || self->disposed || self->unrooted || self->resetting_im || !str || !*str) return;
     if (!self->editable || !gtk_widget_get_sensitive(GTK_WIDGET(self))) return;
     self->preedit_chars = 0u;
     lp_password_replace_selection_and_insert(self, str, TRUE);
@@ -496,7 +547,7 @@ static void lp_password_on_im_commit(GtkIMContext *im, const char *str, gpointer
 
 static void lp_password_on_im_preedit_changed(GtkIMContext *im, gpointer user_data) {
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
-    if (!self || self->disposed) return;
+    if (!self || self->disposed || self->unrooted) return;
     char *pre = NULL;
     PangoAttrList *attrs = NULL;
     int cursor_pos = 0;
@@ -504,7 +555,9 @@ static void lp_password_on_im_preedit_changed(GtkIMContext *im, gpointer user_da
     unsigned int n = 0u;
     if (pre && *pre && self->editable && gtk_widget_get_sensitive(GTK_WIDGET(self))) {
         glong l = g_utf8_strlen(pre, -1);
-        if (l > 0) n = (unsigned int)l;
+        const unsigned int max_count = ((unsigned int)G_MAXINT - 1u) / 3u;
+        unsigned int avail = self->char_len < max_count ? (max_count - self->char_len) : 0u;
+        if (l > 0) n = (unsigned long)l > (unsigned long)avail ? avail : (unsigned int)l;
     }
     if (pre) {
         lp_password_secure_zero(pre, strlen(pre));
@@ -530,34 +583,43 @@ static void lp_password_on_im_preedit_end(GtkIMContext *im, gpointer user_data) 
 /* ---- Async Clipboard Paste (Copy/Cut Explicitly Refused) ------------------------------------- */
 
 static void lp_password_on_paste_ready(GObject *source, GAsyncResult *res, gpointer user_data) {
-    LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
+    LpPasswordPasteReq *req = (LpPasswordPasteReq *)user_data;
+    LpPasswordSurface *self = req ? req->self : NULL;
     GError *err = NULL;
     char *text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), res, &err);
     if (err) g_error_free(err);
     if (text) {
-        if (self && !self->disposed &&
-            (!self->paste_cancellable || !g_cancellable_is_cancelled(self->paste_cancellable)) &&
+        if (self && !self->disposed && !self->unrooted &&
+            req->epoch == self->paste_epoch &&
+            (!req->cancellable || !g_cancellable_is_cancelled(req->cancellable)) &&
             self->editable && gtk_widget_get_sensitive(GTK_WIDGET(self))) {
             lp_password_replace_selection_and_insert(self, text, TRUE);
         }
         lp_password_secure_zero(text, strlen(text));
         g_free(text);
     }
-    if (self) g_object_unref(self);
+    if (req) {
+        if (req->cancellable) g_object_unref(req->cancellable);
+        if (req->self) g_object_unref(req->self);
+        g_free(req);
+    }
 }
 
 static void lp_password_trigger_paste(LpPasswordSurface *self) {
-    if (!self || self->disposed || !self->editable || !gtk_widget_get_sensitive(GTK_WIDGET(self))) return;
+    if (!self || self->disposed || self->unrooted || !self->editable || !gtk_widget_get_sensitive(GTK_WIDGET(self))) return;
     GdkDisplay *dpy = gtk_widget_get_display(GTK_WIDGET(self));
     if (!dpy) dpy = gdk_display_get_default();
     if (!dpy) return;
     GdkClipboard *cb = gdk_display_get_clipboard(dpy);
     if (!cb) return;
-    if (!self->paste_cancellable) {
-        self->paste_cancellable = g_cancellable_new();
-    }
+    lp_password_cancel_pending_paste(self);
+    self->paste_cancellable = g_cancellable_new();
+    LpPasswordPasteReq *req = g_new0(LpPasswordPasteReq, 1);
+    req->self = g_object_ref(self);
+    req->cancellable = g_object_ref(self->paste_cancellable);
+    req->epoch = self->paste_epoch;
     gdk_clipboard_read_text_async(cb, self->paste_cancellable,
-                                  lp_password_on_paste_ready, g_object_ref(self));
+                                  lp_password_on_paste_ready, req);
 }
 
 /* ---- Keyboard & Pointer Controllers ---------------------------------------------------------- */
@@ -570,7 +632,7 @@ static gboolean lp_password_on_key_pressed(GtkEventControllerKey *ctrl,
     (void)ctrl;
     (void)keycode;
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
-    if (!self || self->disposed) return FALSE;
+    if (!self || self->disposed || self->unrooted) return FALSE;
 
     gboolean mod_ctrl = (state & GDK_CONTROL_MASK) != 0;
     gboolean mod_shift = (state & GDK_SHIFT_MASK) != 0;
@@ -584,6 +646,7 @@ static gboolean lp_password_on_key_pressed(GtkEventControllerKey *ctrl,
         return TRUE;
     }
     if (mod_ctrl && !mod_alt && lower == GDK_KEY_a) {
+        lp_password_cancel_pending_paste(self);
         self->sel_bound = 0u;
         self->caret = self->char_len;
         lp_password_notify_caret_selection(self);
@@ -697,14 +760,20 @@ static void lp_password_on_click_pressed(GtkGestureClick *gesture,
                                          gpointer user_data) {
     (void)y;
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
-    if (!self || self->disposed) return;
+    if (!self || self->disposed || self->unrooted) return;
     g_object_ref(self);
     gtk_widget_grab_focus(GTK_WIDGET(self));
-    if (self->disposed) {
+    if (self->disposed || self->unrooted) {
+        g_object_unref(self);
+        return;
+    }
+    lp_password_reset_im_safe(self);
+    if (self->disposed || self->unrooted) {
         g_object_unref(self);
         return;
     }
     if (n_press >= 2) {
+        lp_password_cancel_pending_paste(self);
         self->sel_bound = 0u;
         self->caret = self->char_len;
         self->dragging = FALSE;
@@ -717,6 +786,7 @@ static void lp_password_on_click_pressed(GtkGestureClick *gesture,
     unsigned int col = lp_password_x_to_char_index(self, x);
     self->dragging = TRUE;
     self->drag_anchor = (mods & GDK_SHIFT_MASK) ? self->sel_bound : col;
+    if (self->drag_anchor > self->char_len) self->drag_anchor = self->char_len;
     lp_password_surface_set_caret_internal(self, col, (mods & GDK_SHIFT_MASK) != 0);
     g_object_unref(self);
 }
@@ -727,12 +797,21 @@ static void lp_password_on_drag_update(GtkGestureDrag *gesture,
                                        gpointer user_data) {
     (void)offset_y;
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
-    if (!self || self->disposed || !self->dragging) return;
+    if (!self || self->disposed || self->unrooted || !self->dragging) return;
     double sx = 0.0, sy = 0.0;
     if (!gtk_gesture_drag_get_start_point(gesture, &sx, &sy)) return;
     unsigned int col = lp_password_x_to_char_index(self, sx + offset_x);
-    self->sel_bound = self->drag_anchor;
-    lp_password_surface_set_caret_internal(self, col, TRUE);
+    unsigned int anchor = self->drag_anchor <= self->char_len ? self->drag_anchor : self->char_len;
+    unsigned int prev_caret = self->caret;
+    unsigned int prev_bound = self->sel_bound;
+    self->sel_bound = anchor;
+    self->caret = col <= self->char_len ? col : self->char_len;
+    if (self->caret != prev_caret || self->sel_bound != prev_bound) {
+        lp_password_cancel_pending_paste(self);
+        lp_password_notify_caret_selection(self);
+        lp_password_update_im_cursor(self);
+        gtk_widget_queue_draw(GTK_WIDGET(self));
+    }
 }
 
 static void lp_password_on_drag_end(GtkGestureDrag *gesture,
@@ -752,16 +831,30 @@ static void lp_password_on_notify_has_focus(GObject *obj, GParamSpec *pspec, gpo
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
     if (!self || self->disposed) return;
     if (self->im_context) {
-        if (gtk_widget_has_focus(GTK_WIDGET(self))) {
+        if (gtk_widget_has_focus(GTK_WIDGET(self)) && !self->unrooted) {
             gtk_im_context_focus_in(self->im_context);
             lp_password_update_im_cursor(self);
         } else {
-            gtk_im_context_reset(self->im_context);
-            gtk_im_context_focus_out(self->im_context);
-            self->preedit_chars = 0u;
+            lp_password_reset_im_safe(self);
+            if (!self->disposed && self->im_context) {
+                gtk_im_context_focus_out(self->im_context);
+            }
         }
     }
-    gtk_widget_queue_draw(GTK_WIDGET(self));
+    if (!self->disposed) gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+static void lp_password_on_notify_sensitive(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+    (void)obj;
+    (void)pspec;
+    LpPasswordSurface *self = LP_PASSWORD_SURFACE(user_data);
+    if (!self || self->disposed) return;
+    if (!gtk_widget_get_sensitive(GTK_WIDGET(self))) {
+        self->dragging = FALSE;
+        lp_password_cancel_pending_paste(self);
+        lp_password_reset_im_safe(self);
+    }
+    if (!self->disposed) gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 
 /* ---- GtkWidget Virtual Methods (measure, snapshot, dispose) ---------------------------------- */
@@ -807,7 +900,10 @@ static void lp_password_surface_snapshot(GtkWidget *widget, GtkSnapshot *snapsho
         fg.alpha *= 0.55f;
     }
 
-    unsigned int total_bullets = self->char_len + self->preedit_chars;
+    const unsigned int max_count = ((unsigned int)G_MAXINT - 1u) / 3u;
+    unsigned int total_bullets = (self->char_len <= max_count - self->preedit_chars)
+                                     ? (self->char_len + self->preedit_chars)
+                                     : max_count;
     gboolean show_placeholder = (total_bullets == 0u && self->placeholder && *self->placeholder);
 
     char *bullets = NULL;
@@ -828,7 +924,9 @@ static void lp_password_surface_snapshot(GtkWidget *widget, GtkSnapshot *snapsho
     int caret_px = 0;
     if (!show_placeholder) {
         unsigned int c = self->caret <= self->char_len ? self->caret : self->char_len;
-        unsigned int c_disp = c + self->preedit_chars;
+        unsigned int c_disp = (c <= total_bullets - self->preedit_chars)
+                                  ? (c + self->preedit_chars)
+                                  : total_bullets;
         if (c_disp > total_bullets) c_disp = total_bullets;
         PangoRectangle strong = {0};
         pango_layout_get_cursor_pos(layout, (int)(c_disp * 3u), &strong, NULL);
@@ -877,14 +975,30 @@ static void lp_password_surface_snapshot(GtkWidget *widget, GtkSnapshot *snapsho
     gtk_snapshot_append_layout(snapshot, layout, &draw_fg);
     gtk_snapshot_restore(snapshot);
 
-    /* Caret indicator when focused & editable */
+    /* Caret indicator when focused & editable (honors authored caret-color, including transparent) */
     if (gtk_widget_has_focus(widget) && self->editable && gtk_widget_get_sensitive(widget)) {
-        float cx = (float)(caret_px - self->scroll_x);
-        if (cx < 0.0f) cx = 0.0f;
-        if (cx > (float)width - 2.0f) cx = (float)width - 2.0f;
-        float ch = (float)(text_h > 0 ? text_h : height);
-        graphene_rect_t caret_rect = GRAPHENE_RECT_INIT(cx, y_off, 1.5f, ch);
-        gtk_snapshot_append_color(snapshot, &fg, &caret_rect);
+        GdkRGBA caret_rgba = fg;
+        gboolean draw_caret = TRUE;
+        if (self->has_caret_color) {
+            uint32_t cc = self->caret_color_argb;
+            unsigned ca = (cc >> 24) & 0xFFu;
+            if (ca == 0u) {
+                draw_caret = FALSE;
+            } else {
+                caret_rgba.red = (float)((cc >> 16) & 0xFFu) / 255.0f;
+                caret_rgba.green = (float)((cc >> 8) & 0xFFu) / 255.0f;
+                caret_rgba.blue = (float)(cc & 0xFFu) / 255.0f;
+                caret_rgba.alpha = (float)ca / 255.0f;
+            }
+        }
+        if (draw_caret) {
+            float cx = (float)(caret_px - self->scroll_x);
+            if (cx < 0.0f) cx = 0.0f;
+            if (cx > (float)width - 2.0f) cx = (float)width - 2.0f;
+            float ch = (float)(text_h > 0 ? text_h : height);
+            graphene_rect_t caret_rect = GRAPHENE_RECT_INIT(cx, y_off, 1.5f, ch);
+            gtk_snapshot_append_color(snapshot, &caret_rgba, &caret_rect);
+        }
     }
 
     gtk_snapshot_pop(snapshot);
@@ -892,15 +1006,31 @@ static void lp_password_surface_snapshot(GtkWidget *widget, GtkSnapshot *snapsho
     if (bullets) g_free(bullets);
 }
 
+static void lp_password_surface_root(GtkWidget *widget) {
+    LpPasswordSurface *self = LP_PASSWORD_SURFACE(widget);
+    if (self && !self->disposed) {
+        self->unrooted = FALSE;
+    }
+    GTK_WIDGET_CLASS(lp_password_surface_parent_class)->root(widget);
+}
+
+static void lp_password_surface_unroot(GtkWidget *widget) {
+    LpPasswordSurface *self = LP_PASSWORD_SURFACE(widget);
+    if (self) {
+        self->unrooted = TRUE;
+        self->dragging = FALSE;
+        lp_password_cancel_pending_paste(self);
+        lp_password_reset_im_safe(self);
+    }
+    GTK_WIDGET_CLASS(lp_password_surface_parent_class)->unroot(widget);
+}
+
 static void lp_password_surface_dispose(GObject *object) {
     LpPasswordSurface *self = LP_PASSWORD_SURFACE(object);
     self->disposed = TRUE;
+    self->unrooted = TRUE;
     self->override_len_active = FALSE;
-    if (self->paste_cancellable) {
-        g_cancellable_cancel(self->paste_cancellable);
-        g_object_unref(self->paste_cancellable);
-        self->paste_cancellable = NULL;
-    }
+    lp_password_cancel_pending_paste(self);
     if (self->im_context) {
         g_signal_handlers_disconnect_by_data(self->im_context, self);
         gtk_im_context_set_client_widget(self->im_context, NULL);
@@ -931,6 +1061,8 @@ static void lp_password_surface_class_init(LpPasswordSurfaceClass *klass) {
     object_class->dispose = lp_password_surface_dispose;
     widget_class->measure = lp_password_surface_measure;
     widget_class->snapshot = lp_password_surface_snapshot;
+    widget_class->root = lp_password_surface_root;
+    widget_class->unroot = lp_password_surface_unroot;
 
     gtk_widget_class_set_css_name(widget_class, "lp-password-surface");
     gtk_widget_class_set_accessible_role(widget_class, GTK_ACCESSIBLE_ROLE_TEXT_BOX);
@@ -945,6 +1077,10 @@ static void lp_password_surface_class_init(LpPasswordSurfaceClass *klass) {
 
 static void lp_password_surface_init(LpPasswordSurface *self) {
     self->editable = TRUE;
+    self->unrooted = FALSE;
+    self->resetting_im = FALSE;
+    self->has_caret_color = FALSE;
+    self->caret_color_argb = 0u;
     self->disposed = FALSE;
     lp_password_ensure_cap(self, 0u);
 
@@ -988,12 +1124,20 @@ static void lp_password_surface_init(LpPasswordSurface *self) {
 
     g_signal_connect(self, "notify::has-focus",
                      G_CALLBACK(lp_password_on_notify_has_focus), self);
+    g_signal_connect(self, "notify::sensitive",
+                     G_CALLBACK(lp_password_on_notify_sensitive), self);
 }
 
 /* ---- Host-Only C API on LpPasswordSurface ---------------------------------------------------- */
 
 static GtkWidget *lp_password_surface_new(void) {
     return GTK_WIDGET(g_object_new(LP_TYPE_PASSWORD_SURFACE, NULL));
+}
+
+static bool lp_password_surface_has_preedit(const LpPasswordSurface *self) {
+    return self && !self->disposed && !self->unrooted &&
+           self->editable && gtk_widget_get_sensitive(GTK_WIDGET(self)) &&
+           self->preedit_chars != 0u;
 }
 
 static const char *lp_password_surface_get_text_utf8(LpPasswordSurface *self) {
@@ -1003,12 +1147,23 @@ static const char *lp_password_surface_get_text_utf8(LpPasswordSurface *self) {
 
 static void lp_password_surface_set_text_utf8(LpPasswordSurface *self, const char *text) {
     if (!self || self->disposed) return;
+    /* Any explicit programmatic text reconciliation invalidates in-flight async pastes. */
+    lp_password_cancel_pending_paste(self);
     const char *want = text ? text : "";
     const char *cur = self->secret ? self->secret : "";
     if (strcmp(cur, want) == 0) return;
 
-    if (self->im_context) gtk_im_context_reset(self->im_context);
-    self->preedit_chars = 0u;
+    char *aliased_copy = NULL;
+    size_t aliased_len = 0u;
+    if (self->secret && self->secret_cap > 0u &&
+        want >= self->secret && want < self->secret + self->secret_cap) {
+        aliased_len = strlen(want);
+        aliased_copy = (char *)g_malloc(aliased_len + 1u);
+        memcpy(aliased_copy, want, aliased_len + 1u);
+        want = aliased_copy;
+    }
+
+    lp_password_reset_im_safe(self);
 
     gboolean changed = FALSE;
     if (self->char_len > 0u) {
@@ -1017,13 +1172,31 @@ static void lp_password_surface_set_text_utf8(LpPasswordSurface *self, const cha
     if (*want) {
         if (lp_password_insert_at_internal(self, 0u, want, FALSE, FALSE)) changed = TRUE;
     }
+    if (aliased_copy) {
+        lp_password_secure_zero(aliased_copy, aliased_len);
+        g_free(aliased_copy);
+    }
     if (changed) lp_password_emit_changed_safe(self);
 }
 
 static void lp_password_surface_set_editable(LpPasswordSurface *self, gboolean editable) {
     if (!self || self->disposed) return;
-    if (self->editable != (editable ? TRUE : FALSE)) {
-        self->editable = editable ? TRUE : FALSE;
+    gboolean want = editable ? TRUE : FALSE;
+    if (self->editable != want) {
+        self->editable = want;
+        if (!want) {
+            lp_password_cancel_pending_paste(self);
+            lp_password_reset_im_safe(self);
+        }
+        gtk_widget_queue_draw(GTK_WIDGET(self));
+    }
+}
+
+static void lp_password_surface_set_caret_color(LpPasswordSurface *self, uint32_t argb) {
+    if (!self || self->disposed) return;
+    if (!self->has_caret_color || self->caret_color_argb != argb) {
+        self->has_caret_color = TRUE;
+        self->caret_color_argb = argb;
         gtk_widget_queue_draw(GTK_WIDGET(self));
     }
 }
@@ -1067,6 +1240,8 @@ static gboolean lp_password_surface_get_selection_bounds(LpPasswordSurface *self
     }
     unsigned int s = self->caret < self->sel_bound ? self->caret : self->sel_bound;
     unsigned int e = self->caret < self->sel_bound ? self->sel_bound : self->caret;
+    if (s > self->char_len) s = self->char_len;
+    if (e > self->char_len) e = self->char_len;
     if (start) *start = (int)s;
     if (end) *end = (int)e;
     return (e > s) ? TRUE : FALSE;
@@ -1076,6 +1251,7 @@ static void lp_password_surface_select_region(LpPasswordSurface *self, int start
     if (!self || self->disposed) return;
     unsigned int s = (start < 0 || (unsigned int)start > self->char_len) ? self->char_len : (unsigned int)start;
     unsigned int e = (end < 0 || (unsigned int)end > self->char_len) ? self->char_len : (unsigned int)end;
+    lp_password_cancel_pending_paste(self);
     self->sel_bound = s;
     self->caret = e;
     lp_password_notify_caret_selection(self);

@@ -122,6 +122,110 @@ static LpNativeStylesheet *make_empty_stylesheet(void) {
     return sheet;
 }
 
+typedef struct {
+    char     *strs[128];
+    uint32_t  nstr;
+    LpByteBuf rules;
+    uint32_t  nrules;
+} TestCssW;
+
+static void test_cssw_init(TestCssW *w) {
+    memset(w, 0, sizeof(*w));
+    lp_buf_init(&w->rules);
+}
+
+static uint32_t test_cssw_str(TestCssW *w, const char *str) {
+    for (uint32_t i = 0; i < w->nstr; i++) {
+        if (strcmp(w->strs[i], str) == 0) return i;
+    }
+    assert(w->nstr < 128);
+    w->strs[w->nstr] = strdup(str);
+    assert(w->strs[w->nstr] != NULL);
+    return w->nstr++;
+}
+
+static void test_cssw_f32(LpByteBuf *b, float f) {
+    uint32_t u = 0;
+    memcpy(&u, &f, 4);
+    lp_buf_push_u32(b, u);
+}
+
+static void test_cssw_decls(TestCssW *w, LpByteBuf *b, const char *decls) {
+    char *copy = strdup(decls);
+    assert(copy != NULL);
+    char *items[32];
+    uint16_t n = 0;
+    for (char *tok = strtok(copy, ";"); tok && n < 32; tok = strtok(NULL, ";")) {
+        while (*tok == ' ' || *tok == '\t') tok++;
+        if (*tok) items[n++] = tok;
+    }
+    lp_buf_push_u16(b, n);
+    for (uint16_t i = 0; i < n; i++) {
+        char *colon = strchr(items[i], ':');
+        assert(colon != NULL);
+        *colon = '\0';
+        char *prop = items[i];
+        char *val = colon + 1;
+        while (*val == ' ' || *val == '\t') val++;
+        size_t pl = strlen(prop);
+        while (pl > 0 && (prop[pl - 1] == ' ' || prop[pl - 1] == '\t')) prop[--pl] = '\0';
+        size_t vl = strlen(val);
+        while (vl > 0 && (val[vl - 1] == ' ' || val[vl - 1] == '\t')) val[--vl] = '\0';
+        lp_buf_push_u32(b, test_cssw_str(w, prop));
+        lp_buf_push_u32(b, test_cssw_str(w, val));
+        lp_buf_push_u8(b, 0);
+    }
+    free(copy);
+}
+
+static void test_cssw_rule(TestCssW *w, const char *cls, const char *decls) {
+    LpByteBuf *b = &w->rules;
+    lp_buf_push_u16(b, 0);
+    lp_buf_push_u32(b, w->nrules);
+    lp_buf_push_u32(b, 0x100u);
+    lp_buf_push_u8(b, 0);
+    test_cssw_f32(b, 0.0f);
+    test_cssw_f32(b, 0.0f);
+    lp_buf_push_u8(b, 1);
+    lp_buf_push_u8(b, 0);
+    lp_buf_push_u8(b, 0xFF);
+    lp_buf_push_u8(b, 0);
+    lp_buf_push_u8(b, cls ? 1 : 0);
+    if (cls) lp_buf_push_u32(b, test_cssw_str(w, cls));
+    lp_buf_push_u8(b, 0);
+    test_cssw_decls(w, b, decls);
+    w->nrules++;
+}
+
+static LpNativeStylesheet *test_cssw_compile(TestCssW *w) {
+    LpByteBuf all;
+    lp_buf_init(&all);
+    lp_buf_push_u32(&all, LPCSS_MAGIC);
+    lp_buf_push_u16(&all, 1);
+    lp_buf_push_u16(&all, 0);
+    lp_buf_push_u32(&all, w->nstr);
+    lp_buf_push_u32(&all, w->nrules);
+    lp_buf_push_u32(&all, 0);
+    lp_buf_push_u32(&all, 0);
+    for (uint32_t i = 0; i < w->nstr; i++) {
+        size_t l = strlen(w->strs[i]);
+        lp_buf_push_u16(&all, (uint16_t)l);
+        lp_buf_push_bytes(&all, (const uint8_t *)w->strs[i], l);
+    }
+    lp_buf_push_bytes(&all, w->rules.data, w->rules.len);
+    LpNativeStylesheet *sheet = NULL;
+    LpNativeError err = {0};
+    assert(lp_native_stylesheet_parse(all.data, all.len, &sheet, &err) == LP_NATIVE_READY);
+    lp_buf_free(&all);
+    assert(sheet != NULL);
+    return sheet;
+}
+
+static void test_cssw_free(TestCssW *w) {
+    for (uint32_t i = 0; i < w->nstr; i++) free(w->strs[i]);
+    lp_buf_free(&w->rules);
+}
+
 /* ---- Canonical ElementProps Builders --------------------------------------------------------- */
 
 static LpDataTerm *bool_term(bool b) {
@@ -136,6 +240,10 @@ static LpDataTerm *make_props(LpDataTerm *content, const char *label, bool enabl
                 style_pair ? style_pair : R(s(""), empty(), empty()),
                 none(), none(),
                 a11y_opt ? a11y_opt : none()));
+}
+
+static LpDataTerm *make_style_with_class(const char *cls) {
+    return R(s(cls ? cls : ""), empty(), empty());
 }
 
 static LpDataTerm *make_style_with_vars_and_attrs(const char *const *vk, const char *const *vv, size_t vn,
@@ -806,14 +914,275 @@ static int run_interactive_bus_probe(void) {
     return 0;
 }
 
+static void run_review_hardening_tests(void) {
+    HostApp app;
+    init_test_app(&app, 480, 420);
+
+    TestCssW cw;
+    test_cssw_init(&cw);
+    test_cssw_rule(&cw, "pw-root",
+                   "display: flex; flex-direction: column; gap: 12px; padding: 16px; width: 448px; height: 388px");
+    test_cssw_rule(&cw, "pw-magenta",
+                   "width: 320px; height: 36px; padding: 6px; caret-color: #ff00aa");
+    test_cssw_rule(&cw, "pw-transparent",
+                   "width: 320px; height: 36px; padding: 6px; caret-color: transparent");
+    lp_native_stylesheet_release(app.styles);
+    app.styles = test_cssw_compile(&cw);
+    test_cssw_free(&cw);
+
+    apply_create(&app, 1, 0, false,
+                 make_props(ct(3, 0, nat(0)), "root", true,
+                            make_style_with_class("pw-root"), NULL),
+                 NULL);
+
+    apply_create(&app, 20, 1, true,
+                 make_props(make_input_content("alpha", "Hardened PW", false,
+                                               make_input_extras_full(1u, false, false, NULL, NULL)),
+                            "Hardened PW", true,
+                            make_style_with_class("pw-magenta"),
+                            make_a11y_role_label(36, "Hardened PW", NULL)),
+                 "alpha");
+
+    apply_create(&app, 21, 1, true,
+                 make_props(make_input_content("beta", "Transparent Caret PW", false,
+                                               make_input_extras_full(1u, false, false, NULL, NULL)),
+                            "Transparent Caret PW", true,
+                            make_style_with_class("pw-transparent"),
+                            make_a11y_role_label(36, "Transparent Caret PW", NULL)),
+                 "beta");
+
+    GtkWidget *win = gtk_window_new();
+    gtk_window_set_default_size(GTK_WINDOW(win), 480, 420);
+    host_setup_gtk_surface(&app, win);
+    gtk_window_present(GTK_WINDOW(win));
+    pump_gtk(40);
+
+    HostNativeInputInst *ni20 = host_native_input_find(&app, 20);
+    HostNativeInputInst *ni21 = host_native_input_find(&app, 21);
+    assert(ni20 && LP_IS_PASSWORD_SURFACE(ni20->editor));
+    assert(ni21 && LP_IS_PASSWORD_SURFACE(ni21->editor));
+    LpPasswordSurface *pw20 = LP_PASSWORD_SURFACE(ni20->editor);
+    LpPasswordSurface *pw21 = LP_PASSWORD_SURFACE(ni21->editor);
+
+    /* 1. Authored caret-color propagation through host_native_input_apply_css */
+    assert(pw20->has_caret_color == TRUE);
+    assert(pw20->caret_color_argb == 0xFFFF00AAu);
+    assert(pw21->has_caret_color == TRUE);
+    assert(((pw21->caret_color_argb >> 24) & 0xFFu) == 0u);
+
+    /* Standalone rooted LpPasswordSurface for direct widget-level invariants (no mirror revert) */
+    GtkWidget *unit_win = gtk_window_new();
+    GtkWidget *unit_pw_w = lp_password_surface_new();
+    LpPasswordSurface *unit_pw = LP_PASSWORD_SURFACE(unit_pw_w);
+    gtk_window_set_child(GTK_WINDOW(unit_win), unit_pw_w);
+    gtk_window_present(GTK_WINDOW(unit_win));
+    pump_gtk(25);
+
+    /* 2. Secret self-aliasing safety in set_text_utf8 and insert_at_internal */
+    lp_password_surface_set_text_utf8(unit_pw, "alpha");
+    lp_password_surface_set_text_utf8(unit_pw, lp_password_surface_get_text_utf8(unit_pw) + 2);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "pha") == 0);
+    assert(lp_password_insert_at_internal(unit_pw, unit_pw->char_len,
+                                          lp_password_surface_get_text_utf8(unit_pw),
+                                          FALSE, FALSE) == TRUE);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "phapha") == 0);
+
+    /* 3. drag_anchor clamped on text shrink & selection bounds stay within char_len */
+    unit_pw->dragging = TRUE;
+    unit_pw->drag_anchor = 6u;
+    lp_password_surface_set_text_utf8(unit_pw, "ab");
+    assert(unit_pw->drag_anchor <= unit_pw->char_len);
+    int ss = -1, se = -1;
+    (void)lp_password_surface_get_selection_bounds(unit_pw, &ss, &se);
+    assert(ss >= 0 && se >= ss && (unsigned int)se <= unit_pw->char_len);
+
+    /* 4. readOnly toggle clears active preedit_chars */
+    unit_pw->preedit_chars = 3u;
+    lp_password_surface_set_editable(unit_pw, FALSE);
+    assert(unit_pw->preedit_chars == 0u);
+    lp_password_surface_set_editable(unit_pw, TRUE);
+
+    /* 5. Delayed async paste invalidation across set_text, readOnly/disabled toggles, caret move, overlapping pastes */
+    GdkDisplay *dpy = gtk_widget_get_display(unit_pw_w);
+    GdkClipboard *cb = dpy ? gdk_display_get_clipboard(dpy) : NULL;
+    assert(cb != NULL);
+    gdk_clipboard_set_text(cb, "STALE_CLIP");
+
+    /* 5a. Cancelled by canonical set_text_utf8 before main-loop completion */
+    lp_password_surface_set_text_utf8(unit_pw, "init");
+    lp_password_trigger_paste(unit_pw);
+    lp_password_surface_set_text_utf8(unit_pw, "canon");
+    pump_gtk(30);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "canon") == 0);
+
+    /* 5b. Cancelled by readOnly ON -> OFF toggle before completion */
+    lp_password_trigger_paste(unit_pw);
+    lp_password_surface_set_editable(unit_pw, FALSE);
+    lp_password_surface_set_editable(unit_pw, TRUE);
+    pump_gtk(30);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "canon") == 0);
+
+    /* 5c. Cancelled by disabled (insensitive) ON -> OFF toggle before completion */
+    lp_password_trigger_paste(unit_pw);
+    gtk_widget_set_sensitive(unit_pw_w, FALSE);
+    gtk_widget_set_sensitive(unit_pw_w, TRUE);
+    pump_gtk(30);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "canon") == 0);
+
+    /* 5d. Cancelled by caret/selection move before completion */
+    lp_password_trigger_paste(unit_pw);
+    lp_password_surface_set_position(unit_pw, 1);
+    pump_gtk(30);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "canon") == 0);
+
+    /* 5e. Overlapping double paste: only the second request applies once */
+    lp_password_surface_set_text_utf8(unit_pw, "x");
+    gdk_clipboard_set_text(cb, "FIRST");
+    lp_password_trigger_paste(unit_pw);
+    gdk_clipboard_set_text(cb, "SECOND");
+    lp_password_trigger_paste(unit_pw);
+    pump_gtk(30);
+    assert(strcmp(lp_password_surface_get_text_utf8(unit_pw), "xSECOND") == 0);
+
+    gtk_window_destroy(GTK_WINDOW(unit_win));
+    pump_gtk(20);
+
+    /* 5f. In-flight paste during HostApp password -> ordinary remount does not leak, capture, or block disposal */
+    unsigned caps_before = g_input_captures;
+    gpointer weak_pw20 = pw20;
+    g_object_add_weak_pointer(G_OBJECT(weak_pw20), &weak_pw20);
+    gdk_clipboard_set_text(cb, "POST_REMOUNT");
+    lp_password_trigger_paste(pw20);
+    apply_update(&app, 20,
+                 make_props(make_input_content("plain", "Hardened PW", false, NULL),
+                            "Hardened PW", true,
+                            make_style_with_class("pw-magenta"),
+                            make_a11y_role_label(36, "Hardened PW", NULL)),
+                 "plain");
+    host_layout(&app);
+    pump_gtk(30);
+    assert(weak_pw20 == NULL);
+    assert(g_input_captures == caps_before);
+    ni20 = host_native_input_find(&app, 20);
+    assert(ni20 && !ni20->is_password && strcmp(gtk_editable_get_text(GTK_EDITABLE(ni20->editor)), "plain") == 0);
+
+    /* 5g. In-flight paste across HostApp GtkWindow::destroy must cancel cleanly with zero UAF/capture */
+    gpointer weak_pw21 = pw21;
+    g_object_add_weak_pointer(G_OBJECT(weak_pw21), &weak_pw21);
+    gdk_clipboard_set_text(cb, "POST_DESTROY");
+    lp_password_trigger_paste(pw21);
+    gtk_window_destroy(GTK_WINDOW(win));
+    pump_gtk(40);
+    assert(weak_pw21 == NULL);
+    assert(g_input_captures == caps_before);
+    host_cleanup(&app);
+    printf("PASS [4] Review hardening: caret-color, aliasing, drag_anchor clamp, readOnly preedit reset, epoch-gated async paste & destroy safety\n");
+}
+
+/* Synthetic signal/state coverage only; physical IME delivery is a separate gate. */
+static void run_native_preedit_guard_tests(void) {
+    GtkWidget *win = gtk_window_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *text = gtk_text_new();
+    GtkWidget *multiline = gtk_text_view_new();
+    GtkWidget *password = lp_password_surface_new();
+    GtkWidget *other = gtk_button_new_with_label("Other");
+    gtk_box_append(GTK_BOX(box), text);
+    gtk_box_append(GTK_BOX(box), multiline);
+    gtk_box_append(GTK_BOX(box), password);
+    gtk_box_append(GTK_BOX(box), other);
+    gtk_window_set_child(GTK_WINDOW(win), box);
+    gtk_window_present(GTK_WINDOW(win));
+    pump_gtk(30);
+
+    HostNativeInputInst slots[3] = {{0}};
+    slots[0].editor = text; slots[1].editor = multiline; slots[2].editor = password;
+    HostApp app = {0}; app.native_inputs = slots; app.native_input_count = 3;
+    assert(!host_native_input_ime_active(&app));
+    assert(!host_native_input_ime_active(NULL));
+
+    GtkWidget *ordinary[] = {text, multiline};
+    for (size_t i = 0; i < 2; ++i) {
+        assert(g_signal_lookup("preedit-changed", G_OBJECT_TYPE(ordinary[i])) != 0);
+        host_native_input_attach_ime_signals(ordinary[i]);
+        g_signal_emit_by_name(ordinary[i], "preedit-changed", "日本");
+        /* Metadata retains only boolean 1, never a pointer to preedit text. */
+        assert(g_object_get_data(G_OBJECT(ordinary[i]), "lp-native-ime-active") == GINT_TO_POINTER(1));
+        assert(host_native_input_ime_active(&app));
+        g_signal_emit_by_name(ordinary[i], "preedit-changed", "");
+        assert(g_object_get_data(G_OBJECT(ordinary[i]), "lp-native-ime-active") == NULL);
+        assert(!host_native_input_ime_active(&app));
+    }
+
+    /* Simultaneous multiple editors: clearing one must not drop guard while others compose. */
+    g_signal_emit_by_name(text, "preedit-changed", "あ");
+    g_signal_emit_by_name(multiline, "preedit-changed", "い");
+    LP_PASSWORD_SURFACE(password)->preedit_chars = 2u;
+    assert(host_native_input_ime_active(&app));
+    g_signal_emit_by_name(text, "preedit-changed", "");
+    assert(host_native_input_ime_active(&app));
+    g_signal_emit_by_name(multiline, "preedit-changed", "");
+    assert(host_native_input_ime_active(&app));
+    slots[2].editor = NULL; /* Removed slot cannot hold deferral alive. */
+    assert(!host_native_input_ime_active(&app));
+    slots[2].editor = password;
+    assert(host_native_input_ime_active(&app));
+    LP_PASSWORD_SURFACE(password)->preedit_chars = 0u;
+    assert(!host_native_input_ime_active(&app));
+
+    /* Lifecycle clearing on readOnly, disabled, focus-out, and unmap. */
+    g_signal_emit_by_name(text, "preedit-changed", "かな");
+    assert(host_native_input_ime_active(&app));
+    gtk_editable_set_editable(GTK_EDITABLE(text), FALSE);
+    assert(!host_native_input_ime_active(&app));
+    g_signal_emit_by_name(text, "preedit-changed", "かな"); /* ignored while readOnly */
+    assert(!host_native_input_ime_active(&app));
+    gtk_editable_set_editable(GTK_EDITABLE(text), TRUE);
+
+    g_signal_emit_by_name(multiline, "preedit-changed", "漢字");
+    assert(host_native_input_ime_active(&app));
+    gtk_widget_set_sensitive(multiline, FALSE);
+    assert(!host_native_input_ime_active(&app));
+    gtk_widget_set_sensitive(multiline, TRUE);
+
+    gtk_widget_grab_focus(text);
+    pump_gtk(20);
+    g_signal_emit_by_name(text, "preedit-changed", "確定前");
+    assert(host_native_input_ime_active(&app));
+    gtk_widget_grab_focus(other);
+    pump_gtk(20);
+    assert(!host_native_input_ime_active(&app));
+
+    g_signal_emit_by_name(multiline, "preedit-changed", "非表示");
+    assert(host_native_input_ime_active(&app));
+    gtk_widget_set_visible(multiline, FALSE);
+    pump_gtk(10);
+    assert(!host_native_input_ime_active(&app));
+    gtk_widget_set_visible(multiline, TRUE);
+
+    LP_PASSWORD_SURFACE(password)->preedit_chars = 3u;
+    assert(host_native_input_ime_active(&app));
+    gtk_widget_set_sensitive(password, FALSE);
+    assert(!host_native_input_ime_active(&app));
+    gtk_widget_set_sensitive(password, TRUE);
+
+    host_native_input_detach_ime_signals(text);
+    host_native_input_detach_ime_signals(multiline);
+    gtk_window_destroy(GTK_WINDOW(win));
+    pump_gtk(20);
+    printf("PASS [0] Native preedit guard (synthetic signals only): bool-only metadata, simultaneous editors, readOnly/disabled/focus-out/unmap/removed-slot clearing\n");
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     assert(gtk_init_check());
     if (argc >= 2 && strcmp(argv[1], "--interactive-bus") == 0) {
         return run_interactive_bus_probe();
     }
+    run_native_preedit_guard_tests();
     run_heading_ordinal_tests();
     run_inproc_password_tests();
+    run_review_hardening_tests();
     printf("ALL HOST-ONLY PASSWORD ACCESSIBILITY & HEADING TESTS PASSED\n");
     return 0;
 }
