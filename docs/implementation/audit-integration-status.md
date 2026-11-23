@@ -2,7 +2,7 @@
 
 This is an acceptance register for the follow-up work, not a release certificate.
 Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked local and remote
-`main` was `5b2563c766c43e046bef542de1c9803b8efc1d28`; the original audit baseline
+`main` was `4cf66f38d79575ca38b08e2cdb27f486a60feb79`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -212,3 +212,17 @@ protected-run admission always refuses. Hidden oracles, executable mutants,
 evaluator isolation, frozen equal budgets and actual compiled app/agent runs
 remain unrun. Shared worktrees do not provide hidden-test confidentiality; no
 authorability, comparative quality or productivity claim follows from this prep.
+
+[Storage context PR 5](https://github.com/lakeport/lakeport/pull/5) merged as
+`4cf66f38` after all nine hosted checks passed. Parent verification matched all
+42 source and 572 retained output hashes, including five controlled capability
+tests, 12 real SQLite-Wasm tests with zero skips, 55 printed axiom-policy
+subjects and nine exact Linux/Web Lean decodes. Receipt SHA-256:
+`af679976c65f6f8b8468ecebc05b0740292e17d630496145d8a8d4bd83a6b8d1`.
+It retains GitHub test-merge `1f8b947d` (parents `5b2563c7` and `4b89654a`);
+no historical receipt is relabeled. Local `main` was fast-forwarded while all
+63 unrelated status entries and their byte hashes/diffs were preserved. The
+clean owned promotion checkout was removed after verifying the receipt-bound
+sources against `main`; its branch, commits and raw artifacts remain retained.
+Actual browser OPFS/worker, Android-device SQLite and fresh Apple/Windows storage
+runtime reruns are outside this hosted component result.
