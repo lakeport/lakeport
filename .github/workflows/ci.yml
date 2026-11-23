@@ -217,6 +217,23 @@ jobs:
           packages/lakeport-cli/bin/lakeport test --framework -k lpcss
           packages/lakeport-cli/bin/lakeport test --framework -k native_inputs
 
+      - name: Validate storage SQLite wire contract, proofs and real Linux/Wasm engines
+        id: storage_sqlite_component
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libglib2.0-dev libsqlite3-0
+          bash packages/lakeport-plugin-storage/tests/run_hosted_ci.sh
+
+      - name: Retain storage component evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-component-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lakeport-storage-ci
+          if-no-files-found: warn
+          retention-days: 7
+
   cross-platform-cli-build:
     name: Cross-Platform CLI Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
