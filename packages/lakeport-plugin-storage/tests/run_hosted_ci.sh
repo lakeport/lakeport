@@ -121,6 +121,7 @@ for host in linux web; do
     --verify-outputs "$TASK/$host-real-sqlite.out"
   grep -q '^LEAN_HOST_DECODE_SUMMARY count=' "$TASK/$host-lean-decode.log"
 done
+run_logged "$TASK/official-driver-capability.log" node --test "$HERE/test_official_driver_capability.mjs"
 node --test "$HERE/test_web_test_provider.mjs"
 python3 -B -m unittest discover -s "$HERE" -p 'test_*.py' -v
 python3 - "$TASK" "$TC" <<'RECEIPT'

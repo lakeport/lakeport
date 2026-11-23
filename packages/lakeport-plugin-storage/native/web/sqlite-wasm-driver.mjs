@@ -25,6 +25,17 @@ const SQLITE_DONE = 101;
 
 const utf8Encoder = new TextEncoder();
 
+function isVolatileFilename(filename) {
+  if (filename === ":memory:" || filename === "") return true;
+  if (!filename.startsWith("file:")) return false;
+  const withoutFragment = filename.slice(5).split("#", 1)[0];
+  const separator = withoutFragment.indexOf("?");
+  const name = separator < 0 ? withoutFragment : withoutFragment.slice(0, separator);
+  const query = separator < 0 ? "" : withoutFragment.slice(separator + 1);
+  return decodeURIComponent(name) === ":memory:" || name === "" ||
+    new URLSearchParams(query).getAll("mode").includes("memory");
+}
+
 /**
  * Create a `lakeport.sqlite.wasm-driver/2` driver wrapping an initialized `@sqlite.org/sqlite-wasm`
  * module instance (`const sqlite3 = await sqlite3InitModule()`).
@@ -44,9 +55,22 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
     typeof capi.sqlite3_last_insert_rowid === "function" &&
     wasm.bigIntEnabled !== false;
 
-  const isWorker = options.asyncWorker === true && options.workerVerified === true;
-  const isPersistent = options.persistent === true && options.persistenceVerified === true;
+  let inWorker = false;
+  try {
+    inWorker = typeof globalThis.WorkerGlobalScope === "function" &&
+      globalThis instanceof globalThis.WorkerGlobalScope;
+  } catch { /* An unavailable worker-context check cannot admit a worker claim. */ }
+  const isWorker = options.asyncWorker === true && options.workerVerified === true && inWorker;
+  const hasPathResolver = typeof options.resolveDbPath === "function";
+  const isPersistent = options.persistent === true && options.persistenceVerified === true && hasPathResolver;
   const isWal = isPersistent && options.walSupported === true && options.walVerified === true;
+  const capabilityNotes = [];
+  if (options.persistent === true && !hasPathResolver) {
+    capabilityNotes.push("persistence refused: no database path resolver; named databases use memory");
+  }
+  if (options.asyncWorker === true && !inWorker) {
+    capabilityNotes.push("worker claim refused: adapter is not executing in a browser WorkerGlobalScope");
+  }
 
   function checkRc(dbPtr, rc, context) {
     if (rc !== SQLITE_OK) {
@@ -189,15 +213,19 @@ export function createOfficialSqliteWasmDriver(sqlite3, options = {}) {
         exactInt64: supportsBigInt,
         bigintSupport: supportsBigInt,
         typedParams: true,
-        note:
-          options.note ||
-          "Official @sqlite.org/sqlite-wasm C-API driver (in-memory; honest non-persistent/non-WAL/non-worker unless configured)",
+        note: [options.note || "Official @sqlite.org/sqlite-wasm C-API driver; configured persistence/VFS and WAL remain caller-declared", ...capabilityNotes].join("; "),
       };
     },
     async open(dbName, openOpts = {}) {
       const readOnly = openOpts.readOnly === true;
       const busyTimeoutMs = typeof openOpts.busyTimeoutMs === "number" ? openOpts.busyTimeoutMs : 5000;
       const filename = dbName === ":memory:" ? ":memory:" : (options.resolveDbPath ? options.resolveDbPath(dbName) : ":memory:");
+      if (typeof filename !== "string" || filename.includes("\0")) {
+        throw new Error("SQLite database path resolver must return a string without NUL bytes");
+      }
+      if (isPersistent && dbName !== ":memory:" && isVolatileFilename(filename)) {
+        throw new Error("persistent SQLite driver refused a volatile path for a named database");
+      }
       const flags = readOnly && filename !== ":memory:"
         ? SQLITE_OPEN_READONLY
         : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
