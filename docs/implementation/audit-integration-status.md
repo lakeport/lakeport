@@ -164,3 +164,12 @@ Wasm stack-bound checks, post-GC symbol requirements and complete timed-workload
 admission. Nine controlled Python groups and a command-plan dry run pass. Actual
 compiler/export compatibility, the queued Lean repair, six-kernel replay, fresh
 SDK and native/Wasm/browser execution remain unrun in this follow-up.
+
+The [proof-audit companion-cache follow-up](proof-audit-companion-cache-admission.md)
+reproduces admission of corrupt synthetic private bytes under the old borrow
+policy, then binds all split-module artifacts and dependency companion hashes
+in versioned cache metadata. Legacy metadata is a miss; historical caches are
+preserved read-only. Seven cache fixture groups plus the existing command and
+resource tests pass (22 total). Actual Lean cold/warm/tamper rebuild and fresh
+logical replay remain pending, using a new writable cache rather than upgrading
+historical metadata in place.

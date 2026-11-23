@@ -84,3 +84,21 @@ This operational repair does not rerun any logical kernel or relabel historical 
 `PYTHONDONTWRITEBYTECODE=1 python3 -B tools/proof-audit/test_audit_command.py` runs ten lightweight groups using recording auditor/resource/lock doubles. It does not launch Lean, exporters, checkers or sandbox probes. Cases cover unsupported selectors, empty/duplicate requests, non-finite budgets, omitted bundles, failed compilation/harnesses, export/policy failure and contradictory checker counters. An explicit zero-kernel request cannot silently launch the default six checkers.
 
 Before this repair, controlled command-result tests returned exit zero for an unknown bundle and a failed package. Historical per-kernel receipt fields still retain their original evidence; they are not relabelled by the new exit policy. See the [command review](../../docs/implementation/proof-audit-command-admission.md). `run-result.json` is local command-status evidence, not a source certificate or replacement for `verify_receipt.py` source/export/tool verification. Generate a fresh inventory and use a new evidence directory for the current source revision.
+
+## Module companion cache identity
+
+Module cache metadata now uses `lakeport.proof-audit.module-cache/2`. A split
+`module` requires all four companions (`.ir`, `.ir.sig`, `.olean.private`,
+`.olean.server`); an ordinary module requires none. Every present artifact is
+hashed on cache admission, and dependency companion hashes participate in the
+parent build key. A memoized module's own artifact set is rechecked on reuse.
+Borrowed files are verified again after copying, without modifying their source.
+
+Legacy metadata is a cache miss, not automatically upgraded by hashing old
+objects. Use a new writable cache and evidence directory for the next compiled
+wave; retain historical caches read-only. Seven synthetic cache groups and the
+existing command/resource groups pass without invoking Lean or acquiring shared
+locks (`python3 -B -m unittest discover -s tools/proof-audit -p 'test_*.py'`).
+Actual Lean split-module cold/warm/rebuild acceptance remains pending. See the
+[cache review](../../docs/implementation/proof-audit-companion-cache-admission.md).
+The separate header-scanner/source-closure finding remains open.

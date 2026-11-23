@@ -67,6 +67,7 @@ ALL_KERNELS = [
 ]
 
 SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement")
+MODULE_CACHE_SCHEMA = "lakeport.proof-audit.module-cache/2"
 
 KERNEL_TO_TC_REL = {
     "leanchecker": "bin/leanchecker",
@@ -145,6 +146,34 @@ def sha256_file(path: pathlib.Path) -> str:
 def sha256_json(obj: Any) -> str:
     raw = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def module_artifact_candidates(olean: pathlib.Path) -> dict[str, pathlib.Path]:
+    return {
+        "olean": olean,
+        "ir": olean.with_suffix(".ir"),
+        "ir.sig": olean.with_suffix(".ir.sig"),
+        "olean.private": pathlib.Path(str(olean) + ".private"),
+        "olean.server": pathlib.Path(str(olean) + ".server"),
+    }
+
+
+def module_artifact_paths(olean: pathlib.Path, is_split: bool) -> dict[str, pathlib.Path]:
+    candidates = module_artifact_candidates(olean)
+    companions = {name: path for name, path in candidates.items() if name != "olean"}
+    for path in candidates.values():
+        if path.is_symlink():
+            raise ValueError(f"symlinked module artifact refused: {path}")
+    if any(path.exists() != is_split for path in companions.values()):
+        raise ValueError(f"incomplete or unexpected split-module companions: {olean}")
+    return {"olean": olean, **(companions if is_split else {})}
+
+
+def module_artifact_digests(olean: pathlib.Path, is_split: bool) -> dict[str, str]:
+    paths = module_artifact_paths(olean, is_split)
+    if any(not path.is_file() for path in paths.values()):
+        raise ValueError(f"missing or non-regular module artifact: {olean}")
+    return {name: sha256_file(path) for name, path in paths.items()}
 
 
 def read_cgroup_resources(
@@ -649,36 +678,43 @@ class ProofAuditor:
         dest_ole: pathlib.Path,
         dest_meta: pathlib.Path,
     ) -> dict[str, Any] | None:
-        """Read-only borrow from prior cache ONLY when build_key (source_sha256 + lean_sha256 + dep_olean_sha256)
-        and on-disk olean_sha256 match exactly. Copies into writable cache dir; never mutates borrow dir."""
+        """Borrow only v2 metadata bound to the complete module artifact set.
+        Legacy metadata is a cache miss; the read-only source is never repaired in place."""
         if self.borrow_olean_dir is None:
             return None
         b_ole = self._olean_path(mod, base_dir=self.borrow_olean_dir)
         b_meta = pathlib.Path(str(b_ole) + ".audit_meta.json")
-        b_companions = (
-            [pathlib.Path(str(b_ole) + ".private"), pathlib.Path(str(b_ole) + ".server")]
-            if is_split
-            else []
-        )
-        if not (b_ole.exists() and b_meta.exists() and all(c.exists() for c in b_companions)):
+        if b_meta.is_symlink() or not b_meta.is_file():
             return None
         try:
             cached = json.loads(b_meta.read_text(encoding="utf-8"))
-            if cached.get("build_key") != expected_key:
+            if cached.get("schema") != MODULE_CACHE_SCHEMA or cached.get("build_key") != expected_key:
                 return None
-            if sha256_file(b_ole) != cached.get("olean_sha256"):
+            artifacts = module_artifact_digests(b_ole, is_split)
+            if artifacts != cached.get("module_artifacts_sha256") or artifacts["olean"] != cached.get("olean_sha256"):
                 return None
             dest_ole.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(b_ole, dest_ole)
-            for c in b_companions:
-                shutil.copy2(c, dest_ole.parent / c.name)
-            shutil.copy2(b_meta, dest_meta)
+            # Refuse destination symlinks before copy2 can follow them.
+            for src in module_artifact_paths(b_ole, is_split).values():
+                dest = dest_ole.parent / src.name
+                if dest.is_symlink():
+                    return None
+                shutil.copy2(src, dest)
+            if module_artifact_digests(dest_ole, is_split) != artifacts:
+                return None
+            if dest_meta.is_symlink():
+                return None
+            dest_meta.write_text(json.dumps(cached, indent=2) + "\n", encoding="utf-8")
             return cached
         except Exception:
             return None
 
     def compile_module(self, mod: str) -> dict[str, Any]:
         if mod in self.compiled_ok:
+            result = self.compiled_ok[mod]
+            actual = module_artifact_digests(self._olean_path(mod), bool(self.mod_info[mod].get("is_split_module")))
+            if result.get("module_artifacts_sha256") != actual:
+                raise RuntimeError(f"Compiled module artifacts changed during audit: {mod}")
             return self.compiled_ok[mod]
         if mod in self.compile_failed:
             return self.compile_failed[mod]
@@ -691,6 +727,7 @@ class ProofAuditor:
 
         # Compile repo-internal dependencies first
         dep_shas: dict[str, str] = {}
+        dep_artifacts: dict[str, dict[str, str]] = {}
         for imp in info["imports"]:
             if imp in self.mod_info:
                 dep_res = self.compile_module(imp)
@@ -707,35 +744,36 @@ class ProofAuditor:
                     self.compile_failed[mod] = res
                     return res
                 dep_shas[imp] = dep_res["olean_sha256"]
+                dep_artifacts[imp] = dep_res["module_artifacts_sha256"]
 
         ole = self._olean_path(mod)
         meta_path = pathlib.Path(str(ole) + ".audit_meta.json")
         is_split = bool(info.get("is_split_module"))
-        companions = (
-            [pathlib.Path(str(ole) + ".private"), pathlib.Path(str(ole) + ".server")]
-            if is_split
-            else []
-        )
         expected_key = sha256_json(
             {
+                "schema": MODULE_CACHE_SCHEMA,
                 "module": mod,
                 "source_sha256": src_sha,
                 "lean_sha256": self.lean_sha,
                 "dep_olean_sha256": dep_shas,
+                "dep_artifacts_sha256": dep_artifacts,
             }
         )
-        if ole.exists() and meta_path.exists() and all(c.exists() for c in companions):
+        if meta_path.is_file() and not meta_path.is_symlink():
             try:
                 cached = json.loads(meta_path.read_text(encoding="utf-8"))
                 if (
-                    cached.get("build_key") == expected_key
-                    and sha256_file(ole) == cached.get("olean_sha256")
+                    cached.get("schema") == MODULE_CACHE_SCHEMA
+                    and cached.get("build_key") == expected_key
+                    and module_artifact_digests(ole, is_split) == cached.get("module_artifacts_sha256")
+                    and cached["module_artifacts_sha256"]["olean"] == cached.get("olean_sha256")
                 ):
                     res = {
                         "module": mod,
                         "path": info["path"],
                         "source_sha256": src_sha,
                         "olean_sha256": cached["olean_sha256"],
+                        "module_artifacts_sha256": cached["module_artifacts_sha256"],
                         "ok": True,
                         "cached": True,
                         "borrowed_cache": False,
@@ -754,6 +792,7 @@ class ProofAuditor:
                 "path": info["path"],
                 "source_sha256": src_sha,
                 "olean_sha256": borrowed["olean_sha256"],
+                "module_artifacts_sha256": borrowed["module_artifacts_sha256"],
                 "ok": True,
                 "cached": True,
                 "borrowed_cache": True,
@@ -765,6 +804,9 @@ class ProofAuditor:
 
         check_resource_guard(self.baseline_oom_kill, disk_probe_dir=self.cache_dir)
         ole.parent.mkdir(parents=True, exist_ok=True)
+        for path in [meta_path, *module_artifact_candidates(ole).values()]:
+            if path.is_symlink():
+                raise ValueError(f"symlinked compiler output refused: {path}")
         root_dir = self._module_root_dir(mod, src)
         # Lock protocol: acquire pure-compile.lock then lean-build.lock via non-blocking flock
         cmd = _wrap_flock_nonblocking(
@@ -819,16 +861,22 @@ class ProofAuditor:
             self.compile_failed[mod] = res
             return res
 
-        ole_sha = sha256_file(ole)
+        artifacts = module_artifact_digests(ole, is_split)
+        ole_sha = artifacts["olean"]
+        if meta_path.is_symlink():
+            raise ValueError(f"symlinked module metadata refused: {meta_path}")
         meta_path.write_text(
             json.dumps(
                 {
+                    "schema": MODULE_CACHE_SCHEMA,
                     "module": mod,
                     "build_key": expected_key,
                     "source_sha256": src_sha,
                     "lean_sha256": self.lean_sha,
                     "olean_sha256": ole_sha,
+                    "module_artifacts_sha256": artifacts,
                     "dep_olean_sha256": dep_shas,
+                    "dep_artifacts_sha256": dep_artifacts,
                     "compiled_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 },
                 indent=2,
@@ -841,6 +889,7 @@ class ProofAuditor:
             "path": info["path"],
             "source_sha256": src_sha,
             "olean_sha256": ole_sha,
+            "module_artifacts_sha256": artifacts,
             "ok": True,
             "cached": False,
             "borrowed_cache": False,
