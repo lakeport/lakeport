@@ -643,3 +643,32 @@ test('canonical C checkbox/radio/file packets drive the non-text handoff guard',
     assert.equal(h.renderer.hasUnmigratedInputState(), false);
   } finally { h.renderer.dispose(); h.client.dispose(); }
 });
+
+test('canonical C select/option packets acknowledge only the committed selection fields', () => {
+  const h = makeHost();
+  const sel = () => props([8, ['a', null, true, false, null, null]]);
+  const opt = (value, selected = false) => props([9, [value, selected, false]]);
+  try {
+    h.commit([
+      { type: 'createElement', id: 1, props: sel() },
+      { type: 'createElement', id: 2, props: opt('a', true) },
+      { type: 'createElement', id: 3, props: opt('b') },
+      { type: 'createElement', id: 4, props: opt('c') },
+      { type: 'place', id: 2, parent: 1, index: 0 },
+      { type: 'place', id: 3, parent: 1, index: 1 },
+      { type: 'place', id: 4, parent: 1, index: 2 },
+    ]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(3).selected = true;
+    h.renderer.element(4).selected = true;
+    assert.equal(h.renderer.element(1).value, 'a');
+    h.commit([{ type: 'setElement', id: 1, props: sel() }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 3, props: opt('b', true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 4, props: opt('c', true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.commit([{ type: 'place', id: 4, parent: 1, index: 0 }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+  } finally { h.renderer.dispose(); h.client.dispose(); }
+});

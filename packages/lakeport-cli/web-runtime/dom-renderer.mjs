@@ -99,7 +99,76 @@ function initOf(op) {
   }
 }
 
+// A detached physical-policy projection for select controls only. It receives
+// canonical writes and moves, never copies live selectedness. Native option
+// normalization remains browser-owned, just as it is for the published tree.
+class SelectHandoffProjection {
+  constructor(document) { this.document = document; this.nodes = new Map(); this.realByShadow = new WeakMap(); }
+  clear() { this.nodes.clear(); this.realByShadow = new WeakMap(); }
+  paint(node, forceValueWrite = false) {
+    const c = node.props?.content;
+    if (!['select', 'option', 'optgroup'].includes(c?.kind)) return;
+    let entry = this.nodes.get(node.id);
+    if (!entry) {
+      const shadow = this.document.createElement(c.kind);
+      entry = { shadow, real: node.el };
+      this.nodes.set(node.id, entry); this.realByShadow.set(shadow, node.el);
+    }
+    const el = entry.shadow;
+    if (c.kind === 'select') {
+      if (Boolean(el.multiple) !== Boolean(c.multiple)) el.multiple = Boolean(c.multiple);
+      el.disabled = !node.enabled;
+      if (forceValueWrite || el.value !== c.value) el.value = c.value;
+    } else if (c.kind === 'option') {
+      if (el.getAttribute('value') !== c.value) el.setAttribute('value', c.value);
+      el.value = c.value; el.selected = Boolean(c.selected);
+      if (c.selected) el.setAttribute('selected', ''); else el.removeAttribute('selected');
+      el.disabled = Boolean(c.disabled || !node.enabled);
+    } else {
+      el.setAttribute('label', c.label);
+      el.disabled = Boolean(c.disabled || !node.enabled);
+    }
+  }
+  flush(node, forceValueWrite = false) {
+    const el = this.nodes.get(node.id)?.shadow;
+    if (el && (forceValueWrite || el.value !== node.props.content.value)) el.value = node.props.content.value;
+  }
+  place(node, parent) {
+    const child = this.nodes.get(node.id)?.shadow;
+    if (!child) return;
+    const container = parent && this.nodes.get(parent.id)?.shadow;
+    if (!container) { child.remove(); return; }
+    const pos = parent.lpChildren.indexOf(node.id);
+    const next = parent.lpChildren.slice(pos + 1).map(id => this.nodes.get(id)?.shadow)
+      .find(el => el?.parentNode === container) ?? null;
+    // Match the renderer's no-op move; avoid inventing an option reinsertion.
+    if (child.parentNode === container && child.nextSibling === next) return;
+    container.insertBefore(child, next);
+  }
+  remove(id) { this.nodes.get(id)?.shadow.remove(); this.nodes.delete(id); }
+  options(el) {
+    if (el.options !== undefined) return Array.from(el.options);
+    const out = [], stack = Array.from(el.childNodes ?? []).reverse();
+    while (stack.length) {
+      const n = stack.pop();
+      if (n.localName === 'option') out.push(n);
+      else stack.push(...Array.from(n.childNodes ?? []).reverse());
+    }
+    return out;
+  }
+  matches(node) {
+    const shadow = this.nodes.get(node.id)?.shadow;
+    if (!shadow || String(node.el.value ?? '') !== String(shadow.value ?? '')) return false;
+    const actual = this.options(node.el), expected = this.options(shadow);
+    return actual.length === expected.length && actual.every((el, i) =>
+      el === this.realByShadow.get(expected[i]) &&
+      Boolean(el.selected) === Boolean(expected[i].selected) &&
+      String(el.value ?? '') === String(expected[i].value ?? ''));
+  }
+}
+
 export class DomRenderer {
+  #selectHandoff;
   #rootListeners = [];
   #lastModality = 'pointer';
   #pendingFocus = [];
@@ -111,6 +180,7 @@ export class DomRenderer {
     if (!container) throw new TypeError('DomRenderer needs a container element');
     this.container = container;
     this.document = document;
+    this.#selectHandoff = new SelectHandoffProjection(document);
     this.window = document.defaultView ?? globalThis;
     this.onPress = onPress;
     this.onInput = onInput;
@@ -142,6 +212,7 @@ export class DomRenderer {
       n.el.remove();
     }
     this.nodes.clear();
+    this.#selectHandoff.clear();
     this.byDomId.clear();
     this.flipNodes.clear();
     this.#pendingFocus.length = 0;
@@ -184,7 +255,9 @@ export class DomRenderer {
     const selects = this.#pendingSelects.splice(0);
     for (const n of selects) {
       if (this.nodes.get(n.id) === n && n.props?.content.kind === 'select') {
-        if (n.el.value !== n.props.content.value) n.el.value = n.props.content.value;
+        const written = n.el.value !== n.props.content.value;
+        if (written) n.el.value = n.props.content.value;
+        this.#selectHandoff.flush(n, written);
       }
     }
     const dialogs = this.#pendingDialogs.splice(0);
@@ -215,7 +288,7 @@ export class DomRenderer {
       if (this.#contentKind(node) === 'input') {
         const content = node.props?.content;
         const type = node.tag === 'input' ? content?.inputType ?? 'text' : 'text';
-        if (node.composing) return true;
+        if (node.composing || node.el.validity?.badInput === true) return true;
         if (type === 'checkbox' || type === 'radio') {
           // The editable state is checkedness, not the submission value. The
           // absent submission value uses the same default/on policy as #paint.
@@ -227,8 +300,16 @@ export class DomRenderer {
           if (Number(node.el.files?.length ?? 0) > 0 || String(node.el.value ?? '') !== '') return true;
         } else {
           const committed = content?.value ?? node.value ?? '';
-          if (String(node.el.value ?? '') !== String(committed)) return true;
+          if (String(node.el.value ?? '') !== String(committed)) {
+            // Setting a detached clone invokes the same native value sanitizer
+            // without changing the live value, selection or dirty state.
+            const projected = node.el.cloneNode(false);
+            projected.value = String(committed);
+            if (String(node.el.value ?? '') !== String(projected.value ?? '')) return true;
+          }
         }
+      } else if (this.#contentKind(node) === 'select' && !this.#selectHandoff.matches(node)) {
+        return true;
       }
     }
     return false;
@@ -1073,6 +1154,7 @@ export class DomRenderer {
 
   #paint(n) {
     const el = n.el;
+    let selectValueWritten = false;
     if (n.kind === 'element') this.#semanticProperties(n);
     if(n.props?.content.kind==='text') this.#setText(n,n.props.content.value);
     if (n.kind === 'text') this.#setText(n, n.value);
@@ -1098,7 +1180,10 @@ export class DomRenderer {
       this.#inputMeta(n);
     } else if (this.#contentKind(n) === 'select') {
       el.disabled = !n.enabled;
-      if (el.value !== n.props.content.value) el.value = n.props.content.value;
+      if (el.value !== n.props.content.value) {
+        el.value = n.props.content.value;
+        selectValueWritten = true;
+      }
       this.#pendingSelects.push(n);
     } else if (this.#contentKind(n) === 'option') {
       const c = n.props.content;
@@ -1118,6 +1203,7 @@ export class DomRenderer {
         this.#pendingDialogs.push(n);
       }
     }
+    this.#selectHandoff.paint(n, selectValueWritten);
   }
 
   #inputMeta(n) {
@@ -1399,6 +1485,7 @@ export class DomRenderer {
             pNode.lpChildren.splice(insertIdx, 0, n.id);
           }
         }
+        this.#selectHandoff.place(n, op.parent === null ? null : this.nodes.get(op.parent));
         break;
       }
       default: throw new Error(`unknown op ${op.type}`);
@@ -1639,6 +1726,7 @@ export class DomRenderer {
         }
       }
       n.el.remove();
+      this.#selectHandoff.remove(r.id);
       this.nodes.delete(r.id);
       this.stats.removed++;
     }

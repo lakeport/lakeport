@@ -69,3 +69,9 @@ compiled-Lean state updates, browser HMR replacement and a fresh source-bound
 CLI/runtime-asset receipt remain required. Historical browser receipts bind the
 previous runtime bytes and must not be relabeled as evidence for this candidate.
 The broader non-text handoff gate remains open.
+
+The later [select and typed-input projection](web-select-input-handoff-projection.md)
+implements the remaining frontend guard checks and passes 42 selected Node/C
+packet tests, 14 native Chrome DTO cases and a native-browser badInput keyboard
+control. Fresh compiled-Lean HMR, current CLI receipt and cross-browser acceptance
+remain open; the historical candidate hashes above are unchanged.

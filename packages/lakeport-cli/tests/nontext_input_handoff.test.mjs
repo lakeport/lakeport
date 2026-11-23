@@ -103,3 +103,122 @@ test('accepted text preserve remains productive while an ignored edit stays unmi
     assert.equal(r.hasUnmigratedInputState(), true);
   } finally { r.dispose(); }
 });
+
+const semantic = content => decodeElementProps([content, '', true, [], null, null, ['', [], []], null, null]);
+const select = (value = 'a', multiple = false) => semantic([8, [value, null, multiple, false, null, null]]);
+const option = (value, selected = false) => semantic([9, [value, selected, false]]);
+const group = () => semantic([10, ['Group', false]]);
+const place = (id, parent, index) => ({ op: { type: 'place', id, parent, index } });
+function optionsHost(multiple = false) {
+  const r = host();
+  r.commit([create(1, select('a', multiple)), create(2, group()),
+    create(3, option('a', true)), create(4, option('b')), create(5, option('c')),
+    place(2, 1, 0), place(3, 2, 0), place(4, 2, 1), place(5, 1, 1)]);
+  return r;
+}
+
+test('single select value changes block until an accepted canonical value advances', () => {
+  const r = optionsHost();
+  try {
+    assert.equal(r.hasUnmigratedInputState(), false);
+    r.element(1).value = 'b';
+    r.commit([]);
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.commit([set(1, select('b'))]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+  } finally { r.dispose(); }
+});
+
+test('multiple selection checks every option even when the first value stays unchanged', () => {
+  const r = optionsHost(true);
+  try {
+    assert.equal(r.hasUnmigratedInputState(), false);
+    r.element(4).selected = true;
+    r.element(5).selected = true;
+    assert.equal(r.element(1).value, 'a');
+    r.commit([]);
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.commit([set(4, option('b', true))]);
+    assert.equal(r.hasUnmigratedInputState(), true, 'one acknowledgement cannot accept the other edited option');
+    r.commit([set(5, option('c', true))]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+  } finally { r.dispose(); }
+});
+
+test('canonical option moves, removals and recreation update the projection by identity', () => {
+  const r = optionsHost(true);
+  try {
+    r.commit([place(5, 2, 0)]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+    r.commit([{ op: { type: 'remove', id: 5 } }]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+    r.commit([create(5, option('new', true)), place(5, 1, 0)]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+    r.element(5).selected = false;
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.commit([{ op: { type: 'remove', id: 1 } }]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+  } finally { r.dispose(); }
+});
+
+test('unreported option values and foreign selected options cannot be silently handed off', () => {
+  const r = optionsHost(true);
+  try {
+    r.element(4).value = 'unreported';
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.commit([set(4, option('b'))]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+    const foreign = r.document.createElement('option');
+    foreign.value = 'foreign'; foreign.selected = true;
+    r.element(1).appendChild(foreign);
+    assert.equal(r.hasUnmigratedInputState(), true);
+  } finally { r.dispose(); }
+});
+
+test('typed sanitization is projected on a detached control without a live value write', () => {
+  const r = host();
+  try {
+    r.commit([create(1, input(3, { value: 'not-a-number' }))]);
+    const el = r.element(1); let writes = 0, raw = '';
+    // Controlled sanitizer double: SSG itself does not implement native number
+    // normalization. Real number/date/range controls remain a browser gate.
+    Object.defineProperty(el, 'value', { get: () => raw, set: value => { writes++; raw = value; } });
+    el.cloneNode = () => {
+      const clone = { _value: '' };
+      Object.defineProperty(clone, 'value', {
+        get: () => clone._value,
+        set: value => { clone._value = Number.isFinite(Number(value)) ? String(value) : ''; },
+      });
+      return clone;
+    };
+    assert.equal(r.hasUnmigratedInputState(), false);
+    raw = '12';
+    assert.equal(r.hasUnmigratedInputState(), true);
+    assert.equal(writes, 0, 'the live control must not be normalized by the handoff check');
+  } finally { r.dispose(); }
+});
+
+test('an unchanged select commit cannot acknowledge extra unreported selections', () => {
+  const r = optionsHost(true);
+  try {
+    r.element(4).selected = true;
+    r.commit([set(1, select('a', true))]);
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.commit([set(4, option('b', true))]);
+    assert.equal(r.hasUnmigratedInputState(), false);
+  } finally { r.dispose(); }
+});
+
+test('native badInput refuses incomplete edits even when the public value is empty', () => {
+  const r = host();
+  try {
+    r.commit([create(1, input(3))]);
+    assert.equal(r.element(1).value, '');
+    r.element(1).validity = { badInput: true };
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.commit([]);
+    assert.equal(r.hasUnmigratedInputState(), true);
+    r.element(1).validity = { badInput: false, valueMissing: true, valid: false };
+    assert.equal(r.hasUnmigratedInputState(), false, 'ordinary canonical validation errors are not uncommitted input');
+  } finally { r.dispose(); }
+});
