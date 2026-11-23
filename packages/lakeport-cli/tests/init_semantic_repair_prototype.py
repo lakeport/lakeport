@@ -11,7 +11,7 @@ PROTOTYPE ONLY — NOT PRODUCTION CLI EXECUTION.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 import hashlib
 import re
@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 
 PROTOTYPE_BANNER = "PROTOTYPE_NOT_PRODUCTION_CLI"
-PARSER_VERSION = "lean435-init-c-parser/1"
+PARSER_VERSION = "lean435-init-c-parser/2"
 PLANNER_VERSION = "vd-nfie/1"
 DESC_SCHEMA_V1 = "lakeport-init-desc/1"
 SYMGRAPH_SCHEMA_V4 = "lakeport-symgraph/4"
@@ -675,6 +675,16 @@ def parse_generated_c_unit(c_text: str, unit_name: str) -> ParsedCUnit:
         if pat.search(stripped):
             return ParsedCUnit(unit_name, src_sha, True, reason, (), ())
 
+    # A guard is removable bookkeeping only if its storage is private, initially
+    # zero, and its sole references are its declaration, test and set. An extern,
+    # exported, shared, or otherwise observed guard is observable program state.
+    private_zero_guards = {
+        m.group(1) for m in re.finditer(
+            r"^\s*static\s+(?:bool|uint8_t)\s+([A-Za-z_][A-Za-z0-9_]*)"
+            r"\s*=\s*(?:false|0)\s*;\s*$", stripped, re.M)
+        if len(re.findall(rf"\b{re.escape(m.group(1))}\b", stripped)) == 3
+    }
+
     # Collect TU-local global definitions (excluding `extern`)
     local_globals: Set[str] = set()
     for m in _LOCAL_GLOBAL_DEF_RE.finditer(stripped):
@@ -711,6 +721,9 @@ def parse_generated_c_unit(c_text: str, unit_name: str) -> ParsedCUnit:
         desc = _parse_single_init_fn(
             sym, arg_name, extracted[0], local_globals, helper_bodies, src_sha, verified_helpers
         )
+        if desc.local_effect.kind != LocalEffectKind.EFFECTFUL_OR_UNKNOWN and desc.guard_var not in private_zero_guards:
+            desc = replace(desc, local_effect=LocalEffect(
+                LocalEffectKind.EFFECTFUL_OR_UNKNOWN, (), "guard_not_private_zero_isolated"))
         inits.append(desc)
 
     return ParsedCUnit(

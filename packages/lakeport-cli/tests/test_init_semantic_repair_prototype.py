@@ -82,6 +82,26 @@ def _lean_guarded_agg_c(sym: str, calls: list[str], rt_boot: bool = True) -> str
 
 
 class InitializerSemanticRepairPrototypeTests(unittest.TestCase):
+    def test_guard_storage_must_be_private_zero_and_unobserved(self) -> None:
+        source = _lean_guarded_agg_c("initialize_Guard", [], False)
+        for declaration in ["extern bool _G_initialized;", "bool _G_initialized = false;",
+                            "static bool _G_initialized = true;"]:
+            with self.subTest(declaration=declaration):
+                changed = source.replace("static bool _G_initialized = false;", declaration)
+                desc = parse_generated_c_unit(changed, "guard_storage").inits[0]
+                self.assertEqual(desc.local_effect.kind, LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+        observed = source + "\nbool observe_guard(void) { return _G_initialized; }\n"
+        self.assertEqual(parse_generated_c_unit(observed, "observed_guard").inits[0].local_effect.kind,
+                         LocalEffectKind.EFFECTFUL_OR_UNKNOWN)
+
+    def test_guard_shared_by_two_initializers_is_not_independent_bookkeeping(self) -> None:
+        first = _lean_guarded_agg_c("initialize_FirstGuard", [], False)
+        second = _lean_guarded_agg_c("initialize_SecondGuard", [], False)
+        shared = first + second.replace("static bool _G_initialized = false;", "")
+        unit = parse_generated_c_unit(shared, "shared_guard")
+        self.assertEqual(len(unit.inits), 2)
+        self.assertTrue(all(d.local_effect.kind == LocalEffectKind.EFFECTFUL_OR_UNKNOWN for d in unit.inits))
+
     def test_emitted_bootstrap_preserves_every_call_boundary(self) -> None:
         for idx in range(3):
             with self.subTest(boundary=idx):

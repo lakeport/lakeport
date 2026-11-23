@@ -8,10 +8,18 @@ Parent source follow-up: the initial C generator omitted runtime bootstrap when
 its insertion boundary followed the last retained child call, although the trace
 model correctly retained that step. The generator now emits this terminal step
 and rejects malformed bootstrap indices. A before/after Python control confirms
-zero versus one emitted call for that case; all 44 combined prototype/control/
-harness tests pass, including two added generator-boundary tests. This is generated
+zero versus one emitted call for that case. A second parent challenge found the
+recognizer accepted external, exported, initially true, shared or otherwise
+observed guards as removable bookkeeping. Parser version 2 now requires a private,
+zero-initialized guard with only its declaration/test/set references. All 46
+combined prototype/control/harness tests pass, including four added boundary and
+guard-storage tests. This is generated
 source evidence only, with no C/Lean/CLI execution. The control is retained at
 `/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/initializer-terminal-bootstrap-control.json`.
+The private-guard before/after control and fresh read-only parser-v2 scan are in
+the adjacent `initializer-private-guard-control-and-corpus.json`. The scan retains
+the historical 221-file classification counts (204/17/2); historical parser-v1
+artifacts remain unchanged. Neither classification count proves semantic safety.
 
 ---
 
