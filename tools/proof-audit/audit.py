@@ -66,7 +66,17 @@ ALL_KERNELS = [
     "con-ron",
 ]
 
-SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement")
+SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement", "renderer_indexed_base_diff")
+INDEXED_RENDERER_MODULES = (
+    "LakeportHost.Renderer.Diff.BaseIndex",
+    "LakeportHost.Renderer.Diff.FastPlacement",
+    "LakeportHost.Renderer.Diff.FastPlacementProof",
+    "LakeportHost.Renderer.Diff.Placement",
+    "LakeportHost.Renderer.CompleteDiff",
+    "LakeportHost.Renderer.Correctness",
+    "FastInitialRegression",
+)
+INDEXED_REGRESSION_PATH = "packages/lakeport-host/tests/FastInitialRegression.lean"
 MODULE_CACHE_SCHEMA = "lakeport.proof-audit.module-cache/2"
 
 KERNEL_TO_TC_REL = {
@@ -617,9 +627,12 @@ class ProofAuditor:
         for p in self.inventory["packages"]:
             self.pkg_info[p["package"]] = p
             for f in p["files"]:
-                if f["category"] in ("runtime_closure_library", "public_proof_library", "example_bound_library") and f["module"]:
-                    self.mod_info[f["module"]] = {
+                regression = f["path"] == INDEXED_REGRESSION_PATH
+                module = "FastInitialRegression" if regression else f["module"]
+                if module and (regression or f["category"] in ("runtime_closure_library", "public_proof_library", "example_bound_library")):
+                    self.mod_info[module] = {
                         **f,
+                        "module": module,
                         "package": p["package"],
                         "abs_path": REPO_ROOT / f["path"],
                     }
@@ -1548,11 +1561,13 @@ class ProofAuditor:
     def audit_priority_bundles(
         self, kernels: list[str], selected: set[str] | None = None
     ) -> dict[str, Any]:
-        """Audit the two exact named priority obligation bundles (six kernels by default),
+        """Audit exact named priority obligation bundles (six kernels by default),
         transitive source closure, full checker binary digests, and kept exports:
         1. `scheduler`: all user-declared + compiler-generated non-helper theorems of `LakeportCli.Build.LeanScheduler`
         2. `renderer_fast_placement`: all 48 `FastPlacementRegression` subjects + all theorems of
            `FastPlacement`, `FastPlacementProof`, `Placement`, `CompleteDiff`.
+        3. `renderer_indexed_base_diff`: all non-helper theorems of the six indexed renderer
+           library modules and FastInitialRegression, including all 48 placement subjects.
         """
         if selected is not None and (not selected or selected - set(SUPPORTED_BUNDLES)):
             raise ValueError(f"unsupported or empty priority bundle selection: {sorted(selected)}")
@@ -1689,7 +1704,66 @@ class ProofAuditor:
                 }
                 (bundles_dir / "renderer_fast_placement.json").write_text(json.dumps(fp_receipt, indent=2) + "\n", encoding="utf-8")
                 results["renderer_fast_placement"] = fp_receipt
+        if selected is None or "renderer_indexed_base_diff" in selected:
+            results["renderer_indexed_base_diff"] = self.audit_indexed_renderer_bundle(kernels)
         return results
+
+    def audit_indexed_renderer_bundle(self, kernels: list[str]) -> dict[str, Any]:
+        """Replay logical declarations, never benchmark or host runtime acceptance."""
+        modules = list(INDEXED_RENDERER_MODULES)
+        missing_modules = [m for m in modules if m not in self.mod_info]
+        if missing_modules:
+            raise RuntimeError(f"Indexed renderer inventory missing modules: {missing_modules}")
+        required = list(self.inventory["priority_new_obligations"]["renderer_fast_placement"]["fast_placement_regression_subjects"])
+        if len(required) != 48 or len(set(required)) != 48:
+            raise RuntimeError("Indexed renderer requires the exact 48 placement subject inventory")
+        with acquire_compile_locks_nonblocking("bundle:renderer_indexed_base_diff"):
+            sources = []
+            for module in modules:
+                result = self.compile_module(module)
+                if not result["ok"]:
+                    raise RuntimeError(f"Indexed renderer module {module} failed to compile: {result}")
+                sources.append({"module": module, "path": self.mod_info[module]["path"],
+                                "source_sha256": result["source_sha256"],
+                                "olean_sha256": result["olean_sha256"]})
+            inspected = self.inspect_modules(modules)
+            if set(inspected) != set(modules):
+                raise RuntimeError("Indexed renderer inspector module inventory mismatch")
+            by_module = {m: sorted({t["name"] for t in inspected[m]["theorems"] if not t["helper"]})
+                         for m in modules}
+            if any(not names for names in by_module.values()):
+                raise RuntimeError("Indexed renderer module has no inspected theorem subjects")
+            targets = sorted({name for names in by_module.values() for name in names})
+            if not set(required) <= set(targets):
+                raise RuntimeError("Indexed renderer inspector omitted placement subjects")
+            root = "AuditRoot_renderer_indexed_base_diff"
+            self.compile_synthetic_root(root, modules)
+            replay = self.export_and_replay(bundle_id="renderer_indexed_base_diff", root_module=root,
+                                            target_decls=targets, kernels=kernels, keep_export=True)
+            if set(replay.get("subjects", {})) != set(targets):
+                raise RuntimeError("Indexed renderer export subject inventory mismatch")
+            receipt = {
+                "schema": "lakeport.proof-audit.bundle-receipt/2",
+                "bundle": "renderer_indexed_base_diff",
+                "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "git_head": self.git_head, "toolchain": self._toolchain_receipt_block(),
+                "sandbox": self.bwrap,
+                "resource_limits": {"rss_limit_mb": self.rss_limit_mb,
+                                    "compile_timeout_s": self.compile_timeout,
+                                    "checker_timeout_s": self.checker_timeout},
+                "coverage_scope": "six_renderer_library_modules_and_fast_initial_regression",
+                "coverage_note": "All inspected non-helper theorems; no C/Wasm codegen, runtime stress, host conformance or benchmark claim. Standalone FastPlacementRegression execution is separate.",
+                "source_files": sources,
+                "transitive_source_files": self._collect_transitive_sources(modules),
+                "target_modules": modules, "theorem_subjects_by_module": by_module,
+                "fast_placement_regression_48_count": len(required),
+                "fast_placement_regression_48_missing": [],
+                "replay": replay,
+            }
+            destination = self.evidence_dir / "bundles" / "renderer_indexed_base_diff.json"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            return receipt
 
     def audit_test_harnesses(self) -> list[dict[str, Any]]:
         """Typecheck key current standalone test harnesses directly against compiled oleans
@@ -1877,7 +1951,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--inventory", type=pathlib.Path, default=None, help="Path to inventory.json (defaults to <evidence-dir>/inventory.json)")
     ap.add_argument("--packages", type=str, default="", help="Comma-separated packages, or 'all'")
     ap.add_argument("--priority-bundles", action="store_true")
-    ap.add_argument("--bundle", type=str, default="", help="Comma-separated bundle names (scheduler,renderer_fast_placement)")
+    ap.add_argument("--bundle", type=str, default="", help=f"Comma-separated bundle names ({','.join(SUPPORTED_BUNDLES)})")
     ap.add_argument("--test-harnesses", action="store_true")
     ap.add_argument(
         "--kernels",

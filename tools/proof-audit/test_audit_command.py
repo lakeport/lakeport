@@ -79,7 +79,7 @@ class AuditCommandTests(unittest.TestCase):
         return rc, result, construct, guard, evidence, cache
 
     def test_invalid_requests_and_nonfinite_budgets_do_nothing(self):
-        for args in ([], ['--bundle', 'renderer_indexed_base_diff'], ['--bundle', ','],
+        for args in ([], ['--bundle', 'renderer_unknown'], ['--bundle', ','],
                      ['--bundle', 'scheduler,scheduler'], ['--bundle', 'scheduler,typo'],
                      ['--packages', 'not-a-package'], ['--packages', 'all,lakeport-core'],
                      ['--packages', ','], ['--bundle', 'scheduler', '--kernels', 'typo'],
@@ -111,6 +111,12 @@ class AuditCommandTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(self.calls, [('bundles', [], {'scheduler'})])
         self.assertEqual(result['units'][0]['kernels_executed'], [])
+
+    def test_indexed_renderer_is_an_explicit_supported_selector(self):
+        rc, result, *_ = self.run_command(['--bundle', 'renderer_indexed_base_diff', '--kernels', 'none'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls, [('bundles', [], {'renderer_indexed_base_diff'})])
+        self.assertEqual(result['units'][0]['name'], 'renderer_indexed_base_diff')
 
     def test_contradictory_success_counters_do_not_hide_kernel_failure(self):
         self.package_override = package(audit.ALL_KERNELS)

@@ -263,3 +263,9 @@ Chrome157 ran two fresh Dedicated Workers with real OPFS close/reopen persistenc
 and six exact Lean cross-decodes. PR6 merged as `402fd7db`; main fast-forward
 preserved all 63 unrelated edits/untracked paths. WAL/crash durability and other
 browsers/devices remain separate gates.
+
+The [indexed-renderer bundle admission](indexed-renderer-proof-bundle-admission.md)
+adds a maintained standard selector covering six renderer libraries plus
+FastInitialRegression and all 48 placement subjects. Thirty-seven Python audit
+fixture groups pass; actual Lean/export/six-kernel use of this selector, the
+queued tail repair and the official-header admission patch remain unrun.

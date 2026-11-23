@@ -24,7 +24,7 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
      4. `nanoda_bin <config.json>` (`permitted_axioms: ["propext", "Quot.sound", "Classical.choice"]`, `unpermitted_axiom_hard_error: true`, `num_threads: 1`)
      5. `con-leche --verified --jobs=1 <export.ndjson>`
      6. `con-ron --verified --jobs=1 <export.ndjson>`
-   - Validates target/kernel names, duplicate/empty selectors, positive timeouts and finite RSS limits before initialization. Supported `--bundle` names are exactly `scheduler` and `renderer_fast_placement`; receipt filenames do not automatically register new command selectors. `--packages all` includes every package in the supplied inventory, using the established priority order first.
+   - Validates target/kernel names, duplicate/empty selectors, positive timeouts and finite RSS limits before initialization. Supported `--bundle` names are exactly `scheduler`, `renderer_fast_placement` and `renderer_indexed_base_diff`; receipt filenames do not automatically register new command selectors. The indexed bundle includes six renderer library modules plus `FastInitialRegression`, requiring all 48 placement subjects. Its Python admission fixtures pass; actual post-change Lean/export/kernel execution remains a separate gate. `--packages all` includes every package in the supplied inventory, using the established priority order first.
    - Returns `1` when a requested compilation, axiom/export policy, harness or independent kernel fails (including upstream checker limits). It no longer treats normal control-flow completion as success. `run-result.json` records individual unit outcomes, requested/executed kernels, coverage scope and runner/inventory digests. `--kernels none` is honored for bundles as well as packages; this is **not** independent replay. No-theorem/test-only packages record zero executed kernels explicitly. Usage errors return `2`; resource refusal also returns `2` with its resource diagnostic, and lock refusal remains `3`.
    - `--require-sandbox` fails closed if `bwrap` user/net namespace isolation is unavailable on the host (never silently downgrades).
 5. [`verify_receipt.py`](verify_receipt.py) — Offline verifier supporting both historical `/1` and hardened `/2` receipts. Re-hashes toolchain & checker binaries, direct `.lean` sources, transitive import sources (`STALE_TRANSITIVE_SOURCE_SHA256`), and `.ndjson` exports; catches malformed/corrupt exports cleanly; re-verifies every subject's `type_sha256`, `type_alpha_u_sha256`, and axiom closure; checks kernel outcomes; never reports `verified: true` when the export file is missing/pruned; and fails closed on `--require-sandbox`.
@@ -110,3 +110,21 @@ Actual Lean split-module cold/warm/rebuild acceptance remains pending. See the
 [cache review](../../docs/implementation/proof-audit-companion-cache-admission.md)
 and the [independent review](../../docs/implementation/python-evidence-cache-independent-review.md).
 The separate header-scanner/source-closure finding remains open.
+
+### Indexed renderer replay selector
+
+`--bundle renderer_indexed_base_diff` compiles the inventoried `BaseIndex`,
+`FastPlacement`, `FastPlacementProof`, `Placement`, `CompleteDiff`, `Correctness`
+and standalone `FastInitialRegression` modules. It inspects all seven modules,
+exports every non-helper theorem, requires the established 48 placement subjects,
+retains the export and records direct/transitive source bindings in a v2 bundle
+receipt. Missing modules, empty theorem modules, missing placement subjects or
+an export subject mismatch fail closed. `--kernels none` explicitly skips
+independent replay; it does not establish a six-kernel result.
+
+Use a fresh inventory/cache/evidence directory for changed sources and the
+current module-cache schema. The official-header source-binding repair remains
+an unapplied compiled-wave requirement; the Python selector does not close that
+separate admission finding. Existing historical receipts are not refreshed by
+adding a command selector. C/Wasm code generation, the tail-recursion stress
+harness, benchmarks and host conformance remain separate runtime gates.
