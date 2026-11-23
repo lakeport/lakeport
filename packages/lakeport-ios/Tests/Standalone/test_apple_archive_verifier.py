@@ -396,6 +396,165 @@ class AppleArchiveVerifierTests(unittest.TestCase):
             builder.main(args + ["--archive-name", "safe.a", "--rss-limit-mib", "nan"])
         self.assertFalse(out.exists())
 
+    def test_run_bounded_child_spools_large_output_without_pipe_deadlock(self) -> None:
+        import build_apple_framework_archive as builder
+
+        out_log = self.tmp / "large.stdout.log"
+        err_log = self.tmp / "large.stderr.log"
+        # Write 512 KiB to stdout AND 512 KiB to stderr (far exceeding OS pipe buffers)
+        script = (
+            "import sys; "
+            "sys.stdout.write('A' * 524288); sys.stdout.flush(); "
+            "sys.stderr.write('B' * 524288); sys.stderr.flush()"
+        )
+        stats = builder.run_bounded_child(
+            [sys.executable, "-c", script],
+            walltime_sec=10.0,
+            stdout_path=out_log,
+            stderr_path=err_log,
+        )
+        self.assertEqual(stats["rc"], 0)
+        self.assertEqual(stats["stdout_bytes"], 524288)
+        self.assertEqual(stats["stderr_bytes"], 524288)
+        self.assertEqual(out_log.stat().st_size, 524288)
+        self.assertEqual(err_log.stat().st_size, 524288)
+
+    def test_run_bounded_child_kills_owned_process_group_on_walltime(self) -> None:
+        import time
+
+        pid_file = self.tmp / "grandchild.pid"
+        # Child spawns a grandchild in the same owned process group and both sleep
+        script = (
+            "import pathlib, subprocess, sys, time; "
+            f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid)); "
+            "time.sleep(30)"
+        )
+        with self.assertRaises(av.VerificationError) as ctx:
+            av.run_bounded_child(
+                [sys.executable, "-c", script],
+                walltime_sec=0.6,
+                spool_dir=self.tmp,
+            )
+        self.assertIn("Walltime exceeded", str(ctx.exception))
+        if pid_file.is_file():
+            gc_pid = int(pid_file.read_text().strip())
+            # Give the OS a brief moment to clean up the killed grandchild
+            deadline = time.monotonic() + 2.0
+            alive = True
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(gc_pid, 0)
+                    time.sleep(0.05)
+                except ProcessLookupError:
+                    alive = False
+                    break
+            self.assertFalse(alive, f"grandchild {gc_pid} survived process-group SIGKILL")
+
+    def test_run_bounded_child_enforces_rss_limit(self) -> None:
+        # Allocate ~32 MiB touched in memory with a strict 2 MiB RSS cap
+        script = "import time; buf = bytearray(32 * 1024 * 1024)\nfor i in range(0, len(buf), 4096): buf[i] = 1\ntime.sleep(5)"
+        with self.assertRaises(av.VerificationError) as ctx:
+            av.run_bounded_child(
+                [sys.executable, "-c", script],
+                rss_limit_mib=2.0,
+                walltime_sec=10.0,
+                spool_dir=self.tmp,
+            )
+        self.assertIn("Process-group RSS limit exceeded", str(ctx.exception))
+
+    def test_run_bounded_child_refuses_dev_shm_and_invalid_bounds(self) -> None:
+        for bad_rss in (0.0, -5.0, float("nan"), float("inf"), 4096.0):
+            with self.subTest(rss=bad_rss), self.assertRaises(av.VerificationError):
+                av.run_bounded_child([sys.executable, "-c", "pass"], rss_limit_mib=bad_rss, spool_dir=self.tmp)
+        for bad_wall in (0.0, -1.0, float("nan"), float("inf")):
+            with self.subTest(wall=bad_wall), self.assertRaises(av.VerificationError):
+                av.run_bounded_child([sys.executable, "-c", "pass"], walltime_sec=bad_wall, spool_dir=self.tmp)
+        with self.assertRaises(av.VerificationError):
+            av.run_bounded_child([sys.executable, "-c", "pass"], stdout_path="/dev/shm/bad-stdout.log", spool_dir=self.tmp)
+        with self.assertRaises(av.VerificationError):
+            av.run_bounded_child([sys.executable, "-c", "pass"], spool_dir="/dev/shm/bad-spool")
+
+    def test_streaming_disasm_path_and_offline_remote_canonical_path(self) -> None:
+        exe = self.tmp / "AppleAppKitHybridConformance"
+        exe.write_bytes(make_macho64_bytes(filetype=av.MH_EXECUTE, platform_id=av.PLATFORM_MACOS))
+        remote_fw = pathlib.Path("/Users/russell/lakeport-tasks/apple-current221-acceptance-20261123/fw-macos-221/fw-macos-221.a")
+        wrong_remote_fw = pathlib.Path("/Users/russell/lakeport-tasks/other/fw-macos-221.a")
+        syms = "\n".join(
+            f"0000000100001000 T {s}"
+            for s in (av.REQUIRED_BASE_SYMBOLS + av.REQUIRED_INDEXED_RENDERER_SYMBOLS)
+        )
+        link_map = self.tmp / "offline.map"
+        link_map.write_text(
+            "# Object files:\n"
+            f"[  1] {remote_fw}(LakeportHost.Renderer.CompleteDiff.o)\n"
+            "# Symbols:\n"
+            + "\n".join(f"0x1000 0x10 [  1] {s}" for s in av.REQUIRED_INDEXED_RENDERER_SYMBOLS)
+            + "\n"
+        )
+        disasm_file = self.tmp / "offline-disasm.txt"
+        disasm_file.write_text(
+            "_unrelated_big_fn:\n"
+            + ("  0000000100000000\tnop\n" * 200)
+            + "_lakeport_step:\n"
+            "  0000000100001000\tjmp\t_l_LakeportStyle_StyledApp_step___redArg\n"
+            "_l_Lakeport_Host_Renderer_emitPresented___redArg:\n"
+            "  0000000100002000\tcallq\t_l_Lakeport_Host_Renderer_Complete_emit\n"
+            "_l_Lakeport_Host_Renderer_Complete_emit:\n"
+            "  0000000100003000\tcallq\t_l_Lakeport_Host_Renderer_Complete_emitFastCore\n"
+            "  0000000100003010\tcallq\t_l_Lakeport_Host_Renderer_placeFast\n"
+            "_l_Lakeport_Host_Renderer_Complete_emitFastCore:\n"
+            "  0000000100004000\tcallq\t_l_Lakeport_Host_Renderer_indexForest\n"
+            "  0000000100004010\tcallq\t_l_Lakeport_Host_Renderer_trimCheckedIndexed\n"
+            "  0000000100004020\tcallq\t_l_Lakeport_Host_Renderer_updatePropsIndexed\n"
+            "  0000000100004030\tcallq\t_l_Lakeport_Host_Renderer_Complete_setKeptCheckedRev\n"
+        )
+        res = av.verify_linked_binary(
+            binary_path=exe,
+            platform="macos",
+            label="appkit",
+            link_map_path=link_map,
+            expected_fw_archive=remote_fw,
+            symbols_text=syms,
+            disasm_path=disasm_file,
+        )
+        self.assertTrue(res["callchain"]["verified"])
+        self.assertEqual(res["callchain"]["edge_count"], 8)
+        with self.assertRaises(av.VerificationError):
+            av.verify_linked_binary(
+                binary_path=exe,
+                platform="macos",
+                label="appkit",
+                link_map_path=link_map,
+                expected_fw_archive=wrong_remote_fw,
+                symbols_text=syms,
+                disasm_path=disasm_file,
+            )
+
+    def test_conformance_runner_refuses_existing_out_dir_and_dev_shm(self) -> None:
+        import subprocess
+
+        runner = SCRIPT_DIR / "run_apple_hybrid_conformance.sh"
+        existing = self.tmp / "already-exists"
+        existing.mkdir()
+        res_exist = subprocess.run(
+            ["bash", str(runner), "--out", str(existing), "--unit-only"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(res_exist.returncode, 0)
+        self.assertIn("must be a new directory", res_exist.stderr)
+
+        res_shm = subprocess.run(
+            ["bash", str(runner), "--out", "/dev/shm/lakeport-must-not-create", "--unit-only"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(res_shm.returncode, 0)
+        self.assertIn("/dev/shm", res_shm.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

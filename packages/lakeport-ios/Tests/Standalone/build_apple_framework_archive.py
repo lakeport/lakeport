@@ -28,25 +28,13 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import apple_archive_verifier as av  # noqa: E402
 
-DEFAULT_RSS_LIMIT_MIB = 3072.0
-DEFAULT_WALLTIME_SEC = 180.0
+DEFAULT_RSS_LIMIT_MIB = av.DEFAULT_RSS_LIMIT_MIB
+DEFAULT_WALLTIME_SEC = av.DEFAULT_WALLTIME_SEC
 RESOURCE_CHECK_INTERVAL = 1
 
 
-import resource
-
-
 def _read_pgid_rss_mib(pgid: int) -> float:
-    try:
-        out = subprocess.check_output(["ps", "-e", "-o", "pgid=,rss="], text=True)
-        total_kb = 0
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) == 2 and parts[0].isdigit() and int(parts[0]) == pgid:
-                total_kb += int(parts[1])
-        return total_kb / 1024.0
-    except Exception:
-        return 0.0
+    return av.read_pgid_rss_mib(pgid)
 
 
 def run_bounded_child(
@@ -54,60 +42,20 @@ def run_bounded_child(
     *,
     rss_limit_mib: float = DEFAULT_RSS_LIMIT_MIB,
     walltime_sec: float = DEFAULT_WALLTIME_SEC,
+    spool_dir: str | pathlib.Path | None = None,
+    stdout_path: str | pathlib.Path | None = None,
+    stderr_path: str | pathlib.Path | None = None,
 ) -> dict[str, Any]:
-    """Run one sequential compiler/archiver child in its own process group with RSS watchdog and walltime cap."""
-    t0 = time.monotonic()
-    proc = subprocess.Popen(
+    """Run one sequential compiler/archiver child in its own process group with disk-spooled
+    stdout/stderr (no pipe deadlock), RSS watchdog, and walltime cap."""
+    return av.run_bounded_child(
         cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
+        rss_limit_mib=rss_limit_mib,
+        walltime_sec=walltime_sec,
+        spool_dir=spool_dir,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
     )
-    pgid = proc.pid
-    peak_rss_mib = 0.0
-    killed_reason: str | None = None
-    while True:
-        rc = proc.poll()
-        rss = _read_pgid_rss_mib(pgid)
-        if rss > peak_rss_mib:
-            peak_rss_mib = rss
-        if rc is not None:
-            break
-        elapsed = time.monotonic() - t0
-        if rss > rss_limit_mib:
-            killed_reason = f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            break
-        if elapsed > walltime_sec:
-            killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            break
-        time.sleep(0.05)
-
-    stdout, stderr = proc.communicate()
-    elapsed = time.monotonic() - t0
-    if killed_reason is not None:
-        raise av.VerificationError(f"child killed ({killed_reason}): {' '.join(cmd)}\n{stderr[:500]}")
-    if proc.returncode != 0:
-        raise av.VerificationError(
-            f"child exited rc={proc.returncode}: {' '.join(cmd)}\nstdout={stdout[:500]}\nstderr={stderr[:1000]}"
-        )
-    # On macOS, ru_maxrss is in bytes; on Linux, KiB.
-    ru_max = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    rusage_mib = (ru_max / (1024.0 * 1024.0)) if sys.platform == "darwin" else (ru_max / 1024.0)
-    return {
-        "rc": proc.returncode,
-        "elapsed_sec": round(elapsed, 4),
-        "peak_rss_mib": round(peak_rss_mib, 2),
-        "cumulative_children_max_rss_mib": round(rusage_mib, 2),
-    }
 
 
 def hash_directory_files(root: pathlib.Path) -> dict[str, str]:
@@ -215,10 +163,12 @@ def main(argv: list[str] | None = None) -> int:
     ]
 
     obj_dir = out_dir / "obj"
+    logs_dir = out_dir / "logs"
     archive_path = out_dir / args.archive_name
     receipt_out_path = out_dir / f"{archive_path.stem}-receipt.json"
     partial_path = out_dir / f"{archive_path.stem}-partial-handoff.json"
     obj_dir.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
     if archive_path.exists():
         archive_path.unlink()
 
@@ -242,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             c_path = closure_c_dir / f"{mod}.c"
             obj_path = obj_dir / f"{mod}.o"
             cmd = [str(clang_path), *common_flags, "-c", str(c_path), "-o", str(obj_path)]
-            stats = run_bounded_child(cmd, rss_limit_mib=args.rss_limit_mib)
+            stats = run_bounded_child(cmd, rss_limit_mib=args.rss_limit_mib, spool_dir=logs_dir)
             if stats["peak_rss_mib"] > max_compile_rss_mib:
                 max_compile_rss_mib = stats["peak_rss_mib"]
 
@@ -284,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         ar_stats = run_bounded_child(
             [str(ar_path), "rcs", str(archive_path), *[str(op) for op in obj_paths]],
             rss_limit_mib=args.rss_limit_mib,
+            spool_dir=logs_dir,
         )
         pre_ranlib_res = av.check_resources(
             min_mem_gib=args.min_mem_gib,
@@ -294,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         ranlib_stats = run_bounded_child(
             [str(ranlib_path), str(archive_path)],
             rss_limit_mib=args.rss_limit_mib,
+            spool_dir=logs_dir,
         )
     except av.VerificationError as err:
         partial_path.write_text(

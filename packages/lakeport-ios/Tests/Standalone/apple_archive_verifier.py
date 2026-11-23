@@ -13,11 +13,17 @@ import math
 import os
 import pathlib
 import re
+import resource
+import signal
 import struct
 import subprocess
 import sys
-from typing import Any
+import tempfile
+import time
+from typing import Any, Iterable
 
+DEFAULT_RSS_LIMIT_MIB = 3072.0
+DEFAULT_WALLTIME_SEC = 180.0
 AR_MAGIC = b"!<arch>\n"
 MH_MAGIC_64 = 0xFEEDFACF
 MH_CIGAM_64 = 0xCFFAEDFE
@@ -254,6 +260,225 @@ def check_resources(
             f"Resource guard halt: raw cgroup headroom {cg_headroom_gib:.2f} GiB < {min_mem_gib:.2f} GiB"
         )
     return info
+
+
+def read_pgid_rss_mib(pgid: int) -> float:
+    """Return total RSS in MiB across all processes belonging to owned process group `pgid`."""
+    try:
+        res = subprocess.run(
+            ["ps", "-g", str(pgid), "-o", "pgid=,rss="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode != 0:
+            return 0.0
+        total_kb = 0
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[0]) == pgid:
+                total_kb += int(parts[1])
+        return total_kb / 1024.0
+    except Exception:
+        return 0.0
+
+
+def _read_bounded_excerpt(path: pathlib.Path, max_bytes: int = 2048) -> str:
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            if size <= max_bytes:
+                return f.read().decode("utf-8", errors="replace")
+            head = f.read(max_bytes // 2).decode("utf-8", errors="replace")
+            f.seek(max(0, size - (max_bytes // 2)))
+            tail = f.read(max_bytes // 2).decode("utf-8", errors="replace")
+            return f"{head}\n...[truncated {size - max_bytes} bytes]...\n{tail}"
+    except Exception:
+        return ""
+
+
+def _kill_owned_pgid(proc: subprocess.Popen[Any], pgid: int) -> None:
+    """Terminate only our own un-reaped child's process group before reaping."""
+    if proc.poll() is None:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        proc.wait()
+
+
+def run_bounded_child(
+    cmd: list[str],
+    *,
+    rss_limit_mib: float = DEFAULT_RSS_LIMIT_MIB,
+    walltime_sec: float = DEFAULT_WALLTIME_SEC,
+    stdout_path: str | pathlib.Path | None = None,
+    stderr_path: str | pathlib.Path | None = None,
+    spool_dir: str | pathlib.Path | None = None,
+    cwd: str | pathlib.Path | None = None,
+    env: dict[str, str] | None = None,
+    poll_interval_sec: float = 0.05,
+) -> dict[str, Any]:
+    """Run one child command in a new owned process group with disk-spooled stdout/stderr,
+    per-process-group RSS limit (<= 3072 MiB), and bounded walltime.
+
+    Never uses undrained subprocess PIPEs (eliminates large-output pipe deadlock) and
+    refuses /dev/shm paths before creating any spool files.
+    """
+    if not cmd:
+        raise VerificationError("run_bounded_child requires a non-empty command")
+    if not math.isfinite(rss_limit_mib) or not (0 < rss_limit_mib <= DEFAULT_RSS_LIMIT_MIB):
+        raise VerificationError(
+            f"rss_limit_mib must be finite, positive, and <= {DEFAULT_RSS_LIMIT_MIB}: got {rss_limit_mib!r}"
+        )
+    if not math.isfinite(walltime_sec) or walltime_sec <= 0:
+        raise VerificationError(f"walltime_sec must be finite and positive: got {walltime_sec!r}")
+    if not math.isfinite(poll_interval_sec) or poll_interval_sec <= 0:
+        raise VerificationError(f"poll_interval_sec must be finite and positive: got {poll_interval_sec!r}")
+
+    temp_files: list[pathlib.Path] = []
+    if stdout_path is not None:
+        resolved_out = assert_disk_backed_path(stdout_path, check_tmpdir=True)
+    else:
+        base_spool = assert_disk_backed_path(
+            spool_dir if spool_dir is not None else tempfile.gettempdir(),
+            check_tmpdir=True,
+        )
+        base_spool.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix="lp-stdout-", suffix=".log", dir=str(base_spool))
+        os.close(fd)
+        resolved_out = pathlib.Path(name)
+        temp_files.append(resolved_out)
+
+    if stderr_path is not None:
+        resolved_err = assert_disk_backed_path(stderr_path, check_tmpdir=True)
+    else:
+        base_spool = assert_disk_backed_path(
+            spool_dir if spool_dir is not None else tempfile.gettempdir(),
+            check_tmpdir=True,
+        )
+        base_spool.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix="lp-stderr-", suffix=".log", dir=str(base_spool))
+        os.close(fd)
+        resolved_err = pathlib.Path(name)
+        temp_files.append(resolved_err)
+
+    resolved_out.parent.mkdir(parents=True, exist_ok=True)
+    resolved_err.parent.mkdir(parents=True, exist_ok=True)
+
+    t0 = time.monotonic()
+    peak_rss_mib = 0.0
+    killed_reason: str | None = None
+    proc: subprocess.Popen[Any] | None = None
+    pgid: int | None = None
+    try:
+        if resolved_out == resolved_err:
+            with resolved_out.open("wb") as combined_f:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=combined_f,
+                    stderr=combined_f,
+                    start_new_session=True,
+                    cwd=str(cwd) if cwd is not None else None,
+                    env=env,
+                )
+                pgid = proc.pid
+                while True:
+                    rc = proc.poll()
+                    rss = read_pgid_rss_mib(pgid)
+                    if rss > peak_rss_mib:
+                        peak_rss_mib = rss
+                    if rc is not None:
+                        break
+                    elapsed = time.monotonic() - t0
+                    if rss > rss_limit_mib:
+                        killed_reason = (
+                            f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
+                        )
+                        _kill_owned_pgid(proc, pgid)
+                        break
+                    if elapsed > walltime_sec:
+                        killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
+                        _kill_owned_pgid(proc, pgid)
+                        break
+                    time.sleep(poll_interval_sec)
+        else:
+            with resolved_out.open("wb") as out_f, resolved_err.open("wb") as err_f:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out_f,
+                    stderr=err_f,
+                    start_new_session=True,
+                    cwd=str(cwd) if cwd is not None else None,
+                    env=env,
+                )
+                pgid = proc.pid
+                while True:
+                    rc = proc.poll()
+                    rss = read_pgid_rss_mib(pgid)
+                    if rss > peak_rss_mib:
+                        peak_rss_mib = rss
+                    if rc is not None:
+                        break
+                    elapsed = time.monotonic() - t0
+                    if rss > rss_limit_mib:
+                        killed_reason = (
+                            f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
+                        )
+                        _kill_owned_pgid(proc, pgid)
+                        break
+                    if elapsed > walltime_sec:
+                        killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
+                        _kill_owned_pgid(proc, pgid)
+                        break
+                    time.sleep(poll_interval_sec)
+
+        elapsed = time.monotonic() - t0
+        out_bytes = resolved_out.stat().st_size if resolved_out.exists() else 0
+        err_bytes = resolved_err.stat().st_size if resolved_err.exists() else 0
+        if killed_reason is not None:
+            err_excerpt = _read_bounded_excerpt(resolved_err, 1000)
+            raise VerificationError(f"child killed ({killed_reason}): {' '.join(cmd)}\n{err_excerpt}")
+        assert proc is not None
+        if proc.returncode != 0:
+            out_excerpt = _read_bounded_excerpt(resolved_out, 800)
+            err_excerpt = _read_bounded_excerpt(resolved_err, 1200)
+            raise VerificationError(
+                f"child exited rc={proc.returncode}: {' '.join(cmd)}\n"
+                f"stdout={out_excerpt}\nstderr={err_excerpt}"
+            )
+        ru_max = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        rusage_mib = (ru_max / (1024.0 * 1024.0)) if sys.platform == "darwin" else (ru_max / 1024.0)
+        return {
+            "rc": proc.returncode,
+            "elapsed_sec": round(elapsed, 4),
+            "peak_rss_mib": round(peak_rss_mib, 2),
+            "cumulative_children_max_rss_mib": round(rusage_mib, 2),
+            "stdout_bytes": out_bytes,
+            "stderr_bytes": err_bytes,
+            "stdout_path": None if resolved_out in temp_files else str(resolved_out),
+            "stderr_path": None if resolved_err in temp_files else str(resolved_err),
+        }
+    except BaseException:
+        if proc is not None and pgid is not None and proc.poll() is None:
+            _kill_owned_pgid(proc, pgid)
+        raise
+    finally:
+        for tf in temp_files:
+            try:
+                tf.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _decode_version(packed: int) -> str:
@@ -724,18 +949,26 @@ def parse_ld64_map(map_text: str) -> dict[str, Any]:
     }
 
 
-def verify_disasm_callchain(disasm_text: str) -> dict[str, Any]:
-    """Verify exact direct call/jump edges in `otool -tV` disassembly of the linked executable."""
+def verify_disasm_callchain_lines(lines: Iterable[str]) -> dict[str, Any]:
+    """Verify exact direct call/jump edges from an iterable of `otool -tV` disassembly lines.
+
+    Only retains instructions for the required caller functions so multi-hundred-MiB
+    raw disassembly files verify in constant (<10 MiB) memory.
+    """
+    required_callers = {caller for caller, _ in REQUIRED_CALLCHAIN_EDGES}
     func_bodies: dict[str, list[str]] = {}
     current_fn: str | None = None
     label_re = re.compile(r"^([A-Za-z0-9_$.]+):$")
-    for line in disasm_text.splitlines():
-        m = label_re.match(line.strip())
-        if m:
-            current_fn = m.group(1)
-            func_bodies.setdefault(current_fn, [])
-            continue
-        if current_fn is not None:
+    for line in lines:
+        stripped = line.strip()
+        if stripped.endswith(":"):
+            m = label_re.match(stripped)
+            if m:
+                current_fn = m.group(1)
+                if current_fn in required_callers:
+                    func_bodies.setdefault(current_fn, [])
+                continue
+        if current_fn in required_callers:
             func_bodies[current_fn].append(line)
 
     edges: list[dict[str, Any]] = []
@@ -760,6 +993,11 @@ def verify_disasm_callchain(disasm_text: str) -> dict[str, Any]:
     return {"verified": True, "edge_count": len(edges), "edges": edges}
 
 
+def verify_disasm_callchain(disasm_text: str) -> dict[str, Any]:
+    """Verify exact direct call/jump edges in `otool -tV` disassembly of the linked executable."""
+    return verify_disasm_callchain_lines(disasm_text.splitlines())
+
+
 def verify_linked_binary(
     *,
     binary_path: pathlib.Path,
@@ -769,6 +1007,7 @@ def verify_linked_binary(
     expected_fw_archive: pathlib.Path,
     symbols_text: str,
     disasm_text: str | None = None,
+    disasm_path: pathlib.Path | None = None,
     forbidden_archive_substrings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Verify Mach-O executable target, defined symbols, ld64 map archive provenance,
@@ -840,7 +1079,13 @@ def verify_linked_binary(
             )
         indexed_attribution[sym] = {"archive": arch, "member": mem or ""}
 
-    callchain = verify_disasm_callchain(disasm_text) if disasm_text is not None else None
+    if disasm_path is not None:
+        with disasm_path.open("r", encoding="utf-8", errors="replace") as df:
+            callchain = verify_disasm_callchain_lines(df)
+    elif disasm_text is not None:
+        callchain = verify_disasm_callchain(disasm_text)
+    else:
+        callchain = None
 
     return {
         "label": label,
@@ -872,6 +1117,41 @@ def _cmd_check_resources(args: argparse.Namespace) -> int:
         baseline_oom_kill=args.baseline_oom_kill,
     )
     print(json.dumps({"ok": True, **info}, indent=2))
+    return 0
+
+
+def _cmd_run_bounded(args: argparse.Namespace) -> int:
+    cmd = list(args.command)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise VerificationError("run-bounded requires a command after `--`")
+    if args.json_out:
+        assert_disk_backed_path(args.json_out, check_tmpdir=True)
+    res_info: dict[str, Any] | None = None
+    if args.check_resources:
+        res_info = check_resources(
+            min_mem_gib=args.min_mem_gib,
+            min_disk_gib=args.min_disk_gib,
+            disk_path=args.disk_path,
+            baseline_oom_kill=args.baseline_oom_kill,
+        )
+    stats = run_bounded_child(
+        cmd,
+        rss_limit_mib=args.rss_limit_mib,
+        walltime_sec=args.walltime_sec,
+        stdout_path=args.stdout_log,
+        stderr_path=args.stderr_log,
+        spool_dir=args.spool_dir,
+    )
+    payload: dict[str, Any] = {"ok": True, "cmd": cmd, **stats}
+    if res_info is not None:
+        payload["pre_launch_resources"] = res_info
+    if args.json_out:
+        json_p = pathlib.Path(args.json_out)
+        json_p.parent.mkdir(parents=True, exist_ok=True)
+        json_p.write_text(json.dumps(payload, indent=2) + "\n")
+    print(json.dumps(payload, indent=2))
     return 0
 
 
@@ -920,8 +1200,9 @@ def _cmd_verify_linked_binary(args: argparse.Namespace) -> int:
     else:
         symbols_text = subprocess.check_output(["nm", "-gU", str(bin_path)], text=True)
     disasm_text: str | None = None
+    disasm_path: pathlib.Path | None = None
     if args.disasm_file:
-        disasm_text = pathlib.Path(args.disasm_file).read_text()
+        disasm_path = pathlib.Path(args.disasm_file)
     elif args.run_otool_disasm:
         disasm_text = subprocess.check_output(["otool", "-tV", str(bin_path)], text=True)
     out = verify_linked_binary(
@@ -932,6 +1213,7 @@ def _cmd_verify_linked_binary(args: argparse.Namespace) -> int:
         expected_fw_archive=pathlib.Path(args.expected_fw_archive),
         symbols_text=symbols_text,
         disasm_text=disasm_text,
+        disasm_path=disasm_path,
     )
     if args.json_out:
         assert_disk_backed_path(args.json_out)
@@ -955,6 +1237,21 @@ def main(argv: list[str] | None = None) -> int:
     p_res.add_argument("--disk-path", default=".")
     p_res.add_argument("--baseline-oom-kill", type=int, default=None)
     p_res.set_defaults(func=_cmd_check_resources)
+
+    p_run = sub.add_parser("run-bounded")
+    p_run.add_argument("--stdout-log")
+    p_run.add_argument("--stderr-log")
+    p_run.add_argument("--spool-dir")
+    p_run.add_argument("--rss-limit-mib", type=float, default=DEFAULT_RSS_LIMIT_MIB)
+    p_run.add_argument("--walltime-sec", type=float, default=DEFAULT_WALLTIME_SEC)
+    p_run.add_argument("--check-resources", action="store_true")
+    p_run.add_argument("--min-mem-gib", type=float, default=16.0)
+    p_run.add_argument("--min-disk-gib", type=float, default=10.0)
+    p_run.add_argument("--disk-path", default=".")
+    p_run.add_argument("--baseline-oom-kill", type=int, default=None)
+    p_run.add_argument("--json-out")
+    p_run.add_argument("command", nargs=argparse.REMAINDER)
+    p_run.set_defaults(func=_cmd_run_bounded)
 
     p_clo = sub.add_parser("verify-closure")
     p_clo.add_argument("--closure-receipt", required=True)
