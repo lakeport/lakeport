@@ -51,6 +51,10 @@ benchmark's speedup.
 
 The [fresh web re-acceptance](web-wasm-browser-hmr-reacceptance.md) records 146 Node checks, nine router checks, Chrome startup/keyed-reorder/native-IME SSE checks and Firefox checks against the corrected JS assets. It repairs an HMR refusal after accepted preserve-value input edits. Its real compiled-Lean seven-class HMR smoke uses two samples and diagnostic manual provenance; final validation rejects it. Those artifacts use the prior 220-module renderer closure and do not contain the new indexed base-diff optimization.
 
+## Managed runtime bootstrap remains a separate gate
+
+The [managed setup reproductions](managed-runtime-bootstrap-findings.md) show that the actual CLI still plans the old release route and accepts a checksum-valid incomplete runtime archive as installed, replacing prior owned-prefix state. This is separate from the merged shell/PowerShell installer repair. Runtime bundle completeness, portable SDK binding and rollback require repair before fresh-machine setup can be called accepted.
+
 ## Storage compatibility finding and repair under review
 
 At audit revision `223a8068`, the web SQLite adapter lost integer precision in both directions.
