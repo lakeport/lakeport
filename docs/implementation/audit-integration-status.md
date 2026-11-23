@@ -275,3 +275,12 @@ rejects impossible selection ranges, changed direction, missing composition text
 and false lifecycle retention assertions. Twenty fixture tests pass; the retained
 historical two-sample smoke still validates diagnostically and still fails final
 admission. No new live browser timing run is claimed.
+
+The [independent compiled-CLI candidate review](combined-cli-candidate-independent-review.md)
+confirms the promotion refusal for `9ce1362e` / binary `1272e0a9`: harness-only
+boundary refusal, independent sibling reordering and unbound/unsanitized native
+compiler environment remain P0 findings. Setup recovery/transaction repairs are
+mostly confirmed, but exact archive-member bijection still needs repair. Parent
+reruns all five lightweight review controls; no candidate source or historical
+receipt is changed. Separate Setup admission requires a fresh selectively repaired
+binary and receipt, not reuse of the rejected combined binary.
