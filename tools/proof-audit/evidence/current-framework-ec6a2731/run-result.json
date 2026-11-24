@@ -1,0 +1,554 @@
+{
+  "schema": "lakeport.proof-audit.run-result/1",
+  "started_at_utc": "2026-11-24T08:32:58.550192+00:00",
+  "updated_at_utc": "2026-11-24T09:01:27.499234+00:00",
+  "inventory_sha256": "3e28fcffcac8a33850594c20813cd8b47eadcf86a388b77faf18858d6d8a9ce6",
+  "runner_sha256": "0f273de19fd0bd508af255a728dfe0a055a3bd83d7eeb2470d142b926a3fa7ef",
+  "baseline_resources": {
+    "mem_available_gib": 49.22163391113281,
+    "disk_free_gib": 14.774955749511719,
+    "cgroup_headroom_gib": 31.615863800048828,
+    "cgroup_effective_headroom_gib": 42.49448013305664,
+    "cgroup_anon_gib": 3.9871749877929688,
+    "cgroup_oom_kill": 11,
+    "cgroup_oom_kill_by_path": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "cgroup_finite_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 33947275264,
+        "inactive_file_bytes": 11680825344,
+        "anon_bytes": 4281196544
+      }
+    ],
+    "cgroup_membership": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope"
+  },
+  "end_resources": {
+    "mem_available_gib": 49.150089263916016,
+    "disk_free_gib": 13.964305877685547,
+    "cgroup_headroom_gib": 30.65239715576172,
+    "cgroup_effective_headroom_gib": 42.3501091003418,
+    "cgroup_anon_gib": 4.188129425048828,
+    "cgroup_oom_kill": 11,
+    "cgroup_oom_kill_by_path": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "cgroup_finite_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 32912760832,
+        "inactive_file_bytes": 12560322560,
+        "anon_bytes": 4496969728
+      }
+    ],
+    "cgroup_membership": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope"
+  },
+  "peak_compile_rss_mb": 1898.7,
+  "peak_export_rss_mb": 1263.0,
+  "peak_checker_rss_mb": 998.4,
+  "halted_reason": null,
+  "exit_code": 1,
+  "requested_kernels": [
+    "leanchecker",
+    "leanchecker-paranoid",
+    "lean4lean",
+    "nanoda_bin",
+    "con-leche",
+    "con-ron"
+  ],
+  "units": [
+    {
+      "kind": "package",
+      "name": "lakeport-app",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 13,
+      "theorem_subjects": 277
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-app-memo",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 15,
+      "theorem_subjects": 78
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-codec",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 3,
+      "theorem_subjects": 30
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-command-bytes",
+      "ok": false,
+      "errors": [
+        "requested kernel did not pass: nanoda_bin"
+      ],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 5,
+      "theorem_subjects": 59
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-context",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 11,
+      "theorem_subjects": 5
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-context-display",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 2,
+      "theorem_subjects": 8
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-core",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 8,
+      "theorem_subjects": 261
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-data-codec",
+      "ok": false,
+      "errors": [
+        "requested kernel did not pass: nanoda_bin"
+      ],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 7,
+      "theorem_subjects": 121
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-desktop",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [],
+      "coverage_scope": "no_library_modules_test_only",
+      "modules_targeted": 0,
+      "theorem_subjects": 0
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-host",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 33,
+      "theorem_subjects": 950
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-json",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 10,
+      "theorem_subjects": 159
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-memo",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 21,
+      "theorem_subjects": 112
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-plugin-storage",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 3,
+      "theorem_subjects": 110
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-producer",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 3,
+      "theorem_subjects": 78
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-signals",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 13,
+      "theorem_subjects": 181
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-style",
+      "ok": false,
+      "errors": [
+        "requested kernel did not pass: nanoda_bin"
+      ],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 12,
+      "theorem_subjects": 171
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-view",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 2,
+      "theorem_subjects": 5
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-web",
+      "ok": false,
+      "errors": [
+        "requested kernel did not pass: lean4lean",
+        "requested kernel did not pass: nanoda_bin"
+      ],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library_excl_example_bound",
+      "modules_targeted": 154,
+      "theorem_subjects": 1368
+    },
+    {
+      "kind": "package",
+      "name": "lakeport-xml",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 10,
+      "theorem_subjects": 98
+    }
+  ],
+  "requested_checks_passed": false
+}

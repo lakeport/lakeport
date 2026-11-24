@@ -1,0 +1,30 @@
+{
+  "runner_sha256": "5c274260e65e176d8e6e8344e1ba39ddb303a3786fe20895575dcce4917e436e",
+  "scope": "pure Python classification; no kernel execution; original package receipts unchanged",
+  "cases": [
+    {
+      "case": "nanoda_abort_without_diagnostic",
+      "expected": "fail",
+      "observed": "fail",
+      "misclassified": false
+    },
+    {
+      "case": "nanoda_assertion_abort",
+      "expected": "fail",
+      "observed": "fail",
+      "misclassified": false
+    },
+    {
+      "case": "nanoda_explicit_stack",
+      "expected": "checker_limit_stack_overflow",
+      "observed": "checker_limit_stack_overflow",
+      "misclassified": false
+    },
+    {
+      "case": "other_checker_abort",
+      "expected": "fail",
+      "observed": "fail",
+      "misclassified": false
+    }
+  ]
+}

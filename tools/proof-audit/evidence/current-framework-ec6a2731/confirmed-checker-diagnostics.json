@@ -1,0 +1,50 @@
+[
+  {
+    "package": "lakeport-command-bytes",
+    "kernel": "nanoda_bin",
+    "status": "checker_limit_stack_overflow",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_command_bytes_nanoda_bin.log",
+    "log_sha256": "1e04238b8d8b15bb432d0c888c24b3429fbe32ae8067624cf8476c7e4b3d0978",
+    "stderr": "thread 'main' (3718615) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+  },
+  {
+    "package": "lakeport-data-codec",
+    "kernel": "nanoda_bin",
+    "status": "checker_limit_stack_overflow",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_data_codec_nanoda_bin.log",
+    "log_sha256": "1ef041210291eb33330aab029dc147f4ad641c41650d6f4040ead5a0dafd04fd",
+    "stderr": "thread 'main' (3723075) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+  },
+  {
+    "package": "lakeport-effects",
+    "kernel": "nanoda_bin",
+    "status": "checker_limit_stack_overflow",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_effects_nanoda_bin.log",
+    "log_sha256": "0922d6b191c517353d486fc11673a59676d47f8ed7585dba5b3d5c36aaf4c701",
+    "stderr": "thread 'main' (3624863) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+  },
+  {
+    "package": "lakeport-style",
+    "kernel": "nanoda_bin",
+    "status": "checker_limit_stack_overflow",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_style_nanoda_bin.log",
+    "log_sha256": "ad1f4c0b2ed52929c7637881def2f11421017b1072c2b396bfacadbebb04b7c1",
+    "stderr": "thread 'main' (3732735) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+  },
+  {
+    "package": "lakeport-web",
+    "kernel": "lean4lean",
+    "status": "checker_limit_deterministic_timeout",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_web_lean4lean.log",
+    "log_sha256": "e1e25b64bdf5eaa5f1ee643a56ac1fefadc9939acc47b6777dab1f28572f160e",
+    "stderr": "uncaught exception: at Lakeport.Web.Wire2.Reply2.Structural.op_tag: (kernel) deterministic timeout"
+  },
+  {
+    "package": "lakeport-web",
+    "kernel": "nanoda_bin",
+    "status": "checker_limit_stack_overflow",
+    "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_web_nanoda_bin.log",
+    "log_sha256": "6ce25bbbb8e3a00e34dfe4857efb2e6612946205a024454d2bade859e33ff5c0",
+    "stderr": "thread 'main' (3737158) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+  }
+]

@@ -1,0 +1,71 @@
+{
+  "package": "lakeport-context",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "6cb88a589a4c07bb291620b8473bb46136ae556b0a8bf926546151d63f552485",
+  "subjects_count": 5,
+  "subjects": {
+    "Lakeport.Context.Bundle.Loaded.mk.inj": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "83bf64aa0e2de418d31a8c3e845fb42a31bbe3cf5ee793ad0a4fdb688e629050",
+      "type_alpha_u_sha256": "516a29c40d4777634ae5518c89e24cd129a9a1000de341be3fd89608d37e4ad6",
+      "level_params": [],
+      "transitive_decls": 3513,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.Lakeport.Context.Codec.0.Lakeport.Context.Codec.EncState.mk.inj": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "117608673b9a0b5309a07a6620c900d54762b3f377feeba0e0e6b78d5ef1ccc5",
+      "type_alpha_u_sha256": "c373dc1695571ed0ee7eba921380e110cb19aad9c027a9f267199c6af145e237",
+      "level_params": [],
+      "transitive_decls": 3558,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "Lakeport.Context.Codec.Encoded.mk.inj": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bcc1e789125c1a72c3a5bf73477b22f2ad6dfcbb6de2644843f33451f7bf98dd",
+      "type_alpha_u_sha256": "eead82c25fd45de5e1e1b2ff83fea1e88231dce5cebf9e96dc54f6448fd19427",
+      "level_params": [],
+      "transitive_decls": 3513,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.Lakeport.Context.Graph.0.Lakeport.Context.Graph.Todo.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ca66dffd2ce1fd75622c318e5306b3affed70a22d598bcde76a6b4cd305a0342",
+      "type_alpha_u_sha256": "651c841f49e189b8e4c77f01708bfaa8d8024357874673bc53e81d6519f1205a",
+      "level_params": [],
+      "transitive_decls": 332,
+      "used_opaques": []
+    },
+    "Lakeport.Context.Graph.Limits.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "4ae18d2e155b6767608638d6c2b0691ba631eed70af8b8d5c94756f8c6835ca5",
+      "type_alpha_u_sha256": "d970acf626014f161d7dfecd91fefbe0f4c557cab4b8d048f8bb7573d7266585",
+      "level_params": [],
+      "transitive_decls": 18,
+      "used_opaques": []
+    }
+  }
+}

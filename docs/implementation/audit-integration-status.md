@@ -1,8 +1,8 @@
 # Audit integration status — 2026-11-24
 
 This is an acceptance register for the follow-up work, not a release certificate.
-Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked remote
-`main` is `a0be4807104780e6da55ae37eac59356b9d7cecc`; the original audit baseline
+Historical checkpoints include audit branch `3b103ac8`; individual receipts retain their own source and artifact pins. The current library-proof snapshot is based on checked remote
+`main` `ec6a273197e9cfaa3921732f7e8ea5cbdc7898fc`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -13,9 +13,16 @@ has been performed by this follow-up.
 
 ## Current local checkpoint
 
+The [current library matrix](current-framework-library-proof-matrix.md) now covers all 831 classified library modules: 24 of 29 library-bearing packages pass six kernels, and five retain explicit checker limits. Desktop has no library targets. Standalone harnesses, two example-bound modules and runtime/physical-device gates are separate.
+
+The [current Linux CLI/HMR acceptance](current-linux-cli-hmr-acceptance.md) supersedes the earlier native-emission and positive-HMR queue entries. The [verified eager split startup](verified-eager-split-startup-acceptance.md), [Firefox checks](firefox-verified-split-startup-acceptance.md) and [corrected startup-cost measurements](split-factory-compression-and-startup-cost.md) supersede the historical production split-execution gap. They do not establish progressive loading or a general startup speedup.
+
+## Historical component checkpoint
+
 This page retains historical checkpoints and their original receipt identities.
-The following table records the latest completed local work; earlier queue
-descriptions below describe their own point in the audit.
+The following table preserves an earlier component checkpoint. Later sections and
+the current checkpoint above supersede its closed queue entries without changing
+the original receipt identities.
 
 | Work | Latest completed evidence | Open gate |
 | --- | --- | --- |
@@ -572,3 +579,5 @@ The continuation at `7b8ea3cb` now provides complete-library six-kernel receipts
 The [complete CLI library wave](current-package-proof-coverage.md#complete-cli-library-replay) removes the Scheduler-only package exception: all 64 library modules compile and 633 non-helper subjects pass six kernels plus strict current source/tool/export verification. The full required WasmSplit, Scheduler and initializer/planner declarations are present in the retained export. Historical selected-module receipts keep their original scope. Standalone harnesses, runtime/platform glue, Effects' Nanoda limit and broader framework gates remain separate.
 
 The [complete Session wave](current-package-proof-coverage.md#complete-session-library-replay) closes its previously unrun logical library gate: all 375 modules compile and all six kernels pass 4,241 distinct theorem subjects. An accounting fix preserves 4,261 module-inventory occurrences separately, including five shared generated equation names contributing 20 repetitions; the original and corrected exports are byte-identical. Strict offline verification passes. Native/protocol equivalence and broader framework/runtime gates remain separate.
+
+The [complete framework library matrix](current-framework-library-proof-matrix.md) records the finished package-selection pass and the remaining five checker limits. All 831 classified library modules compile; 24 packages pass six kernels, with Desktop inventory-only. No whole-framework release or runtime acceptance is inferred.

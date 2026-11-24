@@ -1,0 +1,55 @@
+{
+  "package": "lakeport-view",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "004358d08756d206d6f889a299a668ae9d2f355206953dbe24e6cfc855622531",
+  "subjects_count": 5,
+  "subjects": {
+    "Lakeport.View.Controls.input_exact": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "23361b3c2747d6141b0df9647511fc577b3827f40e39869364c609303a180533",
+      "type_alpha_u_sha256": "8c9317db8a5c0cc4aa004b56536bcbd615587ff3b90e222f0410a501d6d59b32",
+      "level_params": [],
+      "transitive_decls": 690,
+      "used_opaques": []
+    },
+    "Lakeport.View.Controls.button_exact": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0fe6bc1991a791b20a7eaaea2ed9b670a0524e8c16100de024cb1da0be400b22",
+      "type_alpha_u_sha256": "a13d54018ccaafa32cbd28895ec89852782df021eed912f36a4401815d273796",
+      "level_params": [],
+      "transitive_decls": 702,
+      "used_opaques": []
+    },
+    "Lakeport.View.Controls.text_exact": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a8cce4251e197c97a2b95b930c5eb4056ffb6d5bf5f77c77275a663aba3fac22",
+      "type_alpha_u_sha256": "84aebccc8483cce0fa452ead4f58ffb55aae3d16444cb583dc17dba5461fc4f7",
+      "level_params": [],
+      "transitive_decls": 693,
+      "used_opaques": []
+    },
+    "Lakeport.View.Controls.TextProps.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "47de2658dbad0d06b1e055cbe677d1a5b6194e2e7b8063ea56f25422f3976cee",
+      "type_alpha_u_sha256": "4bf5c5e82e36855aa11222878e26ae9284abcb68530062a365a30baa9b2ecd55",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "Lakeport.View.Controls.group_exact": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6460a2b0b8ed2547dc552da3193a11e06b90f9930c3d00b31a4b4ab486f2a1d8",
+      "type_alpha_u_sha256": "fbfda736e17ee39767e96e331aa72267173b664fecb9126db693d9a05e85ac9b",
+      "level_params": [],
+      "transitive_decls": 736,
+      "used_opaques": []
+    }
+  }
+}
