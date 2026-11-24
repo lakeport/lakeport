@@ -71,6 +71,16 @@ for this follow-up while local disk was below the build floor. The real-Wasm
 results below retain their preceding source identity; they are not relabeled as
 verification of this reader change. Production loading remains unaccepted.
 
+A subsequent guarded Linux replay on source `a1eb6a77` now also passes the actual
+compiled-Lean gate after this change: **1/1, zero skips**, 17 patched slots,
+the same five exact route transcripts, and missing/corrupt secondary rejection
+with zero delivery. Node 22.23.4 was pinned before/after; observed peak RSS was
+187.0 MiB. Source pins are checked before/after, allowing only the two committed
+candidate/test changes from the original snapshot. Raw admission, command,
+stdout/stderr and report are under `split-loader-candidate-20261124/linux-reader-v2`.
+The fixture and runtime retain their earlier identities. This adds local Node
+reacceptance; it does not add Windows, browser or production activation coverage.
+
 The [actual harness](../../packages/lakeport-cli/tests/split_wasm_loader_candidate_actual.test.mjs)
 then uses the retained current workspace-board SSG Wasm/factory and unchanged runtime. Windows
 Node **24.22.2** executes the real primary and secondary modules and the production
