@@ -147,10 +147,24 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     private void applyScrollbarAndOverscroll(View scroller, boolean horizontal, NativeDocument.Element e) {
         if (scroller == null || e == null || e.paint == null) return;
         NativePaintStyle s = e.paint;
-        boolean nativeBar = (horizontal ? e.paint_facts.user_scroll_x : e.paint_facts.user_scroll_y)
+        boolean userScrollable = horizontal ? e.paint_facts.user_scroll_x : e.paint_facts.user_scroll_y;
+        boolean nativeBar = userScrollable
                 && !s.hidesScrollbars() && !s.hasStyledScrollbars();
         if (horizontal) scroller.setHorizontalScrollBarEnabled(nativeBar);
         else scroller.setVerticalScrollBarEnabled(nativeBar);
+        boolean isDocRoot = (scroller == docScroll || scroller == docHorizontal);
+        double viewportExtent = isDocRoot
+                ? (horizontal ? viewport.widthDp : viewport.heightDp)
+                : (horizontal ? Math.max(0.0, e.width - s.border_left - s.border_right)
+                              : Math.max(0.0, e.height - s.border_top - s.border_bottom));
+        double scrollExtent = horizontal ? e.scroll_width : e.scroll_height;
+        boolean canScroll = userScrollable && scrollExtent > viewportExtent + 0.5;
+        scroller.setFocusable(canScroll);
+        if (isDocRoot) {
+            scroller.setImportantForAccessibility(canScroll
+                    ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         String ob = horizontal ? s.overscroll_behavior_x : s.overscroll_behavior_y;
         if ("LP_OVERSCROLL_NONE".equals(ob)) {
             scroller.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -1290,6 +1304,27 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         @Override public boolean dispatchTouchEvent(MotionEvent event){return pointerVisible(node)&&(!node.el.enabled||super.dispatchTouchEvent(event));}
         @Override public boolean dispatchGenericMotionEvent(MotionEvent event){return pointerEnabled(node)&&super.dispatchGenericMotionEvent(event);}
         @Override public boolean dispatchHoverEvent(MotionEvent event){return pointerVisible(node)&&super.dispatchHoverEvent(event);}
+        @Override public android.view.inputmethod.InputConnection onCreateInputConnection(EditorInfo outAttrs){
+            android.view.inputmethod.InputConnection base=super.onCreateInputConnection(outAttrs);
+            if(base==null)return null;
+            return new android.view.inputmethod.InputConnectionWrapper(base,false){
+                @Override public boolean finishComposingText(){
+                    Editable before=getText();
+                    boolean hadComposing=before!=null&&BaseInputConnection.getComposingSpanStart(before)>=0;
+                    boolean ok=super.finishComposingText();
+                    if(hadComposing){
+                        Editable after=getText();
+                        if(!suppressWatch&&node.live&&node.el!=null&&after!=null&&BaseInputConnection.getComposingSpanStart(after)<0){
+                            String committed=node.el.semantic==null?node.el.text:node.el.semantic.value;
+                            if(committed==null)committed="";
+                            String cur=after.toString();
+                            if(!committed.equals(cur))input(node,cur);
+                        }
+                    }
+                    return ok;
+                }
+            };
+        }
     }
     final class FrameBox extends CssBoxViewGroup {
         final NodeView node;FrameBox(NodeView node){super(ctx);this.node=node;}
@@ -1599,6 +1634,27 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         return false;
     }
 
+    /** True if any live EditText holds text that diverges from the canonical committed
+     * value in the current frame (e.g., an uncommitted native input draft). */
+    public boolean hasPendingInputDraft() {
+        for (NodeView v : views.values()) {
+            if (v.live && v.edit != null && v.el != null) {
+                Editable text = v.edit.getText();
+                String current = text == null ? "" : text.toString();
+                String committed = v.el.semantic == null ? v.el.text : v.el.semantic.value;
+                if (committed == null) committed = "";
+                if (!committed.equals(current)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when a disruptive behavior HMR swap should be deferred because a live EditText
+     * has an active IME composing span or an uncommitted native input draft. */
+    public boolean hasActiveInputDeferral() {
+        return hasActiveComposition() || hasPendingInputDraft();
+    }
+
     public InteractiveSnapshot captureInteractiveState() {
         String focusKey = null;
         long focusId = -1;
@@ -1606,7 +1662,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         for (NodeView v : views.values()) {
             if (!v.live) continue;
             View target = v.edit != null ? v.edit : v.outer;
-            if (target != null && target.hasFocus()) {
+            if (target != null && target.isFocused()) {
                 focusId = v.id;
                 focusKey = stableNodeKey(v.el);
                 if (v.edit != null) {
@@ -1681,22 +1737,26 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
 
     private void resetViews(){List<NodeView> old=new ArrayList<>(views.values());views.clear();for(NodeView v:old)dispose(v);docBox.removeAllViews();overlay.removeAllViews();}
     @Override public void committed(LakeportSession s,LakeportSession.Commit c){
-        if(tornDown)return;
+        if(tornDown||s!=session||session.isRetired())return;
         InteractiveSnapshot hmrSnap=c.remount?captureInteractiveState():null;
         if(c.remount){endDrag();resetViews();scrolls.clear();Arrays.fill(interaction,-1);writeAll=true;}
         for(Wire2.Op op:c.ops)if("createElement".equals(op.type)||("setElement".equals(op.type)&&op.valueWrite!=null&&((Number)op.valueWrite[0]).intValue()==1))valueWrites.add(op.id);
         relayout();
         if(hmrSnap!=null)restoreInteractiveState(hmrSnap);
     }
-    @Override public void changed(LakeportSession s){if(s.terminal!=null){tearDown();host.failed(s.terminal);}}
+    @Override public void changed(LakeportSession s){
+        if(tornDown||s!=session)return;
+        if(s.isRetired()&&(s.terminal==null||s.terminal.startsWith("disposed:")))return;
+        if(s.terminal!=null){tearDown();host.failed(s.terminal);}
+    }
     private void guarded(Runnable action){
-        if(tornDown||session.terminal!=null)return;
+        if(tornDown||session.isRetired()||session.terminal!=null)return;
         try{action.run();}catch(RuntimeException failure){session.dispose("renderer-failure");host.failed("render:"+failure);}
-        if(session.terminal!=null)host.failed(session.terminal);
+        if(session.terminal!=null&&!(session.isRetired()&&session.terminal.startsWith("disposed:")))host.failed(session.terminal);
     }
     /** This is an admission check on the actual source pin, before any current-generation session API is used. */
     private boolean current(NativeDocument source){
-        if(source==null||tornDown||installing||session.terminal!=null)return false;
+        if(source==null||tornDown||installing||session.isRetired()||session.terminal!=null)return false;
         return source.matches(session.hostEpoch,session.state.generation);
     }
     private NativeDocument.Element eventTarget(NativeDocument.Element e,int kind){
@@ -1721,12 +1781,12 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         }
     }
     private void pseudo(NodeView v,int slot,boolean on){
-        if(!v.live||tornDown||v.binding==null||!v.binding.matches(session.hostEpoch,session.state.generation))return;
+        if(!v.live||tornDown||session.isRetired()||session.terminal!=null||v.binding==null||!v.binding.matches(session.hostEpoch,session.state.generation))return;
         long next=on?v.id:interaction[slot]==v.id?-1:interaction[slot];
         if(next!=interaction[slot]){interaction[slot]=next;if(installing)again=true;else postRestyle();}
     }
     private void postRestyle(){
-        if(restylePosted||tornDown)return;restylePosted=true;
+        if(restylePosted||tornDown||session.isRetired())return;restylePosted=true;
         root.post(()->{restylePosted=false;guarded(this::relayout);});
     }
     private void wireEvents(View w,NodeView v){
@@ -1782,6 +1842,12 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             });
             v.edit.setOnEditorActionListener((tv,actionId,keyEvent)->{
                 if(actionId==EditorInfo.IME_ACTION_DONE||actionId==EditorInfo.IME_ACTION_SEND||actionId==EditorInfo.IME_ACTION_SEARCH||actionId==EditorInfo.IME_ACTION_GO){
+                    Editable cur=v.edit.getText();
+                    if(cur!=null&&android.view.inputmethod.BaseInputConnection.getComposingSpanStart(cur)<0){
+                        String committed=v.el==null?"":(v.el.semantic==null?v.el.text:v.el.semantic.value);
+                        if(committed==null)committed="";
+                        if(!committed.equals(cur.toString()))input(v,cur.toString());
+                    }
                     NativeWire.Event down=new NativeWire.Event();down.kind=5;down.key="Enter";down.code="Enter";emit(v,down);
                     NativeWire.Event up=new NativeWire.Event();up.kind=6;up.key="Enter";up.code="Enter";emit(v,up);
                     return false;
@@ -1791,7 +1857,10 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             v.edit.addTextChangedListener(new TextWatcher(){
                 @Override public void beforeTextChanged(CharSequence s,int a,int b,int c){}
                 @Override public void onTextChanged(CharSequence s,int a,int b,int c){}
-                @Override public void afterTextChanged(Editable text){input(v,text.toString());}
+                @Override public void afterTextChanged(Editable text){
+                    if(android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text)>=0)return;
+                    input(v,text.toString());
+                }
             });box.addView(v.edit);box.addView(v.error);v.outer=box;
         }else if("LP_LN_BUTTON".equals(type)&&!genericButton){
             v.button=new FrameButton(v);v.button.setAllCaps(false);v.button.setMinHeight(0);v.button.setMinimumHeight(0);v.button.setMinWidth(0);v.button.setMinimumWidth(0);v.text=v.button;v.nativeBg=v.button.getBackground();v.outer=v.button;
@@ -1901,17 +1970,26 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             v.lastFocusCommand=null;
         }
     }
+    private static boolean effectiveEnabled(NativeDocument.Element e){
+        if(e==null)return true;
+        if(!"LP_LN_TEXT".equals(e.kind))return e.enabled;
+        for(NativeDocument.Element p=e.domParent();p!=null;p=p.domParent()){
+            if(!"LP_LN_TEXT".equals(p.kind))return p.enabled;
+        }
+        return true;
+    }
+    private static String nonEmptyOrNull(String s){return s!=null&&!s.isEmpty()?s:null;}
     private void sync(NodeView v,NativeDocument.Element e,boolean write){
         v.binding=doc;v.el=e;
         if(!e.enabled&&interaction[1]==v.id){interaction[1]=-1;again=true;}
         if(v.edit!=null){
             v.edit.setEnabled(e.enabled);v.edit.setFocusable(e.enabled);v.edit.setFocusableInTouchMode(e.enabled);
-            v.edit.setContentDescription(e.semantic==null?null:e.semantic.label);
+            v.edit.setContentDescription(e.semantic==null?null:nonEmptyOrNull(e.semantic.label));
             String error=e.error_text;boolean bad=!error.isEmpty();if(!TextUtils.equals(v.error.getText(),error))v.error.setText(error);v.error.setVisibility(bad?View.VISIBLE:View.GONE);
             if(write){String value=e.semantic==null?e.text:e.semantic.value;if(value==null)value="";
                 Editable cur=v.edit.getText();
                 boolean focused=v.edit.hasFocus();
-                boolean composing=focused&&cur!=null&&android.view.inputmethod.BaseInputConnection.getComposingSpanStart(cur)>=0;
+                boolean composing=cur!=null&&android.view.inputmethod.BaseInputConnection.getComposingSpanStart(cur)>=0;
                 if(!composing&&!value.contentEquals(cur==null?"":cur)){
                     int selStart=v.edit.getSelectionStart();
                     int selEnd=v.edit.getSelectionEnd();
@@ -1929,8 +2007,8 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             }
             traceInput(v.edit,e.id,write?"write-sync":"preserve-sync");
         }
-        v.outer.setEnabled(e.enabled);
-        if(e.semantic!=null&&!"text".equals(e.semantic.type))v.outer.setContentDescription(e.semantic.label);
+        v.outer.setEnabled(effectiveEnabled(e));
+        if(e.semantic!=null&&!"text".equals(e.semantic.type))v.outer.setContentDescription(nonEmptyOrNull(e.semantic.label));
         boolean own=NativeSemantic.allows(e,0)||v.button!=null;
         View target=v.edit!=null?v.edit:v.outer;boolean click=eventTarget(e,0)!=null;
         target.setOnClickListener(click?x->{NativeWire.Event event=new NativeWire.Event();event.kind=0;emit(v,event);}:null);
@@ -1941,6 +2019,22 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     private static final class NativeMount {
         final long id;final View view;final LakeportNativeViewFactory factory;final String type;final NativeProperties props;final boolean fresh;boolean transferred;
         NativeMount(long id,View view,LakeportNativeViewFactory factory,String type,NativeProperties props,boolean fresh){this.id=id;this.view=view;this.factory=factory;this.type=type;this.props=props;this.fresh=fresh;}
+    }
+    private static final class NativeViewBackup {
+        final NodeView node;final View nativeView;final LakeportNativeViewFactory factory;final String type;final NativeProperties props;
+        final boolean propsMutated;
+        NativeViewBackup(NodeView node){this(node,false);}
+        NativeViewBackup(NodeView node,boolean propsMutated){this.node=node;this.nativeView=node.nativeView;this.factory=node.nativeFactory;this.type=node.appliedNativeViewType;this.props=node.appliedNativeProps;this.propsMutated=propsMutated;}
+        void restore(){
+            if(node.nativeView!=null&&node.nativeView!=nativeView)detach(node.nativeView);
+            if(propsMutated&&nativeView!=null&&factory!=null&&props!=null){
+                try{factory.updateView(nativeView,props);}catch(RuntimeException ignored){}
+            }
+            node.nativeView=nativeView;node.nativeFactory=factory;node.appliedNativeViewType=type;node.appliedNativeProps=props;
+        }
+        void disposeReplaced(){
+            if(nativeView!=null&&nativeView!=node.nativeView&&factory!=null){detach(nativeView);factory.disposeView(nativeView);}
+        }
     }
     /** Factory success is established before the C frame suppresses fallback children. */
     private List<NativeMount> stageNativeViews(){
@@ -1958,15 +2052,37 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         }catch(RuntimeException failure){discardMounts(staged);throw failure;}
     }
     private static void discardMounts(List<NativeMount> staged){for(NativeMount m:staged)if(m.fresh&&!m.transferred)m.factory.disposeView(m.view);}
-    private void installMounts(List<NativeMount> staged){
+    private static void discardAllFreshMounts(List<NativeMount> staged){for(NativeMount m:staged)if(m.fresh){detach(m.view);m.factory.disposeView(m.view);m.transferred=false;}}
+    private NodeView ensureStaged(NativeDocument.Element e,Map<Long,NodeView> created,Map<Long,NodeView> replaced){
+        String type=("LP_LN_INPUT".equals(e.kind)&&e.children()!=null&&!e.children().isEmpty())?"LP_LN_BOX":e.kind;
+        boolean genericButton=NativeSemantic.is(e,NativeSemantic.Kind.BUTTON);
+        NodeView v=views.get(e.id);
+        if(v!=null&&(!v.type.equals(type)||v.genericButton!=genericButton)){replaced.put(e.id,v);v=null;}
+        if(v==null){v=create(e.id,type,genericButton);views.put(e.id,v);created.put(e.id,v);}
+        return v;
+    }
+    private void installMountsStaged(List<NativeMount> staged,Set<Long> keep,List<NativeViewBackup> backups){
         Map<Long,NativeMount> byId=new HashMap<>();for(NativeMount m:staged)byId.put(m.id,m);
-        for(NodeView v:views.values()){
+        for(Long id:keep){
+            NodeView v=views.get(id);if(v==null)continue;
             NativeMount m=byId.get(v.id);
-            if(m==null){disposeNativeView(v);continue;}
-            if(v.nativeView!=m.view){disposeNativeView(v);m.transferred=true;v.nativeView=m.view;v.nativeFactory=m.factory;v.appliedNativeViewType=m.type;v.appliedNativeProps=m.props;}
-            else if(!m.props.equals(v.appliedNativeProps)){m.factory.updateView(m.view,m.props);v.appliedNativeProps=m.props;}
+            if(m==null){
+                if(v.nativeView!=null){
+                    backups.add(new NativeViewBackup(v));
+                    detach(v.nativeView);
+                    v.nativeView=null;v.nativeFactory=null;v.appliedNativeProps=null;v.appliedNativeViewType=null;
+                }
+                continue;
+            }
+            if(v.nativeView!=m.view){
+                backups.add(new NativeViewBackup(v));
+                if(v.nativeView!=null)detach(v.nativeView);
+                m.transferred=true;v.nativeView=m.view;v.nativeFactory=m.factory;v.appliedNativeViewType=m.type;v.appliedNativeProps=m.props;
+            }else if(!m.props.equals(v.appliedNativeProps)){
+                backups.add(new NativeViewBackup(v,true));
+                m.factory.updateView(m.view,m.props);v.appliedNativeProps=m.props;
+            }
         }
-        discardMounts(staged);
     }
     private long mediaMask(){
         boolean[] bits={!viewport.print,viewport.print,viewport.reducedMotion,!viewport.reducedMotion,viewport.hoverCapable,!viewport.hoverCapable,viewport.pointer==0,viewport.pointer==1,viewport.pointer==2,viewport.anyHover,!viewport.anyHover,viewport.anyPointer==0,(viewport.anyPointer&1)!=0,(viewport.anyPointer&2)!=0};
@@ -1978,7 +2094,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         inRelayout=true;boolean previousWatch=suppressWatch;suppressWatch=true;
         try{do{
             again=false;long start=System.nanoTime(),generation=session.state.generation;
-            List<NativeMount> mounts=stageNativeViews();boolean mountsInstalled=false;
+            List<NativeMount> mounts=stageNativeViews();boolean mountsCommitted=false;
             NativeStyleFrame.Frame candidate=null;NativeDocument candidateDoc=null;NativeCanvasDrawable candidateCanvas=null;
             try{
                 if(tornDown||generation!=session.state.generation){again=!tornDown;continue;}
@@ -1992,16 +2108,22 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                 candidateCanvas=new NativeCanvasDrawable(candidateDoc,density);
                 if(tornDown||generation!=session.state.generation){again=!tornDown;continue;}
                 NativeDocument oldDoc=doc;NativeStyleFrame.Frame oldFrame=frame;
-                doc=candidateDoc;frame=candidate;candidateDoc=null;candidate=null;installing=true;
+                Map<Long,NodeView> created=new LinkedHashMap<>();
+                Map<Long,NodeView> replaced=new LinkedHashMap<>();
+                List<NodeView> removedViews=new ArrayList<>();
+                List<NativeViewBackup> mountBackups=new ArrayList<>();
+                boolean committed=false;
+                doc=candidateDoc;frame=candidate;installing=true;
                 try{
-                    Set<Long> keep=new HashSet<>();for(NativeDocument.Element e:doc.allNodes)if(e!=doc.root&&!e.svg_shape){keep.add(e.id);ensure(e);}
-                    for(Long id:new ArrayList<>(views.keySet()))if(!keep.contains(id)){NodeView v=views.remove(id);dispose(v);}
-                    installMounts(mounts);mountsInstalled=true;materialized=views.size();culledSkipped=0;svgShapesSkipped=0;
+                    Set<Long> keep=new HashSet<>();
+                    for(NativeDocument.Element e:doc.allNodes)if(e!=doc.root&&!e.svg_shape){keep.add(e.id);ensureStaged(e,created,replaced);}
+                    for(Long id:new ArrayList<>(views.keySet()))if(!keep.contains(id))removedViews.add(views.get(id));
+                    installMountsStaged(mounts,keep,mountBackups);
                     boolean anyGeomDirty=!laidOutOnce;
-                    for(NodeView v:views.values()){
+                    for(Long id:keep){
+                        NodeView v=views.get(id);if(v==null)continue;
                         NativeDocument.Element e=doc.element(v.id);
                         sync(v,e,!v.initialized||writeAll||valueWrites.contains(e.id));
-                        v.initialized=true;
                         if(v.updateGeometry(e)){
                             anyGeomDirty=true;
                             v.outer.requestLayout();
@@ -2010,21 +2132,24 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                     }
                     boolean docBoxDirty=place(docBox,doc.root.hostChildren());
                     boolean overlayDirty=place(overlay,doc.fixedLayer);
-                    for(NodeView v:views.values()){
-                        if(v.box!=null&&place(v.box,v.el.hostChildren())){
+                    for(Long id:keep){
+                        NodeView v=views.get(id);
+                        if(v!=null&&v.box!=null&&place(v.box,v.el.hostChildren())){
                             anyGeomDirty=true;
                             v.box.requestLayout();
                         }
                     }
+                    boolean rootGeomDirty=!hasRootGeom
+                        ||prevRootW!=doc.root.width||prevRootH!=doc.root.height
+                        ||prevRootScrollW!=doc.root.scroll_width||prevRootScrollH!=doc.root.scroll_height;
+                    applyScrollbarAndOverscroll(docScroll,false,doc.root);applyScrollbarAndOverscroll(docHorizontal,true,doc.root);
+                    for(Long id:keep){NodeView v=views.get(id);if(v!=null)v.initialized=true;}
+                    materialized=keep.size();culledSkipped=0;svgShapesSkipped=0;
                     valueWrites.clear();writeAll=false;
                     diagnosticCount=frame.diagnosticCount;unresolvedCssCount=frame.unresolvedCssCount;
                     NativeCanvasDrawable oldCanvas=canvasBackground;root.setBackground(candidateCanvas);canvasBackground=candidateCanvas;candidateCanvas=null;
                     if(oldCanvas!=null)oldCanvas.close();
                     host.documentBackground(doc.canvas.backgroundColor);
-                    applyScrollbarAndOverscroll(docScroll,false,doc.root);applyScrollbarAndOverscroll(docHorizontal,true,doc.root);
-                    boolean rootGeomDirty=!hasRootGeom
-                        ||prevRootW!=doc.root.width||prevRootH!=doc.root.height
-                        ||prevRootScrollW!=doc.root.scroll_width||prevRootScrollH!=doc.root.scroll_height;
                     hasRootGeom=true;
                     prevRootW=doc.root.width;prevRootH=doc.root.height;
                     prevRootScrollW=doc.root.scroll_width;prevRootScrollH=doc.root.scroll_height;
@@ -2038,9 +2163,51 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                     }
                     laidOutOnce=true;
                     relayouts++;lastRelayoutMicros=(System.nanoTime()-start)/1000;
-                }finally{installing=false;if(oldDoc!=null)oldDoc.close();if(oldFrame!=null)oldFrame.close();}
+                    committed=true;
+                    mountsCommitted=true;
+                }catch(RuntimeException|Error failure){
+                    // Atomic rollback: restore oldDoc/oldFrame, discard newly-created views/mounts,
+                    // restore replaced views and native-view bindings, and re-sync from oldDoc
+                    // without overwriting EditText values or closing oldDoc/oldFrame.
+                    doc=oldDoc;frame=oldFrame;
+                    for(int i=mountBackups.size()-1;i>=0;i--)mountBackups.get(i).restore();
+                    discardAllFreshMounts(mounts);
+                    for(Map.Entry<Long,NodeView> entry:created.entrySet()){
+                        NodeView nv=entry.getValue();
+                        if(views.get(entry.getKey())==nv)views.remove(entry.getKey());
+                        dispose(nv);
+                    }
+                    for(Map.Entry<Long,NodeView> entry:replaced.entrySet())views.put(entry.getKey(),entry.getValue());
+                    if(oldDoc!=null){
+                        for(NodeView v:views.values()){
+                            NativeDocument.Element oldEl=oldDoc.element(v.id);
+                            if(oldEl!=null){
+                                sync(v,oldEl,false);
+                                v.updateGeometry(oldEl);
+                            }
+                        }
+                        place(docBox,oldDoc.root.hostChildren());
+                        place(overlay,oldDoc.fixedLayer);
+                        for(NodeView v:views.values())if(v.box!=null&&v.el!=null)place(v.box,v.el.hostChildren());
+                        applyScrollbarAndOverscroll(docScroll,false,oldDoc.root);
+                        applyScrollbarAndOverscroll(docHorizontal,true,oldDoc.root);
+                        host.documentBackground(oldDoc.canvas.backgroundColor);
+                    }
+                    throw failure;
+                }finally{
+                    installing=false;
+                    if(committed){
+                        for(NodeView v:replaced.values())dispose(v);
+                        for(NodeView v:removedViews){views.remove(v.id);dispose(v);}
+                        for(NativeViewBackup b:mountBackups)b.disposeReplaced();
+                        discardMounts(mounts);
+                        if(oldDoc!=null)oldDoc.close();
+                        if(oldFrame!=null)oldFrame.close();
+                        candidateDoc=null;candidate=null;
+                    }
+                }
                 root.removeCallbacks(animationTick);if(frame.animationsRunning())root.postOnAnimation(animationTick);
-            }finally{if(candidateCanvas!=null)candidateCanvas.close();if(candidateDoc!=null)candidateDoc.close();if(candidate!=null)candidate.close();if(!mountsInstalled)discardMounts(mounts);}
+            }finally{if(candidateCanvas!=null)candidateCanvas.close();if(candidateDoc!=null)candidateDoc.close();if(candidate!=null)candidate.close();if(!mountsCommitted)discardAllFreshMounts(mounts);}
         }while(again&&!tornDown);}finally{inRelayout=false;suppressWatch=previousWatch;}
     }
     private boolean place(CssBoxViewGroup hostView,List<NativeDocument.Element> children){
@@ -2059,7 +2226,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         NativeDocument.Element e=v.el;NativePaintStyle s=e.paint;if(v.box!=null)ensureScroll(v,e.scroll_y,e.scroll_x);
         if(v.vs!=null)applyScrollbarAndOverscroll(v.vs,false,e);
         if(v.hs!=null)applyScrollbarAndOverscroll(v.hs,true,e);
-        View target=v.paintTarget(),outer=v.outer;outer.setEnabled(e.enabled);
+        View target=v.paintTarget(),outer=v.outer;outer.setEnabled(effectiveEnabled(e));
         boolean vis=s.finalVisible();
         outer.setVisibility(!e.laid_out?View.GONE:vis||v.box!=null?View.VISIBLE:View.INVISIBLE);
         NativeBackgroundDrawable background=(vis&&(s.author_paint||"LP_APPEARANCE_NONE".equals(s.appearance)||v.nativeBg==null))?new NativeBackgroundDrawable(doc,e,density,!((doc.canvas.suppressHtmlBackground&&e==doc.canvas.positioningBox)||(doc.canvas.suppressBodyBackground&&e==doc.canvas.source))):null;
@@ -2502,7 +2669,15 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                 v.multilineApplied=e.multiline;
                 v.inputConfigKey=cfgKey;
             }
-            v.error.setTextColor(0xffdc2626);v.error.setTextSize(TypedValue.COMPLEX_UNIT_PX,(float)s.typography.font_css_px*density*.8125f);v.error.setIncludeFontPadding(false);v.error.setPadding(0,px(2),0,0);
+            float errBaseFs=(float)s.typography.font_css_px;
+            if(!(errBaseFs>0f)||!Float.isFinite(errBaseFs))errBaseFs=16f;
+            float errFontPx=errBaseFs*0.8125f*density;
+            dev.lakeport.runtime.layout.AndroidFontEnvironment.ResolvedFont erf=measurements.fonts().resolveFont(s.font_family,400,false,0x20);
+            v.error.setTextColor(0xffdc2626);v.error.setTypeface(erf.typeface);v.error.setTextSize(TypedValue.COMPLEX_UNIT_PX,errFontPx);v.error.setIncludeFontPadding(false);
+            Paint.FontMetrics efm=v.error.getPaint().getFontMetrics();
+            v.error.setLineSpacing(errFontPx*1.3f-(efm.descent-efm.ascent),1f);
+            v.error.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+            v.error.setPadding(0,px(3),0,0);
             NativePaintStyle hint=e.placeholderPaint;
             SpannableString value=new SpannableString(e.placeholder_display_text);
             int baseHintColor=(s.finalColor("color")&0x00ffffff)|0x88000000;

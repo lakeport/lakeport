@@ -1,0 +1,1548 @@
+{
+  "schemaVersion": "lakeport-benchmark-run/2",
+  "generatedAtIso": "2026-11-22T21:12:54.861Z",
+  "evidenceClass": "protocol-fixture-NOT-lakeport-timings",
+  "isLakeportTiming": false,
+  "trustBoundary": {
+    "kind": "protocol-fixture-non-lakeport",
+    "cryptographicallySigned": false,
+    "verifiesBinaryDigestMatchesReceipt": false,
+    "verifiesSourceShaMatchesReceipt": false,
+    "limitation": "Protocol fixture CLI (NOT Lakeport timings); exercises harness plumbing only."
+  },
+  "warningBanner": "NOT Lakeport timings — generated against a bounded self-contained protocol fixture to validate harness correctness.",
+  "sourceSha": "fixture-protocol-smoke-v2",
+  "cliSourceSha": "fixture-protocol-smoke-v2",
+  "cliSha256": "7c65b221302cd281fd4fae3c9be4242261708c6f7bb39a51f6fb944a3bde1a13",
+  "cliReceiptSha256": null,
+  "cachePolicy": "cold-all-isolated",
+  "coldDefinition": "Fresh disposable project copy per repeat with LAKEPORT_NO_SHARED_LEAN_CACHE=1, LAKEPORT_NO_SHARED_OBJ_CACHE=1, and fresh per-repeat isolated LAKEPORT_RUNTIME_CACHE_DIR + LAKEPORT_TASK_DIR under disk-backed task dir (removed after each repeat); shared caches are preserved untouched (never cleared). Note: WasmCache.ensureWarmEmCache may still seed prebuilt Emscripten sysroot archives from the installed SDK/runtime archive while zero project .lakeport/.olean/.c/.o artifacts are reused.",
+  "pollGranularityMs": 20,
+  "clockCalibration": {
+    "calibratedAtIso": "2026-11-22T21:12:51.655Z",
+    "pings": 9,
+    "minRttMs": 0.638,
+    "medianRttMs": 1.2,
+    "clockUncertaintyMs": 0.319,
+    "browserEpochMinusNodeMonoMs": 1793677827447.235,
+    "monotonicVerified": true
+  },
+  "presentationSemantics": {
+    "method": "headless-chromium-double-raf-commit-upper-bound-proxy",
+    "sseIsPresentation": false,
+    "domMutationIsPresentation": false,
+    "isPhysicalDisplayScanout": false,
+    "physicalDisplayGate": "separate-unrun-gate",
+    "physicalImeHardwareGate": "separate-unrun-gate",
+    "description": "Measured in headless Chromium via CDP by awaiting stylesheet/DOM commit, then double requestAnimationFrame (rAF1 pre-paint -> rAF2 post-compositor-commit) plus computed-style/DOM verification. This is an explicit headless compositor-commit upper-bound proxy, NOT physical display scanout or hardware IME latency."
+  },
+  "imeInputSemantics": {
+    "imeInputMethod": "synthetic-cdp-dom-composition-events",
+    "isPhysicalOsIme": false,
+    "physicalImeHardwareGate": "separate-unrun-gate",
+    "description": "Composition deferral and supersession are driven via synthetic DOM CompositionEvent/InputEvent dispatch over CDP in headless Chromium. This validates browser-runtime composition deferral semantics only and is NOT physical OS/hardware IME evidence."
+  },
+  "sourceTreeUnmodified": true,
+  "completeness": {
+    "smokeValid": true,
+    "finalP95Valid": false,
+    "smokeErrors": [],
+    "finalErrors": [
+      "provenance: --require-final rejects non-Lakeport protocol fixture runs (isLakeportTiming=false)",
+      "incomplete_percentile_data: edit class 'edit_css' has 3 valid samples < required 100 (final p95 requires >= 100 samples)",
+      "incomplete_percentile_data: edit class 'edit_css' has n=3 < 100 for final p95",
+      "incomplete_percentile_data: edit class 'edit_view_lp' has 3 valid samples < required 100 (final p95 requires >= 100 samples)",
+      "incomplete_percentile_data: edit class 'edit_view_lp' has n=3 < 100 for final p95",
+      "incomplete_percentile_data: edit class 'edit_lean_logic_proof' has 3 valid samples < required 100 (final p95 requires >= 100 samples)",
+      "incomplete_percentile_data: edit class 'edit_lean_logic_proof' has n=3 < 100 for final p95",
+      "incomplete_percentile_data: edit class 'edit_target_specific' has 3 valid samples < required 100 (final p95 requires >= 100 samples)",
+      "incomplete_percentile_data: edit class 'edit_target_specific' has n=3 < 100 for final p95"
+    ]
+  },
+  "classes": {
+    "cold_build": {
+      "kind": "build",
+      "repeatsRequested": 2,
+      "okCount": 2,
+      "failedCount": 0,
+      "wallMs": {
+        "n": 2,
+        "minMs": 81.545,
+        "maxMs": 88.319,
+        "meanMs": 84.932,
+        "p50Ms": 84.932,
+        "p95Ms": 87.98,
+        "p99Ms": 88.251,
+        "p50NearestRankMs": 81.545,
+        "p95NearestRankMs": 88.319,
+        "p99NearestRankMs": 88.319,
+        "rawSamplesMs": [
+          81.545,
+          88.319
+        ]
+      },
+      "peakRssBytes": {
+        "n": 2,
+        "minMs": 50184192,
+        "maxMs": 55242752,
+        "meanMs": 52713472,
+        "p50Ms": 52713472,
+        "p95Ms": 54989824,
+        "p99Ms": 55192166.4,
+        "p50NearestRankMs": 50184192,
+        "p95NearestRankMs": 55242752,
+        "p99NearestRankMs": 55242752,
+        "rawSamplesMs": [
+          55242752,
+          50184192
+        ]
+      },
+      "latestArtifacts": {
+        "peakRssBytes": 50184192,
+        "peakTreeRssBytes": 50184192,
+        "peakSingleProcessHwmBytes": 50184192,
+        "dotLakeportDiskBytes": 1402,
+        "distTotalBytes": 1226,
+        "wasmBytes": 8,
+        "wasmGzipBytes": 0,
+        "wasmBrotliBytes": 0,
+        "jsBytes": 127,
+        "cssBytes": 529,
+        "lpcssBytes": 16,
+        "htmlBytes": 546
+      }
+    },
+    "warm_build": {
+      "kind": "build",
+      "repeatsRequested": 2,
+      "okCount": 2,
+      "failedCount": 0,
+      "wallMs": {
+        "n": 2,
+        "minMs": 91.021,
+        "maxMs": 93.617,
+        "meanMs": 92.319,
+        "p50Ms": 92.319,
+        "p95Ms": 93.487,
+        "p99Ms": 93.591,
+        "p50NearestRankMs": 91.021,
+        "p95NearestRankMs": 93.617,
+        "p99NearestRankMs": 93.617,
+        "rawSamplesMs": [
+          93.617,
+          91.021
+        ]
+      },
+      "peakRssBytes": {
+        "n": 2,
+        "minMs": 63950848,
+        "maxMs": 64356352,
+        "meanMs": 64153600,
+        "p50Ms": 64153600,
+        "p95Ms": 64336076.8,
+        "p99Ms": 64352296.96,
+        "p50NearestRankMs": 63950848,
+        "p95NearestRankMs": 64356352,
+        "p99NearestRankMs": 64356352,
+        "rawSamplesMs": [
+          63950848,
+          64356352
+        ]
+      },
+      "latestArtifacts": {
+        "peakRssBytes": 64356352,
+        "peakTreeRssBytes": 64356352,
+        "peakSingleProcessHwmBytes": 64356352,
+        "dotLakeportDiskBytes": 1407,
+        "distTotalBytes": 1226,
+        "wasmBytes": 8,
+        "wasmGzipBytes": 0,
+        "wasmBrotliBytes": 0,
+        "jsBytes": 127,
+        "cssBytes": 529,
+        "lpcssBytes": 16,
+        "htmlBytes": 546
+      }
+    },
+    "edit_css": {
+      "kind": "edit_to_render",
+      "samplesRequested": 3,
+      "okCount": 3,
+      "rejectedActivationCount": 0,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "live_hmr_css": 3
+      },
+      "latency": {
+        "n": 3,
+        "minMs": 33.007,
+        "maxMs": 48.486,
+        "meanMs": 41.886,
+        "p50Ms": 44.164,
+        "p95Ms": 48.054,
+        "p99Ms": 48.4,
+        "p50NearestRankMs": 44.164,
+        "p95NearestRankMs": 48.486,
+        "p99NearestRankMs": 48.486,
+        "rawSamplesMs": [
+          33.007,
+          44.164,
+          48.486
+        ]
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 3,
+          "minMs": 1.477,
+          "maxMs": 2.199,
+          "meanMs": 1.813,
+          "p50Ms": 1.763,
+          "p95Ms": 2.155,
+          "p99Ms": 2.19,
+          "p50NearestRankMs": 1.763,
+          "p95NearestRankMs": 2.199,
+          "p99NearestRankMs": 2.199,
+          "rawSamplesMs": [
+            1.763,
+            1.477,
+            2.199
+          ]
+        },
+        "detect": {
+          "n": 3,
+          "minMs": 3.146,
+          "maxMs": 14.145,
+          "meanMs": 6.812,
+          "p50Ms": 3.146,
+          "p95Ms": 13.045,
+          "p99Ms": 13.925,
+          "p50NearestRankMs": 3.146,
+          "p95NearestRankMs": 14.145,
+          "p99NearestRankMs": 14.145,
+          "rawSamplesMs": [
+            3.146,
+            3.146,
+            14.145
+          ]
+        },
+        "analyze": {
+          "n": 3,
+          "minMs": 0.1,
+          "maxMs": 0.1,
+          "meanMs": 0.1,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1,
+            0.1,
+            0.1
+          ]
+        },
+        "check": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "compile": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "link": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "transfer": {
+          "n": 3,
+          "minMs": 1.7,
+          "maxMs": 2.9,
+          "meanMs": 2.433,
+          "p50Ms": 2.7,
+          "p95Ms": 2.88,
+          "p99Ms": 2.896,
+          "p50NearestRankMs": 2.7,
+          "p95NearestRankMs": 2.9,
+          "p99NearestRankMs": 2.9,
+          "rawSamplesMs": [
+            1.7,
+            2.9,
+            2.7
+          ]
+        },
+        "instantiate": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "migrate": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "publish": {
+          "n": 3,
+          "minMs": 0.4,
+          "maxMs": 0.7,
+          "meanMs": 0.533,
+          "p50Ms": 0.5,
+          "p95Ms": 0.68,
+          "p99Ms": 0.696,
+          "p50NearestRankMs": 0.5,
+          "p95NearestRankMs": 0.7,
+          "p99NearestRankMs": 0.7,
+          "rawSamplesMs": [
+            0.7,
+            0.4,
+            0.5
+          ]
+        },
+        "frame": {
+          "n": 3,
+          "minMs": 26.9,
+          "maxMs": 36.1,
+          "meanMs": 31.033,
+          "p50Ms": 30.1,
+          "p95Ms": 35.5,
+          "p99Ms": 35.98,
+          "p50NearestRankMs": 30.1,
+          "p95NearestRankMs": 36.1,
+          "p99NearestRankMs": 36.1,
+          "rawSamplesMs": [
+            26.9,
+            36.1,
+            30.1
+          ]
+        }
+      }
+    },
+    "edit_view_lp": {
+      "kind": "edit_to_render",
+      "samplesRequested": 3,
+      "okCount": 3,
+      "rejectedActivationCount": 0,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "live_hmr_wasm": 3
+      },
+      "latency": {
+        "n": 3,
+        "minMs": 48.715,
+        "maxMs": 65.332,
+        "meanMs": 54.592,
+        "p50Ms": 49.729,
+        "p95Ms": 63.772,
+        "p99Ms": 65.02,
+        "p50NearestRankMs": 49.729,
+        "p95NearestRankMs": 65.332,
+        "p99NearestRankMs": 65.332,
+        "rawSamplesMs": [
+          49.729,
+          48.715,
+          65.332
+        ]
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 3,
+          "minMs": 1.745,
+          "maxMs": 2.639,
+          "meanMs": 2.158,
+          "p50Ms": 2.091,
+          "p95Ms": 2.584,
+          "p99Ms": 2.628,
+          "p50NearestRankMs": 2.091,
+          "p95NearestRankMs": 2.639,
+          "p99NearestRankMs": 2.639,
+          "rawSamplesMs": [
+            1.745,
+            2.639,
+            2.091
+          ]
+        },
+        "detect": {
+          "n": 3,
+          "minMs": 7.144,
+          "maxMs": 20,
+          "meanMs": 12.429,
+          "p50Ms": 10.144,
+          "p95Ms": 19.014,
+          "p99Ms": 19.803,
+          "p50NearestRankMs": 10.144,
+          "p95NearestRankMs": 20,
+          "p99NearestRankMs": 20,
+          "rawSamplesMs": [
+            20,
+            7.144,
+            10.144
+          ]
+        },
+        "analyze": {
+          "n": 3,
+          "minMs": 0.1,
+          "maxMs": 0.1,
+          "meanMs": 0.1,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1,
+            0.1,
+            0.1
+          ]
+        },
+        "check": {
+          "n": 3,
+          "minMs": 3.267,
+          "maxMs": 4.339,
+          "meanMs": 3.952,
+          "p50Ms": 4.251,
+          "p95Ms": 4.33,
+          "p99Ms": 4.337,
+          "p50NearestRankMs": 4.251,
+          "p95NearestRankMs": 4.339,
+          "p99NearestRankMs": 4.339,
+          "rawSamplesMs": [
+            4.339,
+            3.267,
+            4.251
+          ]
+        },
+        "compile": {
+          "n": 3,
+          "minMs": 3.229,
+          "maxMs": 3.531,
+          "meanMs": 3.335,
+          "p50Ms": 3.245,
+          "p95Ms": 3.502,
+          "p99Ms": 3.525,
+          "p50NearestRankMs": 3.245,
+          "p95NearestRankMs": 3.531,
+          "p99NearestRankMs": 3.531,
+          "rawSamplesMs": [
+            3.229,
+            3.531,
+            3.245
+          ]
+        },
+        "link": {
+          "n": 3,
+          "minMs": 2.272,
+          "maxMs": 2.361,
+          "meanMs": 2.313,
+          "p50Ms": 2.307,
+          "p95Ms": 2.356,
+          "p99Ms": 2.36,
+          "p50NearestRankMs": 2.307,
+          "p95NearestRankMs": 2.361,
+          "p99NearestRankMs": 2.361,
+          "rawSamplesMs": [
+            2.272,
+            2.361,
+            2.307
+          ]
+        },
+        "transfer": {
+          "n": 3,
+          "minMs": 2.4,
+          "maxMs": 3.9,
+          "meanMs": 3.167,
+          "p50Ms": 3.2,
+          "p95Ms": 3.83,
+          "p99Ms": 3.886,
+          "p50NearestRankMs": 3.2,
+          "p95NearestRankMs": 3.9,
+          "p99NearestRankMs": 3.9,
+          "rawSamplesMs": [
+            3.2,
+            3.9,
+            2.4
+          ]
+        },
+        "instantiate": {
+          "n": 3,
+          "minMs": 0,
+          "maxMs": 0,
+          "meanMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "p50NearestRankMs": 0,
+          "p95NearestRankMs": 0,
+          "p99NearestRankMs": 0,
+          "rawSamplesMs": [
+            0,
+            0,
+            0
+          ]
+        },
+        "migrate": {
+          "n": 3,
+          "minMs": 0.1,
+          "maxMs": 0.2,
+          "meanMs": 0.133,
+          "p50Ms": 0.1,
+          "p95Ms": 0.19,
+          "p99Ms": 0.198,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.2,
+          "p99NearestRankMs": 0.2,
+          "rawSamplesMs": [
+            0.2,
+            0.1,
+            0.1
+          ]
+        },
+        "publish": {
+          "n": 3,
+          "minMs": 0.9,
+          "maxMs": 1.8,
+          "meanMs": 1.267,
+          "p50Ms": 1.1,
+          "p95Ms": 1.73,
+          "p99Ms": 1.786,
+          "p50NearestRankMs": 1.1,
+          "p95NearestRankMs": 1.8,
+          "p99NearestRankMs": 1.8,
+          "rawSamplesMs": [
+            1.8,
+            0.9,
+            1.1
+          ]
+        },
+        "frame": {
+          "n": 3,
+          "minMs": 10.3,
+          "maxMs": 40.7,
+          "meanMs": 25.5,
+          "p50Ms": 25.5,
+          "p95Ms": 39.18,
+          "p99Ms": 40.396,
+          "p50NearestRankMs": 25.5,
+          "p95NearestRankMs": 40.7,
+          "p99NearestRankMs": 40.7,
+          "rawSamplesMs": [
+            10.3,
+            25.5,
+            40.7
+          ]
+        }
+      }
+    },
+    "edit_lean_logic_proof": {
+      "kind": "edit_to_render",
+      "samplesRequested": 3,
+      "okCount": 3,
+      "rejectedActivationCount": 0,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "live_hmr_wasm": 3
+      },
+      "latency": {
+        "n": 3,
+        "minMs": 48.659,
+        "maxMs": 64.683,
+        "meanMs": 54.43,
+        "p50Ms": 49.949,
+        "p95Ms": 63.21,
+        "p99Ms": 64.388,
+        "p50NearestRankMs": 49.949,
+        "p95NearestRankMs": 64.683,
+        "p99NearestRankMs": 64.683,
+        "rawSamplesMs": [
+          64.683,
+          49.949,
+          48.659
+        ]
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 3,
+          "minMs": 1.511,
+          "maxMs": 4.32,
+          "meanMs": 2.577,
+          "p50Ms": 1.899,
+          "p95Ms": 4.078,
+          "p99Ms": 4.272,
+          "p50NearestRankMs": 1.899,
+          "p95NearestRankMs": 4.32,
+          "p99NearestRankMs": 4.32,
+          "rawSamplesMs": [
+            1.899,
+            1.511,
+            4.32
+          ]
+        },
+        "detect": {
+          "n": 3,
+          "minMs": 6.143,
+          "maxMs": 16.143,
+          "meanMs": 10.476,
+          "p50Ms": 9.142,
+          "p95Ms": 15.443,
+          "p99Ms": 16.003,
+          "p50NearestRankMs": 9.142,
+          "p95NearestRankMs": 16.143,
+          "p99NearestRankMs": 16.143,
+          "rawSamplesMs": [
+            16.143,
+            6.143,
+            9.142
+          ]
+        },
+        "analyze": {
+          "n": 3,
+          "minMs": 0.1,
+          "maxMs": 0.1,
+          "meanMs": 0.1,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1,
+            0.1,
+            0.1
+          ]
+        },
+        "check": {
+          "n": 3,
+          "minMs": 4.226,
+          "maxMs": 5.999,
+          "meanMs": 4.821,
+          "p50Ms": 4.239,
+          "p95Ms": 5.823,
+          "p99Ms": 5.964,
+          "p50NearestRankMs": 4.239,
+          "p95NearestRankMs": 5.999,
+          "p99NearestRankMs": 5.999,
+          "rawSamplesMs": [
+            5.999,
+            4.239,
+            4.226
+          ]
+        },
+        "compile": {
+          "n": 3,
+          "minMs": 3.152,
+          "maxMs": 3.234,
+          "meanMs": 3.195,
+          "p50Ms": 3.198,
+          "p95Ms": 3.23,
+          "p99Ms": 3.233,
+          "p50NearestRankMs": 3.198,
+          "p95NearestRankMs": 3.234,
+          "p99NearestRankMs": 3.234,
+          "rawSamplesMs": [
+            3.234,
+            3.152,
+            3.198
+          ]
+        },
+        "link": {
+          "n": 3,
+          "minMs": 2.223,
+          "maxMs": 8.057,
+          "meanMs": 4.173,
+          "p50Ms": 2.239,
+          "p95Ms": 7.475,
+          "p99Ms": 7.941,
+          "p50NearestRankMs": 2.239,
+          "p95NearestRankMs": 8.057,
+          "p99NearestRankMs": 8.057,
+          "rawSamplesMs": [
+            8.057,
+            2.223,
+            2.239
+          ]
+        },
+        "transfer": {
+          "n": 3,
+          "minMs": 2.4,
+          "maxMs": 3,
+          "meanMs": 2.633,
+          "p50Ms": 2.5,
+          "p95Ms": 2.95,
+          "p99Ms": 2.99,
+          "p50NearestRankMs": 2.5,
+          "p95NearestRankMs": 3,
+          "p99NearestRankMs": 3,
+          "rawSamplesMs": [
+            3,
+            2.5,
+            2.4
+          ]
+        },
+        "instantiate": {
+          "n": 3,
+          "minMs": 0,
+          "maxMs": 0.1,
+          "meanMs": 0.033,
+          "p50Ms": 0,
+          "p95Ms": 0.09,
+          "p99Ms": 0.098,
+          "p50NearestRankMs": 0,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0,
+            0,
+            0.1
+          ]
+        },
+        "migrate": {
+          "n": 3,
+          "minMs": 0,
+          "maxMs": 0.1,
+          "meanMs": 0.067,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1,
+            0,
+            0.1
+          ]
+        },
+        "publish": {
+          "n": 3,
+          "minMs": 1,
+          "maxMs": 1.9,
+          "meanMs": 1.467,
+          "p50Ms": 1.5,
+          "p95Ms": 1.86,
+          "p99Ms": 1.892,
+          "p50NearestRankMs": 1.5,
+          "p95NearestRankMs": 1.9,
+          "p99NearestRankMs": 1.9,
+          "rawSamplesMs": [
+            1.5,
+            1.9,
+            1
+          ]
+        },
+        "frame": {
+          "n": 3,
+          "minMs": 25,
+          "maxMs": 29.5,
+          "meanMs": 26.7,
+          "p50Ms": 25.6,
+          "p95Ms": 29.11,
+          "p99Ms": 29.422,
+          "p50NearestRankMs": 25.6,
+          "p95NearestRankMs": 29.5,
+          "p99NearestRankMs": 29.5,
+          "rawSamplesMs": [
+            25.6,
+            29.5,
+            25
+          ]
+        }
+      }
+    },
+    "edit_target_specific": {
+      "kind": "edit_to_render",
+      "samplesRequested": 3,
+      "okCount": 3,
+      "rejectedActivationCount": 0,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "target_restart_full_reload": 3
+      },
+      "latency": {
+        "n": 3,
+        "minMs": 65.015,
+        "maxMs": 82.628,
+        "meanMs": 76.595,
+        "p50Ms": 82.143,
+        "p95Ms": 82.58,
+        "p99Ms": 82.618,
+        "p50NearestRankMs": 82.143,
+        "p95NearestRankMs": 82.628,
+        "p99NearestRankMs": 82.628,
+        "rawSamplesMs": [
+          82.628,
+          65.015,
+          82.143
+        ]
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 3,
+          "minMs": 1.519,
+          "maxMs": 2.091,
+          "meanMs": 1.806,
+          "p50Ms": 1.808,
+          "p95Ms": 2.063,
+          "p99Ms": 2.085,
+          "p50NearestRankMs": 1.808,
+          "p95NearestRankMs": 2.091,
+          "p99NearestRankMs": 2.091,
+          "rawSamplesMs": [
+            1.808,
+            2.091,
+            1.519
+          ]
+        },
+        "detect": {
+          "n": 3,
+          "minMs": 9.141,
+          "maxMs": 18.141,
+          "meanMs": 14.475,
+          "p50Ms": 16.142,
+          "p95Ms": 17.941,
+          "p99Ms": 18.101,
+          "p50NearestRankMs": 16.142,
+          "p95NearestRankMs": 18.141,
+          "p99NearestRankMs": 18.141,
+          "rawSamplesMs": [
+            16.142,
+            9.141,
+            18.141
+          ]
+        },
+        "analyze": {
+          "n": 3,
+          "minMs": 1.5,
+          "maxMs": 1.5,
+          "meanMs": 1.5,
+          "p50Ms": 1.5,
+          "p95Ms": 1.5,
+          "p99Ms": 1.5,
+          "p50NearestRankMs": 1.5,
+          "p95NearestRankMs": 1.5,
+          "p99NearestRankMs": 1.5,
+          "rawSamplesMs": [
+            1.5,
+            1.5,
+            1.5
+          ]
+        },
+        "check": {
+          "n": 3,
+          "minMs": 2,
+          "maxMs": 2,
+          "meanMs": 2,
+          "p50Ms": 2,
+          "p95Ms": 2,
+          "p99Ms": 2,
+          "p50NearestRankMs": 2,
+          "p95NearestRankMs": 2,
+          "p99NearestRankMs": 2,
+          "rawSamplesMs": [
+            2,
+            2,
+            2
+          ]
+        },
+        "compile": {
+          "n": 3,
+          "minMs": 2,
+          "maxMs": 2,
+          "meanMs": 2,
+          "p50Ms": 2,
+          "p95Ms": 2,
+          "p99Ms": 2,
+          "p50NearestRankMs": 2,
+          "p95NearestRankMs": 2,
+          "p99NearestRankMs": 2,
+          "rawSamplesMs": [
+            2,
+            2,
+            2
+          ]
+        },
+        "link": {
+          "n": 3,
+          "minMs": 4.2,
+          "maxMs": 5.248,
+          "meanMs": 4.883,
+          "p50Ms": 5.201,
+          "p95Ms": 5.243,
+          "p99Ms": 5.247,
+          "p50NearestRankMs": 5.201,
+          "p95NearestRankMs": 5.248,
+          "p99NearestRankMs": 5.248,
+          "rawSamplesMs": [
+            5.248,
+            4.2,
+            5.201
+          ]
+        },
+        "transfer": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "instantiate": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "migrate": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "publish": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "frame": {
+          "n": 3,
+          "minMs": 20.6,
+          "maxMs": 28.6,
+          "meanMs": 23.667,
+          "p50Ms": 21.8,
+          "p95Ms": 27.92,
+          "p99Ms": 28.464,
+          "p50NearestRankMs": 21.8,
+          "p95NearestRankMs": 28.6,
+          "p99NearestRankMs": 28.6,
+          "rawSamplesMs": [
+            21.8,
+            20.6,
+            28.6
+          ]
+        }
+      }
+    },
+    "edit_failure_retains_gen": {
+      "kind": "lifecycle_scenario",
+      "samplesRequested": 1,
+      "okCount": 0,
+      "rejectedActivationCount": 1,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "retained_old_generation": 1
+      },
+      "latency": {
+        "n": 0,
+        "minMs": null,
+        "maxMs": null,
+        "meanMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "p50NearestRankMs": null,
+        "p95NearestRankMs": null,
+        "p99NearestRankMs": null,
+        "rawSamplesMs": []
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "detect": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "analyze": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "check": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "compile": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "link": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "transfer": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "instantiate": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "migrate": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "publish": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        },
+        "frame": {
+          "n": 0,
+          "minMs": null,
+          "maxMs": null,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null,
+          "p99Ms": null,
+          "p50NearestRankMs": null,
+          "p95NearestRankMs": null,
+          "p99NearestRankMs": null,
+          "rawSamplesMs": []
+        }
+      }
+    },
+    "edit_slow_proof_retains_gen": {
+      "kind": "lifecycle_scenario",
+      "samplesRequested": 1,
+      "okCount": 1,
+      "rejectedActivationCount": 0,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "live_hmr_wasm": 1
+      },
+      "latency": {
+        "n": 1,
+        "minMs": 396.768,
+        "maxMs": 396.768,
+        "meanMs": 396.768,
+        "p50Ms": 396.768,
+        "p95Ms": 396.768,
+        "p99Ms": 396.768,
+        "p50NearestRankMs": 396.768,
+        "p95NearestRankMs": 396.768,
+        "p99NearestRankMs": 396.768,
+        "rawSamplesMs": [
+          396.768
+        ]
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 1,
+          "minMs": 3.008,
+          "maxMs": 3.008,
+          "meanMs": 3.008,
+          "p50Ms": 3.008,
+          "p95Ms": 3.008,
+          "p99Ms": 3.008,
+          "p50NearestRankMs": 3.008,
+          "p95NearestRankMs": 3.008,
+          "p99NearestRankMs": 3.008,
+          "rawSamplesMs": [
+            3.008
+          ]
+        },
+        "detect": {
+          "n": 1,
+          "minMs": 10.139,
+          "maxMs": 10.139,
+          "meanMs": 10.139,
+          "p50Ms": 10.139,
+          "p95Ms": 10.139,
+          "p99Ms": 10.139,
+          "p50NearestRankMs": 10.139,
+          "p95NearestRankMs": 10.139,
+          "p99NearestRankMs": 10.139,
+          "rawSamplesMs": [
+            10.139
+          ]
+        },
+        "analyze": {
+          "n": 1,
+          "minMs": 0.1,
+          "maxMs": 0.1,
+          "meanMs": 0.1,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1
+          ]
+        },
+        "check": {
+          "n": 1,
+          "minMs": 350.205,
+          "maxMs": 350.205,
+          "meanMs": 350.205,
+          "p50Ms": 350.205,
+          "p95Ms": 350.205,
+          "p99Ms": 350.205,
+          "p50NearestRankMs": 350.205,
+          "p95NearestRankMs": 350.205,
+          "p99NearestRankMs": 350.205,
+          "rawSamplesMs": [
+            350.205
+          ]
+        },
+        "compile": {
+          "n": 1,
+          "minMs": 3.203,
+          "maxMs": 3.203,
+          "meanMs": 3.203,
+          "p50Ms": 3.203,
+          "p95Ms": 3.203,
+          "p99Ms": 3.203,
+          "p50NearestRankMs": 3.203,
+          "p95NearestRankMs": 3.203,
+          "p99NearestRankMs": 3.203,
+          "rawSamplesMs": [
+            3.203
+          ]
+        },
+        "link": {
+          "n": 1,
+          "minMs": 2.236,
+          "maxMs": 2.236,
+          "meanMs": 2.236,
+          "p50Ms": 2.236,
+          "p95Ms": 2.236,
+          "p99Ms": 2.236,
+          "p50NearestRankMs": 2.236,
+          "p95NearestRankMs": 2.236,
+          "p99NearestRankMs": 2.236,
+          "rawSamplesMs": [
+            2.236
+          ]
+        },
+        "transfer": {
+          "n": 1,
+          "minMs": 2.9,
+          "maxMs": 2.9,
+          "meanMs": 2.9,
+          "p50Ms": 2.9,
+          "p95Ms": 2.9,
+          "p99Ms": 2.9,
+          "p50NearestRankMs": 2.9,
+          "p95NearestRankMs": 2.9,
+          "p99NearestRankMs": 2.9,
+          "rawSamplesMs": [
+            2.9
+          ]
+        },
+        "instantiate": {
+          "n": 1,
+          "minMs": 0,
+          "maxMs": 0,
+          "meanMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "p50NearestRankMs": 0,
+          "p95NearestRankMs": 0,
+          "p99NearestRankMs": 0,
+          "rawSamplesMs": [
+            0
+          ]
+        },
+        "migrate": {
+          "n": 1,
+          "minMs": 0.1,
+          "maxMs": 0.1,
+          "meanMs": 0.1,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1
+          ]
+        },
+        "publish": {
+          "n": 1,
+          "minMs": 0.9,
+          "maxMs": 0.9,
+          "meanMs": 0.9,
+          "p50Ms": 0.9,
+          "p95Ms": 0.9,
+          "p99Ms": 0.9,
+          "p50NearestRankMs": 0.9,
+          "p95NearestRankMs": 0.9,
+          "p99NearestRankMs": 0.9,
+          "rawSamplesMs": [
+            0.9
+          ]
+        },
+        "frame": {
+          "n": 1,
+          "minMs": 25.4,
+          "maxMs": 25.4,
+          "meanMs": 25.4,
+          "p50Ms": 25.4,
+          "p95Ms": 25.4,
+          "p99Ms": 25.4,
+          "p50NearestRankMs": 25.4,
+          "p95NearestRankMs": 25.4,
+          "p99NearestRankMs": 25.4,
+          "rawSamplesMs": [
+            25.4
+          ]
+        }
+      }
+    },
+    "composition_defer_supersede": {
+      "kind": "lifecycle_scenario",
+      "samplesRequested": 1,
+      "okCount": 1,
+      "rejectedActivationCount": 0,
+      "failedCount": 0,
+      "reloadClassifications": {
+        "live_hmr_wasm": 1
+      },
+      "latency": {
+        "n": 1,
+        "minMs": 434.678,
+        "maxMs": 434.678,
+        "meanMs": 434.678,
+        "p50Ms": 434.678,
+        "p95Ms": 434.678,
+        "p99Ms": 434.678,
+        "p50NearestRankMs": 434.678,
+        "p95NearestRankMs": 434.678,
+        "p99NearestRankMs": 434.678,
+        "rawSamplesMs": [
+          434.678
+        ]
+      },
+      "phaseBreakdown": {
+        "save": {
+          "n": 1,
+          "minMs": 1.752,
+          "maxMs": 1.752,
+          "meanMs": 1.752,
+          "p50Ms": 1.752,
+          "p95Ms": 1.752,
+          "p99Ms": 1.752,
+          "p50NearestRankMs": 1.752,
+          "p95NearestRankMs": 1.752,
+          "p99NearestRankMs": 1.752,
+          "rawSamplesMs": [
+            1.752
+          ]
+        },
+        "detect": {
+          "n": 1,
+          "minMs": 17.136,
+          "maxMs": 17.136,
+          "meanMs": 17.136,
+          "p50Ms": 17.136,
+          "p95Ms": 17.136,
+          "p99Ms": 17.136,
+          "p50NearestRankMs": 17.136,
+          "p95NearestRankMs": 17.136,
+          "p99NearestRankMs": 17.136,
+          "rawSamplesMs": [
+            17.136
+          ]
+        },
+        "analyze": {
+          "n": 1,
+          "minMs": 0.1,
+          "maxMs": 0.1,
+          "meanMs": 0.1,
+          "p50Ms": 0.1,
+          "p95Ms": 0.1,
+          "p99Ms": 0.1,
+          "p50NearestRankMs": 0.1,
+          "p95NearestRankMs": 0.1,
+          "p99NearestRankMs": 0.1,
+          "rawSamplesMs": [
+            0.1
+          ]
+        },
+        "check": {
+          "n": 1,
+          "minMs": 351.051,
+          "maxMs": 351.051,
+          "meanMs": 351.051,
+          "p50Ms": 351.051,
+          "p95Ms": 351.051,
+          "p99Ms": 351.051,
+          "p50NearestRankMs": 351.051,
+          "p95NearestRankMs": 351.051,
+          "p99NearestRankMs": 351.051,
+          "rawSamplesMs": [
+            351.051
+          ]
+        },
+        "compile": {
+          "n": 1,
+          "minMs": 3.161,
+          "maxMs": 3.161,
+          "meanMs": 3.161,
+          "p50Ms": 3.161,
+          "p95Ms": 3.161,
+          "p99Ms": 3.161,
+          "p50NearestRankMs": 3.161,
+          "p95NearestRankMs": 3.161,
+          "p99NearestRankMs": 3.161,
+          "rawSamplesMs": [
+            3.161
+          ]
+        },
+        "link": {
+          "n": 1,
+          "minMs": 2.171,
+          "maxMs": 2.171,
+          "meanMs": 2.171,
+          "p50Ms": 2.171,
+          "p95Ms": 2.171,
+          "p99Ms": 2.171,
+          "p50NearestRankMs": 2.171,
+          "p95NearestRankMs": 2.171,
+          "p99NearestRankMs": 2.171,
+          "rawSamplesMs": [
+            2.171
+          ]
+        },
+        "transfer": {
+          "n": 1,
+          "minMs": 4.3,
+          "maxMs": 4.3,
+          "meanMs": 4.3,
+          "p50Ms": 4.3,
+          "p95Ms": 4.3,
+          "p99Ms": 4.3,
+          "p50NearestRankMs": 4.3,
+          "p95NearestRankMs": 4.3,
+          "p99NearestRankMs": 4.3,
+          "rawSamplesMs": [
+            4.3
+          ]
+        },
+        "instantiate": {
+          "n": 1,
+          "minMs": 0,
+          "maxMs": 0,
+          "meanMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "p50NearestRankMs": 0,
+          "p95NearestRankMs": 0,
+          "p99NearestRankMs": 0,
+          "rawSamplesMs": [
+            0
+          ]
+        },
+        "migrate": {
+          "n": 1,
+          "minMs": 0,
+          "maxMs": 0,
+          "meanMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "p50NearestRankMs": 0,
+          "p95NearestRankMs": 0,
+          "p99NearestRankMs": 0,
+          "rawSamplesMs": [
+            0
+          ]
+        },
+        "publish": {
+          "n": 1,
+          "minMs": 1.3,
+          "maxMs": 1.3,
+          "meanMs": 1.3,
+          "p50Ms": 1.3,
+          "p95Ms": 1.3,
+          "p99Ms": 1.3,
+          "p50NearestRankMs": 1.3,
+          "p95NearestRankMs": 1.3,
+          "p99NearestRankMs": 1.3,
+          "rawSamplesMs": [
+            1.3
+          ]
+        },
+        "frame": {
+          "n": 1,
+          "minMs": 38.3,
+          "maxMs": 38.3,
+          "meanMs": 38.3,
+          "p50Ms": 38.3,
+          "p95Ms": 38.3,
+          "p99Ms": 38.3,
+          "p50NearestRankMs": 38.3,
+          "p95NearestRankMs": 38.3,
+          "p99NearestRankMs": 38.3,
+          "rawSamplesMs": [
+            38.3
+          ]
+        }
+      }
+    }
+  }
+}

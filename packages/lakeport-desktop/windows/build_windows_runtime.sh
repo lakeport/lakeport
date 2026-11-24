@@ -54,7 +54,8 @@ CLOSURE_C_DIR=""
 DEFAULT_EXCLUDES=(ComponentEntry2Root)
 EXTRA_EXCLUDES=()
 USE_DEFAULT_EXCLUDES=1
-JOBS=""
+JOBS="${LAKEPORT_WIN_JOBS:-1}"
+WIN_MIN_FREE_MIB="${LAKEPORT_WIN_MIN_FREE_MIB:-3072}"
 FORCE=0
 CHECK_ONLY=0
 MANIFEST_OUT=""
@@ -97,6 +98,7 @@ CLOSURE_C_DIR="${SELECTED_C}"
 [[ -d "${CLOSURE_C_DIR}" ]] || die "closure C dir not found: ${CLOSURE_C_DIR}"
 CLOSURE_C_DIR="$(cd "${CLOSURE_C_DIR}" && pwd)"
 [[ -z "${JOBS}" || "${JOBS}" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer"
+[[ "${WIN_MIN_FREE_MIB}" =~ ^[0-9]+$ ]] || die "LAKEPORT_WIN_MIN_FREE_MIB must be a non-negative integer"
 
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 "${REMOTE_HOST}")
 T0=$(date +%s)
@@ -166,7 +168,7 @@ grep -q '^ERR=' <<<"${REMOTE_ID}" && die "Lean Windows toolchain not found at ${
 rid() { sed -n "s/^$1=//p" <<<"${REMOTE_ID}" | head -n1; }
 TCW="$(rid TCW)"; CLANG_VERSION="$(rid CLANG_VERSION)"; CLANG_SHA="$(rid CLANG_SHA)"
 INCLUDE_DIGEST="$(rid INCLUDE_DIGEST)"; NPROC="$(rid NPROC)"
-[[ -n "${JOBS}" ]] || JOBS="${NPROC:-2}"
+[[ -n "${JOBS}" ]] || JOBS="1"
 LEAN_CFLAGS="${LEAN_CFLAGS_TEMPLATE//@TC@/${TCW}}"
 TC_IDENTITY="$(grep -E '^(TCW|CLANG_VERSION|CLANG_TARGET|LEAN_VERSION|CLANG_SHA|LLVM_AR_SHA|INCLUDE_DIGEST|SHA_[A-Z_]+)=' <<<"${REMOTE_ID}" | LC_ALL=C sort)"
 
@@ -218,6 +220,16 @@ if [[ ${CHECK_ONLY} -eq 1 ]]; then
 fi
 log "cache state: ${PROBE}$([[ ${FORCE} -eq 1 ]] && echo ' (--force)'); rebuilding"
 
+if [[ "${WIN_MIN_FREE_MIB}" -gt 0 ]]; then
+  PRE_MEM_KB="$("${SSH[@]}" "awk '/^MemFree:/ {print \$2; exit}' /proc/meminfo 2>/dev/null" | tr -d '\r' || true)"
+  PRE_MEM_MIB="$(( ${PRE_MEM_KB:-0} / 1024 ))"
+  if [[ "${PRE_MEM_MIB}" -lt "${WIN_MIN_FREE_MIB}" ]]; then
+    printf '[build_windows_runtime] FATAL: remote MemFree=%s MiB < required %s MiB (refusing to sync or launch Windows compiler)\n' \
+      "${PRE_MEM_MIB}" "${WIN_MIN_FREE_MIB}" >&2
+    exit 75
+  fi
+fi
+
 # ---- 6. Sync sources (tar over ssh; rsync is not available on the MSYS host) -------------------
 T_SYNC0=$(date +%s)
 "${SSH[@]}" "mkdir -p '${REMOTE_CACHE}' && rm -rf '${REMOTE_CACHE}/src.new' && mkdir -p '${REMOTE_CACHE}/src.new/closure-c'"
@@ -254,6 +266,7 @@ VARS_FILE="${WORK}/vars.env"
   printf 'LP2_H_SHA=%q\n' "${EXPECTED_LP2_H_SHA}"
   printf 'LP2_SHIM_SHA=%q\n' "${EXPECTED_LP2_SHIM_SHA}"
   printf 'BUILD_HOST=%q\n' "${REMOTE_HOST}"
+  printf 'WIN_MIN_FREE_MIB=%q\n' "${WIN_MIN_FREE_MIB}"
 } > "${VARS_FILE}"
 tar -C "${WORK}" -cf - vars.env | "${SSH[@]}" "tar -C '${REMOTE_CACHE}/src.new' -xmf -"
 
@@ -261,6 +274,14 @@ tar -C "${WORK}" -cf - vars.env | "${SSH[@]}" "tar -C '${REMOTE_CACHE}/src.new' 
 set -euo pipefail
 # shellcheck disable=SC1091
 source "${CACHE}/src.new/vars.env"
+if [[ "${WIN_MIN_FREE_MIB:-3072}" -gt 0 && -r /proc/meminfo ]]; then
+  mem_free_kb="$(awk '/^MemFree:/ {print $2; exit}' /proc/meminfo)"
+  mem_free_mib="$(( ${mem_free_kb:-0} / 1024 ))"
+  if [[ "${mem_free_mib}" -lt "${WIN_MIN_FREE_MIB}" ]]; then
+    echo "[remote] FATAL: MemFree=${mem_free_mib} MiB < required ${WIN_MIN_FREE_MIB} MiB (refusing to launch Windows compiler)" >&2
+    exit 1
+  fi
+fi
 export TC LEAN_CFLAGS
 CC="${TC}/bin/clang.exe"
 AR="${TC}/bin/llvm-ar.exe"

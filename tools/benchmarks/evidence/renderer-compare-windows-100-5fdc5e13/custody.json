@@ -1,0 +1,91 @@
+{
+  "schema": "lakeport.renderer-compare-public-custody/1",
+  "scope": "Unsigned local measurement/custody records; no independent measurement or publisher authenticity claim. Reused fixture, not a new build.",
+  "source_base": "5fdc5e1390291b23372d5479231d4bf2a2c27163",
+  "measurement": "one existing process; 100 paired samples/workload; fixed prior-first order; one warmup; diagnostic, not final statistical admission",
+  "input_files": {
+    "tailrec_stress_wasm.mjs": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-detach-sdk-stress-20261123/stress/tailrec_stress_wasm.mjs",
+      "sha256": "db95f75d73fd67baad347e177d3031ad279751f6bb531f9d71cf166ca444ee07",
+      "bytes": 69188
+    },
+    "tailrec_stress_wasm.wasm": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-detach-sdk-stress-20261123/stress/tailrec_stress_wasm.wasm",
+      "sha256": "2476ea1c9acc5b6ff78891540625c5139883a44f4dd336009e7d47c6b06faf69",
+      "bytes": 1804776
+    },
+    "run_wasm_tailrec.mjs": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-detach-sdk-stress-20261123/stress/run_wasm_tailrec.mjs",
+      "sha256": "1e8bd2ac992c52332ac29620b304ab0f355e5ba6da973a863d42fe757c659e0c",
+      "bytes": 375
+    },
+    "tailrec_stress_wasm.mjs.symbols": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-detach-sdk-stress-20261123/stress/tailrec_stress_wasm.mjs.symbols",
+      "sha256": "4e5b46bb11d641736f6dce7dd96b06b1176b15c05d917b2d9be5f0c585882f34",
+      "bytes": 369067
+    },
+    "RendererTailRecStress.w32.c": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-detach-sdk-stress-20261123/stress/RendererTailRecStress.w32.c",
+      "sha256": "26b48bc2dac64fa58d3fa1b0b33a251d682a207f9baf440445ff1f949207670d",
+      "bytes": 633593
+    },
+    "wasm_tailrec_driver.c": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-detach-sdk-stress-20261123/stress/wasm_tailrec_driver.c",
+      "sha256": "29cdbe68009349d04240158e5835c0dfd2fd1518078d86894568d668e2fbcb4c",
+      "bytes": 1044
+    },
+    "RendererTailRecStress.lean": {
+      "source": "/home/ubuntu/.t3/worktrees/lakeport/t3-4fa2784b/packages/lakeport-host/tests/RendererTailRecStress.lean",
+      "sha256": "f6fed89965e1ee1ab2d7ba6594f707f4b84961be4dfa54a8fb31ae02f8b6935b",
+      "bytes": 28600
+    },
+    "windows-job-guard-v3.ps1": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/current-windows-consumer-20261123/windows-job-guard-v3.ps1",
+      "sha256": "b25dc15cc9ec9ef36775b5a1f9494265feae97aeaf324481d294b1eb3fbc867a",
+      "bytes": 7803
+    },
+    "run.sh": {
+      "source": "/home/ubuntu/.cache/lakeport/tasks/renderer-compare-windows-20261124/run-v1/run.sh",
+      "sha256": "0e3628c24963eb83b36d4fa89e2e29d34342c27f9515e32f4e82c9717c03663e",
+      "bytes": 604
+    }
+  },
+  "original_result_sha256": "01ae5c8270b2d3538f1b0987c1f5ccad22421835189763e7d5833a4f90be7865",
+  "original_source_binding_sha256": "1c414b5d795032f773e3a1a31b076e9f3d2db4a9623a1ba76507dc95808d303d",
+  "node_before": {
+    "mem_free_kib": 5985608,
+    "path": "C:\\Program Files\\nodejs\\node.exe",
+    "sha256": "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9",
+    "disk_free_bytes": 88636846080,
+    "version": "v24.22.2"
+  },
+  "node_after": {
+    "mem_free_kib": 5979432,
+    "path": "C:\\Program Files\\nodejs\\node.exe",
+    "sha256": "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9",
+    "disk_free_bytes": 88638218240,
+    "version": "v24.22.2"
+  },
+  "job": {
+    "observed_pids": 13,
+    "job_memory_limit_bytes": 3221225472,
+    "rss_limit_mib": 3072,
+    "peak_observed_job_rss_bytes": 75599872,
+    "wall_s": 159.13773319999999,
+    "command_sha256": "0e3628c24963eb83b36d4fa89e2e29d34342c27f9515e32f4e82c9717c03663e",
+    "reason": null,
+    "peak_job_private_commit_bytes": 93282304,
+    "schema": "lakeport.windows-owned-job/1",
+    "exit_code": 0,
+    "kill_on_job_close": true
+  },
+  "job_samples": {
+    "count": 148,
+    "min_mem_free_kib": 5917216,
+    "min_disk_free_bytes": 88637509632
+  },
+  "raw_job_receipt_sha256": "36adbdb45bc3e393998ddce26b6e5602b8776da23bd1522be90fbe99e8d89b30",
+  "raw_stdout_sha256": "a782e3771c6920270ce304813bd767a35b2f8ee21efa22b809564c9182b7d9cb",
+  "summary_sha256": "a1ec878038ade4e85aad562332e2995f58b35ea11b6b02d60e2500fce2cb6031",
+  "compressed_stdout_sha256": "6c4261707776d7f353db75ba3ef0fe5b0786d0247367cfe04c53055ef34bb90b"
+}

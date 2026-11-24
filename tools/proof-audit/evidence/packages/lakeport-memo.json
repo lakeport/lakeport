@@ -1,0 +1,426 @@
+{
+  "schema": "lakeport.proof-audit.package-receipt/1",
+  "generated_at_utc": "2026-11-22T21:22:55.613672+00:00",
+  "package": "lakeport-memo",
+  "in_doc263_historical_28": true,
+  "toolchain": {
+    "lean_version": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+    "lean_sha256": "bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38",
+    "leanexport_sha256": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074"
+  },
+  "sandbox": {
+    "exists": true,
+    "path": "/usr/bin/bwrap",
+    "sandbox_usable": false,
+    "status": "unavailable_host_apparmor_userns",
+    "probe_unshare_user_rc": 1,
+    "probe_unshare_user_stderr": "bwrap: setting up uid map: Permission denied",
+    "probe_unshare_net_rc": 1,
+    "probe_unshare_net_stderr": "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted",
+    "apparmor_restrict_unprivileged_userns": "1"
+  },
+  "scope_caveat": "Independent logical kernel replay verifies Lean proof terms and axiom closures only; it does NOT verify C/Wasm runtime conformance or FFI/extern/implemented_by implementations.",
+  "modules_targeted": 21,
+  "modules_compiled_ok": 21,
+  "modules_failed": [],
+  "skipped_non_theorem_cli_modules_count": 0,
+  "elaborated_theorem_infos_total": 465,
+  "non_helper_theorems_total": 112,
+  "non_helper_public_theorems": 108,
+  "non_helper_private_theorems": 4,
+  "permitted_axioms_policy": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "union_axioms_kernel_walk": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "extra_axiom_theorems_kernel_walk": {},
+  "local_axioms_declared": {},
+  "local_opaques_declared": {},
+  "user_non_safe_defs": {},
+  "m7_source_trust_inventory": {},
+  "kernel_compile_and_axiom_ok": true,
+  "replay": {
+    "bundle_id": "pkg_lakeport_memo",
+    "root_module": "AuditRoot_lakeport_memo",
+    "export_ok": true,
+    "export_path": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_memo.ndjson",
+    "export_kept_on_disk": false,
+    "export_bytes": 21970994,
+    "export_sha256": "4afb3d0bf44aeab5348626583de281a50135f1dc9c30bdb894b95addfe09b6b6",
+    "leanexport_sha256": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+    "export_wall_s": 3.768,
+    "export_peak_rss_mb": 1007.1,
+    "ndjson_analysis_wall_s": 2.474,
+    "ndjson_meta": {
+      "exporter": {
+        "name": "lean4export",
+        "version": "3.1.0"
+      },
+      "format": {
+        "version": "3.1.0"
+      },
+      "lean": {
+        "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+        "version": "4.35.0"
+      }
+    },
+    "ndjson_counts": {
+      "declarations_records": 3000,
+      "axioms_in_export": 3,
+      "theorems_in_export": 1649,
+      "defs_in_export": 1216,
+      "opaques_in_export": 2,
+      "quots_in_export": 4,
+      "inductives_in_export": 127,
+      "expressions_in_export": 380122
+    },
+    "ndjson_all_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "ndjson_extra_axioms": [],
+    "ndjson_unsafe_decls": [],
+    "ndjson_missing_subjects": [],
+    "ndjson_forbidden_axiom_subjects": {},
+    "ndjson_union_subject_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "ndjson_policy_ok": true,
+    "subjects_count": 112,
+    "kernels": {
+      "leanchecker": {
+        "ok": true,
+        "rc": 0,
+        "killed_reason": null,
+        "wall_s": 4.677,
+        "peak_rss_mb": 154.2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "leanchecker-paranoid": {
+        "ok": true,
+        "rc": 0,
+        "killed_reason": null,
+        "wall_s": 5.747,
+        "peak_rss_mb": 154.2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "lean4lean": {
+        "ok": true,
+        "rc": 0,
+        "killed_reason": null,
+        "wall_s": 5.575,
+        "peak_rss_mb": 154.2,
+        "stdout": "checked 2997 declarations",
+        "stderr": ""
+      },
+      "nanoda_bin": {
+        "ok": true,
+        "rc": 0,
+        "killed_reason": null,
+        "wall_s": 3.176,
+        "peak_rss_mb": 154.2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "con-leche": {
+        "ok": true,
+        "rc": 0,
+        "killed_reason": null,
+        "wall_s": 5.909,
+        "peak_rss_mb": 154.2,
+        "stdout": "con-leche: accepted 3000 declarations (--verified)",
+        "stderr": ""
+      },
+      "con-ron": {
+        "ok": true,
+        "rc": 0,
+        "killed_reason": null,
+        "wall_s": 3.171,
+        "peak_rss_mb": 173.9,
+        "stdout": "con-ron: accepted 3000 declarations (--verified)",
+        "stderr": ""
+      }
+    },
+    "all_kernels_ok": true
+  },
+  "modules": [
+    {
+      "module": "LakeportMemo.BoundedAudit",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedAudit.lean",
+      "source_sha256": "244c29f4cb2ba0c8f99b1949da3be4b3ee76c32391647cbc22400e43994ca1a8",
+      "olean_sha256": "372e625af93adec3a6326510fc7e010a62850e8b64c97d478ce16e2ad8b4d8fb",
+      "elaborated_theorems": 0,
+      "non_helper_public_theorems": 0,
+      "non_helper_private_theorems": 0,
+      "union_axioms": []
+    },
+    {
+      "module": "LakeportMemo.BoundedData",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedData.lean",
+      "source_sha256": "c121e72f759a4dc0ccdfa731531af8fd5c8d4ca7978c29691f8b57b3e9f0a75d",
+      "olean_sha256": "cbf9d7d4f9ea4cd0938b414f842978d585f464cf5b323141af5e5ef44a212de9",
+      "elaborated_theorems": 8,
+      "non_helper_public_theorems": 1,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedEvaluator",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedEvaluator.lean",
+      "source_sha256": "37209c0165c323bedc1375b839740e098a13a8caea05c4a7aaa1fbbf2d406d25",
+      "olean_sha256": "bc4e1e469def5b4a8110b15a97db647e6a85a356ae367d5ca77d28a81fa8cd8c",
+      "elaborated_theorems": 27,
+      "non_helper_public_theorems": 0,
+      "non_helper_private_theorems": 2,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedInvariant",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedInvariant.lean",
+      "source_sha256": "cc8a5c938bb79b09df50010737158c1ae4d660f94373c6ad20d17382f7c06060",
+      "olean_sha256": "1ca249b81b9776558bfb946b4774a3086a2567d63968d77999df47220b57abb5",
+      "elaborated_theorems": 16,
+      "non_helper_public_theorems": 6,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedPolicy",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedPolicy.lean",
+      "source_sha256": "b22bada01bdb7b75fd4f8d2048422139c39b435704b5923e0ca747ca30c32c80",
+      "olean_sha256": "5b520e27ae80ec0abe54955177d43b8d6df701ce64827cf71e11c675ef1f1a24",
+      "elaborated_theorems": 61,
+      "non_helper_public_theorems": 32,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedRefinement",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedRefinement.lean",
+      "source_sha256": "84f36fbd37f32e777e6499872c74cfd045a9912b9a0008dd9baefe5680934837",
+      "olean_sha256": "c12c5b61730069c8d52de90078d73c94af340921b78c022651bce4be21a0d05d",
+      "elaborated_theorems": 4,
+      "non_helper_public_theorems": 2,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedTargetData",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedTargetData.lean",
+      "source_sha256": "b5ebfe1d04833ad2a7fc338181375f112d8697d95a7d8debed680bd727102b30",
+      "olean_sha256": "9a22bf20ccf8aa90bbc6e9c580f3cf8571d59b6a000a589cc5b0ab06730ca785",
+      "elaborated_theorems": 2,
+      "non_helper_public_theorems": 0,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedTargets",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedTargets.lean",
+      "source_sha256": "453c5bb47761360f8a697a1c0c16286657659e7035b12152d1dcc101694f9059",
+      "olean_sha256": "38420d046f0a6bdfa850308defa97cb6a808f4435570e41ff5c3d1f77217a25e",
+      "elaborated_theorems": 19,
+      "non_helper_public_theorems": 7,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.BoundedWeight",
+      "path": "packages/lakeport-memo/LakeportMemo/BoundedWeight.lean",
+      "source_sha256": "a9959ae4d917a306744e6e9d5c35f2af5b7854408ce943a40628768f8a3d4ab7",
+      "olean_sha256": "a8917eafe287a3679ccda63c131ca2d4b20caee3490998fed0e13801ec7d4d18",
+      "elaborated_theorems": 126,
+      "non_helper_public_theorems": 13,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Certificate",
+      "path": "packages/lakeport-memo/LakeportMemo/Certificate.lean",
+      "source_sha256": "02642b7f482bc4792fb218758650083379bfb8164d3ef31d8d63a05f8df18f66",
+      "olean_sha256": "3d2fdaebfbfabd354f4452fb50dfef403e0714e148592aa97e6cc502dab38eda",
+      "elaborated_theorems": 30,
+      "non_helper_public_theorems": 13,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Composition",
+      "path": "packages/lakeport-memo/LakeportMemo/Composition.lean",
+      "source_sha256": "babe25eebd1dce08987f5efd10299f83d79ab3afdcbbedc94cd987e1f2547976",
+      "olean_sha256": "ecab2125abdcf958cf364be3a4513d06ed23e97c6ea45602de8c570fb0954f0f",
+      "elaborated_theorems": 16,
+      "non_helper_public_theorems": 6,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Evaluator",
+      "path": "packages/lakeport-memo/LakeportMemo/Evaluator.lean",
+      "source_sha256": "994d91cf878b4ccd74f5ebba834c7680f97631425ec0cdf91378d7d18a74eb25",
+      "olean_sha256": "3a79076065fbb61bf6cf6add72483c3b13e40493b4b3a3197cf41f9a439e5f44",
+      "elaborated_theorems": 52,
+      "non_helper_public_theorems": 1,
+      "non_helper_private_theorems": 2,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Footprint",
+      "path": "packages/lakeport-memo/LakeportMemo/Footprint.lean",
+      "source_sha256": "c1187e21ad7c70b15b8a469ec83fb55d46aa8d2a4330edf3731c7e143f46b1ea",
+      "olean_sha256": "34bc5db997fa6af07e19f8bc695dbbb57f897ed665629abc9228dcd9d14144ad",
+      "elaborated_theorems": 3,
+      "non_helper_public_theorems": 3,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Rebase",
+      "path": "packages/lakeport-memo/LakeportMemo/Rebase.lean",
+      "source_sha256": "c14364f1f749f2e019df14ad1d86f78b7b6377f81b132641b8727e39d672d63a",
+      "olean_sha256": "880271d94155dda8afbff6a98481b7705d30d4d6721383b6b62a82922ce30b4b",
+      "elaborated_theorems": 26,
+      "non_helper_public_theorems": 4,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.RebaseAudit",
+      "path": "packages/lakeport-memo/LakeportMemo/RebaseAudit.lean",
+      "source_sha256": "cd54bfb92b860a06917f145c3f69954295d2901cd71aeb94055b7877ba345479",
+      "olean_sha256": "4d9add638b869d96a51f21abcfdc11e4da43e48dc7053c0c438b6370a218253a",
+      "elaborated_theorems": 0,
+      "non_helper_public_theorems": 0,
+      "non_helper_private_theorems": 0,
+      "union_axioms": []
+    },
+    {
+      "module": "LakeportMemo.RebaseCache",
+      "path": "packages/lakeport-memo/LakeportMemo/RebaseCache.lean",
+      "source_sha256": "e75fdb944ccfdb11a1334afbcc2b8196340e83356197759e3759c9325e9fc949",
+      "olean_sha256": "d4d6e8259768da3b9d5a86b9d8770d5a0a373f2f28a655f8b4a150ba13616c23",
+      "elaborated_theorems": 10,
+      "non_helper_public_theorems": 8,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.RebaseData",
+      "path": "packages/lakeport-memo/LakeportMemo/RebaseData.lean",
+      "source_sha256": "ad6b13dd3361bbe85dd7a5cc5c053a278458264d0a5142b2e8b3f4b3e4063682",
+      "olean_sha256": "72b0e3bcfb14e5b21423a585f61f9d57699c05de17489a9f6a629c27919ec5c6",
+      "elaborated_theorems": 9,
+      "non_helper_public_theorems": 2,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.RebaseFrame",
+      "path": "packages/lakeport-memo/LakeportMemo/RebaseFrame.lean",
+      "source_sha256": "a2189d18b60e982095746c40b1eeb85802767d5f1d24da7b3d37ee816c1d3a8f",
+      "olean_sha256": "619570306a69f526f7ffb4cd852fda3cc45966b14f3ea67b20e1409760b9e379",
+      "elaborated_theorems": 15,
+      "non_helper_public_theorems": 3,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Refinement",
+      "path": "packages/lakeport-memo/LakeportMemo/Refinement.lean",
+      "source_sha256": "35e37bf4a0de02360f65b9894b88e1b756ea81be3ea5fead06872cbfafd46992",
+      "olean_sha256": "b2f8b89e3c02da761a232a17fe293f7b590521d434ac5f155610e336c0dc5549",
+      "elaborated_theorems": 21,
+      "non_helper_public_theorems": 6,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo.Targets",
+      "path": "packages/lakeport-memo/LakeportMemo/Targets.lean",
+      "source_sha256": "1905cc9403368228c2b8ccd7ff84323f9993566f7ee8116dd0c95e88a48fa1c6",
+      "olean_sha256": "50dd94d246ad54196766199600b2403d3ba0554ba0f0cfa7850450b6ff99881e",
+      "elaborated_theorems": 20,
+      "non_helper_public_theorems": 1,
+      "non_helper_private_theorems": 0,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportMemo",
+      "path": "packages/lakeport-memo/LakeportMemo.lean",
+      "source_sha256": "692ab43c2874efeb33f7f28e765d35ee4788f9dcd19d1ff10ea3faf79766dc0b",
+      "olean_sha256": "cfdce75747cf106a6e6f64ed8411b9086e4a8ac7f1343bb84dc91dd9f30ee555",
+      "elaborated_theorems": 0,
+      "non_helper_public_theorems": 0,
+      "non_helper_private_theorems": 0,
+      "union_axioms": []
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import Init.Data.List.Perm
 import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
@@ -119,11 +120,1193 @@ def parseArgs (args : List String) : Except String SetupOptions := do
   let finalTargets := if opts.targets.isEmpty then #["web"] else opts.targets
   return { opts with targets := finalTargets }
 
-/-! ## Safe Staging, Download, Checksum & Tarball Helpers -/
+/-! ## Shared Versioned Runtime-Bundle Contract (Embedded JSON) -/
 
-private def ensureDiskBacked (p : System.FilePath) : IO Unit := do
-  if p.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"Refusing to use /dev/shm path for toolchain cache: {p}"
+/-- Single versioned contract JSON shared between `Setup.lean` and `scripts/release/package-cli.sh`. -/
+def embeddedRuntimeBundleContractJson : String :=
+  include_str "runtime-bundle-contract.json"
+
+structure RuntimeBundleContract where
+  contractSchema : String
+  bundleSchema : String
+  supportedSchemas : Array String
+  legacySchemas : Array String
+  releaseRepository : String
+  defaultReleaseBaseUrl : String
+  assetPrefix : String
+  assetSuffix : String
+  checksumsFilename : String
+  supportedTargets : Array String
+  pinLean : String
+  pinLeanToolchain : String
+  pinEmsdk : String
+  pinTailwind : String
+  capabilities : Array String
+  allowedTopLevelDirs : Array String
+  allowedTopLevelFiles : Array String
+  requiredFiles : Array String
+  requiredArchiveFiles : Array String
+  requiredWebrtPins : Array (String × String)
+  requiredClosureRoots : Array String
+  requiredSdkPackages : Array String
+  requiredNonEmptyPrefixes : Array String
+  deriving Repr, Inhabited, BEq
+
+def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContract := do
+  let j ← Lean.Json.parse raw
+  let getStr (obj : Lean.Json) (k : String) : Except String String :=
+    obj.getObjValAs? String k
+  let getStrArr (obj : Lean.Json) (k : String) : Except String (Array String) :=
+    obj.getObjValAs? (Array String) k
+  let pinsObj ← j.getObjVal? "pins"
+  let webrtPinsObj ← j.getObjVal? "required_webrt_pins"
+  let mut webrtPins : Array (String × String) := #[]
+  for (k, v) in jsonObjToArray webrtPinsObj do
+    match v.getStr? with
+    | .ok s => webrtPins := webrtPins.push (k, s.toLower)
+    | .error e => throw s!"required_webrt_pins[{k}]: {e}"
+  return {
+    contractSchema := ← getStr j "contract_schema"
+    bundleSchema := ← getStr j "bundle_schema"
+    supportedSchemas := ← getStrArr j "supported_schemas"
+    legacySchemas := ← getStrArr j "legacy_schemas"
+    releaseRepository := ← getStr j "release_repository"
+    defaultReleaseBaseUrl := ← getStr j "default_release_base_url"
+    assetPrefix := ← getStr j "asset_prefix"
+    assetSuffix := ← getStr j "asset_suffix"
+    checksumsFilename := ← getStr j "checksums_filename"
+    supportedTargets := ← getStrArr j "supported_targets"
+    pinLean := ← getStr pinsObj "lean"
+    pinLeanToolchain := ← getStr pinsObj "leanToolchain"
+    pinEmsdk := ← getStr pinsObj "emsdk"
+    pinTailwind := ← getStr pinsObj "tailwind"
+    capabilities := ← getStrArr j "capabilities"
+    allowedTopLevelDirs := ← getStrArr j "allowed_top_level_dirs"
+    allowedTopLevelFiles := ← getStrArr j "allowed_top_level_files"
+    requiredFiles := ← getStrArr j "required_files"
+    requiredArchiveFiles := ← getStrArr j "required_archive_files"
+    requiredWebrtPins := webrtPins
+    requiredClosureRoots := ← getStrArr j "required_closure_roots"
+    requiredSdkPackages := ← getStrArr j "required_sdk_packages"
+    requiredNonEmptyPrefixes := ← getStrArr j "required_non_empty_prefixes"
+  }
+
+def loadEmbeddedContract : Except String RuntimeBundleContract :=
+  parseRuntimeBundleContract embeddedRuntimeBundleContractJson
+
+/-! ## Pure Validation & Release-Resolution Decision Functions (Kernel-Provable) -/
+
+def pureIsWs (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+def pureIsWsByte (b : UInt8) : Bool :=
+  b == 32 || b == 9 || b == 10 || b == 13
+
+def pureTrim (s : String) : String :=
+  let bs := s.toByteArray
+  if bs.size == 0 then s
+  else if !pureIsWsByte (bs.get! 0) && !pureIsWsByte (bs.get! (bs.size - 1)) then s
+  else String.ofList (((s.toList.dropWhile pureIsWs).reverse.dropWhile pureIsWs).reverse)
+
+def pureDrop (s : String) (n : Nat) : String :=
+  String.ofList (s.toList.drop n)
+
+def pureTake (s : String) (n : Nat) : String :=
+  String.ofList (s.toList.take n)
+
+def pureToLower (s : String) : String :=
+  if s.toByteArray.data.toList.all (fun b => !(b >= 65 && b <= 90)) then s
+  else
+    String.ofList (s.toList.map fun c =>
+      if c >= 'A' && c <= 'Z' then Char.ofNat (c.toNat + 32) else c)
+
+def listHasPrefix : List Char → List Char → Bool
+  | _, [] => true
+  | [], _ :: _ => false
+  | x :: xs, y :: ys => x == y && listHasPrefix xs ys
+
+def listHasPrefixBytes : List UInt8 → List UInt8 → Bool
+  | _, [] => true
+  | [], _ :: _ => false
+  | x :: xs, y :: ys => x == y && listHasPrefixBytes xs ys
+
+def bytesMatchAtAux (hay needle : ByteArray) (offset : Nat) : Nat → Nat → Bool
+  | 0, _ => true
+  | fuel + 1, i =>
+    if hay.get! (offset + i) == needle.get! i then
+      bytesMatchAtAux hay needle offset fuel (i + 1)
+    else
+      false
+
+def pureStartsWith (s pfx : String) : Bool :=
+  listHasPrefixBytes s.toByteArray.data.toList pfx.toByteArray.data.toList
+
+def pureEndsWith (s sfx : String) : Bool :=
+  let hb := s.toByteArray
+  let sb := sfx.toByteArray
+  if sb.size > hb.size then false
+  else bytesMatchAtAux hb sb (hb.size - sb.size) sb.size 0
+
+private def pureBytesToStr (bs : List UInt8) : String :=
+  match String.fromUTF8? (ByteArray.mk bs.toArray) with
+  | some s => s
+  | none => ""
+
+private def pureSplitByteAux (sep : UInt8) : List UInt8 → List UInt8 → List String
+  | [], cur => [pureBytesToStr cur.reverse]
+  | b :: bs, cur =>
+    if b == sep then
+      pureBytesToStr cur.reverse :: pureSplitByteAux sep bs []
+    else
+      pureSplitByteAux sep bs (b :: cur)
+
+def pureSplitCharAux (sep : Char) : List Char → List Char → List String
+  | [], cur => [String.ofList cur.reverse]
+  | c :: cs, cur =>
+    if c == sep then
+      String.ofList cur.reverse :: pureSplitCharAux sep cs []
+    else
+      pureSplitCharAux sep cs (c :: cur)
+
+def pureSplitChar (s : String) (sep : Char) : List String :=
+  if sep.toNat < 128 then
+    pureSplitByteAux (UInt8.ofNat sep.toNat) s.toByteArray.data.toList []
+  else
+    pureSplitCharAux sep s.toList []
+
+def listCharLt : List Char → List Char → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys =>
+    if x == y then listCharLt xs ys else x.toNat < y.toNat
+
+def listByteLt : List UInt8 → List UInt8 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys =>
+    if x == y then listByteLt xs ys else x.toNat < y.toNat
+
+def pureStrLt (a b : String) : Bool :=
+  listByteLt a.toByteArray.data.toList b.toByteArray.data.toList
+
+def pureDropRightWhile (s : String) (p : Char → Bool) : String :=
+  String.ofList ((s.toList.reverse.dropWhile p).reverse)
+
+def pureContains [BEq α] (xs : Array α) (x : α) : Bool :=
+  xs.toList.any (· == x)
+
+def pureMergeByAux {α : Type} (lt : α → α → Bool) : Nat → List α → List α → List α
+  | 0, xs, ys => xs ++ ys
+  | _ + 1, [], ys => ys
+  | _ + 1, xs, [] => xs
+  | fuel + 1, x :: xs, y :: ys =>
+    if lt x y then x :: pureMergeByAux lt fuel xs (y :: ys)
+    else y :: pureMergeByAux lt fuel (x :: xs) ys
+
+def pureSplitHalf {α : Type} : List α → List α × List α
+  | [] => ([], [])
+  | [x] => ([x], [])
+  | x :: y :: rest =>
+    let (a, b) := pureSplitHalf rest
+    (x :: a, y :: b)
+
+def pureMergeSortFuel {α : Type} (lt : α → α → Bool) : Nat → List α → List α
+  | 0, xs => xs
+  | _ + 1, [] => []
+  | _ + 1, [x] => [x]
+  | fuel + 1, xs =>
+    let (a, b) := pureSplitHalf xs
+    let sa := pureMergeSortFuel lt fuel a
+    let sb := pureMergeSortFuel lt fuel b
+    pureMergeByAux lt (sa.length + sb.length) sa sb
+
+def pureMergeSort {α : Type} (lt : α → α → Bool) (xs : Array α) : Array α :=
+  (pureMergeSortFuel lt (xs.size + 1) xs.toList).toArray
+
+def pureSortedLookupAux (sorted : Array (String × String)) (key : String) : Nat → Nat → Nat → Option String
+  | 0, _, _ => none
+  | fuel + 1, lo, hi =>
+    if lo >= hi then none
+    else
+      let mid := (lo + hi) / 2
+      let (k, v) := sorted[mid]!
+      if k == key then some v
+      else if pureStrLt k key then pureSortedLookupAux sorted key fuel (mid + 1) hi
+      else pureSortedLookupAux sorted key fuel lo mid
+
+def pureSortedLookup (sorted : Array (String × String)) (key : String) : Option String :=
+  pureSortedLookupAux sorted key (sorted.size + 1) 0 sorted.size
+
+def listHasDupKey : List (String × String) → Option String
+  | [] => none
+  | [_] => none
+  | (k1, _) :: (k2, v2) :: rest =>
+    if k1 == k2 then some k1 else listHasDupKey ((k2, v2) :: rest)
+
+def listHasDupStr : List String → Option String
+  | [] => none
+  | [_] => none
+  | a :: b :: rest =>
+    if a == b then some a else listHasDupStr (b :: rest)
+
+def pureHasDuplicateSortedKeys (sorted : Array (String × String)) : Option String :=
+  listHasDupKey sorted.toList
+
+def isHexChar (c : Char) : Bool :=
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+def isHexByte (b : UInt8) : Bool :=
+  (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+
+def isValidHex64 (s : String) : Bool :=
+  let bs := s.toByteArray.data.toList
+  bs.length == 64 && bs.all isHexByte && bs.any (fun b => b != 48)
+
+def isAsciiAlphaNum (c : Char) : Bool :=
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+def isAllowedVersionChar (c : Char) : Bool :=
+  isAsciiAlphaNum c || c == '.' || c == '-' || c == '_' || c == '+'
+
+def hasControlOrWhitespace (s : String) : Bool :=
+  s.toByteArray.data.toList.any fun b => b < 33 || b == 127
+
+def hasDoubleDot : List Char → Bool
+  | '.' :: '.' :: _ => true
+  | _ :: rest => hasDoubleDot rest
+  | [] => false
+
+def hasSchemeSepChars : List Char → Bool
+  | ':' :: '/' :: '/' :: _ => true
+  | _ :: rest => hasSchemeSepChars rest
+  | [] => false
+
+/-- Validate a release version token (`"latest"` or strict ASCII release/version identifier).
+    Rejects path traversal, slashes, query/fragment/percent injection, whitespace, and control bytes. -/
+def validateVersionToken (raw : String) : Except String String :=
+  let cs := raw.toList
+  match cs with
+  | [] => .error "release version must not be empty"
+  | c0 :: _ =>
+    if cs.length > 128 then
+      .error s!"release version exceeds maximum length (128): '{raw}'"
+    else if !isAsciiAlphaNum c0 then
+      .error s!"release version must start with an ASCII letter or digit: '{raw}'"
+    else if !cs.all isAllowedVersionChar then
+      .error s!"release version contains disallowed characters: '{raw}'"
+    else if hasDoubleDot cs then
+      .error s!"release version must not contain '..': '{raw}'"
+    else
+      .ok raw
+
+inductive ReleaseBaseKind where
+  | githubReleases
+  | httpMirror
+  | localDir
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure ReleaseBaseSpec where
+  kind : ReleaseBaseKind
+  normalizedBase : String
+  normalizedFromLegacy : Bool := false
+  deriving Repr, Inhabited, BEq
+
+def stripTrailingSlashes (s : String) : String :=
+  let trimmed := pureDropRightWhile s (· == '/')
+  if trimmed.isEmpty && pureStartsWith s "/" then "/" else trimmed
+
+def containsSchemeSep (s : String) : Bool :=
+  hasSchemeSepChars s.toList
+
+/-- Normalize a release base URL or local directory path.
+    - Canonical GitHub releases base: `.../releases`
+    - Legacy GitHub override: `.../releases/download` -> normalized to `.../releases`
+    - Generic HTTP(S) mirror: `http(s)://...`
+    - Local mirror: `file:///...` or plain directory path
+    Rejects unsupported URL schemes, query/fragment injection, control chars, and whitespace. -/
+def normalizeReleaseBaseUrl (rawBase : String) : Except String ReleaseBaseSpec :=
+  let trimmed := pureTrim rawBase
+  if trimmed.isEmpty then
+    .error "release base URL must not be empty"
+  else if hasControlOrWhitespace trimmed then
+    .error s!"release base URL contains whitespace or control characters: '{trimmed}'"
+  else if trimmed.toList.any (fun c => c == '?' || c == '#') then
+    .error s!"release base URL must not contain query or fragment characters: '{trimmed}'"
+  else if pureStartsWith trimmed "file://" then
+    let localPart := pureDrop trimmed 7
+    if localPart.isEmpty then
+      .error "file:// release base URL must specify a directory path"
+    else
+      .ok { kind := .localDir, normalizedBase := stripTrailingSlashes localPart, normalizedFromLegacy := false }
+  else if pureStartsWith trimmed "http://" || pureStartsWith trimmed "https://" then
+    let schemeLen := if pureStartsWith trimmed "https://" then 8 else 7
+    let afterScheme := pureDrop trimmed schemeLen
+    let clean := stripTrailingSlashes trimmed
+    if afterScheme.isEmpty || pureStartsWith afterScheme "/" || clean.toList.length <= schemeLen then
+      .error s!"release base URL is missing host: '{trimmed}'"
+    else if (pureSplitChar afterScheme '/').any (· == "..") then
+      .error s!"release base URL must not contain '..' path traversal: '{trimmed}'"
+    else if pureEndsWith clean "/releases/download" then
+      let stripped := pureTake clean (clean.toList.length - 9)
+      .ok { kind := .githubReleases, normalizedBase := stripped, normalizedFromLegacy := true }
+    else if pureEndsWith clean "/releases/latest/download" then
+      let stripped := pureTake clean (clean.toList.length - 16)
+      .ok { kind := .githubReleases, normalizedBase := stripped, normalizedFromLegacy := true }
+    else if pureEndsWith clean "/releases" then
+      .ok { kind := .githubReleases, normalizedBase := clean, normalizedFromLegacy := false }
+    else
+      .ok { kind := .httpMirror, normalizedBase := clean, normalizedFromLegacy := false }
+  else if containsSchemeSep trimmed then
+    .error s!"unsupported release base URL scheme (only https://, http://, file://, or local dir allowed): '{trimmed}'"
+  else
+    .ok { kind := .localDir, normalizedBase := stripTrailingSlashes trimmed, normalizedFromLegacy := false }
+
+structure ReleasePlan where
+  baseSpec : ReleaseBaseSpec
+  requestedVersion : String
+  target : String
+  checksumsUrls : Array String
+  assetHint : String
+  deriving Repr, Inhabited, BEq
+
+def versionRawAndTag (ver : String) : String × String :=
+  if pureStartsWith ver "v" && ver.toList.length > 1 then
+    (pureDrop ver 1, ver)
+  else
+    (ver, "v" ++ ver)
+
+def pushUnique (xs : Array String) (x : String) : Array String :=
+  if pureContains xs x then xs else xs.push x
+
+/-- Build the deterministic checksums discovery plan for `latest` or an explicit version.
+    Never invents a nonexistent unversioned `lakeport-runtime-<target>.tar.gz` filename. -/
+def planRuntimeRelease (contract : RuntimeBundleContract)
+    (rawBaseOpt rawVerOpt : Option String) (target : String) : Except String ReleasePlan := do
+  if !pureContains contract.supportedTargets target then
+    throw s!"unsupported runtime bundle target '{target}'"
+  let baseRaw := match rawBaseOpt with
+    | some b => if (pureTrim b).isEmpty then contract.defaultReleaseBaseUrl else b
+    | none => contract.defaultReleaseBaseUrl
+  let verRaw := match rawVerOpt with
+    | some v => if (pureTrim v).isEmpty then "latest" else pureTrim v
+    | none => "latest"
+  let baseSpec ← normalizeReleaseBaseUrl baseRaw
+  let ver ← validateVersionToken verRaw
+  let sumsFile := contract.checksumsFilename
+  let assetHint :=
+    if ver == "latest" then
+      s!"{contract.assetPrefix}<version>-{target}{contract.assetSuffix}"
+    else
+      let (rawVer, _) := versionRawAndTag ver
+      s!"{contract.assetPrefix}{rawVer}-{target}{contract.assetSuffix}"
+  let checksumsUrls : Array String :=
+    match baseSpec.kind with
+    | .githubReleases =>
+      if ver == "latest" then
+        #[s!"{baseSpec.normalizedBase}/latest/download/{sumsFile}"]
+      else
+        let (_, tag) := versionRawAndTag ver
+        #[s!"{baseSpec.normalizedBase}/download/{tag}/{sumsFile}"]
+    | .httpMirror =>
+      if ver == "latest" then
+        #[s!"{baseSpec.normalizedBase}/latest/{sumsFile}"]
+      else
+        let (_, tag) := versionRawAndTag ver
+        #[s!"{baseSpec.normalizedBase}/{tag}/{sumsFile}"]
+    | .localDir =>
+      let b := baseSpec.normalizedBase
+      if ver == "latest" then
+        let c0 : Array String := #[]
+        let c1 :=
+          if pureEndsWith b "/releases" then
+            pushUnique (pushUnique (pushUnique c0 s!"file://{b}/latest/download/{sumsFile}") s!"file://{b}/latest/{sumsFile}") s!"file://{b}/{sumsFile}"
+          else if pureEndsWith b "/releases/download" then
+            let relBase := pureTake b (b.toList.length - 9)
+            pushUnique (pushUnique (pushUnique c0 s!"file://{relBase}/latest/download/{sumsFile}") s!"file://{b}/latest/{sumsFile}") s!"file://{b}/{sumsFile}"
+          else
+            pushUnique (pushUnique (pushUnique c0 s!"file://{b}/{sumsFile}") s!"file://{b}/latest/download/{sumsFile}") s!"file://{b}/latest/{sumsFile}"
+        c1
+      else
+        let (rawVer, tag) := versionRawAndTag ver
+        let c0 : Array String := #[]
+        let c1 :=
+          if pureEndsWith b "/releases" then
+            let a := pushUnique c0 s!"file://{b}/download/{tag}/{sumsFile}"
+            let a := pushUnique a s!"file://{b}/download/{rawVer}/{sumsFile}"
+            let a := pushUnique a s!"file://{b}/{tag}/{sumsFile}"
+            let a := pushUnique a s!"file://{b}/{rawVer}/{sumsFile}"
+            pushUnique a s!"file://{b}/{sumsFile}"
+          else
+            let a := pushUnique c0 s!"file://{b}/download/{tag}/{sumsFile}"
+            let a := pushUnique a s!"file://{b}/{tag}/{sumsFile}"
+            let a := pushUnique a s!"file://{b}/{rawVer}/{sumsFile}"
+            pushUnique a s!"file://{b}/{sumsFile}"
+        c1
+  return {
+    baseSpec := baseSpec
+    requestedVersion := ver
+    target := target
+    checksumsUrls := checksumsUrls
+    assetHint := assetHint
+  }
+
+def isSafeBasename (name : String) : Bool :=
+  !name.isEmpty &&
+  !hasControlOrWhitespace name &&
+  !name.toList.any (fun c => c == '/' || c == '\\' || c == ':') &&
+  name != "." && name != ".."
+
+/-- Strictly parse `SHA256SUMS.txt`. Rejects any malformed line, invalid/zero hash,
+    path-traversing filename, or duplicate filename entry. -/
+def parseSha256SumsStrict (sumsText : String) : Except String (Array (String × String)) := do
+  let mut entries : Array (String × String) := #[]
+  let mut seen : Array String := #[]
+  let mut lineNo : Nat := 0
+  for rawLine in pureSplitChar sumsText '\n' do
+    lineNo := lineNo + 1
+    let noCr := if pureEndsWith rawLine "\r" then pureDropRightWhile rawLine (· == '\r') else rawLine
+    let line := pureTrim noCr
+    if line.isEmpty || pureStartsWith line "#" then
+      continue
+    let parts := (pureSplitChar line ' ').foldl (init := ([] : List String)) fun acc seg =>
+      acc ++ ((pureSplitChar seg '\t').filter (!·.isEmpty))
+    if parts.length != 2 then
+      throw s!"malformed SHA256SUMS line {lineNo}: expected '<sha256>  <filename>'"
+    let hash := pureToLower parts[0]!
+    if !isValidHex64 hash then
+      throw s!"invalid or placeholder SHA-256 on line {lineNo}: '{parts[0]!}'"
+    let rawName := parts[1]!
+    let strippedStar := if pureStartsWith rawName "*" then pureDrop rawName 1 else rawName
+    let cleaned := if pureStartsWith strippedStar "./" then pureDrop strippedStar 2 else strippedStar
+    if !isSafeBasename cleaned then
+      throw s!"unsafe or invalid asset filename on SHA256SUMS line {lineNo}: '{rawName}'"
+    if pureContains seen cleaned then
+      throw s!"duplicate SHA256SUMS entry for '{cleaned}' on line {lineNo}"
+    seen := seen.push cleaned
+    entries := entries.push (cleaned, hash)
+  if entries.isEmpty then
+    throw "SHA256SUMS.txt contains no checksum entries"
+  return entries
+
+structure ResolvedChecksumEntry where
+  assetName : String
+  resolvedVersion : String
+  sha256 : String
+  deriving Repr, Inhabited, BEq
+
+/-- Resolve the unique versioned runtime bundle asset from strict-parsed `SHA256SUMS.txt`.
+    Rejects unversioned names, missing matches, malformed checksums, and ambiguous duplicates. -/
+def resolveRuntimeChecksumEntry (contract : RuntimeBundleContract)
+    (sumsText : String) (target : String) (requestedVersion : String) :
+    Except String ResolvedChecksumEntry := do
+  if !pureContains contract.supportedTargets target then
+    throw s!"unsupported runtime target '{target}'"
+  let reqVer ← validateVersionToken requestedVersion
+  let entries ← parseSha256SumsStrict sumsText
+  let pfx := contract.assetPrefix
+  let sfx := s!"-{target}{contract.assetSuffix}"
+  let pfxLen := pfx.toList.length
+  let sfxLen := sfx.toList.length
+  let mut matched : Array ResolvedChecksumEntry := #[]
+  for (name, hash) in entries.toList do
+    let nameLen := name.toList.length
+    if pureStartsWith name pfx && pureEndsWith name sfx && nameLen > pfxLen + sfxLen then
+      let verPart := pureTake (pureDrop name pfxLen) (nameLen - pfxLen - sfxLen)
+      match validateVersionToken verPart with
+      | .error _ =>
+        throw s!"SHA256SUMS.txt contains runtime asset with invalid version token: '{name}'"
+      | .ok validVer =>
+        if validVer == "latest" then
+          throw s!"SHA256SUMS.txt contains disallowed 'latest' versioned runtime asset: '{name}'"
+        let matchesReq :=
+          if reqVer == "latest" then true
+          else
+            let (rawReq, tagReq) := versionRawAndTag reqVer
+            validVer == rawReq || validVer == tagReq
+        if matchesReq then
+          matched := matched.push { assetName := name, resolvedVersion := validVer, sha256 := hash }
+  if matched.isEmpty then
+    throw s!"SHA256SUMS.txt does not list a versioned runtime bundle matching '{pfx}<version>{sfx}' for version '{reqVer}'"
+  if matched.size > 1 then
+    let names := ", ".intercalate (matched.toList.map (·.assetName))
+    throw s!"SHA256SUMS.txt is ambiguous for target '{target}' version '{reqVer}': multiple matches ({names})"
+  return matched[0]!
+
+def lookupExactChecksumEntry (sumsText : String) (assetName : String) : Except String String := do
+  if !isSafeBasename assetName then
+    throw s!"invalid asset basename '{assetName}'"
+  let entries ← parseSha256SumsStrict sumsText
+  match entries.toList.find? (fun (n, _) => n == assetName) with
+  | some (_, hash) => return hash
+  | none => throw s!"SHA256SUMS.txt does not list '{assetName}'"
+
+/-! ## Pure Tar Entry & Bundle Layout Validation -/
+
+def isSafeRelPath (p : String) : Bool :=
+  let cs := p.toList
+  !cs.isEmpty &&
+  !(cs.any fun c => c.toNat < 32 || c.toNat == 127 || c == '\\') &&
+  !pureStartsWith p "/" &&
+  !(match cs with | _ :: ':' :: _ => true | _ => false) &&
+  (pureSplitChar p '/').all fun seg => !seg.isEmpty && seg != "." && seg != ".."
+
+def isAllowedBundleRelPath (contract : RuntimeBundleContract) (rel : String) (isDir : Bool) : Bool :=
+  if !isSafeRelPath rel then false
+  else
+    let segs := pureSplitChar rel '/'
+    match segs with
+    | [] => false
+    | [single] =>
+      if isDir then pureContains contract.allowedTopLevelDirs single
+      else pureContains contract.allowedTopLevelFiles single
+    | top :: _ =>
+      if !isDir && rel == "closure/receipt.json" then false
+      else pureContains contract.allowedTopLevelDirs top
+
+def isSafeTarModeChars (modeChars : List Char) : Bool :=
+  modeChars.length == 9 &&
+  modeChars.all fun c => c == '-' || c == 'r' || c == 'w' || c == 'x'
+
+def splitOutputLines (s : String) : Array String :=
+  let raw := pureSplitChar s '\n'
+  match raw.reverse with
+  | "" :: rest => rest.reverse.toArray
+  | _ => raw.toArray
+
+def normalizeTarMemberPath (rawName : String) (isDir : Bool) : Except String (Option String) := do
+  let cs := rawName.toList
+  if cs.isEmpty then
+    throw "empty tar member path rejected"
+  if cs.any fun c => c.toNat < 32 || c.toNat == 127 then
+    throw s!"tar member with control character rejected: '{rawName}'"
+  if cs.contains '\\' then
+    throw s!"tar member with backslash rejected: '{rawName}'"
+  if pureStartsWith rawName "/" then
+    throw s!"unsafe absolute tar member rejected: '{rawName}'"
+  match cs with
+  | _ :: ':' :: _ => throw s!"unsafe drive-prefixed tar member rejected: '{rawName}'"
+  | _ => pure ()
+  if isDir && (rawName == "." || rawName == "./") then
+    return none
+  let withoutDot := if pureStartsWith rawName "./" then pureDrop rawName 2 else rawName
+  if !isDir && pureEndsWith withoutDot "/" then
+    throw s!"regular tar file ends with '/': '{rawName}'"
+  let norm := if isDir && pureEndsWith withoutDot "/" then pureTake withoutDot (withoutDot.toList.length - 1) else withoutDot
+  if !isSafeRelPath norm then
+    throw s!"unsafe path-traversing or malformed tar member rejected: '{rawName}'"
+  return some norm
+
+/-- Validate a single `(tar -tzf line, tar -tvzf line)` pair.
+    Permits ONLY regular files (`-`) and directories (`d`) with non-special permission bits,
+    safe normalized relative paths, and paths strictly inside the shared contract layout. -/
+def validateTarEntryPair (contract : RuntimeBundleContract)
+    (rawName rawVerbose : String) : Except String (Bool × Option String) :=
+  let cleanVerbose := pureDropRightWhile rawVerbose (· == '\r')
+  let cleanName := pureDropRightWhile rawName (· == '\r')
+  match cleanVerbose.toList with
+  | [] => .error s!"malformed tar verbose entry: '{cleanVerbose}'"
+  | ftype :: rest =>
+    if rest.length < 9 then
+      .error s!"malformed tar verbose entry: '{cleanVerbose}'"
+    else if ftype != '-' && ftype != 'd' then
+      .error s!"unsafe tar entry type '{ftype}' rejected (only regular files and directories allowed): '{cleanName}'"
+    else if !isSafeTarModeChars (rest.take 9) then
+      .error s!"unsafe tar permission bits rejected (no setuid/setgid/sticky allowed): '{cleanVerbose}'"
+    else
+      let isDir := ftype == 'd'
+      match normalizeTarMemberPath cleanName isDir with
+      | .error e => .error e
+      | .ok none => .ok (true, none)
+      | .ok (some norm) =>
+        if !isAllowedBundleRelPath contract norm isDir then
+          .error s!"tar member outside allowed runtime-bundle layout rejected: '{norm}'"
+        else
+          .ok (isDir, some norm)
+
+def validateTarPairsAux (contract : RuntimeBundleContract) :
+    List String → List String → List String → List String →
+    Except String (List String × List String)
+  | [], [], seenAll, files => .ok (seenAll.reverse, files.reverse)
+  | n :: ns, v :: vs, seenAll, files =>
+    match validateTarEntryPair contract n v with
+    | .error e => .error e
+    | .ok (_, none) => validateTarPairsAux contract ns vs seenAll files
+    | .ok (isDir, some norm) =>
+      validateTarPairsAux contract ns vs (norm :: seenAll) (if !isDir then norm :: files else files)
+  | _, _, _, _ => .error "tar listing length mismatch"
+
+/-- Validate full `tar -tzf` + `tar -tvzf` output before extraction.
+    Rejects line mismatches (e.g. embedded newlines), unsafe types/modes/paths,
+    duplicate members, file/dir collisions, and bundles missing `manifest.json`. -/
+def validateTarListingPure (contract : RuntimeBundleContract)
+    (namesOut verboseOut : String) : Except String (Array String) := do
+  let nameLines := splitOutputLines namesOut
+  let verboseLines := splitOutputLines verboseOut
+  if nameLines.isEmpty then
+    throw "tarball is empty"
+  if nameLines.size != verboseLines.size then
+    throw s!"tar listing mismatch ({nameLines.size} names vs {verboseLines.size} verbose lines; possible embedded newline)"
+  let (seenAll, files) ← validateTarPairsAux contract nameLines.toList verboseLines.toList [] []
+  let sortedSeen := pureMergeSort pureStrLt seenAll.toArray
+  if let some dup := listHasDupStr sortedSeen.toList then
+    throw s!"duplicate tar member rejected: '{dup}'"
+  if !files.any (· == "manifest.json") then
+    throw "tarball is missing required top-level manifest.json"
+  return files.toArray
+
+/-! ## Pure Manifest & Bundle Admission Decision -/
+
+structure ValidatedBundleManifest where
+  schema : String
+  contractSchema : String
+  version : String
+  target : String
+  files : Array (String × String)
+  closureArchiveSha : String
+  stdArchiveSha : String
+  libleanrtSha : String
+  deriving Repr, Inhabited, BEq
+
+def lookupPair (xs : Array (String × String)) (k : String) : Option String :=
+  (xs.toList.find? (fun (a, _) => a == k)).map (·.2)
+
+/-- Pure runtime-bundle manifest & file-bijection admission gate.
+    - Explicitly recognizes & rejects legacy `lakeport.runtime-bundle/1` bundles.
+    - Enforces schema v2, contract_schema, target, pinned Lean/EMSDK/Tailwind versions,
+      required capabilities, required files, required webrt pins, non-empty prefixes,
+      and exact SHA-256 bijection against `diskFiles` (excluding `manifest.json`). -/
+def validateBundleManifestPure (contract : RuntimeBundleContract)
+    (expectedTarget : String) (manifestJson : Lean.Json)
+    (diskFiles : Array (String × String)) : Except String ValidatedBundleManifest := do
+  let schema ← match manifestJson.getObjValAs? String "schema" with
+    | .ok s => pure s
+    | .error _ => throw "manifest.json missing string field 'schema'"
+  if pureContains contract.legacySchemas schema then
+    throw s!"legacy runtime bundle schema '{schema}' is incompatible with productive managed SDK bootstrap (requires '{contract.bundleSchema}' with closure .oleans, relocation manifest, webrt headers, em-cache, and SDK sources)"
+  if !pureContains contract.supportedSchemas schema then
+    throw s!"unsupported runtime bundle schema '{schema}' (expected '{contract.bundleSchema}')"
+  let contractSchema ← match manifestJson.getObjValAs? String "contract_schema" with
+    | .ok s => pure s
+    | .error _ => throw "manifest.json missing string field 'contract_schema'"
+  if contractSchema != contract.contractSchema then
+    throw s!"runtime bundle contract_schema mismatch: got '{contractSchema}', expected '{contract.contractSchema}'"
+  let versionRaw ← match manifestJson.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "manifest.json missing string field 'version'"
+  let version ← validateVersionToken versionRaw
+  if version == "latest" then
+    throw "manifest.json version must be a concrete release version, not 'latest'"
+  let target ← match manifestJson.getObjValAs? String "target" with
+    | .ok s => pure s
+    | .error _ => throw "manifest.json missing string field 'target'"
+  if !pureContains contract.supportedTargets target then
+    throw s!"manifest.json target '{target}' is not supported"
+  if target != expectedTarget then
+    throw s!"runtime bundle target mismatch: bundle is for '{target}', host is '{expectedTarget}'"
+  let pinsObj ← match manifestJson.getObjVal? "pins" with
+    | .ok j => pure j
+    | .error _ => throw "manifest.json missing object field 'pins'"
+  let pLean := (pinsObj.getObjValAs? String "lean").toOption.getD ""
+  let pLeanTc := (pinsObj.getObjValAs? String "leanToolchain").toOption.getD ""
+  let pEmsdk := (pinsObj.getObjValAs? String "emsdk").toOption.getD ""
+  let pTailwind := (pinsObj.getObjValAs? String "tailwind").toOption.getD ""
+  if pLean != contract.pinLean then
+    throw s!"runtime bundle Lean pin mismatch: got '{pLean}', expected '{contract.pinLean}'"
+  if pLeanTc != contract.pinLeanToolchain then
+    throw s!"runtime bundle leanToolchain pin mismatch: got '{pLeanTc}', expected '{contract.pinLeanToolchain}'"
+  if pEmsdk != contract.pinEmsdk then
+    throw s!"runtime bundle EMSDK pin mismatch: got '{pEmsdk}', expected '{contract.pinEmsdk}'"
+  if pTailwind != contract.pinTailwind then
+    throw s!"runtime bundle Tailwind pin mismatch: got '{pTailwind}', expected '{contract.pinTailwind}'"
+  let caps : Array String ← match manifestJson.getObjVal? "capabilities" with
+    | .ok (.arr elems) =>
+      match elems.toList.mapM (·.getStr?) with
+      | .ok cs => pure cs.toArray
+      | .error _ => throw "manifest.json 'capabilities' must be an array of strings"
+    | _ => throw "manifest.json missing string-array field 'capabilities'"
+  for reqCap in contract.capabilities.toList do
+    if !pureContains caps reqCap then
+      throw s!"runtime bundle missing required capability '{reqCap}'"
+  let filesObj ← match manifestJson.getObjVal? "files" with
+    | .ok (.obj kvs) => pure (.obj kvs)
+    | _ => throw "manifest.json missing object field 'files'"
+  let rawPairs := jsonObjToArray filesObj
+  if rawPairs.isEmpty then
+    throw "manifest.json 'files' map must not be empty"
+  let mut manifestArr : Array (String × String) := #[]
+  for (rel, val) in rawPairs.toList do
+    if rel == "manifest.json" || rel == "closure/receipt.json" then
+      throw s!"manifest.json 'files' must not declare reserved entry '{rel}'"
+    if !isAllowedBundleRelPath contract rel false then
+      throw s!"manifest.json 'files' declares disallowed path '{rel}'"
+    let shaRaw ← match val.getStr? with
+      | .ok s => pure (pureToLower s)
+      | .error _ => throw s!"manifest.json 'files[{rel}]' must be a SHA-256 string"
+    if !isValidHex64 shaRaw then
+      throw s!"manifest.json 'files[{rel}]' has invalid SHA-256 '{shaRaw}'"
+    manifestArr := manifestArr.push (rel, shaRaw)
+
+  let manifestSorted := pureMergeSort (fun a b => pureStrLt a.1 b.1) manifestArr
+  if let some dup := pureHasDuplicateSortedKeys manifestSorted then
+    throw s!"manifest.json 'files' contains duplicate entry '{dup}'"
+
+  let diskSorted := pureMergeSort (fun a b => pureStrLt a.1 b.1)
+    ((diskFiles.toList.map fun (rel, sha) => (rel, pureToLower sha)).toArray)
+  if let some dupDisk := pureHasDuplicateSortedKeys diskSorted then
+    throw s!"extracted runtime bundle disk inventory contains duplicate path '{dupDisk}'"
+
+  if (pureSortedLookup diskSorted "manifest.json").isNone then
+    throw "extracted runtime bundle is missing manifest.json on disk"
+
+  -- Verify every declared file exists on disk with exact SHA-256
+  for (rel, wantSha) in manifestSorted.toList do
+    match pureSortedLookup diskSorted rel with
+    | none => throw s!"runtime bundle missing declared file on disk: '{rel}'"
+    | some gotSha =>
+      if gotSha != wantSha then
+        throw s!"runtime bundle file SHA-256 mismatch for '{rel}': expected {wantSha}, got {gotSha}"
+
+  -- Verify NO undeclared stray file exists on disk
+  for (rel, _) in diskSorted.toList do
+    if rel != "manifest.json" && (pureSortedLookup manifestSorted rel).isNone then
+      throw s!"runtime bundle contains undeclared stray file on disk: '{rel}'"
+
+  -- Verify every contract-required file is present
+  for reqFile in contract.requiredFiles.toList do
+    if reqFile == "manifest.json" then
+      if (pureSortedLookup diskSorted "manifest.json").isNone then
+        throw "runtime bundle missing required file 'manifest.json'"
+    else if (pureSortedLookup manifestSorted reqFile).isNone then
+      throw s!"runtime bundle missing required file '{reqFile}'"
+
+  -- Verify pinned webrt hashes
+  for (pinRel, pinSha) in contract.requiredWebrtPins.toList do
+    match pureSortedLookup manifestSorted pinRel with
+    | none => throw s!"runtime bundle missing pinned webrt file '{pinRel}'"
+    | some gotSha =>
+      if gotSha != pureToLower pinSha then
+        throw s!"runtime bundle webrt pin mismatch for '{pinRel}': expected {pureToLower pinSha}, got {gotSha}"
+
+  -- Verify non-empty required directory prefixes
+  for reqPfx in contract.requiredNonEmptyPrefixes.toList do
+    let hasAny := manifestSorted.toList.any fun (rel, _) => pureStartsWith rel reqPfx
+    if !hasAny then
+      throw s!"runtime bundle contains no files under required prefix '{reqPfx}'"
+
+  let some closureSha := pureSortedLookup manifestSorted "closure/archives/libComponentEntry2Closure.a"
+    | throw "runtime bundle missing closure/archives/libComponentEntry2Closure.a"
+  let some stdSha := pureSortedLookup manifestSorted "archives/libStd.a"
+    | throw "runtime bundle missing archives/libStd.a"
+  let some leanrtSha := pureSortedLookup manifestSorted "webrt/build/leanrt/libleanrt.a"
+    | throw "runtime bundle missing webrt/build/leanrt/libleanrt.a"
+
+  return {
+    schema := schema
+    contractSchema := contractSchema
+    version := version
+    target := target
+    files := manifestSorted
+    closureArchiveSha := closureSha
+    stdArchiveSha := stdSha
+    libleanrtSha := leanrtSha
+  }
+
+/-! ## Pure Toolchain Config Merging (Preserves Operator Fields & Unrelated SHA-256s) -/
+
+def mergeAssocList {α : Type} (existing : List (String × α)) (updates : List (String × α)) :
+    List (String × α) :=
+  let updateKeys := updates.map Prod.fst
+  let kept := existing.filter fun (k, _) => !updateKeys.contains k
+  kept ++ updates
+
+/-- Merge managed runtime & discovered tool fields into an existing `toolchain.json`,
+    preserving all unrelated operator top-level keys and unrelated `sha256` entries. -/
+def mergeToolchainConfigJson (existing : Lean.Json)
+    (managedFields : List (String × Lean.Json))
+    (managedShas : List (String × String)) : Lean.Json :=
+  let existingTop : List (String × Lean.Json) := (jsonObjToArray existing).toList
+  let existingShas : List (String × Lean.Json) :=
+    match existing.getObjVal? "sha256" with
+    | .ok (.obj _) => (jsonObjToArray (existing.getObjVal? "sha256" |>.toOption.getD (.mkObj []))).toList
+    | _ => []
+  let shaUpdates : List (String × Lean.Json) :=
+    managedShas.map fun (k, v) => (k, .str v)
+  let mergedShas := mergeAssocList existingShas shaUpdates
+  let topWithoutSha := existingTop.filter fun (k, _) => k != "sha256"
+  let managedWithoutSha := managedFields.filter fun (k, _) => k != "sha256"
+  let mergedTop := mergeAssocList topWithoutSha managedWithoutSha
+  let finalFields :=
+    if mergedShas.isEmpty then mergedTop
+    else mergedTop ++ [("sha256", Lean.Json.mkObj mergedShas)]
+  Lean.Json.mkObj finalFields
+
+/-! ## Pure WebAssembly `ar` Archive Member Validation & Transaction Journal Validation -/
+
+def arMagicBytes : Array UInt8 := #[0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a]
+def wasmV1MagicBytes : Array UInt8 := #[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+
+def byteArrayHasBytesAux (bs : ByteArray) (off : Nat) (want : Array UInt8) : Nat → Nat → Bool
+  | 0, _ => true
+  | rem + 1, i =>
+    if bs.get! (off + i) != want[i]! then false
+    else byteArrayHasBytesAux bs off want rem (i + 1)
+
+def byteArrayHasBytesAt (bs : ByteArray) (off : Nat) (want : Array UInt8) : Bool :=
+  if off + want.size > bs.size then false
+  else byteArrayHasBytesAux bs off want want.size 0
+
+def byteSliceToAsciiAux (bs : ByteArray) (off : Nat) : Nat → Nat → List Char → Option String
+  | 0, _, acc => some (String.ofList acc.reverse)
+  | rem + 1, i, acc =>
+    let b := bs.get! (off + i)
+    if b.toNat >= 128 then none
+    else byteSliceToAsciiAux bs off rem (i + 1) (Char.ofNat b.toNat :: acc)
+
+def byteSliceToAscii (bs : ByteArray) (off len : Nat) : Option String :=
+  if off + len > bs.size then none
+  else byteSliceToAsciiAux bs off len 0 []
+
+def parseAsciiDecNatAux : List Char → Nat → Option Nat
+  | [], acc => some acc
+  | c :: cs, acc =>
+    if c >= '0' && c <= '9' then parseAsciiDecNatAux cs (acc * 10 + (c.toNat - '0'.toNat))
+    else none
+
+def parseAsciiDecNat (s : String) : Option Nat :=
+  let t := pureTrim s
+  match t.toList with
+  | [] => none
+  | cs => parseAsciiDecNatAux cs 0
+
+def classifyNonWasmMemberBytes (bs : ByteArray) (off len : Nat) : String :=
+  if len < 8 || off + len > bs.size then
+    s!"CORRUPT_TRUNCATED({len}B)"
+  else if byteArrayHasBytesAt bs off #[0x7f, 0x45, 0x4c, 0x46] then
+    "ELF"
+  else if byteArrayHasBytesAt bs off #[0x42, 0x43, 0xc0, 0xde] ||
+          byteArrayHasBytesAt bs off #[0xde, 0xc0, 0x17, 0x0b] then
+    "LLVM_BITCODE"
+  else if byteArrayHasBytesAt bs off #[0xfe, 0xed, 0xfa, 0xce] ||
+          byteArrayHasBytesAt bs off #[0xce, 0xfa, 0xed, 0xfe] ||
+          byteArrayHasBytesAt bs off #[0xfe, 0xed, 0xfa, 0xcf] ||
+          byteArrayHasBytesAt bs off #[0xcf, 0xfa, 0xed, 0xfe] ||
+          byteArrayHasBytesAt bs off #[0xca, 0xfe, 0xba, 0xbe] then
+    "MACH_O"
+  else if byteArrayHasBytesAt bs off #[0x00, 0x61, 0x73, 0x6d] then
+    "WASM_BAD_VERSION"
+  else if len >= 20 then
+    let sig1 : Nat := (bs.get! off).toNat + (bs.get! (off + 1)).toNat * 256
+    let sig2 : Nat := (bs.get! (off + 2)).toNat + (bs.get! (off + 3)).toNat * 256
+    if sig1 == 0x0000 && sig2 == 0xFFFF then "COFF_ANON_OR_BIGOBJ"
+    else if sig1 == 0x014C || sig1 == 0x01C0 || sig1 == 0x01C4 || sig1 == 0x8664 || sig1 == 0xAA64 then "COFF"
+    else "UNKNOWN"
+  else
+    "UNKNOWN"
+
+def isArSpecialMember (name : String) : Bool :=
+  name == "/" || name == "/SYM64/" ||
+  name == "__.SYMDEF" || name == "__.SYMDEF SORTED" ||
+  name == "__.SYMDEF_64" || name == "__.SYMDEF_64 SORTED"
+
+def extractGnuLongNameAux (bs : ByteArray) (lnOff : Nat) : Nat → Nat → List Char → List Char
+  | 0, _, acc => acc.reverse
+  | rem + 1, i, acc =>
+    let b := bs.get! (lnOff + i)
+    if b == 0x2f || b == 0x0a || b == 0x00 then acc.reverse
+    else extractGnuLongNameAux bs lnOff rem (i + 1) (Char.ofNat b.toNat :: acc)
+
+def extractGnuLongName (bs : ByteArray) (lnOff lnLen relOff : Nat) : Option String :=
+  if relOff >= lnLen || lnOff + lnLen > bs.size then none
+  else
+    let chars := extractGnuLongNameAux bs lnOff (lnLen - relOff) relOff []
+    some (pureDropRightWhile (String.ofList chars) (fun c => c == '/' || c == '\r'))
+
+def validateWasmArLoop (bs : ByteArray) :
+    Nat → Nat → Nat → Nat → Array String → Except String (Array String)
+  | 0, pos, _, _, _ =>
+    .error s!"ar archive parsing exceeded step budget at offset {pos}"
+  | fuel + 1, pos, lnOff, lnLen, members =>
+    if pos == bs.size then
+      if members.isEmpty then .error "ar archive contains zero WebAssembly object members"
+      else .ok members
+    else if pos + 60 > bs.size then
+      .error s!"truncated ar member header at offset {pos}"
+    else if bs.get! (pos + 58) != 0x60 || bs.get! (pos + 59) != 0x0a then
+      .error s!"invalid ar member header trailer at offset {pos}"
+    else
+      match byteSliceToAscii bs pos 16, byteSliceToAscii bs (pos + 48) 10 with
+      | none, _ | _, none =>
+        .error s!"non-ASCII ar member header at offset {pos}"
+      | some rawName, some rawSize =>
+        match parseAsciiDecNat rawSize with
+        | none => .error s!"invalid ar member size '{pureTrim rawSize}' at offset {pos}"
+        | some sz =>
+          let dataStart := pos + 60
+          let dataEnd := dataStart + sz
+          let pad := sz % 2
+          if dataEnd > bs.size then
+            .error s!"truncated ar member payload at offset {pos} (need {dataEnd}, have {bs.size})"
+          else if dataEnd + pad > bs.size then
+            .error s!"missing ar member alignment padding byte at offset {dataEnd}"
+          else
+            let nextPos := dataEnd + pad
+            let stripped := pureTrim rawName
+            if isArSpecialMember stripped then
+              validateWasmArLoop bs fuel nextPos lnOff lnLen members
+            else if stripped == "//" then
+              validateWasmArLoop bs fuel nextPos dataStart sz members
+            else
+              let resolved : Except String (String × Nat × Nat) :=
+                if pureStartsWith stripped "/" then
+                  match parseAsciiDecNat (pureDrop stripped 1) with
+                  | none => .error s!"invalid GNU longname reference '{stripped}'"
+                  | some off =>
+                    match extractGnuLongName bs lnOff lnLen off with
+                    | none => .error s!"out-of-range GNU longname offset {off}"
+                    | some nm => .ok (nm, dataStart, sz)
+                else if pureStartsWith stripped "#1/" then
+                  match parseAsciiDecNat (pureDrop stripped 3) with
+                  | none => .error s!"invalid BSD extended member name '{stripped}'"
+                  | some nlen =>
+                    if nlen > sz then .error s!"BSD extended name length {nlen} exceeds member size {sz}"
+                    else
+                      let nm := (byteSliceToAscii bs dataStart nlen).getD stripped
+                      .ok (pureDropRightWhile nm (· == '\x00'), dataStart + nlen, sz - nlen)
+                else
+                  .ok (pureDropRightWhile stripped (· == '/'), dataStart, sz)
+              match resolved with
+              | .error e => .error e
+              | .ok (memberName, objOff, objLen) =>
+                if objLen < 8 || !byteArrayHasBytesAt bs objOff wasmV1MagicBytes then
+                  let fmt := classifyNonWasmMemberBytes bs objOff objLen
+                  .error s!"ar archive member '{memberName}' is not a WebAssembly v1 object (detected {fmt})"
+                else
+                  validateWasmArLoop bs fuel nextPos lnOff lnLen (members.push memberName)
+
+/-- Pure full-archive `ar` container + per-member WebAssembly v1 (`\x00asm\x01\x00\x00\x00`) validator.
+    Rejects non-ar files, truncated headers/payloads, empty/symbol-table-only archives, and any
+    non-Wasm member (ELF, COFF, Mach-O, LLVM bitcode, mixed, or wrong-version Wasm). -/
+def validateWasmArArchiveBytes (bs : ByteArray) : Except String (Array String) :=
+  if bs.size < 8 || !byteArrayHasBytesAt bs 0 arMagicBytes then
+    .error "archive does not start with valid ar magic ('!<arch>\\n')"
+  else
+    validateWasmArLoop bs (bs.size + 1) 8 0 0 #[]
+
+inductive TxPhase where
+  | preparing
+  | staged
+  | runtimeSwapped
+  | repoSwapped
+  | committed
+  | rolledBack
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def TxPhase.toString : TxPhase → String
+  | .preparing => "preparing"
+  | .staged => "staged"
+  | .runtimeSwapped => "runtime_swapped"
+  | .repoSwapped => "repo_swapped"
+  | .committed => "committed"
+  | .rolledBack => "rolled_back"
+
+def parseTxPhase (s : String) : Except String TxPhase :=
+  match s with
+  | "preparing" => .ok .preparing
+  | "staged" => .ok .staged
+  | "runtime_swapped" => .ok .runtimeSwapped
+  | "repo_swapped" => .ok .repoSwapped
+  | "committed" => .ok .committed
+  | "rolled_back" => .ok .rolledBack
+  | other => .error s!"unknown transaction journal phase '{other}'"
+
+inductive PrevRuntimeKind where
+  | none
+  | symlink
+  | dir
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def PrevRuntimeKind.toString : PrevRuntimeKind → String
+  | .none => "none"
+  | .symlink => "symlink"
+  | .dir => "dir"
+
+inductive PrevRepoKind where
+  | none
+  | symlink
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def PrevRepoKind.toString : PrevRepoKind → String
+  | .none => "none"
+  | .symlink => "symlink"
+
+structure ValidatedTxJournal where
+  phase : TxPhase
+  newGenName : String
+  prevRuntimeKind : PrevRuntimeKind
+  prevRuntimeTarget : String
+  prevRuntimeBackupName : String
+  prevRepoKind : PrevRepoKind
+  prevRepoTarget : String
+  prevConfigExisted : Bool
+  prevConfigBackupName : String
+  deriving Repr, Inhabited, BEq
+
+def isSafeGenChildName (s : String) : Bool :=
+  isSafeBasename s && !pureStartsWith s "."
+
+def extractConfinedBasename (expectedDirPrefix rawPath : String) : Except String String :=
+  let cleanPrefix := stripTrailingSlashes expectedDirPrefix ++ "/"
+  if !pureStartsWith rawPath cleanPrefix then
+    .error s!"journal path '{rawPath}' escapes expected prefix '{cleanPrefix}'"
+  else
+    let rest := pureDrop rawPath cleanPrefix.toList.length
+    if !isSafeBasename rest then
+      .error s!"journal path '{rawPath}' does not name a direct safe child under '{cleanPrefix}'"
+    else
+      .ok rest
+
+/-- Pure fail-closed validator for `.runtime-tx-journal.json`.
+    Confines every generation/backup path strictly to `tcDir` before any recovery or deletion. -/
+def validateRuntimeTxJournalPure (tcDirPrefix : String) (j : Lean.Json) :
+    Except String ValidatedTxJournal := do
+  let schema ← match j.getObjValAs? String "schema" with
+    | .ok s => pure s
+    | .error _ => throw "transaction journal missing string field 'schema'"
+  if schema != "lakeport.runtime-tx-journal/2" && schema != "lakeport.runtime-tx-journal/1" then
+    throw s!"unsupported transaction journal schema '{schema}'"
+  let phaseStr ← match j.getObjValAs? String "phase" with
+    | .ok s => pure s
+    | .error _ => throw "transaction journal missing string field 'phase'"
+  let phase ← parseTxPhase phaseStr
+  let gensPrefix := stripTrailingSlashes tcDirPrefix ++ "/runtime-generations"
+  let newGenName ←
+    if schema == "lakeport.runtime-tx-journal/2" then
+      let nm ← match j.getObjValAs? String "new_generation_name" with
+        | .ok s => pure s
+        | .error _ => throw "transaction journal missing 'new_generation_name'"
+      if !isSafeGenChildName nm then
+        throw s!"transaction journal invalid new_generation_name '{nm}'"
+      pure nm
+    else
+      let rawDir ← match j.getObjValAs? String "new_generation_dir" with
+        | .ok s => pure s
+        | .error _ => throw "transaction journal missing 'new_generation_dir'"
+      let nm ← extractConfinedBasename gensPrefix rawDir
+      if !isSafeGenChildName nm then
+        throw s!"transaction journal invalid generation child name '{nm}'"
+      pure nm
+  let prevRtStr ← match j.getObjValAs? String "prev_runtime_kind" with
+    | .ok s => pure s
+    | .error _ => throw "transaction journal missing 'prev_runtime_kind'"
+  let prevRuntimeKind ← match prevRtStr with
+    | "none" => pure PrevRuntimeKind.none
+    | "symlink" => pure PrevRuntimeKind.symlink
+    | "dir" => pure PrevRuntimeKind.dir
+    | other => throw s!"transaction journal invalid prev_runtime_kind '{other}'"
+  let prevRuntimeTarget := (j.getObjValAs? String "prev_runtime_target").toOption.getD ""
+  if prevRuntimeKind == .symlink && (prevRuntimeTarget.isEmpty || hasControlOrWhitespace prevRuntimeTarget) then
+    throw "transaction journal prev_runtime_kind='symlink' requires valid prev_runtime_target"
+  let prevRuntimeBackupName ←
+    if prevRuntimeKind == .dir then
+      if schema == "lakeport.runtime-tx-journal/2" then
+        let nm ← match j.getObjValAs? String "prev_runtime_backup_name" with
+          | .ok s => pure s
+          | .error _ => throw "transaction journal prev_runtime_kind='dir' missing 'prev_runtime_backup_name'"
+        if !isSafeGenChildName nm || !pureStartsWith nm "legacy-prev-" then
+          throw s!"transaction journal invalid prev_runtime_backup_name '{nm}'"
+        pure nm
+      else
+        let rawBk ← match j.getObjValAs? String "prev_runtime_backup" with
+          | .ok s => pure s
+          | .error _ => throw "transaction journal prev_runtime_kind='dir' missing 'prev_runtime_backup'"
+        let nm ← extractConfinedBasename gensPrefix rawBk
+        if !isSafeGenChildName nm || !pureStartsWith nm "legacy-prev-" then
+          throw s!"transaction journal invalid legacy backup name '{nm}'"
+        pure nm
+    else
+      pure ""
+  let prevRepoTarget := (j.getObjValAs? String "prev_repo_target").toOption.getD ""
+  let prevRepoKind ←
+    if schema == "lakeport.runtime-tx-journal/2" then
+      let kStr ← match j.getObjValAs? String "prev_repo_kind" with
+        | .ok s => pure s
+        | .error _ => throw "transaction journal missing 'prev_repo_kind'"
+      match kStr with
+      | "none" => pure PrevRepoKind.none
+      | "symlink" =>
+        if prevRepoTarget.isEmpty || hasControlOrWhitespace prevRepoTarget then
+          throw "transaction journal prev_repo_kind='symlink' requires valid prev_repo_target"
+        pure PrevRepoKind.symlink
+      | other => throw s!"transaction journal invalid prev_repo_kind '{other}'"
+    else
+      if prevRepoTarget.isEmpty then pure PrevRepoKind.none
+      else if hasControlOrWhitespace prevRepoTarget then
+        throw "transaction journal invalid prev_repo_target"
+      else pure PrevRepoKind.symlink
+  let (prevConfigExisted, prevConfigBackupName) ←
+    if schema == "lakeport.runtime-tx-journal/2" then
+      let existed ← match j.getObjValAs? Bool "prev_config_existed" with
+        | .ok b => pure b
+        | .error _ => throw "transaction journal missing boolean 'prev_config_existed'"
+      if existed then
+        let nm ← match j.getObjValAs? String "prev_config_backup_name" with
+          | .ok s => pure s
+          | .error _ => throw "transaction journal prev_config_existed=true missing 'prev_config_backup_name'"
+        if !isSafeBasename nm || !pureStartsWith nm ".toolchain.json.backup." then
+          throw s!"transaction journal invalid prev_config_backup_name '{nm}'"
+        pure (true, nm)
+      else
+        pure (false, "")
+    else
+      let rawCfgBk := (j.getObjValAs? String "prev_config_backup").toOption.getD ""
+      if rawCfgBk.isEmpty then pure (false, "")
+      else
+        let nm ← extractConfinedBasename tcDirPrefix rawCfgBk
+        if !isSafeBasename nm || !pureStartsWith nm ".toolchain.json.backup." then
+          throw s!"transaction journal invalid prev_config_backup '{rawCfgBk}'"
+        pure (true, nm)
+  return {
+    phase := phase
+    newGenName := newGenName
+    prevRuntimeKind := prevRuntimeKind
+    prevRuntimeTarget := prevRuntimeTarget
+    prevRuntimeBackupName := prevRuntimeBackupName
+    prevRepoKind := prevRepoKind
+    prevRepoTarget := prevRepoTarget
+    prevConfigExisted := prevConfigExisted
+    prevConfigBackupName := prevConfigBackupName
+  }
+
+def retiredRollbackJournal (tx : ValidatedTxJournal) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-tx-journal/2"),
+    ("phase", .str TxPhase.rolledBack.toString),
+    ("new_generation_name", .str tx.newGenName),
+    ("prev_runtime_kind", .str tx.prevRuntimeKind.toString),
+    ("prev_runtime_target", .str tx.prevRuntimeTarget),
+    ("prev_runtime_backup_name", .str tx.prevRuntimeBackupName),
+    ("prev_repo_kind", .str tx.prevRepoKind.toString),
+    ("prev_repo_target", .str tx.prevRepoTarget),
+    ("prev_config_existed", .bool tx.prevConfigExisted),
+    ("prev_config_backup_name", .str tx.prevConfigBackupName)
+  ]
+
+/-! ## Live Tool Path State & Safe IO Helpers -/
+
+structure DiscoveredToolPaths where
+  leanTcDir : Option String := none
+  emsdkDir : Option String := none
+  tailwindBin : Option String := none
+  deriving Repr, Inhabited
+
+private def ensureDiskBacked (label : String) (p : System.FilePath) : IO Unit :=
+  Toolchain.assertNotDevShm label p
+
+private def uniqueTag : IO String := do
+  let ms ← Ffi.nowMs
+  return s!"{ms}"
 
 private def tailwindAssetName (platformKey : String) : Option String :=
   match platformKey with
@@ -134,11 +1317,6 @@ private def tailwindAssetName (platformKey : String) : Option String :=
   | "win32-x64" => some "tailwindcss-windows-x64.exe"
   | _ => none
 
-private def isValidHex64 (s : String) : Bool :=
-  s.length == 64 && s.toList.all (fun c =>
-    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) &&
-  s != "0000000000000000000000000000000000000000000000000000000000000000"
-
 private def verifyFileSha256 (path : System.FilePath) (expected : String) : IO (Except String Unit) := do
   let norm := expected.toLower
   if !isValidHex64 norm then
@@ -148,7 +1326,8 @@ private def verifyFileSha256 (path : System.FilePath) (expected : String) : IO (
     return .error s!"SHA-256 mismatch for {path}: expected {norm}, got {actual}"
   return .ok ()
 
-private def fetchToFile (urlOrPath : String) (dst : System.FilePath) (offline : Bool) : IO (Except String Unit) := do
+private def fetchToFile (urlOrPath : String) (dst : System.FilePath) (offline : Bool) :
+    IO (Except String String) := do
   if let some par := dst.parent then
     IO.FS.createDirAll par
   if urlOrPath.startsWith "file://" then
@@ -157,55 +1336,876 @@ private def fetchToFile (urlOrPath : String) (dst : System.FilePath) (offline : 
       return .error s!"local file not found: {localPath}"
     let bytes ← IO.FS.readBinFile localPath
     IO.FS.writeBinFile dst bytes
-    return .ok ()
+    return .ok urlOrPath
   else if urlOrPath.startsWith "http://" || urlOrPath.startsWith "https://" then
     if offline then
       return .error s!"offline mode enabled; cannot download {urlOrPath}"
     let out ← IO.Process.output {
       cmd := "curl"
-      args := #["-fsSL", "--retry", "2", "--connect-timeout", "15", "-o", dst.toString, urlOrPath]
+      args := #[
+        "-fsSL",
+        "--proto", "=https,http",
+        "--proto-redir", "=https,http",
+        "--max-redirs", "5",
+        "--retry", "2",
+        "--connect-timeout", "15",
+        "--max-time", "600",
+        "-w", "%{url_effective}",
+        "-o", dst.toString,
+        urlOrPath
+      ]
     }
     if out.exitCode != 0 then
       return .error s!"curl failed ({out.exitCode}): {firstLine out.stderr}"
-    return .ok ()
+    let eff := strTrim out.stdout
+    return .ok (if eff.isEmpty then urlOrPath else eff)
   else
     let localPath := System.FilePath.mk urlOrPath
     if !(← localPath.pathExists) then
       return .error s!"local artifact not found: {localPath}"
     let bytes ← IO.FS.readBinFile localPath
     IO.FS.writeBinFile dst bytes
-    return .ok ()
+    return .ok urlOrPath
 
-private def validateTarEntries (tarPath : System.FilePath) : IO (Except String Unit) := do
-  let out ← IO.Process.output { cmd := "tar", args := #["-tzf", tarPath.toString] }
-  if out.exitCode != 0 then
-    return .error s!"cannot list tarball {tarPath}: {firstLine out.stderr}"
-  for line in out.stdout.splitOn "\n" do
-    let entry := strTrim line
-    if entry.isEmpty then continue
-    if entry.startsWith "/" || entry.startsWith "\\" then
-      return .error s!"unsafe absolute tar member rejected: {entry}"
-    for seg in (entry.replace "\\" "/").splitOn "/" do
-      if seg == ".." then
-        return .error s!"unsafe path-traversing tar member rejected: {entry}"
+private def parentUrlOf (url : String) : String :=
+  match url.splitOn "/" with
+  | [] => url
+  | parts =>
+    let init := parts.dropLast
+    "/".intercalate init
+
+private def isWindowsPlatform (platformKey : String) : Bool :=
+  platformKey.startsWith "win32" || platformKey.startsWith "windows"
+
+private def verifyWasmArArchive (path : System.FilePath) : IO (Except String (Array String)) := do
+  if !(← path.pathExists) then
+    return .error s!"required archive missing: {path}"
+  let bytes ← IO.FS.readBinFile path
+  match validateWasmArArchiveBytes bytes with
+  | .ok members => return .ok members
+  | .error e => return .error s!"{path}: {e}"
+
+/-! ## Non-Blocking POSIX `flock(2)` Lock Guard -/
+
+private structure LockHandle where
+  child : Option (IO.Process.Child { stdin := .piped, stdout := .piped, stderr := .piped })
+
+private def acquireFlockNonBlocking (lockPaths : Array System.FilePath) (label : String) :
+    IO (Except String LockHandle) := do
+  let flockBin := System.FilePath.mk "/usr/bin/flock"
+  if !(← flockBin.pathExists) then
+    return .ok { child := none }
+  for lp in lockPaths do
+    ensureDiskBacked "coordination lock path" lp
+    if let some par := lp.parent then
+      IO.FS.createDirAll par
+  let mut args : Array String := #[]
+  for i in [0:lockPaths.size] do
+    if i == 0 then
+      args := args ++ #["-n", lockPaths[i]!.toString]
+    else
+      args := args ++ #["/usr/bin/flock", "-n", lockPaths[i]!.toString]
+  args := args ++ #["/bin/sh", "-c", "printf 'ACQUIRED\\n'; read _lp_unlock"]
+  let child ← IO.Process.spawn {
+    cmd := flockBin.toString
+    args := args
+    stdin := .piped
+    stdout := .piped
+    stderr := .piped
+  }
+  let line ← child.stdout.getLine
+  if strTrim line == "ACQUIRED" then
+    return .ok { child := some child }
+  else
+    let _ ← child.wait
+    let lockNames := ", ".intercalate (lockPaths.map (·.toString)).toList
+    return .error s!"{label} is busy (non-blocking lock held: {lockNames}); wait for the active operation to finish and retry"
+
+private def releaseFlock (h : LockHandle) : IO Unit := do
+  match h.child with
+  | none => pure ()
+  | some child =>
+    try
+      child.stdin.putStr "\n"
+      child.stdin.flush
+    catch _ => pure ()
+    try
+      let _ ← child.wait
+      pure ()
+    catch _ => pure ()
+
+private def withFlockNonBlocking (lockPaths : Array System.FilePath) (label : String)
+    (action : IO (Except String α)) : IO (Except String α) := do
+  match ← acquireFlockNonBlocking lockPaths label with
+  | .error e => return .error e
+  | .ok h =>
+    try
+      action
+    finally
+      releaseFlock h
+
+/-! ## Safe Tarball Extraction & Post-Extraction Audit -/
+
+private def safeExtractAndAuditTarGz (contract : RuntimeBundleContract)
+    (tarPath dstDir : System.FilePath) : IO (Except String (Array (String × String))) := do
+  let namesOut ← IO.Process.output { cmd := "tar", args := #["-tzf", tarPath.toString] }
+  if namesOut.exitCode != 0 then
+    return .error s!"cannot list tarball {tarPath}: {firstLine namesOut.stderr}"
+  let verboseOut ← IO.Process.output { cmd := "tar", args := #["-tvzf", tarPath.toString] }
+  if verboseOut.exitCode != 0 then
+    return .error s!"cannot inspect tarball {tarPath}: {firstLine verboseOut.stderr}"
+  let expectedFiles ← match validateTarListingPure contract namesOut.stdout verboseOut.stdout with
+    | .ok fs => pure fs
+    | .error e => return .error e
+
+  IO.FS.createDirAll dstDir
+  let tarVer ← IO.Process.output { cmd := "tar", args := #["--version"] }
+  let isGnuTar := tarVer.exitCode == 0 && strContains tarVer.stdout.toLower "gnu"
+  let extractArgs :=
+    if isGnuTar then
+      #["--no-same-owner", "--no-same-permissions", "-xzf", tarPath.toString, "-C", dstDir.toString]
+    else
+      #["-xzf", tarPath.toString, "-C", dstDir.toString]
+  let exOut ← IO.Process.output { cmd := "tar", args := extractArgs }
+  if exOut.exitCode != 0 then
+    return .error s!"tar extraction failed: {firstLine exOut.stderr}"
+
+  -- Post-extraction filesystem audit (symlinks, devices, FIFOs, sockets, hardlinks, setuid/setgid)
+  let nonRegOut ← IO.Process.output {
+    cmd := "find"
+    args := #[dstDir.toString, "!", "-type", "f", "!", "-type", "d"]
+  }
+  if nonRegOut.exitCode != 0 then
+    return .error s!"post-extraction audit failed: {firstLine nonRegOut.stderr}"
+  if !(strTrim nonRegOut.stdout).isEmpty then
+    return .error s!"post-extraction audit rejected non-regular/symlink entry: {firstLine nonRegOut.stdout}"
+
+  let hardlinkOut ← IO.Process.output {
+    cmd := "find"
+    args := #[dstDir.toString, "-type", "f", "-links", "+1"]
+  }
+  if hardlinkOut.exitCode != 0 then
+    return .error s!"post-extraction hardlink audit failed: {firstLine hardlinkOut.stderr}"
+  if !(strTrim hardlinkOut.stdout).isEmpty then
+    return .error s!"post-extraction audit rejected hardlinked file: {firstLine hardlinkOut.stdout}"
+
+  let suidOut ← IO.Process.output {
+    cmd := "find"
+    args := #[dstDir.toString, "(", "-perm", "-4000", "-o", "-perm", "-2000", ")"]
+  }
+  if suidOut.exitCode != 0 then
+    return .error s!"post-extraction setuid/setgid audit failed: {firstLine suidOut.stderr}"
+  if !(strTrim suidOut.stdout).isEmpty then
+    return .error s!"post-extraction audit rejected setuid/setgid entry: {firstLine suidOut.stdout}"
+
+  let walked ← Toolchain.walkTree dstDir
+  for (rel, sha) in walked do
+    if sha.startsWith "symlink:" then
+      return .error s!"post-extraction tree walk rejected symlink: {rel}"
+    if !expectedFiles.contains rel then
+      return .error s!"post-extraction audit found unexpected file not in tar listing: '{rel}'"
+  for exp in expectedFiles do
+    if !walked.any (fun (rel, _) => rel == exp) then
+      return .error s!"post-extraction audit missing expected tar file on disk: '{exp}'"
+  return .ok walked
+
+/-! ## Closure Validation & Derived `closure/receipt.json` Materialization -/
+
+/-- Exact object/module correspondence, preserving multiplicity rather than set inclusion. -/
+def closureObjectBijectionPure (moduleNames objectNames : List String) : Bool :=
+  decide (moduleNames.Nodup ∧ objectNames.Nodup ∧
+    objectNames.Perm (moduleNames.map (fun name => name ++ ".o")))
+
+private def extractPackagesSuffix? (recordedSource : String) : Option String :=
+  let parts := recordedSource.splitOn "/packages/"
+  if parts.length < 2 then none
+  else some ("packages/" ++ parts.getLast!)
+
+private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
+    (stagedDir activeRuntimeDir : System.FilePath)
+    (bundle : ValidatedBundleManifest) (writeDerivedReceipt : Bool) : IO (Except String Unit) := do
+  let mut fileMap : Std.HashMap String String := {}
+  for (rel, sha) in bundle.files do
+    fileMap := fileMap.insert rel sha.toLower
+
+  -- 1. Check full ar container & per-member WebAssembly v1 headers on every required .a archive
+  let mut checkedArchives : Std.HashMap String Bool := {}
+  let mut closureMemberSet : Std.HashMap String Bool := {}
+  let mut closureObjectMembers : Array String := #[]
+  let mut allRequiredArchives : Array String := contract.requiredArchiveFiles
+  for reqFile in contract.requiredFiles do
+    if reqFile.endsWith ".a" && !allRequiredArchives.contains reqFile then
+      allRequiredArchives := allRequiredArchives.push reqFile
+  for reqArch in allRequiredArchives do
+    if checkedArchives.contains reqArch then
+      continue
+    match ← verifyWasmArArchive (stagedDir / reqArch) with
+    | .error e => return .error e
+    | .ok members =>
+      checkedArchives := checkedArchives.insert reqArch true
+      if reqArch == "closure/archives/libComponentEntry2Closure.a" then
+        closureObjectMembers := members
+        for m in members do
+          closureMemberSet := closureMemberSet.insert m true
+
+  -- 2. Parse & validate closure/relocation-manifest.json
+  let relocPath := stagedDir / "closure/relocation-manifest.json"
+  let relocJson ← match Lean.Json.parse (← IO.FS.readFile relocPath) with
+    | .ok j => pure j
+    | .error e => return .error s!"invalid closure/relocation-manifest.json: {e}"
+  if (relocJson.getObjValAs? String "schema").toOption != some "lakeport.closure-relocation/1" then
+    return .error "closure/relocation-manifest.json has invalid or missing schema (expected 'lakeport.closure-relocation/1')"
+  if (relocJson.getObjValAs? String "historical_receipt_rel").toOption != some "closure/historical-receipt.json" then
+    return .error "closure/relocation-manifest.json historical_receipt_rel must be 'closure/historical-receipt.json'"
+  let some histReceiptSha := (relocJson.getObjValAs? String "historical_receipt_sha256").toOption
+    | return .error "closure/relocation-manifest.json missing historical_receipt_sha256"
+  if fileMap.get? "closure/historical-receipt.json" != some histReceiptSha.toLower then
+    return .error "closure/relocation-manifest.json historical_receipt_sha256 does not match closure/historical-receipt.json"
+  let some rawHistPrefix := (relocJson.getObjValAs? String "historical_closure_prefix").toOption
+    | return .error "closure/relocation-manifest.json missing historical_closure_prefix"
+  let histPrefix := stripTrailingSlashes rawHistPrefix
+  if histPrefix.isEmpty then
+    return .error "closure/relocation-manifest.json historical_closure_prefix must not be empty"
+  if (relocJson.getObjValAs? String "closure_archive_rel").toOption != some "closure/archives/libComponentEntry2Closure.a" then
+    return .error "closure/relocation-manifest.json closure_archive_rel mismatch"
+  let some relocArchSha := (relocJson.getObjValAs? String "closure_archive_sha256").toOption
+    | return .error "closure/relocation-manifest.json missing closure_archive_sha256"
+  if relocArchSha.toLower != bundle.closureArchiveSha then
+    return .error "closure/relocation-manifest.json closure_archive_sha256 does not match staged closure archive"
+  if (relocJson.getObjValAs? String "lib_dir_rel").toOption != some "closure/lib" then
+    return .error "closure/relocation-manifest.json lib_dir_rel must be 'closure/lib'"
+  if (relocJson.getObjValAs? String "sdk_root_rel").toOption != some "sdk" then
+    return .error "closure/relocation-manifest.json sdk_root_rel must be 'sdk'"
+
+  -- 3. Parse & validate closure/historical-receipt.json (never mutated in place)
+  let histPath := stagedDir / "closure/historical-receipt.json"
+  let histJson ← match Lean.Json.parse (← IO.FS.readFile histPath) with
+    | .ok j => pure j
+    | .error e => return .error s!"invalid closure/historical-receipt.json: {e}"
+  if (histJson.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
+    return .error "closure/historical-receipt.json has invalid schema (expected 'lakeport.current-runtime-closure/1')"
+  let roots := (histJson.getObjValAs? (Array String) "roots").toOption.getD #[]
+  for reqRoot in contract.requiredClosureRoots do
+    if !roots.contains reqRoot then
+      return .error s!"closure/historical-receipt.json missing required root '{reqRoot}'"
+  let modulesArr ← match histJson.getObjValAs? (Array Lean.Json) "modules" with
+    | .ok ms => if ms.isEmpty then return .error "closure/historical-receipt.json modules array is empty" else pure ms
+    | .error _ => return .error "closure/historical-receipt.json missing modules array"
+
+  -- Validate & relocate archives map
+  let archivesObj ← match histJson.getObjVal? "archives" with
+    | .ok (.obj kvs) => pure (.obj kvs)
+    | _ => return .error "closure/historical-receipt.json missing archives object"
+  let expectedHistArchKey := histPrefix ++ "/archives/libComponentEntry2Closure.a"
+  let activeArchKey := (activeRuntimeDir / "closure/archives/libComponentEntry2Closure.a").toString
+  let mut foundClosureArch := false
+  let mut relocatedArchives : List (String × Lean.Json) := []
+  for (k, v) in jsonObjToArray archivesObj do
+    if k == expectedHistArchKey || k.endsWith "/archives/libComponentEntry2Closure.a" then
+      let some recSha := v.getStr?.toOption
+        | return .error s!"closure/historical-receipt.json archive '{k}' has non-string sha256"
+      if recSha.toLower != bundle.closureArchiveSha then
+        return .error s!"closure archive SHA-256 mismatch between historical receipt ({recSha}) and bundle ({bundle.closureArchiveSha})"
+      foundClosureArch := true
+      relocatedArchives := relocatedArchives ++ [(activeArchKey, .str bundle.closureArchiveSha)]
+    else
+      relocatedArchives := relocatedArchives ++ [(k, v)]
+  if !foundClosureArch then
+    return .error "closure/historical-receipt.json archives does not bind libComponentEntry2Closure.a"
+
+  -- Validate every module row, verify closure/lib bijection and SDK source coherence
+  let histLibPfx := histPrefix ++ "/lib/"
+  let mut modNames : Std.HashMap String Bool := {}
+  let mut declaredModuleNames : List String := []
+  let mut verifiedClosureLib : Std.HashMap String Bool := {}
+  let mut verifiedSdkCount : Nat := 0
+  let mut derivedModules : Array Lean.Json := #[]
+
+  for row in modulesArr do
+    let some modName := (row.getObjValAs? String "module").toOption
+      | return .error "closure/historical-receipt.json module row missing 'module'"
+    if modName.isEmpty then
+      return .error "closure/historical-receipt.json contains empty module name"
+    declaredModuleNames := modName :: declaredModuleNames
+    modNames := modNames.insert modName true
+    let some recSource := (row.getObjValAs? String "source").toOption
+      | return .error s!"closure module '{modName}' missing 'source'"
+    let some recSourceSha := (row.getObjValAs? String "source_sha256").toOption
+      | return .error s!"closure module '{modName}' missing 'source_sha256'"
+    if !isValidHex64 recSourceSha then
+      return .error s!"closure module '{modName}' has invalid source_sha256 '{recSourceSha}'"
+    match row.getObjValAs? (Array String) "imports" with
+    | .ok _ => pure ()
+    | .error _ => return .error s!"closure module '{modName}' missing string-array 'imports'"
+
+    -- Verify bundled SDK source coherence for any module belonging to contract.requiredSdkPackages
+    if let some pkgRel := extractPackagesSuffix? recSource then
+      let segs := pkgRel.splitOn "/"
+      if segs.length >= 3 && contract.requiredSdkPackages.contains segs[1]! then
+        let sdkFileKey := "sdk/" ++ pkgRel
+        match fileMap.get? sdkFileKey with
+        | none =>
+          return .error s!"runtime bundle missing SDK source '{sdkFileKey}' required by closure module '{modName}'"
+        | some actualSdkSha =>
+          if actualSdkSha != recSourceSha.toLower then
+            return .error s!"SDK source SHA-256 drift for '{sdkFileKey}' (module '{modName}'): bundle has {actualSdkSha}, closure receipt expects {recSourceSha.toLower}"
+          verifiedSdkCount := verifiedSdkCount + 1
+
+    -- Verify artifacts under closure/lib/ and relocate only closure/lib keys
+    let artsObj ← match row.getObjVal? "artifacts" with
+      | .ok (.obj kvs) => pure (.obj kvs)
+      | _ => return .error s!"closure module '{modName}' missing 'artifacts' object"
+    let expectedOleanRel := modName.replace "." "/" ++ ".olean"
+    let mut sawOwnOlean := false
+    let mut relocatedArts : List (String × Lean.Json) := []
+    for (ak, av) in jsonObjToArray artsObj do
+      if ak.startsWith histLibPfx then
+        let relLib := strDrop ak histLibPfx.length
+        if !isSafeRelPath relLib then
+          return .error s!"closure module '{modName}' has unsafe lib artifact path '{relLib}'"
+        let some wantArtSha := av.getStr?.toOption
+          | return .error s!"closure module '{modName}' artifact '{ak}' has non-string sha256"
+        if !isValidHex64 wantArtSha then
+          return .error s!"closure module '{modName}' artifact '{ak}' has invalid sha256 '{wantArtSha}'"
+        let bundleLibKey := "closure/lib/" ++ relLib
+        match fileMap.get? bundleLibKey with
+        | none =>
+          return .error s!"runtime bundle missing closure lib artifact '{bundleLibKey}' required by module '{modName}'"
+        | some actualArtSha =>
+          if actualArtSha != wantArtSha.toLower then
+            return .error s!"closure lib artifact SHA-256 mismatch for '{bundleLibKey}': expected {wantArtSha.toLower}, got {actualArtSha}"
+        verifiedClosureLib := verifiedClosureLib.insert bundleLibKey true
+        if relLib == expectedOleanRel then
+          sawOwnOlean := true
+        let activeArtKey := (activeRuntimeDir / "closure/lib" / relLib).toString
+        relocatedArts := relocatedArts ++ [(activeArtKey, .str wantArtSha.toLower)]
+      else
+        relocatedArts := relocatedArts ++ [(ak, av)]
+    if !sawOwnOlean then
+      return .error s!"closure module '{modName}' does not bind its own .olean '{expectedOleanRel}' under closure/lib/"
+
+    -- Rebuild row preserving all original fields (including original source & source_sha256)
+    let mut rowFields : List (String × Lean.Json) := []
+    for (rk, rv) in jsonObjToArray row do
+      if rk == "artifacts" then
+        rowFields := rowFields ++ [("artifacts", Lean.Json.mkObj relocatedArts)]
+      else
+        rowFields := rowFields ++ [(rk, rv)]
+    derivedModules := derivedModules.push (Lean.Json.mkObj rowFields)
+
+  for r in roots do
+    if !modNames.contains r then
+      return .error s!"closure/historical-receipt.json root '{r}' is not present in modules"
+
+  for (modName, _) in modNames.toList do
+    let objName := modName ++ ".o"
+    if !closureMemberSet.contains objName then
+      return .error s!"closure/archives/libComponentEntry2Closure.a missing Wasm v1 object member '{objName}' declared in closure receipt"
+
+  if !closureObjectBijectionPure declaredModuleNames closureObjectMembers.toList then
+    return .error "closure archive requires exact object/module bijection (no extra objects, duplicate members or duplicate module rows)"
+
+  if verifiedSdkCount == 0 then
+    return .error "runtime bundle closure does not bind any bundled SDK package source modules"
+
+  -- Reject any stray file in closure/lib/ not attested by historical-receipt.json
+  for (rel, _) in bundle.files do
+    if rel.startsWith "closure/lib/" && !verifiedClosureLib.contains rel then
+      return .error s!"runtime bundle contains unattested stray file in closure/lib/: '{rel}'"
+
+  if writeDerivedReceipt then
+    let mut topFields : List (String × Lean.Json) := []
+    for (tk, tv) in jsonObjToArray histJson do
+      if tk == "archives" then
+        topFields := topFields ++ [("archives", Lean.Json.mkObj relocatedArchives)]
+      else if tk == "modules" then
+        topFields := topFields ++ [("modules", .arr derivedModules)]
+      else
+        topFields := topFields ++ [(tk, tv)]
+    let provenance := Lean.Json.mkObj [
+      ("schema", .str "lakeport.closure-relocation-provenance/1"),
+      ("derived_from", .str "closure/historical-receipt.json"),
+      ("historical_receipt_sha256", .str histReceiptSha.toLower),
+      ("relocation_manifest", .str "closure/relocation-manifest.json"),
+      ("historical_closure_prefix", .str histPrefix),
+      ("relocated_closure_dir", .str (activeRuntimeDir / "closure").toString),
+      ("bundle_version", .str bundle.version),
+      ("bundle_target", .str bundle.target)
+    ]
+    topFields := topFields ++ [("relocation_provenance", provenance)]
+    Toolchain.saveJson (stagedDir / "closure/receipt.json") (Lean.Json.mkObj topFields)
+
   return .ok ()
 
-private def safeExtractTarGz (tarPath dstDir : System.FilePath) : IO (Except String Unit) := do
-  match ← validateTarEntries tarPath with
+/-- Verify the derived relocated `closure/receipt.json` on disk matches the validated bundle & historical receipt. -/
+private def verifyDerivedClosureReceipt (runtimeDir : System.FilePath)
+    (bundle : ValidatedBundleManifest) : IO (Except String Unit) := do
+  let derivedPath := runtimeDir / "closure/receipt.json"
+  if !(← derivedPath.pathExists) then
+    return .error s!"managed runtime missing relocated closure/receipt.json in {runtimeDir}"
+  let derivedJson ← match Lean.Json.parse (← IO.FS.readFile derivedPath) with
+    | .ok j => pure j
+    | .error e => return .error s!"corrupt relocated closure/receipt.json: {e}"
+  if (derivedJson.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
+    return .error "relocated closure/receipt.json has invalid schema"
+  let prov ← match derivedJson.getObjVal? "relocation_provenance" with
+    | .ok j => pure j
+    | .error _ => return .error "relocated closure/receipt.json missing relocation_provenance"
+  if (prov.getObjValAs? String "schema").toOption != some "lakeport.closure-relocation-provenance/1" then
+    return .error "relocated closure/receipt.json has invalid relocation_provenance schema"
+  let histSha ← Ffi.sha256File (runtimeDir / "closure/historical-receipt.json").toString
+  if (prov.getObjValAs? String "historical_receipt_sha256").toOption != some histSha.toLower then
+    return .error "relocated closure/receipt.json historical_receipt_sha256 mismatch"
+  let activeArchKey := (runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString
+  let archivesObj ← match derivedJson.getObjVal? "archives" with
+    | .ok j => pure j
+    | .error _ => return .error "relocated closure/receipt.json missing archives"
+  if (archivesObj.getObjValAs? String activeArchKey).toOption.map (·.toLower) != some bundle.closureArchiveSha then
+    return .error s!"relocated closure/receipt.json does not bind active closure archive '{activeArchKey}' with matching SHA-256"
+  let mut fileMap : Std.HashMap String String := {}
+  for (rel, sha) in bundle.files do
+    fileMap := fileMap.insert rel sha.toLower
+  let modulesArr ← match derivedJson.getObjValAs? (Array Lean.Json) "modules" with
+    | .ok ms => if ms.isEmpty then return .error "relocated closure/receipt.json modules array is empty" else pure ms
+    | .error _ => return .error "relocated closure/receipt.json missing modules array"
+  let activeLibPfx := (runtimeDir / "closure/lib").toString ++ "/"
+  for row in modulesArr do
+    let some modName := (row.getObjValAs? String "module").toOption
+      | return .error "relocated closure/receipt.json module row missing 'module'"
+    let expectedOleanKey := activeLibPfx ++ modName.replace "." "/" ++ ".olean"
+    let arts ← match row.getObjVal? "artifacts" with
+      | .ok j => pure j
+      | .error _ => return .error s!"relocated closure/receipt.json module '{modName}' missing artifacts"
+    let some wantOleanSha := (arts.getObjValAs? String expectedOleanKey).toOption
+      | return .error s!"relocated closure/receipt.json module '{modName}' missing relocated .olean key '{expectedOleanKey}'"
+    let bundleKey := "closure/lib/" ++ modName.replace "." "/" ++ ".olean"
+    if fileMap.get? bundleKey != some wantOleanSha.toLower then
+      return .error s!"relocated closure/receipt.json SHA-256 drift for '{bundleKey}'"
+  return .ok ()
+
+/-- Verify an already-installed managed runtime prefix end-to-end before treating it as `.cached`. -/
+private def validateInstalledRuntimeBundle (contract : RuntimeBundleContract)
+    (tcDir runtimeDir : System.FilePath) (expectedTarget : String) : IO (Except String ValidatedBundleManifest) := do
+  let journalPath := tcDir / ".runtime-tx-journal.json"
+  if (← journalPath.pathExists) || (← Ffi.isSymlink journalPath.toString) then
+    return .error s!"interrupted transaction journal exists ({journalPath}); run `lakeport setup --web` to recover"
+  let manifestPath := runtimeDir / "manifest.json"
+  if !(← manifestPath.pathExists) then
+    return .error s!"managed runtime missing manifest.json in {runtimeDir}"
+  let repoPath := tcDir / "repo"
+  if !(← Ffi.isSymlink repoPath.toString) then
+    return .error s!"managed runtime missing repo symlink {repoPath}"
+  let repoReal? ← try some <$> IO.FS.realPath repoPath catch _ => pure none
+  let sdkReal? ← try some <$> IO.FS.realPath (runtimeDir / "sdk") catch _ => pure none
+  if repoReal?.isNone || repoReal? != sdkReal? then
+    return .error s!"managed repo symlink {repoPath} does not resolve to {runtimeDir / "sdk"}"
+  let cfgPath := tcDir / "toolchain.json"
+  if !(← cfgPath.pathExists) then
+    return .error s!"managed toolchain config missing: {cfgPath}"
+  let cfgJson : Lean.Json ← match Lean.Json.parse (← IO.FS.readFile cfgPath) with
+    | .ok (Lean.Json.obj kvs) => pure (Lean.Json.obj kvs)
+    | .ok _ => return .error s!"managed toolchain config {cfgPath} must be a JSON object"
+    | .error e => return .error s!"invalid managed toolchain config {cfgPath}: {e}"
+  let manifestJson ← match Lean.Json.parse (← IO.FS.readFile manifestPath) with
+    | .ok j => pure j
+    | .error e => return .error s!"invalid manifest.json in {runtimeDir}: {e}"
+  let walkedAll ← Toolchain.walkTree runtimeDir
+  for (rel, sha) in walkedAll do
+    if sha.startsWith "symlink:" then
+      return .error s!"managed runtime contains disallowed symlink '{rel}'"
+  -- Exclude the derived closure/receipt.json when checking manifest bijection
+  let walkedForManifest := walkedAll.filter fun (rel, _) => rel != "closure/receipt.json"
+  let validated ← match validateBundleManifestPure contract expectedTarget manifestJson walkedForManifest with
+    | .ok v => pure v
+    | .error e => return .error e
+  match ← validateAndMaterializeClosure contract runtimeDir runtimeDir validated false with
   | .error e => return .error e
-  | .ok () =>
-    IO.FS.createDirAll dstDir
-    let out ← IO.Process.output {
-      cmd := "tar"
-      args := #["-xzf", tarPath.toString, "-C", dstDir.toString]
-    }
-    if out.exitCode != 0 then
-      return .error s!"tar extraction failed: {firstLine out.stderr}"
+  | .ok () => pure ()
+  match ← verifyDerivedClosureReceipt runtimeDir validated with
+  | .error e => return .error e
+  | .ok () => pure ()
+  -- Verify managed toolchain.json binds this active runtime and its SHA-256 pins coherently
+  let expectStr (k : String) (want : String) : Except String Unit :=
+    if (cfgJson.getObjValAs? String k).toOption == some want then .ok ()
+    else .error s!"managed toolchain.json field '{k}' does not match active runtime '{want}'"
+  for check in #[
+    expectStr "closureReleaseDir" (runtimeDir / "closure").toString,
+    expectStr "closureArchive" (runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString,
+    expectStr "stdArchive" (runtimeDir / "archives/libStd.a").toString,
+    expectStr "webrtDir" (runtimeDir / "webrt").toString,
+    expectStr "oleanBaseSource" (runtimeDir / "closure/lib").toString,
+    expectStr "emCacheSource" (runtimeDir / "em-cache").toString
+  ] do
+    if let .error e := check then return .error e
+  let shaObj : Lean.Json ← match cfgJson.getObjVal? "sha256" with
+    | .ok (Lean.Json.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => return .error s!"managed toolchain.json missing 'sha256' object"
+  for (p, wantSha) in #[
+    ((runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString, validated.closureArchiveSha),
+    ((runtimeDir / "archives/libStd.a").toString, validated.stdArchiveSha),
+    ((runtimeDir / "webrt/build/leanrt/libleanrt.a").toString, validated.libleanrtSha)
+  ] do
+    if (shaObj.getObjValAs? String p).toOption.map (·.toLower) != some wantSha then
+      return .error s!"managed toolchain.json sha256 entry mismatch for '{p}'"
+  return .ok validated
+
+/-! ## Transactional Activation, Rollback & Crash Recovery -/
+
+private def atomicReplaceSymlink (target : String) (linkPath : System.FilePath) (tag : String) : IO Unit := do
+  if let some par := linkPath.parent then
+    IO.FS.createDirAll par
+  let tmpLink := System.FilePath.mk s!"{linkPath}.next.{tag}"
+  let _ ← IO.Process.output { cmd := "rm", args := #["-f", tmpLink.toString] }
+  let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", target, tmpLink.toString] }
+  if lnOut.exitCode != 0 then
+    throw <| IO.userError s!"ln -s {target} {tmpLink} failed: {firstLine lnOut.stderr}"
+  IO.FS.rename tmpLink linkPath
+
+private def atomicWriteJsonUnique (dst : System.FilePath) (j : Lean.Json) (tag : String) : IO Unit := do
+  if let some par := dst.parent then
+    IO.FS.createDirAll par
+  let tmp := System.FilePath.mk s!"{dst}.tmp.{tag}"
+  IO.FS.writeFile tmp (j.pretty 2 ++ "\n")
+  IO.FS.rename tmp dst
+
+private def removeSymlinkChecked (p : System.FilePath) : IO Unit := do
+  if ← Ffi.isSymlink p.toString then
+    IO.FS.removeFile p
+
+private def removeFileIfExistsChecked (p : System.FilePath) : IO Unit := do
+  if (← p.pathExists) || (← Ffi.isSymlink p.toString) then
+    if ← p.isDir then
+      throw <| IO.userError s!"refusing to remove directory as regular file: {p}"
+    IO.FS.removeFile p
+
+private def runtimePointsToGen (runtimePath newGenPath : System.FilePath) (genName : String) : IO Bool := do
+  let expectedRel := s!"runtime-generations/{genName}"
+  if ← Ffi.isSymlink runtimePath.toString then
+    let target ← Ffi.readLink runtimePath.toString
+    if target == expectedRel || target == newGenPath.toString then
+      return true
+  let activeReal? ← try some <$> IO.FS.realPath runtimePath catch _ => pure none
+  let newReal? ← try some <$> IO.FS.realPath newGenPath catch _ => pure none
+  if activeReal?.isSome && activeReal? == newReal? then
+    return true
+  return false
+
+/-- Symmetrically restore prior `runtime`, `repo`, and `toolchain.json` state recorded in a
+    validated transaction journal, clean up the uncommitted generation only when runtime no longer
+    resolves into it, and remove `.runtime-tx-journal.json` ONLY if every restoration succeeds. -/
+private def rollbackTransactionState (tcDir : System.FilePath) (tx : ValidatedTxJournal)
+    (tag : String) : IO (Except String Unit) := do
+  let journalPath := tcDir / ".runtime-tx-journal.json"
+  let gensDir := tcDir / "runtime-generations"
+  let runtimePath := tcDir / "runtime"
+  let repoPath := tcDir / "repo"
+  let cfgPath := tcDir / "toolchain.json"
+  let newGenPath := gensDir / tx.newGenName
+  try
+    -- Confined child names do not confine deletion through a symlinked parent.
+    if ← Ffi.isSymlink gensDir.toString then
+      throw <| IO.userError s!"refusing symlink runtime-generations directory {gensDir}"
+    if tx.phase == .committed || tx.phase == .rolledBack then
+      if tx.prevConfigExisted && !tx.prevConfigBackupName.isEmpty then
+        let bkCfg := tcDir / tx.prevConfigBackupName
+        if ← Ffi.isSymlink bkCfg.toString then
+          throw <| IO.userError s!"refusing symlink config backup {bkCfg}"
+        removeFileIfExistsChecked bkCfg
+      removeFileIfExistsChecked journalPath
+      return .ok ()
+
+    -- 1. Restore previous runtime state symmetrically (symlink / legacy dir / absent)
+    match tx.prevRuntimeKind with
+    | .symlink =>
+      atomicReplaceSymlink tx.prevRuntimeTarget runtimePath s!"rb-{tag}"
+    | .dir =>
+      let bkPath := gensDir / tx.prevRuntimeBackupName
+      if ← Ffi.isSymlink bkPath.toString then
+        throw <| IO.userError s!"refusing symlink legacy runtime backup {bkPath}"
+      if ← bkPath.pathExists then
+        removeSymlinkChecked runtimePath
+        if (← runtimePath.pathExists) || (← Ffi.isSymlink runtimePath.toString) then
+          throw <| IO.userError s!"cannot restore legacy runtime directory; {runtimePath} still exists"
+        IO.FS.rename bkPath runtimePath
+      else if tx.phase == .runtimeSwapped || tx.phase == .repoSwapped then
+        if (← Ffi.isSymlink runtimePath.toString) || !(← runtimePath.pathExists) then
+          throw <| IO.userError s!"cannot restore legacy runtime directory; backup {bkPath} is missing"
+    | .none =>
+      removeSymlinkChecked runtimePath
+
+    -- 2. Restore previous repo state symmetrically (symlink / absent regardless of prevRuntimeKind)
+    match tx.prevRepoKind with
+    | .symlink =>
+      atomicReplaceSymlink tx.prevRepoTarget repoPath s!"rb-{tag}"
+    | .none =>
+      removeSymlinkChecked repoPath
+
+    -- 3. Restore previous toolchain.json symmetrically (backed-up file / previously absent)
+    if tx.prevConfigExisted then
+      let bkCfg := tcDir / tx.prevConfigBackupName
+      if ← Ffi.isSymlink bkCfg.toString then
+        throw <| IO.userError s!"refusing symlink config backup {bkCfg}"
+      if ← bkCfg.pathExists then
+        let bytes ← IO.FS.readBinFile bkCfg
+        let tmpCfg := System.FilePath.mk s!"{cfgPath}.recover.{tag}"
+        IO.FS.writeBinFile tmpCfg bytes
+        IO.FS.rename tmpCfg cfgPath
+        -- Keep the backup until durable rollback retirement. Cleanup may fail below;
+        -- a repeated recovery must still be able to restore these exact bytes.
+      else if tx.phase == .repoSwapped then
+        throw <| IO.userError s!"cannot restore previous toolchain.json; backup {bkCfg} is missing"
+    else
+      if tx.phase == .repoSwapped then
+        removeFileIfExistsChecked cfgPath
+
+    -- 4. Clean up uncommitted new generation ONLY if it is a confined non-symlink dir AND runtime does not point to it
+    if ← Ffi.isSymlink newGenPath.toString then
+      throw <| IO.userError s!"refusing to delete symlink generation path {newGenPath}"
+    if ← newGenPath.pathExists then
+      if ← runtimePointsToGen runtimePath newGenPath tx.newGenName then
+        throw <| IO.userError s!"refusing to delete generation {newGenPath} while {runtimePath} still references it"
+      let rmOut ← IO.Process.output { cmd := "rm", args := #["-rf", newGenPath.toString] }
+      if rmOut.exitCode != 0 then
+        throw <| IO.userError s!"failed to remove uncommitted generation {newGenPath}: {firstLine rmOut.stderr}"
+
+    -- 5. Mark restoration complete BEFORE discarding the saved config. A crash or
+    -- cleanup failure after this atomic journal update retries cleanup only; it must
+    -- never re-enter restoration with a backup which has already been removed.
+    atomicWriteJsonUnique journalPath (retiredRollbackJournal tx) s!"rb-done-{tag}"
+    if tx.prevConfigExisted then
+      removeFileIfExistsChecked (tcDir / tx.prevConfigBackupName)
+    removeFileIfExistsChecked journalPath
     return .ok ()
+  catch e =>
+    return .error s!"{e}"
+
+/-- Recover any interrupted runtime activation transaction recorded in `.runtime-tx-journal.json`.
+    When a journal exists, acquires the canonical compile-lock pair (`pure-compile.lock` ->
+    `lean-build.lock`) non-blockingly BEFORE reading or mutating any active runtime/repo/config state.
+    Preserves the journal and fails closed on parse/schema/path/restoration errors. -/
+private def recoverInterruptedTransaction (tcDir : System.FilePath) : IO (Except String Unit) := do
+  let journalPath := tcDir / ".runtime-tx-journal.json"
+  if !(← journalPath.pathExists) && !(← Ffi.isSymlink journalPath.toString) then
+    return .ok ()
+  let compileLocks : Array System.FilePath := Toolchain.locks.map System.FilePath.mk
+  withFlockNonBlocking compileLocks "compile coordination lock (crash recovery)" do
+    if !(← journalPath.pathExists) && !(← Ffi.isSymlink journalPath.toString) then
+      return .ok ()
+    if ← Ffi.isSymlink journalPath.toString then
+      return .error s!"refusing symlink transaction journal {journalPath}; manual inspection required"
+    let raw ← IO.FS.readFile journalPath
+    let j ← match Lean.Json.parse raw with
+      | .ok parsed => pure parsed
+      | .error e =>
+        return .error s!"malformed transaction journal {journalPath} preserved (refusing deletion): {e}"
+    let tx ← match validateRuntimeTxJournalPure tcDir.toString j with
+      | .ok v => pure v
+      | .error e =>
+        return .error s!"invalid transaction journal {journalPath} preserved (refusing deletion): {e}"
+    let tag ← uniqueTag
+    match ← rollbackTransactionState tcDir tx tag with
+    | .ok () => return .ok ()
+    | .error e =>
+      return .error s!"interrupted transaction recovery failed (journal preserved at {journalPath}): {e}"
+
+private def readExistingConfigJson (cfgPath : System.FilePath) : IO Lean.Json := do
+  if !(← cfgPath.pathExists) then
+    return Lean.Json.mkObj []
+  let raw ← IO.FS.readFile cfgPath
+  match Lean.Json.parse raw with
+  | .ok (.obj kvs) => return (.obj kvs)
+  | .ok _ => throw <| IO.userError s!"existing {cfgPath} must be a JSON object"
+  | .error e => throw <| IO.userError s!"cannot parse existing {cfgPath}: {e}"
+
+private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.FilePath)
+    (bundle : ValidatedBundleManifest) (tools : DiscoveredToolPaths) : IO Lean.Json := do
+  let mut managedFields : List (String × Lean.Json) := []
+
+  -- Prefer live-discovered tool paths from this run; fall back to verified live paths only
+  match tools.leanTcDir with
+  | some p =>
+    if ← (System.FilePath.mk p / "bin/lean").pathExists then
+      managedFields := managedFields ++ [("leanTcDir", .str p)]
+  | none =>
+    if ← Toolchain.leanBin.pathExists then
+      managedFields := managedFields ++ [("leanTcDir", .str Toolchain.leanTcDir.toString)]
+
+  match tools.emsdkDir with
+  | some p =>
+    if ← (System.FilePath.mk p / "upstream/emscripten/emcc").pathExists then
+      managedFields := managedFields ++ [("emsdkDir", .str p)]
+  | none =>
+    if let some edir ← findEmsdkDir then
+      managedFields := managedFields ++ [("emsdkDir", .str edir.toString)]
+
+  match tools.tailwindBin with
+  | some p =>
+    if ← (System.FilePath.mk p).pathExists then
+      managedFields := managedFields ++ [("tailwindBin", .str p)]
+  | none =>
+    if let some tw ← findTailwindBin then
+      managedFields := managedFields ++ [("tailwindBin", .str tw.toString)]
+
+  let closureReleasePath := runtimeDir / "closure"
+  let closureArchivePath := runtimeDir / "closure/archives/libComponentEntry2Closure.a"
+  let stdArchivePath := runtimeDir / "archives/libStd.a"
+  let webrtPath := runtimeDir / "webrt"
+  let oleanBasePath := runtimeDir / "closure/lib"
+  let emCachePath := runtimeDir / "em-cache"
+  let leanrtPath := webrtPath / "build/leanrt/libleanrt.a"
+
+  managedFields := managedFields ++ [
+    ("closureReleaseDir", .str closureReleasePath.toString),
+    ("closureArchive", .str closureArchivePath.toString),
+    ("stdArchive", .str stdArchivePath.toString),
+    ("webrtDir", .str webrtPath.toString),
+    ("oleanBaseSource", .str oleanBasePath.toString),
+    ("emCacheSource", .str emCachePath.toString),
+    ("runtimeBundleSchema", .str bundle.schema),
+    ("runtimeBundleContractSchema", .str bundle.contractSchema),
+    ("runtimeBundleVersion", .str bundle.version),
+    ("runtimeBundleTarget", .str bundle.target)
+  ]
+
+  let managedShas : List (String × String) := [
+    (closureArchivePath.toString, bundle.closureArchiveSha),
+    (stdArchivePath.toString, bundle.stdArchiveSha),
+    (leanrtPath.toString, bundle.libleanrtSha)
+  ]
+  return mergeToolchainConfigJson existing managedFields managedShas
+
+/-- Atomically activate a fully verified staged bundle into `runtime-generations/<gen>`
+    and swap `toolchains/runtime`, `toolchains/repo`, and `toolchains/toolchain.json`
+    under the non-blocking host compile locks (`pure-compile.lock` -> `lean-build.lock`). -/
+private def activateStagedRuntimeTransaction
+    (tcDir stagedDir : System.FilePath)
+    (bundle : ValidatedBundleManifest)
+    (tools : DiscoveredToolPaths) : IO (Except String System.FilePath) := do
+  let compileLocks : Array System.FilePath := Toolchain.locks.map System.FilePath.mk
+  withFlockNonBlocking compileLocks "compile coordination lock" do
+    let gensDir := tcDir / "runtime-generations"
+    let runtimePath := tcDir / "runtime"
+    let repoPath := tcDir / "repo"
+    let cfgPath := tcDir / "toolchain.json"
+    let journalPath := tcDir / ".runtime-tx-journal.json"
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/runtime-generations" gensDir
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/runtime" runtimePath
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/repo" repoPath
+    ensureDiskBacked "LAKEPORT_HOME/toolchains/toolchain.json" cfgPath
+    if ← Ffi.isSymlink gensDir.toString then
+      return .error s!"refusing symlink runtime-generations directory {gensDir}"
+    IO.FS.createDirAll gensDir
+
+    let baseTag ← uniqueTag
+    let mut tag := baseTag
+    let mut genName := s!"{bundle.version}-{bundle.target}-{tag}"
+    for attempt in [1:32] do
+      if !(← (gensDir / genName).pathExists) then
+        break
+      tag := s!"{baseTag}-{attempt}"
+      genName := s!"{bundle.version}-{bundle.target}-{tag}"
+    if ← (gensDir / genName).pathExists then
+      return .error s!"cannot allocate unique runtime generation directory under {gensDir}"
+    let genRelTarget := s!"runtime-generations/{genName}"
+    let newGenDir := gensDir / genName
+
+    let existingCfg ← readExistingConfigJson cfgPath
+    let mergedCfg ← buildManagedConfigJson existingCfg runtimePath bundle tools
+
+    -- Snapshot previous runtime/repo/config state for symmetric rollback
+    let prevIsSymlink ← Ffi.isSymlink runtimePath.toString
+    let prevExists ← runtimePath.pathExists
+    let prevRuntimeKind : PrevRuntimeKind :=
+      if prevIsSymlink then .symlink
+      else if prevExists then .dir
+      else .none
+    let prevRuntimeTarget ← if prevIsSymlink then Ffi.readLink runtimePath.toString else pure ""
+    let prevRuntimeBackupName :=
+      if prevRuntimeKind == .dir then s!"legacy-prev-{tag}" else ""
+
+    let prevRepoIsSymlink ← Ffi.isSymlink repoPath.toString
+    let prevRepoKind : PrevRepoKind := if prevRepoIsSymlink then .symlink else .none
+    let prevRepoTarget ← if prevRepoIsSymlink then Ffi.readLink repoPath.toString else pure ""
+
+    let prevConfigExisted ← cfgPath.pathExists
+    let prevConfigBackupName :=
+      if prevConfigExisted then s!".toolchain.json.backup.{tag}" else ""
+    if prevConfigExisted then
+      let bytes ← IO.FS.readBinFile cfgPath
+      IO.FS.writeBinFile (tcDir / prevConfigBackupName) bytes
+
+    let mut curPhase : TxPhase := .preparing
+    let mkTx (phase : TxPhase) : ValidatedTxJournal := {
+      phase := phase
+      newGenName := genName
+      prevRuntimeKind := prevRuntimeKind
+      prevRuntimeTarget := prevRuntimeTarget
+      prevRuntimeBackupName := prevRuntimeBackupName
+      prevRepoKind := prevRepoKind
+      prevRepoTarget := prevRepoTarget
+      prevConfigExisted := prevConfigExisted
+      prevConfigBackupName := prevConfigBackupName
+    }
+    let writeJournal (phase : TxPhase) : IO Unit := do
+      let j := Lean.Json.mkObj [
+        ("schema", .str "lakeport.runtime-tx-journal/2"),
+        ("phase", .str phase.toString),
+        ("new_generation_name", .str genName),
+        ("new_generation_dir", .str newGenDir.toString),
+        ("prev_runtime_kind", .str prevRuntimeKind.toString),
+        ("prev_runtime_target", .str prevRuntimeTarget),
+        ("prev_runtime_backup_name", .str prevRuntimeBackupName),
+        ("prev_repo_kind", .str prevRepoKind.toString),
+        ("prev_repo_target", .str prevRepoTarget),
+        ("prev_config_existed", .bool prevConfigExisted),
+        ("prev_config_backup_name", .str prevConfigBackupName)
+      ]
+      atomicWriteJsonUnique journalPath j tag
+
+    writeJournal .preparing
+
+    try
+      -- 1. Move verified staged directory into immutable generation directory
+      IO.FS.rename stagedDir newGenDir
+      curPhase := .staged
+      writeJournal .staged
+
+      -- 2. Swap toolchains/runtime (preserving legacy directory by atomic rename, never deleting active!)
+      if prevRuntimeKind == .dir then
+        IO.FS.rename runtimePath (gensDir / prevRuntimeBackupName)
+      atomicReplaceSymlink genRelTarget runtimePath tag
+      curPhase := .runtimeSwapped
+      writeJournal .runtimeSwapped
+
+      -- 3. Ensure toolchains/repo -> runtime/sdk (relative symlink swaps atomically with runtime!)
+      if (← repoPath.pathExists) && !(← Ffi.isSymlink repoPath.toString) then
+        throw <| IO.userError s!"refusing to overwrite non-symlink directory {repoPath}"
+      atomicReplaceSymlink "runtime/sdk" repoPath tag
+      curPhase := .repoSwapped
+      writeJournal .repoSwapped
+
+      -- 4. Atomically write merged toolchains/toolchain.json
+      atomicWriteJsonUnique cfgPath mergedCfg tag
+      curPhase := .committed
+      writeJournal .committed
+
+      -- 5. Remove config backup BEFORE transaction journal so crash between them finishes cleanly under committed recovery
+      if prevConfigExisted then
+        removeFileIfExistsChecked (tcDir / prevConfigBackupName)
+      removeFileIfExistsChecked journalPath
+
+      return .ok cfgPath
+    catch e =>
+      -- Symmetric rollback inside the held compile locks; preserve journal on rollback failure!
+      match ← rollbackTransactionState tcDir (mkTx curPhase) tag with
+      | .ok () =>
+        return .error s!"transactional runtime activation failed and was rolled back: {e}"
+      | .error rbErr =>
+        return .error s!"transactional runtime activation failed ({e}) AND rollback failed ({rbErr}); journal preserved at {journalPath}"
 
 /-! ## Component Bootstrap Steps -/
 
-private def setupLean (opts : SetupOptions) : IO SetupStepResult := do
+private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupStepResult × Option String) := do
   let tcDir := Toolchain.toolchainsDir
   let leanPath := Toolchain.leanBin
   let existingVer ← if ← leanPath.pathExists then runProbe leanPath.toString #["--version"] else pure none
@@ -213,20 +2213,31 @@ private def setupLean (opts : SetupOptions) : IO SetupStepResult := do
     | some v => strContains v pinnedLeanVersion
     | none => false
   if alreadyPinned && !opts.force then
-    return {
+    return ({
       id := "setup.lean"
       target := "core"
       name := s!"Lean {pinnedLeanVersion} toolchain"
       outcome := .cached
       detail := s!"Pinned Lean {pinnedLeanVersion} active ({existingVer.getD ""})"
       path := some Toolchain.leanTcDir.toString
-    }
+    }, some Toolchain.leanTcDir.toString)
   let elanHome := tcDir / "elan"
   let pinFile := tcDir / "lean-toolchain"
+  if isWindowsPlatform platformKey then
+    let winCmd := s!"winget install --id LeanProver.Elan -e && elan toolchain install {pinnedLeanToolchain}"
+    return ({
+      id := "setup.lean"
+      target := "core"
+      name := s!"Lean {pinnedLeanVersion} toolchain"
+      outcome := .osActionRequired
+      detail := s!"Windows host detected ({platformKey}): install elan and {pinnedLeanToolchain} natively, then set LAKEPORT_LEAN_TC or rerun lakeport setup --check"
+      path := some elanHome.toString
+      command := some winCmd
+    }, none)
   let installCmd :=
     s!"ELAN_HOME=\"{elanHome}\" curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain {pinnedLeanToolchain} --no-modify-path"
   if opts.checkOnly || opts.dryRun then
-    return {
+    return ({
       id := "setup.lean"
       target := "core"
       name := s!"Lean {pinnedLeanVersion} toolchain"
@@ -234,18 +2245,18 @@ private def setupLean (opts : SetupOptions) : IO SetupStepResult := do
       detail := s!"Would install elan + {pinnedLeanToolchain} into {elanHome} and pin {pinFile}"
       path := some elanHome.toString
       command := some installCmd
-    }
+    }, none)
   if opts.offline then
-    return {
+    return ({
       id := "setup.lean"
       target := "core"
       name := s!"Lean {pinnedLeanVersion} toolchain"
       outcome := .needsArtifact
       detail := s!"Offline mode: Lean {pinnedLeanVersion} not found in cache; set LAKEPORT_LEAN_TC or run without --offline"
       command := some installCmd
-    }
+    }, none)
   try
-    ensureDiskBacked tcDir
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
     IO.FS.createDirAll elanHome
     IO.FS.writeFile pinFile (pinnedLeanToolchain ++ "\n")
     let elanBinOpt ← findElanBin
@@ -254,18 +2265,18 @@ private def setupLean (opts : SetupOptions) : IO SetupStepResult := do
       | none =>
         let shOut ← IO.Process.output {
           cmd := "/bin/sh"
-          args := #["-c", s!"curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain {pinnedLeanToolchain} --no-modify-path"]
+          args := #["-c", s!"curl -fsSL --proto '=https,http' --proto-redir '=https,http' https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain {pinnedLeanToolchain} --no-modify-path"]
           env := #[("ELAN_HOME", some elanHome.toString)]
         }
         if shOut.exitCode != 0 then
-          return {
+          return ({
             id := "setup.lean"
             target := "core"
             name := s!"Lean {pinnedLeanVersion} toolchain"
             outcome := .failed
             detail := s!"elan installation failed: {firstLine shOut.stderr}"
             command := some installCmd
-          }
+          }, none)
         pure (elanHome / "bin/elan")
     let tcOut ← IO.Process.output {
       cmd := elanBin.toString
@@ -273,57 +2284,73 @@ private def setupLean (opts : SetupOptions) : IO SetupStepResult := do
       env := #[("ELAN_HOME", some elanHome.toString)]
     }
     if tcOut.exitCode != 0 then
-      return {
+      return ({
         id := "setup.lean"
         target := "core"
         name := s!"Lean {pinnedLeanVersion} toolchain"
         outcome := .failed
         detail := s!"elan toolchain install failed: {firstLine tcOut.stderr}"
         command := some s!"ELAN_HOME=\"{elanHome}\" {elanBin} toolchain install {pinnedLeanToolchain}"
-      }
+      }, none)
     let prefixOut ← IO.Process.output {
       cmd := elanBin.toString
       args := #["run", pinnedLeanToolchain, "lean", "--print-prefix"]
       env := #[("ELAN_HOME", some elanHome.toString)]
     }
     let installedPrefix := firstLine prefixOut.stdout
-    return {
+    let verifiedPrefix? ←
+      if !installedPrefix.isEmpty && (← (System.FilePath.mk installedPrefix / "bin/lean").pathExists) then
+        pure (some installedPrefix)
+      else
+        pure none
+    return ({
       id := "setup.lean"
       target := "core"
       name := s!"Lean {pinnedLeanVersion} toolchain"
       outcome := .installed
       detail := s!"Installed and pinned {pinnedLeanToolchain}"
-      path := some (if installedPrefix.isEmpty then elanHome.toString else installedPrefix)
-    }
+      path := some (verifiedPrefix?.getD elanHome.toString)
+    }, verifiedPrefix?)
   catch e =>
-    return {
+    return ({
       id := "setup.lean"
       target := "core"
       name := s!"Lean {pinnedLeanVersion} toolchain"
       outcome := .failed
       detail := s!"{e}"
       command := some installCmd
-    }
+    }, none)
 
-private def setupEmsdk (opts : SetupOptions) : IO SetupStepResult := do
+private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupStepResult × Option String) := do
   let tcDir := Toolchain.toolchainsDir
   if let some existing ← findEmsdkDir then
     let emcc := existing / "upstream/emscripten/emcc"
     let ver := (← runProbe emcc.toString #["--version"]).getD ""
     if strContains ver pinnedEmsdkVersion && !opts.force then
-      return {
+      return ({
         id := "setup.emsdk"
         target := "web"
         name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
         outcome := .cached
         detail := s!"Pinned emcc {pinnedEmsdkVersion} active ({ver})"
         path := some existing.toString
-      }
+      }, some existing.toString)
   let dst := tcDir / s!"emsdk-{pinnedEmsdkVersion}"
+  if isWindowsPlatform platformKey then
+    let winCmd := s!"git clone --depth 1 https://github.com/emscripten-core/emsdk.git \"{dst}\" && \"{dst}\\emsdk.bat\" install {pinnedEmsdkVersion} && \"{dst}\\emsdk.bat\" activate {pinnedEmsdkVersion}"
+    return ({
+      id := "setup.emsdk"
+      target := "web"
+      name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+      outcome := .osActionRequired
+      detail := s!"Windows host detected ({platformKey}): install and activate EMSDK {pinnedEmsdkVersion} via emsdk.bat, then set LAKEPORT_EMSDK_DIR"
+      path := some dst.toString
+      command := some winCmd
+    }, none)
   let installCmd :=
     s!"git clone --depth 1 https://github.com/emscripten-core/emsdk.git \"{dst}\" && \"{dst}/emsdk\" install {pinnedEmsdkVersion} && \"{dst}/emsdk\" activate {pinnedEmsdkVersion}"
   if opts.checkOnly || opts.dryRun then
-    return {
+    return ({
       id := "setup.emsdk"
       target := "web"
       name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
@@ -331,92 +2358,106 @@ private def setupEmsdk (opts : SetupOptions) : IO SetupStepResult := do
       detail := s!"Would install and activate EMSDK {pinnedEmsdkVersion} into {dst}"
       path := some dst.toString
       command := some installCmd
-    }
+    }, none)
   if opts.offline then
-    return {
+    return ({
       id := "setup.emsdk"
       target := "web"
       name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
       outcome := .needsArtifact
       detail := s!"Offline mode: EMSDK {pinnedEmsdkVersion} not found; set EMSDK or LAKEPORT_EMSDK_DIR"
       command := some installCmd
-    }
+    }, none)
   try
-    ensureDiskBacked tcDir
-    let staging := tcDir / s!".staging-emsdk-{pinnedEmsdkVersion}"
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", staging.toString] }
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
     IO.FS.createDirAll tcDir
-    let cloneOut ← IO.Process.output {
-      cmd := "git"
-      args := #["clone", "--depth", "1", "https://github.com/emscripten-core/emsdk.git", staging.toString]
-    }
-    if cloneOut.exitCode != 0 then
-      return {
+    let tag ← uniqueTag
+    let staging := tcDir / s!".staging-emsdk-{pinnedEmsdkVersion}-{tag}"
+    try
+      let cloneOut ← IO.Process.output {
+        cmd := "git"
+        args := #["clone", "--depth", "1", "https://github.com/emscripten-core/emsdk.git", staging.toString]
+      }
+      if cloneOut.exitCode != 0 then
+        return ({
+          id := "setup.emsdk"
+          target := "web"
+          name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+          outcome := .failed
+          detail := s!"git clone emsdk failed: {firstLine cloneOut.stderr}"
+          command := some installCmd
+        }, none)
+      let emsdkExe := staging / "emsdk"
+      let instOut ← IO.Process.output { cmd := emsdkExe.toString, args := #["install", pinnedEmsdkVersion] }
+      if instOut.exitCode != 0 then
+        return ({
+          id := "setup.emsdk"
+          target := "web"
+          name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+          outcome := .failed
+          detail := s!"emsdk install {pinnedEmsdkVersion} failed: {firstLine instOut.stderr}"
+          command := some installCmd
+        }, none)
+      let actOut ← IO.Process.output { cmd := emsdkExe.toString, args := #["activate", pinnedEmsdkVersion] }
+      if actOut.exitCode != 0 then
+        return ({
+          id := "setup.emsdk"
+          target := "web"
+          name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+          outcome := .failed
+          detail := s!"emsdk activate {pinnedEmsdkVersion} failed: {firstLine actOut.stderr}"
+          command := some installCmd
+        }, none)
+      let oldBackup := tcDir / s!".emsdk-prev-{tag}"
+      let hadOld ← dst.pathExists
+      if hadOld then
+        IO.FS.rename dst oldBackup
+      try
+        IO.FS.rename staging dst
+        if hadOld then
+          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
+      catch e =>
+        if hadOld && (← oldBackup.pathExists) && !(← dst.pathExists) then
+          try IO.FS.rename oldBackup dst catch _ => pure ()
+        throw e
+      return ({
         id := "setup.emsdk"
         target := "web"
         name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
-        outcome := .failed
-        detail := s!"git clone emsdk failed: {firstLine cloneOut.stderr}"
-        command := some installCmd
-      }
-    let emsdkExe := staging / "emsdk"
-    let instOut ← IO.Process.output { cmd := emsdkExe.toString, args := #["install", pinnedEmsdkVersion] }
-    if instOut.exitCode != 0 then
-      return {
-        id := "setup.emsdk"
-        target := "web"
-        name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
-        outcome := .failed
-        detail := s!"emsdk install {pinnedEmsdkVersion} failed: {firstLine instOut.stderr}"
-        command := some installCmd
-      }
-    let actOut ← IO.Process.output { cmd := emsdkExe.toString, args := #["activate", pinnedEmsdkVersion] }
-    if actOut.exitCode != 0 then
-      return {
-        id := "setup.emsdk"
-        target := "web"
-        name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
-        outcome := .failed
-        detail := s!"emsdk activate {pinnedEmsdkVersion} failed: {firstLine actOut.stderr}"
-        command := some installCmd
-      }
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", dst.toString] }
-    IO.FS.rename staging dst
-    return {
-      id := "setup.emsdk"
-      target := "web"
-      name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
-      outcome := .installed
-      detail := s!"Installed and activated EMSDK {pinnedEmsdkVersion}"
-      path := some dst.toString
-    }
+        outcome := .installed
+        detail := s!"Installed and activated EMSDK {pinnedEmsdkVersion}"
+        path := some dst.toString
+      }, some dst.toString)
+    finally
+      if ← staging.pathExists then
+        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", staging.toString] }
   catch e =>
-    return {
+    return ({
       id := "setup.emsdk"
       target := "web"
       name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
       outcome := .failed
       detail := s!"{e}"
       command := some installCmd
-    }
+    }, none)
 
-private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO SetupStepResult := do
+private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (SetupStepResult × Option String) := do
   let tcDir := Toolchain.toolchainsDir
   let dstDir := tcDir / s!"tailwind-{pinnedTailwindVersion}"
-  let exeName := if platformKey.startsWith "win32" then "tailwindcss.exe" else "tailwindcss"
+  let exeName := if isWindowsPlatform platformKey then "tailwindcss.exe" else "tailwindcss"
   let dstBin := dstDir / exeName
   if !opts.force then
     if let some existing ← findTailwindBin then
       let ver := (← runProbe existing.toString #["--help"]).getD "installed"
       if strContains ver pinnedTailwindVersion || strContains existing.toString pinnedTailwindVersion then
-        return {
+        return ({
           id := "setup.tailwind"
           target := "web"
           name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
           outcome := .cached
           detail := s!"Tailwind CSS v{pinnedTailwindVersion} CLI already cached"
           path := some existing.toString
-        }
+        }, some existing.toString)
   let urlOpt ← match ((← IO.getEnv "LAKEPORT_TAILWIND_URL").map strTrim).filter (!·.isEmpty) with
     | some u => pure (some u)
     | none =>
@@ -424,17 +2465,21 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO Setu
       | some asset => pure (some s!"https://github.com/tailwindlabs/tailwindcss/releases/download/v{pinnedTailwindVersion}/{asset}")
       | none => pure none
   let some url := urlOpt | do
-    return {
+    return ({
       id := "setup.tailwind"
       target := "web"
       name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
       outcome := .osActionRequired
       detail := s!"No official standalone Tailwind CLI asset mapped for host {platformKey}"
       command := some "npm install -D @tailwindcss/cli@4.3.5 tailwindcss@4.3.5"
-    }
-  let installCmd := s!"curl -fsSL \"{url}\" -o \"{dstBin}\" && chmod +x \"{dstBin}\""
+    }, none)
+  let installCmd :=
+    if isWindowsPlatform platformKey then
+      s!"curl -fsSL \"{url}\" -o \"{dstBin}\""
+    else
+      s!"curl -fsSL \"{url}\" -o \"{dstBin}\" && chmod +x \"{dstBin}\""
   if opts.checkOnly || opts.dryRun then
-    return {
+    return ({
       id := "setup.tailwind"
       target := "web"
       name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
@@ -442,285 +2487,94 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO Setu
       detail := s!"Would fetch Tailwind CSS v{pinnedTailwindVersion} from {url} -> {dstBin}"
       path := some dstBin.toString
       command := some installCmd
-    }
+    }, none)
   try
-    ensureDiskBacked tcDir
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
     IO.FS.createDirAll dstDir
-    let tmpBin := dstDir / s!".{exeName}.staging"
-    match ← fetchToFile url tmpBin opts.offline with
-    | .error e =>
-      return {
-        id := "setup.tailwind"
-        target := "web"
-        name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-        outcome := if opts.offline then .needsArtifact else .failed
-        detail := e
-        command := some installCmd
-      }
-    | .ok () =>
-      if let some expectedSha := ((← IO.getEnv "LAKEPORT_TAILWIND_SHA256").map strTrim).filter (!·.isEmpty) then
-        match ← verifyFileSha256 tmpBin expectedSha with
-        | .error e =>
-          let _ ← IO.Process.output { cmd := "rm", args := #["-f", tmpBin.toString] }
-          return {
-            id := "setup.tailwind"
-            target := "web"
-            name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-            outcome := .failed
-            detail := e
-          }
-        | .ok () => pure ()
-      let _ ← IO.Process.output { cmd := "chmod", args := #["+x", tmpBin.toString] }
-      IO.FS.rename tmpBin dstBin
-      let sha ← Ffi.sha256File dstBin.toString
-      return {
-        id := "setup.tailwind"
-        target := "web"
-        name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-        outcome := .installed
-        detail := s!"Installed Tailwind CSS v{pinnedTailwindVersion} CLI (sha256: {sha})"
-        path := some dstBin.toString
-      }
+    let tag ← uniqueTag
+    let tmpBin := dstDir / s!".{exeName}.staging.{tag}"
+    try
+      match ← fetchToFile url tmpBin opts.offline with
+      | .error e =>
+        return ({
+          id := "setup.tailwind"
+          target := "web"
+          name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
+          outcome := if opts.offline then .needsArtifact else .failed
+          detail := e
+          command := some installCmd
+        }, none)
+      | .ok _ =>
+        if let some expectedSha := ((← IO.getEnv "LAKEPORT_TAILWIND_SHA256").map strTrim).filter (!·.isEmpty) then
+          match ← verifyFileSha256 tmpBin expectedSha with
+          | .error e =>
+            return ({
+              id := "setup.tailwind"
+              target := "web"
+              name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
+              outcome := .failed
+              detail := e
+            }, none)
+          | .ok () => pure ()
+        if !isWindowsPlatform platformKey then
+          let _ ← IO.Process.output { cmd := "chmod", args := #["+x", tmpBin.toString] }
+        IO.FS.rename tmpBin dstBin
+        let sha ← Ffi.sha256File dstBin.toString
+        return ({
+          id := "setup.tailwind"
+          target := "web"
+          name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
+          outcome := .installed
+          detail := s!"Installed Tailwind CSS v{pinnedTailwindVersion} CLI (sha256: {sha})"
+          path := some dstBin.toString
+        }, some dstBin.toString)
+    finally
+      if ← tmpBin.pathExists then
+        let _ ← IO.Process.output { cmd := "rm", args := #["-f", tmpBin.toString] }
   catch e =>
-    return {
+    return ({
       id := "setup.tailwind"
       target := "web"
       name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
       outcome := .failed
       detail := s!"{e}"
       command := some installCmd
-    }
+    }, none)
 
-private def defaultReleaseBaseUrl : String :=
-  "https://github.com/lakeport-dev/lakeport/releases/download"
+/-! ## Prebuilt Runtime Bootstrap Step -/
 
-private def defaultReleaseVersion : String := "latest"
+private def resolveSiblingChecksumForLocalTarball (tarballSrc : String) : IO (Except String String) := do
+  let localPath :=
+    if tarballSrc.startsWith "file://" then System.FilePath.mk (strDrop tarballSrc 7)
+    else System.FilePath.mk tarballSrc
+  let some baseName := localPath.fileName
+    | return .error s!"cannot determine filename for LAKEPORT_RUNTIME_TARBALL '{tarballSrc}'"
+  let parentDir := localPath.parent.getD (System.FilePath.mk ".")
+  let siblingSums := parentDir / "SHA256SUMS.txt"
+  if !(← siblingSums.pathExists) then
+    return .error s!"missing checksum for LAKEPORT_RUNTIME_TARBALL '{tarballSrc}': set LAKEPORT_RUNTIME_SHA256 or place sibling SHA256SUMS.txt in {parentDir}"
+  let sumsText ← IO.FS.readFile siblingSums
+  return lookupExactChecksumEntry sumsText baseName
 
-private def lookupSha256Sums (sumsText : String) (assetName : String) : Option String := Id.run do
-  for line in sumsText.splitOn "\n" do
-    let t := strTrim line
-    if t.isEmpty || t.startsWith "#" then continue
-    let parts := (t.splitOn " ").filter (!·.isEmpty)
-    if parts.length >= 2 then
-      let hash := parts[0]!.toLower
-      let rawName := parts.getLast!
-      let cleaned := if rawName.startsWith "*" then strDrop rawName 1 else rawName
-      let baseName := (cleaned.splitOn "/").getLast?.getD cleaned
-      if baseName == assetName && isValidHex64 hash then
-        return some hash
-  return none
-
-private def writeManagedToolchainConfig (runtimeDir : System.FilePath) : IO System.FilePath := do
-  let tcDir := Toolchain.toolchainsDir
-  let cfgOut := tcDir / "toolchain.json"
-  let mut fields : List (String × Lean.Json) := []
-  if ← Toolchain.leanBin.pathExists then
-    fields := fields ++ [("leanTcDir", .str Toolchain.leanTcDir.toString)]
-  if let some edir ← findEmsdkDir then
-    fields := fields ++ [("emsdkDir", .str edir.toString)]
-  if let some tw ← findTailwindBin then
-    fields := fields ++ [("tailwindBin", .str tw.toString)]
-  let mut shaEntries : List (String × Lean.Json) := []
-  let closureCoreCand := runtimeDir / "archives/libLakeportCoreClosure.a"
-  let closureLegacyCand := runtimeDir / "archives/libComponentEntry2Closure.a"
-  let closureCand := if ← closureCoreCand.pathExists then closureCoreCand else closureLegacyCand
-  let stdCand := runtimeDir / "archives/libStd.a"
-  let webrtCand := runtimeDir / "webrt"
-  let oleanCand := runtimeDir / "lib"
-  if ← closureCand.pathExists then
-    fields := fields ++ [("closureArchive", .str closureCand.toString)]
-    let h ← Ffi.sha256File closureCand.toString
-    shaEntries := shaEntries ++ [(closureCand.toString, .str h)]
-  if ← stdCand.pathExists then
-    fields := fields ++ [("stdArchive", .str stdCand.toString)]
-    let h ← Ffi.sha256File stdCand.toString
-    shaEntries := shaEntries ++ [(stdCand.toString, .str h)]
-  if ← webrtCand.pathExists then
-    fields := fields ++ [("webrtDir", .str webrtCand.toString)]
-    let leanrt := webrtCand / "build/leanrt/libleanrt.a"
-    if ← leanrt.pathExists then
-      let h ← Ffi.sha256File leanrt.toString
-      shaEntries := shaEntries ++ [(leanrt.toString, .str h)]
-  if ← oleanCand.pathExists then
-    fields := fields ++ [("oleanBaseSource", .str oleanCand.toString)]
-  if !shaEntries.isEmpty then
-    fields := fields ++ [("sha256", Lean.Json.mkObj shaEntries)]
-  Toolchain.saveJson cfgOut (Lean.Json.mkObj fields)
-  return cfgOut
-
-private def resolveRuntimeReleaseUrls (platformKey : String) : IO (String × String × String) := do
-  let baseRaw := ((← IO.getEnv "LAKEPORT_RELEASE_BASE_URL").map strTrim).filter (!·.isEmpty)
-    |>.getD defaultReleaseBaseUrl
-  let base := if baseRaw.endsWith "/" then strTake baseRaw (baseRaw.length - 1) else baseRaw
-  let ver := ((← IO.getEnv "LAKEPORT_RELEASE_VERSION").map strTrim).filter (!·.isEmpty)
-    |>.getD defaultReleaseVersion
-  if ver == "latest" then
-    let assetName := s!"lakeport-runtime-{platformKey}.tar.gz"
-    return (s!"{base}/latest/{assetName}", s!"{base}/latest/SHA256SUMS.txt", assetName)
-  else
-    let tag := if ver.startsWith "v" then ver else s!"v{ver}"
-    let assetName := s!"lakeport-runtime-{tag}-{platformKey}.tar.gz"
-    return (s!"{base}/{tag}/{assetName}", s!"{base}/{tag}/SHA256SUMS.txt", assetName)
-
-private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String) : IO SetupStepResult := do
+private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
+    (tools : DiscoveredToolPaths) : IO SetupStepResult := do
   let tcDir := Toolchain.toolchainsDir
   let runtimeDir := tcDir / "runtime"
-  let tarballEnv := ((← IO.getEnv "LAKEPORT_RUNTIME_TARBALL").map strTrim).filter (!·.isEmpty)
-
-  -- If user did not explicitly supply a runtime tarball and managed runtime is already active
-  if tarballEnv.isNone && !opts.force then
-    if ← (runtimeDir / "manifest.json").pathExists then
-      return {
-        id := "setup.runtime"
-        target := "web"
-        name := "Prebuilt Lakeport runtime cache"
-        outcome := .cached
-        detail := s!"Prebuilt runtime bundle cached in {runtimeDir}"
-        path := some runtimeDir.toString
-      }
-    -- Check if active checkout toolchain.json already provides verified closure & webrt
-    let hasClosure ← hasConfiguredResource "closureArchive" "LAKEPORT_CLOSURE_ARCHIVE"
-    let hasWebrt ← hasConfiguredResource "webrtDir" "LAKEPORT_WEBRT_DIR"
-    if hasClosure && hasWebrt then
-      let ok ← try
-        Toolchain.validateResource Toolchain.closureArchive
-        Toolchain.validateResource Toolchain.stdArchive
-        let _ ← Toolchain.checkPins Toolchain.webrtPins "web runtime"
-        pure true
-      catch _ => pure false
-      if ok then
-        return {
-          id := "setup.runtime"
-          target := "web"
-          name := "Prebuilt Lakeport runtime cache"
-          outcome := .cached
-          detail := "Verified prebuilt Wasm runtime & closure archives active via toolchain.json"
-          path := some Toolchain.closureArchive.toString
-        }
-
-  let (tarballSrc, checksumsUrlOpt, assetName) ← match tarballEnv with
-    | some explicit =>
-      let bn := (System.FilePath.mk explicit).fileName.getD "lakeport-runtime.tar.gz"
-      pure (explicit, none, bn)
-    | none =>
-      let (url, sumsUrl, asset) ← resolveRuntimeReleaseUrls platformKey
-      pure (url, some sumsUrl, asset)
-
   let localFallbackCmd :=
-    "scripts/release/package-cli.sh --with-runtime-tarball --out-dir ~/.cache/lakeport/tasks/release && LAKEPORT_RUNTIME_TARBALL=<tarball> lakeport setup --web"
+    "scripts/release/package-cli.sh --with-runtime-tarball --out-dir ~/.cache/lakeport/tasks/release && LAKEPORT_RUNTIME_TARBALL=<tarball> LAKEPORT_RUNTIME_SHA256=<sha256> lakeport setup --web"
 
-  if opts.checkOnly || opts.dryRun then
-    let verifyNote := match checksumsUrlOpt with
-      | some su => s!" (verifying against {su})"
-      | none => ""
+  if isWindowsPlatform platformKey then
     return {
       id := "setup.runtime"
       target := "web"
       name := "Prebuilt Lakeport runtime cache"
-      outcome := .wouldInstall
-      detail := s!"Would fetch & verify prebuilt runtime bundle from {tarballSrc}{verifyNote} -> {runtimeDir}"
+      outcome := .osActionRequired
+      detail := s!"Windows host detected ({platformKey}): managed POSIX runtime tarball bootstrap is not supported natively on Windows; configure a Windows toolchain/closure overlay or build via WSL2/Linux"
       path := some runtimeDir.toString
-      command := some s!"LAKEPORT_RUNTIME_TARBALL=\"{tarballSrc}\" lakeport setup --web"
-    }
-
-  if opts.offline && (tarballSrc.startsWith "http://" || tarballSrc.startsWith "https://") then
-    return {
-      id := "setup.runtime"
-      target := "web"
-      name := "Prebuilt Lakeport runtime cache"
-      outcome := .needsArtifact
-      detail := s!"Offline mode: cannot download {tarballSrc}; supply a local bundle via LAKEPORT_RUNTIME_TARBALL=/path/to/{assetName}"
-      path := some runtimeDir.toString
-      command := some localFallbackCmd
     }
 
   try
-    ensureDiskBacked tcDir
-    IO.FS.createDirAll tcDir
-    let stagedTar := tcDir / ".staging-runtime.tar.gz"
-    let stagedSums := tcDir / ".staging-runtime-SHA256SUMS.txt"
-    let stagedDir := tcDir / ".staging-runtime-dir"
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stagedTar.toString, stagedSums.toString, stagedDir.toString] }
-
-    -- Resolve expected SHA-256 from LAKEPORT_RUNTIME_SHA256 or release SHA256SUMS.txt
-    let mut expectedShaOpt := ((← IO.getEnv "LAKEPORT_RUNTIME_SHA256").map strTrim).filter (!·.isEmpty)
-    if expectedShaOpt.isNone then
-      if let some sumsUrl := checksumsUrlOpt then
-        match ← fetchToFile sumsUrl stagedSums opts.offline with
-        | .ok () =>
-          let sumsText ← IO.FS.readFile stagedSums
-          let _ ← IO.Process.output { cmd := "rm", args := #["-f", stagedSums.toString] }
-          match lookupSha256Sums sumsText assetName with
-          | some h => expectedShaOpt := some h
-          | none =>
-            return {
-              id := "setup.runtime"
-              target := "web"
-              name := "Prebuilt Lakeport runtime cache"
-              outcome := .needsArtifact
-              detail := s!"Release SHA256SUMS.txt ({sumsUrl}) does not list {assetName}; build locally or set LAKEPORT_RUNTIME_TARBALL"
-              path := some runtimeDir.toString
-              command := some localFallbackCmd
-            }
-        | .error e =>
-          let _ ← IO.Process.output { cmd := "rm", args := #["-f", stagedSums.toString] }
-          return {
-            id := "setup.runtime"
-            target := "web"
-            name := "Prebuilt Lakeport runtime cache"
-            outcome := .needsArtifact
-            detail := s!"Release checksums unavailable ({e}); runtime tarball may not be published for {platformKey} yet — set LAKEPORT_RUNTIME_TARBALL or build locally"
-            path := some runtimeDir.toString
-            command := some localFallbackCmd
-          }
-
-    match ← fetchToFile tarballSrc stagedTar opts.offline with
-    | .error e =>
-      let _ ← IO.Process.output { cmd := "rm", args := #["-f", stagedTar.toString] }
-      return {
-        id := "setup.runtime"
-        target := "web"
-        name := "Prebuilt Lakeport runtime cache"
-        outcome := if checksumsUrlOpt.isSome then .needsArtifact else .failed
-        detail := s!"Failed to fetch {tarballSrc}: {e}"
-        path := some runtimeDir.toString
-        command := some localFallbackCmd
-      }
-    | .ok () =>
-      if let some expectedSha := expectedShaOpt then
-        match ← verifyFileSha256 stagedTar expectedSha with
-        | .error e =>
-          let _ ← IO.Process.output { cmd := "rm", args := #["-f", stagedTar.toString] }
-          return {
-            id := "setup.runtime"
-            target := "web"
-            name := "Prebuilt Lakeport runtime cache"
-            outcome := .failed
-            detail := e
-          }
-        | .ok () => pure ()
-      match ← safeExtractTarGz stagedTar stagedDir with
-      | .error e =>
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stagedTar.toString, stagedDir.toString] }
-        return {
-          id := "setup.runtime"
-          target := "web"
-          name := "Prebuilt Lakeport runtime cache"
-          outcome := .failed
-          detail := e
-        }
-      | .ok () =>
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", runtimeDir.toString, stagedTar.toString] }
-        IO.FS.rename stagedDir runtimeDir
-        let cfgPath ← writeManagedToolchainConfig runtimeDir
-        return {
-          id := "setup.runtime"
-          target := "web"
-          name := "Prebuilt Lakeport runtime cache"
-          outcome := .installed
-          detail := s!"Verified and extracted runtime bundle ({assetName}) and wrote {cfgPath}"
-          path := some runtimeDir.toString
-        }
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
   catch e =>
     return {
       id := "setup.runtime"
@@ -728,6 +2582,312 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String) : 
       name := "Prebuilt Lakeport runtime cache"
       outcome := .failed
       detail := s!"{e}"
+      path := some runtimeDir.toString
+    }
+
+  let contract ← match loadEmbeddedContract with
+    | .ok c => pure c
+    | .error e =>
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .failed
+        detail := s!"internal runtime-bundle contract error: {e}"
+        path := some runtimeDir.toString
+      }
+
+  let tarballEnv := ((← IO.getEnv "LAKEPORT_RUNTIME_TARBALL").map strTrim).filter (!·.isEmpty)
+  let baseUrlEnv := (← IO.getEnv "LAKEPORT_RELEASE_BASE_URL")
+  let versionEnv := (← IO.getEnv "LAKEPORT_RELEASE_VERSION")
+
+  -- 1. Cache validity check (NEVER trust bare manifest.json or unverified dev-checkout fallback!)
+  let mut existingInvalidNote : Option String := none
+  if tarballEnv.isNone && !opts.force then
+    if (← runtimeDir.pathExists) || (← Ffi.isSymlink runtimeDir.toString) then
+      match ← validateInstalledRuntimeBundle contract tcDir runtimeDir platformKey with
+      | .ok v =>
+        return {
+          id := "setup.runtime"
+          target := "web"
+          name := "Prebuilt Lakeport runtime cache"
+          outcome := .cached
+          detail := s!"Verified prebuilt runtime bundle ({v.schema} v{v.version} for {v.target}) cached in {runtimeDir}"
+          path := some runtimeDir.toString
+        }
+      | .error e =>
+        existingInvalidNote := some s!"existing runtime in {runtimeDir} failed validation ({e})"
+    else
+      -- Only honor an explicit operator overlay (never silent ambient developer checkout fallback),
+      -- and require full receipt, olean, webrt header, em-cache sysroot, SDK repo, and Wasm archive integrity.
+      let hasExplicitCfg := ((← IO.getEnv "LAKEPORT_TOOLCHAIN_CONFIG").map strTrim).filter (!·.isEmpty) |>.isSome
+      let hasExplicitEnv :=
+        (((← IO.getEnv "LAKEPORT_CLOSURE_ARCHIVE").map strTrim).filter (!·.isEmpty) |>.isSome) &&
+        (((← IO.getEnv "LAKEPORT_WEBRT_DIR").map strTrim).filter (!·.isEmpty) |>.isSome)
+      if hasExplicitCfg || hasExplicitEnv then
+        let ok ← try
+          Toolchain.validateResource Toolchain.closureArchive
+          Toolchain.validateResource Toolchain.stdArchive
+          let _ ← Toolchain.checkPins Toolchain.webrtPins "web runtime"
+          if !(← (Toolchain.closureReleaseDir / "receipt.json").pathExists) then
+            throw <| IO.userError "missing closure receipt.json"
+          if !(← (Toolchain.webrtDir / "build/include/lean/lean.h").pathExists) then
+            throw <| IO.userError "missing webrt lean.h header"
+          if !(← Toolchain.hasDiscoveredRepo) then
+            throw <| IO.userError "missing SDK repository sources"
+          let oleanReal ← IO.FS.realPath Toolchain.oleanBaseSource
+          let libReal ← IO.FS.realPath (Toolchain.closureReleaseDir / "lib")
+          if oleanReal != libReal then
+            throw <| IO.userError "oleanBaseSource does not match closureReleaseDir/lib"
+          for arch in #[
+            Toolchain.closureArchive,
+            Toolchain.stdArchive,
+            Toolchain.webrtDir / "build/init/libInit.a",
+            Toolchain.webrtDir / "build/leanrt/libleanrt.a",
+            Toolchain.webrtDir / "build/libuv/libuv.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
+          ] do
+            match ← verifyWasmArArchive arch with
+            | .ok _ => pure ()
+            | .error e => throw <| IO.userError e
+          pure true
+        catch _ => pure false
+        if ok then
+          return {
+            id := "setup.runtime"
+            target := "web"
+            name := "Prebuilt Lakeport runtime cache"
+            outcome := .cached
+            detail := "Verified explicit overlay Wasm runtime, closure receipt, headers, em-cache, and SDK sources"
+            path := some Toolchain.closureArchive.toString
+          }
+
+  -- 2. Resolve release plan (validate URL/version inputs BEFORE any disk or network action)
+  let releasePlanOpt : Option ReleasePlan ← match tarballEnv with
+    | some _ => pure none
+    | none =>
+      match planRuntimeRelease contract baseUrlEnv versionEnv platformKey with
+      | .ok plan => pure (some plan)
+      | .error e =>
+        return {
+          id := "setup.runtime"
+          target := "web"
+          name := "Prebuilt Lakeport runtime cache"
+          outcome := .failed
+          detail := s!"invalid release configuration: {e}"
+          path := some runtimeDir.toString
+        }
+
+  -- 3. Dry-run / Check mode (ZERO disk mutation, ZERO lock acquisition, ZERO network fetch)
+  if opts.checkOnly || opts.dryRun then
+    let prefixNote := match existingInvalidNote with
+      | some n => s!"{n}; "
+      | none => ""
+    match tarballEnv, releasePlanOpt with
+    | some explicit, _ =>
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .wouldInstall
+        detail := s!"{prefixNote}Would verify SHA-256 + {contract.bundleSchema} contract and install runtime bundle from {explicit} -> {runtimeDir}"
+        path := some runtimeDir.toString
+        command := some s!"LAKEPORT_RUNTIME_TARBALL=\"{explicit}\" lakeport setup --web"
+      }
+    | none, some plan =>
+      let primarySums := plan.checksumsUrls[0]!
+      let legacyNote := if plan.baseSpec.normalizedFromLegacy then " (normalized legacy release base URL)" else ""
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .wouldInstall
+        detail := s!"{prefixNote}Would resolve versioned runtime bundle ({plan.assetHint}) from {primarySums}{legacyNote}, verify SHA-256 + {contract.bundleSchema} contract, and activate in {runtimeDir}"
+        path := some runtimeDir.toString
+        command := some s!"LAKEPORT_RELEASE_BASE_URL=\"{plan.baseSpec.normalizedBase}\" LAKEPORT_RELEASE_VERSION=\"{plan.requestedVersion}\" lakeport setup --web"
+      }
+    | none, none =>
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .failed
+        detail := "internal error: missing release plan"
+        path := some runtimeDir.toString
+      }
+
+  -- 4. Offline guard for HTTP(S) sources
+  match tarballEnv, releasePlanOpt with
+  | some explicit, _ =>
+    if opts.offline && (explicit.startsWith "http://" || explicit.startsWith "https://") then
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .needsArtifact
+        detail := s!"Offline mode: cannot download {explicit}; supply a local bundle via LAKEPORT_RUNTIME_TARBALL=/path/to/bundle.tar.gz"
+        path := some runtimeDir.toString
+        command := some localFallbackCmd
+      }
+  | none, some plan =>
+    if opts.offline && plan.baseSpec.kind != .localDir then
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .needsArtifact
+        detail := s!"Offline mode: cannot fetch {plan.checksumsUrls[0]!}; supply a local bundle via LAKEPORT_RUNTIME_TARBALL or file:// LAKEPORT_RELEASE_BASE_URL"
+        path := some runtimeDir.toString
+        command := some localFallbackCmd
+      }
+  | none, none => pure ()
+
+  -- 5. Apply path: enforce disk-backed storage, acquire non-blocking prefix lock, recover any crash journal,
+  --    fetch & validate in unique staging directory, and atomically activate.
+  try
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
+    IO.FS.createDirAll tcDir
+    let prefixLock := tcDir / ".setup-runtime.lock"
+    let res ← withFlockNonBlocking #[prefixLock] "managed runtime setup lock" do
+      match ← recoverInterruptedTransaction tcDir with
+      | .error e => return .error e
+      | .ok () => pure ()
+
+      let tag ← uniqueTag
+      let stageRoot := tcDir / s!".staging-runtime-{tag}"
+      let stagedTar := stageRoot / "bundle.tar.gz"
+      let stagedSums := stageRoot / "SHA256SUMS.txt"
+      let stagedDir := stageRoot / "extracted"
+      IO.FS.createDirAll stageRoot
+
+      try
+        -- Step A: Resolve exact tarball source, assetName, and mandatory expected SHA-256
+        let (tarballSrc, assetName, expectedSha, expectedVersionOpt) ←
+          match tarballEnv, releasePlanOpt with
+          | some explicit, _ =>
+            if hasControlOrWhitespace explicit || explicit.toList.any (fun c => c == '?' || c == '#') then
+              return .error s!"invalid LAKEPORT_RUNTIME_TARBALL '{explicit}'"
+            if containsSchemeSep explicit &&
+               !(explicit.startsWith "http://" || explicit.startsWith "https://" || explicit.startsWith "file://") then
+              return .error s!"unsupported LAKEPORT_RUNTIME_TARBALL scheme '{explicit}'"
+            let bn := (System.FilePath.mk explicit).fileName.getD "lakeport-runtime.tar.gz"
+            let shaOpt := ((← IO.getEnv "LAKEPORT_RUNTIME_SHA256").map strTrim).filter (!·.isEmpty)
+            let expectedSha ← match shaOpt with
+              | some s =>
+                if !isValidHex64 s then
+                  return .error s!"invalid or placeholder LAKEPORT_RUNTIME_SHA256 '{s}'"
+                pure s.toLower
+              | none =>
+                if explicit.startsWith "http://" || explicit.startsWith "https://" then
+                  return .error s!"missing LAKEPORT_RUNTIME_SHA256 for explicit HTTP(S) LAKEPORT_RUNTIME_TARBALL '{explicit}'"
+                match ← resolveSiblingChecksumForLocalTarball explicit with
+                | .ok h => pure h
+                | .error e => return .error e
+            pure (explicit, bn, expectedSha, none)
+
+          | none, some plan =>
+            let mut fetchedSums : Option (String × String × String) := none
+            let mut lastErr : String := "no checksums URL candidates"
+            for candUrl in plan.checksumsUrls do
+              match ← fetchToFile candUrl stagedSums opts.offline with
+              | .ok effUrl =>
+                let txt ← IO.FS.readFile stagedSums
+                fetchedSums := some (candUrl, effUrl, txt)
+                break
+              | .error e =>
+                lastErr := e
+            let some (sumsUrl, _effUrl, sumsText) := fetchedSums
+              | return .error s!"release checksums unavailable ({lastErr}); set LAKEPORT_RUNTIME_TARBALL + LAKEPORT_RUNTIME_SHA256 or build locally"
+            let resolved ← match resolveRuntimeChecksumEntry contract sumsText platformKey plan.requestedVersion with
+              | .ok r => pure r
+              | .error e => return .error s!"checksum resolution failed for {sumsUrl}: {e}"
+            let envShaOpt := ((← IO.getEnv "LAKEPORT_RUNTIME_SHA256").map strTrim).filter (!·.isEmpty)
+            if let some envSha := envShaOpt then
+              if !isValidHex64 envSha then
+                return .error s!"invalid LAKEPORT_RUNTIME_SHA256 '{envSha}'"
+              if envSha.toLower != resolved.sha256 then
+                return .error s!"LAKEPORT_RUNTIME_SHA256 ({envSha.toLower}) conflicts with {sumsUrl} ({resolved.sha256})"
+            let sumsDirUrl := parentUrlOf sumsUrl
+            let tarUrl := s!"{sumsDirUrl}/{resolved.assetName}"
+            pure (tarUrl, resolved.assetName, resolved.sha256, some resolved.resolvedVersion)
+
+          | none, none =>
+            return .error "internal error: missing runtime source"
+
+        -- Step B: Fetch tarball into unique staging directory & verify outer SHA-256
+        match ← fetchToFile tarballSrc stagedTar opts.offline with
+        | .error e => return .error s!"failed to fetch {tarballSrc}: {e}"
+        | .ok _ => pure ()
+        match ← verifyFileSha256 stagedTar expectedSha with
+        | .error e => return .error e
+        | .ok () => pure ()
+
+        -- Step C: Strict pre-extraction tar validation + extraction + post-extraction audit
+        let diskFiles ← match ← safeExtractAndAuditTarGz contract stagedTar stagedDir with
+          | .ok fs => pure fs
+          | .error e => return .error e
+
+        -- Step D: Pure manifest & full file-SHA bijection admission
+        let manifestJson ← match Lean.Json.parse (← IO.FS.readFile (stagedDir / "manifest.json")) with
+          | .ok j => pure j
+          | .error e => return .error s!"invalid manifest.json in runtime bundle: {e}"
+        let validated ← match validateBundleManifestPure contract platformKey manifestJson diskFiles with
+          | .ok v => pure v
+          | .error e => return .error e
+
+        -- Cross-check manifest version against resolved release version if came from SHA256SUMS
+        if let some expVer := expectedVersionOpt then
+          let (rawExp, tagExp) := versionRawAndTag expVer
+          let (rawMan, _) := versionRawAndTag validated.version
+          if validated.version != expVer && validated.version != rawExp && validated.version != tagExp && rawMan != rawExp then
+            return .error s!"runtime bundle manifest version '{validated.version}' does not match release asset version '{expVer}'"
+
+        -- Step E: Validate ar magic, closure historical receipt, SDK coherence & materialize derived closure/receipt.json
+        match ← validateAndMaterializeClosure contract stagedDir runtimeDir validated true with
+        | .error e => return .error e
+        | .ok () => pure ()
+
+        -- Step F: Transactional activation under compile locks
+        match ← activateStagedRuntimeTransaction tcDir stagedDir validated tools with
+        | .error e => return .error e
+        | .ok cfgPath =>
+          return .ok (assetName, validated, cfgPath)
+      finally
+        if ← stageRoot.pathExists then
+          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
+
+    match res with
+    | .ok (assetName, validated, cfgPath) =>
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .installed
+        detail := s!"Verified and activated {validated.schema} ({assetName}, v{validated.version}, {validated.files.size} files) and updated {cfgPath}"
+        path := some runtimeDir.toString
+      }
+    | .error e =>
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .failed
+        detail := e
+        path := some runtimeDir.toString
+        command := some localFallbackCmd
+      }
+  catch e =>
+    return {
+      id := "setup.runtime"
+      target := "web"
+      name := "Prebuilt Lakeport runtime cache"
+      outcome := .failed
+      detail := s!"{e}"
+      path := some runtimeDir.toString
+      command := some localFallbackCmd
     }
 
 private def setupOsTarget (target : String) (report : DoctorReport) : Array SetupStepResult :=
@@ -747,14 +2907,23 @@ def runSetup (opts : SetupOptions) : IO UInt32 := do
     return 0
   let platformKey ← detectPlatformKey
   let mut steps : Array SetupStepResult := #[]
+  let mut tools : DiscoveredToolPaths := {}
 
   -- Core Lean 4.35.0 is required for every target
-  steps := steps.push (← setupLean opts)
+  let (leanStep, leanPathOpt) ← setupLean opts platformKey
+  steps := steps.push leanStep
+  tools := { tools with leanTcDir := leanPathOpt }
 
   if opts.targets.contains "web" then
-    steps := steps.push (← setupEmsdk opts)
-    steps := steps.push (← setupTailwind opts platformKey)
-    steps := steps.push (← setupPrebuiltRuntime opts platformKey)
+    let (emsdkStep, emsdkPathOpt) ← setupEmsdk opts platformKey
+    steps := steps.push emsdkStep
+    tools := { tools with emsdkDir := emsdkPathOpt }
+
+    let (twStep, twPathOpt) ← setupTailwind opts platformKey
+    steps := steps.push twStep
+    tools := { tools with tailwindBin := twPathOpt }
+
+    steps := steps.push (← setupPrebuiltRuntime opts platformKey tools)
 
   let osTargets := opts.targets.filter (fun t => t == "android" || t == "ios" || t == "desktop")
   if !osTargets.isEmpty then

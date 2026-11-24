@@ -93,7 +93,8 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
     private dev.lakeport.runtime.session.NativeDevClient nativeDevClient;
     private byte[] nativeDevKey;
     private String acceptedModuleSha = "";
-    private long lastNativePublication;
+    private long lastModulePublication;
+    private long lastStylesPublication;
     private dev.lakeport.runtime.session.NativeDevClient.Artifact deferredNativeArtifact;
     private final Runnable deferredNativeRetry = () -> {
         dev.lakeport.runtime.session.NativeDevClient.Artifact pending = deferredNativeArtifact;
@@ -101,7 +102,7 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
             deferredNativeArtifact = null;
             return;
         }
-        if (renderer.hasActiveComposition()) {
+        if (renderer.hasActiveInputDeferral()) {
             main.postDelayed(this.deferredNativeRetry, 60L);
             return;
         }
@@ -335,33 +336,57 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
             try {
                 if (renderer != null) renderer.updateStylesheet(sheet);
                 stylesheet = sheet.clone();
+                android.util.Log.i("Lakeport", "HMR stylesheet admitted bytes=" + sheet.length);
             } catch (dev.lakeport.runtime.NativeStyleFrame.BuildException rejected) {
                 // Failed candidate publication keeps the installed frame and stylesheet.
                 android.util.Log.w("Lakeport", "HMR stylesheet candidate rejected", rejected);
             } catch (RuntimeException failure) {
-                failed("render:" + failure);
+                // updateStylesheet rolls back atomically; keep installed app alive on stylesheet candidate failure.
+                android.util.Log.w("Lakeport", "HMR stylesheet candidate rolled back", failure);
             }
         });
         hmrClient.start();
     }
 
-    private void admitNativeCandidate(dev.lakeport.runtime.session.NativeDevClient.Artifact artifact) {
-        if (session == null || renderer == null || session.terminal != null) return;
-        if (artifact.sequence <= lastNativePublication) return;
-        if (!artifact.kind.equals("styles") && renderer.hasActiveComposition()) {
-            deferredNativeArtifact = artifact;
-            main.removeCallbacks(deferredNativeRetry);
-            main.postDelayed(deferredNativeRetry, 60L);
+    private void deferNativeArtifact(dev.lakeport.runtime.session.NativeDevClient.Artifact artifact, String reason) {
+        if (deferredNativeArtifact != null && deferredNativeArtifact.sequence >= artifact.sequence) {
             return;
         }
-        lastNativePublication = artifact.sequence;
+        if (deferredNativeArtifact != null) {
+            android.util.Log.i("Lakeport", "Native HMR deferred candidate seq=" + deferredNativeArtifact.sequence
+                    + " superseded by seq=" + artifact.sequence);
+        }
+        deferredNativeArtifact = artifact;
+        android.util.Log.i("Lakeport", "Native HMR deferred seq=" + artifact.sequence + " (" + reason + ")");
+        main.removeCallbacks(deferredNativeRetry);
+        main.postDelayed(deferredNativeRetry, 60L);
+    }
+
+    private void admitNativeCandidate(dev.lakeport.runtime.session.NativeDevClient.Artifact artifact) {
+        if (session == null || renderer == null || session.terminal != null) return;
         boolean behaviorAdmitted = false;
         try {
             if (artifact.kind.equals("styles")) {
+                if (artifact.sequence <= lastStylesPublication) return;
+                lastStylesPublication = artifact.sequence;
                 if (!artifact.baseModuleSha256.equals(acceptedModuleSha))
                     throw new IllegalStateException("stylesheet belongs to an unadmitted behavior generation");
                 renderer.updateStylesheet(artifact.styles);
                 stylesheet = artifact.styles.clone();
+                android.util.Log.i("Lakeport", "Native HMR styles admitted seq=" + artifact.sequence
+                        + " baseSha=" + artifact.baseModuleSha256);
+                return;
+            }
+            if (artifact.sequence <= lastModulePublication) return;
+            if (deferredNativeArtifact != null) {
+                if (artifact.sequence <= deferredNativeArtifact.sequence) return;
+                android.util.Log.i("Lakeport", "Native HMR deferred candidate seq=" + deferredNativeArtifact.sequence
+                        + " superseded by seq=" + artifact.sequence);
+                deferredNativeArtifact = null;
+                main.removeCallbacks(deferredNativeRetry);
+            }
+            if (renderer.hasActiveInputDeferral()) {
+                deferNativeArtifact(artifact, "active IME composition or uncommitted input draft");
                 return;
             }
             final class StagedHost implements LakeportAndroidRenderer.Host {
@@ -377,7 +402,7 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
             try (LakeportSession.PreparedReplacement prepared = session.prepareHotReplacement(
                     Lp2Client.fromModule(artifact.module.getAbsolutePath()), true)) {
                 StagedHost host = new StagedHost();
-                nextRenderer = new LakeportAndroidRenderer(this,prepared.candidate,artifact.styles,renderer.viewport(),host);
+                nextRenderer = new LakeportAndroidRenderer(this,prepared.candidate,artifact.styles,renderer.viewport(),host,renderer.pluginRegistry());
                 // Attach invisibly before admission: allocation/attachment/render failures
                 // leave the visible renderer and old semantic session untouched.
                 nextRenderer.view().setVisibility(View.INVISIBLE);
@@ -391,8 +416,18 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
                 nextRenderer.view().layout(0,0,width,height);
                 if (host.failure != null || prepared.candidate.terminal != null)
                     throw new IllegalStateException("candidate renderer refused: " + host.failure);
+                if (deferredNativeArtifact != null && deferredNativeArtifact.sequence > artifact.sequence) {
+                    android.util.Log.i("Lakeport", "Native HMR staged candidate seq=" + artifact.sequence
+                            + " superseded before commit by seq=" + deferredNativeArtifact.sequence);
+                    return;
+                }
+                if (renderer.hasActiveInputDeferral()) {
+                    deferNativeArtifact(artifact, "active IME composition or uncommitted input draft at cutover");
+                    return;
+                }
                 LakeportAndroidRenderer previous = renderer;
                 LakeportAndroidRenderer.InteractiveSnapshot interactiveSnap = previous.captureInteractiveState();
+                lastModulePublication = artifact.sequence;
                 session = prepared.commit();
                 behaviorAdmitted = true;
                 renderer = nextRenderer; nextRenderer = null;
@@ -415,6 +450,7 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
             } else if (artifact.kind.equals("styles")) {
                 android.util.Log.w("Lakeport", "Native stylesheet candidate error; behavior session unchanged", refusal);
             } else {
+                lastModulePublication = Math.max(lastModulePublication, artifact.sequence);
                 android.util.Log.w("Lakeport", "Native HMR candidate refused; keeping installed app", refusal);
             }
         }

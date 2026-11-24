@@ -87,8 +87,9 @@ typedef struct {
     bool            syncing;          /* echo-suppression guard during programmatic Lean -> GTK updates */
     bool            seen;
     uint32_t        last_synced_gen;
-    GtkWidget      *container;        /* GtkText (single-line) or GtkScrolledWindow (multiline) mounted in native_fixed */
+    GtkWidget      *container;        /* GtkText (single-line), LpPasswordSurface (password), or GtkScrolledWindow (multiline) */
     GtkWidget      *editor;           /* GtkText or GtkTextView */
+    GtkWidget      *accessible;       /* Exposed AT-SPI2 surface: LpPasswordSurface (password) or editor (non-password) */
     GtkCssProvider *css_provider;
     uint64_t        style_hash;
     char           *last_placeholder;
@@ -243,6 +244,7 @@ struct HostApp {
     size_t               native_input_count;
     size_t               native_input_cap;
     bool                 native_inputs_syncing_focus;
+    bool                 syncing_layout;
 
     /* Real AT-SPI2 / GTK4 child accessible proxies reconciled by canonical NodeId */
     HostA11yProxy      *a11y_proxies;

@@ -1,0 +1,26 @@
+name = "apple-hybrid-conformance"
+version = "0.1.0"
+defaultTargets = ["AppleHybridConformance"]
+
+[[lean_lib]]
+name = "AppleHybridConformance"
+srcDir = "src"
+roots = ["App"]
+
+[lakeport]
+bundleId = "dev.lakeport.applehybridconformance"
+applicationId = "dev.lakeport.applehybridconformance"
+entry = "App"
+app = "App.app"
+css = "src/app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.ios]
+title = "Lakeport Apple Hybrid Conformance"
+
+[lakeport.desktop]
+title = "Lakeport Apple Hybrid Conformance"
+width = 520
+height = 820

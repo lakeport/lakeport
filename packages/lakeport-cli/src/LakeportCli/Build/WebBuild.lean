@@ -16,8 +16,8 @@ import LakeportCli.Build.LeanCompile
 
 namespace LakeportCli.Build
 
-/-- Maximum concurrent compiler workers per batch. -/
-def objCacheParallelism : Nat := 8
+/-- Default maximum concurrent compiler workers per batch when `LAKEPORT_JOBS` is unset. -/
+def objCacheParallelism : Nat := LeanScheduler.defaultWorkerBudgetPolicy.defaultMax
 
 /-- Content-addressed object key over the complete preprocessed C input, compiler identity,
     every flag (in order), and target triple. Includes are captured by the compiler itself. -/
@@ -56,10 +56,15 @@ private def preprocessedCompileFlags (flags : Array String) : Array String := Id
   return out
 
 /-- Compile `jobs` with `emcc -c` into `cacheDir/<key>.o`. Hits are reused; misses are compiled in
-    batches of up to `objCacheParallelism` concurrent `IO.asTask` workers inside ONE hold of the
-    existing coordination locks. Every miss is awaited; failures are aggregated into diagnostics. -/
+    checked bounded batches via `LeanScheduler.partitionJobsChecked` and `WasmCache.runBatchSettled`
+    inside ONE hold of the existing coordination locks. Every launched worker in a batch settles
+    before errors are returned or locks are released, and no subsequent batch launches after a failure. -/
 def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs : Array ObjJob)
-    (log : String → IO Unit) : IO (Except CliError ObjCacheOutcome) := do
+    (log : String → IO Unit) (parallelism? : Option Nat := none) : IO (Except CliError ObjCacheOutcome) := do
+  let (par, budgetSource, memHeadroomHintMiB) ←
+    match ← WasmCache.resolveExplicitOrCommonWorkers parallelism? "emcc-parallelism" with
+    | .ok r => pure r
+    | .error msg => return .error (.toolError msg)
   IO.FS.createDirAll cacheDir
   let compiler := Toolchain.emccBin.toString
   let driverSha ← Ffi.sha256File compiler
@@ -117,54 +122,62 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
   let mut batches : Nat := 0
   let mut failures : Array Diag := #[]
   if !pending.isEmpty then
-    let par := objCacheParallelism
-    let results ← Toolchain.withCompileLocks do
-      let mut acc : Array (Except IO.Error Toolchain.RunEmResult) := #[]
-      let mut i := 0
-      while i < pending.size do
-        let batch := pending.extract i (min (i + par) pending.size)
-        let mut tasks : Array (Task (Except IO.Error Toolchain.RunEmResult)) := #[]
-        for (j, _, preparedSha, key, o) in batch do
+    let pendingBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        par pending "emcc-parallelism" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    let (settledAll, executedBatches, anyBatchFailed) ← Toolchain.withCompileLocks do
+      let mut acc : Array ((ObjJob × String × String × String × System.FilePath) × Except IO.Error (Toolchain.RunEmResult × System.FilePath × String)) := #[]
+      let mut ranBatches : Nat := 0
+      let mut failedAny := false
+      for batch in pendingBatches do
+        ranBatches := ranBatches + 1
+        let settled ← WasmCache.runBatchSettled batch fun (j, _, preparedSha, key, o) => do
           let tmp : System.FilePath := o.toString ++ s!".tmp-{pid}-{strTake key 8}"
-          let t ← IO.asTask (prio := .dedicated) do
-            let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedCompileFlags j.flags ++ #["-c", (cacheDir / (key ++ ".i")).toString, "-o", tmp.toString])
-            if r.exitCode == 0 then
-              if (← Ffi.sha256File (cacheDir / (key ++ ".i")).toString) != preparedSha then
-                IO.FS.removeFile tmp
-                throw <| IO.userError "Preprocessed input changed during compilation"
-              let outputSha ← Ffi.sha256File tmp.toString
-              IO.FS.rename tmp o
-              let manifest := cacheDir / (key ++ ".o.sha256")
-              let manifestTmp := System.FilePath.mk (manifest.toString ++ s!".tmp-{pid}")
-              IO.FS.writeFile manifestTmp (outputSha ++ "\n")
-              IO.FS.rename manifestTmp manifest
-            else if ← tmp.pathExists then
-              IO.FS.removeFile tmp
-            pure r
-          tasks := tasks.push t
-        -- Wait for EVERY worker of the batch, even after a failure, before starting the next batch
-        for t in tasks do
-          acc := acc.push (← IO.wait t)
-        i := i + par
-      pure acc
-    batches := (pending.size + par - 1) / par
-    for k in [0:pending.size] do
-      let (j, srcSha, preparedSha, key, o) := pending[k]!
-      match results[k]? with
-      | some (.ok r) =>
+          let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedCompileFlags j.flags ++ #["-c", (cacheDir / (key ++ ".i")).toString, "-o", tmp.toString])
+          if r.exitCode == 0 then
+            if (← Ffi.sha256File (cacheDir / (key ++ ".i")).toString) != preparedSha then
+              if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+              throw <| IO.userError "Preprocessed input changed during compilation"
+            let outputSha ← Ffi.sha256File tmp.toString
+            pure (r, tmp, outputSha)
+          else
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+            pure (r, tmp, "")
+        let mut batchFailed := false
+        for item in settled do
+          acc := acc.push item
+          match item.2 with
+          | .error _ => batchFailed := true
+          | .ok (r, _, _) => if r.exitCode != 0 then batchFailed := true
+        -- Every worker in `batch` has settled above; do not launch the next batch after failure.
+        if batchFailed then
+          failedAny := true
+          break
+      if failedAny then
+        for (_, res) in acc do
+          if let .ok (_, tmp, _) := res then
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+      pure (acc, ranBatches, failedAny)
+    batches := executedBatches
+    for ((j, srcSha, preparedSha, key, o), res) in settledAll do
+      match res with
+      | .ok (r, tmp, outputSha) =>
         if r.exitCode != 0 then
           failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc failed (exit {r.exitCode}) for {j.name}: " ++ tailStr r.stderr 3000, code := "emcc" }
-        else
-          let oSha ← Ffi.sha256File o.toString
+        else if !anyBatchFailed then
+          IO.FS.rename tmp o
+          let manifest := cacheDir / (key ++ ".o.sha256")
+          let manifestTmp := System.FilePath.mk (manifest.toString ++ s!".tmp-{pid}")
+          IO.FS.writeFile manifestTmp (outputSha ++ "\n")
+          IO.FS.rename manifestTmp manifest
           rows := rows.push (j.name, Lean.Json.mkObj [
             ("src_sha256", .str srcSha), ("preprocessed_sha256", .str preparedSha),
             ("key", .str key), ("cached", .bool false),
-            ("out_sha256", .str oSha), ("seconds", jsonFloat r.seconds)])
+            ("out_sha256", .str outputSha), ("seconds", jsonFloat r.seconds)])
           log s!"  emcc {j.name} {r.seconds}s"
-      | some (.error e) =>
+      | .error e =>
         failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker error for {j.name}: {e}", code := "emcc" }
-      | none =>
-        failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker for {j.name} produced no result", code := "emcc" }
   let t1 ← Ffi.nowMs
   if !failures.isEmpty then
     return .error (.buildFailed failures "emcc")
@@ -178,7 +191,10 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
     ("triple", .str triple),
     ("hits", .num hits),
     ("misses", .num misses),
-    ("parallelism", .num objCacheParallelism),
+    ("parallelism", .num par),
+    ("worker_budget", .num par),
+    ("worker_budget_source", .str budgetSource),
+    ("memory_headroom_hint_mib", match memHeadroomHintMiB with | some m => .num m | none => .null),
     ("batches", .num batches),
     ("locks", .arr (Toolchain.locks.map Lean.Json.str)),
     ("compile_seconds", jsonFloat (Float.ofNat (t1 - t0).toNat / 1000.0)),
@@ -566,6 +582,10 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     (quiet : Bool := false) (release : Bool := false) (modeOverride : Option String := none)
     (command : String := "build") (splitOverride : Option Bool := none) :
     IO (Except CliError BuildResult) := do
+  -- Fail fast on invalid common worker budget (`LAKEPORT_JOBS`) before any mutation or Lean work.
+  match ← WasmCache.resolveCommonWorkerBudgetEnv with
+  | .ok _ => pure ()
+  | .error msg => return .error (.toolError msg)
   let st0 ← match ← initPipeline projectDir "web" true true quiet (command := command) (release := release) with
     | .ok s => pure s
     | .error e => return .error e
@@ -612,20 +632,25 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       { name := "canonical_web_codec_values", src := commonHost / "web_codec_values.c", flags := hostFlags },
       { name := "canonical_web_projection", src := commonHost / "web_projection.c", flags := hostFlags }
     ]
-    let outcome ← match ← WasmCache.compileObjectsFast cacheDir profile jobs objCacheParallelism (logLine stNat) with
+    let outcome ← match ← WasmCache.compileObjectsFast cacheDir profile jobs none (logLine stNat) with
       | .ok o => pure o
       | .error e => return .error e
-    let (tsObjs, tsJson) ← match ← WasmCache.buildWasmInitTreeshake cacheDir profile outcome.objects release with
-      | .ok (some ts) => pure (#[ts.stubObj.toString], ts.json)
-      | .ok none => pure (#[], Lean.Json.mkObj [("enabled", .bool false)])
+    let (tsObjs, tsJson, tsInputPins) ← match ← WasmCache.buildWasmInitTreeshake cacheDir profile outcome.objects release (release && lto) with
+      | .ok (some ts) =>
+        match ts.stubObj with
+        | some objPath => pure (#[objPath.toString], ts.json, ts.inputPins)
+        | none => pure (#[], ts.json, [])
+      | .ok none => pure (#[], Lean.Json.mkObj [("enabled", .bool false), ("decision", .str "fallback_reference")], [])
       | .error err =>
         logLine stNat s!"  warning: init tree-shaker skipped ({headStr err 200})"
-        pure (#[], Lean.Json.mkObj [("enabled", .bool false), ("error", .str err)])
+        pure (#[], Lean.Json.mkObj [("enabled", .bool false), ("decision", .str "rejected"), ("error", .str err)], [])
     removeDirRecursiveIfExists wasmDir
     IO.FS.createDirAll wasmDir
     let ld := (if release then Toolchain.ldflagsWasmRelease lto else WasmCache.ldflagsWasmDev)
     let linkArgs := ld ++ #[expArg] ++ (outcome.objects.map (·.toString)) ++ tsObjs ++ (Toolchain.baseLibs.map (·.toString)) ++ #["-o", outJs.toString]
+    WasmCache.verifyInputPins tsInputPins
     let linkRes ← Toolchain.runEm Toolchain.emxxBin linkArgs
+    WasmCache.verifyInputPins tsInputPins
     if linkRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := "link", line := 1, col := 1, message := "em++ link failed: " ++ summarizeStderr linkRes.stderr 2000 }] "link")
     return .ok (outcome, linkRes, tsJson)

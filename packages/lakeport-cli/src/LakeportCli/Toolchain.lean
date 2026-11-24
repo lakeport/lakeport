@@ -149,12 +149,90 @@ initialize oleanBaseSource : System.FilePath ← configuredPath "oleanBaseSource
 
 def defaultTaskDir : System.FilePath := cacheHome / "lakeport/tasks/lean-cli-v1"
 
+private def normalizeLexicalAbsPath (cwd : System.FilePath) (p : System.FilePath) : String := Id.run do
+  let raw := p.toString
+  let absRaw := if p.isRelative then (cwd / p).toString else raw
+  let mut stack : Array String := #[]
+  for seg in absRaw.splitOn "/" do
+    if seg.isEmpty || seg == "." then
+      continue
+    else if seg == ".." then
+      if !stack.isEmpty then stack := stack.pop
+    else
+      stack := stack.push seg
+  return if stack.isEmpty then "/" else "/" ++ "/".intercalate stack.toList
+
+private def isLexicalDevShm (s : String) : Bool :=
+  s == "/dev/shm" || s.startsWith "/dev/shm/"
+
+/-- Check whether `p` (lexically, via multi-hop symlink expansion including dangling symlinks,
+    or via `realPath` of its longest existing prefix) resolves to `/dev/shm` or inside `/dev/shm`. -/
+def isDevShmPath (p : System.FilePath) : IO Bool := do
+  let raw := p.toString
+  if isLexicalDevShm raw then
+    return true
+  let cwd ← IO.currentDir
+  let mut curStr := normalizeLexicalAbsPath cwd p
+  if isLexicalDevShm curStr then
+    return true
+  -- Expand symlinks segment-by-segment (handles dangling symlinks like `/tmp/link -> /dev/shm/missing`
+  -- where `pathExists` returns `false`, as well as relative multi-hop symlink chains).
+  for _ in [0:16] do
+    let segs : Array String := ((curStr.splitOn "/").filter fun s => !s.isEmpty).toArray
+    let mut expanded : Option String := none
+    let mut prefixStr := ""
+    for i in [0:segs.size] do
+      prefixStr := prefixStr ++ "/" ++ segs[i]!
+      let isLnk ← try Ffi.isSymlink prefixStr catch _ => pure false
+      if isLnk then
+        let target ← try Ffi.readLink prefixStr catch _ => pure ""
+        if !target.isEmpty then
+          let parentStr :=
+            if i == 0 then "/"
+            else "/" ++ "/".intercalate (segs.extract 0 i).toList
+          let baseTarget :=
+            if target.startsWith "/" then target
+            else parentStr ++ "/" ++ target
+          let rest := segs.extract (i + 1) segs.size
+          let combined :=
+            if rest.isEmpty then baseTarget
+            else baseTarget ++ "/" ++ "/".intercalate rest.toList
+          expanded := some (normalizeLexicalAbsPath cwd (System.FilePath.mk combined))
+          break
+    match expanded with
+    | some nextStr =>
+      if isLexicalDevShm nextStr then
+        return true
+      if nextStr == curStr then
+        break
+      curStr := nextStr
+    | none => break
+  let finalSegs : Array String := ((curStr.splitOn "/").filter fun s => !s.isEmpty).toArray
+  let mut cur := System.FilePath.mk curStr
+  let mut suffix : Array String := #[]
+  for _ in [0:finalSegs.size + 1] do
+    if ← cur.pathExists then
+      let realCur ← try IO.FS.realPath cur catch _ => pure cur
+      let realFull := suffix.foldr (fun seg acc => acc / seg) realCur
+      return isLexicalDevShm realFull.toString
+    match cur.parent, cur.fileName with
+    | some par, some fn =>
+      if par == cur then break
+      suffix := suffix.push fn
+      cur := par
+    | _, _ => break
+  return false
+
+/-- Refuse any path that lexically or canonically resolves into `/dev/shm`. -/
+def assertNotDevShm (label : String) (p : System.FilePath) : IO Unit := do
+  if ← isDevShmPath p then
+    throw <| IO.userError s!"{label} ({p}) must be disk-backed, never /dev/shm"
+
 def getTaskDir : IO System.FilePath := do
   let p ← match (← IO.getEnv "LAKEPORT_TASK_DIR") with
     | some v => pure (if (strTrim v).isEmpty then defaultTaskDir else System.FilePath.mk v)
     | none => pure defaultTaskDir
-  if p.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"LAKEPORT_TASK_DIR ({p}) must be disk-backed, never /dev/shm"
+  assertNotDevShm "LAKEPORT_TASK_DIR" p
   pure p
 
 
@@ -467,6 +545,9 @@ def ensureDirs : IO (System.FilePath × System.FilePath × System.FilePath × Sy
   let task ← getTaskDir
   let tmp := task / "tmp"
   let emCache := task / "em-cache"
+  for (label, path) in #[("compiler temporary directory", tmp), ("compiler cache", emCache),
+                          ("compiler lock directory", cacheHome / "lakeport/locks")] do
+    assertNotDevShm label path
   IO.FS.createDirAll task
   IO.FS.createDirAll tmp
   IO.FS.createDirAll (cacheHome / "lakeport/locks")
@@ -514,7 +595,7 @@ def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (Strin
   pure (base ++ extra)
 
 def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900) : String × Array String :=
-  ("/usr/bin/flock", #[locks[0]!, "/usr/bin/flock", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
+  ("/usr/bin/flock", #["-n", locks[0]!, "/usr/bin/flock", "-n", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
 
 structure RunLeanResult where
   exitCode : UInt32
@@ -613,35 +694,60 @@ def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.Fi
     argv := #[cmd] ++ fullArgs
   }
 
-/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
-    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
-    critical section. The holder is `flock A flock B timeout N sh -c 'echo …; read _'`; it releases
-    when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
-    locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
-def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
-  IO.FS.createDirAll (cacheHome / "lakeport/locks")
-  let hasFlock ← (System.FilePath.mk "/usr/bin/flock").pathExists
-  let hasTimeout ← (System.FilePath.mk "/usr/bin/timeout").pathExists
+/-- Acquire two ordered coordination lock files via `flock` + `timeout` and hold them for the
+    duration of `act`. Ensures the lock-holder subprocess is terminated and reaped on every
+    failure path (`getLine` error, unexpected stdout, `putStrLn` error, or exception in `act`). -/
+def withCompileLocksUsing {α : Type} (lockPaths : Array String)
+    (flockBin : System.FilePath := "/usr/bin/flock")
+    (timeoutBin : System.FilePath := "/usr/bin/timeout")
+    (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
+  if lockPaths.size != 2 then
+    throw <| IO.userError s!"withCompileLocksUsing requires exactly 2 lock paths, got {lockPaths.size}"
+  if timeoutSec == 0 then
+    throw <| IO.userError "compiler lock lifetime must be positive"
+  for lp in lockPaths do
+    if (strTrim lp).isEmpty then
+      throw <| IO.userError "compiler lock path must be nonempty"
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
+  let hasFlock ← flockBin.pathExists
+  let hasTimeout ← timeoutBin.pathExists
   if !hasFlock || !hasTimeout then
-    return ← act
+    throw <| IO.userError s!"compiler coordination requires flock ({flockBin}) and timeout ({timeoutBin})"
+  for lp in lockPaths do
+    if let some par := (System.FilePath.mk lp).parent then
+      IO.FS.createDirAll par
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
   let child ← IO.Process.spawn {
-    cmd := "/usr/bin/flock"
-    args := #[locks[0]!, "/usr/bin/flock", locks[1]!, "/usr/bin/timeout", toString timeoutSec,
+    cmd := flockBin.toString
+    args := #["-n", lockPaths[0]!, flockBin.toString, "-n", lockPaths[1]!, timeoutBin.toString, toString timeoutSec,
               "/bin/sh", "-c", "echo LAKEPORT_LOCKS_HELD; read _lakeport_release || true"]
     stdin := .piped
     stdout := .piped
     stderr := .inherit
   }
-  let line ← child.stdout.getLine
-  if strTrim line != "LAKEPORT_LOCKS_HELD" then
-    let _ ← child.wait
-    throw <| IO.userError s!"could not acquire compile locks {locks}"
-  let release : IO Unit := do
+  let killAndWait : IO Unit := do
+    try child.kill catch _ => pure ()
+    let _ ← try child.wait catch _ => pure 0
+  let line ←
     try
-      child.stdin.putStrLn "release"
-      child.stdin.flush
-    catch _ => pure ()
-    let _ ← child.wait
+      child.stdout.getLine
+    catch e =>
+      killAndWait
+      throw e
+  if strTrim line != "LAKEPORT_LOCKS_HELD" then
+    killAndWait
+    throw <| IO.userError s!"compile locks busy or holder failed: {lockPaths}"
+  let release : IO Unit := do
+    let signaled ←
+      try
+        child.stdin.putStrLn "release"
+        child.stdin.flush
+        pure true
+      catch _ =>
+        pure false
+    if !signaled then
+      try child.kill catch _ => pure ()
+    let _ ← try child.wait catch _ => pure 0
   try
     let r ← act
     release
@@ -649,6 +755,14 @@ def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO �
   catch e =>
     release
     throw e
+
+/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
+    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
+    critical section. The holder is `flock -n A flock -n B timeout N sh -c 'echo …; read _'`; it releases
+    when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
+    locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
+def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
+  withCompileLocksUsing locks "/usr/bin/flock" "/usr/bin/timeout" act timeoutSec
 
 /-- Run `emcc`/`em++` WITHOUT taking the locks; only valid inside `withCompileLocks`. -/
 def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
@@ -736,11 +850,15 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
   let mut i : Nat := 8
   let mut longnames := ByteArray.empty
   let mut out : Array (String × ByteArray) := #[]
-  while i + 60 <= data.size do
+  while i < data.size do
+    if i + 60 > data.size then
+      throw <| IO.userError s!"trailing or truncated ar header at {i} in {path}"
     if data.get! (i + 58) != 0x60 || data.get! (i + 59) != 0x0a then
       throw <| IO.userError s!"bad ar header at {i} in {path}"
     let rawName := trimRightSpaces (sliceAscii data i (i + 16))
     let sizeStr := strTrim (sliceAscii data (i + 48) (i + 58))
+    if sizeStr.isEmpty || !sizeStr.all (fun c => c >= '0' && c <= '9') then
+      throw <| IO.userError s!"nondecimal ar member size at {i} in {path}"
     let sz ← match sizeStr.toNat? with
       | some n => pure n
       | none => throw <| IO.userError s!"bad ar member size '{sizeStr}' in {path}"
@@ -749,6 +867,8 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
     if bodyEnd > data.size then
       throw <| IO.userError s!"truncated ar member at {i} in {path}"
     let body := data.extract bodyStart bodyEnd
+    if sz % 2 == 1 && (bodyEnd >= data.size || data[bodyEnd]! != 0x0a) then
+      throw <| IO.userError s!"missing or invalid ar padding at {bodyEnd} in {path}"
     i := bodyEnd + (sz % 2)
     if rawName == "/" || rawName == "/SYM64/" then
       continue
@@ -756,19 +876,33 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
       longnames := body
       continue
     if rawName.startsWith "#1/" then
-      if let some n := (strDrop rawName 3).toNat? then
-        let mname := trimRightSpaces (sliceAscii body 0 n)
+      let some n := (strDrop rawName 3).toNat?
+        | throw <| IO.userError s!"invalid BSD ar name length in {path}"
+      if n == 0 || n > body.size then
+        throw <| IO.userError s!"BSD ar name exceeds member in {path}"
+      let some text := String.fromUTF8? (body.extract 0 n)
+        | throw <| IO.userError s!"invalid UTF-8 BSD ar name in {path}"
+      let mname := trimRightSpaces text
+      if mname.isEmpty then throw <| IO.userError s!"empty BSD ar name in {path}"
+      if !mname.startsWith "__.SYMDEF" then
         out := out.push (mname, body.extract n body.size)
       continue
     let afterSlash := strDrop rawName 1
     if rawName.startsWith "/" && !afterSlash.isEmpty && afterSlash.all Char.isDigit then
       if let some off := afterSlash.toNat? then
-        let endIdx := (findByteFrom longnames 0x0a off).getD longnames.size
+        if off >= longnames.size || (off > 0 && longnames[off - 1]! != 0x0a) then
+          throw <| IO.userError s!"invalid GNU ar long-name offset in {path}"
+        let some endIdx := findByteFrom longnames 0x0a off
+          | throw <| IO.userError s!"unterminated GNU ar long name in {path}"
+        let some _ := String.fromUTF8? (longnames.extract off endIdx)
+          | throw <| IO.userError s!"invalid UTF-8 GNU ar name in {path}"
         let mname := strDropRightWhile (sliceAscii longnames off endIdx) (· == '/')
+        if mname.isEmpty then throw <| IO.userError s!"empty GNU ar name in {path}"
         out := out.push (mname, body)
       continue
     let cleanName := strDropRightWhile rawName (· == '/')
-    out := out.push (cleanName, body)
+    if cleanName.isEmpty then throw <| IO.userError s!"empty ar member name in {path}"
+    if !cleanName.startsWith "__.SYMDEF" then out := out.push (cleanName, body)
   pure out
 
 end LakeportCli.Toolchain

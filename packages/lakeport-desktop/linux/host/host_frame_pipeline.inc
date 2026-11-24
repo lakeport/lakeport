@@ -379,16 +379,24 @@ static void host_layout(HostApp *app) {
     app->dirty_flags &= ~(HOST_DIRTY_LAYOUT | HOST_DIRTY_SCROLL | HOST_DIRTY_ANIM);
     host_layout_cache_store(app, mounts_hash);
 
+    bool prev_syncing_layout = app->syncing_layout;
+    app->syncing_layout = true;
     host_sync_native_view_geometry(app);
     host_sync_native_inputs(app);
     host_sync_a11y_tree(app);
     host_a11y_sync_focus(app);
+    app->syncing_layout = prev_syncing_layout;
     if (!app->cfg.headless && app->drawing_area && !app->anim_tick_id && lp_native_frame_animations_running(app->frame)) {
         app->anim_tick_id = gtk_widget_add_tick_callback(app->drawing_area, on_gtk_anim_tick, app, NULL);
     }
 }
 
 static void host_relayout_and_redraw(HostApp *app) {
+    if (app->syncing_layout) {
+        host_mark_layout_dirty(app);
+        host_mark_paint_dirty(app);
+        return;
+    }
     if (!app->frame || !app->layout_cache.valid ||
         (app->dirty_flags & (HOST_DIRTY_LAYOUT | HOST_DIRTY_ANIM)) != 0u ||
         !host_layout_cache_matches(app, app->layout_cache.native_mounts_hash)) {
@@ -561,6 +569,9 @@ static void on_gtk_window_destroy(GtkWidget *win, gpointer user_data) {
     app->a11y_fixed = NULL;
     app->native_fixed = NULL;
     app->window = NULL;
+    for (size_t i = 0; i < app->native_view_count; i++) {
+        app->native_views[i].widget = NULL;
+    }
     host_native_inputs_destroy(app);
     host_a11y_destroy(app);
 }

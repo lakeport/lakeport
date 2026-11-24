@@ -16,6 +16,10 @@
 #include <stdlib.h>
 
 #if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN_PTHREADS__) || defined(__EMSCRIPTEN_WASM_WORKERS__) || defined(__EMSCRIPTEN_SHARED_MEMORY__)
+#error "lakeport_runtime.c does not support threaded or shared-memory Emscripten builds (__EMSCRIPTEN_PTHREADS__ / __EMSCRIPTEN_WASM_WORKERS__ / __EMSCRIPTEN_SHARED_MEMORY__); Lakeport selects the threadless compiled Lean Wasm route"
+#endif
+/* Threadless Emscripten Wasm: single execution thread, no shared memory. */
 typedef int lp_mutex_t;
 typedef int lp_cond_t;
 #define LP_MUTEX_INIT 0
@@ -58,12 +62,21 @@ static inline void lp_cond_broadcast(lp_cond_t *c) { pthread_cond_broadcast(c); 
 #if !defined(__STDC_NO_ATOMICS__) && !defined(_MSC_VER)
 #include <stdatomic.h>
 typedef _Atomic int lp_atomic_int;
-static inline int lp_atomic_load_int(const lp_atomic_int *p) { return atomic_load_explicit(p, memory_order_acquire); }
+static inline int lp_atomic_load_int(lp_atomic_int *p) { return atomic_load_explicit(p, memory_order_acquire); }
 static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { atomic_store_explicit(p, v, memory_order_release); }
+#elif defined(_WIN32)
+/* Win32 InterlockedCompareExchange / InterlockedExchange provide full memory barriers
+ * (seq_cst, strictly satisfying acquire/release) across x86, x64, and ARM64 under MSVC
+ * and non-C11-atomics Windows toolchains. */
+typedef volatile LONG lp_atomic_int;
+static inline int lp_atomic_load_int(lp_atomic_int *p) { return (int)InterlockedCompareExchange(p, 0, 0); }
+static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { (void)InterlockedExchange(p, (LONG)v); }
+#elif defined(__ATOMIC_ACQUIRE) && defined(__ATOMIC_RELEASE)
+typedef int lp_atomic_int;
+static inline int lp_atomic_load_int(const lp_atomic_int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
 #else
-typedef volatile int lp_atomic_int;
-static inline int lp_atomic_load_int(const lp_atomic_int *p) { return *p; }
-static inline void lp_atomic_store_int(lp_atomic_int *p, int v) { *p = v; }
+#error "lakeport_runtime.c requires C11 <stdatomic.h>, Win32 Interlocked atomics, or compiler __atomic builtins; non-atomic volatile fallback is forbidden"
 #endif
 
 #include "lakeport.h"
@@ -171,18 +184,6 @@ static void lp_unpin(Instance *s) {
  lp_mutex_unlock(&g_registry_lock);
  if (should_destroy) lp_destroy_instance(s);
 }
-
-#ifdef LP_HAS_WEB_HOST
-static Instance *lookup(uint32_t id) {
- lp_mutex_lock(&g_registry_lock);
- Instance *found = NULL;
- for (Instance *s = registry; s; s = s->next) {
-  if (s->id == id) { found = s; break; }
- }
- lp_mutex_unlock(&g_registry_lock);
- return found;
-}
-#endif
 
 LP_EXPORT uint32_t lp_open(void) {
  Instance *s = calloc(1, sizeof(*s));
@@ -308,15 +309,6 @@ static int32_t lp_dispatch_contract_locked(Instance *s, lean_object *stepped) {
     return LP_E_CONTRACT;
 }
 
-#ifdef LP_HAS_WEB_HOST
-static int32_t lp_reentered(Instance *s) {
-    lp_mutex_lock(&s->lock);
-    int32_t r = lp_reentered_locked(s);
-    lp_mutex_unlock(&s->lock);
-    return r;
-}
-#endif
-
 static int lp_valid_byte_array(lean_object *a) {
     return a != NULL && !lean_is_scalar(a) && lean_ptr_tag(a) == LeanScalarArray &&
            lean_sarray_elem_size(a) == 1 && lean_sarray_size(a) <= lean_sarray_capacity(a);
@@ -345,7 +337,7 @@ LP_EXPORT uint32_t lp_min_public_cap(void) { return LP_MIN_PUBLIC_CAP; }
 
 LP_EXPORT uintptr_t lp_in_buf(uint32_t handle) {
  Instance *s = lp_acquire(handle); if (!s) return 0;
- lp_mutex_lock(&s->lock); uintptr_t v = (uintptr_t)s->input_buf; lp_mutex_unlock(&s->lock);
+ lp_mutex_lock(&s->lock); uintptr_t v = s->unlinking ? 0u : (uintptr_t)s->input_buf; lp_mutex_unlock(&s->lock);
  lp_unpin(s); return v;
 }
 /* There is no BUSY state: observing the lifecycle while busy retires the instance. */
@@ -366,6 +358,20 @@ LP_EXPORT uint32_t lp_call_token(uint32_t handle) {
 }
 
 /* ---- Init (single shot) -------------------------------------------------------------------- */
+static int32_t lp_init_fail_locked(Instance *s, int32_t status) {
+    if (lp_retired_mid_call_locked(s)) {
+        lp_atomic_store_int(&s->busy, 0);
+        return LP_E_RETIRED;
+    }
+#ifdef LP_HAS_WEB_HOST
+    codec_destroy(s->codec); s->codec = NULL;
+#endif
+    s->sticky_init_status = status;
+    s->lifecycle = LP_INIT_FAILED;
+    lp_atomic_store_int(&s->busy, 0);
+    return status;
+}
+
 LP_EXPORT int32_t lp_init(uint32_t handle) {
     Instance *s = lp_acquire(handle);
     if (!s) return LP_E_INVALID_HANDLE;
@@ -376,6 +382,11 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
     int need_module_init = 0;
 
     lp_mutex_lock(&s->lock);
+    if (s->unlinking) {
+        lp_mutex_unlock(&s->lock);
+        lp_unpin(s);
+        return LP_E_INVALID_HANDLE;
+    }
     if (lp_atomic_load_int(&s->busy)) {
         int32_t r = lp_reentered_locked(s);
         lp_mutex_unlock(&s->lock);
@@ -404,12 +415,10 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
     if (module_state < 0) {
         lp_mutex_unlock(&g_module_lock);
         lp_mutex_lock(&s->lock);
-        s->lifecycle = LP_INIT_FAILED;
-        s->sticky_init_status = LP_E_INIT_FAILED;
-        lp_atomic_store_int(&s->busy, 0);
+        int32_t st = lp_init_fail_locked(s, LP_E_INIT_FAILED);
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
-        return LP_E_INIT_FAILED;
+        return st;
     }
     if (module_state == 0) {
         module_state = 2;
@@ -444,10 +453,7 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
             lp_cond_broadcast(&g_module_cond);
             lp_mutex_unlock(&g_module_lock);
             lp_mutex_lock(&s->lock);
-            s->sticky_init_status = LP_E_INIT_FAILED;
-            s->lifecycle = LP_INIT_FAILED;
-            lp_atomic_store_int(&s->busy, 0);
-            int32_t st = s->sticky_init_status;
+            int32_t st = lp_init_fail_locked(s, LP_E_INIT_FAILED);
             lp_mutex_unlock(&s->lock);
             lp_unpin(s);
             return st;
@@ -505,12 +511,10 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
         lp_mutex_unlock(&s->lock);
         lean_dec(created);
         lp_mutex_lock(&s->lock);
-        s->sticky_init_status = status;
-        s->lifecycle = LP_INIT_FAILED;
-        lp_atomic_store_int(&s->busy, 0);
+        int32_t st = lp_init_fail_locked(s, status);
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
-        return status;
+        return st;
     }
     if (tag != LP_EXCEPT_OK_TAG) {
         lp_abandon_locked(s, created, NULL);
@@ -906,6 +910,11 @@ LP_EXPORT int32_t lp_reserve(uint32_t handle, uint32_t input, uint32_t public, u
  Instance *s = lp_acquire(handle);
  if (!s) return LP_E_INVALID_HANDLE;
  lp_mutex_lock(&s->lock);
+ if (s->unlinking) {
+  lp_mutex_unlock(&s->lock);
+  lp_unpin(s);
+  return LP_E_INVALID_HANDLE;
+ }
  if (lp_atomic_load_int(&s->busy)) {
   int32_t r = lp_reentered_locked(s);
   lp_mutex_unlock(&s->lock);
@@ -1049,7 +1058,13 @@ LP_EXPORT int32_t lp_hmr_save(uint32_t handle) {
     Instance *s = lp_acquire(handle);
     if (!s) return -1;
     lp_mutex_lock(&s->lock);
-    if (lp_atomic_load_int(&s->busy) || s->lifecycle != LP_READY || !lakeport_checkpoint) {
+    if (lp_atomic_load_int(&s->busy)) {
+        int32_t r = lp_reentered_locked(s);
+        lp_mutex_unlock(&s->lock);
+        lp_unpin(s);
+        return r;
+    }
+    if (s->lifecycle != LP_READY || !lakeport_checkpoint) {
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
         return -1;
@@ -1089,7 +1104,13 @@ LP_EXPORT int32_t lp_hmr_restore(uint32_t handle, uint32_t length, uint32_t relo
     Instance *s = lp_acquire(handle);
     if (!s) return -1;
     lp_mutex_lock(&s->lock);
-    if (lp_atomic_load_int(&s->busy) || s->lifecycle != LP_READY || s->token != 0 ||
+    if (lp_atomic_load_int(&s->busy)) {
+        int32_t r = lp_reentered_locked(s);
+        lp_mutex_unlock(&s->lock);
+        lp_unpin(s);
+        return r;
+    }
+    if (s->lifecycle != LP_READY || s->token != 0 ||
         !reload || length > s->input_cap || !lakeport_restore) {
         lp_mutex_unlock(&s->lock);
         lp_unpin(s);
@@ -1136,10 +1157,11 @@ LP_EXPORT int32_t lp_hmr_restore(uint32_t handle, uint32_t length, uint32_t relo
 
     lp_mutex_lock(&s->lock);
     s->context = ctx;
+    int32_t restore_res = lp_retired_mid_call_locked(s) ? LP_E_RETIRED : 0;
     lp_atomic_store_int(&s->busy, 0);
     lp_mutex_unlock(&s->lock);
     lp_unpin(s);
-    return 0;
+    return restore_res;
 }
 #else
 LP_EXPORT int32_t lp_hmr_save(uint32_t handle) { (void)handle; return -1; }

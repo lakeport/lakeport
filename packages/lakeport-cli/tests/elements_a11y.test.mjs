@@ -610,3 +610,65 @@ test('Focus management: declarative focusCommand, programmatic focus(id)/blur(id
   assert.notEqual(h.document.activeElement, btn2);
   assert.equal(h.renderer.blur('nonexistent'), false);
 });
+
+test('canonical C checkbox/radio/file packets drive the non-text handoff guard', () => {
+  const h = makeHost();
+  const check = (checked = false, indeterminate = false) =>
+    props([2, '', null, '', 0, { inputType: 'checkbox', checked, indeterminate }]);
+  const radio = checked => props([2, '', null, '', 0, { inputType: 'radio', checked }]);
+  try {
+    h.commit([
+      { type: 'createElement', id: 1, props: check() },
+      { type: 'createElement', id: 2, props: radio(false) },
+      { type: 'createElement', id: 3, props: props([2, '', null, '', 0, { inputType: 'file' }]) },
+    ]);
+    assert.equal(h.renderer.element(1).value, 'on');
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(1).checked = true;
+    h.commit([]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 1, props: check(true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(1).indeterminate = true;
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 1, props: check(true, true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(2).checked = true;
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 2, props: radio(true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(3).files = { length: 1 };
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.renderer.element(3).files = { length: 0 };
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+  } finally { h.renderer.dispose(); h.client.dispose(); }
+});
+
+test('canonical C select/option packets acknowledge only the committed selection fields', () => {
+  const h = makeHost();
+  const sel = () => props([8, ['a', null, true, false, null, null]]);
+  const opt = (value, selected = false) => props([9, [value, selected, false]]);
+  try {
+    h.commit([
+      { type: 'createElement', id: 1, props: sel() },
+      { type: 'createElement', id: 2, props: opt('a', true) },
+      { type: 'createElement', id: 3, props: opt('b') },
+      { type: 'createElement', id: 4, props: opt('c') },
+      { type: 'place', id: 2, parent: 1, index: 0 },
+      { type: 'place', id: 3, parent: 1, index: 1 },
+      { type: 'place', id: 4, parent: 1, index: 2 },
+    ]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.renderer.element(3).selected = true;
+    h.renderer.element(4).selected = true;
+    assert.equal(h.renderer.element(1).value, 'a');
+    h.commit([{ type: 'setElement', id: 1, props: sel() }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 3, props: opt('b', true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), true);
+    h.commit([{ type: 'setElement', id: 4, props: opt('c', true) }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+    h.commit([{ type: 'place', id: 4, parent: 1, index: 0 }]);
+    assert.equal(h.renderer.hasUnmigratedInputState(), false);
+  } finally { h.renderer.dispose(); h.client.dispose(); }
+});

@@ -42,10 +42,10 @@ private def pushF32LE (b : ByteArray) (v : Float) : ByteArray :=
   pushU32LE b (Ffi.f32ToBits v)
 
 private partial def removeDirIfExists (dir : System.FilePath) : IO Unit := do
-  if ← dir.pathExists then
-    if ← Ffi.isSymlink dir.toString then
-      IO.FS.removeFile dir
-    else if ← dir.isDir then
+  if ← Ffi.isSymlink dir.toString then
+    IO.FS.removeFile dir
+  else if ← dir.pathExists then
+    if ← dir.isDir then
       for e in (← dir.readDir) do
         removeDirIfExists e.path
       IO.FS.removeDir dir
@@ -1890,6 +1890,588 @@ private def testObjectCacheInputs (workRoot : System.FilePath) : IO Unit := do
     assertCond (diagnostics.any (fun d => d.code == "object-tamper")) "tamper gets an explicit diagnostic"
   | .error error => throw <| IO.userError ("wrong tamper refusal: " ++ reprStr error)
 
+private def testSchedulerBudgetSettlingAndLocks (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "scheduler-settling"
+  let tmpDir := dir / "tmp"
+  IO.FS.createDirAll tmpDir
+
+  -- 1. `runBatchSettled` inside `Toolchain.withCompileLocksUsing`: failing-first + slow-second
+  -- proves every launched worker settles BEFORE return/lock release, preserving root error.
+  let slowDoneFile := dir / "slow_done.txt"
+  let lockHeldFile := dir / "lock_held.txt"
+  let primaryLock := (dir / "test-pure-compile.lock").toString
+  let secondaryLock := (dir / "test-lean-build.lock").toString
+  let hasFlock := (← IO.Process.output { cmd := "sh", args := #["-c", "command -v flock >/dev/null 2>&1"] }).exitCode == 0
+
+  let settledRes ← Toolchain.withCompileLocksUsing #[primaryLock, secondaryLock] "/usr/bin/flock" "/usr/bin/timeout" do
+    WasmCache.runBatchSettled #[("fast-fail", true), ("slow-ok", false)] fun (name, shouldFail) => do
+      if shouldFail then
+        throw <| IO.userError s!"root-failure-{name}"
+      else
+        let probeCmd :=
+          if hasFlock then
+            "sleep 0.35; if flock -n \"$1\" -c true 2>/dev/null; then printf unlocked > \"$2\"; else printf locked > \"$2\"; fi; printf done > \"$3\""
+          else
+            "sleep 0.35; printf skipped > \"$2\"; printf done > \"$3\""
+        let out ← IO.Process.output {
+          cmd := "sh"
+          args := #["-c", probeCmd, "_", primaryLock, lockHeldFile.toString, slowDoneFile.toString]
+        }
+        if out.exitCode != 0 then
+          throw <| IO.userError s!"slow worker failed: {out.stderr}"
+        pure "slow-settled"
+
+  assertEq settledRes.size 2 "both tasks in failing batch settled"
+  match settledRes[0]! with
+  | ((name, _), .error e) =>
+    assertEq name "fast-fail" "first item preserves batch order"
+    assertCond (containsSub e.toString "root-failure-fast-fail") s!"first/root error preserved: {e}"
+  | _ => throw <| IO.userError "expected first worker to fail"
+  match settledRes[1]! with
+  | ((name, _), .ok v) =>
+    assertEq name "slow-ok" "second item preserves batch order"
+    assertEq v "slow-settled" "second worker completed normally"
+  | ((_, _), .error e) => throw <| IO.userError s!"expected slow worker to settle cleanly, got: {e}"
+  assertCond (← slowDoneFile.pathExists) "slow sibling marker exists immediately on return (no orphan)"
+  assertEq (← IO.FS.readFile slowDoneFile) "done" "slow sibling finished writing before return"
+  if hasFlock then
+    assertEq (← IO.FS.readFile lockHeldFile) "locked" "compile lock remained held while slow sibling ran after worker-0 failed"
+    let afterUnlock ← IO.Process.output { cmd := "flock", args := #["-n", primaryLock, "-c", "true"] }
+    assertEq afterUnlock.exitCode 0 "compile lock cleanly released after settled batch returned"
+
+  -- 2. `NativeOpt.compileNativeCachedBatch`: zero/overflow refusal + failing-first/slow-second
+  -- settling + proving batch 2 is NEVER launched after batch 1 fails.
+  match ← NativeOpt.compileNativeCachedBatch "zero-check" "/bin/true" #[] tmpDir (some 0) with
+  | .ok _ => throw <| IO.userError "compileNativeCachedBatch accepted 0 workers"
+  | .error msg => assertCond (containsSub msg "native-parallelism='0'") s!"zero worker diagnostic: {msg}"
+  match ← NativeOpt.compileNativeCachedBatch "overflow-check" "/bin/true" #[] tmpDir (some 17) with
+  | .ok _ => throw <| IO.userError "compileNativeCachedBatch accepted >16 workers"
+  | .error msg => assertCond (containsSub msg "1..16") s!"overflow diagnostic: {msg}"
+
+  let fakeCc := dir / "fake_cc.sh"
+  let slowNativeMarker := dir / "native_slow_settled.txt"
+  let batch2Marker := dir / "native_batch2_ran.txt"
+  let src0 := dir / "fail_first.c"
+  let src1 := dir / "slow_second.c"
+  let src2 := dir / "batch2_never.c"
+  IO.FS.writeFile src0 "int fail_first(void) { return 0; }\n"
+  IO.FS.writeFile src1 "int slow_second(void) { return 1; }\n"
+  IO.FS.writeFile src2 "int batch2_never(void) { return 2; }\n"
+  let fakeCcScript := String.intercalate "\n" [
+    "#!/bin/sh",
+    "set -eu",
+    "DEP=\"\"; SRC=\"\"; OUT=\"\"",
+    "while [ \"$#\" -gt 0 ]; do",
+    "  case \"$1\" in",
+    "    -MF) DEP=\"$2\"; shift 2 ;;",
+    "    -c)  SRC=\"$2\"; shift 2 ;;",
+    "    -o)  OUT=\"$2\"; shift 2 ;;",
+    "    *)   shift 1 ;;",
+    "  esac",
+    "done",
+    "case \"$SRC\" in",
+    "  *fail_first.c)",
+    "    echo \"root-c-error-fail-first\" >&2",
+    "    exit 1",
+    "    ;;",
+    "  *slow_second.c)",
+    "    sleep 0.35",
+    s!"    printf settled > \"{slowNativeMarker}\"",
+    "    printf 'obj' > \"$OUT\"",
+    "    printf '%s: %s\\n' \"$OUT\" \"$SRC\" > \"$DEP\"",
+    "    exit 0",
+    "    ;;",
+    "  *batch2_never.c)",
+    s!"    printf ran > \"{batch2Marker}\"",
+    "    printf 'obj' > \"$OUT\"",
+    "    printf '%s: %s\\n' \"$OUT\" \"$SRC\" > \"$DEP\"",
+    "    exit 0",
+    "    ;;",
+    "esac",
+    "exit 2"
+  ] ++ "\n"
+  IO.FS.writeFile fakeCc fakeCcScript
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", fakeCc.toString] }
+  let nativeJobs : Array NativeOpt.NativeCompileJob := #[
+    { src := src0, outObj := dir / "out0.o", flags := #["-O1"] },
+    { src := src1, outObj := dir / "out1.o", flags := #["-O1"] },
+    { src := src2, outObj := dir / "out2.o", flags := #["-O1"] }
+  ]
+  match ← NativeOpt.compileNativeCachedBatch "settling-reg" fakeCc.toString nativeJobs tmpDir (some 2) with
+  | .ok _ => throw <| IO.userError "expected native batch with failing first job to fail"
+  | .error msg =>
+    assertCond (containsSub msg "root-c-error-fail-first") s!"root native diagnostic preserved: {msg}"
+  assertCond (← slowNativeMarker.pathExists) "native slow sibling settled before compileNativeCachedBatch returned"
+  assertCond (!(← (dir / "out0.o").pathExists)) "failed native job out0.o not published"
+  assertCond (!(← (dir / "out1.o").pathExists)) "succeeded sibling out1.o not partially published on failed batch"
+  assertCond (!(← batch2Marker.pathExists)) "native batch 2 was NOT launched after batch 1 failed"
+
+  -- 3. `WasmCache.compileObjectsFast` and `Build.compileObjectsCached` refuse 0 workers before disk mutation.
+  let wasmZeroDir := dir / "wasm-zero-dir"
+  match ← WasmCache.compileObjectsFast wasmZeroDir "debug" #[] (some 0) (fun _ => pure ()) with
+  | .ok _ => throw <| IO.userError "compileObjectsFast accepted 0 workers"
+  | .error (.toolError msg) =>
+    assertCond (containsSub msg "emcc-parallelism='0'") s!"compileObjectsFast zero diagnostic: {msg}"
+  | .error other => throw <| IO.userError s!"unexpected compileObjectsFast zero error: {reprStr other}"
+  assertCond (!(← wasmZeroDir.pathExists)) "compileObjectsFast did not create cacheDir on invalid 0 workers"
+
+  let cachedZeroDir := dir / "cached-zero-dir"
+  match ← Build.compileObjectsCached cachedZeroDir "debug" #[] (fun _ => pure ()) (some 0) with
+  | .ok _ => throw <| IO.userError "compileObjectsCached accepted 0 workers"
+  | .error (.toolError msg) =>
+    assertCond (containsSub msg "emcc-parallelism='0'") s!"compileObjectsCached zero diagnostic: {msg}"
+  | .error other => throw <| IO.userError s!"unexpected compileObjectsCached zero error: {reprStr other}"
+  assertCond (!(← cachedZeroDir.pathExists)) "compileObjectsCached did not create cacheDir on invalid 0 workers"
+
+  -- 4. Apple framework & SSH build scripts emit bounded worker counts (clang/swiftc/swift build),
+  --    never unbounded sysctl hw.ncpu, clamp 0/99, and pass POSIX `sh -n`.
+  let fw2 := String.intercalate "\n" (NativeOpt.appleFwCacheShellLines "$WORK" "-O1" "" 2)
+  assertCond (containsSub fw2 "NCPU=2") "appleFwCacheShellLines emits bounded NCPU=2"
+  assertCond (!containsSub fw2 "hw.ncpu") "appleFwCacheShellLines does not emit unbounded sysctl hw.ncpu"
+  let fw0 := String.intercalate "\n" (NativeOpt.appleFwCacheShellLines "$WORK" "-O1" "" 0)
+  assertCond (containsSub fw0 "NCPU=1") "appleFwCacheShellLines clamps 0 to NCPU=1"
+  let fw99 := String.intercalate "\n" (NativeOpt.appleFwCacheShellLines "$WORK" "-O1" "" 99)
+  assertCond (containsSub fw99 "NCPU=16") "appleFwCacheShellLines clamps 99 to NCPU=16"
+
+  let iosScript2 := IosPackager.renderIosBuildScript "/tmp/r" "DemoApp" "17.0" #["arm64"] "init_Demo" false false "" "" #[] true 2
+  assertCond (containsSub iosScript2 "NCPU=2") "iOS script emits NCPU=2"
+  assertCond (containsSub iosScript2 "-j 2") "iOS script passes -j 2 to swiftc"
+  assertCond (containsSub iosScript2 "swift build -j 2") "iOS script passes -j 2 to swift build"
+  assertCond (!containsSub iosScript2 "hw.ncpu") "iOS script never emits hw.ncpu"
+  let iosScript0 := IosPackager.renderIosBuildScript "/tmp/r" "DemoApp" "17.0" #["arm64"] "init_Demo" false false "" "" #[] true 0
+  assertCond (containsSub iosScript0 "swift build -j 1") "iOS script clamps 0 workers to 1"
+  let iosScript99 := IosPackager.renderIosBuildScript "/tmp/r" "DemoApp" "17.0" #["arm64"] "init_Demo" false false "" "" #[] true 99
+  assertCond (containsSub iosScript99 "swift build -j 16") "iOS script clamps 99 workers to 16"
+  let iosScriptPath := dir / "ios_build_check.sh"
+  IO.FS.writeFile iosScriptPath iosScript2
+  let iosSyntax ← IO.Process.output { cmd := "/bin/sh", args := #["-n", iosScriptPath.toString] }
+  assertEq iosSyntax.exitCode 0 s!"rendered iOS build script failed sh -n: {iosSyntax.stderr}"
+
+  let macScript2 := DesktopPackager.renderMacosBuildScript "/tmp/r" "DemoApp" "14.0" "init_Demo" false false "" "" #[] true 2
+  assertCond (containsSub macScript2 "NCPU=2") "macOS script emits NCPU=2"
+  assertCond (containsSub macScript2 "-j 2") "macOS script passes -j 2 to swiftc"
+  assertCond (containsSub macScript2 "swift build -j 2") "macOS script passes -j 2 to swift build"
+  assertCond (!containsSub macScript2 "hw.ncpu") "macOS script never emits hw.ncpu"
+  let macScript0 := DesktopPackager.renderMacosBuildScript "/tmp/r" "DemoApp" "14.0" "init_Demo" false false "" "" #[] true 0
+  assertCond (containsSub macScript0 "swift build -j 1") "macOS script clamps 0 workers to 1"
+  let macScript99 := DesktopPackager.renderMacosBuildScript "/tmp/r" "DemoApp" "14.0" "init_Demo" false false "" "" #[] true 99
+  assertCond (containsSub macScript99 "swift build -j 16") "macOS script clamps 99 workers to 16"
+  let macScriptPath := dir / "macos_build_check.sh"
+  IO.FS.writeFile macScriptPath macScript2
+  let macSyntax ← IO.Process.output { cmd := "/bin/sh", args := #["-n", macScriptPath.toString] }
+  assertEq macSyntax.exitCode 0 s!"rendered macOS build script failed sh -n: {macSyntax.stderr}"
+
+  -- 5. Canonical/symlink-aware `/dev/shm` refusal + `withCompileLocksUsing` flock-failure cleanup.
+  assertCond (!(← Toolchain.isDevShmPath dir)) "disk-backed dir is not /dev/shm"
+  assertCond (← Toolchain.isDevShmPath (System.FilePath.mk "/dev/shm")) "direct /dev/shm rejected"
+  assertCond (← Toolchain.isDevShmPath (System.FilePath.mk "/dev/./foo/../shm/nested")) "normalized /dev/shm rejected"
+  let shmLink := dir / "shm-symlink"
+  let lnRes ← IO.Process.output { cmd := "ln", args := #["-sfn", "/dev/shm", shmLink.toString] }
+  assertEq lnRes.exitCode 0 s!"create /dev/shm symlink fixture: {lnRes.stderr}"
+  assertCond (← Toolchain.isDevShmPath shmLink) "symlink to /dev/shm rejected"
+  assertCond (← Toolchain.isDevShmPath (shmLink / "nonexistent/nested")) "nonexistent child under /dev/shm symlink rejected"
+  let danglingShmLink := dir / "dangling-shm-symlink"
+  let lnDangling ← IO.Process.output { cmd := "ln", args := #["-sfn", "/dev/shm/nonexistent_lakeport_probe", danglingShmLink.toString] }
+  assertEq lnDangling.exitCode 0 s!"create dangling /dev/shm symlink fixture: {lnDangling.stderr}"
+  assertCond (← Toolchain.isDevShmPath danglingShmLink) "dangling symlink directly targeting /dev/shm/nonexistent rejected"
+  assertCond (← Toolchain.isDevShmPath (danglingShmLink / "sub/file")) "child under dangling /dev/shm symlink rejected"
+  let hopLink := dir / "hop-shm-symlink"
+  let lnHop ← IO.Process.output { cmd := "ln", args := #["-sfn", "dangling-shm-symlink", hopLink.toString] }
+  assertEq lnHop.exitCode 0 s!"create chained symlink fixture: {lnHop.stderr}"
+  assertCond (← Toolchain.isDevShmPath (hopLink / "leaf")) "relative multi-hop dangling symlink to /dev/shm rejected"
+
+  let failFlock := dir / "fail_flock.sh"
+  IO.FS.writeFile failFlock "#!/bin/sh\necho 'simulated flock failure' >&2\nexit 1\n"
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", failFlock.toString] }
+  let flockFailedCleanly ← try
+    let _ ← Toolchain.withCompileLocksUsing #[(dir / "l1.lock").toString, (dir / "l2.lock").toString]
+      failFlock.toString "/usr/bin/timeout" (pure ())
+    pure false
+  catch e =>
+    pure (containsSub e.toString "could not acquire compile locks")
+  assertCond flockFailedCleanly "withCompileLocksUsing returns clean error when flock helper fails"
+
+  -- 6. `Build.matchRuntimeClosureSdkModules`: source + .olean + archive + transitive dependency validation.
+  let sdkFx := dir / "sdk-closure-fixture"
+  let fxRepo := sdkFx / "worktree"
+  let fxPkgRoot := fxRepo / "packages/lakeport-style"
+  let fxBaseSrc := fxPkgRoot / "LakeportStyle/Base.lean"
+  let fxAppSrc := fxPkgRoot / "LakeportStyle/App.lean"
+  let fxClosure := sdkFx / "closure"
+  let fxLib := fxClosure / "lib"
+  let fxBaseOlean := fxLib / "LakeportStyle/Base.olean"
+  let fxAppOlean := fxLib / "LakeportStyle/App.olean"
+  let fxArchive := fxClosure / "archives/libComponentEntry2Closure.a"
+  IO.FS.createDirAll (fxPkgRoot / "LakeportStyle")
+  IO.FS.createDirAll (fxLib / "LakeportStyle")
+  IO.FS.createDirAll (fxClosure / "archives")
+  IO.FS.writeFile fxBaseSrc "def baseVal : Nat := 1\n"
+  IO.FS.writeFile fxAppSrc "import LakeportStyle.Base\ndef appVal : Nat := baseVal\n"
+  IO.FS.writeBinFile fxBaseOlean (ByteArray.mk #[1, 2, 3, 4])
+  IO.FS.writeBinFile fxAppOlean (ByteArray.mk #[5, 6, 7, 8])
+  IO.FS.writeBinFile fxArchive (ByteArray.mk #[9, 10, 11, 12])
+  let baseSrcSha ← Ffi.sha256File fxBaseSrc.toString
+  let appSrcSha ← Ffi.sha256File fxAppSrc.toString
+  let baseOleanSha ← Ffi.sha256File fxBaseOlean.toString
+  let appOleanSha ← Ffi.sha256File fxAppOlean.toString
+  let archSha ← Ffi.sha256File fxArchive.toString
+  let sdkReceipt := Lean.Json.mkObj [
+    ("schema", .str "lakeport.current-runtime-closure/1"),
+    ("roots", .arr #[.str "LakeportStyle.App"]),
+    ("archives", Lean.Json.mkObj [(fxArchive.toString, .str archSha)]),
+    ("modules", .arr #[
+      Lean.Json.mkObj [
+        ("module", .str "LakeportStyle.Base"),
+        ("source", .str "/old/main/checkout/packages/lakeport-style/LakeportStyle/Base.lean"),
+        ("source_sha256", .str baseSrcSha),
+        ("imports", .arr #[.str "Init"]),
+        ("artifacts", Lean.Json.mkObj [(fxBaseOlean.toString, .str baseOleanSha)])
+      ],
+      Lean.Json.mkObj [
+        ("module", .str "LakeportStyle.App"),
+        ("source", .str "/old/main/checkout/packages/lakeport-style/LakeportStyle/App.lean"),
+        ("source_sha256", .str appSrcSha),
+        ("imports", .arr #[.str "LakeportStyle.Base"]),
+        ("artifacts", Lean.Json.mkObj [(fxAppOlean.toString, .str appOleanSha)])
+      ]
+    ])
+  ]
+  Toolchain.saveJson (fxClosure / "receipt.json") sdkReceipt
+  let fxPkg : Package := { name := "lakeport-style", root := fxPkgRoot, srcDir := fxPkgRoot, isSdk := true }
+  let fxBaseMod : Module := {
+    name := "LakeportStyle.Base", pkgName := "lakeport-style", pkgRoot := fxPkgRoot,
+    pkgSrcDir := fxPkgRoot, kind := "lean", source := fxBaseSrc, baseSource := fxBaseSrc
+  }
+  let fxAppMod : Module := {
+    name := "LakeportStyle.App", pkgName := "lakeport-style", pkgRoot := fxPkgRoot,
+    pkgSrcDir := fxPkgRoot, kind := "lean", source := fxAppSrc, baseSource := fxAppSrc
+  }
+  let fxMap : Std.HashMap String Module :=
+    (({} : Std.HashMap String Module).insert "LakeportStyle.Base" fxBaseMod).insert "LakeportStyle.App" fxAppMod
+  let fxBaseArr := #["LakeportStyle.Base", "LakeportStyle.App"]
+
+  -- 6a. Valid worktree match succeeds for both modules
+  let matchedOk ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedOk #["LakeportStyle.Base", "LakeportStyle.App"] "valid worktree SDK closure matches"
+
+  -- 6b. Modifying Base invalidates BOTH Base and downstream App
+  IO.FS.writeFile fxBaseSrc "def baseVal : Nat := 2\n"
+  let matchedModified ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedModified #[] "editing runtime-provided SDK dep invalidates both dep and downstream SDK module"
+  IO.FS.writeFile fxBaseSrc "def baseVal : Nat := 1\n"
+
+  -- 6c. Tampering .olean invalidates affected modules; tampering archive invalidates all
+  IO.FS.writeBinFile fxBaseOlean (ByteArray.mk #[99, 99, 99, 99])
+  let matchedBadOlean ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedBadOlean #[] "tampered .olean invalidates runtime closure match"
+  IO.FS.writeBinFile fxBaseOlean (ByteArray.mk #[1, 2, 3, 4])
+
+  IO.FS.writeBinFile fxArchive (ByteArray.mk #[0, 0, 0, 0])
+  let matchedBadArch ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedBadArch #[] "tampered closureArchive invalidates runtime closure match"
+  IO.FS.writeBinFile fxArchive (ByteArray.mk #[9, 10, 11, 12])
+
+  -- 6d. Mismatched oleanBaseSource directory rejected
+  let otherLib := sdkFx / "other-lib"
+  IO.FS.createDirAll otherLib
+  let matchedWrongLib ← Build.matchRuntimeClosureSdkModules fxClosure otherLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedWrongLib #[] "mismatched oleanBaseSource rejected"
+
+  -- 6e. External SDK override outside repoDir cannot match by suffix
+  let extPkgRoot := sdkFx / "external-override/packages/lakeport-style"
+  let extBaseSrc := extPkgRoot / "LakeportStyle/Base.lean"
+  IO.FS.createDirAll (extPkgRoot / "LakeportStyle")
+  IO.FS.writeFile extBaseSrc "def baseVal : Nat := 1\n"
+  let extPkg : Package := { name := "lakeport-style", root := extPkgRoot, srcDir := extPkgRoot, isSdk := true }
+  let extMod : Module := {
+    name := "LakeportStyle.Base", pkgName := "lakeport-style", pkgRoot := extPkgRoot,
+    pkgSrcDir := extPkgRoot, kind := "lean", source := extBaseSrc, baseSource := extBaseSrc
+  }
+  let extMap : Std.HashMap String Module := ({} : Std.HashMap String Module).insert "LakeportStyle.Base" extMod
+  let matchedExt ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo #["LakeportStyle.Base"] #[extPkg] extMap #["LakeportStyle.Base"]
+  assertEq matchedExt #[] "external SDK override outside repoDir cannot satisfy receipt by suffix"
+
+  -- 6f. Stray unrecorded companion, tampered recorded companion, missing imports, and transitive dep tamper rejected
+  let strayPriv := System.FilePath.mk (fxBaseOlean.toString ++ ".private")
+  IO.FS.writeBinFile strayPriv (ByteArray.mk #[7, 7, 7])
+  let matchedStrayComp ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedStrayComp #[] "stray unrecorded .olean.private companion rejected"
+  IO.FS.removeFile strayPriv
+
+  -- Record a split companion in receipt for Base, verify match succeeds, then tamper companion -> rejected
+  let basePriv := System.FilePath.mk (fxBaseOlean.toString ++ ".private")
+  IO.FS.writeBinFile basePriv (ByteArray.mk #[11, 22, 33, 44])
+  let basePrivSha ← Ffi.sha256File basePriv.toString
+  let splitSdkReceipt := Lean.Json.mkObj [
+    ("schema", .str "lakeport.current-runtime-closure/1"),
+    ("roots", .arr #[.str "LakeportStyle.App"]),
+    ("archives", Lean.Json.mkObj [(fxArchive.toString, .str archSha)]),
+    ("modules", .arr #[
+      Lean.Json.mkObj [
+        ("module", .str "LakeportStyle.Base"),
+        ("source", .str "/old/main/checkout/packages/lakeport-style/LakeportStyle/Base.lean"),
+        ("source_sha256", .str baseSrcSha),
+        ("imports", .arr #[.str "Init"]),
+        ("artifacts", Lean.Json.mkObj [
+          (fxBaseOlean.toString, .str baseOleanSha),
+          (basePriv.toString, .str basePrivSha)
+        ])
+      ],
+      Lean.Json.mkObj [
+        ("module", .str "LakeportStyle.App"),
+        ("source", .str "/old/main/checkout/packages/lakeport-style/LakeportStyle/App.lean"),
+        ("source_sha256", .str appSrcSha),
+        ("imports", .arr #[.str "LakeportStyle.Base"]),
+        ("artifacts", Lean.Json.mkObj [(fxAppOlean.toString, .str appOleanSha)])
+      ]
+    ])
+  ]
+  Toolchain.saveJson (fxClosure / "receipt.json") splitSdkReceipt
+  let matchedSplitOk ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] fxMap fxBaseArr
+  assertEq matchedSplitOk #["LakeportStyle.Base", "LakeportStyle.App"] "valid recorded split companion matches"
+  -- Tamper recorded .olean.private companion: even if Base is ONLY a transitive dep (not in modMap), App must be rejected!
+  IO.FS.writeBinFile basePriv (ByteArray.mk #[99, 88, 77, 66])
+  let appOnlyMap : Std.HashMap String Module := ({} : Std.HashMap String Module).insert "LakeportStyle.App" fxAppMod
+  let matchedTamperedDepComp ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] appOnlyMap #["LakeportStyle.App"]
+  assertEq matchedTamperedDepComp #[] "tampered transitive dependency .olean.private companion rejected"
+  IO.FS.removeFile basePriv
+
+  -- Missing `imports` field in receipt row must fail closed (not default to empty imports)
+  let noImportsReceipt := Lean.Json.mkObj [
+    ("schema", .str "lakeport.current-runtime-closure/1"),
+    ("roots", .arr #[.str "LakeportStyle.App"]),
+    ("archives", Lean.Json.mkObj [(fxArchive.toString, .str archSha)]),
+    ("modules", .arr #[
+      Lean.Json.mkObj [
+        ("module", .str "LakeportStyle.App"),
+        ("source", .str "/old/main/checkout/packages/lakeport-style/LakeportStyle/App.lean"),
+        ("source_sha256", .str appSrcSha),
+        ("artifacts", Lean.Json.mkObj [(fxAppOlean.toString, .str appOleanSha)])
+      ]
+    ])
+  ]
+  Toolchain.saveJson (fxClosure / "receipt.json") noImportsReceipt
+  let matchedMissingImp ← Build.matchRuntimeClosureSdkModules fxClosure fxLib fxArchive fxRepo fxBaseArr #[fxPkg] appOnlyMap #["LakeportStyle.App"]
+  assertEq matchedMissingImp #[] "missing imports field in closure receipt fails closed"
+  Toolchain.saveJson (fxClosure / "receipt.json") sdkReceipt
+
+  -- 7. `DesktopPackager.buildValidatedLinuxClosureArchive`: strict receipt, object hash, and stale-.o enforcement.
+  let linFx := dir / "linux-closure-fixture"
+  let linObjDir := linFx / "native/obj/plain"
+  let linTmp := dir / "linux-closure-tmp"
+  IO.FS.createDirAll linObjDir
+  IO.FS.createDirAll linTmp
+  let objA := linObjDir / "Demo.A.o"
+  let objB := linObjDir / "Demo.B.o"
+  IO.FS.writeBinFile objA (ByteArray.mk #[0x7f, 0x45, 0x4c, 0x46, 0x01])
+  IO.FS.writeBinFile objB (ByteArray.mk #[0x7f, 0x45, 0x4c, 0x46, 0x02])
+  let objASha ← Ffi.sha256File objA.toString
+  let objBSha ← Ffi.sha256File objB.toString
+  let linReceipt := Lean.Json.mkObj [
+    ("schema", .str "lakeport.current-runtime-closure/1"),
+    ("roots", .arr #[.str "Demo.B"]),
+    ("modules", .arr #[
+      Lean.Json.mkObj [
+        ("module", .str "Demo.A"),
+        ("imports", .arr #[.str "Init"]),
+        ("artifacts", Lean.Json.mkObj [(objA.toString, .str objASha)])
+      ],
+      Lean.Json.mkObj [
+        ("module", .str "Demo.B"),
+        ("imports", .arr #[.str "Demo.A"]),
+        ("artifacts", Lean.Json.mkObj [(objB.toString, .str objBSha)])
+      ]
+    ])
+  ]
+  Toolchain.saveJson (linFx / "receipt.json") linReceipt
+
+  -- 7a. Valid fixture builds archive and returns provenance JSON
+  let (builtArch, prov) ← DesktopPackager.buildValidatedLinuxClosureArchive linFx linTmp #[]
+  assertCond (← builtArch.pathExists) "validated Linux closure archive created"
+  assertEq ((prov.getObjValAs? Nat "included_object_count").toOption.getD 0) 2 "provenance records 2 included objects"
+
+  -- 7b. Extra untracked/stale .o file on disk is rejected
+  let staleObj := linObjDir / "Stale.Extra.o"
+  IO.FS.writeBinFile staleObj (ByteArray.mk #[1, 2, 3])
+  let staleRejected ← try
+    let _ ← DesktopPackager.buildValidatedLinuxClosureArchive linFx linTmp #[]
+    pure false
+  catch e =>
+    pure (containsSub e.toString "untracked/stale")
+  assertCond staleRejected "buildValidatedLinuxClosureArchive rejects stale untracked .o files"
+  IO.FS.removeFile staleObj
+
+  -- 7c. Tampered .o SHA-256 is rejected
+  IO.FS.writeBinFile objA (ByteArray.mk #[0xff, 0xff, 0xff])
+  let tamperRejected ← try
+    let _ ← DesktopPackager.buildValidatedLinuxClosureArchive linFx linTmp #[]
+    pure false
+  catch e =>
+    pure (containsSub e.toString "sha256 mismatch")
+  assertCond tamperRejected "buildValidatedLinuxClosureArchive rejects tampered .o SHA-256"
+  IO.FS.writeBinFile objA (ByteArray.mk #[0x7f, 0x45, 0x4c, 0x46, 0x01])
+
+  -- 7d. Missing expected .o is rejected
+  IO.FS.removeFile objB
+  let missingObjRejected ← try
+    let _ ← DesktopPackager.buildValidatedLinuxClosureArchive linFx linTmp #[]
+    pure false
+  catch e =>
+    pure (containsSub e.toString "expected object missing")
+  assertCond missingObjRejected "buildValidatedLinuxClosureArchive rejects missing expected .o"
+  IO.FS.writeBinFile objB (ByteArray.mk #[0x7f, 0x45, 0x4c, 0x46, 0x02])
+
+  -- 7e. Missing receipt.json is rejected (no silent s3TaskCache fallback)
+  IO.FS.removeFile (linFx / "receipt.json")
+  let missingReceiptRejected ← try
+    let _ ← DesktopPackager.buildValidatedLinuxClosureArchive linFx linTmp #[]
+    pure false
+  catch e =>
+    pure (containsSub e.toString "receipt missing")
+  assertCond missingReceiptRejected "buildValidatedLinuxClosureArchive rejects missing receipt.json"
+
+  -- 8. `Build.ProofAudit` v2: companion/.c digest collection, receipt validation, envelope protocol, and fail-closed subprocess handling.
+  let dummySha64 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  let otherSha64 := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+  let cSha64 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  let cShaOther64 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let compIrSha := "1111111111111111111111111111111111111111111111111111111111111111"
+  let compIrSigSha := "2222222222222222222222222222222222222222222222222222222222222222"
+  let compPrivSha := "3333333333333333333333333333333333333333333333333333333333333333"
+  let compSrvSha := "4444444444444444444444444444444444444444444444444444444444444444"
+  let splitDigests : Build.ProofAudit.ModuleArtifactDigests := {
+    oleanSha256 := dummySha64
+    splitModule := true
+    companionsSha256 := #[
+      ("ir", compIrSha),
+      ("ir.sig", compIrSigSha),
+      ("olean.private", compPrivSha),
+      ("olean.server", compSrvSha)
+    ]
+    proofOnly := false
+    cSha256 := cSha64
+  }
+  let goodRec : Build.ProofAudit.ModuleAuditRecord := {
+    moduleName := "Demo.Mod"
+    checkedConstants := 4
+    observedStandardAxioms := #["propext", "Quot.sound"]
+    violations := #[]
+    missingModule := false
+  }
+  let admJson := Build.ProofAudit.mkAdmissionReceiptJson "Demo.Mod" "srcsha" splitDigests "basesha" "cachekey1" goodRec
+  assertCond (Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha" splitDigests "basesha" "cachekey1")
+    "valid v2 split-module admission receipt accepted"
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha" { splitDigests with oleanSha256 := otherSha64 } "basesha" "cachekey1")
+    "mismatched .olean SHA-256 rejected"
+  let swappedPrivDigests : Build.ProofAudit.ModuleArtifactDigests := {
+    splitDigests with
+    companionsSha256 := #[
+      ("ir", compIrSha),
+      ("ir.sig", compIrSigSha),
+      ("olean.private", otherSha64),
+      ("olean.server", compSrvSha)
+    ]
+  }
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha" swappedPrivDigests "basesha" "cachekey1")
+    "mismatched .olean.private companion SHA-256 rejected"
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha" { splitDigests with cSha256 := cShaOther64 } "basesha" "cachekey1")
+    "mismatched generated .c SHA-256 rejected"
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha" { splitDigests with proofOnly := true, cSha256 := "" } "basesha" "cachekey1")
+    "mismatched proof_only flag rejected"
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha2" splitDigests "basesha" "cachekey1")
+    "mismatched source SHA-256 rejected"
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson admJson "Demo.Mod" "srcsha" splitDigests "basesha" "cachekey2")
+    "mismatched dependency cacheKey rejected"
+  let badRec : Build.ProofAudit.ModuleAuditRecord := {
+    moduleName := "Demo.Mod"
+    checkedConstants := 4
+    observedStandardAxioms := #[]
+    violations := #[{ declName := "Demo.Mod.bad", nonStandardAxioms := #["sorryAx"], missingConstants := #[] }]
+    missingModule := false
+  }
+  let badAdmJson := Build.ProofAudit.mkAdmissionReceiptJson "Demo.Mod" "srcsha" splitDigests "basesha" "cachekey1" badRec
+  assertCond (!Build.ProofAudit.validateAdmissionReceiptJson badAdmJson "Demo.Mod" "srcsha" splitDigests "basesha" "cachekey1")
+    "failed audit record receipt rejected"
+
+  -- 8b. `collectModuleArtifactDigests`: non-split, split (all 4), stray companion, missing companion, missing .c
+  let artDir := dir / "proof-audit-art-fx"
+  IO.FS.createDirAll artDir
+  let fxOlean := artDir / "Sample.olean"
+  let fxC := artDir / "Sample.c"
+  IO.FS.writeBinFile fxOlean (ByteArray.mk #[1, 2, 3, 4])
+  IO.FS.writeFile fxC "/* sample c */\n"
+  match ← Build.ProofAudit.collectModuleArtifactDigests fxOlean fxC false with
+  | .ok d => assertCond (!d.splitModule && d.companionsSha256.isEmpty && Build.ProofAudit.isSha256Hex d.cSha256) "non-split collectModuleArtifactDigests"
+  | .error e => throw <| IO.userError s!"non-split collectModuleArtifactDigests failed: {e}"
+  -- Dropping a single stray .olean.private companion next to non-split .olean must fail closed
+  let fxPriv := System.FilePath.mk (fxOlean.toString ++ ".private")
+  IO.FS.writeBinFile fxPriv (ByteArray.mk #[9, 9, 9])
+  match ← Build.ProofAudit.collectModuleArtifactDigests fxOlean fxC false with
+  | .ok _ => throw <| IO.userError "stray .olean.private companion must be rejected"
+  | .error msg => assertCond (containsSub msg "incomplete or stray") "stray companion diagnostic"
+  -- Adding remaining 3 companions succeeds with splitModule=true and 4 digests
+  IO.FS.writeBinFile (System.FilePath.mk (fxOlean.toString ++ ".server")) (ByteArray.mk #[8, 8])
+  IO.FS.writeBinFile (fxOlean.withExtension "ir") (ByteArray.mk #[7, 7])
+  IO.FS.writeBinFile (fxOlean.withExtension "ir.sig") (ByteArray.mk #[6, 6])
+  match ← Build.ProofAudit.collectModuleArtifactDigests fxOlean fxC false with
+  | .ok d => assertCond (d.splitModule && d.companionsSha256.size == 4) "complete 4-companion split collectModuleArtifactDigests"
+  | .error e => throw <| IO.userError s!"complete split collectModuleArtifactDigests failed: {e}"
+  -- Missing .c when proofOnly=false fails closed; proofOnly=true succeeds with empty cSha256
+  IO.FS.removeFile fxC
+  match ← Build.ProofAudit.collectModuleArtifactDigests fxOlean fxC false with
+  | .ok _ => throw <| IO.userError "missing .c when proofOnly=false must be rejected"
+  | .error msg => assertCond (containsSub msg "missing generated .c") "missing .c diagnostic"
+  match ← Build.ProofAudit.collectModuleArtifactDigests fxOlean fxC true with
+  | .ok d => assertCond (d.proofOnly && d.cSha256.isEmpty) "proofOnly=true accepts absent .c"
+  | .error e => throw <| IO.userError s!"proofOnly=true failed: {e}"
+
+  -- 8c. `parseAuditResponseEnvelope` and `auditCompiledModulesWithExe` fail-closed tests
+  let goodEnvJson := Build.ProofAudit.mkAuditResponseEnvelope #["Demo.Mod"] #[goodRec]
+  match Build.ProofAudit.parseAuditResponseEnvelope goodEnvJson.compress #["Demo.Mod"] with
+  | .ok recs => assertCond (recs.size == 1 && recs[0]!.isAdmitted) "valid audit response envelope parsed"
+  | .error e => throw <| IO.userError s!"valid envelope parse failed: {e}"
+  match Build.ProofAudit.parseAuditResponseEnvelope "[]" #["Demo.Mod"] with
+  | .ok _ => throw <| IO.userError "bare JSON array must be rejected by envelope parser"
+  | .error _ => pure ()
+  match Build.ProofAudit.parseAuditResponseEnvelope goodEnvJson.compress #["Demo.Mod", "Demo.Other"] with
+  | .ok _ => throw <| IO.userError "missing module in envelope must be rejected"
+  | .error _ => pure ()
+  -- Nonexistent executable must return .error without throwing
+  match ← Build.ProofAudit.auditCompiledModulesWithExe (dir / "nonexistent-audit-exe") artDir #["Demo.Mod"] with
+  | .ok _ => throw <| IO.userError "nonexistent audit exe must fail closed"
+  | .error _ => pure ()
+  -- Wrong executable returning exit 0 with empty stdout or bare [] must fail closed
+  let wrongEchoExe := dir / "wrong_echo_exe.sh"
+  IO.FS.writeFile wrongEchoExe "#!/bin/sh\necho '[]'\nexit 0\n"
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", wrongEchoExe.toString] }
+  match ← Build.ProofAudit.auditCompiledModulesWithExe wrongEchoExe artDir #["Demo.Mod"] with
+  | .ok _ => throw <| IO.userError "wrong exe echoing [] must fail closed"
+  | .error _ => pure ()
+  let malformedExe := dir / "malformed_json_exe.sh"
+  IO.FS.writeFile malformedExe "#!/bin/sh\necho '{not-json'\nexit 0\n"
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", malformedExe.toString] }
+  match ← Build.ProofAudit.auditCompiledModulesWithExe malformedExe artDir #["Demo.Mod"] with
+  | .ok _ => throw <| IO.userError "wrong exe emitting malformed JSON must fail closed"
+  | .error _ => pure ()
+  let failingExe := dir / "failing_audit_exe.sh"
+  IO.FS.writeFile failingExe "#!/bin/sh\necho 'boom' >&2\nexit 1\n"
+  let _ ← IO.Process.output { cmd := "chmod", args := #["+x", failingExe.toString] }
+  match ← Build.ProofAudit.auditCompiledModulesWithExe failingExe artDir #["Demo.Mod"] with
+  | .ok _ => throw <| IO.userError "failing audit exe must fail closed"
+  | .error _ => pure ()
+
+  match Build.ProofAudit.ModuleAuditRecord.fromJson? goodRec.toJson with
+  | .ok r =>
+    assertCond (r.isAdmitted && r.moduleName == "Demo.Mod" && r.checkedConstants == 4 && r.observedStandardAxioms == #["propext", "Quot.sound"])
+      "good ModuleAuditRecord JSON roundtrip"
+  | .error e => throw <| IO.userError s!"good ModuleAuditRecord.fromJson? failed: {e}"
+  match Build.ProofAudit.ModuleAuditRecord.fromJson? badRec.toJson with
+  | .ok r =>
+    assertCond (!r.isAdmitted && r.violations.size == 1 && r.violations[0]!.declName == "Demo.Mod.bad" && r.violations[0]!.nonStandardAxioms == #["sorryAx"])
+      "bad ModuleAuditRecord JSON roundtrip"
+  | .error e => throw <| IO.userError s!"bad ModuleAuditRecord.fromJson? failed: {e}"
+
+
 private def testViewTransitionSelectorsAndAtRule : IO Unit := do
   let css :=
     "@layer base { @view-transition { navigation: auto; types: base-slide; } }\n" ++
@@ -2098,6 +2680,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("project.native_packaging_requires_app", testNativePackagingRequiresApp workRoot),
     ("project.plugin_web_staging", testPluginWebStaging workRoot),
     ("build.object_cache_inputs_and_tamper", testObjectCacheInputs workRoot),
+    ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
     ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),

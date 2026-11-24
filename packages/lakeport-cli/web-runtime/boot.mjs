@@ -640,7 +640,21 @@ export class LakeportSession {
     if (this.renderer?.isComposing?.()) return;
     const pending = this.#pendingDeferredHmr;
     this.#pendingDeferredHmr = null;
+    try { pending.options?.onFlushStart?.(); } catch { /* scheduler callback errors never abort flush */ }
     this.hotSwapWasm(pending.wasmSource, pending.options).then(pending.resolve, error => pending.resolve({ ok: false, error }));
+  }
+
+  get disposed() {
+    return this.#disposed;
+  }
+
+  supersedePendingHmr() {
+    ++this.#hmrAttempt;
+    if (this.#pendingDeferredHmr) {
+      const pending = this.#pendingDeferredHmr;
+      this.#pendingDeferredHmr = null;
+      pending.resolve({ ok: false, superseded: true, error: new Error('superseded deferred HMR candidate') });
+    }
   }
 
   /**
@@ -704,7 +718,7 @@ export class LakeportSession {
     if (this.#pendingDeferredHmr) {
       const pending = this.#pendingDeferredHmr;
       this.#pendingDeferredHmr = null;
-      pending.resolve({ ok: false, error: new Error(`session disposed:${reason}`) });
+      pending.resolve({ ok: false, disposed: true, error: new Error(`session disposed:${reason}`) });
     }
     this.#closeHmrEventSource();
     this.#cancelPendingEffects();
@@ -997,15 +1011,24 @@ export class LakeportSession {
   }
 
   async hotSwapWasm(wasmSource, options = {}) {
-    if (this.#disposed || this.#hmrPublishing) return { ok: false, error: new Error('session disposed or publishing HMR') };
+    if (this.#disposed || this.terminal || this.#hmrPublishing) {
+      return {
+        ok: false,
+        ...(this.#disposed ? { disposed: true } : {}),
+        ...(this.terminal ? { terminal: true } : {}),
+        error: new Error('session disposed, terminal, or publishing HMR'),
+      };
+    }
     const deferOnComposition = Boolean(options?.deferOnComposition);
     const reconcileEffects = options?.reconcileEffects === 'cancel-and-rebind' || options?.reconcileEffects === true;
     if (deferOnComposition && this.renderer?.isComposing?.()) {
+      ++this.#hmrAttempt;
       return new Promise(resolve => {
         if (this.#pendingDeferredHmr) {
           this.#pendingDeferredHmr.resolve({ ok: false, superseded: true, error: new Error('superseded deferred HMR candidate') });
         }
         this.#pendingDeferredHmr = { wasmSource, options, resolve };
+        try { options?.onDeferred?.(); } catch { /* scheduler callback errors never abort deferral */ }
       });
     }
     const attempt = ++this.#hmrAttempt;
@@ -1015,7 +1038,30 @@ export class LakeportSession {
       factory = await this.#resolveWasmFactory(wasmSource);
       candidateClient = await this.#instantiateClient(factory);
     } catch (error) {
+      if (this.#disposed || this.terminal) {
+        return {
+          ok: false,
+          ...(this.#disposed ? { disposed: true } : {}),
+          ...(this.terminal ? { terminal: true } : {}),
+          error,
+        };
+      }
+      if (attempt !== this.#hmrAttempt) return { ok: false, superseded: true, error };
       return { ok: false, error };
+    }
+
+    if (this.#disposed || this.terminal) {
+      try { disposeClient(candidateClient); } catch { /* ignore */ }
+      return {
+        ok: false,
+        ...(this.#disposed ? { disposed: true } : {}),
+        ...(this.terminal ? { terminal: true } : {}),
+        error: new Error('session disposed or terminal during HMR'),
+      };
+    }
+    if (attempt !== this.#hmrAttempt) {
+      try { disposeClient(candidateClient); } catch { /* ignore */ }
+      return { ok: false, superseded: true, error: new Error('superseded HMR candidate') };
     }
 
     const candidate = this.#createCandidateSession(candidateClient);
@@ -1027,7 +1073,19 @@ export class LakeportSession {
     candidate.hostEpoch = Object.freeze({...this.hostEpoch, reload});
     let initRes, cut;
     try {
-      if (this.#disposed || attempt !== this.#hmrAttempt) throw new Error('superseded HMR candidate');
+      if (this.#disposed || this.terminal) {
+        try { disposeClient(candidateClient); } catch { /* ignore */ }
+        return {
+          ok: false,
+          ...(this.#disposed ? { disposed: true } : {}),
+          ...(this.terminal ? { terminal: true } : {}),
+          error: new Error('session disposed or terminal during HMR'),
+        };
+      }
+      if (attempt !== this.#hmrAttempt) {
+        try { disposeClient(candidateClient); } catch { /* ignore */ }
+        return { ok: false, superseded: true, error: new Error('superseded HMR candidate') };
+      }
       if (deferOnComposition && this.renderer?.isComposing?.()) {
         try { disposeClient(candidateClient); } catch {}
         return new Promise(resolve => {
@@ -1035,6 +1093,7 @@ export class LakeportSession {
             this.#pendingDeferredHmr.resolve({ ok: false, superseded: true, error: new Error('superseded deferred HMR candidate') });
           }
           this.#pendingDeferredHmr = { wasmSource, options, resolve };
+          try { options?.onDeferred?.(); } catch { /* scheduler callback errors never abort deferral */ }
         });
       }
       // Checkpoint at the synchronous cut after compilation/instantiation. No
@@ -1076,7 +1135,13 @@ export class LakeportSession {
     } catch (error) {
       try { stagedRenderer?.dispose(); } catch {}
       try { disposeClient(candidateClient); } catch {}
-      return { ok: false, error };
+      return {
+        ok: false,
+        ...(attempt !== this.#hmrAttempt ? { superseded: true } : {}),
+        ...(this.#disposed ? { disposed: true } : {}),
+        ...(this.terminal ? { terminal: true } : {}),
+        error,
+      };
     }
     const interactiveState = previousRenderer?.captureInteractiveState?.() ?? null;
     const oldNodes=container?Array.from(container.childNodes):[];
@@ -1095,7 +1160,13 @@ export class LakeportSession {
       try { stagedRenderer?.dispose(); } catch {}
       try { disposeClient(candidateClient); } catch {}
       this.#hmrPublishing=false;
-      return {ok:false,error};
+      return {
+        ok: false,
+        ...(attempt !== this.#hmrAttempt ? { superseded: true } : {}),
+        ...(this.#disposed ? { disposed: true } : {}),
+        ...(this.terminal ? { terminal: true } : {}),
+        error,
+      };
     }
     // All fallible native mounts/DOM construction passed. Cancel superseded-generation
     // timers/HTTP/WebSockets/plugin subscriptions at this publication cut, adopt the
@@ -1819,12 +1890,18 @@ export class LakeportSession {
     catch(e) { return this.#invariant('router',e); }
     let domMutationStarted=false;
     try {
-      this.renderer?.preflight(applied);
+      const remounting = h.outcome === 'remounting';
+      this.renderer?.preflight(applied, { remounting });
       domMutationStarted=true;
-      if(h.outcome==='remounting') this.renderer?.reset();
-      this.renderer?.commit(applied);
+      if(remounting) this.renderer?.reset();
+      this.renderer?.commit(applied, remounting ? null : { preflighted: true });
     } catch(e) {
-      this.canonicalDomFailure={canonicalGeneration:h.generation,acceptedSession:{...this.session},domMayBePartial:domMutationStarted};
+      this.canonicalDomFailure={
+        canonicalGeneration:h.generation,
+        acceptedSession:{...this.session},
+        domMayBePartial:domMutationStarted,
+        ...(e?.code ? { code: e.code, reason: e.reason ?? null } : {}),
+      };
       return this.#invariant('dom',e);
     }
     this.#syncTitle();
@@ -1854,13 +1931,18 @@ export class LakeportSession {
   #stop(reason) {
     if (!this.terminal) {
       this.terminal = { reason };
+      if (this.#pendingDeferredHmr) {
+        const pending = this.#pendingDeferredHmr;
+        this.#pendingDeferredHmr = null;
+        pending.resolve({ ok: false, terminal: true, error: new Error(`session terminal:${reason}`) });
+      }
       this.renderer?.releaseNativeViews();
     }
   }
   #changed() { try { this.onChange(this); } catch { /* UI callbacks never affect session state */ } }
 }
 
-function wireHmrEventSource(session, cfg, options = {}) {
+export function wireHmrEventSource(session, cfg = {}, options = {}) {
   const ES = options.EventSourceImpl ?? cfg.EventSourceImpl ?? globalThis.EventSource;
   const hmrEnabled = Boolean(
     cfg.hmr === true ||
@@ -1879,7 +1961,10 @@ function wireHmrEventSource(session, cfg, options = {}) {
 
   let opened = false;
   let listenersAttached = false;
-  let queue = Promise.resolve();
+  let activeRun = null;
+  let pendingNext = null;
+  let lastReload = null;
+  const isClosed = () => Boolean(session.terminal || session.disposed);
 
   const canReportErrors = () => Boolean(
     cfg.reportClientErrors === true ||
@@ -1925,6 +2010,71 @@ function wireHmrEventSource(session, cfg, options = {}) {
     });
   };
 
+  const pumpPending = () => {
+    if (activeRun !== null || !pendingNext || isClosed()) return;
+    const next = pendingNext;
+    pendingNext = null;
+    launchCandidate(next);
+  };
+
+  const launchCandidate = (candidate) => {
+    if (isClosed()) return;
+    const run = { candidate };
+    activeRun = run;
+    let settled = false;
+    const releaseRun = () => {
+      if (activeRun === run) {
+        activeRun = null;
+        pumpPending();
+      }
+    };
+    let swapPromise;
+    try {
+      swapPromise = session.hotSwapWasm(candidate.url, {
+        deferOnComposition: true,
+        reconcileEffects: 'cancel-and-rebind',
+        onDeferred: () => {
+          if (activeRun === run) {
+            activeRun = null;
+            pumpPending();
+          }
+        },
+        onFlushStart: () => {
+          if (!settled) activeRun = run;
+        },
+      });
+    } catch (err) {
+      settled = true;
+      if (!isClosed()) {
+        reportClientError({
+          kind: 'hmr',
+          message: String(err?.message ?? err ?? 'HMR Wasm hot-swap failed'),
+          stack: err?.stack ? String(err.stack) : undefined,
+        });
+      }
+      releaseRun();
+      return;
+    }
+    Promise.resolve(swapPromise).then(result => {
+      if (!result) return;
+      if (result.ok && candidate.cssUrl && !isClosed()) session.hotSwapCss(candidate.cssUrl);
+      if (!result.ok && !result.superseded && !result.disposed && !result.terminal && !isClosed()) {
+        reportClientError({ kind: 'hmr', message: String(result.error?.message ?? 'candidate refused') });
+      }
+    }, err => {
+      if (!isClosed()) {
+        reportClientError({
+          kind: 'hmr',
+          message: String(err?.message ?? err ?? 'HMR Wasm hot-swap failed'),
+          stack: err?.stack ? String(err.stack) : undefined,
+        });
+      }
+    }).finally(() => {
+      settled = true;
+      releaseRun();
+    });
+  };
+
   const onOpen = () => {
     opened = true;
     attachWindowErrorHooks();
@@ -1932,6 +2082,7 @@ function wireHmrEventSource(session, cfg, options = {}) {
   const onMessage = ev => {
     opened = true;
     attachWindowErrorHooks();
+    if (isClosed()) return;
     const raw = ev?.data;
     if (typeof raw !== 'string' || !raw.length) return;
     let msg;
@@ -1941,30 +2092,31 @@ function wireHmrEventSource(session, cfg, options = {}) {
       const ver = typeof msg.sha256 === 'string' && msg.sha256.length ? msg.sha256.slice(0, 12) : String(Date.now());
       session.hotSwapCss(`./bundle.css?v=${ver}`);
     } else if (msg.type === 'wasm') {
-      const rel = msg.reload ?? (session.hmrWasmSwaps + 1);
+      if (msg.url !== undefined && (typeof msg.url !== 'string' || !msg.url.trim().length)) return;
+      if (msg.cssUrl !== undefined && msg.cssUrl !== null && (typeof msg.cssUrl !== 'string' || !msg.cssUrl.trim().length)) return;
+      let reloadNum = null;
+      if (msg.reload !== undefined && msg.reload !== null) {
+        if (typeof msg.reload !== 'number' || !Number.isSafeInteger(msg.reload) || msg.reload < 0) return;
+        if (lastReload !== null && msg.reload <= lastReload) return;
+        reloadNum = msg.reload;
+      }
+      const rel = reloadNum ?? (session.hmrWasmSwaps + 1);
       const sha = typeof msg.sha256 === 'string' && msg.sha256.length ? msg.sha256.slice(0, 8) : String(Date.now());
       const baseWasm = typeof cfg.wasm === 'string' ? cfg.wasm.split('?')[0] : './wasm/app_lp2.js';
-      queue = queue.then(() => {
-        if (!session.terminal) return session.hotSwapWasm(msg.url ?? `${baseWasm}?v=${rel}-${sha}`, {
-          deferOnComposition: true,
-          reconcileEffects: 'cancel-and-rebind',
-        }).then(result => {
-          if (result.ok && msg.cssUrl) session.hotSwapCss(msg.cssUrl);
-          if (!result.ok && !result.superseded) reportClientError({kind:'hmr', message:String(result.error?.message ?? 'candidate refused')});
-          return result;
-        });
-        return null;
-      }).catch(err => {
-        reportClientError({
-          kind: 'hmr',
-          message: String(err?.message ?? err ?? 'HMR Wasm hot-swap failed'),
-          stack: err?.stack ? String(err.stack) : undefined,
-        });
-      });
+      const url = typeof msg.url === 'string' ? msg.url.trim() : `${baseWasm}?v=${rel}-${sha}`;
+      const cssUrl = typeof msg.cssUrl === 'string' ? msg.cssUrl.trim() : null;
+      if (reloadNum !== null) lastReload = reloadNum;
+      const candidate = { url, cssUrl, reload: reloadNum };
+      if (activeRun !== null) {
+        pendingNext = candidate;
+        session.supersedePendingHmr?.();
+      } else {
+        launchCandidate(candidate);
+      }
     }
   };
   const onError = () => {
-    if (!opened || session.terminal) {
+    if (!opened || isClosed()) {
       try { es.close?.(); } catch { /* silent close on static HTTP servers without /__lakeport_hmr */ }
     }
   };

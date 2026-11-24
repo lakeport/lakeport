@@ -364,13 +364,15 @@ private def renderMacXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolve
   let lStr := if linkFlags.isEmpty then "" else " " ++ " ".intercalate linkFlags.toList
   (cStr, lStr, embedLines)
 
-private def renderMacosBuildScript
+def renderMacosBuildScript
     (remoteDir execName minMacos genRootInit : String)
     (release hasPlugins : Bool)
     (extraFrameworkFlags : String := "")
     (extraLibFlags : String := "")
     (xcframeworks : Array NativeDeps.AppleResolver.StagedXcframework := #[])
-    (hasSwiftPm : Bool := false) : String :=
+    (hasSwiftPm : Bool := false)
+    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax) : String :=
+  let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let cOpt := NativeOpt.nativeOptFlag release
   let swiftOpt := NativeOpt.appleSwiftOptFlags release
   let deadStrip := NativeOpt.appleDeadStripFlags release
@@ -388,7 +390,7 @@ private def renderMacosBuildScript
       "  SPM_CFG=\"debug\"",
       "  if [ \"$SWIFT_OPT\" != \"-Onone\" ]; then SPM_CFG=\"release\"; fi",
       "  SPM_SCRATCH=\"$WORK/spm-$ARCH\"",
-      "  swift build --package-path \"$RDIR/swiftpm\" --scratch-path \"$SPM_SCRATCH\" \\",
+      s!"  swift build -j {boundedWorkers} --package-path \"$RDIR/swiftpm\" --scratch-path \"$SPM_SCRATCH\" \\",
       "    -c \"$SPM_CFG\" --product LakeportSwiftPMDeps \\",
       "    -Xswiftc -sdk -Xswiftc \"$SDK_PATH\" -Xswiftc -target -Xswiftc \"$TARGET\" \\",
       "    -Xcc -isysroot -Xcc \"$SDK_PATH\" -Xcc -target -Xcc \"$TARGET\"",
@@ -521,7 +523,7 @@ private def renderMacosBuildScript
     "  CIDX=$((CIDX + 1))",
     "done",
     ""
-  ] ++ NativeOpt.appleFwCacheShellLines "$WORK" cOpt "" ++ [
+  ] ++ NativeOpt.appleFwCacheShellLines "$WORK" cOpt "" boundedWorkers ++ [
     "",
     "# 4. Compile generated application Lean C files in parallel",
     "GEN_LIST=\"$WORK/gen_sources.txt\"",
@@ -534,7 +536,7 @@ private def renderMacosBuildScript
     s!"\"$CLANG\" -target \"$TARGET\" -isysroot \"$SDK_PATH\" {cOpt} -ffunction-sections -fdata-sections -w $LEAN_INC_FLAGS -c \"\\$SRC\" -o \"$WORK/gen/\\$\{BASE}.o\"",
     "GENEOF",
     "chmod 755 \"$WORK/compile_gen.sh\"",
-    "NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)",
+    s!"NCPU={boundedWorkers}",
     "xargs -P \"$NCPU\" -n 1 \"$WORK/compile_gen.sh\" < \"$GEN_LIST\"",
     "GEN_OBJS=$(find \"$WORK/gen\" -maxdepth 1 -name '*.o' | LC_ALL=C sort)",
     ""
@@ -584,7 +586,7 @@ private def renderMacosBuildScript
     "FINAL_BIN=\"$OUT_APP/Contents/MacOS/$EXEC_NAME\"",
     "# shellcheck disable=SC2086",
     "\"$SWIFTC\" -target \"$TARGET\" -sdk \"$SDK_PATH\" -module-cache-path \"$WORK/module-cache\" \\",
-    s!"  -swift-version 6 -strict-concurrency=complete -warnings-as-errors $SWIFT_OPT{deadStrip} -j 4 \\",
+    s!"  -swift-version 6 -strict-concurrency=complete -warnings-as-errors $SWIFT_OPT{deadStrip} -j {boundedWorkers} \\",
     s!"  -module-name \"$EXEC_NAME\" -I \"$C_DIR/include\"{spmSwiftUse}{xcfCompileFlags}{pluginDefine} \\",
     s!"  -framework AppKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework CryptoKit -framework UniformTypeIdentifiers{extraFrameworkFlags} \\",
     "  $SWIFT_SRCS \"$APP_MAIN\" $CORE_OBJS $GEN_OBJS $LINK_EXTRA -o \"$FINAL_BIN\"",
@@ -815,6 +817,9 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
     ]
     IO.FS.writeFile (stageDir / "lakeport-app.json") (appCfgJson.pretty 2 ++ "\n")
 
+    let (appleBudget, _) ← match ← WasmCache.resolveCommonWorkerBudgetEnv with
+      | .ok r => pure r
+      | .error err => throw <| IO.userError err
     let some remote ← IO.getEnv "LAKEPORT_APPLE_REMOTE"
       | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging"
     if (strTrim remote).isEmpty then throw <| IO.userError "LAKEPORT_APPLE_REMOTE must not be empty"
@@ -822,7 +827,7 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
     let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/macos-build-{execName}-{nowVal}"
     let scriptText := renderMacosBuildScript remoteDir execName minMacos genRootInit spec.release hasPlugins
       (renderAppleFrameworkFlags frameworks) (renderAppleLibFlags appleNative.extraLibraries)
-      appleNative.xcframeworks appleNative.hasSwiftPm
+      appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
     IO.FS.writeFile (stageDir / "build_macos_app.sh") scriptText
 
     let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmp
@@ -932,24 +937,126 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
 
 /-! ## Linux x86_64 Native Desktop Packager -/
 
-private def ensureLinuxClosureArchive (_taskDir tmpDir : System.FilePath) (excludeModStems : Array String) : IO System.FilePath := do
-  let objSrcDir := Toolchain.s3TaskCache / "native/obj/plain"
+private def isClosureIdentChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '\''
+
+private def isClosureUpstreamMod (dep : String) : Bool :=
+  dep == "Init" || dep.startsWith "Init." ||
+  dep == "Std" || dep.startsWith "Std." ||
+  dep == "Lean" || dep.startsWith "Lean."
+
+private def lookupClosureArtifactSha (artifacts : Lean.Json) (exactKey : String)
+    (expectedPath : System.FilePath) : IO (Option String) := do
+  if let .ok sha := artifacts.getObjValAs? String exactKey then
+    return some sha
+  let targetReal? ← try some <$> IO.FS.realPath expectedPath catch _ => pure none
+  match targetReal?, artifacts with
+  | some targetReal, .obj kvs =>
+    for (k, v) in kvs.toArray do
+      if let some sha := v.getStr?.toOption then
+        let kReal? ← try some <$> IO.FS.realPath k catch _ => pure none
+        if kReal? == some targetReal then
+          return some sha
+    return none
+  | _, _ => return none
+
+/-- Build `libComponentEntry2Closure_linux.a` from `closureDir / "native/obj/plain"` ONLY after
+    verifying `closureDir / "receipt.json"` (schema, roots, module import closure, exact `.o`
+    existence & SHA-256 for every receipt module, and absence of any stale/untracked `.o` files
+    on disk). Never falls back to historical `s3TaskCache` by path. -/
+def buildValidatedLinuxClosureArchive (closureDir tmpDir : System.FilePath)
+    (excludeModStems : Array String) : IO (System.FilePath × Lean.Json) := do
+  let receiptPath := closureDir / "receipt.json"
+  if !(← receiptPath.pathExists) then
+    throw <| IO.userError s!"Linux native closure receipt missing: {receiptPath}"
+  let receipt ← Toolchain.loadJson receiptPath
+  if (receipt.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
+    throw <| IO.userError s!"Linux native closure receipt has invalid schema at {receiptPath}"
+  let .ok modules := receipt.getObjValAs? (Array Lean.Json) "modules"
+    | throw <| IO.userError s!"Linux native closure receipt missing modules: {receiptPath}"
+  if modules.isEmpty then
+    throw <| IO.userError s!"Linux native closure receipt has no modules: {receiptPath}"
+  let objSrcDir := closureDir / "native/obj/plain"
   if !(← objSrcDir.pathExists) then
     throw <| IO.userError s!"Linux native closure objects not found at {objSrcDir}"
-  let archiveOut := tmpDir / "libComponentEntry2Closure_linux.a"
-  if let some par := archiveOut.parent then IO.FS.createDirAll par
+
+  let mut modNames : Array String := #[]
+  let mut expectedObjFiles : Std.HashMap String Bool := {}
+  let mut includedObjs : Array String := #[]
+  let mut excludedUsed : Array String := #[]
+  for m in modules do
+    let .ok name := m.getObjValAs? String "module"
+      | throw <| IO.userError s!"Linux closure receipt entry missing module name: {receiptPath}"
+    if name.isEmpty || modNames.contains name ||
+        !(name.splitOn ".").all (fun part => !part.isEmpty && part.toList.all isClosureIdentChar) then
+      throw <| IO.userError s!"invalid or duplicate Linux closure module name: {name}"
+    modNames := modNames.push name
+    let .ok artifacts := m.getObjVal? "artifacts"
+      | throw <| IO.userError s!"Linux closure receipt entry '{name}' missing artifacts"
+    let objFile := s!"{name}.o"
+    let objPath := objSrcDir / objFile
+    let some wantSha ← lookupClosureArtifactSha artifacts objPath.toString objPath
+      | throw <| IO.userError s!"Linux closure receipt does not bind plain object {objPath}"
+    if wantSha.length != 64 then
+      throw <| IO.userError s!"Linux closure receipt has invalid sha256 for {objPath}"
+    if !(← objPath.pathExists) then
+      throw <| IO.userError s!"Linux closure expected object missing: {objPath}"
+    let actualSha ← Ffi.sha256File objPath.toString
+    if actualSha != wantSha then
+      throw <| IO.userError s!"Linux closure object sha256 mismatch for {objPath}: got {actualSha}, expected {wantSha}"
+    expectedObjFiles := expectedObjFiles.insert objFile true
+    if excludeModStems.contains name then
+      excludedUsed := excludedUsed.push name
+    else
+      includedObjs := includedObjs.push objPath.toString
+
+  let .ok roots := receipt.getObjValAs? (Array String) "roots"
+    | throw <| IO.userError s!"Linux closure receipt missing roots: {receiptPath}"
+  if roots.isEmpty || !roots.all modNames.contains then
+    throw <| IO.userError s!"Linux closure receipt roots missing from modules: {receiptPath}"
+  for m in modules do
+    let .ok imports := m.getObjValAs? (Array String) "imports"
+      | throw <| IO.userError s!"Linux closure receipt entry missing imports: {receiptPath}"
+    for dep in imports do
+      if !isClosureUpstreamMod dep && !modNames.contains dep then
+        throw <| IO.userError s!"Linux closure receipt missing transitive dependency '{dep}'"
+
+  -- Refuse any stale/untracked `.o` member sitting in `native/obj/plain`.
   let skipFixed := #["ce2_harness_mallinfo.o", "ce2_harness.o", "ComponentEntry2Root.o", "shim-prod.o"]
   let entries ← objSrcDir.readDir
-  let mut objs : Array String := #[]
+  let mut unexpectedObjs : Array String := #[]
   for e in entries do
     let fn := e.fileName
     if fn.endsWith ".o" && !skipFixed.contains fn then
-      let stem := strTake fn (fn.length - 2)
-      if !excludeModStems.contains stem then
-        objs := objs.push e.path.toString
-  objs := Toolchain.sortByteOrder objs
-  let _ ← runCmdChecked "ar" (#["rcs", archiveOut.toString] ++ objs) tmpDir
-  pure archiveOut
+      if !(expectedObjFiles.getD fn false) then
+        unexpectedObjs := unexpectedObjs.push fn
+  if !unexpectedObjs.isEmpty then
+    let sortedUnexpected := Toolchain.sortByteOrder unexpectedObjs
+    throw <| IO.userError s!"Linux closure object directory {objSrcDir} contains untracked/stale object(s) not in receipt: {", ".intercalate sortedUnexpected.toList}"
+
+  if includedObjs.isEmpty then
+    throw <| IO.userError s!"Linux closure archive has 0 remaining objects after exclusions from {objSrcDir}"
+  let sortedObjs := Toolchain.sortByteOrder includedObjs
+  let archiveOut := tmpDir / "libComponentEntry2Closure_linux.a"
+  if let some par := archiveOut.parent then IO.FS.createDirAll par
+  if ← archiveOut.pathExists then try IO.FS.removeFile archiveOut catch _ => pure ()
+  let _ ← runCmdChecked "ar" (#["rcs", archiveOut.toString] ++ sortedObjs) tmpDir
+  let archiveSha ← Ffi.sha256File archiveOut.toString
+  let receiptSha ← Ffi.sha256File receiptPath.toString
+  let provenance := Lean.Json.mkObj [
+    ("closure_dir", .str closureDir.toString),
+    ("receipt", .str receiptPath.toString),
+    ("receipt_sha256", .str receiptSha),
+    ("receipt_module_count", .num modNames.size),
+    ("included_object_count", .num sortedObjs.size),
+    ("excluded_modules", .arr ((Toolchain.sortByteOrder excludedUsed).map Lean.Json.str)),
+    ("archive_sha256", .str archiveSha)
+  ]
+  pure (archiveOut, provenance)
+
+private def ensureLinuxClosureArchive (_taskDir tmpDir : System.FilePath) (excludeModStems : Array String) :
+    IO (System.FilePath × Lean.Json) :=
+  buildValidatedLinuxClosureArchive Toolchain.closureReleaseDir tmpDir excludeModStems
 
 /-- Compile and link a native Linux x86_64 LP2 desktop executable at `spec.outPath` using the full GTK4 native host. -/
 def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
@@ -1001,7 +1108,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       if let some st := oc.fileStem then
         if !(st.endsWith ".w32") then
           appModStems := appModStems.push st
-    let closureArchive ← ensureLinuxClosureArchive taskDir tmpDir appModStems
+    let (closureArchive, closureProvenance) ← ensureLinuxClosureArchive taskDir tmpDir appModStems
 
     -- Compile generated C + bridge objects (parallel + content-addressed persistent cache)
     let cOpt := NativeOpt.nativeOptFlag spec.release
@@ -1018,7 +1125,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       genJobs := genJobs.push { src := sc, outObj := oPath, flags := genFlags }
       genObjs := genObjs.push oPath.toString
       idx := idx + 1
-    match ← NativeOpt.compileNativeCachedBatch s!"linux-gen-{linuxProfile}" "/usr/bin/cc" genJobs tmpDir 8 with
+    match ← NativeOpt.compileNativeCachedBatch s!"linux-gen-{linuxProfile}" "/usr/bin/cc" genJobs tmpDir none with
     | .ok _ => pure ()
     | .error err => throw <| IO.userError s!"Linux generated C compile failed: {err}"
 
@@ -1072,7 +1179,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
           hostObjs := hostObjs.push ho.toString
           hIdx := hIdx + 1
         let mut hostCompileOk := true
-        match ← NativeOpt.compileNativeCachedBatch s!"linux-host-{linuxProfile}" "/usr/bin/cc" hostJobs tmpDir 8 with
+        match ← NativeOpt.compileNativeCachedBatch s!"linux-host-{linuxProfile}" "/usr/bin/cc" hostJobs tmpDir none with
         | .ok _ => pure ()
         | .error err =>
           nativeHostFailure := err
@@ -1169,11 +1276,16 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
             ("Init", Toolchain.libLeanDir / "libInit.a"),
             ("leanrt", Toolchain.libLeanDir / "libleanrt.a")
           ]
-          let tsObjs : Array String ← match ← NativeOpt.buildNativeInitTreeshake
+          let (tsObjs, tsInputPins) ← match ← NativeOpt.buildNativeInitTreeshakeDetailed
               s!"linux-{linuxProfile}" (System.FilePath.mk "nm") "/usr/bin/cc" genFlags
               appObjPaths linuxArchives workDir tmpDir with
-            | .ok (some p) => pure #[p.toString]
-            | _ => pure #[]
+            | .ok outcome =>
+              match outcome.stubObj with
+              | some p => pure (#[p.toString], outcome.inputPins)
+              | none => pure (#[], [])
+            | .error err =>
+              IO.eprintln s!"initializer optimization skipped: {err}"
+              pure (#[], [])
           let gccLinkArgs := #["-pie", "-Wl,--gc-sections"] ++
             hostObjs ++ pluginObjs ++ #[shimObj.toString] ++ genObjs ++ tsObjs ++ #[
               closureArchive.toString,
@@ -1183,11 +1295,13 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
               "-Wl,-Bstatic", "-luv", "-lgmp", "-lc++", "-lc++abi", "-Wl,-Bdynamic"
             ] ++ gtkLibs ++ pluginLibs ++ desktopDeps.ldflags ++ desktopDeps.rpaths ++
             #["-lpthread", "-ldl", "-lrt", "-lm", "-o", linkedBinary.toString]
+          WasmCache.verifyInputPins tsInputPins
           let lRes ← IO.Process.output {
             cmd := "/usr/bin/cc"
             args := gccLinkArgs
             env := #[("TMPDIR", some tmpDir.toString), ("LC_ALL", some "C")]
           }
+          WasmCache.verifyInputPins tsInputPins
           if lRes.exitCode == 0 then
             linkedOk := true
           else
@@ -1289,6 +1403,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       ("root_init", .str rootInit),
       ("lpcss_sha256", .str lpcssSha),
       ("fonts", .arr (fontNames.map Lean.Json.str)),
+      ("closure_provenance", closureProvenance),
       ("native_dependencies", .arr desktopDeps.receipts)
     ]
     Toolchain.saveJson (System.FilePath.mk (spec.outPath.toString ++ ".receipt.json")) receipt

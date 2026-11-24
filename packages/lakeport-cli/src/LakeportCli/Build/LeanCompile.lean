@@ -1,8 +1,10 @@
 import Std.Data.HashMap
 import Lean.Data.Json
+import Lean.Parser.Module
 import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
+import LakeportCli.WasmCache
 import LakeportCli.CssParser
 import LakeportCli.LpCss
 import LakeportCli.Utilities
@@ -16,8 +18,243 @@ import LakeportCli.Tailwind
 import LakeportCli.PluginHooks
 import LakeportCli.Pipeline
 import LakeportCli.Build.Common
+import LakeportCli.Build.LeanScheduler
+import LakeportCli.Build.ProofAudit
 
 namespace LakeportCli.Build
+
+private def isUpstreamLeanModule (modName : String) : Bool :=
+  modName == "Init" || modName.startsWith "Init." ||
+  modName == "Std" || modName.startsWith "Std." ||
+  modName == "Lean" || modName.startsWith "Lean."
+
+/-- Return `some rel` when `source` lies under `<realRepoDir>/packages/...` with no `..` traversal. -/
+private def sdkPackagesRelPath? (repoReal? : Option System.FilePath) (source : System.FilePath) :
+    Option String :=
+  match repoReal? with
+  | some rr =>
+    let pref := rr.toString ++ "/"
+    let s := source.toString
+    if s.startsWith pref then
+      let rel := strDrop s pref.length
+      if rel.startsWith "packages/" && (rel.splitOn "..").length == 1 then
+        some rel
+      else
+        none
+    else
+      none
+  | none => none
+
+/-- Match `recordedSource` strictly against a `packages/...` repo-relative path so arbitrary
+    short suffixes or non-SDK paths can never satisfy a worktree path match. -/
+private def recordedSourceMatchesSdkRel (recordedSource rel : String) : Bool :=
+  if !rel.startsWith "packages/" || (rel.splitOn "..").length > 1 then
+    false
+  else
+    let parts := recordedSource.splitOn "/packages/"
+    if parts.length < 2 then
+      false
+    else
+      let afterPackages := parts.getLast!
+      afterPackages == strDrop rel "packages/".length
+
+/-- Look up the recorded SHA-256 of an artifact in `row["artifacts"]` by exact key or canonical
+    `realPath` match against `expectedPath`. -/
+private def findReceiptArtifactSha (artifacts : Lean.Json) (exactKey : String)
+    (expectedPath : System.FilePath) : IO (Option String) := do
+  if let .ok sha := artifacts.getObjValAs? String exactKey then
+    return some sha
+  let targetReal? ← try some <$> IO.FS.realPath expectedPath catch _ => pure none
+  match targetReal?, artifacts with
+  | some targetReal, .obj kvs =>
+    for (k, v) in kvs.toArray do
+      if let some sha := v.getStr?.toOption then
+        let kReal? ← try some <$> IO.FS.realPath k catch _ => pure none
+        if kReal? == some targetReal then
+          return some sha
+    return none
+  | _, _ => return none
+
+/-- Verify that a module row in `receipt["modules"]` has a matching `.olean` in `oleanBaseSource`,
+    that every split-module companion recorded in `row["artifacts"]` (`.olean.private`,
+    `.olean.server`, `.ir`, `.ir.sig`) exists and matches its SHA-256 on disk, and that NO
+    unrecorded stray companion file exists on disk in `oleanBaseSource`. -/
+private def verifyClosureRowLibArtifacts
+    (closureReleaseDir oleanBaseSource : System.FilePath)
+    (modName : String)
+    (row : Lean.Json) : IO Bool := do
+  let .ok artifacts := row.getObjVal? "artifacts" | return false
+  let relBase := modName.replace "." "/"
+  let relOlean := relBase ++ ".olean"
+  let oleanPath := oleanBaseSource / relOlean
+  if !(← oleanPath.pathExists) then
+    return false
+  let exactOleanKey := (closureReleaseDir / "lib" / relOlean).toString
+  let some wantOleanSha ← findReceiptArtifactSha artifacts exactOleanKey oleanPath | return false
+  let actualOleanSha ← Ffi.sha256File oleanPath.toString
+  if !(ProofAudit.isSha256Hex wantOleanSha && actualOleanSha == wantOleanSha) then
+    return false
+  let companions : Array (String × System.FilePath) := #[
+    (relBase ++ ".olean.private", System.FilePath.mk (oleanPath.toString ++ ".private")),
+    (relBase ++ ".olean.server",  System.FilePath.mk (oleanPath.toString ++ ".server")),
+    (relBase ++ ".ir",            oleanPath.withExtension "ir"),
+    (relBase ++ ".ir.sig",        oleanPath.withExtension "ir.sig")
+  ]
+  for (relComp, compPath) in companions do
+    let exactCompKey := (closureReleaseDir / "lib" / relComp).toString
+    let recordedSha? ← findReceiptArtifactSha artifacts exactCompKey compPath
+    let existsOnDisk ← compPath.pathExists
+    match recordedSha?, existsOnDisk with
+    | some wantSha, true =>
+      let actualSha ← Ffi.sha256File compPath.toString
+      if !(ProofAudit.isSha256Hex wantSha && actualSha == wantSha) then
+        return false
+    | some _, false =>
+      return false
+    | none, true =>
+      -- Stray companion on disk not attested by closure receipt: fail closed.
+      return false
+    | none, false =>
+      pure ()
+  return true
+
+/-- Verify which discovered SDK modules in `base` are provably supplied by the active runtime
+    closure receipt (`closureReleaseDir/receipt.json`):
+    1. `receipt.json` must have schema `lakeport.current-runtime-closure/1`, non-empty `modules`,
+       and `roots` contained in `modules`.
+    2. `oleanBaseSource` must canonically resolve to `closureReleaseDir / "lib"`, and
+       `closureArchive` must be bound in `receipt["archives"]` with matching SHA-256.
+    3. Each matched SDK module must be a `.lean` file in an SDK package whose canonical path
+       either matches `row["source"]` or shares the exact `packages/...` relative path in the
+       current repo worktree, whose `source_sha256` matches, and whose `.olean` and any
+       split-module companions in `oleanBaseSource` match `row["artifacts"]` (with no stray
+       unrecorded companions).
+    4. Every transitive non-upstream import of a matched module in `receipt["modules"]` must have
+       a valid `imports` array, exist in `receipt["modules"]` with `.olean` (+ companion) SHA-256
+       matching `row["artifacts"]`, and if that import is also discovered in `modMap`, it must
+       itself pass receipt verification (so editing any runtime-provided SDK module invalidates
+       both itself and downstream SDK dependents). -/
+def matchRuntimeClosureSdkModules
+    (closureReleaseDir oleanBaseSource closureArchive repoDir : System.FilePath)
+    (base : Array String)
+    (packages : Array Package)
+    (modMap : Std.HashMap String Module)
+    (sortedNames : Array String) : IO (Array String) := do
+  let receiptPath := closureReleaseDir / "receipt.json"
+  if !(← receiptPath.pathExists) then
+    return #[]
+  let receipt ← match Lean.Json.parse (← IO.FS.readFile receiptPath) with
+    | .ok j => pure j
+    | .error _ => return #[]
+  if (receipt.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
+    return #[]
+  let runtimeRows := (receipt.getObjValAs? (Array Lean.Json) "modules").toOption.getD #[]
+  if runtimeRows.isEmpty then
+    return #[]
+  let roots := (receipt.getObjValAs? (Array String) "roots").toOption.getD #[]
+  let mut rowMap : Std.HashMap String Lean.Json := {}
+  for row in runtimeRows do
+    if let some modName := (row.getObjValAs? String "module").toOption then
+      if !modName.isEmpty then
+        rowMap := rowMap.insert modName row
+  if roots.isEmpty || !roots.all rowMap.contains then
+    return #[]
+
+  -- Verify `oleanBaseSource` is bound to `closureReleaseDir / "lib"`.
+  let oleanBaseReal? ← try some <$> IO.FS.realPath oleanBaseSource catch _ => pure none
+  let releaseLibReal? ← try some <$> IO.FS.realPath (closureReleaseDir / "lib") catch _ => pure none
+  if oleanBaseReal?.isNone || oleanBaseReal? != releaseLibReal? then
+    return #[]
+
+  -- Verify `closureArchive` is bound in `receipt["archives"]` with matching SHA-256.
+  if !(← closureArchive.pathExists) then
+    return #[]
+  let archiveBound ← match receipt.getObjVal? "archives" with
+    | .ok archivesJson =>
+      match ← findReceiptArtifactSha archivesJson closureArchive.toString closureArchive with
+      | some wantSha =>
+        let actualSha ← Ffi.sha256File closureArchive.toString
+        pure (ProofAudit.isSha256Hex wantSha && actualSha == wantSha)
+      | none => pure false
+    | .error _ => pure false
+  if !archiveBound then
+    return #[]
+
+  let repoReal? ← try some <$> IO.FS.realPath repoDir catch _ => pure none
+
+  -- Pass 1: verify each candidate SDK module individually against source + .olean + companion receipt entries.
+  let mut directMatched : Std.HashMap String Bool := {}
+  let mut verifiedLibArtifacts : Std.HashMap String Bool := {}
+  for name in sortedNames do
+    if !base.contains name then
+      continue
+    let m := modMap.get! name
+    let sdk := packages.any (fun p => p.isSdk && p.root == m.pkgRoot)
+    if !(sdk && m.kind == "lean") then
+      continue
+    let some row := rowMap.get? name | continue
+    let some recordedSource := (row.getObjValAs? String "source").toOption | continue
+    let some recordedSha := (row.getObjValAs? String "source_sha256").toOption | continue
+    let source ← IO.FS.realPath m.source
+    let sourceSha ← Ffi.sha256File source.toString
+    if sourceSha != recordedSha then
+      continue
+    let recordedReal? ← try some <$> IO.FS.realPath recordedSource catch _ => pure none
+    let exactPath := recordedReal? == some source
+    let sameWorktreeSdkPath :=
+      match sdkPackagesRelPath? repoReal? source with
+      | some rel => recordedSourceMatchesSdkRel recordedSource rel
+      | none => false
+    if !(exactPath || sameWorktreeSdkPath) then
+      continue
+    let okLib ← verifyClosureRowLibArtifacts closureReleaseDir oleanBaseSource name row
+    verifiedLibArtifacts := verifiedLibArtifacts.insert name okLib
+    if okLib then
+      directMatched := directMatched.insert name true
+
+  -- Pass 2: verify transitive dependency closure in `receipt["modules"]`, `modMap`, and lib artifact hashes.
+  let mut suppliedByRuntime : Array String := #[]
+  for name in sortedNames do
+    if !(directMatched.getD name false) then
+      continue
+    let mut visited : Std.HashMap String Bool := ({} : Std.HashMap String Bool).insert name true
+    let mut queue : Array String := #[name]
+    let mut qIdx : Nat := 0
+    let mut depsCoherent := true
+    while qIdx < queue.size && depsCoherent do
+      let cur := queue[qIdx]!
+      qIdx := qIdx + 1
+      match rowMap.get? cur with
+      | none => depsCoherent := false
+      | some row =>
+        match row.getObjValAs? (Array String) "imports" with
+        | .error _ =>
+          -- Fail closed on missing or non-array `imports` field in receipt row.
+          depsCoherent := false
+        | .ok imps =>
+          for dep in imps do
+            if isUpstreamLeanModule dep then
+              continue
+            let some depRow := rowMap.get? dep
+              | do depsCoherent := false; break
+            if modMap.contains dep && !(directMatched.getD dep false) then
+              depsCoherent := false
+              break
+            if !(visited.getD dep false) then
+              let depOk ← match verifiedLibArtifacts.get? dep with
+                | some ok => pure ok
+                | none =>
+                  let ok ← verifyClosureRowLibArtifacts closureReleaseDir oleanBaseSource dep depRow
+                  verifiedLibArtifacts := verifiedLibArtifacts.insert dep ok
+                  pure ok
+              if !depOk then
+                depsCoherent := false
+                break
+              visited := visited.insert dep true
+              queue := queue.push dep
+    if depsCoherent then
+      suppliedByRuntime := suppliedByRuntime.push name
+  return suppliedByRuntime
 
 private def stepDiscover (st0 : PipelineState) : IO (Except CliError PipelineState) := do
   let mut st := st0
@@ -36,35 +273,18 @@ private def stepDiscover (st0 : PipelineState) : IO (Except CliError PipelineSta
           modNames := modNames.push m.name
   let sortedNames := Toolchain.sortByteOrder modNames
   let base ← Project.baseModules
-  let receiptPath := Toolchain.closureReleaseDir / "receipt.json"
-  let runtimeRows : Array Lean.Json ← do
-    if !(← receiptPath.pathExists) then pure #[]
-    else
-      match Lean.Json.parse (← IO.FS.readFile receiptPath) with
-      | .error _ => pure #[]
-      | .ok receipt => pure ((receipt.getObjValAs? (Array Lean.Json) "modules").toOption.getD #[])
-  let mut suppliedByRuntime : Array String := #[]
+  let suppliedByRuntime ← matchRuntimeClosureSdkModules
+    Toolchain.closureReleaseDir
+    Toolchain.oleanBaseSource
+    Toolchain.closureArchive
+    Toolchain.repoDir
+    base st.packages modMap sortedNames
   for name in sortedNames do
     let m := modMap.get! name
     if base.contains name then
-      let sdk := st.packages.any (fun p => p.isSdk && p.root == m.pkgRoot)
-      let mut matchesRuntime := false
-      if sdk && m.kind == "lean" then
-        let source ← IO.FS.realPath m.source
-        let sourceSha ← Ffi.sha256File source.toString
-        for row in runtimeRows do
-          if (row.getObjValAs? String "module").toOption == some name then
-            if let some recordedSource := (row.getObjValAs? String "source").toOption then
-              if (← IO.FS.realPath recordedSource) == source &&
-                  (row.getObjValAs? String "source_sha256").toOption == some sourceSha then
-                matchesRuntime := true
-      if matchesRuntime then
-        -- This is the exact source which produced the selected runtime module.
-        -- Consume the base artifact once; never compile a second overriding copy.
-        suppliedByRuntime := suppliedByRuntime.push name
-      else
+      if !suppliedByRuntime.contains name then
         let disp ← relDisplay m.source
-        st := pushErr st disp 1 1 s!"module {name} shadows a module of the Lakeport runtime closure (only exact SDK sources recorded by its receipt may use the base)"
+        st := pushErr st disp 1 1 s!"module {name} shadows a module of the Lakeport runtime closure (only exact SDK sources bound to the active closure receipt, archive, .olean, and dependencies may use the base)"
     if name == rootModuleName then
       let disp ← relDisplay m.source
       st := pushErr st disp 1 1 s!"{rootModuleName} is reserved for the generated root module"
@@ -509,6 +729,40 @@ private def moduleSourceLoc (st : PipelineState) (m : Module) : System.FilePath 
   else
     (st.genDir, m.rel ++ ".lean")
 
+/-- Parsed Lean 4.35 module header metadata extracted via official `Lean.Parser.parseHeader`. -/
+structure LeanHeaderInfo where
+  isModule : Bool := false
+  imports  : Array (String × Nat × Nat) := #[]
+  deriving Repr, Inhabited, BEq
+
+/-- Parse a Lean 4.35 module header via the official pinned `Lean.Parser.parseHeader`,
+    returning whether the file declares a split `module` and all `(moduleName, line1, col1)`
+    imports. Handles `module`, `prelude`, `[public] [meta] import [all] <Mod>`, arbitrary
+    whitespace, newlines, line comments, nested block comments between keywords and module
+    names, consecutive imports on one line, guillemet/Unicode identifiers, and exact
+    header/body boundaries (module docs, doc comments, `public def`, `meta def`, etc.)
+    without lexical approximation. -/
+def parseLeanHeaderInfo (src : String) (fileName : String := "<input>") : IO LeanHeaderInfo := do
+  let inputCtx := Lean.Parser.mkInputContext src fileName
+  let (header, _, _) ← Lean.Parser.parseHeader inputCtx
+  let mut isMod := false
+  let mut out : Array (String × Nat × Nat) := #[]
+  if let `(Lean.Parser.Module.header| $[module%$modTk?]? $[prelude]? $importsStx*) := header then
+    isMod := modTk?.isSome
+    for impStx in importsStx do
+      if let `(Lean.Parser.Module.import| $[public]? $[meta]? import $[all]? $mod) := impStx then
+        let id := mod.getId
+        if !id.isAnonymous then
+          let pos := inputCtx.fileMap.toPosition (mod.raw.getPos?.getD 0)
+          out := out.push (id.toStringWithSep "." false, pos.line, pos.column + 1)
+  return { isModule := isMod, imports := out }
+
+/-- Scan a Lean 4.35 module header for `(moduleName, line1, col1)` imports via the official
+    pinned `Lean.Parser.parseHeader`. -/
+def scanLeanHeaderImports (src : String) (fileName : String := "<input>") :
+    IO (Array (String × Nat × Nat)) :=
+  return (← parseLeanHeaderInfo src fileName).imports
+
 private partial def stepGraph (st0 : PipelineState) : IO (Except CliError PipelineState) := do
   let mut st := st0
   let mut allm := st.modules
@@ -527,12 +781,13 @@ private partial def stepGraph (st0 : PipelineState) : IO (Except CliError Pipeli
         let lpRes := st.lpResults.get! m.name
         pure (lpRes.imports.push ("LakeportStyle", 1, 1))
       else
-        let text ← IO.FS.readFile (root / rel)
-        pure (Project.leanHeaderImports text)
+        let srcPath := root / rel
+        let text ← IO.FS.readFile srcPath
+        scanLeanHeaderImports text srcPath.toString
     let mut ds : Array String := #[]
     for (imp, l, c) in imps do
       if allm.contains imp then
-        if imp != name && !ds.contains imp then
+        if !ds.contains imp then
           ds := ds.push imp
       else if !st.base.contains imp then
         let disp ← relDisplay m.source
@@ -701,25 +956,27 @@ private def isProofOnlyLeanText (raw : String) : Bool := Id.run do
     return false
   return true
 
-/-- Partition topologically ordered `order` into minimum-depth dependency waves. -/
-private def computeDagWaves (order : Array String) (deps : Std.HashMap String (Array String)) : Array (Array String) := Id.run do
-  let mut levelMap : Std.HashMap String Nat := {}
-  let mut maxLvl : Nat := 0
-  for name in order do
-    let mut lvl : Nat := 0
-    for d in deps.getD name #[] do
-      let dl := levelMap.getD d 0
-      if dl + 1 > lvl then lvl := dl + 1
-    levelMap := levelMap.insert name lvl
-    if lvl > maxLvl then maxLvl := lvl
-  if order.isEmpty then return #[]
-  let mut waves : Array (Array String) := Array.replicate (maxLvl + 1) #[]
-  for name in order do
-    let l := levelMap.getD name 0
-    waves := waves.set! l ((waves[l]!).push name)
-  return waves.filter fun w => !w.isEmpty
+/-- Resolve the bounded Lean compiler worker concurrency using the shared proved pure
+    function `LeanScheduler.resolveScopedWorkerBudget` (`LAKEPORT_LEAN_JOBS` >
+    `LAKEPORT_JOBS` > default bounded policy). Fails with a clear diagnostic naming the
+    offending knob before any mutation or subprocess launch. -/
+private def resolveLeanWorkerBudget :
+    IO (Except CliError (LeanScheduler.WorkerBudgetDecision × Option Nat)) := do
+  match ← WasmCache.resolveLeanWorkerBudgetEnv with
+  | .ok res => return .ok res
+  | .error msg => return .error (.toolError msg)
 
-private def leanWaveParallelism : Nat := 8
+/-- Plan and validate dependency waves via `LeanScheduler.scheduleValidatedWaves`.
+    Guarded by the kernel-proved validator before any artifact mutation or subprocess launch. -/
+private def planAndValidateLeanWaves (st : PipelineState) :
+    Except CliError (Array (Array String)) :=
+  match LeanScheduler.scheduleValidatedWaves
+      st.order
+      (fun name => st.deps.getD name #[])
+      st.base
+      (fun name => st.allModules.contains name) with
+  | .ok waves => .ok waves
+  | .error err => .error (.toolError err.toMessage)
 
 private def leanCompanions (olean : System.FilePath) (splitModule : Bool) : Array System.FilePath :=
   if !splitModule then #[] else
@@ -741,14 +998,15 @@ private def pruneModuleArtifacts (st : PipelineState) (stampsDir : System.FilePa
   let mut sources : Array String := #[]
   let mut stamps : Array String := #[]
   for name in st.order do
-    let m := st.allModules.get! name
-    let (root, rel) := moduleSourceLoc st m
-    let source ← IO.FS.readFile (root / rel)
-    let split := ((stripLeanComments source).splitOn "\n").any (fun line => strTrim line == "module")
-    let olean := System.FilePath.mk (m.rel ++ ".olean")
-    oleans := oleans ++ ((#[olean, System.FilePath.mk (m.rel ++ ".ilean")] ++ leanCompanions olean split).map (·.toString))
-    sources := sources.push (name ++ ".c")
-    stamps := stamps.push (name ++ ".json")
+    if let some m := st.allModules.get? name then
+      let (root, rel) := moduleSourceLoc st m
+      let srcPath := root / rel
+      let source ← IO.FS.readFile srcPath
+      let split := (← parseLeanHeaderInfo source srcPath.toString).isModule
+      let olean := System.FilePath.mk (m.rel ++ ".olean")
+      oleans := oleans ++ ((#[olean, System.FilePath.mk (m.rel ++ ".ilean")] ++ leanCompanions olean split).map (·.toString))
+      sources := sources.push (name ++ ".c")
+      stamps := stamps.push (name ++ ".json")
   let mut removed : Array String := #[]
   for (dir, allowed) in #[(st.oleanDir, oleans), (st.cDir, sources), (stampsDir, stamps)] do
     for rel in (← listFilesRelSorted dir) do
@@ -761,20 +1019,30 @@ private def sharedLeanCacheDir : System.FilePath :=
   Toolchain.cacheHome / "lakeport/shared/olean-c-cache-v1"
 
 private structure PendingLeanJob where
-  name      : String
-  mod       : Module
-  root      : System.FilePath
-  rel       : String
-  olean     : System.FilePath
-  ilean     : System.FilePath
-  cfile     : System.FilePath
-  sp        : System.FilePath
-  stamp     : Lean.Json
-  cacheKey  : String
-  proofOnly : Bool
-  splitModule : Bool
+  name            : String
+  mod             : Module
+  root            : System.FilePath
+  rel             : String
+  srcSha          : String
+  olean           : System.FilePath
+  ilean           : System.FilePath
+  cfile           : System.FilePath
+  sp              : System.FilePath
+  stampBaseFields : List (String × Lean.Json)
+  cacheKey        : String
+  proofOnly       : Bool
+  splitModule     : Bool
 
-private def stepCompileLean (st0 : PipelineState) : IO (Except CliError PipelineState) := Toolchain.withCompileLocks do
+private def stepCompileLean (st0 : PipelineState) : IO (Except CliError PipelineState) := do
+  -- Enforce proved worker budget and checked dependency-wave validation BEFORE acquiring
+  -- compile locks, pruning artifacts, or launching any Lean subprocess.
+  let (workerBudget, memHeadroomHintMiB) ← match ← resolveLeanWorkerBudget with
+    | .ok res => pure res
+    | .error e => return .error e
+  let waves ← match planAndValidateLeanWaves st0 with
+    | .ok ws => pure ws
+    | .error e => return .error e
+  Toolchain.withCompileLocks do
   let t0 ← Ffi.nowMs
   let mut st := st0
   let oleanBase ← Toolchain.ensureInputs
@@ -807,9 +1075,9 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
 
   let linkClosure : Array String :=
     if st.rootMod.isSome then computeClosure st rootModuleName else #[]
-  let waves := computeDagWaves st.order st.deps
 
   let mut rowMap : Std.HashMap String Lean.Json := {}
+  let mut admissionRowMap : Std.HashMap String Lean.Json := {}
   let mut proofOnlyNames : Array String := #[]
   -- An intermediary's .olean can stay byte-identical when an imported
   -- implementation changes. Its transitive IR/borrow conventions still affect
@@ -820,7 +1088,9 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
   for wave in waves do
     let mut misses : Array PendingLeanJob := #[]
     for name in wave do
-      let m := st.allModules.get! name
+      let m ← match st.allModules.get? name with
+        | some m => pure m
+        | none => return .error (.toolError s!"validated wave references unknown module: {name}")
       let (root, rel) := moduleSourceLoc st m
       let src := root / rel
       let olean := st.oleanDir / (m.rel ++ ".olean")
@@ -831,7 +1101,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         if st.rootMod.isSome then !linkClosure.contains name
         else !(st.order.any fun other => (st.deps.getD other #[]).contains name)
       let srcText ← IO.FS.readFile src
-      let splitModule := ((stripLeanComments srcText).splitOn "\n").any (fun line => strTrim line == "module")
+      let splitModule := (← parseLeanHeaderInfo srcText src.toString).isModule
       let proofOnly := (m.kind == "lean") && isUnreferencedLeaf && isProofOnlyLeanText srcText
       if proofOnly then
         proofOnlyNames := proofOnlyNames.push name
@@ -839,16 +1109,37 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       let mut depPairs : Array (String × Lean.Json) := #[]
       let mut depBuildPairs : Array (String × Lean.Json) := #[]
       for d in st.deps.getD name #[] do
-        let dm := st.allModules.get! d
-        let dh ← Ffi.sha256File (st.oleanDir / (dm.rel ++ ".olean")).toString
-        depPairs := depPairs.push (d, .str dh)
-        match dependencyBuildKeys.get? d with
-        | some key => depBuildPairs := depBuildPairs.push (d, .str key)
-        | none => return .error (.toolError s!"missing dependency compilation identity: {name} imports {d}")
+        match st.allModules.get? d with
+        | none =>
+          -- Authorized external/base dependencies are covered by `runtime_base_sha256`.
+          if st.base.contains d then
+            continue
+          else
+            return .error (.toolError s!"missing dependency module metadata: {name} imports {d}")
+        | some dm =>
+          let depOlean := st.oleanDir / (dm.rel ++ ".olean")
+          let depDigests ← match ← ProofAudit.collectModuleArtifactDigests depOlean depOlean true with
+            | .ok dg => pure dg
+            | .error msg =>
+              return .error (.toolError s!"invalid dependency artifacts for {d} (imported by {name}): {msg}")
+          let depArtifactJson := Lean.Json.mkObj [
+            ("olean_sha256", .str depDigests.oleanSha256),
+            ("split_module", .bool depDigests.splitModule),
+            ("companions_sha256", depDigests.companionsJson)
+          ]
+          depPairs := depPairs.push (d, depArtifactJson)
+          match dependencyBuildKeys.get? d with
+          | some key => depBuildPairs := depBuildPairs.push (d, .str key)
+          | none => return .error (.toolError s!"missing dependency compilation identity: {name} imports {d}")
 
       let srcSha ← Ffi.sha256File src.toString
-      let stamp := Lean.Json.mkObj [
-        ("schema", .str "lakeport-lean-stamp/3"),
+      let allowedAxJson := Lean.Json.arr (ProofAudit.allowedStandardAxiomNames.map Lean.Json.str)
+      let stampBaseFields : List (String × Lean.Json) := [
+        ("schema", .str "lakeport-lean-stamp/5"),
+        ("proof_admission_policy", .str ProofAudit.admissionPolicyId),
+        ("trust_boundary", .str ProofAudit.admissionTrustBoundary),
+        ("allowed_axioms", allowedAxJson),
+        ("import_mode", .str ProofAudit.admissionImportMode),
         ("runtime_base_sha256", .str baseHash),
         ("source_sha256", .str srcSha),
         ("deps", Lean.Json.mkObj depPairs.toList),
@@ -859,7 +1150,11 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
         ("proof_only", .bool proofOnly)
       ]
       let sharedKeyPayload := Lean.Json.mkObj [
-        ("schema", .str "lakeport-lean-cache/3"),
+        ("schema", .str "lakeport-lean-cache/5"),
+        ("proof_admission_policy", .str ProofAudit.admissionPolicyId),
+        ("trust_boundary", .str ProofAudit.admissionTrustBoundary),
+        ("allowed_axioms", allowedAxJson),
+        ("import_mode", .str ProofAudit.admissionImportMode),
         ("runtime_base_sha256", .str baseHash),
         ("source_sha256", .str srcSha),
         ("deps", Lean.Json.mkObj depPairs.toList),
@@ -873,77 +1168,136 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       let sp := stampsDir / (name ++ ".json")
 
       let cReady ← if proofOnly then pure true else cfile.pathExists
-      let isLocalCached ←
+      let localCached? : Option (Lean.Json × ProofAudit.ModuleArtifactDigests) ←
         if (← sp.pathExists) && (← completeLeanModule olean splitModule) && (← ilean.pathExists) && cReady then
           try
             let prev ← Toolchain.loadJson sp
-            pure (prev == stamp)
-          catch _ => pure false
+            match prev.getObjVal? "admission" with
+            | .ok prevAdm =>
+              let expectedStamp := Lean.Json.mkObj (stampBaseFields ++ [("admission", prevAdm)])
+              if prev == expectedStamp then
+                match ← ProofAudit.collectModuleArtifactDigests olean cfile proofOnly with
+                | .ok actualDigests =>
+                  if ProofAudit.validateAdmissionReceiptJson prevAdm name srcSha actualDigests baseHash cacheKey then
+                    pure (some (prevAdm, actualDigests))
+                  else
+                    pure none
+                | .error _ => pure none
+              else
+                pure none
+            | .error _ => pure none
+          catch _ => pure none
         else
-          pure false
+          pure none
 
-      if isLocalCached then
+      if let some (localAdm, actualDigests) := localCached? then
         if proofOnly && (← cfile.pathExists) then IO.FS.removeFile cfile
-        let oh ← Ffi.sha256File olean.toString
-        let ch ← if proofOnly then pure "" else Ffi.sha256File cfile.toString
         let cSz ← if proofOnly then pure 0 else pure (← IO.FS.readBinFile cfile).size
+        admissionRowMap := admissionRowMap.insert name (Lean.Json.mkObj [
+          ("admitted", .bool true),
+          ("receipt_source", .str "local_stamp"),
+          ("olean_sha256", .str actualDigests.oleanSha256),
+          ("split_module", .bool actualDigests.splitModule),
+          ("companions_sha256", actualDigests.companionsJson),
+          ("c_sha256", .str actualDigests.cSha256),
+          ("receipt", localAdm)
+        ])
         rowMap := rowMap.insert name (Lean.Json.mkObj [
           ("cached", .bool true),
           ("proof_only", .bool proofOnly),
           ("c_bytes", .num cSz),
-          ("olean_sha256", .str oh),
-          ("c_sha256", .str ch)
+          ("olean_sha256", .str actualDigests.oleanSha256),
+          ("split_module", .bool actualDigests.splitModule),
+          ("companions_sha256", actualDigests.companionsJson),
+          ("c_sha256", .str actualDigests.cSha256),
+          ("proof_admission", localAdm)
         ])
         continue
 
-      -- Check cross-target / cross-project content-addressed .olean/.ilean/.c cache
+      -- Check cross-target / cross-project content-addressed .olean/.ilean/companions/.c + admission receipt cache
       let sharedOlean := sharedLeanCacheDir / (cacheKey ++ ".olean")
       let sharedIlean := sharedLeanCacheDir / (cacheKey ++ ".ilean")
       let sharedC     := sharedLeanCacheDir / (cacheKey ++ ".c")
-      let sharedHit ←
-        if disableSharedCache then pure false
-        else if !(← completeLeanModule sharedOlean splitModule) || !(← sharedIlean.pathExists) then pure false
-        else if proofOnly then pure true
-        else sharedC.pathExists
+      let sharedAdm   := sharedLeanCacheDir / (cacheKey ++ ".admission.json")
+      let sharedCached? : Option (Lean.Json × ProofAudit.ModuleArtifactDigests) ←
+        if disableSharedCache then pure none
+        else if !(← completeLeanModule sharedOlean splitModule) || !(← sharedIlean.pathExists) || !(← sharedAdm.pathExists) then pure none
+        else if !proofOnly && !(← sharedC.pathExists) then pure none
+        else
+          try
+            let admJson ← Toolchain.loadJson sharedAdm
+            match ← ProofAudit.collectModuleArtifactDigests sharedOlean sharedC proofOnly with
+            | .ok sharedDigests =>
+              if ProofAudit.validateAdmissionReceiptJson admJson name srcSha sharedDigests baseHash cacheKey then
+                pure (some (admJson, sharedDigests))
+              else
+                pure none
+            | .error _ => pure none
+          catch _ => pure none
 
-      if sharedHit then
+      if let some (sharedAdmJson, sharedDigests) := sharedCached? then
         if let some par := olean.parent then IO.FS.createDirAll par
+        -- Clear any stale local companions so a non-split hit never inherits stray companions.
+        for f in leanCompanions olean true do
+          if ← f.pathExists then IO.FS.removeFile f
         Toolchain.copyFileVerified sharedOlean olean
-        for (src, dst) in (leanCompanions sharedOlean splitModule).zip (leanCompanions olean splitModule) do
+        for (src, dst) in (leanCompanions sharedOlean sharedDigests.splitModule).zip
+            (leanCompanions olean sharedDigests.splitModule) do
           Toolchain.copyFileVerified src dst
         if ← sharedIlean.pathExists then Toolchain.copyFileVerified sharedIlean ilean
         if proofOnly then
           if ← cfile.pathExists then IO.FS.removeFile cfile
         else
           Toolchain.copyFileVerified sharedC cfile
-        Toolchain.saveJson sp stamp
-        let oh ← Ffi.sha256File olean.toString
-        let ch ← if proofOnly then pure "" else Ffi.sha256File cfile.toString
+        let copiedDigests ← match ← ProofAudit.collectModuleArtifactDigests olean cfile proofOnly with
+          | .ok d => pure d
+          | .error msg =>
+            return .error (.toolError s!"shared cache artifact collection failed after copy for {name}: {msg}")
+        if !ProofAudit.validateAdmissionReceiptJson sharedAdmJson name srcSha copiedDigests baseHash cacheKey then
+          return .error (.toolError s!"shared cache admission receipt mismatch after copy for {name}")
+        let fullStamp := Lean.Json.mkObj (stampBaseFields ++ [("admission", sharedAdmJson)])
+        Toolchain.saveJson sp fullStamp
         let cSz ← if proofOnly then pure 0 else pure (← IO.FS.readBinFile cfile).size
+        admissionRowMap := admissionRowMap.insert name (Lean.Json.mkObj [
+          ("admitted", .bool true),
+          ("receipt_source", .str "shared_cache"),
+          ("olean_sha256", .str copiedDigests.oleanSha256),
+          ("split_module", .bool copiedDigests.splitModule),
+          ("companions_sha256", copiedDigests.companionsJson),
+          ("c_sha256", .str copiedDigests.cSha256),
+          ("receipt", sharedAdmJson)
+        ])
         rowMap := rowMap.insert name (Lean.Json.mkObj [
           ("cached", .bool true),
           ("shared_cache", .bool true),
           ("proof_only", .bool proofOnly),
           ("c_bytes", .num cSz),
-          ("olean_sha256", .str oh),
-          ("c_sha256", .str ch)
+          ("olean_sha256", .str copiedDigests.oleanSha256),
+          ("split_module", .bool copiedDigests.splitModule),
+          ("companions_sha256", copiedDigests.companionsJson),
+          ("c_sha256", .str copiedDigests.cSha256),
+          ("proof_admission", sharedAdmJson)
         ])
         continue
 
       if let some par := olean.parent then IO.FS.createDirAll par
-      for f in #[olean, ilean, cfile] ++ leanCompanions olean splitModule do
+      for f in #[olean, ilean, cfile] ++ leanCompanions olean true do
         if ← f.pathExists then IO.FS.removeFile f
       misses := misses.push {
-        name, mod := m, root, rel, olean, ilean, cfile, sp, stamp, cacheKey, proofOnly, splitModule
+        name, mod := m, root, rel, srcSha, olean, ilean, cfile, sp, stampBaseFields, cacheKey, proofOnly, splitModule
       }
 
-    -- Compile cache misses in this topological wave in parallel batches
-    let mut cursor : Nat := 0
-    while cursor < misses.size do
-      let batchEnd := Nat.min (cursor + leanWaveParallelism) misses.size
-      let batch := misses.extract cursor batchEnd
-      let mut tasks : Array (PendingLeanJob × Task (Except IO.Error Toolchain.RunLeanResult)) := #[]
-      for job in batch do
+    -- Compile cache misses in this validated topological wave in bounded parallel batches.
+    -- Exact `partitionJobsChecked` and `resolveScopedWorkerBudget` are kernel-proved to keep
+    -- every batch size in `1..workerBudget.workers` (<= `defaultWorkerBudgetPolicy.hardMax`).
+    -- Runtime resource safety (settling EVERY launched worker before returning or releasing
+    -- `Toolchain.withCompileLocks`) is enforced by `WasmCache.runBatchSettled`.
+    let missBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        workerBudget.workers misses "LAKEPORT_LEAN_JOBS" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    for batch in missBatches do
+      let settled ← WasmCache.runBatchSettled batch fun job => do
         let args :=
           if job.proofOnly then
             #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, job.rel]
@@ -951,51 +1305,123 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
             #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, "-c", job.cfile.toString, job.rel]
         let logFile := st.buildDir / "logs" / s!"lean-{job.name}.log"
         let oleanDirs := #[st.oleanDir]
-        let t ← IO.asTask (prio := .dedicated) do
-          Toolchain.runLeanUnlocked args oleanDirs job.root (some logFile)
-        tasks := tasks.push (job, t)
+        Toolchain.runLeanUnlocked args oleanDirs job.root (some logFile)
 
-      for (job, t) in tasks do
-        let runRes ← match ← IO.wait t with
-          | .ok r => pure r
-          | .error ioErr => return .error (.toolError s!"lean worker ({job.name}): {ioErr}")
+      -- Inspect all settled workers in deterministic batch order; preserve first/root
+      -- failure & diagnostics, clean failed artifacts/stamps, and never launch next batch/wave.
+      let mut anyFailed := false
+      let mut firstIoError : Option String := none
+      let mut firstBuildFailName : Option String := none
+      let mut firstFailureWasIo := false
+      let mut okResults : Array (PendingLeanJob × Toolchain.RunLeanResult) := #[]
+      for (job, waitRes) in settled do
+        match waitRes with
+        | .error ioErr =>
+          if !anyFailed then
+            firstFailureWasIo := true
+          anyFailed := true
+          if firstIoError.isNone then
+            firstIoError := some s!"lean worker ({job.name}): {ioErr}"
+          if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
+            if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+        | .ok runRes =>
+          let mut jobHadErrDiag := false
+          for line in runRes.output.splitOn "\n" do
+            let trimmed := strTrimStart line
+            if trimmed.startsWith "{" then
+              if let .ok msgJson := Lean.Json.parse trimmed then
+                if let some d ← mapLeanDiag st job.mod msgJson then
+                  if d.severity == "error" then
+                    jobHadErrDiag := true
+                    st := { st with diags := st.diags.push d }
+          if runRes.exitCode != 0 then
+            anyFailed := true
+            if firstBuildFailName.isNone then
+              firstBuildFailName := some job.name
+            if !jobHadErrDiag then
+              let disp ← relDisplay job.mod.source
+              let tail := if runRes.output.length > 2000 then strDrop runRes.output (runRes.output.length - 2000) else runRes.output
+              st := pushErr st disp 1 1 s!"lean exited {runRes.exitCode}: {tail}" "lean"
+            if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
+              if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+          else
+            okResults := okResults.push (job, runRes)
 
-        for line in runRes.output.splitOn "\n" do
-          let trimmed := strTrimStart line
-          if trimmed.startsWith "{" then
-            if let .ok msgJson := Lean.Json.parse trimmed then
-              if let some d ← mapLeanDiag st job.mod msgJson then
-                if d.severity == "error" then
-                  st := { st with diags := st.diags.push d }
+      if anyFailed then
+        if firstFailureWasIo then
+          if let some msg := firstIoError then
+            return .error (.toolError msg)
+        let failName := firstBuildFailName.getD "batch"
+        return .error (.buildFailed st.diags s!"lean ({failName})")
 
-        if runRes.exitCode != 0 then
-          if !st.diags.any (·.severity == "error") then
-            let disp ← relDisplay job.mod.source
-            let tail := if runRes.output.length > 2000 then strDrop runRes.output (runRes.output.length - 2000) else runRes.output
-            st := pushErr st disp 1 1 s!"lean exited {runRes.exitCode}: {tail}" "lean"
-          if ← job.sp.pathExists then IO.FS.removeFile job.sp
-          return .error (.buildFailed st.diags s!"lean ({job.name})")
+      -- Strict compiled-.olean transitive axiom-closure proof admission BEFORE any local stamp
+      -- write, shared cache publish, next batch/wave, linking, or HMR activation.
+      let batchModNames := okResults.map (·.1.name)
+      let auditRecords ← match ← ProofAudit.auditCompiledModules st.oleanDir batchModNames with
+        | .ok recs => pure recs
+        | .error msg =>
+          for (job, _) in okResults do
+            if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
+              if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+          return .error (.toolError msg)
+      let mut auditByMod : Std.HashMap String ProofAudit.ModuleAuditRecord := {}
+      for rec in auditRecords do
+        auditByMod := auditByMod.insert rec.moduleName rec
 
-        let oh ← Ffi.sha256File job.olean.toString
-        let (ch, cSz, sorryCnt, initCnt) ←
+      let mut firstAdmissionFailName : Option String := none
+      for (job, _) in okResults do
+        let auditRec := auditByMod.getD job.name {
+          moduleName := job.name
+          checkedConstants := 0
+          observedStandardAxioms := #[]
+          violations := #[]
+          missingModule := true
+        }
+        if !auditRec.isAdmitted then
+          if firstAdmissionFailName.isNone then
+            firstAdmissionFailName := some job.name
+          let disp ← relDisplay job.mod.source
+          st := pushErr st disp 1 1 (ProofAudit.formatModuleViolation auditRec) "proof-admission"
+          if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+          for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
+            if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+
+      if let some failName := firstAdmissionFailName then
+        -- Never write partial stamps or publish shared cache entries for any module in a failed batch.
+        return .error (.buildFailed st.diags s!"proof-admission ({failName})")
+
+      for (job, runRes) in okResults do
+        let digests ← match ← ProofAudit.collectModuleArtifactDigests job.olean job.cfile job.proofOnly with
+          | .ok d => pure d
+          | .error msg =>
+            if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
+            for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
+              if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()
+            return .error (.toolError s!"proof-admission artifact digest collection failed for {job.name}: {msg}")
+        let auditRec := auditByMod.get! job.name
+        let admissionReceipt := ProofAudit.mkAdmissionReceiptJson job.name job.srcSha digests baseHash job.cacheKey auditRec
+        let (cSz, sorryCnt, initCnt) ←
           if job.proofOnly then
-            let sCnt := countSubstrStr runRes.output "'sorry'"
-            pure ("", 0, sCnt, 0)
+            pure (0, 0, 0)
           else
             let cbytes ← IO.FS.readBinFile job.cfile
             let ctext ← IO.FS.readFile job.cfile
-            pure (Ffi.sha256Bytes cbytes, cbytes.size, countSubstrStr ctext "sorryAx", countInitLeanOrLakeCalls ctext)
+            pure (cbytes.size, countSubstrStr ctext "sorryAx", countInitLeanOrLakeCalls ctext)
 
         if !disableSharedCache then
           let pid ← Ffi.nowMs
-          for (src, dst) in (leanCompanions job.olean job.splitModule).zip
-              (leanCompanions (sharedLeanCacheDir / (job.cacheKey ++ ".olean")) job.splitModule) do
+          let sharedOleanTarget := sharedLeanCacheDir / (job.cacheKey ++ ".olean")
+          for (src, dst) in (leanCompanions job.olean digests.splitModule).zip
+              (leanCompanions sharedOleanTarget digests.splitModule) do
             let tmp := System.FilePath.mk (dst.toString ++ s!".{pid}.tmp")
             Toolchain.copyFileVerified src tmp
             IO.FS.rename tmp dst
           let tmpO := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.olean.tmp"
           Toolchain.copyFileVerified job.olean tmpO
-          IO.FS.rename tmpO (sharedLeanCacheDir / (job.cacheKey ++ ".olean"))
+          IO.FS.rename tmpO sharedOleanTarget
           if ← job.ilean.pathExists then
             let tmpI := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.ilean.tmp"
             Toolchain.copyFileVerified job.ilean tmpI
@@ -1004,29 +1430,47 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
             let tmpC := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.c.tmp"
             Toolchain.copyFileVerified job.cfile tmpC
             IO.FS.rename tmpC (sharedLeanCacheDir / (job.cacheKey ++ ".c"))
+          -- Atomically publish `.admission.json` LAST after all referenced artifacts are in place.
+          let tmpA := sharedLeanCacheDir / s!"{job.cacheKey}.{pid}.admission.json.tmp"
+          Toolchain.saveJson tmpA admissionReceipt
+          IO.FS.rename tmpA (sharedLeanCacheDir / (job.cacheKey ++ ".admission.json"))
 
+        admissionRowMap := admissionRowMap.insert job.name (Lean.Json.mkObj [
+          ("admitted", .bool true),
+          ("receipt_source", .str "compiled_audit"),
+          ("olean_sha256", .str digests.oleanSha256),
+          ("split_module", .bool digests.splitModule),
+          ("companions_sha256", digests.companionsJson),
+          ("c_sha256", .str digests.cSha256),
+          ("receipt", admissionReceipt)
+        ])
         rowMap := rowMap.insert job.name (Lean.Json.mkObj [
           ("cached", .bool false),
           ("proof_only", .bool job.proofOnly),
           ("seconds", jsonFloat runRes.seconds),
           ("argv", .arr (runRes.argv.map Lean.Json.str)),
-          ("olean_sha256", .str oh),
-          ("c_sha256", .str ch),
+          ("olean_sha256", .str digests.oleanSha256),
+          ("split_module", .bool digests.splitModule),
+          ("companions_sha256", digests.companionsJson),
+          ("c_sha256", .str digests.cSha256),
           ("c_bytes", .num cSz),
           ("C_sorryAx", .num sorryCnt),
-          ("C_initialize_Lean_or_Lake_calls", .num initCnt)
+          ("C_initialize_Lean_or_Lake_calls", .num initCnt),
+          ("proof_admission", admissionReceipt)
         ])
-        Toolchain.saveJson job.sp job.stamp
+        let fullStamp := Lean.Json.mkObj (job.stampBaseFields ++ [("admission", admissionReceipt)])
+        Toolchain.saveJson job.sp fullStamp
         let padName := job.name ++ String.ofList (List.replicate (if job.name.length < 32 then 32 - job.name.length else 1) ' ')
         let tag := if job.proofOnly then " [proof-only, 0 B C]" else ""
         logLine st s!"  lean {padName} {runRes.seconds}s{tag}"
 
-      cursor := batchEnd
-
   let mut rows : Array (String × Lean.Json) := #[]
+  let mut admissionRows : Array (String × Lean.Json) := #[]
   for name in st.order do
     if let some rj := rowMap.get? name then
       rows := rows.push (name, rj)
+    if let some aj := admissionRowMap.get? name then
+      admissionRows := admissionRows.push (name, aj)
 
   let t1 ← Ffi.nowMs
   let secs := Float.ofNat (t1 - t0).toNat / 1000.0
@@ -1035,12 +1479,28 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
   let pinsAfterPairs ← Toolchain.checkPins Toolchain.toolchainPins "toolchain"
   if pinsPairs != pinsAfterPairs then
     return .error (.toolError "toolchain pins changed during Lean compilation")
+  let proofAdmissionSummary := Lean.Json.mkObj [
+    ("policy", .str ProofAudit.admissionPolicyId),
+    ("trust_boundary_kind", .str ProofAudit.admissionTrustBoundary),
+    ("allowed_axioms", .arr (ProofAudit.allowedStandardAxiomNames.map Lean.Json.str)),
+    ("import_mode", .str ProofAudit.admissionImportMode),
+    ("all_modules_admitted", .bool true),
+    ("modules", Lean.Json.mkObj admissionRows.toList),
+    ("trust_boundary", .str ProofAudit.admissionTrustBoundaryNote)
+  ]
   let leanPhase := Lean.Json.mkObj [
     ("pruned_obsolete_artifacts", .arr (removedArtifacts.map Lean.Json.str)),
     ("runtime_base_sha256", .str baseHash),
     ("modules", Lean.Json.mkObj rows.toList),
+    ("proof_admission", proofAdmissionSummary),
     ("order", .arr (st.order.map Lean.Json.str)),
     ("waves", .arr (waves.map fun w => .arr (w.map Lean.Json.str))),
+    ("wave_plan_validated", .bool true),
+    ("worker_budget", .num workerBudget.workers),
+    ("worker_budget_source", .str workerBudget.source.toLabel),
+    ("worker_budget_default_max", .num LeanScheduler.defaultWorkerBudgetPolicy.defaultMax),
+    ("worker_budget_hard_max", .num LeanScheduler.defaultWorkerBudgetPolicy.hardMax),
+    ("memory_headroom_hint_mib", match memHeadroomHintMiB with | some m => .num m | none => .null),
     ("proof_only_modules", .arr (proofOnlyNames.map Lean.Json.str)),
     ("pins", pinsJson),
     ("pins_after", Lean.Json.mkObj (pinsAfterPairs.toList.map fun (k, v) => (k, Lean.Json.str v))),
@@ -1152,6 +1612,11 @@ def finalizeResult (st : PipelineState) (distDir : System.FilePath := "")
   }
 
 def runCheckPipeline (st0 : PipelineState) : IO (Except CliError PipelineState) := do
+  -- Fail fast on invalid worker budget configuration before creating directories,
+  -- mutating generated artifacts, or launching any compiler subprocess.
+  match ← resolveLeanWorkerBudget with
+  | .ok _ => pure ()
+  | .error e => return .error e
   let t0 ← Ffi.nowMs
   let st1 ← match ← stepDiscover st0 with | .ok s => pure s | .error e => return .error e
   let st2 ← match ← stepLoadGlobals st1 with | .ok s => pure s | .error e => return .error e

@@ -642,12 +642,12 @@ static int32_t dw_resolve_face_for_cp(const DwProvider *tm, const LpComputedStyl
     float weight = (float)(cs->font_weight < 1 ? 400 : cs->font_weight);
     float stretch = (cs->font_stretch > 0.0f) ? cs->font_stretch : 100.0f;
     const char *cur = cs->font_family;
-    char tok[160];
+    std::vector<char> tok(strlen(cur) + 1, '\0');
     bool quoted = false;
-    while (lp_font_next_family_token(&cur, tok, sizeof(tok), &quoted)) {
-        if (!quoted && dw_is_css_generic(tok)) continue;
+    while (lp_font_next_family_token(&cur, tok.data(), tok.size(), &quoted)) {
+        if (!quoted && dw_is_css_generic(tok.data())) continue;
         int32_t idx = lp_font_face_match_family(tm->ff_ptrs.data(), tm->ff_loaded.get(), tm->ff_faces.size(),
-                                                tok, weight, cs->italic, stretch, cp);
+                                                tok.data(), weight, cs->italic, stretch, cp);
         if (idx >= 0) return idx;
     }
     return -1;
@@ -684,10 +684,10 @@ static bool resolve_font_impl(DwProvider *tm, const LpComputedStyle *cs, uint32_
     bool found = false;
     IDWriteFontCollection *priv = tm->priv;
     const char *cur = css;
-    char tok_buf[160];
+    std::vector<char> tok_buf(strlen(css) + 1, '\0');
     bool quoted = false;
-    while (lp_font_next_family_token(&cur, tok_buf, sizeof(tok_buf), &quoted)) {
-        std::string tok(tok_buf), low = tok;
+    while (lp_font_next_family_token(&cur, tok_buf.data(), tok_buf.size(), &quoted)) {
+        std::string tok(tok_buf.data()), low = tok;
         lower_ascii(low.data());
 
         bool has_ur = false;

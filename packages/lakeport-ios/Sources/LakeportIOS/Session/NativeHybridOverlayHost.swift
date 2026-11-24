@@ -10,24 +10,108 @@ import QuartzCore
 import UIKit
 
 /// Per-instance MainActor registry for `<native-view viewType="...">` UIKit subviews.
-/// Scoped to each `NativeUIKitSurface` instance so side-by-side embedded Lakeport views
-/// remain completely isolated with zero process-wide mutable singleton state.
+/// View-type registrations (`entries`) are scoped to each `NativeAppleViewRegistry`
+/// instance so side-by-side embedded `NativeUIKitSurface` views remain isolated unless
+/// a host explicitly opts in via `applyAppShellConfigurators()`.
+///
+/// Process-level app-shell configurators (`appShellConfigurators`) are an opt-in
+/// `@MainActor` registration table for autolinked plugins. Configurators are keyed by
+/// ID (re-registering an ID replaces it without duplication) and can be explicitly
+/// unregistered or cleared to release captured state on plugin unload/teardown.
+/// C-ABI autolink hooks (`lakeport_autolink_register_plugins`) must be invoked on the
+/// main thread during app startup before `applyAppShellConfigurators()`; later
+/// registrations do not silently mutate already-configured registry instances.
 @MainActor
 public final class NativeAppleViewRegistry {
     public typealias PlatformView = UIView
     public typealias Factory = @MainActor (_ nodeId: UInt32, _ viewType: String, _ attributes: [String: String]) -> PlatformView
     public typealias Updater = @MainActor (_ view: PlatformView, _ attributes: [String: String]) -> Void
+    public typealias TypedFactory = @MainActor (_ nodeId: UInt32, _ viewType: String, _ properties: [NativePropertyEntry], _ attributes: [String: String]) -> PlatformView
+    public typealias TypedUpdater = @MainActor (_ view: PlatformView, _ properties: [NativePropertyEntry], _ attributes: [String: String]) -> Void
+    public typealias AppShellConfigurator = @MainActor (NativeAppleViewRegistry) -> Void
 
     private struct Entry {
-        let factory: Factory
-        let updater: Updater?
+        let factory: TypedFactory
+        let updater: TypedUpdater?
     }
 
+    private struct ConfiguratorRecord {
+        let id: String
+        let configurator: AppShellConfigurator
+    }
+
+    private static var appShellConfigurators: [ConfiguratorRecord] = []
+    private static var nextAnonymousConfiguratorId: UInt64 = 0
     private var entries: [String: Entry] = [:]
 
     public init() {}
 
+    /// Registers an autolinked plugin configurator invoked explicitly by an app shell
+    /// via `applyAppShellConfigurators()`. Supplying a stable `id` deduplicates repeat
+    /// registrations by replacing the prior closure in place; returns the registration
+    /// ID for explicit unregistration via `unregisterAppShellConfigurator(id:)`.
+    @discardableResult
+    public static func registerAppShellConfigurator(
+        id: String? = nil,
+        _ configurator: @escaping AppShellConfigurator
+    ) -> String {
+        let resolvedId: String
+        if let id, !id.isEmpty {
+            resolvedId = id
+        } else {
+            nextAnonymousConfiguratorId &+= 1
+            resolvedId = "anonymous.\(nextAnonymousConfiguratorId)"
+        }
+        if let idx = appShellConfigurators.firstIndex(where: { $0.id == resolvedId }) {
+            appShellConfigurators[idx] = ConfiguratorRecord(id: resolvedId, configurator: configurator)
+        } else {
+            appShellConfigurators.append(ConfiguratorRecord(id: resolvedId, configurator: configurator))
+        }
+        return resolvedId
+    }
+
+    /// Removes a previously registered app-shell configurator so captured closures and
+    /// plugin state are released on unload or test teardown.
+    @discardableResult
+    public static func unregisterAppShellConfigurator(id: String) -> Bool {
+        guard let idx = appShellConfigurators.firstIndex(where: { $0.id == id }) else { return false }
+        appShellConfigurators.remove(at: idx)
+        return true
+    }
+
+    /// Removes all process-level app-shell configurators (for teardown and test isolation).
+    public static func clearAppShellConfigurators() {
+        appShellConfigurators.removeAll()
+    }
+
+    public static var registeredAppShellConfiguratorIDs: [String] {
+        appShellConfigurators.map(\.id)
+    }
+
+    public func applyAppShellConfigurators() {
+        let snapshot = Self.appShellConfigurators
+        for record in snapshot {
+            record.configurator(self)
+        }
+    }
+
+    /// Registers a view factory receiving the flat scalar `[String: String]` projection
+    /// (CSS attributes plus scalar `NativeValue` tags `0..3`).
     public func register(viewType: String, factory: @escaping Factory, updater: Updater? = nil) {
+        let typedFactory: TypedFactory = { nodeId, vt, _, attrs in
+            factory(nodeId, vt, attrs)
+        }
+        var typedUpdater: TypedUpdater? = nil
+        if let updater {
+            typedUpdater = { view, _, attrs in updater(view, attrs) }
+        }
+        entries[viewType] = Entry(factory: typedFactory, updater: typedUpdater)
+    }
+
+    /// Registers a view factory receiving full ordered structured `NativeValue` properties
+    /// (`tags 0..5`, including arrays, nested objects, arbitrary-precision integers, and
+    /// duplicate-key order) alongside the flat scalar `[String: String]` projection.
+    public func registerTyped(viewType: String, factory: @escaping TypedFactory, updater: TypedUpdater? = nil) {
         entries[viewType] = Entry(factory: factory, updater: updater)
     }
 
@@ -39,12 +123,22 @@ public final class NativeAppleViewRegistry {
         entries[viewType] != nil
     }
 
-    internal func createView(nodeId: UInt32, viewType: String, attributes: [String: String]) -> PlatformView? {
-        entries[viewType]?.factory(nodeId, viewType, attributes)
+    internal func createView(
+        nodeId: UInt32,
+        viewType: String,
+        properties: [NativePropertyEntry] = [],
+        attributes: [String: String]
+    ) -> PlatformView? {
+        entries[viewType]?.factory(nodeId, viewType, properties, attributes)
     }
 
-    internal func updateView(_ view: PlatformView, viewType: String, attributes: [String: String]) {
-        entries[viewType]?.updater?(view, attributes)
+    internal func updateView(
+        _ view: PlatformView,
+        viewType: String,
+        properties: [NativePropertyEntry] = [],
+        attributes: [String: String]
+    ) {
+        entries[viewType]?.updater?(view, properties, attributes)
     }
 }
 
@@ -343,24 +437,108 @@ internal final class LakeportUIScrollView: UIScrollView {
 import AppKit
 
 /// Per-instance MainActor registry for `<native-view viewType="...">` AppKit subviews.
-/// Scoped to each `NativeAppKitSurface` instance so side-by-side embedded Lakeport views
-/// remain completely isolated with zero process-wide mutable singleton state.
+/// View-type registrations (`entries`) are scoped to each `NativeAppleViewRegistry`
+/// instance so side-by-side embedded `NativeAppKitSurface` views remain isolated unless
+/// a host explicitly opts in via `applyAppShellConfigurators()`.
+///
+/// Process-level app-shell configurators (`appShellConfigurators`) are an opt-in
+/// `@MainActor` registration table for autolinked plugins. Configurators are keyed by
+/// ID (re-registering an ID replaces it without duplication) and can be explicitly
+/// unregistered or cleared to release captured state on plugin unload/teardown.
+/// C-ABI autolink hooks (`lakeport_autolink_register_plugins`) must be invoked on the
+/// main thread during app startup before `applyAppShellConfigurators()`; later
+/// registrations do not silently mutate already-configured registry instances.
 @MainActor
 public final class NativeAppleViewRegistry {
     public typealias PlatformView = NSView
     public typealias Factory = @MainActor (_ nodeId: UInt32, _ viewType: String, _ attributes: [String: String]) -> PlatformView
     public typealias Updater = @MainActor (_ view: PlatformView, _ attributes: [String: String]) -> Void
+    public typealias TypedFactory = @MainActor (_ nodeId: UInt32, _ viewType: String, _ properties: [NativePropertyEntry], _ attributes: [String: String]) -> PlatformView
+    public typealias TypedUpdater = @MainActor (_ view: PlatformView, _ properties: [NativePropertyEntry], _ attributes: [String: String]) -> Void
+    public typealias AppShellConfigurator = @MainActor (NativeAppleViewRegistry) -> Void
 
     private struct Entry {
-        let factory: Factory
-        let updater: Updater?
+        let factory: TypedFactory
+        let updater: TypedUpdater?
     }
 
+    private struct ConfiguratorRecord {
+        let id: String
+        let configurator: AppShellConfigurator
+    }
+
+    private static var appShellConfigurators: [ConfiguratorRecord] = []
+    private static var nextAnonymousConfiguratorId: UInt64 = 0
     private var entries: [String: Entry] = [:]
 
     public init() {}
 
+    /// Registers an autolinked plugin configurator invoked explicitly by an app shell
+    /// via `applyAppShellConfigurators()`. Supplying a stable `id` deduplicates repeat
+    /// registrations by replacing the prior closure in place; returns the registration
+    /// ID for explicit unregistration via `unregisterAppShellConfigurator(id:)`.
+    @discardableResult
+    public static func registerAppShellConfigurator(
+        id: String? = nil,
+        _ configurator: @escaping AppShellConfigurator
+    ) -> String {
+        let resolvedId: String
+        if let id, !id.isEmpty {
+            resolvedId = id
+        } else {
+            nextAnonymousConfiguratorId &+= 1
+            resolvedId = "anonymous.\(nextAnonymousConfiguratorId)"
+        }
+        if let idx = appShellConfigurators.firstIndex(where: { $0.id == resolvedId }) {
+            appShellConfigurators[idx] = ConfiguratorRecord(id: resolvedId, configurator: configurator)
+        } else {
+            appShellConfigurators.append(ConfiguratorRecord(id: resolvedId, configurator: configurator))
+        }
+        return resolvedId
+    }
+
+    /// Removes a previously registered app-shell configurator so captured closures and
+    /// plugin state are released on unload or test teardown.
+    @discardableResult
+    public static func unregisterAppShellConfigurator(id: String) -> Bool {
+        guard let idx = appShellConfigurators.firstIndex(where: { $0.id == id }) else { return false }
+        appShellConfigurators.remove(at: idx)
+        return true
+    }
+
+    /// Removes all process-level app-shell configurators (for teardown and test isolation).
+    public static func clearAppShellConfigurators() {
+        appShellConfigurators.removeAll()
+    }
+
+    public static var registeredAppShellConfiguratorIDs: [String] {
+        appShellConfigurators.map(\.id)
+    }
+
+    public func applyAppShellConfigurators() {
+        let snapshot = Self.appShellConfigurators
+        for record in snapshot {
+            record.configurator(self)
+        }
+    }
+
+    /// Registers a view factory receiving the flat scalar `[String: String]` projection
+    /// (CSS attributes plus scalar `NativeValue` tags `0..3`).
     public func register(viewType: String, factory: @escaping Factory, updater: Updater? = nil) {
+        let typedFactory: TypedFactory = { nodeId, vt, _, attrs in
+            factory(nodeId, vt, attrs)
+        }
+        var typedUpdater: TypedUpdater? = nil
+        if let updater {
+            typedUpdater = { view, _, attrs in updater(view, attrs) }
+        }
+        entries[viewType] = Entry(factory: typedFactory, updater: typedUpdater)
+    }
+
+    /// Registers a view factory receiving full ordered structured `NativeValue` properties
+    /// (`tags 0..5`, including arrays, nested objects, arbitrary-precision integers, and
+    /// duplicate-key order) alongside the flat scalar `[String: String]` projection.
+    public func registerTyped(viewType: String, factory: @escaping TypedFactory, updater: TypedUpdater? = nil) {
         entries[viewType] = Entry(factory: factory, updater: updater)
     }
 
@@ -372,12 +550,22 @@ public final class NativeAppleViewRegistry {
         entries[viewType] != nil
     }
 
-    internal func createView(nodeId: UInt32, viewType: String, attributes: [String: String]) -> PlatformView? {
-        entries[viewType]?.factory(nodeId, viewType, attributes)
+    internal func createView(
+        nodeId: UInt32,
+        viewType: String,
+        properties: [NativePropertyEntry] = [],
+        attributes: [String: String]
+    ) -> PlatformView? {
+        entries[viewType]?.factory(nodeId, viewType, properties, attributes)
     }
 
-    internal func updateView(_ view: PlatformView, viewType: String, attributes: [String: String]) {
-        entries[viewType]?.updater?(view, attributes)
+    internal func updateView(
+        _ view: PlatformView,
+        viewType: String,
+        properties: [NativePropertyEntry] = [],
+        attributes: [String: String]
+    ) {
+        entries[viewType]?.updater?(view, properties, attributes)
     }
 }
 
@@ -461,6 +649,7 @@ internal final class LakeportNSClipHostView: NSView {
     let contentView = LakeportNSFlippedView()
     private let maskLayer = CAShapeLayer()
     var enclosingScrollIds: [UInt32] = []
+    var ignoresHitTest: Bool = false
     private var baseClipRect: CGRect = .zero
     private var baseContentFrame: CGRect = .zero
     private var baseWorld: CGAffineTransform = .identity
@@ -479,7 +668,7 @@ internal final class LakeportNSClipHostView: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, alphaValue > 0.01 else { return nil }
+        guard !ignoresHitTest, !isHidden, alphaValue > 0.01 else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         let hit = super.hitTest(point)

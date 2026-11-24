@@ -37,7 +37,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     private var textFields: [UInt32: NSTextField] = [:]
     private var textViewScrolls: [UInt32: (scroll: NSScrollView, textView: LakeportNSTextView)] = [:]
     private var inputHosts: [UInt32: LakeportNSClipHostView] = [:]
-    private var errorLabels: [UInt32: (label: NSTextField, baseFrame: CGRect, enclosingScrollIds: [UInt32])] = [:]
+    private var errorLabels: [UInt32: (host: LakeportNSClipHostView, label: NSTextField)] = [:]
     private var buttons: [UInt32: LakeportNSButton] = [:]
     private var buttonHosts: [UInt32: LakeportNSClipHostView] = [:]
     private var nativeViewHosts: [UInt32: (host: LakeportNSClipHostView, view: NSView, viewType: String)] = [:]
@@ -75,7 +75,9 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         super.init(frame: NSRect(x: 0, y: 0, width: CGFloat(viewport.width), height: CGFloat(viewport.height)))
         wantsLayer = true
         layer?.masksToBounds = true
-        layer?.contentsGravity = .topLeft
+        // Flipped NSView layers have contentsAreFlipped == true while CALayer.contentsGravity
+        // uses unflipped Y-up names, so .bottomLeft anchors the CGImage to top-left.
+        layer?.contentsGravity = .bottomLeft
 
         self.displayClock = NativeDisplayClock { [weak self] timestamp in
             self?.handleDisplayTick(timestamp: timestamp)
@@ -243,7 +245,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         inputHosts.removeAll()
         textFields.removeAll()
         textViewScrolls.removeAll()
-        for entry in errorLabels.values { entry.label.removeFromSuperview() }
+        for entry in errorLabels.values { entry.host.removeFromSuperview() }
         errorLabels.removeAll()
         for v in buttonHosts.values { v.removeFromSuperview() }
         buttonHosts.removeAll()
@@ -259,9 +261,8 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         for host in inputHosts.values where !host.enclosingScrollIds.isEmpty {
             host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
         }
-        for entry in errorLabels.values where !entry.enclosingScrollIds.isEmpty {
-            let delta = rasterizer.cumulativeScrollDelta(for: entry.enclosingScrollIds)
-            entry.label.frame = entry.baseFrame.offsetBy(dx: -delta.x, dy: -delta.y)
+        for entry in errorLabels.values where !entry.host.enclosingScrollIds.isEmpty {
+            entry.host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: entry.host.enclosingScrollIds))
         }
         for host in buttonHosts.values where !host.enclosingScrollIds.isEmpty {
             host.applyScrollDelta(rasterizer.cumulativeScrollDelta(for: host.enclosingScrollIds))
@@ -320,28 +321,41 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
                     pair = (scroll: sv, textView: tv)
                     textViewScrolls[desc.nodeId] = pair
                 }
-                pair.scroll.frame = host.contentView.bounds
+                if pair.scroll.frame != host.contentView.bounds {
+                    pair.scroll.frame = host.contentView.bounds
+                }
                 let tv = pair.textView
-                tv.minSize = NSSize(width: 0, height: host.contentView.bounds.height)
-                tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-                tv.frame.size.width = max(1, host.contentView.bounds.width)
-                tv.font = font
-                tv.textColor = fgColor
-                tv.insertionPointColor = caretColor
-                tv.alignment = align
-                tv.isEditable = desc.enabled && !desc.readOnly
-                tv.isSelectable = true
+                let nextMinSize = NSSize(width: 0, height: host.contentView.bounds.height)
+                if tv.minSize != nextMinSize { tv.minSize = nextMinSize }
+                let nextMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                if tv.maxSize != nextMaxSize { tv.maxSize = nextMaxSize }
+                let nextTvWidth = max(1, host.contentView.bounds.width)
+                if abs(tv.frame.size.width - nextTvWidth) > 0.5 { tv.frame.size.width = nextTvWidth }
+                if tv.font != font { tv.font = font }
+                if tv.textColor != fgColor { tv.textColor = fgColor }
+                if tv.insertionPointColor != caretColor { tv.insertionPointColor = caretColor }
+                if tv.alignment != align { tv.alignment = align }
+                let tvEditable = desc.enabled && !desc.readOnly
+                if tv.isEditable != tvEditable { tv.isEditable = tvEditable }
+                if !tv.isSelectable { tv.isSelectable = true }
                 tv.maxLength = desc.maxLength
                 tv.isReadOnly = desc.readOnly
                 tv.dataSubmit = desc.dataSubmit
                 tv.placeholderStringValue = desc.placeholderText
                 tv.placeholderColor = phColor
+                let wantsSpellCheck: Bool
                 if let sc = desc.spellcheck?.lowercased() {
-                    tv.isContinuousSpellCheckingEnabled = !(sc == "false" || sc == "off")
+                    wantsSpellCheck = !(sc == "false" || sc == "off")
                 } else {
-                    tv.isContinuousSpellCheckingEnabled = true
+                    wantsSpellCheck = true
                 }
-                tv.setAccessibilityLabel(desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text area" : desc.placeholderText))
+                if tv.isContinuousSpellCheckingEnabled != wantsSpellCheck {
+                    tv.isContinuousSpellCheckingEnabled = wantsSpellCheck
+                }
+                let tvA11yLabel = desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text area" : desc.placeholderText)
+                if tv.accessibilityLabel() != tvA11yLabel {
+                    tv.setAccessibilityLabel(tvA11yLabel)
+                }
 
                 if !tv.hasMarkedText() && !tv.activeComposition && tv.string != desc.rawText {
                     let saved = tv.selectedRange()
@@ -373,27 +387,32 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
                     host.contentView.addSubview(field)
                     textFields[desc.nodeId] = field
                 }
-                field.frame = host.contentView.bounds
-                field.font = font
-                field.textColor = fgColor
-                field.alignment = align
-                field.isEnabled = desc.enabled
-                field.isEditable = desc.enabled && !desc.readOnly
-                field.isSelectable = true
+                if field.frame != host.contentView.bounds { field.frame = host.contentView.bounds }
+                if field.font != font { field.font = font }
+                if field.textColor != fgColor { field.textColor = fgColor }
+                if field.alignment != align { field.alignment = align }
+                if field.isEnabled != desc.enabled { field.isEnabled = desc.enabled }
+                let wantsEditable = desc.enabled && !desc.readOnly
+                if field.isEditable != wantsEditable { field.isEditable = wantsEditable }
+                if !field.isSelectable { field.isSelectable = true }
                 if let ctrl = field as? LakeportNSTextControl {
                     ctrl.maxLength = desc.maxLength
                     ctrl.isReadOnly = desc.readOnly
                     ctrl.dataSubmit = desc.dataSubmit
                 }
-                if !desc.placeholderText.isEmpty {
-                    field.placeholderAttributedString = NSAttributedString(
+                let nextPlaceholder: NSAttributedString? = desc.placeholderText.isEmpty
+                    ? nil
+                    : NSAttributedString(
                         string: desc.placeholderText,
                         attributes: [.foregroundColor: phColor, .font: font]
                     )
-                } else {
-                    field.placeholderAttributedString = nil
+                if field.placeholderAttributedString != nextPlaceholder {
+                    field.placeholderAttributedString = nextPlaceholder
                 }
-                field.setAccessibilityLabel(desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text field" : desc.placeholderText))
+                let fieldA11yLabel = desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text field" : desc.placeholderText)
+                if field.accessibilityLabel() != fieldA11yLabel {
+                    field.setAccessibilityLabel(fieldA11yLabel)
+                }
 
                 let editor = field.currentEditor() as? NSTextView
                 let hasMarked = editor?.hasMarkedText() ?? false
@@ -416,20 +435,35 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
 
             if let errRect = desc.errorFrame {
                 liveErrorIds.insert(desc.nodeId)
+                let host: LakeportNSClipHostView
                 let label: NSTextField
                 if let existing = errorLabels[desc.nodeId] {
+                    host = existing.host
                     label = existing.label
                 } else {
+                    host = LakeportNSClipHostView(frame: desc.clipRect)
+                    host.ignoresHitTest = true
                     label = NSTextField(labelWithString: "")
                     label.textColor = .systemRed
-                    label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+                    label.usesSingleLineMode = false
+                    label.lineBreakMode = .byWordWrapping
+                    label.maximumNumberOfLines = 0
+                    label.cell?.wraps = true
+                    label.cell?.isScrollable = false
                     label.wantsLayer = true
-                    addSubview(label)
+                    host.contentView.addSubview(label)
+                    addSubview(host)
+                    errorLabels[desc.nodeId] = (host: host, label: label)
                 }
-                label.frame = errRect
-                label.stringValue = desc.errorText
-                label.layer?.zPosition = CGFloat(desc.order + 1001)
-                errorLabels[desc.nodeId] = (label: label, baseFrame: errRect, enclosingScrollIds: desc.enclosingScrollIds)
+                let errFontSize = max(1, desc.fontSize * 0.8125)
+                if label.font == nil || abs((label.font?.pointSize ?? 0) - errFontSize) > 0.1 {
+                    label.font = NSFont.systemFont(ofSize: errFontSize, weight: .regular)
+                }
+                host.apply(clipRect: desc.clipRect, contentFrame: errRect, world: desc.world,
+                           opacity: desc.opacity, radii: (0, 0, 0, 0), zOrder: desc.order + 1001,
+                           enclosingScrollIds: desc.enclosingScrollIds)
+                if label.frame != host.contentView.bounds { label.frame = host.contentView.bounds }
+                if label.stringValue != desc.errorText { label.stringValue = desc.errorText }
             }
         }
         for (id, host) in inputHosts where !liveInputIds.contains(id) {
@@ -439,7 +473,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
             textViewScrolls.removeValue(forKey: id)
         }
         for (id, entry) in errorLabels where !liveErrorIds.contains(id) {
-            entry.label.removeFromSuperview()
+            entry.host.removeFromSuperview()
             errorLabels.removeValue(forKey: id)
         }
 
@@ -466,9 +500,12 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
             host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
                        opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 500,
                        enclosingScrollIds: desc.enclosingScrollIds)
-            btn.frame = host.contentView.bounds
-            btn.isEnabled = desc.enabled
-            btn.setAccessibilityLabel(desc.label.isEmpty ? "Button" : desc.label)
+            if btn.frame != host.contentView.bounds { btn.frame = host.contentView.bounds }
+            if btn.isEnabled != desc.enabled { btn.isEnabled = desc.enabled }
+            let btnA11yLabel = desc.label.isEmpty ? "Button" : desc.label
+            if btn.accessibilityLabel() != btnA11yLabel {
+                btn.setAccessibilityLabel(btnA11yLabel)
+            }
         }
         for (id, host) in buttonHosts where !liveButtonIds.contains(id) {
             host.removeFromSuperview()
@@ -481,12 +518,12 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         for desc in snap.nativeViews {
             if let existing = nativeViewHosts[desc.nodeId], existing.viewType == desc.viewType {
                 liveNativeIds.insert(desc.nodeId)
-                viewRegistry.updateView(existing.view, viewType: desc.viewType, attributes: desc.attributes)
+                viewRegistry.updateView(existing.view, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes)
                 existing.host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
                                     opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
                                     enclosingScrollIds: desc.enclosingScrollIds)
                 existing.view.frame = existing.host.contentView.bounds
-            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, attributes: desc.attributes) {
+            } else if let created = viewRegistry.createView(nodeId: desc.nodeId, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes) {
                 if let stale = nativeViewHosts.removeValue(forKey: desc.nodeId) {
                     stale.host.removeFromSuperview()
                 }
@@ -507,7 +544,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         }
         if liveNativeIds != mountedNativeIds {
             mountedNativeIds = liveNativeIds
-            scheduleNativeMountSync(Array(liveNativeIds).sorted())
+            scheduleNativeMountSync()
         }
 
         // 4. Unified NSAccessibility tree
@@ -524,17 +561,22 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         )
     }
 
-    private func scheduleNativeMountSync(_ ids: [UInt32]) {
+    private func scheduleNativeMountSync() {
         guard !pendingNativeMountSync else { return }
         pendingNativeMountSync = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.pendingNativeMountSync = false
-            guard let session = self.session, session.isStarted, !session.isClosed else { return }
-            if session.setNativeMounts(ids) {
-                try? session.relayoutInteraction()
+        let mainLoop = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(mainLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingNativeMountSync = false
+                guard self.active != nil, let session = self.session, session.isStarted, !session.isClosed else { return }
+                let latestIds = Array(self.mountedNativeIds).sorted()
+                if session.setNativeMounts(latestIds) {
+                    try? session.relayoutInteraction()
+                }
             }
         }
+        CFRunLoopWakeUp(mainLoop)
     }
 
     // MARK: - NSButton Action
@@ -561,6 +603,14 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     public func controlTextDidChange(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl,
               !ctrl.isSyncing, let active else { return }
+        if ctrl.isReadOnly {
+            if field.stringValue != ctrl.lastObservedText {
+                ctrl.isSyncing = true
+                field.stringValue = ctrl.lastObservedText
+                ctrl.isSyncing = false
+            }
+            return
+        }
         var current = field.stringValue
         if let maxLen = ctrl.maxLength, maxLen >= 0, current.count > maxLen {
             current = String(current.prefix(maxLen))
@@ -636,6 +686,14 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
 
     public func textDidChange(_ notification: Notification) {
         guard let tv = notification.object as? LakeportNSTextView, !tv.isSyncing, let active else { return }
+        if tv.isReadOnly {
+            if tv.string != tv.lastObservedText {
+                tv.isSyncing = true
+                tv.string = tv.lastObservedText
+                tv.isSyncing = false
+            }
+            return
+        }
         tv.needsDisplay = true
         var current = tv.string
         if let maxLen = tv.maxLength, maxLen >= 0, current.count > maxLen {

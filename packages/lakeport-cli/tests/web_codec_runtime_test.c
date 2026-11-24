@@ -3,6 +3,7 @@
 #include "../../lakeport-web/host/lakeport_runtime.c"
 #include <assert.h>
 #include <stdio.h>
+static Instance *lookup(uint32_t id){for(Instance *s=registry;s;s=s->next)if(s->id==id)return s;return NULL;}
 int main(void){
  uint32_t a=lp_open(),b=lp_open();assert(a&&b&&a!=b);assert(!lp_codec_raw(999999));
  assert(lp_reserve(a,2048,56,0)==0&&lp_reserve(b,2048,56,0)==0);

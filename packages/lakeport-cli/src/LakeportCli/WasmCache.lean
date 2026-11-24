@@ -4,14 +4,23 @@ import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
+import LakeportCli.Build.LeanScheduler
+import LakeportCli.InitSemanticSpec
+import LakeportCli.InitCParser
+import LakeportCli.InitSemanticPlanner
+import LakeportCli.InitArtifactBridge
+import LakeportCli.InitObjectAudit
 
 namespace LakeportCli.WasmCache
 
+open LakeportCli.Build
+open LakeportCli.InitSemanticSpec
+
 /-! ## Content-Addressed Web Wasm Runtime Cache, Fast Object Cache & Initializer Tree-Shaker
 
-Eliminates the ~8-minute cold Emscripten sysroot build, accelerates incremental `.lp` rebuilds
-via header-verified zero-subprocess object caching and fast `-O1` dev links, and slashes Wasm
-bundle size by >50% via sound link-time `Init`/`Std`/`Closure` initializer tree-shaking. -/
+Content-addressed object caching and checked initializer optimization. Compiler,
+archive and host execution remain explicit trust boundaries; measured component
+results do not establish a universal size or build-time guarantee. -/
 
 /-- Persistent disk-backed runtime cache root (`~/.cache/lakeport/runtime-cache`). Never `/dev/shm`. -/
 def runtimeCacheRoot : IO System.FilePath := do
@@ -21,10 +30,171 @@ def runtimeCacheRoot : IO System.FilePath := do
       if t.isEmpty then pure (Toolchain.cacheHome / "lakeport/runtime-cache")
       else pure (System.FilePath.mk t)
     | none => pure (Toolchain.cacheHome / "lakeport/runtime-cache")
-  if p.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"LAKEPORT_RUNTIME_CACHE_DIR ({p}) must be disk-backed, never /dev/shm"
+  Toolchain.assertNotDevShm "LAKEPORT_RUNTIME_CACHE_DIR" p
   IO.FS.createDirAll p
   pure p
+
+/-! ## Shared Bounded Worker-Budget IO Wrapper & Settled Batch Launcher
+
+All parallel compiler phases (`Lean`, `emcc`, native C, Apple packager scripts) resolve
+worker concurrency through the kernel-proved pure functions in `LakeportCli.Build.LeanScheduler`
+and execute concurrent `IO.asTask` batches through `runBatchSettled`.
+
+Trust boundary:
+- `LeanScheduler` proofs cover pure budget bounds, precedence, zero-worker rejection, and
+  checked batch partitioning under standard Lean axioms only.
+- `probeMemoryHeadroomMiB` is an unproved best-effort OS/cgroup telemetry hint used ONLY
+  on the unconfigured default path (explicit `LAKEPORT_JOBS` / `LAKEPORT_LEAN_JOBS` overrides
+  override the memory hint while still enforcing `1..policy.hardMax`).
+- `runBatchSettled` provides runtime resource safety (unconditionally awaiting every launched
+  `IO.asTask` before returning, rethrowing, or releasing compile locks), verified empirically
+  by dedicated failing-first/slow-second and lock-contention regressions. -/
+
+/-- Best-effort, explicitly unproved parser for Linux `/proc/meminfo` `MemAvailable:` (MiB). -/
+private def parseMemInfoAvailableMiB (text : String) : Option Nat :=
+  (text.splitOn "\n").findSome? fun line =>
+    if !line.startsWith "MemAvailable:" then
+      none
+    else
+      let rest := strDrop line "MemAvailable:".length
+      let toks := (rest.splitOn " ").filter fun tok => !(strTrim tok).isEmpty
+      match toks with
+      | first :: _ => (LeanScheduler.parseAsciiNat first).map (· / 1024)
+      | [] => none
+
+/-- Best-effort, explicitly unproved parser for Linux cgroup v2 path from `/proc/self/cgroup`. -/
+private def parseCgroupV2RelPath (text : String) : Option String :=
+  (text.splitOn "\n").findSome? fun line =>
+    if line.startsWith "0::" then
+      some (strTrim (strDrop line 3))
+    else
+      none
+
+/-- Best-effort, explicitly unproved host memory headroom probe (MiB).
+    Returns `none` on non-Linux hosts or if `/proc/meminfo` is unavailable. -/
+private def probeHostMemAvailableMiB : IO (Option Nat) := do
+  try
+    let p : System.FilePath := "/proc/meminfo"
+    if !(← p.pathExists) then return none
+    return parseMemInfoAvailableMiB (← IO.FS.readFile p)
+  catch _ =>
+    return none
+
+/-- Best-effort, explicitly unproved Linux cgroup v2 ancestor headroom probe (MiB).
+    Checks the process cgroup and every ancestor up to `/sys/fs/cgroup`, returning the
+    minimum finite `(memory.max - memory.current) / 1048576` when present, or `none`
+    on non-Linux hosts / unbounded cgroups. -/
+private def probeCgroupHeadroomMiB : IO (Option Nat) := do
+  try
+    let procCg : System.FilePath := "/proc/self/cgroup"
+    let cgRoot : System.FilePath := "/sys/fs/cgroup"
+    if !(← procCg.pathExists) || !(← cgRoot.pathExists) then return none
+    let some rel := parseCgroupV2RelPath (← IO.FS.readFile procCg) | return none
+    let segs : Array String := ((rel.splitOn "/").filter fun s => !s.isEmpty).toArray
+    let mut minHeadroom : Option Nat := none
+    for depth in [0:segs.size + 1] do
+      let mut dir := cgRoot
+      for idx in [0:depth] do
+        dir := dir / segs[idx]!
+      let maxPath := dir / "memory.max"
+      let curPath := dir / "memory.current"
+      if (← maxPath.pathExists) && (← curPath.pathExists) then
+        let maxRaw ← IO.FS.readFile maxPath
+        let curRaw ← IO.FS.readFile curPath
+        if let (some maxBytes, some curBytes) :=
+            (LeanScheduler.parseAsciiNat maxRaw, LeanScheduler.parseAsciiNat curRaw) then
+          let headroomMiB := (maxBytes - curBytes) / 1048576
+          minHeadroom := match minHeadroom with
+            | none => some headroomMiB
+            | some prev => some (Nat.min prev headroomMiB)
+    return minHeadroom
+  catch _ =>
+    return none
+
+/-- Best-effort, explicitly unproved memory headroom hint (MiB) combining host `MemAvailable`
+    and any finite Linux cgroup v2 ancestor limit. All worker-budget theorems quantify
+    universally over `Option Nat` and do not depend on OS telemetry accuracy. -/
+def probeMemoryHeadroomMiB : IO (Option Nat) := do
+  let host ← probeHostMemAvailableMiB
+  let cg ← probeCgroupHeadroomMiB
+  match host, cg with
+  | some h, some c => return some (Nat.min h c)
+  | some h, none => return some h
+  | none, some c => return some c
+  | none, none => return none
+
+/-- Resolve scoped worker concurrency from an optional phase-specific env knob (e.g.
+    `LAKEPORT_LEAN_JOBS`) and the common CLI knob (`LAKEPORT_JOBS`), guarded by the
+    kernel-proved `LeanScheduler.resolveScopedWorkerBudget`. -/
+def resolveScopedWorkerBudgetEnv (phaseVar? : Option String := none)
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (LeanScheduler.WorkerBudgetDecision × Option Nat)) := do
+  let phaseRaw ← match phaseVar? with
+    | some v => IO.getEnv v
+    | none => pure none
+  let commonRaw ← IO.getEnv "LAKEPORT_JOBS"
+  let memHeadroomMiB ← probeMemoryHeadroomMiB
+  let input : LeanScheduler.ScopedWorkerBudgetInput := {
+    phaseRaw
+    commonRaw
+    memHeadroomMiB
+    phaseVarName := phaseVar?.getD "LAKEPORT_JOBS"
+    commonVarName := "LAKEPORT_JOBS"
+  }
+  match LeanScheduler.resolveScopedWorkerBudget policy input with
+  | .ok decision => return .ok (decision, memHeadroomMiB)
+  | .error err => return .error err.toMessage
+
+/-- Resolve common CLI worker concurrency (`LAKEPORT_JOBS` or default bounded policy). -/
+def resolveCommonWorkerBudgetEnv
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (LeanScheduler.WorkerBudgetDecision × Option Nat)) :=
+  resolveScopedWorkerBudgetEnv none policy
+
+/-- Resolve Lean compiler worker concurrency (`LAKEPORT_LEAN_JOBS` > `LAKEPORT_JOBS` > default). -/
+def resolveLeanWorkerBudgetEnv
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (LeanScheduler.WorkerBudgetDecision × Option Nat)) :=
+  resolveScopedWorkerBudgetEnv (some "LAKEPORT_LEAN_JOBS") policy
+
+/-- Validate an explicit programmatic worker count via `LeanScheduler.validateWorkerCount`,
+    or fall back to `resolveCommonWorkerBudgetEnv` when `explicit? = none`.
+    Rejects `0` and any count above `policy.hardMax` before any batch executes. -/
+def resolveExplicitOrCommonWorkers (explicit? : Option Nat) (varName : String := "workers")
+    (policy : LeanScheduler.WorkerBudgetPolicy := LeanScheduler.defaultWorkerBudgetPolicy) :
+    IO (Except String (Nat × String × Option Nat)) := do
+  match explicit? with
+  | some w =>
+    match LeanScheduler.validateWorkerCount policy w varName with
+    | .ok validW => return .ok (validW, s!"explicit:{varName}", none)
+    | .error err => return .error err.toMessage
+  | none =>
+    match ← resolveCommonWorkerBudgetEnv policy with
+    | .ok (decision, memHint) => return .ok (decision.workers, decision.source.toLabel, memHint)
+    | .error msg => return .error msg
+
+/-- Launch one bounded batch of IO workers via `IO.asTask (prio := .dedicated)` and
+    unconditionally await (`IO.wait`) EVERY launched task before returning or rethrowing.
+    Even if spawning a later task throws an `IO.Error`, every already-launched task is
+    awaited to completion first so no orphan worker can survive past lock release. -/
+def runBatchSettled {α β : Type} (batch : Array α) (worker : α → IO β) :
+    IO (Array (α × Except IO.Error β)) := do
+  let mut tasks : Array (α × Task (Except IO.Error β)) := #[]
+  let mut spawnErr : Option IO.Error := none
+  for item in batch do
+    try
+      let t ← IO.asTask (prio := .dedicated) (worker item)
+      tasks := tasks.push (item, t)
+    catch e =>
+      spawnErr := some e
+      break
+  let mut settled : Array (α × Except IO.Error β) := #[]
+  for (item, t) in tasks do
+    let res ← IO.wait t
+    settled := settled.push (item, res)
+  if let some e := spawnErr then
+    throw e
+  return settled
 
 /-- Essential Emscripten `wasm32-emscripten` sysroot archives needed to link compiled Lean Wasm
     without triggering an 8-minute single-threaded sysroot rebuild. -/
@@ -287,7 +457,11 @@ private def tailStr (s : String) (n : Nat) : String :=
 /-- Content-addressed parallel object compilation with L1 (project) + L2 (shared runtime-cache)
     and header-verified zero-subprocess fast hits (eliminates ~10s of redundant `emcc -E` calls). -/
 def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : Array FastObjJob)
-    (parallelism : Nat := 8) (log : String → IO Unit) : IO (Except CliError FastObjOutcome) := do
+    (parallelism? : Option Nat := none) (log : String → IO Unit) : IO (Except CliError FastObjOutcome) := do
+  let (parallelism, budgetSource, memHeadroomHintMiB) ←
+    match ← resolveExplicitOrCommonWorkers parallelism? "emcc-parallelism" with
+    | .ok r => pure r
+    | .error msg => return .error (.toolError msg)
   let _ ← ensureWarmEmCache
   IO.FS.createDirAll cacheDir
   let rtRoot ← runtimeCacheRoot
@@ -354,33 +528,45 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
   let mut pending : Array (Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) := #[]
   let mut preFailures : Array Diag := #[]
   if !needPreprocess.isEmpty then
-    let preResults ← Toolchain.withCompileLocks do
-      let mut acc : Array (Except IO.Error (Toolchain.RunEmResult × System.FilePath)) := #[]
-      let mut i := 0
-      while i < needPreprocess.size do
-        let batch := needPreprocess.extract i (min (i + parallelism) needPreprocess.size)
-        let mut tasks : Array (Task (Except IO.Error (Toolchain.RunEmResult × System.FilePath))) := #[]
-        for (idx, j, _, _) in batch do
+    let preBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        parallelism needPreprocess "emcc-parallelism" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    let preSettled ← Toolchain.withCompileLocks do
+      let mut acc : Array ((Nat × FastObjJob × String × String) × Except IO.Error (Toolchain.RunEmResult × System.FilePath)) := #[]
+      for batch in preBatches do
+        let settled ← runBatchSettled batch fun (idx, j, _, _) => do
           let scratch := cacheDir / s!".preprocess-{pid}-{idx}.i"
-          let t ← IO.asTask (prio := .dedicated) do
-            let r ← Toolchain.runEmUnlocked Toolchain.emccBin (j.flags ++ #["-E", j.src.toString, "-o", scratch.toString])
-            pure (r, scratch)
-          tasks := tasks.push t
-        for t in tasks do
-          acc := acc.push (← IO.wait t)
-        i := i + parallelism
+          let r ← Toolchain.runEmUnlocked Toolchain.emccBin (j.flags ++ #["-E", j.src.toString, "-o", scratch.toString])
+          pure (r, scratch)
+        let mut batchFailed := false
+        for item in settled do
+          acc := acc.push item
+          match item.2 with
+          | .error _ => batchFailed := true
+          | .ok (r, _) => if r.exitCode != 0 then batchFailed := true
+        -- Every task in `batch` has settled above; do not launch the next batch after failure.
+        if batchFailed then
+          break
       pure acc
 
-    for k in [0:needPreprocess.size] do
-      let (idx, j, srcSha, fKey) := needPreprocess[k]!
-      match preResults[k]? with
-      | some (.ok (pre, scratch)) =>
+    let mut anyPreFailed := false
+    for (_, res) in preSettled do
+      match res with
+      | .error _ => anyPreFailed := true
+      | .ok (pre, _) => if pre.exitCode != 0 then anyPreFailed := true
+
+    for ((idx, j, srcSha, fKey), res) in preSettled do
+      match res with
+      | .ok (pre, scratch) =>
         if pre.exitCode != 0 then
-          if ← scratch.pathExists then IO.FS.removeFile scratch
+          if ← scratch.pathExists then try IO.FS.removeFile scratch catch _ => pure ()
           preFailures := preFailures.push {
             file := j.src.toString, line := 1, col := 1,
             message := "emcc preprocessing failed: " ++ tailStr pre.stderr 3000, code := "emcc-preprocess"
           }
+        else if anyPreFailed then
+          if ← scratch.pathExists then try IO.FS.removeFile scratch catch _ => pure ()
         else
           let prepSha ← Ffi.sha256File scratch.toString
           if (← Ffi.sha256File j.src.toString) != srcSha then
@@ -434,10 +620,8 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
                 IO.FS.rename scratch prepared
               objs := objs.set! idx oPath
               pending := pending.push (idx, j, srcSha, fKey, prepSha, oKey, oPath, hdrs)
-      | some (.error e) =>
+      | .error e =>
         preFailures := preFailures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc preprocess worker error: {e}", code := "emcc-preprocess" }
-      | none =>
-        preFailures := preFailures.push { file := j.src.toString, line := 1, col := 1, message := "emcc preprocess worker missing result", code := "emcc-preprocess" }
 
   if !preFailures.isEmpty then
     return .error (.buildFailed preFailures "emcc")
@@ -445,47 +629,59 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
   let mut batches : Nat := 0
   let mut failures : Array Diag := #[]
   if !pending.isEmpty then
-    let results ← Toolchain.withCompileLocks do
-      let mut acc : Array (Except IO.Error Toolchain.RunEmResult) := #[]
-      let mut i := 0
-      while i < pending.size do
-        let batch := pending.extract i (min (i + parallelism) pending.size)
-        let mut tasks : Array (Task (Except IO.Error Toolchain.RunEmResult)) := #[]
-        for (_, j, _, _, prepSha, oKey, oPath, _) in batch do
+    let compileBatches ← match LeanScheduler.partitionJobsChecked LeanScheduler.defaultWorkerBudgetPolicy
+        parallelism pending "emcc-parallelism" with
+      | .ok bs => pure bs
+      | .error err => return .error (.toolError err.toMessage)
+    let (compileSettled, executedBatches, anyCompileFailed) ← Toolchain.withCompileLocks do
+      let mut acc : Array ((Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) × Except IO.Error (Toolchain.RunEmResult × System.FilePath × String)) := #[]
+      let mut ranBatches : Nat := 0
+      let mut failedAny := false
+      for batch in compileBatches do
+        ranBatches := ranBatches + 1
+        let settled ← runBatchSettled batch fun (_, j, _, _, prepSha, oKey, oPath, _) => do
           let tmp : System.FilePath := oPath.toString ++ s!".tmp-{pid}-{strTake oKey 8}"
-          let t ← IO.asTask (prio := .dedicated) do
-            let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedFlagsOnly j.flags ++ #["-c", (cacheDir / (oKey ++ ".i")).toString, "-o", tmp.toString])
-            if r.exitCode == 0 then
-              if (← Ffi.sha256File (cacheDir / (oKey ++ ".i")).toString) != prepSha then
-                IO.FS.removeFile tmp
-                throw <| IO.userError "Preprocessed input changed during compilation"
-              let outputSha ← Ffi.sha256File tmp.toString
-              IO.FS.rename tmp oPath
-              let man := cacheDir / (oKey ++ ".o.sha256")
-              let manTmp := System.FilePath.mk (man.toString ++ s!".tmp-{pid}")
-              IO.FS.writeFile manTmp (outputSha ++ "\n")
-              IO.FS.rename manTmp man
-            else if ← tmp.pathExists then
-              IO.FS.removeFile tmp
-            pure r
-          tasks := tasks.push t
-        for t in tasks do
-          acc := acc.push (← IO.wait t)
-        i := i + parallelism
-      pure acc
-    batches := (pending.size + parallelism - 1) / parallelism
-    for k in [0:pending.size] do
-      let (_, j, srcSha, fKey, prepSha, oKey, oPath, hdrs) := pending[k]!
-      match results[k]? with
-      | some (.ok r) =>
+          let r ← Toolchain.runEmUnlocked Toolchain.emccBin (preprocessedFlagsOnly j.flags ++ #["-c", (cacheDir / (oKey ++ ".i")).toString, "-o", tmp.toString])
+          if r.exitCode == 0 then
+            if (← Ffi.sha256File (cacheDir / (oKey ++ ".i")).toString) != prepSha then
+              if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+              throw <| IO.userError "Preprocessed input changed during compilation"
+            let outputSha ← Ffi.sha256File tmp.toString
+            pure (r, tmp, outputSha)
+          else
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+            pure (r, tmp, "")
+        let mut batchFailed := false
+        for item in settled do
+          acc := acc.push item
+          match item.2 with
+          | .error _ => batchFailed := true
+          | .ok (r, _, _) => if r.exitCode != 0 then batchFailed := true
+        -- Every task in `batch` has settled above; do not launch the next batch after failure.
+        if batchFailed then
+          failedAny := true
+          break
+      if failedAny then
+        for (_, res) in acc do
+          if let .ok (_, tmp, _) := res then
+            if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
+      pure (acc, ranBatches, failedAny)
+    batches := executedBatches
+    for ((_, j, srcSha, fKey, prepSha, oKey, oPath, hdrs), res) in compileSettled do
+      match res with
+      | .ok (r, tmp, outputSha) =>
         if r.exitCode != 0 then
           failures := failures.push {
             file := j.src.toString, line := 1, col := 1,
             message := s!"emcc failed (exit {r.exitCode}) for {j.name}: " ++ tailStr r.stderr 3000, code := "emcc"
           }
-        else
-          let oSha ← Ffi.sha256File oPath.toString
-          writeFastDepManifest cacheDir fKey oKey prepSha oSha hdrs
+        else if !anyCompileFailed then
+          IO.FS.rename tmp oPath
+          let man := cacheDir / (oKey ++ ".o.sha256")
+          let manTmp := System.FilePath.mk (man.toString ++ s!".tmp-{pid}")
+          IO.FS.writeFile manTmp (outputSha ++ "\n")
+          IO.FS.rename manTmp man
+          writeFastDepManifest cacheDir fKey oKey prepSha outputSha hdrs
           if !disableShared then
             let sO := sharedObjDir / (oKey ++ ".o")
             if !(← sO.pathExists) then
@@ -493,8 +689,8 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
               try
                 Toolchain.copyFileVerified oPath sTmp
                 IO.FS.rename sTmp sO
-                IO.FS.writeFile (sharedObjDir / (oKey ++ ".o.sha256")) (oSha ++ "\n")
-                writeFastDepManifest sharedObjDir fKey oKey prepSha oSha hdrs
+                IO.FS.writeFile (sharedObjDir / (oKey ++ ".o.sha256")) (outputSha ++ "\n")
+                writeFastDepManifest sharedObjDir fKey oKey prepSha outputSha hdrs
               catch _ =>
                 if ← sTmp.pathExists then try IO.FS.removeFile sTmp catch _ => pure ()
           let secJson : Lean.Json := match Lean.JsonNumber.fromFloat? r.seconds with
@@ -502,12 +698,10 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
           rows := rows.push (j.name, Lean.Json.mkObj [
             ("src_sha256", .str srcSha), ("preprocessed_sha256", .str prepSha),
             ("key", .str oKey), ("cached", .bool false),
-            ("out_sha256", .str oSha), ("seconds", secJson)])
+            ("out_sha256", .str outputSha), ("seconds", secJson)])
           log s!"  emcc {j.name} {r.seconds}s"
-      | some (.error e) =>
+      | .error e =>
         failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker error for {j.name}: {e}", code := "emcc" }
-      | none =>
-        failures := failures.push { file := j.src.toString, line := 1, col := 1, message := s!"emcc worker for {j.name} produced no result", code := "emcc" }
 
   let t1 ← Ffi.nowMs
   if !failures.isEmpty then
@@ -529,6 +723,9 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
     ("shared_hits", .num sharedHits),
     ("misses", .num misses),
     ("parallelism", .num parallelism),
+    ("worker_budget", .num parallelism),
+    ("worker_budget_source", .str budgetSource),
+    ("memory_headroom_hint_mib", match memHeadroomHintMiB with | some m => .num m | none => .null),
     ("batches", .num batches),
     ("locks", .arr (Toolchain.locks.map Lean.Json.str)),
     ("compile_seconds", compileSecsJson),
@@ -536,346 +733,2220 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
   ]
   return .ok { objects := objs, hits, misses, fastHits, sharedHits, json }
 
-/-! ## Sound Link-Time `Init` / `Std` / `Closure` Initializer Tree-Shaker -/
+/-! ## Verified Descriptor-Driven Initializer Admission (`symgraph/4` + `init-desc/1` + `stub/3` + VD-NFIE) -/
 
-structure SymGraph where
-  objTag : Std.HashMap String String := {}
-  defs : Std.HashMap String (Array String) := {}
-  undefs : Std.HashMap String (Array String) := {}
+/-! ### Pure Lexicographic & Bijective Escape Codec (Cache Key Preimage Injectivity) -/
 
-private def isModInitSym (s : String) : Bool :=
-  s.startsWith "initialize_" || s.startsWith "runtime_initialize_" ||
-  s.startsWith "builtin_initialize_" || s.startsWith "meta_initialize_"
+def charListLt : List Char → List Char → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs =>
+    if a.toNat == b.toNat then charListLt as bs
+    else Nat.blt a.toNat b.toNat
 
-private def parseNmPosixSinglePass (tag : String) (nmOut : String) (g0 : SymGraph) : SymGraph := Id.run do
-  let mut g := g0
-  let mut cur : String := ""
-  let mut idx : Nat := 0
-  for line in nmOut.splitOn "\n" do
-    if line.endsWith ":" then
-      let mem := strTake line (line.length - 1)
-      idx := idx + 1
-      cur := s!"{tag}#{idx}:{mem}"
-      if !g.objTag.contains cur then
-        g := { g with objTag := g.objTag.insert cur tag }
+def strCodepointLt (a b : String) : Bool :=
+  charListLt a.toList b.toList
+
+theorem charListLt_irrefl (xs : List Char) : charListLt xs xs = false := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [charListLt, ih]
+
+theorem strCodepointLt_irrefl (s : String) : strCodepointLt s s = false :=
+  charListLt_irrefl s.toList
+
+private theorem string_eq_of_toList_eq {a b : String} (h : a.toList = b.toList) : a = b := by
+  have h1 := congrArg String.ofList h
+  rw [String.ofList_toList, String.ofList_toList] at h1
+  exact h1
+
+def escapeChar (c : Char) : List Char :=
+  if c == '\\' then ['\\', '\\']
+  else if c == '\t' then ['\\', 't']
+  else if c == '\n' then ['\\', 'n']
+  else if c == '\r' then ['\\', 'r']
+  else if c == '\x00' then ['\\', '0']
+  else [c]
+
+def escapeChars : List Char → List Char
+  | [] => []
+  | c :: cs => escapeChar c ++ escapeChars cs
+
+def unescapeChars : List Char → Option (List Char)
+  | [] => some []
+  | c :: rest =>
+    if c == '\\' then
+      match rest with
+      | 't' :: tail => (unescapeChars tail).map ('\t' :: ·)
+      | 'n' :: tail => (unescapeChars tail).map ('\n' :: ·)
+      | 'r' :: tail => (unescapeChars tail).map ('\r' :: ·)
+      | '0' :: tail => (unescapeChars tail).map ('\x00' :: ·)
+      | '\\' :: tail => (unescapeChars tail).map ('\\' :: ·)
+      | _ => none
+    else if c == '\t' || c == '\n' || c == '\r' || c == '\x00' then
+      none
     else
-      let t := strTrimStart line
-      if !t.isEmpty then
-        if cur.isEmpty then
-          idx := idx + 1
-          cur := s!"{tag}#{idx}:single"
-          g := { g with objTag := g.objTag.insert cur tag }
-        let sym := strTakeWhile t (fun c => c != ' ' && c != '\t')
-        let rest := strTrimStart (strDrop t sym.length)
-        let symType := strTakeWhile rest (fun c => c != ' ' && c != '\t')
-        if !sym.isEmpty && !symType.isEmpty then
-          if symType == "U" || symType == "u" || symType == "w" then
-            let prev := g.undefs.getD cur #[]
-            g := { g with undefs := g.undefs.insert cur (prev.push sym) }
-          else
-            let prev := g.defs.getD cur #[]
-            g := { g with defs := g.defs.insert cur (prev.push sym) }
-  return g
+      (unescapeChars rest).map (c :: ·)
 
-def scanPathsWithNm (nmBin : System.FilePath) (envVars : Array (String × Option String))
-    (tag : String) (paths : Array System.FilePath) (g0 : SymGraph) : IO SymGraph := do
-  if paths.isEmpty then return g0
-  let pArgs := paths.map (·.toString)
-  let r ← IO.Process.output { cmd := nmBin.toString, args := #["-g", "-P"] ++ pArgs, env := envVars }
-  if r.exitCode != 0 then
-    throw <| IO.userError s!"{nmBin} -g -P failed ({tag}): {tailStr r.stderr 1000}"
-  pure (parseNmPosixSinglePass tag r.stdout g0)
+def escapeField (s : String) : String :=
+  String.ofList (escapeChars s.toList)
 
-private def serializeSymGraph (g : SymGraph) : String := Id.run do
-  let mut lines : Array String := #["lakeport-symgraph/2"]
-  for (obj, tag) in g.objTag.toArray do
-    lines := lines.push s!"O\t{tag}\t{obj}"
-    for s in g.defs.getD obj #[] do
-      lines := lines.push s!"D\t{obj}\t{s}"
-    for s in g.undefs.getD obj #[] do
-      lines := lines.push s!"U\t{obj}\t{s}"
-  return "\n".intercalate lines.toList ++ "\n"
+def unescapeField (s : String) : Option String :=
+  (unescapeChars s.toList).map String.ofList
 
-private def deserializeSymGraph (raw : String) : Option SymGraph := Id.run do
-  let lines := raw.splitOn "\n"
-  if lines.head? != some "lakeport-symgraph/2" then return none
-  let mut g : SymGraph := {}
-  for line in lines.drop 1 do
-    if line.isEmpty then continue
-    let parts := line.splitOn "\t"
-    match parts with
-    | ["O", tag, obj] =>
-      g := { g with objTag := g.objTag.insert obj tag }
-    | ["D", obj, sym] =>
-      g := { g with defs := g.defs.insert obj ((g.defs.getD obj #[]).push sym) }
-    | ["U", obj, sym] =>
-      g := { g with undefs := g.undefs.insert obj ((g.undefs.getD obj #[]).push sym) }
-    | _ => pure ()
-  return some g
+theorem unescapeChars_escapeChars (cs : List Char) :
+    unescapeChars (escapeChars cs) = some cs := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    by_cases h1 : c = '\\'
+    · subst h1
+      change (unescapeChars (escapeChars cs)).map ('\\' :: ·) = some ('\\' :: cs)
+      rw [ih]; rfl
+    · by_cases h2 : c = '\t'
+      · subst h2
+        change (unescapeChars (escapeChars cs)).map ('\t' :: ·) = some ('\t' :: cs)
+        rw [ih]; rfl
+      · by_cases h3 : c = '\n'
+        · subst h3
+          change (unescapeChars (escapeChars cs)).map ('\n' :: ·) = some ('\n' :: cs)
+          rw [ih]; rfl
+        · by_cases h4 : c = '\r'
+          · subst h4
+            change (unescapeChars (escapeChars cs)).map ('\r' :: ·) = some ('\r' :: cs)
+            rw [ih]; rfl
+          · by_cases h5 : c = '\x00'
+            · subst h5
+              change (unescapeChars (escapeChars cs)).map ('\x00' :: ·) = some ('\x00' :: cs)
+              rw [ih]; rfl
+            · have hb1 : (c == '\\') = false := beq_false_of_ne h1
+              have hb2 : (c == '\t') = false := beq_false_of_ne h2
+              have hb3 : (c == '\n') = false := beq_false_of_ne h3
+              have hb4 : (c == '\r') = false := beq_false_of_ne h4
+              have hb5 : (c == '\x00') = false := beq_false_of_ne h5
+              have hec : escapeChar c = [c] := by simp [escapeChar, hb1, hb2, hb3, hb4, hb5]
+              rw [escapeChars, hec, List.singleton_append]
+              unfold unescapeChars
+              simp [hb1, hb2, hb3, hb4, hb5, ih]
 
-/-- Load or build the persistent content-addressed archive symbol graph for `(closure, Std, Init, leanrt)`.
-    Cached under `~/.cache/lakeport/runtime-cache/symgraph-<sha>.tsv`. -/
-def loadCachedArchiveSymGraph (nmBin : System.FilePath) (envVars : Array (String × Option String))
-    (taggedArchives : Array (String × System.FilePath)) : IO (SymGraph × Bool) := do
-  let root ← runtimeCacheRoot
-  let mut keyParts : Array String := #["symgraph-v3", nmBin.toString]
-  for (tag, p) in taggedArchives do
-    let h ← Ffi.sha256File p.toString
-    keyParts := keyParts.push s!"{tag}={h}"
-  let gHash := strTake (Ffi.sha256Str ("\n".intercalate keyParts.toList)) 24
-  let cacheFile := root / s!"symgraph-{gHash}.tsv"
-  if ← cacheFile.pathExists then
-    let raw ← IO.FS.readFile cacheFile
-    if let some g := deserializeSymGraph raw then
-      return (g, true)
-  let mut g : SymGraph := {}
-  for (tag, p) in taggedArchives do
-    g ← scanPathsWithNm nmBin envVars tag #[p] g
-  let pid ← IO.Process.getPID
-  let tmp := System.FilePath.mk (cacheFile.toString ++ s!".tmp-{pid}")
-  IO.FS.writeFile tmp (serializeSymGraph g)
-  IO.FS.rename tmp cacheFile
-  return (g, false)
+theorem unescapeField_escapeField (s : String) :
+    unescapeField (escapeField s) = some s := by
+  unfold unescapeField escapeField
+  rw [String.toList_ofList, unescapeChars_escapeChars]
+  simp [String.ofList_toList]
 
-structure TreeshakePlan where
-  cSource : String
-  liveInit : Nat
-  totalInit : Nat
-  liveStd : Nat
-  totalStd : Nat
-  liveClosure : Nat
-  totalClosure : Nat
-  deadStubCount : Nat
-  liveInitCallCount : Nat
-  deriving Inhabited
+theorem escapeChars_injective {a b : List Char} (h : escapeChars a = escapeChars b) : a = b := by
+  have h1 := congrArg unescapeChars h
+  rw [unescapeChars_escapeChars, unescapeChars_escapeChars] at h1
+  injection h1
 
-/-- Compute the sound `Init` + `Std` + `Closure` initializer tree-shaking C source from `appObjs`
-    and the archive symbol graph. Mandatory runtime core (`Init_Core`, `Init_Prelude`, `Init_System_IO`)
-    is always retained; every live module's initializer is still executed (idempotently) in dependency
-    order through dead aggregators; dead modules' initializers become 1-line no-op stubs so the linker
-    never pulls dead `.o` files out of `libInit.a`, `libStd.a`, or `libComponentEntry2Closure.a`. -/
-def computeTreeshakePlan (g : SymGraph) : TreeshakePlan := Id.run do
-  -- Map defined symbol -> defining object (prefer app > closure > Std > Init > leanrt)
-  let mut symToObj : Std.HashMap String String := {}
-  for prioTag in #["leanrt", "Init", "Std", "closure", "app"] do
-    for (obj, tag) in g.objTag.toArray do
-      if tag == prioTag then
-        for s in g.defs.getD obj #[] do
-          symToObj := symToObj.insert s obj
+theorem escapeField_injective {a b : String} (h : escapeField a = escapeField b) : a = b := by
+  have h1 := congrArg unescapeField h
+  rw [unescapeField_escapeField, unescapeField_escapeField] at h1
+  injection h1
 
-  -- Seed live set with all app objects + mandatory core Init objects
-  let mut live : Std.HashSet String := {}
-  let mut queue : Array String := #[]
-  for (obj, tag) in g.objTag.toArray do
-    let oDefs := g.defs.getD obj #[]
-    let isMandatoryCore :=
-      tag == "Init" &&
-      ((obj.splitOn "Init_Core.").length > 1 ||
-       (obj.splitOn "Init_Prelude.").length > 1 ||
-       (obj.splitOn "Init_System_IO.").length > 1 ||
-       oDefs.contains "initialize_Init_Core" ||
-       oDefs.contains "initialize_Init_Prelude" ||
-       oDefs.contains "initialize_Init_System_IO")
-    if tag == "app" || isMandatoryCore then
-      if !live.contains obj then
-        live := live.insert obj
-        queue := queue.push obj
+theorem escapeChar_no_delim (c d : Char)
+    (hd : d = '\t' ∨ d = '\n' ∨ d = '\r' ∨ d = '\x00') :
+    d ∉ escapeChar c := by
+  by_cases h1 : c = '\\'
+  · subst h1; rcases hd with rfl | rfl | rfl | rfl <;> decide
+  · by_cases h2 : c = '\t'
+    · subst h2; rcases hd with rfl | rfl | rfl | rfl <;> decide
+    · by_cases h3 : c = '\n'
+      · subst h3; rcases hd with rfl | rfl | rfl | rfl <;> decide
+      · by_cases h4 : c = '\r'
+        · subst h4; rcases hd with rfl | rfl | rfl | rfl <;> decide
+        · by_cases h5 : c = '\x00'
+          · subst h5; rcases hd with rfl | rfl | rfl | rfl <;> decide
+          · have hb1 : (c == '\\') = false := beq_false_of_ne h1
+            have hb2 : (c == '\t') = false := beq_false_of_ne h2
+            have hb3 : (c == '\n') = false := beq_false_of_ne h3
+            have hb4 : (c == '\r') = false := beq_false_of_ne h4
+            have hb5 : (c == '\x00') = false := beq_false_of_ne h5
+            simp [escapeChar, hb1, hb2, hb3, hb4, hb5]
+            rcases hd with rfl | rfl | rfl | rfl
+            · intro heq; exact h2 heq.symm
+            · intro heq; exact h3 heq.symm
+            · intro heq; exact h4 heq.symm
+            · intro heq; exact h5 heq.symm
 
-  -- BFS over non-initializer symbol references
-  let mut qHead : Nat := 0
-  while qHead < queue.size do
-    let o := queue[qHead]!
-    qHead := qHead + 1
-    for u in g.undefs.getD o #[] do
-      if isModInitSym u then continue
-      if let some t := symToObj.get? u then
-        if !live.contains t then
-          live := live.insert t
-          queue := queue.push t
+theorem escapeChars_no_delim (cs : List Char) (d : Char)
+    (hd : d = '\t' ∨ d = '\n' ∨ d = '\r' ∨ d = '\x00') :
+    d ∉ escapeChars cs := by
+  induction cs with
+  | nil => simp [escapeChars]
+  | cons c cs ih =>
+    unfold escapeChars
+    intro hmem
+    rw [List.mem_append] at hmem
+    rcases hmem with hhead | htail
+    · exact escapeChar_no_delim c d hd hhead
+    · exact ih htail
 
-  -- Build init-call edges across Init, Std, closure AND partition live vs dead initializers
-  let mut initEdges : Std.HashMap String (Array String) := {}
-  let mut liveInitSet : Std.HashSet String := {}
-  let mut liveInitList : Array String := #[]
-  let mut liveStdList : Array String := #[]
-  let mut deadInits : Std.HashSet String := {}
-  let mut totalInit : Nat := 0; let mut liveInitCnt : Nat := 0
-  let mut totalStd : Nat := 0; let mut liveStdCnt : Nat := 0
-  let mut totalClosure : Nat := 0; let mut liveClosureCnt : Nat := 0
-
-  for (obj, tag) in g.objTag.toArray do
-    if tag != "Init" && tag != "Std" && tag != "closure" then continue
-    let isLive := live.contains obj
-    if tag == "Init" then totalInit := totalInit + 1; if isLive then liveInitCnt := liveInitCnt + 1
-    else if tag == "Std" then totalStd := totalStd + 1; if isLive then liveStdCnt := liveStdCnt + 1
-    else if tag == "closure" then totalClosure := totalClosure + 1; if isLive then liveClosureCnt := liveClosureCnt + 1
-
-    let oDefs := g.defs.getD obj #[]
-    let oUndefs := g.undefs.getD obj #[]
-    let mut calledInits : Array String := #[]
-    for u in oUndefs do
-      if u.startsWith "initialize_" then
-        calledInits := calledInits.push u
-    for s in oDefs do
-      if isModInitSym s then
-        if isLive then
-          if s.startsWith "initialize_" then
-            if !liveInitSet.contains s then
-              liveInitSet := liveInitSet.insert s
-              if tag == "Init" then liveInitList := liveInitList.push s
-              else if tag == "Std" then liveStdList := liveStdList.push s
-        else
-          deadInits := deadInits.insert s
-        if s.startsWith "initialize_" && !calledInits.isEmpty then
-          initEdges := initEdges.insert s calledInits
-
-  liveInitList := Toolchain.sortByteOrder liveInitList
-  liveStdList := Toolchain.sortByteOrder liveStdList
-
-  -- Collect dead initializers referenced directly by any live object (these may need forwarding
-  -- to transitively reachable live initializers through dead aggregator modules!)
-  let mut refdDeadByLive : Std.HashSet String := {}
-  for o in queue do
-    for u in g.undefs.getD o #[] do
-      if deadInits.contains u then
-        refdDeadByLive := refdDeadByLive.insert u
-  -- Always include initialize_Init and initialize_Std if dead
-  if deadInits.contains "initialize_Init" then refdDeadByLive := refdDeadByLive.insert "initialize_Init"
-  if deadInits.contains "initialize_Std" then refdDeadByLive := refdDeadByLive.insert "initialize_Std"
-
-  let deadSorted := Toolchain.sortByteOrder deadInits.toArray
-  let mut allForwardedLive : Std.HashSet String := {}
-  let mut bodyLines : Array String := #[]
-
-  for d in deadSorted do
-    if refdDeadByLive.contains d && d.startsWith "initialize_" then
-      -- Iterative DFS through dead aggregators to find all reachable live initializers
-      let mut vis : Std.HashSet String := {}
-      let mut stack : Array String := #[d]
-      let mut targets : Array String := #[]
-      while !stack.isEmpty do
-        let u := stack.back!
-        stack := stack.pop
-        if vis.contains u then continue
-        vis := vis.insert u
-        for v in Toolchain.sortByteOrder (initEdges.getD u #[]) do
-          if liveInitSet.contains v then
-            if !vis.contains v then
-              vis := vis.insert v
-              targets := targets.push v
-          else if deadInits.contains v && !vis.contains v then
-            stack := stack.push v
-      if d == "initialize_Init" then
-        for s in liveInitList do
-          if !targets.contains s then targets := targets.push s
-      else if d == "initialize_Std" then
-        for s in liveStdList do
-          if !targets.contains s then targets := targets.push s
-      for t in targets do allForwardedLive := allForwardedLive.insert t
-      if targets.isEmpty then
-        bodyLines := bodyLines.push s!"lean_object* {d}(uint8_t builtin) \{ return lp_ts_noop(builtin); }"
-      else
-        bodyLines := bodyLines.push s!"static uint8_t _G_lpts_{d} = 0;"
-        bodyLines := bodyLines.push s!"lean_object* {d}(uint8_t builtin) \{"
-        bodyLines := bodyLines.push s!"  lean_object* res;"
-        bodyLines := bodyLines.push s!"  if (_G_lpts_{d}) return lean_io_result_mk_ok(lean_box(0));"
-        bodyLines := bodyLines.push s!"  _G_lpts_{d} = 1;"
-        for t in targets do
-          bodyLines := bodyLines.push s!"  res = {t}(builtin); if (lean_io_result_is_error(res)) return res; lean_dec_ref(res);"
-        bodyLines := bodyLines.push "  return lean_io_result_mk_ok(lean_box(0));"
-        bodyLines := bodyLines.push "}"
+def splitUntilChar (delim : Char) : List Char → Option (List Char × List Char)
+  | [] => none
+  | c :: cs =>
+    if c == delim then some ([], cs)
     else
-      -- Unreferenced or non-aggregator dead initializer: pure 1-line no-op stub so even if
-      -- another archive member's initializer references it, the dead object is never pulled in.
-      bodyLines := bodyLines.push s!"lean_object* {d}(uint8_t builtin) \{ return lp_ts_noop(builtin); }"
+      match splitUntilChar delim cs with
+      | some (pfx, rest) => some (c :: pfx, rest)
+      | none => none
 
-  let mut headerLines : Array String := #[
-    "/* Generated by LakeportCli.WasmCache initializer tree-shaker (sound live-closure subset). */",
-    "#include <lean/lean.h>",
-    "static inline lean_object* lp_ts_noop(uint8_t builtin) { (void)builtin; return lean_io_result_mk_ok(lean_box(0)); }"
+theorem splitUntilChar_append (delim : Char) (xs ys : List Char) (hno : delim ∉ xs) :
+    splitUntilChar delim (xs ++ delim :: ys) = some (xs, ys) := by
+  induction xs with
+  | nil => simp [splitUntilChar]
+  | cons x xs ih =>
+    have hx : x ≠ delim := fun heq => hno (by rw [heq]; exact List.Mem.head _)
+    have hxs : delim ∉ xs := fun hmem => hno (List.Mem.tail _ hmem)
+    have hxb : (x == delim) = false := beq_false_of_ne hx
+    simp [splitUntilChar, hxb, ih hxs]
+
+def encodeKeyPairChars (k v : String) : List Char :=
+  escapeChars k.toList ++ ['\t'] ++ escapeChars v.toList ++ ['\n']
+
+def encodeKeyFieldsChars : List (String × String) → List Char
+  | [] => []
+  | (k, v) :: rest => encodeKeyPairChars k v ++ encodeKeyFieldsChars rest
+
+/-- Canonical unambiguous preimage string hashed with SHA-256 for cache keys. -/
+def encodeKeyFields (fields : List (String × String)) : String :=
+  String.ofList (encodeKeyFieldsChars fields)
+
+theorem encodeKeyPairChars_split (k v : String) (tail : List Char) :
+    splitUntilChar '\n' (encodeKeyPairChars k v ++ tail) =
+      some (escapeChars k.toList ++ '\t' :: escapeChars v.toList, tail) := by
+  have hno1 : '\n' ∉ escapeChars k.toList := escapeChars_no_delim k.toList '\n' (Or.inr (Or.inl rfl))
+  have hno2 : '\n' ∉ escapeChars v.toList := escapeChars_no_delim v.toList '\n' (Or.inr (Or.inl rfl))
+  have hnoPair : '\n' ∉ (escapeChars k.toList ++ '\t' :: escapeChars v.toList) := by
+    intro hmem
+    rw [List.mem_append] at hmem
+    rcases hmem with hk | hv
+    · exact hno1 hk
+    · cases hv with
+      | tail _ hv' => exact hno2 hv'
+  have hassoc : encodeKeyPairChars k v ++ tail =
+      (escapeChars k.toList ++ '\t' :: escapeChars v.toList) ++ '\n' :: tail := by
+    simp [encodeKeyPairChars, List.append_assoc]
+  rw [hassoc]
+  exact splitUntilChar_append '\n' (escapeChars k.toList ++ '\t' :: escapeChars v.toList) tail hnoPair
+
+theorem encodeKeyFieldsChars_injective (xs ys : List (String × String))
+    (h : encodeKeyFieldsChars xs = encodeKeyFieldsChars ys) : xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons q ys' =>
+      have hs := congrArg (splitUntilChar '\n') h
+      simp only [encodeKeyFieldsChars] at hs
+      rw [encodeKeyPairChars_split] at hs
+      simp [splitUntilChar] at hs
+  | cons p xs' ih =>
+    cases ys with
+    | nil =>
+      have hs := congrArg (splitUntilChar '\n') h
+      simp only [encodeKeyFieldsChars] at hs
+      rw [encodeKeyPairChars_split] at hs
+      simp [splitUntilChar] at hs
+    | cons q ys' =>
+      have hs := congrArg (splitUntilChar '\n') h
+      simp only [encodeKeyFieldsChars] at hs
+      rw [encodeKeyPairChars_split, encodeKeyPairChars_split] at hs
+      injection hs with hpair_tail
+      injection hpair_tail with hpair htail
+      have htab := congrArg (splitUntilChar '\t') hpair
+      rw [splitUntilChar_append '\t' (escapeChars p.1.toList) (escapeChars p.2.toList)
+            (escapeChars_no_delim p.1.toList '\t' (Or.inl rfl)),
+          splitUntilChar_append '\t' (escapeChars q.1.toList) (escapeChars q.2.toList)
+            (escapeChars_no_delim q.1.toList '\t' (Or.inl rfl))] at htab
+      injection htab with hkv
+      injection hkv with hk hv
+      have hkEq : p.1 = q.1 := string_eq_of_toList_eq (escapeChars_injective hk)
+      have hvEq : p.2 = q.2 := string_eq_of_toList_eq (escapeChars_injective hv)
+      have hpq : p = q := by
+        cases p; cases q; simp only at hkEq hvEq; subst hkEq; subst hvEq; rfl
+      have hrest : xs' = ys' := ih ys' htail
+      subst hpq; subst hrest; rfl
+
+theorem encodeKeyFields_injective (xs ys : List (String × String))
+    (h : encodeKeyFields xs = encodeKeyFields ys) : xs = ys := by
+  unfold encodeKeyFields at h
+  have hl := congrArg String.toList h
+  rw [String.toList_ofList, String.toList_ofList] at hl
+  exact encodeKeyFieldsChars_injective xs ys hl
+
+private theorem tagList_append_sentinel_inj (tag sentinel : String) (hne : tag ≠ sentinel)
+    (xs ys : List String) (tx ty : List (String × String))
+    (h : xs.map (fun v => (tag, v)) ++ (sentinel, "") :: tx =
+         ys.map (fun v => (tag, v)) ++ (sentinel, "") :: ty) :
+    xs = ys ∧ tx = ty := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil =>
+      simp only [List.map_nil, List.nil_append] at h
+      injection h with _ ht
+      exact ⟨rfl, ht⟩
+    | cons y ys' =>
+      simp only [List.map_nil, List.map_cons, List.nil_append, List.cons_append] at h
+      injection h with hp _
+      injection hp with htag _
+      exact absurd htag.symm hne
+  | cons x xs' ih =>
+    cases ys with
+    | nil =>
+      simp only [List.map_nil, List.map_cons, List.nil_append, List.cons_append] at h
+      injection h with hp _
+      injection hp with htag _
+      exact absurd htag hne
+    | cons y ys' =>
+      simp only [List.map_cons, List.cons_append] at h
+      injection h with hp hrest
+      injection hp with _ hxy
+      have ⟨hxs, ht⟩ := ih ys' hrest
+      subst hxy; subst hxs; exact ⟨rfl, ht⟩
+
+private theorem tagPairs_append_sentinel_inj (kTag vTag sentinel : String) (hne : kTag ≠ sentinel)
+    (xs ys : List (String × String)) (tx ty : List (String × String))
+    (h : (xs.flatMap fun p => [(kTag, p.1), (vTag, p.2)]) ++ (sentinel, "") :: tx =
+         (ys.flatMap fun p => [(kTag, p.1), (vTag, p.2)]) ++ (sentinel, "") :: ty) :
+    xs = ys ∧ tx = ty := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil =>
+      simp only [List.flatMap_nil, List.nil_append] at h
+      injection h with _ ht
+      exact ⟨rfl, ht⟩
+    | cons q ys' =>
+      simp only [List.flatMap_nil, List.flatMap_cons, List.nil_append, List.cons_append] at h
+      injection h with hp _
+      injection hp with htag _
+      exact absurd htag.symm hne
+  | cons p xs' ih =>
+    cases ys with
+    | nil =>
+      simp only [List.flatMap_nil, List.flatMap_cons, List.nil_append, List.cons_append] at h
+      injection h with hp _
+      injection hp with htag _
+      exact absurd htag hne
+    | cons q ys' =>
+      simp only [List.flatMap_cons, List.cons_append, List.nil_append] at h
+      injection h with h1 hrest1
+      injection hrest1 with h2 hrest2
+      injection h1 with _ hk
+      injection h2 with _ hv
+      have hpq : p = q := by
+        cases p; cases q; simp only at hk hv; subst hk; subst hv; rfl
+      have ⟨hxs, ht⟩ := ih ys' hrest2
+      subst hpq; subst hxs; exact ⟨rfl, ht⟩
+
+/-! ### Unified Clean-Environment Isolation & Content-Keyed `symgraph/4` / `stub/3` Keys -/
+
+/-- Strictly allowlisted host loader/toolchain variables preserved under `inheritEnv := false`.
+    Per-invocation scratch `TMPDIR`/`TEMP`/`TMP` is passed to child processes at runtime for
+    scratch isolation but EXCLUDED from semantic cache keys so warm runs hit across tmp dirs. -/
+def cleanEnvPlatformAllowlist : List String := []
+
+def cleanEnvWasmAllowlist : List String :=
+  cleanEnvPlatformAllowlist ++ ["EM_CONFIG", "EM_CACHE", "EMSDK", "EMSDK_NODE", "EMSDK_PYTHON"]
+
+def computeCleanEnvKeyDigest (hashFn : String → String)
+    (cleanHomeId compilerDir : String) (platformVars : List (String × String)) : String :=
+  let fields : List (String × String) :=
+    [("schema", "lakeport-clean-env-boundary/1"),
+     ("inherit_env", "false"),
+     ("lc_all", "C"),
+     ("ccache_disable", "1"),
+     ("clean_home_id", cleanHomeId),
+     ("compiler_dir", compilerDir)] ++
+    (platformVars.flatMap fun (k, v) => [("env_k", k), ("env_v", v)])
+  hashFn (encodeKeyFields fields)
+
+def buildCleanSubprocessEnv (cleanHome scratchTmp compilerDir : System.FilePath)
+    (platformVars : List (String × String)) : Array (String × Option String) :=
+  let base : Array (String × Option String) := #[
+    ("PATH", some s!"{compilerDir}:/usr/bin:/bin"),
+    ("HOME", some cleanHome.toString),
+    ("XDG_CONFIG_HOME", some cleanHome.toString),
+    ("XDG_CACHE_HOME", some cleanHome.toString),
+    ("TMPDIR", some scratchTmp.toString),
+    ("TEMP", some scratchTmp.toString),
+    ("TMP", some scratchTmp.toString),
+    ("LC_ALL", some "C"),
+    ("CCACHE_DISABLE", some "1")
   ]
-  for s in Toolchain.sortByteOrder allForwardedLive.toArray do
-    headerLines := headerLines.push s!"lean_object* {s}(uint8_t builtin);"
+  platformVars.foldl (init := base) fun acc (k, v) => acc.push (k, some v)
 
-  let cSource := "\n".intercalate (headerLines ++ bodyLines).toList ++ "\n"
-  {
-    cSource
-    liveInit := liveInitCnt
-    totalInit
-    liveStd := liveStdCnt
-    totalStd
-    liveClosure := liveClosureCnt
-    totalClosure
-    deadStubCount := deadSorted.size
-    liveInitCallCount := allForwardedLive.size
+/-- Ensure a stable, verified-empty clean-home directory under persistent disk cache
+    (`~/.cache/lakeport/runtime-cache/clean-home-v1`). Never `/dev/shm`; fails closed if
+    any user config files or dotfiles appear inside it. -/
+def ensureVerifiedCleanHome : IO System.FilePath := do
+  let root ← runtimeCacheRoot
+  let cleanHome := root / "clean-home-v1"
+  Toolchain.assertNotDevShm "cleanHome" cleanHome
+  IO.FS.createDirAll cleanHome
+  let entries ← cleanHome.readDir
+  if !entries.isEmpty then
+    throw <| IO.userError s!"cleanHome {cleanHome} is non-empty ({entries.size} entries); refusing polluted clean-home"
+  pure cleanHome
+
+def collectCleanEnvPlatformVars (allowlist : List String) : IO (List (String × String)) := do
+  let mut out : List (String × String) := []
+  for k in allowlist do
+    if let some v ← IO.getEnv k then
+      if !v.isEmpty then
+        out := out ++ [(k, v)]
+  pure out
+
+/-- Acquire a single per-key advisory `flock` lock file for atomic cache publish. -/
+def withCacheKeyLock {α : Type} (lockPath : System.FilePath) (act : IO α)
+    (timeoutSec : Nat := 120) : IO α := do
+  Toolchain.assertNotDevShm "cache key lock" lockPath
+  if timeoutSec == 0 then throw <| IO.userError "cache lock lifetime must be positive"
+  let flockBin : System.FilePath := "/usr/bin/flock"
+  let timeoutBin : System.FilePath := "/usr/bin/timeout"
+  if !(← flockBin.pathExists) || !(← timeoutBin.pathExists) then
+    throw <| IO.userError "cache coordination requires flock and timeout"
+  if let some par := lockPath.parent then IO.FS.createDirAll par
+  Toolchain.assertNotDevShm "cache key lock" lockPath
+  let child ← IO.Process.spawn {
+    cmd := flockBin.toString
+    args := #["-n", lockPath.toString, timeoutBin.toString, toString timeoutSec,
+              "/bin/sh", "-c", "echo LAKEPORT_CACHE_LOCK_HELD; read _lp_rel || true"]
+    stdin := .piped
+    stdout := .piped
+    stderr := .inherit
+  }
+  let killAndWait : IO Unit := do
+    try child.kill catch _ => pure ()
+    let _ ← try child.wait catch _ => pure 0
+  let line ← try child.stdout.getLine catch e => killAndWait; throw e
+  if strTrim line != "LAKEPORT_CACHE_LOCK_HELD" then
+    killAndWait
+    throw <| IO.userError s!"could not acquire cache key lock {lockPath}"
+  let release : IO Unit := do
+    let ok ← try child.stdin.putStrLn "release"; child.stdin.flush; pure true catch _ => pure false
+    if !ok then try child.kill catch _ => pure ()
+    let _ ← try child.wait catch _ => pure 0
+  try
+    let r ← act
+    release
+    pure r
+  catch e =>
+    release
+    throw e
+
+/-- Content-addressed archive descriptor for `lakeport-symgraph/4`.
+    Keyed strictly by `(linkPos, tag, archiveSha256, mode)` — NEVER volatile temp archive paths. -/
+structure ArchiveContentSpec where
+  linkPos       : Nat
+  tag           : String
+  archiveSha256 : String
+  mode          : ArchiveLinkMode := .singlePass
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure SymGraphKeyInputV4 where
+  nmRealPath        : String
+  nmSha256          : String
+  cleanHomeId       : String := defaultCleanHomeId
+  cleanEnvKeyDigest : String
+  archives          : List ArchiveContentSpec
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def symGraphKeyFieldsV4 (k : SymGraphKeyInputV4) : List (String × String) :=
+  [("schema", symGraphKeySchemaV4),
+   ("nm_real_path", k.nmRealPath),
+   ("nm_sha256", k.nmSha256),
+   ("clean_home_id", k.cleanHomeId),
+   ("clean_env_key_digest", k.cleanEnvKeyDigest)] ++
+  (k.archives.flatMap fun a =>
+    [("arch_pos", toString a.linkPos),
+     ("arch_tag", a.tag),
+     ("arch_sha256", a.archiveSha256),
+     ("arch_mode", a.mode.toTag)]) ++
+  [("end_archives", "")]
+
+def encodeSymGraphKeyV4Preimage (k : SymGraphKeyInputV4) : String :=
+  encodeKeyFields (symGraphKeyFieldsV4 k)
+
+def computeSymGraphKeyV4 (hashFn : String → String) (k : SymGraphKeyInputV4) : String :=
+  hashFn (encodeSymGraphKeyV4Preimage k)
+
+private theorem toString_nat_injective {a b : Nat} (h : toString a = toString b) : a = b := by
+  have hr : a.repr = b.repr := by
+    rw [← Nat.toString_eq_repr, ← Nat.toString_eq_repr]
+    exact h
+  have hd : Nat.toDigits 10 a = Nat.toDigits 10 b := by
+    rw [← Nat.toList_repr, ← Nat.toList_repr, hr]
+  have hv := congrArg (fun ds => Nat.ofDigitChars 10 ds 0) hd
+  rw [Nat.ofDigitChars_ten_toDigits, Nat.ofDigitChars_ten_toDigits] at hv
+  exact hv
+
+private theorem archiveLinkMode_toTag_injective {a b : ArchiveLinkMode} (h : a.toTag = b.toTag) : a = b := by
+  cases a <;> cases b <;> simp_all [ArchiveLinkMode.toTag]
+
+private theorem tagArchivesV4_append_sentinel_inj (xs ys : List ArchiveContentSpec)
+    (tx ty : List (String × String))
+    (h : (xs.flatMap fun a => [("arch_pos", toString a.linkPos), ("arch_tag", a.tag),
+                               ("arch_sha256", a.archiveSha256), ("arch_mode", a.mode.toTag)]) ++
+         ("end_archives", "") :: tx =
+         (ys.flatMap fun a => [("arch_pos", toString a.linkPos), ("arch_tag", a.tag),
+                               ("arch_sha256", a.archiveSha256), ("arch_mode", a.mode.toTag)]) ++
+         ("end_archives", "") :: ty) :
+    xs = ys ∧ tx = ty := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil =>
+      simp only [List.flatMap_nil, List.nil_append] at h
+      injection h with _ ht
+      exact ⟨rfl, ht⟩
+    | cons b ys' =>
+      simp only [List.flatMap_nil, List.flatMap_cons, List.nil_append, List.cons_append] at h
+      injection h with hp _
+      injection hp with htag _
+      simp at htag
+  | cons a xs' ih =>
+    cases ys with
+    | nil =>
+      simp only [List.flatMap_nil, List.flatMap_cons, List.nil_append, List.cons_append] at h
+      injection h with hp _
+      injection hp with htag _
+      simp at htag
+    | cons b ys' =>
+      simp only [List.flatMap_cons, List.cons_append, List.nil_append] at h
+      injection h with h1 hr1
+      injection hr1 with h2 hr2
+      injection hr2 with h3 hr3
+      injection hr3 with h4 hr4
+      injection h1 with _ hpos
+      injection h2 with _ htag
+      injection h3 with _ hsha
+      injection h4 with _ hmode
+      have hposEq : a.linkPos = b.linkPos := toString_nat_injective hpos
+      have hmodeEq : a.mode = b.mode := archiveLinkMode_toTag_injective hmode
+      have hab : a = b := by
+        cases a; cases b; simp only at hposEq htag hsha hmodeEq
+        subst hposEq; subst htag; subst hsha; subst hmodeEq; rfl
+      have ⟨hxs, ht⟩ := ih ys' hr4
+      subst hab; subst hxs; exact ⟨rfl, ht⟩
+
+theorem symGraphKeyFieldsV4_injective (a b : SymGraphKeyInputV4)
+    (h : symGraphKeyFieldsV4 a = symGraphKeyFieldsV4 b) : a = b := by
+  unfold symGraphKeyFieldsV4 at h
+  simp only [List.cons_append] at h
+  injection h with _ h1
+  injection h1 with hnm h2
+  injection h2 with hnms h3
+  injection h3 with hch h4
+  injection h4 with hce hrest
+  injection hnm with _ hnmEq
+  injection hnms with _ hnmsEq
+  injection hch with _ hchEq
+  injection hce with _ hceEq
+  have ⟨hArch, _⟩ := tagArchivesV4_append_sentinel_inj a.archives b.archives [] [] hrest
+  cases a; cases b
+  simp only at hnmEq hnmsEq hchEq hceEq hArch
+  subst hnmEq; subst hnmsEq; subst hchEq; subst hceEq; subst hArch; rfl
+
+theorem encodeSymGraphKeyV4Preimage_injective (a b : SymGraphKeyInputV4)
+    (h : encodeSymGraphKeyV4Preimage a = encodeSymGraphKeyV4Preimage b) : a = b :=
+  symGraphKeyFieldsV4_injective a b (encodeKeyFields_injective _ _ h)
+
+/-- Full 64-hex content-addressed stub cache key input (`stub/3`).
+    Folds planner/parser versions, descriptor manifest digest, compiler + backend tool hashes,
+    constant prefix-map recipe, and stable clean-home identity (excluding volatile `TMPDIR`). -/
+structure StubCacheKeyInputV3 where
+  plannerVersion     : String := currentPlannerVersion
+  parserVersion      : String := currentParserVersion
+  descManifestSha256 : String
+  targetTag          : String
+  targetTriple       : String
+  cSourceSha256      : String
+  compilerToolFiles  : List (String × String)
+  cflags             : List String
+  prefixMapRecipe    : String := s!"-ffile-prefix-map=/stage={defaultStubPrefixMapDst}"
+  cleanHomeId        : String := defaultCleanHomeId
+  cleanEnvKeyDigest  : String
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def stubCacheKeyFieldsV3 (k : StubCacheKeyInputV3) : List (String × String) :=
+  [("schema", stubKeySchemaV3),
+   ("planner_version", k.plannerVersion),
+   ("parser_version", k.parserVersion),
+   ("desc_manifest_sha256", k.descManifestSha256),
+   ("target_tag", k.targetTag),
+   ("target_triple", k.targetTriple),
+   ("c_source_sha256", k.cSourceSha256),
+   ("prefix_map_recipe", k.prefixMapRecipe),
+   ("clean_home_id", k.cleanHomeId),
+   ("clean_env_key_digest", k.cleanEnvKeyDigest)] ++
+  (k.compilerToolFiles.flatMap fun p => [("tool_path", p.1), ("tool_sha256", p.2)]) ++
+  [("end_tools", "")] ++
+  (k.cflags.map fun f => ("cflag", f)) ++
+  [("end_cflags", "")]
+
+def encodeStubCacheKeyV3Preimage (k : StubCacheKeyInputV3) : String :=
+  encodeKeyFields (stubCacheKeyFieldsV3 k)
+
+def computeStubCacheKeyV3 (hashFn : String → String) (k : StubCacheKeyInputV3) : String :=
+  hashFn (encodeStubCacheKeyV3Preimage k)
+
+theorem stubCacheKeyFieldsV3_injective (a b : StubCacheKeyInputV3)
+    (h : stubCacheKeyFieldsV3 a = stubCacheKeyFieldsV3 b) : a = b := by
+  unfold stubCacheKeyFieldsV3 at h
+  simp only [List.cons_append, List.append_assoc] at h
+  injection h with _ h1
+  injection h1 with hpv h2
+  injection h2 with hparv h3
+  injection h3 with hdm h4
+  injection h4 with htt h5
+  injection h5 with htr h6
+  injection h6 with hcs h7
+  injection h7 with hpm h8
+  injection h8 with hch h9
+  injection h9 with hce hrest
+  injection hpv with _ hpvEq
+  injection hparv with _ hparvEq
+  injection hdm with _ hdmEq
+  injection htt with _ httEq
+  injection htr with _ htrEq
+  injection hcs with _ hcsEq
+  injection hpm with _ hpmEq
+  injection hch with _ hchEq
+  injection hce with _ hceEq
+  have ⟨hTools, hAfterTools⟩ :=
+    tagPairs_append_sentinel_inj "tool_path" "tool_sha256" "end_tools" (by decide)
+      a.compilerToolFiles b.compilerToolFiles _ _ hrest
+  have ⟨hFlags, _⟩ :=
+    tagList_append_sentinel_inj "cflag" "end_cflags" (by decide)
+      a.cflags b.cflags [] [] hAfterTools
+  cases a; cases b
+  simp only at hpvEq hparvEq hdmEq httEq htrEq hcsEq hpmEq hchEq hceEq hTools hFlags
+  subst hpvEq; subst hparvEq; subst hdmEq; subst httEq; subst htrEq
+  subst hcsEq; subst hpmEq; subst hchEq; subst hceEq; subst hTools; subst hFlags; rfl
+
+theorem encodeStubCacheKeyV3Preimage_injective (a b : StubCacheKeyInputV3)
+    (h : encodeStubCacheKeyV3Preimage a = encodeStubCacheKeyV3Preimage b) : a = b :=
+  stubCacheKeyFieldsV3_injective a b (encodeKeyFields_injective _ _ h)
+
+/-! ### Object Header & Pure Wasm Section Inspection -/
+
+inductive ExpectedObjTarget where
+  | wasm32
+  | llvmBitcode
+  | elfRel (expectedClass? : Option Nat) (expectedMachine? : Option Nat)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def validateObjectHeaderBytes (target : ExpectedObjTarget) (bytes : List UInt8) :
+    Except String String :=
+  match target with
+  | .wasm32 =>
+    match bytes with
+    | [] => .error "truncated Wasm object (< 8 bytes)"
+    | b0 :: rest =>
+      if b0 != 0x00 then .error "invalid Wasm object header (expected \\0asm v1)"
+      else
+        match rest with
+        | b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: _ =>
+          if b1 == 0x61 && b2 == 0x73 && b3 == 0x6d &&
+             b4 == 0x01 && b5 == 0x00 && b6 == 0x00 && b7 == 0x00 then
+            .ok "wasm32-obj"
+          else .error "invalid Wasm object header (expected \\0asm v1)"
+        | _ => .error "truncated Wasm object (< 8 bytes)"
+  | .llvmBitcode =>
+    match bytes with
+    | [] => .error "truncated LLVM bitcode (< 4 bytes)"
+    | b0 :: rest =>
+      if b0 != 0x42 then .error "invalid LLVM bitcode header (expected BC\\xc0\\xde)"
+      else
+        match rest with
+        | b1 :: b2 :: b3 :: _ =>
+          if b1 == 0x43 && b2 == 0xc0 && b3 == 0xde then .ok "llvm-bitcode"
+          else .error "invalid LLVM bitcode header (expected BC\\xc0\\xde)"
+        | _ => .error "truncated LLVM bitcode (< 4 bytes)"
+  | .elfRel expClass? expMachine? =>
+    match bytes with
+    | [] => .error "truncated ELF object (< 20 bytes)"
+    | b0 :: rest =>
+      if b0 != 0x7f then .error "invalid ELF magic"
+      else
+        match rest with
+        | b1 :: b2 :: b3 :: b4 :: b5 :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ ::
+          b16 :: b17 :: b18 :: b19 :: _ =>
+          if b1 != 0x45 || b2 != 0x4c || b3 != 0x46 then .error "invalid ELF magic"
+          else
+            let eiClass := b4.toNat
+            let eiData := b5.toNat
+            if eiClass != 1 && eiClass != 2 then .error s!"invalid ELF class {eiClass}"
+            else if eiData != 1 && eiData != 2 then .error s!"invalid ELF endianness {eiData}"
+            else
+              let eType := if eiData == 1 then b16.toNat + b17.toNat * 256 else b16.toNat * 256 + b17.toNat
+              let eMachine := if eiData == 1 then b18.toNat + b19.toNat * 256 else b18.toNat * 256 + b19.toNat
+              if eType != 1 then .error s!"expected relocatable ELF object (ET_REL=1), got e_type={eType}"
+              else
+                let fmt := if eiClass == 2 then "elf64-rel" else "elf32-rel"
+                match expClass? with
+                | some ec =>
+                  if eiClass != ec then .error s!"ELF class mismatch: expected {ec}, got {eiClass}"
+                  else
+                    match expMachine? with
+                    | some em =>
+                      if eMachine != em then .error s!"ELF machine mismatch: expected {em}, got {eMachine}"
+                      else .ok fmt
+                    | none => .ok fmt
+                | none =>
+                  match expMachine? with
+                  | some em =>
+                    if eMachine != em then .error s!"ELF machine mismatch: expected {em}, got {eMachine}"
+                    else .ok fmt
+                  | none => .ok fmt
+        | _ => .error "truncated ELF object (< 20 bytes)"
+
+theorem validateObjectHeaderBytes_wasm_rejects_elf (rest : List UInt8) :
+    (validateObjectHeaderBytes .wasm32 (0x7f :: rest)).isOk = false := rfl
+
+theorem validateObjectHeaderBytes_elf_rejects_wasm
+    (expClass? expMachine? : Option Nat) (rest : List UInt8) :
+    (validateObjectHeaderBytes (.elfRel expClass? expMachine?) (0x00 :: rest)).isOk = false := rfl
+
+private def wasmSectionNameOfId : Nat → String
+  | 0 => "custom"
+  | 1 => "type"
+  | 2 => "import"
+  | 3 => "function"
+  | 4 => "table"
+  | 5 => "memory"
+  | 6 => "global"
+  | 7 => "export"
+  | 8 => "start"
+  | 9 => "element"
+  | 10 => "code"
+  | 11 => "data"
+  | 12 => "datacount"
+  | 13 => "tag"
+  | n => s!"section_{n}"
+
+private def decodeUlebList : Nat → Nat → Nat → List UInt8 → Option (Nat × List UInt8)
+  | 0, _, _, _ => none
+  | _, _, _, [] => none
+  | f + 1, acc, shift, b :: rest =>
+    let bv := b.toNat
+    let acc' := acc + ((bv % 128) <<< shift)
+    if bv < 128 then some (acc', rest)
+    else decodeUlebList f acc' (shift + 7) rest
+
+private def scanWasmSectionsLoop : Nat → List UInt8 → List String → Except String (List String)
+  | 0, [], acc => .ok acc.reverse
+  | 0, _ :: _, _ => .error "wasm_section_scan_fuel_exhausted"
+  | _, [], acc => .ok acc.reverse
+  | f + 1, sidByte :: rest, acc =>
+    match decodeUlebList 10 0 0 rest with
+    | none => .error "wasm_section_bad_uleb_size"
+    | some (sz, afterSz) =>
+      if afterSz.length < sz then
+        .error "wasm_section_truncated"
+      else
+        let secName :=
+          if sidByte.toNat == 0 then
+            match decodeUlebList 10 0 0 (afterSz.take sz) with
+            | some (nlen, nameRest) =>
+              if nameRest.length >= nlen then
+                match String.fromUTF8? (ByteArray.mk (nameRest.take nlen).toArray) with
+                | some nm => if nm.isEmpty then "custom" else nm
+                | none => "custom"
+              else "custom"
+            | none => "custom"
+          else
+            wasmSectionNameOfId sidByte.toNat
+        scanWasmSectionsLoop f (afterSz.drop sz) (secName :: acc)
+
+/-- Pure total WebAssembly binary section scanner for `init-desc/1` observed section audits.
+    Detects section ID 8 (`"start"`), custom sections (including `"linking"` / `"init_funcs"`),
+    and all standard Wasm sections without invoking any external tool. -/
+def scanWasmBinarySections (bytes : List UInt8) : Except String (List String) :=
+  match bytes with
+  | 0x00 :: 0x61 :: 0x73 :: 0x6d :: 0x01 :: 0x00 :: 0x00 :: 0x00 :: body =>
+    scanWasmSectionsLoop (body.length + 1) body []
+  | _ => .error "not_a_wasm32_binary"
+
+theorem scanWasmBinarySections_detects_start :
+    scanWasmBinarySections [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x08, 0x01, 0x00] =
+      .ok ["start"] := rfl
+
+/-! ### Pure `stub/3` Receipt Verification & Soundness Theorems -/
+
+structure StubReceiptRecordV3 where
+  schema             : String
+  stubKey            : String
+  plannerVersion     : String
+  parserVersion      : String
+  descManifestSha256 : String
+  targetTag          : String
+  targetTriple       : String
+  objFormat          : String
+  cSourceSha256      : String
+  objSha256          : String
+  prefixMapRecipe    : String
+  cleanHomeId        : String
+  cleanEnvKeyDigest  : String
+  compilerToolFiles  : List (String × String)
+  cflags             : List String
+  headers            : List (String × String)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure StubAdmissionCheckV3 where
+  expectedStubKey            : String
+  expectedPlannerVersion     : String
+  expectedParserVersion      : String
+  expectedDescManifestSha256 : String
+  expectedTargetTag          : String
+  expectedTargetTriple       : String
+  expectedCSourceSha256      : String
+  expectedPrefixMapRecipe    : String
+  expectedCleanHomeId        : String
+  expectedCleanEnvKeyDigest  : String
+  expectedCompilerToolFiles  : List (String × String)
+  expectedCflags             : List String
+  observedObjSha256          : String
+  observedObjFormat          : String
+  observedHeaders            : List (String × String)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def validateStubReceiptV3Pure (r : StubReceiptRecordV3) (chk : StubAdmissionCheckV3) :
+    Except String Unit :=
+  if r.schema != stubReceiptSchemaV3 then
+    .error s!"stub receipt schema mismatch: {r.schema}"
+  else if !isValidSha256Hex chk.expectedStubKey || r.stubKey != chk.expectedStubKey then
+    .error "stub receipt key mismatch"
+  else if r.plannerVersion != chk.expectedPlannerVersion then
+    .error "stub receipt planner_version mismatch"
+  else if r.parserVersion != chk.expectedParserVersion then
+    .error "stub receipt parser_version mismatch"
+  else if !isValidSha256Hex chk.expectedDescManifestSha256 || r.descManifestSha256 != chk.expectedDescManifestSha256 then
+    .error "stub receipt desc_manifest_sha256 mismatch"
+  else if r.targetTag != chk.expectedTargetTag then
+    .error "stub receipt target_tag mismatch"
+  else if r.targetTriple != chk.expectedTargetTriple then
+    .error "stub receipt target_triple mismatch"
+  else if r.objFormat != chk.observedObjFormat then
+    .error "stub receipt obj_format mismatch"
+  else if !isValidSha256Hex r.cSourceSha256 || r.cSourceSha256 != chk.expectedCSourceSha256 then
+    .error "stub receipt c_source_sha256 mismatch"
+  else if !isValidSha256Hex r.objSha256 || r.objSha256 != chk.observedObjSha256 then
+    .error "stub receipt obj_sha256 mismatch"
+  else if r.prefixMapRecipe != chk.expectedPrefixMapRecipe then
+    .error "stub receipt prefix_map_recipe mismatch"
+  else if r.cleanHomeId != chk.expectedCleanHomeId then
+    .error "stub receipt clean_home_id mismatch"
+  else if !isValidSha256Hex r.cleanEnvKeyDigest || r.cleanEnvKeyDigest != chk.expectedCleanEnvKeyDigest then
+    .error "stub receipt clean_env_key_digest mismatch"
+  else if r.compilerToolFiles.isEmpty || r.compilerToolFiles != chk.expectedCompilerToolFiles then
+    .error "stub receipt compiler_tool_files mismatch"
+  else if r.cflags != chk.expectedCflags then
+    .error "stub receipt cflags mismatch"
+  else if r.headers.isEmpty || r.headers != chk.observedHeaders then
+    .error "stub receipt headers mismatch"
+  else if !(r.headers.all fun (_, h) => isValidSha256Hex h) then
+    .error "stub receipt contains invalid header digest"
+  else
+    .ok ()
+
+private theorem eq_of_not_bne {α : Type} [BEq α] [LawfulBEq α] {a b : α}
+    (h : (a != b) = false) : a = b := by
+  cases he : (a == b) with
+  | true => exact beq_iff_eq.mp he
+  | false => simp [bne, he] at h
+
+theorem validateStubReceiptV3Pure_sound (r : StubReceiptRecordV3) (chk : StubAdmissionCheckV3)
+    (hOk : validateStubReceiptV3Pure r chk = .ok ()) :
+    r.schema = stubReceiptSchemaV3 ∧
+    r.stubKey = chk.expectedStubKey ∧
+    r.plannerVersion = chk.expectedPlannerVersion ∧
+    r.parserVersion = chk.expectedParserVersion ∧
+    r.descManifestSha256 = chk.expectedDescManifestSha256 ∧
+    r.targetTag = chk.expectedTargetTag ∧
+    r.targetTriple = chk.expectedTargetTriple ∧
+    r.objFormat = chk.observedObjFormat ∧
+    r.cSourceSha256 = chk.expectedCSourceSha256 ∧
+    r.objSha256 = chk.observedObjSha256 ∧
+    r.prefixMapRecipe = chk.expectedPrefixMapRecipe ∧
+    r.cleanHomeId = chk.expectedCleanHomeId ∧
+    r.cleanEnvKeyDigest = chk.expectedCleanEnvKeyDigest ∧
+    r.compilerToolFiles = chk.expectedCompilerToolFiles ∧
+    r.cflags = chk.expectedCflags ∧
+    r.headers = chk.observedHeaders := by
+  unfold validateStubReceiptV3Pure at hOk
+  by_cases h1 : (r.schema != stubReceiptSchemaV3) = true
+  · rw [ite_eq_left h1] at hOk
+    cases hOk
+  rw [ite_eq_right h1] at hOk
+  by_cases h2 : (!isValidSha256Hex chk.expectedStubKey || r.stubKey != chk.expectedStubKey) = true
+  · rw [ite_eq_left h2] at hOk
+    cases hOk
+  rw [ite_eq_right h2] at hOk
+  by_cases h3 : (r.plannerVersion != chk.expectedPlannerVersion) = true
+  · rw [ite_eq_left h3] at hOk
+    cases hOk
+  rw [ite_eq_right h3] at hOk
+  by_cases h4 : (r.parserVersion != chk.expectedParserVersion) = true
+  · rw [ite_eq_left h4] at hOk
+    cases hOk
+  rw [ite_eq_right h4] at hOk
+  by_cases h5 : (!isValidSha256Hex chk.expectedDescManifestSha256 || r.descManifestSha256 != chk.expectedDescManifestSha256) = true
+  · rw [ite_eq_left h5] at hOk
+    cases hOk
+  rw [ite_eq_right h5] at hOk
+  by_cases h6 : (r.targetTag != chk.expectedTargetTag) = true
+  · rw [ite_eq_left h6] at hOk
+    cases hOk
+  rw [ite_eq_right h6] at hOk
+  by_cases h7 : (r.targetTriple != chk.expectedTargetTriple) = true
+  · rw [ite_eq_left h7] at hOk
+    cases hOk
+  rw [ite_eq_right h7] at hOk
+  by_cases h8 : (r.objFormat != chk.observedObjFormat) = true
+  · rw [ite_eq_left h8] at hOk
+    cases hOk
+  rw [ite_eq_right h8] at hOk
+  by_cases h9 : (!isValidSha256Hex r.cSourceSha256 || r.cSourceSha256 != chk.expectedCSourceSha256) = true
+  · rw [ite_eq_left h9] at hOk
+    cases hOk
+  rw [ite_eq_right h9] at hOk
+  by_cases h10 : (!isValidSha256Hex r.objSha256 || r.objSha256 != chk.observedObjSha256) = true
+  · rw [ite_eq_left h10] at hOk
+    cases hOk
+  rw [ite_eq_right h10] at hOk
+  by_cases h11 : (r.prefixMapRecipe != chk.expectedPrefixMapRecipe) = true
+  · rw [ite_eq_left h11] at hOk
+    cases hOk
+  rw [ite_eq_right h11] at hOk
+  by_cases h12 : (r.cleanHomeId != chk.expectedCleanHomeId) = true
+  · rw [ite_eq_left h12] at hOk
+    cases hOk
+  rw [ite_eq_right h12] at hOk
+  by_cases h13 : (!isValidSha256Hex r.cleanEnvKeyDigest || r.cleanEnvKeyDigest != chk.expectedCleanEnvKeyDigest) = true
+  · rw [ite_eq_left h13] at hOk
+    cases hOk
+  rw [ite_eq_right h13] at hOk
+  by_cases h14 : (r.compilerToolFiles.isEmpty || r.compilerToolFiles != chk.expectedCompilerToolFiles) = true
+  · rw [ite_eq_left h14] at hOk
+    cases hOk
+  rw [ite_eq_right h14] at hOk
+  by_cases h15 : (r.cflags != chk.expectedCflags) = true
+  · rw [ite_eq_left h15] at hOk
+    cases hOk
+  rw [ite_eq_right h15] at hOk
+  by_cases h16 : (r.headers.isEmpty || r.headers != chk.observedHeaders) = true
+  · rw [ite_eq_left h16] at hOk
+    cases hOk
+  rw [ite_eq_right h16] at hOk
+  by_cases h17 : (!(r.headers.all fun (_, h) => isValidSha256Hex h)) = true
+  · rw [ite_eq_left h17] at hOk
+    cases hOk
+  rw [ite_eq_right h17] at hOk
+  have hb (b : Bool) (hn : ¬ b = true) : b = false := by
+    cases b with | false => rfl | true => exact absurd rfl hn
+  have h1f := hb _ h1
+  have h2f := (Bool.or_eq_false_iff.mp (hb _ h2)).2
+  have h3f := hb _ h3
+  have h4f := hb _ h4
+  have h5f := (Bool.or_eq_false_iff.mp (hb _ h5)).2
+  have h6f := hb _ h6
+  have h7f := hb _ h7
+  have h8f := hb _ h8
+  have h9f := (Bool.or_eq_false_iff.mp (hb _ h9)).2
+  have h10f := (Bool.or_eq_false_iff.mp (hb _ h10)).2
+  have h11f := hb _ h11
+  have h12f := hb _ h12
+  have h13f := (Bool.or_eq_false_iff.mp (hb _ h13)).2
+  have h14f := (Bool.or_eq_false_iff.mp (hb _ h14)).2
+  have h15f := hb _ h15
+  have h16f := (Bool.or_eq_false_iff.mp (hb _ h16)).2
+  exact ⟨eq_of_not_bne h1f, eq_of_not_bne h2f, eq_of_not_bne h3f, eq_of_not_bne h4f,
+         eq_of_not_bne h5f, eq_of_not_bne h6f, eq_of_not_bne h7f, eq_of_not_bne h8f,
+         eq_of_not_bne h9f, eq_of_not_bne h10f, eq_of_not_bne h11f, eq_of_not_bne h12f,
+         eq_of_not_bne h13f, eq_of_not_bne h14f, eq_of_not_bne h15f, eq_of_not_bne h16f⟩
+
+theorem validateStubReceiptV3Pure_rejects_obj_tamper (r : StubReceiptRecordV3) (chk : StubAdmissionCheckV3)
+    (hne : r.objSha256 ≠ chk.observedObjSha256) :
+    (validateStubReceiptV3Pure r chk).isOk = false := by
+  cases h : validateStubReceiptV3Pure r chk with
+  | error _ => rfl
+  | ok u =>
+    cases u
+    exact absurd (validateStubReceiptV3Pure_sound r chk h).2.2.2.2.2.2.2.2.2.1 hne
+
+theorem validateStubReceiptV3Pure_rejects_compiler_change (r : StubReceiptRecordV3) (chk : StubAdmissionCheckV3)
+    (hne : r.compilerToolFiles ≠ chk.expectedCompilerToolFiles) :
+    (validateStubReceiptV3Pure r chk).isOk = false := by
+  cases h : validateStubReceiptV3Pure r chk with
+  | error _ => rfl
+  | ok u =>
+    cases u
+    exact absurd (validateStubReceiptV3Pure_sound r chk h).2.2.2.2.2.2.2.2.2.2.2.2.2.1 hne
+
+theorem validateStubReceiptV3Pure_rejects_header_change (r : StubReceiptRecordV3) (chk : StubAdmissionCheckV3)
+    (hne : r.headers ≠ chk.observedHeaders) :
+    (validateStubReceiptV3Pure r chk).isOk = false := by
+  cases h : validateStubReceiptV3Pure r chk with
+  | error _ => rfl
+  | ok u =>
+    cases u
+    exact absurd (validateStubReceiptV3Pure_sound r chk h).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 hne
+
+theorem validateStubReceiptV3Pure_rejects_desc_manifest_change (r : StubReceiptRecordV3) (chk : StubAdmissionCheckV3)
+    (hne : r.descManifestSha256 ≠ chk.expectedDescManifestSha256) :
+    (validateStubReceiptV3Pure r chk).isOk = false := by
+  cases h : validateStubReceiptV3Pure r chk with
+  | error _ => rfl
+  | ok u =>
+    cases u
+    exact absurd (validateStubReceiptV3Pure_sound r chk h).2.2.2.2.1 hne
+
+/-! ### `lakeport-symgraph/4` Pure Parser, Validator & Soundness Proofs -/
+
+private def bytesToStrPure (bs : List UInt8) : String :=
+  match String.fromUTF8? (ByteArray.mk bs.toArray) with
+  | some s => s
+  | none => ""
+
+private def splitOnCharLoop (delim : Char) : List Char → List Char → List String → List String
+  | [], cur, acc => (String.ofList cur.reverse :: acc).reverse
+  | c :: cs, cur, acc =>
+    if c == delim then splitOnCharLoop delim cs [] (String.ofList cur.reverse :: acc)
+    else splitOnCharLoop delim cs (c :: cur) acc
+
+def splitOnCharPure (delim : Char) (s : String) : List String :=
+  splitOnCharLoop delim s.toList [] []
+
+structure SymGraphObjV4 where
+  linkKey    : ObjLinkKey
+  defs       : List SymDef
+  undefs     : List String
+  weakUndefs : List String
+  mode       : ArchiveLinkMode := .singlePass
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure SymGraphExpectedMetaV4 where
+  key               : String
+  nmRealPath        : String
+  nmSha256          : String
+  cleanHomeId       : String
+  cleanEnvKeyDigest : String
+  archives          : List ArchiveContentSpec
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure ValidatedSymGraphV4 where
+  objs    : List SymGraphObjV4
+  bodySha : String
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def isAllowedSymGraphTagV4 (s : String) : Bool :=
+  (groupRankOfTag s).isSome
+
+private def parseSymGraphV4BodyLoop
+    (archives : List ArchiveContentSpec)
+    : List String → Option SymGraphObjV4 → List SymGraphObjV4 → List String →
+      Except String (List SymGraphObjV4 × List String)
+  | [], _, _, _ => .error "symgraph/4 missing END footer"
+  | [last], cur?, acc, bodyRev =>
+    match splitOnCharPure '\t' last with
+    | ["END", wantSha] =>
+      let finalAcc := match cur? with | some o => o :: acc | none => acc
+      .ok (finalAcc.reverse, wantSha :: bodyRev)
+    | _ => .error "symgraph/4 malformed END footer"
+  | line :: rest, cur?, acc, bodyRev =>
+    match splitOnCharPure '\t' line with
+    | ["O", tag, posStr, archIdxStr, memIdxStr, escMem, modeTag] =>
+      match groupRankOfTag tag, posStr.toNat?, archIdxStr.toNat?, memIdxStr.toNat?,
+            unescapeField escMem, ArchiveLinkMode.ofTag? modeTag with
+      | some grp, some lpos, some aIdx, some mIdx, some mName, some mode =>
+        if !(aIdx < archives.length) then
+          .error s!"symgraph/4 archIdx {aIdx} out of bounds (>= {archives.length})"
+        else
+          let acc' := match cur? with | some o => o :: acc | none => acc
+          let nextObj : SymGraphObjV4 := {
+            linkKey := { tag, linkPos := some lpos, groupRank := grp,
+                         archiveIdx := aIdx, memberIdx := mIdx, memberName := mName }
+            defs := [], undefs := [], weakUndefs := [], mode
+          }
+          parseSymGraphV4BodyLoop archives rest (some nextObj) acc' (line :: bodyRev)
+      | _, _, _, _, _, _ => .error "symgraph/4 malformed O record"
+    | ["D", bindTag, escSym] =>
+      match cur?, SymBinding.ofTag? bindTag, unescapeField escSym with
+      | some o, some b, some sym =>
+        if sym.isEmpty then .error "symgraph/4 empty D symbol"
+        else
+          let o' := { o with defs := o.defs ++ [{ name := sym, binding := b }] }
+          parseSymGraphV4BodyLoop archives rest (some o') acc (line :: bodyRev)
+      | _, _, _ => .error "symgraph/4 malformed D record"
+    | ["U", escSym] =>
+      match cur?, unescapeField escSym with
+      | some o, some sym =>
+        if sym.isEmpty then .error "symgraph/4 empty U symbol"
+        else
+          let o' := { o with undefs := o.undefs ++ [sym] }
+          parseSymGraphV4BodyLoop archives rest (some o') acc (line :: bodyRev)
+      | _, _ => .error "symgraph/4 malformed U record"
+    | ["W", escSym] =>
+      match cur?, unescapeField escSym with
+      | some o, some sym =>
+        if sym.isEmpty then .error "symgraph/4 empty W symbol"
+        else
+          let o' := { o with weakUndefs := o.weakUndefs ++ [sym] }
+          parseSymGraphV4BodyLoop archives rest (some o') acc (line :: bodyRev)
+      | _, _ => .error "symgraph/4 malformed W record"
+    | _ => .error "symgraph/4 unexpected record line"
+
+def validateSymGraphV4Lines (hashFn : String → String) (expected : SymGraphExpectedMetaV4)
+    (lines : List String) : Except String ValidatedSymGraphV4 :=
+  match lines with
+  | hdr :: metaLine :: bodyAndTail =>
+    if hdr != symGraphSchemaV4 then
+      .error s!"symgraph/4 bad header: {hdr}"
+    else
+      match splitOnCharPure '\t' metaLine with
+      | ["META", mKey, mNmSha, mCleanHome, mCleanEnv, mArchCnt] =>
+        if mKey != expected.key || mNmSha != expected.nmSha256 ||
+           mCleanHome != expected.cleanHomeId || mCleanEnv != expected.cleanEnvKeyDigest ||
+           mArchCnt != toString expected.archives.length then
+          .error "symgraph/4 META header mismatch"
+        else
+          -- Require trailing newline so splitOnCharPure '\n' ends with `""`
+          match bodyAndTail.reverse with
+          | "" :: revNonEmpty =>
+            let bodyLines := revNonEmpty.reverse
+            match parseSymGraphV4BodyLoop expected.archives bodyLines none [] [] with
+            | .error e => .error e
+            | .ok (objs, wantShaAndBodyRev) =>
+              match wantShaAndBodyRev with
+              | [] => .error "symgraph/4 missing footer sha"
+              | wantSha :: bodyRev =>
+                let bodyText := "\n".intercalate (hdr :: metaLine :: bodyRev.reverse) ++ "\n"
+                let actualSha := hashFn bodyText
+                if !isValidSha256Hex wantSha || actualSha != wantSha then
+                  .error "symgraph/4 body sha256 mismatch"
+                else
+                  .ok { objs, bodySha := actualSha }
+          | _ => .error "symgraph/4 missing trailing newline"
+      | _ => .error "symgraph/4 malformed META line"
+  | _ => .error "symgraph/4 truncated payload"
+
+def validateSymGraphV4Pure (hashFn : String → String) (expected : SymGraphExpectedMetaV4)
+    (raw : String) : Except String ValidatedSymGraphV4 :=
+  validateSymGraphV4Lines hashFn expected (splitOnCharPure '\n' raw)
+
+theorem validateSymGraphV4Lines_rejects_bad_header (hashFn : String → String)
+    (expected : SymGraphExpectedMetaV4) (hdr metaLine : String) (rest : List String)
+    (hne : hdr ≠ symGraphSchemaV4) :
+    (validateSymGraphV4Lines hashFn expected (hdr :: metaLine :: rest)).isOk = false := by
+  dsimp only [validateSymGraphV4Lines]
+  have hneB : (hdr != symGraphSchemaV4) = true := by
+    cases h : (hdr == symGraphSchemaV4) with
+    | false => simp [bne, h]
+    | true => exact absurd (beq_iff_eq.mp h) hne
+  rw [ite_eq_left hneB]
+  rfl
+
+theorem validateSymGraphV4Lines_sound (hashFn : String → String)
+    (expected : SymGraphExpectedMetaV4) (lines : List String) (v : ValidatedSymGraphV4)
+    (hOk : validateSymGraphV4Lines hashFn expected lines = .ok v) :
+    ∃ metaLine rest, lines = symGraphSchemaV4 :: metaLine :: rest ∧ isValidSha256Hex v.bodySha = true := by
+  unfold validateSymGraphV4Lines at hOk
+  cases lines with
+  | nil => cases hOk
+  | cons hdr tl =>
+    cases tl with
+    | nil => cases hOk
+    | cons metaLine rest =>
+      simp only at hOk
+      split at hOk
+      · cases hOk
+      · rename_i hHdrNotNe
+        have hHdrEq : hdr = symGraphSchemaV4 := by
+          have hf : (hdr != symGraphSchemaV4) = false := by
+            cases h : (hdr != symGraphSchemaV4) with
+            | false => rfl
+            | true => exact absurd h hHdrNotNe
+          exact eq_of_not_bne hf
+        subst hHdrEq
+        split at hOk
+        · split at hOk
+          · cases hOk
+          · split at hOk
+            · split at hOk
+              · cases hOk
+              · split at hOk
+                · cases hOk
+                · rename_i parsedObjs wantSha bodyRev hParse
+                  split at hOk
+                  · cases hOk
+                  · rename_i hShaOk
+                    injection hOk with hv
+                    subst hv
+                    have hf : (!isValidSha256Hex wantSha ||
+                        hashFn ("\n".intercalate (symGraphSchemaV4 :: metaLine :: bodyRev.reverse) ++ "\n") != wantSha) = false := by
+                      cases h : (!isValidSha256Hex wantSha ||
+                          hashFn ("\n".intercalate (symGraphSchemaV4 :: metaLine :: bodyRev.reverse) ++ "\n") != wantSha) with
+                      | false => rfl
+                      | true => exact absurd h hShaOk
+                    have hPair := Bool.or_eq_false_iff.mp hf
+                    have hValidWant : isValidSha256Hex wantSha = true := by
+                      cases hw : isValidSha256Hex wantSha with
+                      | true => rfl
+                      | false => simp [hw] at hPair
+                    have hEqSha := eq_of_not_bne hPair.2
+                    rw [hEqSha]
+                    exact ⟨metaLine, rest, rfl, hValidWant⟩
+            · cases hOk
+        · cases hOk
+
+def serializeSymGraphV4With (hashFn : String → String) (sgMeta : SymGraphExpectedMetaV4)
+    (objs : List SymGraphObjV4) : String × String := Id.run do
+  let mut lines : Array String := #[
+    symGraphSchemaV4,
+    s!"META\t{sgMeta.key}\t{sgMeta.nmSha256}\t{sgMeta.cleanHomeId}\t{sgMeta.cleanEnvKeyDigest}\t{sgMeta.archives.length}"
+  ]
+  for o in objs do
+    let lpos := o.linkKey.linkPos.getD o.linkKey.groupRank
+    lines := lines.push s!"O\t{o.linkKey.tag}\t{lpos}\t{o.linkKey.archiveIdx}\t{o.linkKey.memberIdx}\t{escapeField o.linkKey.memberName}\t{o.mode.toTag}"
+    for sd in o.defs do
+      lines := lines.push s!"D\t{sd.binding.toTag}\t{escapeField sd.name}"
+    for u in o.undefs do
+      lines := lines.push s!"U\t{escapeField u}"
+    for w in o.weakUndefs do
+      lines := lines.push s!"W\t{escapeField w}"
+  let bodyText := "\n".intercalate lines.toList ++ "\n"
+  let bodySha := hashFn bodyText
+  (bodyText ++ s!"END\t{bodySha}\n", bodySha)
+
+/-! ### Strict POSIX `nm -g -P` Scanner Preserving `SymBinding` and Weak/Strong Undefs -/
+
+private def splitWsTokens (line : String) : List String :=
+  (splitOnCharPure ' ' (line.replace "\t" " ")).filter (fun s => !s.isEmpty)
+
+private def nmBindingOfType? (symType : String) : Option (Option SymBinding) :=
+  -- `some none` => strong undef (`U`); GNU unique `u` is a definition.
+  -- `none`      => invalid/unknown or weak undef handled separately
+  match symType with
+  | "T" | "D" | "B" | "R" | "S" | "G" | "A" | "t" | "d" | "b" | "r" | "s" | "g" | "a" | "i" | "I" =>
+    some (some .strong)
+  | "W" | "V" => some (some .weak)
+  | "C" => some (some .common)
+  | "u" => some (some .strong)
+  | "U" => some none
+  | _ => none
+
+private def canonicalNmMemberName (heading : String) : String :=
+  let raw := strTake heading (heading.length - 1)
+  if raw.endsWith "]" then
+    match (raw.splitOn "[").reverse with
+    | member :: _ :: _ => (member.dropEnd 1).toString
+    | _ => raw
+  else if raw.endsWith ")" then
+    match (raw.splitOn "(").reverse with
+    | member :: _ :: _ => (member.dropEnd 1).toString
+    | _ => raw
+  else raw
+
+def parseNmPosixStrictV4 (tag : String) (linkPos archIdx : Nat) (mode : ArchiveLinkMode)
+    (nmOut : String) : Except String (List SymGraphObjV4) := Id.run do
+  let some grp := groupRankOfTag tag
+    | return .error s!"parseNmPosixStrictV4: invalid tag {tag}"
+  let mut out : Array SymGraphObjV4 := #[]
+  let mut cur? : Option SymGraphObjV4 := none
+  let mut memIdx : Nat := 0
+  for rawLine in nmOut.splitOn "\n" do
+    let line := if rawLine.endsWith "\r" then (rawLine.dropEnd 1).toString else rawLine
+    if line.isEmpty then continue
+    if line.endsWith ":" then
+      if let some c := cur? then out := out.push c
+      let mem := canonicalNmMemberName line
+      memIdx := memIdx + 1
+      cur? := some {
+        linkKey := { tag, linkPos := some linkPos, groupRank := grp,
+                     archiveIdx := archIdx, memberIdx := memIdx, memberName := mem }
+        defs := [], undefs := [], weakUndefs := [], mode
+      }
+    else
+      let toks := splitWsTokens line
+      match toks with
+      | sym :: symType :: _ =>
+        let o0 ← match cur? with
+          | some c => pure c
+          | none =>
+            memIdx := memIdx + 1
+            pure {
+              linkKey := { tag, linkPos := some linkPos, groupRank := grp,
+                           archiveIdx := archIdx, memberIdx := memIdx, memberName := "single" }
+              defs := [], undefs := [], weakUndefs := [], mode
+            }
+        if symType == "w" || symType == "v" then
+          cur? := some { o0 with weakUndefs := o0.weakUndefs ++ [sym] }
+        else
+          match nmBindingOfType? symType with
+          | some (some b) =>
+            cur? := some { o0 with defs := o0.defs ++ [{ name := sym, binding := b }] }
+          | some none =>
+            cur? := some { o0 with undefs := o0.undefs ++ [sym] }
+          | none =>
+            return .error s!"parseNmPosixStrictV4: unrecognized nm symbol type '{symType}' for '{sym}'"
+      | _ =>
+        return .error s!"parseNmPosixStrictV4: malformed nm line '{strTake line 80}'"
+  if let some c := cur? then out := out.push c
+  return .ok out.toList
+
+/-! ### Make Depfile Strict Parser & Compiler Tool/Target Probes -/
+
+private def pushRepByte : Nat → UInt8 → List UInt8 → List UInt8
+  | 0, _, acc => acc
+  | n + 1, b, acc => pushRepByte n b (b :: acc)
+
+private def splitMakeDepTokensBytesAux (bsCount : Nat) : List UInt8 → List UInt8 → List String → List String
+  | [], cur, acc =>
+    let cur := pushRepByte bsCount 92 cur
+    if cur.isEmpty then acc.reverse else (bytesToStrPure cur.reverse :: acc).reverse
+  | 92 :: rest, cur, acc =>
+    splitMakeDepTokensBytesAux (bsCount + 1) rest cur acc
+  | 32 :: rest, cur, acc =>
+    if bsCount > 0 then
+      let cur := pushRepByte (bsCount / 2) 92 cur
+      if bsCount % 2 == 1 then splitMakeDepTokensBytesAux 0 rest (32 :: cur) acc
+      else if cur.isEmpty then splitMakeDepTokensBytesAux 0 rest [] acc
+      else splitMakeDepTokensBytesAux 0 rest [] (bytesToStrPure cur.reverse :: acc)
+    else if cur.isEmpty then splitMakeDepTokensBytesAux 0 rest [] acc
+    else splitMakeDepTokensBytesAux 0 rest [] (bytesToStrPure cur.reverse :: acc)
+  | 9 :: rest, cur, acc =>
+    if bsCount > 0 then
+      let cur := pushRepByte (bsCount / 2) 92 cur
+      if bsCount % 2 == 1 then splitMakeDepTokensBytesAux 0 rest (9 :: cur) acc
+      else if cur.isEmpty then splitMakeDepTokensBytesAux 0 rest [] acc
+      else splitMakeDepTokensBytesAux 0 rest [] (bytesToStrPure cur.reverse :: acc)
+    else if cur.isEmpty then splitMakeDepTokensBytesAux 0 rest [] acc
+    else splitMakeDepTokensBytesAux 0 rest [] (bytesToStrPure cur.reverse :: acc)
+  | 10 :: rest, cur, acc =>
+    let cur := pushRepByte bsCount 92 cur
+    if cur.isEmpty then splitMakeDepTokensBytesAux 0 rest [] acc
+    else splitMakeDepTokensBytesAux 0 rest [] (bytesToStrPure cur.reverse :: acc)
+  | 13 :: rest, cur, acc =>
+    let cur := pushRepByte bsCount 92 cur
+    if cur.isEmpty then splitMakeDepTokensBytesAux 0 rest [] acc
+    else splitMakeDepTokensBytesAux 0 rest [] (bytesToStrPure cur.reverse :: acc)
+  | 35 :: rest, cur, acc =>
+    if bsCount > 0 then
+      let cur := pushRepByte (bsCount / 2) 92 cur
+      splitMakeDepTokensBytesAux 0 rest (35 :: cur) acc
+    else splitMakeDepTokensBytesAux 0 rest (35 :: cur) acc
+  | 36 :: 36 :: rest, cur, acc =>
+    let cur := pushRepByte bsCount 92 cur
+    splitMakeDepTokensBytesAux 0 rest (36 :: cur) acc
+  | b :: rest, cur, acc =>
+    let cur := pushRepByte bsCount 92 cur
+    splitMakeDepTokensBytesAux 0 rest (b :: cur) acc
+
+private def stripDepLineContinuationsBytes : List UInt8 → List UInt8
+  | [] => []
+  | 92 :: 13 :: 10 :: rest => 32 :: stripDepLineContinuationsBytes rest
+  | 92 :: 10 :: rest => 32 :: stripDepLineContinuationsBytes rest
+  | b :: rest => b :: stripDepLineContinuationsBytes rest
+
+private def firstNonEmptyDepRuleLine : List String → Option String
+  | [] => none
+  | l :: rest =>
+    if l.toByteArray.data.toList.all (fun b => b == 32 || b == 9 || b == 13 || b == 10) then
+      firstNonEmptyDepRuleLine rest
+    else some l
+
+private def extractMakeDepRhsBytes (inEsc : Bool) : List UInt8 → Option (List UInt8)
+  | [] => none
+  | b :: rest =>
+    if inEsc then extractMakeDepRhsBytes false rest
+    else if b == 92 then extractMakeDepRhsBytes true rest
+    else if b == 58 then
+      match rest with
+      | [] => some []
+      | 32 :: tail | 9 :: tail | 10 :: tail | 13 :: tail => some tail
+      | _ => extractMakeDepRhsBytes false rest
+    else extractMakeDepRhsBytes false rest
+
+private def insertSortedUniqueStr (x : String) : List String → List String
+  | [] => [x]
+  | y :: ys =>
+    if x == y then y :: ys
+    else if strCodepointLt x y then x :: y :: ys
+    else y :: insertSortedUniqueStr x ys
+
+private def sortDedupStrList : List String → List String
+  | [] => []
+  | x :: xs => insertSortedUniqueStr x (sortDedupStrList xs)
+
+def parseMakeDepfileStrict (depText : String) (mainSrc mainSrcReal : String) :
+    Except String (List String) :=
+  let cleaned := bytesToStrPure (stripDepLineContinuationsBytes depText.toByteArray.data.toList)
+  match firstNonEmptyDepRuleLine (splitOnCharPure '\n' cleaned) with
+  | none => .error "depfile is empty"
+  | some ruleLine =>
+    match extractMakeDepRhsBytes false ruleLine.toByteArray.data.toList with
+    | none => .error "depfile missing ':' target separator"
+    | some rhsBytes =>
+      let rawToks := splitMakeDepTokensBytesAux 0 rhsBytes [] []
+      if rawToks.isEmpty then .error "depfile has empty dependency list"
+      else
+        let filtered := rawToks.filter fun t => !t.isEmpty && t != mainSrc && t != mainSrcReal
+        if filtered.isEmpty then .error "depfile lists zero transitive header dependencies"
+        else .ok (sortDedupStrList filtered)
+
+def byteArrayPrefixList (b : ByteArray) (n : Nat) : List UInt8 := Id.run do
+  let k := min b.size n
+  let mut out : Array UInt8 := #[]
+  for i in [0:k] do
+    out := out.push (b.get! i)
+  return out.toList
+
+def resolveExecutablePath (bin : String) (envVars : Array (String × Option String)) : IO System.FilePath := do
+  let p := System.FilePath.mk bin
+  if bin.toList.contains '/' then
+    if ← p.pathExists then return (← IO.FS.realPath p)
+    throw <| IO.userError s!"executable not found: {bin}"
+  let pathVal :=
+    match envVars.find? (fun (k, _) => k == "PATH") with
+    | some (_, some v) => v
+    | _ => "/usr/bin:/bin"
+  for dir in pathVal.splitOn ":" do
+    if !dir.isEmpty then
+      let cand := System.FilePath.mk dir / bin
+      if ← cand.pathExists then
+        return (← IO.FS.realPath cand)
+  throw <| IO.userError s!"executable '{bin}' not found in PATH={pathVal}"
+
+def hashResolvedToolFiles (paths : Array System.FilePath) : IO (List (String × String)) := do
+  let mut seen : Std.HashMap String String := {}
+  for p in paths do
+    if !(← p.pathExists) || (← p.isDir) then
+      throw <| IO.userError s!"required input/tool is not a file: {p}"
+    let rp ← IO.FS.realPath p
+    Toolchain.assertNotDevShm "observed input/tool" rp
+    let rps := rp.toString
+    if !seen.contains rps then
+      let sha ← Ffi.sha256File rps
+      seen := seen.insert rps sha
+  let sortedKeys := (seen.toArray.map Prod.fst).qsort strCodepointLt
+  return sortedKeys.toList.filterMap fun k => (seen.get? k).map (fun v => (k, v))
+
+private def extractQuotedBackendPaths (text : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for line in text.splitOn "\n" do
+    match (strTrim line).splitOn "\"" with
+    | "" :: command :: _ =>
+      if !command.isEmpty && command != "/dev/null" then out := out.push command
+    | _ => pure ()
+  return out
+
+private def extractConfigFilePaths (text : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for rawLine in text.splitOn "\n" do
+    let s := strTrim rawLine
+    if s.startsWith "Configuration file:" then
+      let p := strTrim (strDrop s "Configuration file:".length)
+      if p.startsWith "/" then out := out.push p
+  return out
+
+private def findExplicitTargetFlag : List String → Option String
+  | [] => none
+  | "-target" :: t :: _ => some t
+  | "--target" :: t :: _ => some t
+  | f :: rest =>
+    if f.startsWith "--target=" then some (strDrop f "--target=".length)
+    else findExplicitTargetFlag rest
+
+def inferNativeTargetTriple (targetTag : String) (cflags : List String)
+    (probedTriple? : Option String) : String :=
+  match findExplicitTargetFlag cflags with
+  | some t => t
+  | none => probedTriple?.getD targetTag
+
+def inferNativeExpectedTarget (targetTag : String) (cflags : List String)
+    (probedTriple? : Option String) : ExpectedObjTarget :=
+  let spec := inferNativeTargetTriple targetTag cflags probedTriple?
+  if spec.startsWith "aarch64" || spec.startsWith "arm64" then .elfRel (some 2) (some 183)
+  else if spec.startsWith "x86_64" || spec.startsWith "amd64" then .elfRel (some 2) (some 62)
+  else if spec.startsWith "arm" then .elfRel (some 1) (some 40)
+  else if spec.startsWith "i386" || spec.startsWith "i686" then .elfRel (some 1) (some 3)
+  else .elfRel none none
+
+def probeNativeTargetTriple (ccReal : System.FilePath) (cflags : Array String)
+    (envVars : Array (String × Option String)) : IO (Option String) := do
+  let targetArgs : Array String := match findExplicitTargetFlag cflags.toList with
+    | some t => #[s!"--target={t}", "-dumpmachine"]
+    | none => #["-dumpmachine"]
+  try
+    let probe ← IO.Process.output {
+      cmd := ccReal.toString, args := targetArgs, env := envVars, inheritEnv := false
+    }
+    if probe.exitCode == 0 then
+      let out := strTrim probe.stdout
+      if !out.isEmpty && !out.toList.contains '\n' then return some out
+    return none
+  catch _ => return none
+
+/-- Resolve and hash the native compiler driver, backend `cc1`, assembler `as`, and any
+    active `.cfg` files discovered via `-print-prog-name` and `-###` under `inheritEnv := false`. -/
+def resolveNativeCompilerToolFiles (ccReal : System.FilePath)
+    (envVars : Array (String × Option String)) (cflags : Array String := #[]) :
+    IO (List (String × String)) := do
+  let dry ← IO.Process.output {
+    cmd := ccReal.toString
+    args := cflags ++ #["-###", "-x", "c", "-c", "/dev/null", "-o", "/dev/null"]
+    env := envVars, inheritEnv := false
+  }
+  if dry.exitCode != 0 then throw <| IO.userError "compiler backend discovery failed"
+  let combined := dry.stderr ++ "\n" ++ dry.stdout
+  let integrated := (combined.splitOn "-cc1").length > 1
+  let mut files : Array System.FilePath := #[ccReal, Toolchain.leanTcDir / "include/lean/lean.h"]
+  for command in extractQuotedBackendPaths combined do
+    files := files.push (← resolveExecutablePath command envVars)
+  for config in extractConfigFilePaths combined do files := files.push (System.FilePath.mk config)
+  for prog in #["cc1", "as"] do
+    let probe ← IO.Process.output {
+      cmd := ccReal.toString, args := cflags ++ #[s!"-print-prog-name={prog}"],
+      env := envVars, inheritEnv := false
+    }
+    if probe.exitCode != 0 then throw <| IO.userError s!"compiler {prog} discovery failed"
+    try
+      files := files.push (← resolveExecutablePath (strTrim probe.stdout) envVars)
+    catch e =>
+      if !integrated then throw e
+  hashResolvedToolFiles files
+
+def resolveWasmCompilerToolFiles (emccBin : System.FilePath)
+    (envVars : Array (String × Option String)) (cflags : Array String := #[]) :
+    IO (List (String × String)) := do
+  let emccReal ← resolveExecutablePath emccBin.toString envVars
+  let emccDir := emccReal.parent.getD Toolchain.emsdkDir
+  let config := match envVars.find? (fun (k, _) => k == "EM_CONFIG") with
+    | some (_, some value) => System.FilePath.mk value
+    | _ => Toolchain.emsdkDir / ".emscripten"
+  let mut files := #[emccReal, emccDir / "emcc.py", Toolchain.emsdkDir / "upstream/bin/clang", config,
+    Toolchain.webrtDir / "build/include/lean/lean.h"]
+  let dry ← IO.Process.output {
+    cmd := emccReal.toString
+    args := cflags ++ #["-###", "-x", "c", "-c", "/dev/null", "-o", "/dev/null"]
+    env := envVars, inheritEnv := false
+  }
+  if dry.exitCode != 0 then throw <| IO.userError "Wasm compiler backend discovery failed"
+  for command in extractQuotedBackendPaths (dry.stderr ++ "\n" ++ dry.stdout) do
+    files := files.push (← resolveExecutablePath command envVars)
+  hashResolvedToolFiles files
+
+/-! ### `symgraph/4` Cached Archive Loader & `init-desc/1` Sidecar Bundle Verifier -/
+
+structure TaggedArchiveInput where
+  linkPos    : Nat
+  tag        : String
+  path       : System.FilePath
+  mode       : ArchiveLinkMode := .singlePass
+  descBundle : Option System.FilePath := none
+  deriving Repr, Inhabited
+
+/-- Presence is not admission. If no archive descriptor bundle exists, no
+    archive initializer can be verified inert; retain the compiled reference
+    without constructing a symbol graph. Any present bundle, even an invalid
+    one, continues through the complete existing observer and planner. -/
+def hasArchiveDescriptorBundle (archives : Array TaggedArchiveInput) : IO Bool := do
+  for archive in archives do
+    let path := archive.descBundle.getD
+      (System.FilePath.mk (archive.path.toString ++ ".init-desc.json"))
+    Toolchain.assertNotDevShm "initializer descriptor bundle" path
+    if ← path.pathExists then return true
+  return false
+
+structure SymGraphLoadOutcomeV4 where
+  objs       : List SymGraphObjV4
+  key        : String
+  bodySha    : String
+  cached     : Bool
+  nmRealPath : String
+  nmSha256   : String
+  deriving Repr, Inhabited
+
+def scanPathsWithNmV4 (nmReal : System.FilePath) (envVars : Array (String × Option String))
+    (tag : String) (linkPos archIdx : Nat) (mode : ArchiveLinkMode)
+    (paths : Array System.FilePath) : IO (List SymGraphObjV4) := do
+  if paths.isEmpty then return []
+  let pArgs := paths.map (·.toString)
+  let before ← hashResolvedToolFiles (paths.push nmReal)
+  let r ← IO.Process.output {
+    cmd := nmReal.toString
+    args := #["-g", "-P"] ++ pArgs
+    env := envVars
+    inheritEnv := false
+  }
+  if r.exitCode != 0 then
+    throw <| IO.userError s!"{nmReal} -g -P failed ({tag}): {tailStr r.stderr 1000}"
+  unless before == (← hashResolvedToolFiles (paths.push nmReal)) do
+    throw <| IO.userError "nm tool or input changed during observation"
+  match parseNmPosixStrictV4 tag linkPos archIdx mode r.stdout with
+  | .ok objs => pure objs
+  | .error e => throw <| IO.userError s!"strict nm parse failed ({tag}): {e}"
+
+/-- Load or build content-addressed `lakeport-symgraph/4` archive symbol graph.
+    Keyed strictly by `(linkPos, tag, archiveSha256, mode)` + `nm` realpath/sha +
+    `cleanHomeId` + `cleanEnvKeyDigest` (never per-invocation temp archive paths). -/
+def loadCachedArchiveSymGraphV4Detailed
+    (nmBin : System.FilePath)
+    (cleanHome scratchTmp : System.FilePath)
+    (platformVars : List (String × String))
+    (archives : Array TaggedArchiveInput)
+    (cacheDirOverride? : Option System.FilePath := none) : IO SymGraphLoadOutcomeV4 := do
+  let nmReal ← resolveExecutablePath nmBin.toString #[("PATH", some "/usr/bin:/bin")]
+  let nmSha ← Ffi.sha256File nmReal.toString
+  let nmDir := nmReal.parent.getD (System.FilePath.mk "/usr/bin")
+  let envVars := buildCleanSubprocessEnv cleanHome scratchTmp nmDir platformVars
+  let cleanDigest := computeCleanEnvKeyDigest Ffi.sha256Str defaultCleanHomeId nmDir.toString platformVars
+  let mut archSpecs : Array ArchiveContentSpec := #[]
+  for a in archives do
+    let sha ← Ffi.sha256File a.path.toString
+    archSpecs := archSpecs.push { linkPos := a.linkPos, tag := a.tag, archiveSha256 := sha, mode := a.mode }
+  let keyInput : SymGraphKeyInputV4 := {
+    nmRealPath := nmReal.toString
+    nmSha256 := nmSha
+    cleanHomeId := defaultCleanHomeId
+    cleanEnvKeyDigest := cleanDigest
+    archives := archSpecs.toList
+  }
+  let sgKey := computeSymGraphKeyV4 Ffi.sha256Str keyInput
+  let expectedMeta : SymGraphExpectedMetaV4 := {
+    key := sgKey
+    nmRealPath := nmReal.toString
+    nmSha256 := nmSha
+    cleanHomeId := defaultCleanHomeId
+    cleanEnvKeyDigest := cleanDigest
+    archives := archSpecs.toList
+  }
+  let cacheDir ← match cacheDirOverride? with
+    | some d => Toolchain.assertNotDevShm "symgraphCacheDir" d; IO.FS.createDirAll d; pure d
+    | none => let r ← runtimeCacheRoot; let d := r / "symgraph-v4"; IO.FS.createDirAll d; pure d
+  let payloadFile := cacheDir / s!"symgraph-{sgKey}.tsv"
+  let lockFile := cacheDir / s!"symgraph-{sgKey}.lock"
+  let mut cached? : Option ValidatedSymGraphV4 := none
+  if ← payloadFile.pathExists then
+    let raw ← IO.FS.readFile payloadFile
+    if let .ok validated := validateSymGraphV4Pure Ffi.sha256Str expectedMeta raw then
+      cached? := some validated
+  -- Cached checksums are consistency data, not an attestation of symbol facts.
+  -- Reobserve nm before admitting the graph, including a checksum-consistent forgery.
+  let mut allObjs : List SymGraphObjV4 := []
+  for idx in [0:archives.size] do
+    let a := archives[idx]!
+    let objs ← scanPathsWithNmV4 nmReal envVars a.tag a.linkPos idx a.mode #[a.path]
+    allObjs := allObjs ++ objs
+  unless nmSha == (← Ffi.sha256File nmReal.toString) do
+    throw <| IO.userError "nm tool changed during archive graph observation"
+  for idx in [:archives.size] do
+    unless archSpecs[idx]!.archiveSha256 == (← Ffi.sha256File archives[idx]!.path.toString) do
+      throw <| IO.userError "archive changed during symbol graph observation"
+  if let some cached := cached? then
+    if cached.objs == allObjs then
+      return {
+        objs := allObjs, key := sgKey, bodySha := cached.bodySha
+        cached := true, nmRealPath := nmReal.toString, nmSha256 := nmSha }
+  let (payloadText, bodySha) := serializeSymGraphV4With Ffi.sha256Str expectedMeta allObjs
+  match validateSymGraphV4Pure Ffi.sha256Str expectedMeta payloadText with
+  | .error e => throw <| IO.userError s!"fresh symgraph/4 self-validation failed: {e}"
+  | .ok validated =>
+    let pid ← IO.Process.getPID
+    withCacheKeyLock lockFile do
+      let tmp := System.FilePath.mk (payloadFile.toString ++ s!".tmp-{pid}")
+      IO.FS.writeFile tmp payloadText
+      IO.FS.rename tmp payloadFile
+    return {
+      objs := validated.objs, key := sgKey, bodySha := bodySha,
+      cached := false, nmRealPath := nmReal.toString, nmSha256 := nmSha
+    }
+
+/-- Trusted ELF section-name inspection adapter (invokes `llvm-readobj` or `readelf` under clean env). -/
+def inspectElfObjectSections (objBytes : ByteArray) (scratchTmp cleanHome : System.FilePath) :
+    IO (Except String (String × List String × String × String)) := do
+  let fmt ← match validateObjectHeaderBytes (.elfRel none none) (byteArrayPrefixList objBytes 20) with
+    | .ok f => pure f
+    | .error e => return .error e
+  let candidates : List String := [
+    (Toolchain.emsdkDir / "upstream/bin/llvm-readobj").toString,
+    "/usr/bin/readelf",
+    "/usr/bin/llvm-readobj"
+  ]
+  let mut tool? : Option System.FilePath := none
+  for c in candidates do
+    let p := System.FilePath.mk c
+    if ← p.pathExists then
+      tool? := some (← IO.FS.realPath p)
+      break
+  let some toolReal := tool?
+    | return .error "no_elf_section_audit_tool_available"
+  let toolSha ← Ffi.sha256File toolReal.toString
+  let pid ← IO.Process.getPID
+  let tmpObj := scratchTmp / s!"sec-audit-{pid}.o"
+  IO.FS.writeBinFile tmpObj objBytes
+  let toolDir := toolReal.parent.getD (System.FilePath.mk "/usr/bin")
+  let envVars := buildCleanSubprocessEnv cleanHome scratchTmp toolDir []
+  let isReadelf := toolReal.toString.endsWith "readelf"
+  let args := if isReadelf then #["-W", "-S", tmpObj.toString] else #["--sections", tmpObj.toString]
+  let res ← IO.Process.output { cmd := toolReal.toString, args, env := envVars, inheritEnv := false }
+  try IO.FS.removeFile tmpObj catch _ => pure ()
+  if res.exitCode != 0 then
+    return .error s!"section_audit_tool_failed:{strTake res.stderr 200}"
+  let mut secs : List String := []
+  for rawLine in res.stdout.splitOn "\n" do
+    let s := strTrim rawLine
+    if isReadelf then
+      -- `[ 1] .text PROGBITS ...`
+      if s.startsWith "[" then
+        match s.splitOn "]" with
+        | _ :: after :: _ =>
+          match splitWsTokens after with
+          | secName :: _ => if !secName.isEmpty then secs := secName :: secs
+          | [] => pure ()
+        | _ => pure ()
+    else
+      if s.startsWith "Name:" then
+        let rest := strTrim (strDrop s "Name:".length)
+        match splitWsTokens rest with
+        | secName :: _ => if !secName.isEmpty then secs := secName :: secs
+        | [] => pure ()
+  return .ok (fmt, secs.reverse, toolReal.toString, toolSha)
+
+/-- Sidecars provide C inputs only. Every admitted member is recompiled and inspected
+under framework authority. Reported recipes, verification booleans and checksums cannot
+substitute for physical observation. -/
+private def loadVerifiedBundleForArchive
+    (archive : TaggedArchiveInput) (members : Std.HashMap String ByteArray)
+    (producer : InitArtifactBridge.Producer) (scratchTmp : System.FilePath) :
+    IO (Std.HashMap String (String × ParsedCUnit × VerifiedMemberReceipt)) := do
+  let sidecar := archive.descBundle.getD (System.FilePath.mk (archive.path.toString ++ ".init-desc.json"))
+  if !(← sidecar.pathExists) then return {}
+  Toolchain.assertNotDevShm "initializer C bundle" sidecar
+  let j ← Toolchain.loadJson sidecar
+  if (j.getObjValAs? String "schema").toOption != some "lakeport-init-desc-bundle/1" then return {}
+  let entries ← match j.getObjVal? "members" with
+    | .ok (.arr xs) => pure xs
+    | _ => pure #[]
+  let mut seen : Std.HashSet String := {}
+  for item in entries do
+    let some name := (item.getObjValAs? String "member_name").toOption | continue
+    if seen.contains name then throw <| IO.userError "duplicate initializer C bundle member"
+    seen := seen.insert name
+  let mut verified : Std.HashMap String (String × ParsedCUnit × VerifiedMemberReceipt) := {}
+  let mut observations : Array Lean.Json := #[]
+  let (_, _, emCache, _) ← Toolchain.ensureDirs
+  for idx in [:entries.size] do
+    let item := entries[idx]!
+    let some name := (item.getObjValAs? String "member_name").toOption | continue
+    let some bytes := members.get? name | continue
+    try
+      if !name.endsWith ".o" then throw <| IO.userError "unsupported descriptor member name"
+      let cBytes ← match (item.getObjValAs? String "c_source").toOption with
+        | some text => pure text.toUTF8
+        | none =>
+          let some path := (item.getObjValAs? String "c_source_path").toOption
+            | throw <| IO.userError "missing generated C input"
+          Toolchain.assertNotDevShm "generated C input" (System.FilePath.mk path)
+          IO.FS.readBinFile (System.FilePath.mk path)
+      let authority : InitArtifactBridge.Authority := {
+        leanToolchain := Toolchain.leanTcDir
+        emsdk := Toolchain.emsdkDir
+        webRuntime := Toolchain.webrtDir
+        emCache
+        nativeCompiler := "/usr/bin/cc"
+        work := scratchTmp / s!"member-{idx}"
+      }
+      let (actual, receipt) ← InitArtifactBridge.observeForPlanner authority producer
+        (name.dropEnd 2).toString cBytes bytes
+      let sha := Ffi.sha256Bytes bytes
+      verified := verified.insert name (sha, actual.parsed, receipt)
+      observations := observations.push <| Lean.Json.mkObj [
+        ("member", .str name), ("decision", .str "observed"), ("object_sha256", .str sha)]
+    catch e =>
+      observations := observations.push <| Lean.Json.mkObj [
+        ("member", .str name), ("decision", .str "unverified_keep_reference"), ("reason", .str e.toString)]
+  IO.FS.createDirAll scratchTmp
+  IO.FS.writeFile (scratchTmp / "descriptor-observations.json") (Lean.Json.arr observations).compress
+  return verified
+
+private def memberMetadataSafe (producer : InitArtifactBridge.Producer) (bytes : ByteArray) : Bool :=
+  match producer with
+  | .linuxAmd64 => (InitObjectAudit.inspectElf bytes).isOk
+  | .wasmO3 => (InitObjectAudit.inspectWasm bytes).isOk
+
+private def isBitcode (bytes : ByteArray) : Bool :=
+  bytes.size >= 4 && (bytes.extract 0 4).data.toList == [66, 67, 192, 222]
+
+/-- Build records from actual members. Unknown/unsafe initialization metadata is
+conservatively live; `hasInitArray = false` is used only after actual byte inspection.
+The planner performs its bidirectional descriptor/symbol checks before pruning. -/
+def buildPlannerObjRecords
+    (archives : Array TaggedArchiveInput)
+    (archiveObjs appObjs : List SymGraphObjV4)
+    (_cleanHome scratchTmp : System.FilePath)
+    (producer : InitArtifactBridge.Producer)
+    (appPaths : Array System.FilePath := #[]) : IO (List ObjRecord) := do
+  let mut rawByArchive : Array (Std.HashMap String ByteArray) := #[]
+  let mut verifiedByArchive : Array (Std.HashMap String (String × ParsedCUnit × VerifiedMemberReceipt)) := #[]
+  for idx in [:archives.size] do
+    let archive := archives[idx]!
+    let before ← Ffi.sha256File archive.path.toString
+    let raw ← Toolchain.readAr archive.path
+    let mut members : Std.HashMap String ByteArray := {}
+    let mut duplicate := false
+    for (name, bytes) in raw do
+      if members.contains name then duplicate := true
+      members := members.insert name bytes
+    if duplicate then members := {}
+    let ev ← loadVerifiedBundleForArchive archive members producer (scratchTmp / s!"archive-{idx}")
+    unless before == (← Ffi.sha256File archive.path.toString) do
+      throw <| IO.userError "archive changed during initializer observation"
+    rawByArchive := rawByArchive.push members
+    verifiedByArchive := verifiedByArchive.push ev
+  let archRecords := archiveObjs.map fun o => Id.run do
+    let bytes? := (rawByArchive[o.linkKey.archiveIdx]?).bind (·.get? o.linkKey.memberName)
+    let ev? := (verifiedByArchive[o.linkKey.archiveIdx]?).bind (·.get? o.linkKey.memberName)
+    let (pu?, rcpt?) := match ev? with
+      | some (_, pu, receipt) => (some pu, some receipt)
+      | none => (none, none)
+    let safe := bytes?.map (memberMetadataSafe producer) |>.getD false
+    return {
+      linkKey := o.linkKey, defs := o.defs, undefs := o.undefs, weakUndefs := o.weakUndefs
+      hasInitArray := !safe
+      objSha256 := bytes?.map Ffi.sha256Bytes |>.getD ""
+      parsedUnit := pu?, verifiedReceipt := rcpt?
+      wholeArchive := o.mode == .wholeArchive || o.mode == .forceLoad
+      ltoBitcode := o.mode == .ltoBitcode || (bytes?.map isBitcode |>.getD false) : ObjRecord }
+  let mut appRecords : List ObjRecord := []
+  for o in appObjs do
+    let candidates := appPaths.filter fun p =>
+      p.toString == o.linkKey.memberName ||
+      (o.linkKey.memberName == "single" && appPaths.size == 1)
+    let bytes? ← if candidates.size == 1 then pure (some (← IO.FS.readBinFile candidates[0]!)) else pure none
+    appRecords := appRecords ++ [{
+      linkKey := o.linkKey, defs := o.defs, undefs := o.undefs, weakUndefs := o.weakUndefs
+      hasInitArray := !(bytes?.map (memberMetadataSafe producer) |>.getD false)
+      objSha256 := bytes?.map Ffi.sha256Bytes |>.getD ""
+      parsedUnit := none, verifiedReceipt := none, wholeArchive := false
+      ltoBitcode := o.mode == .ltoBitcode || (bytes?.map isBitcode |>.getD false) }]
+  return appRecords ++ archRecords
+
+/-! ### `stub/3` Verified Cache Hit, Staged Clean-Env Compile & Per-Key Locked Publish -/
+
+private def decodeJsonStringPairs (j : Lean.Json) (field : String) : Except String (List (String × String)) := do
+  let arr ← match j.getObjVal? field with
+    | .ok (.arr xs) => pure xs
+    | _ => throw s!"missing array field '{field}'"
+  let mut out : List (String × String) := []
+  for item in arr do
+    match item with
+    | .arr #[.str a, .str b] => out := out ++ [(a, b)]
+    | _ => throw s!"malformed pair in '{field}'"
+  return out
+
+private def parseStubReceiptV3Json (j : Lean.Json) : Except String StubReceiptRecordV3 := do
+  let schema ← j.getObjValAs? String "schema"
+  let stubKey ← j.getObjValAs? String "stub_key"
+  let plannerVersion ← j.getObjValAs? String "planner_version"
+  let parserVersion ← j.getObjValAs? String "parser_version"
+  let descManifestSha256 ← j.getObjValAs? String "desc_manifest_sha256"
+  let targetTag ← j.getObjValAs? String "target_tag"
+  let targetTriple ← j.getObjValAs? String "target_triple"
+  let objFormat ← j.getObjValAs? String "obj_format"
+  let cSourceSha256 ← j.getObjValAs? String "c_source_sha256"
+  let objSha256 ← j.getObjValAs? String "obj_sha256"
+  let prefixMapRecipe ← j.getObjValAs? String "prefix_map_recipe"
+  let cleanHomeId ← j.getObjValAs? String "clean_home_id"
+  let cleanEnvKeyDigest ← j.getObjValAs? String "clean_env_key_digest"
+  let compilerToolFiles ← decodeJsonStringPairs j "compiler_tool_files"
+  let cflagsArr ← match j.getObjVal? "cflags" with
+    | .ok (.arr xs) => pure xs
+    | _ => throw "missing cflags array"
+  let cflags ← cflagsArr.toList.mapM (fun v => v.getStr?)
+  let headers ← decodeJsonStringPairs j "headers"
+  return {
+    schema, stubKey, plannerVersion, parserVersion, descManifestSha256,
+    targetTag, targetTriple, objFormat, cSourceSha256, objSha256,
+    prefixMapRecipe, cleanHomeId, cleanEnvKeyDigest, compilerToolFiles, cflags, headers
   }
 
+private def mkStubReceiptV3Json (r : StubReceiptRecordV3) (symGraphKey symGraphBodySha : String) : Lean.Json :=
+  let mkPairs (ps : List (String × String)) : Lean.Json :=
+    .arr (ps.toArray.map fun (a, b) => .arr #[.str a, .str b])
+  Lean.Json.mkObj [
+    ("schema", .str r.schema),
+    ("stub_key", .str r.stubKey),
+    ("planner_version", .str r.plannerVersion),
+    ("parser_version", .str r.parserVersion),
+    ("desc_manifest_sha256", .str r.descManifestSha256),
+    ("target_tag", .str r.targetTag),
+    ("target_triple", .str r.targetTriple),
+    ("obj_format", .str r.objFormat),
+    ("c_source_sha256", .str r.cSourceSha256),
+    ("obj_sha256", .str r.objSha256),
+    ("prefix_map_recipe", .str r.prefixMapRecipe),
+    ("clean_home_id", .str r.cleanHomeId),
+    ("clean_env_key_digest", .str r.cleanEnvKeyDigest),
+    ("symgraph_key", .str symGraphKey),
+    ("symgraph_body_sha256", .str symGraphBodySha),
+    ("compiler_tool_files", mkPairs r.compilerToolFiles),
+    ("cflags", .arr (r.cflags.toArray.map .str)),
+    ("headers", mkPairs r.headers)
+  ]
+
+def tryVerifiedStubHitV3 (cacheDir : System.FilePath) (keyInput : StubCacheKeyInputV3)
+    (stubKey : String) (expectedTarget : ExpectedObjTarget) : IO (Option (System.FilePath × String)) := do
+  let objPath := cacheDir / s!"init_treeshake_{stubKey}.o"
+  let rcptPath := cacheDir / s!"init_treeshake_{stubKey}.receipt.json"
+  if !(← objPath.pathExists) || !(← rcptPath.pathExists) then return none
+  try
+    let j ← Toolchain.loadJson rcptPath
+    let .ok rcpt := parseStubReceiptV3Json j | return none
+    let bytes ← IO.FS.readBinFile objPath
+    let .ok obsFmt := validateObjectHeaderBytes expectedTarget (byteArrayPrefixList bytes 20) | return none
+    let obsObjSha := Ffi.sha256Bytes bytes
+    let mut obsHdrs : List (String × String) := []
+    for (hp, _) in rcpt.headers do
+      let p := System.FilePath.mk hp
+      if !(← p.pathExists) then return none
+      let h ← Ffi.sha256File hp
+      obsHdrs := obsHdrs ++ [(hp, h)]
+    let chk : StubAdmissionCheckV3 := {
+      expectedStubKey := stubKey
+      expectedPlannerVersion := keyInput.plannerVersion
+      expectedParserVersion := keyInput.parserVersion
+      expectedDescManifestSha256 := keyInput.descManifestSha256
+      expectedTargetTag := keyInput.targetTag
+      expectedTargetTriple := keyInput.targetTriple
+      expectedCSourceSha256 := keyInput.cSourceSha256
+      expectedPrefixMapRecipe := keyInput.prefixMapRecipe
+      expectedCleanHomeId := keyInput.cleanHomeId
+      expectedCleanEnvKeyDigest := keyInput.cleanEnvKeyDigest
+      expectedCompilerToolFiles := keyInput.compilerToolFiles
+      expectedCflags := keyInput.cflags
+      observedObjSha256 := obsObjSha
+      observedObjFormat := obsFmt
+      observedHeaders := obsHdrs
+    }
+    match validateStubReceiptV3Pure rcpt chk with
+    | .ok () => return some (objPath, obsObjSha)
+    | .error _ => return none
+  catch _ => return none
+
+def hashDepfileHeadersStrict (depPath : System.FilePath) (stageDir : System.FilePath)
+    (relMainSrc : String) : IO (Except String (List (String × String))) := do
+  if !(← depPath.pathExists) then return .error "missing stub depfile"
+  let depText ← IO.FS.readFile depPath
+  let mainAbs := (stageDir / relMainSrc).toString
+  let mainReal ← try pure (← IO.FS.realPath (stageDir / relMainSrc)).toString catch _ => pure mainAbs
+  match parseMakeDepfileStrict depText relMainSrc mainReal with
+  | .error e => return .error e
+  | .ok hdrs =>
+    let mut pairs : List (String × String) := []
+    for hp in hdrs do
+      if hp == mainAbs || hp == mainReal || hp == relMainSrc then continue
+      let p := System.FilePath.mk hp
+      if !(← p.pathExists) then return .error s!"depfile header missing: {hp}"
+      let rp ← IO.FS.realPath p
+      let sha ← Ffi.sha256File rp.toString
+      pairs := pairs ++ [(rp.toString, sha)]
+    if pairs.isEmpty then return .error "zero transitive headers after normalization"
+    return .ok pairs
+
+def validateAndPublishStubObjectV3
+    (cacheDir stageDir stageO stageDep : System.FilePath)
+    (relMainSrc : String)
+    (keyInput : StubCacheKeyInputV3)
+    (stubKey symGraphKey symGraphBodySha : String)
+    (expectedTarget : ExpectedObjTarget) : IO (Except String (System.FilePath × String)) := do
+  if !(← stageO.pathExists) then return .error "staged stub object missing"
+  if (← Ffi.sha256File (stageDir / relMainSrc).toString) != keyInput.cSourceSha256 then
+    return .error "staged stub C changed during compilation"
+  let nowTools ← hashResolvedToolFiles (keyInput.compilerToolFiles.toArray.map (fun (p, _) => System.FilePath.mk p))
+  if nowTools != keyInput.compilerToolFiles then return .error "stub compiler inputs changed during compilation"
+  let bytes ← IO.FS.readBinFile stageO
+  let metadata := match expectedTarget with
+    | .wasm32 => InitObjectAudit.inspectWasm bytes
+    | .elfRel _ _ => InitObjectAudit.inspectElf bytes
+    | .llvmBitcode => .error "unobserved stub bitcode producer"
+  if let .error e := metadata then return .error s!"stub metadata refused: {e}"
+  let obsFmt ← match validateObjectHeaderBytes expectedTarget (byteArrayPrefixList bytes 20) with
+    | .ok f => pure f
+    | .error e => return .error s!"fresh stub object header invalid: {e}"
+  let obsObjSha := Ffi.sha256Bytes bytes
+  let hdrs ← match ← hashDepfileHeadersStrict stageDep stageDir relMainSrc with
+    | .ok hs => pure hs
+    | .error e => return .error s!"fresh stub depfile verification failed: {e}"
+  let rcpt : StubReceiptRecordV3 := {
+    schema := stubReceiptSchemaV3
+    stubKey := stubKey
+    plannerVersion := keyInput.plannerVersion
+    parserVersion := keyInput.parserVersion
+    descManifestSha256 := keyInput.descManifestSha256
+    targetTag := keyInput.targetTag
+    targetTriple := keyInput.targetTriple
+    objFormat := obsFmt
+    cSourceSha256 := keyInput.cSourceSha256
+    objSha256 := obsObjSha
+    prefixMapRecipe := keyInput.prefixMapRecipe
+    cleanHomeId := keyInput.cleanHomeId
+    cleanEnvKeyDigest := keyInput.cleanEnvKeyDigest
+    compilerToolFiles := keyInput.compilerToolFiles
+    cflags := keyInput.cflags
+    headers := hdrs
+  }
+  let chk : StubAdmissionCheckV3 := {
+    expectedStubKey := stubKey
+    expectedPlannerVersion := keyInput.plannerVersion
+    expectedParserVersion := keyInput.parserVersion
+    expectedDescManifestSha256 := keyInput.descManifestSha256
+    expectedTargetTag := keyInput.targetTag
+    expectedTargetTriple := keyInput.targetTriple
+    expectedCSourceSha256 := keyInput.cSourceSha256
+    expectedPrefixMapRecipe := keyInput.prefixMapRecipe
+    expectedCleanHomeId := keyInput.cleanHomeId
+    expectedCleanEnvKeyDigest := keyInput.cleanEnvKeyDigest
+    expectedCompilerToolFiles := keyInput.compilerToolFiles
+    expectedCflags := keyInput.cflags
+    observedObjSha256 := obsObjSha
+    observedObjFormat := obsFmt
+    observedHeaders := hdrs
+  }
+  match validateStubReceiptV3Pure rcpt chk with
+  | .error e => return .error s!"fresh stub receipt self-check failed: {e}"
+  | .ok () =>
+    let dstO := cacheDir / s!"init_treeshake_{stubKey}.o"
+    let dstRcpt := cacheDir / s!"init_treeshake_{stubKey}.receipt.json"
+    let lockFile := cacheDir / s!"init_treeshake_{stubKey}.lock"
+    let pid ← IO.Process.getPID
+    withCacheKeyLock lockFile do
+      let tmpO := System.FilePath.mk (dstO.toString ++ s!".tmp-{pid}")
+      let tmpRcpt := System.FilePath.mk (dstRcpt.toString ++ s!".tmp-{pid}")
+      Toolchain.copyFileVerified stageO tmpO
+      IO.FS.rename tmpO dstO
+      IO.FS.writeFile tmpRcpt ((mkStubReceiptV3Json rcpt symGraphKey symGraphBodySha).pretty 2 ++ "\n")
+      IO.FS.rename tmpRcpt dstRcpt
+    return .ok (dstO, obsObjSha)
+
+/-! ### Decision Telemetry & Web/Wasm VD-NFIE Entry Point -/
+
+def decisionToJson (profile : String) (decision : InitTreeshakeDecision)
+    (symGraphCached stubCached : Bool) (stubKey : String) (secs : Float) : Lean.Json :=
+  let secsJson := match Lean.JsonNumber.fromFloat? secs with
+    | .inr n => Lean.Json.num n
+    | .inl _ => Lean.Json.num 0
+  let common : List (String × Lean.Json) := [
+    ("profile", .str profile),
+    ("decision", .str decision.kindStr),
+    ("planner_version", .str currentPlannerVersion),
+    ("parser_version", .str currentParserVersion),
+    ("symgraph_schema", .str symGraphSchemaV4),
+    ("init_desc_schema", .str initDescSchemaV1),
+    ("stub_schema", .str stubReceiptSchemaV3),
+    ("clean_home_id", .str defaultCleanHomeId),
+    ("symgraph_cached", .bool symGraphCached),
+    ("stub_obj_cached", .bool stubCached),
+    ("seconds", secsJson)
+  ]
+  match decision with
+  | .admittedPruned plan =>
+    Lean.Json.mkObj (common ++ [
+      ("enabled", .bool true),
+      ("symbol_graph_validation", .str "fresh_nm"),
+      ("stub_validation", .str "fresh_compile_and_private_output"),
+      ("stub_compiler_executed", .bool true),
+      ("reason_code", .str "admitted_verified_inert_pruning"),
+      ("desc_manifest_sha256", .str plan.descManifestSha256),
+      ("stub_key", .str stubKey),
+      ("live_objs", .num plan.liveObjs.length),
+      ("promoted_effectful_objs", .num plan.promotedEffectfulObjs.length),
+      ("pruned_inert_objs", .num plan.prunedInertObjs.length),
+      ("transitively_inert_inits", .num plan.transitivelyInert.length),
+      ("inert_needs_rt_boot", .num plan.inertNeedsRtBoot.length),
+      ("stub_count", .num plan.stubs.length)
+    ])
+  | .fallbackReference reason =>
+    Lean.Json.mkObj (common ++ [
+      ("enabled", .bool false),
+      ("reason_code", .str reason.code),
+      ("detail", .str reason.detail)
+    ])
+  | .rejected reason =>
+    Lean.Json.mkObj (common ++ [
+      ("enabled", .bool false),
+      ("reason_code", .str reason.code),
+      ("detail", .str reason.detail)
+    ])
+
+/-- Pin logical input paths, so a retargeted symlink cannot retain a stale canonical pin. -/
+def pinLinkInputs (paths : Array System.FilePath) : IO (List (String × String)) := do
+  let cwd ← IO.currentDir
+  paths.toList.mapM fun path => do
+    let path := if path.isAbsolute then path else cwd / path
+    Toolchain.assertNotDevShm "initializer link input" path
+    pure (path.toString, ← Ffi.sha256File path.toString)
+
+def verifyInputPins (pins : List (String × String)) : IO Unit := do
+  for (path, expected) in pins do
+    unless expected == (← Ffi.sha256File path) do
+      throw <| IO.userError s!"initializer link input changed: {path}"
+
 structure TreeshakeOutcome where
-  stubObj : System.FilePath
-  json : Lean.Json
+  stubObj  : Option System.FilePath
+  decision : InitTreeshakeDecision
+  json     : Lean.Json
+  inputPins : List (String × String) := []
   deriving Inhabited
 
-/-- Generate and compile (content-addressed cached!) `init_treeshake.o` for Wasm linking.
-    Place `stubObj` BEFORE `Toolchain.baseLibs` on the `em++` link line. -/
-def buildWasmInitTreeshake (cacheDir : System.FilePath) (profile : String) (appObjs : Array System.FilePath)
-    (release : Bool) : IO (Except String (Option TreeshakeOutcome)) := do
-  if ((← IO.getEnv "LAKEPORT_NO_INIT_TREESHAKE").getD "") == "1" then
-    return .ok none
+/-- Detailed Wasm VD-NFIE admission driver (`symgraph/4` + `init-desc/1` + `stub/3` + clean-env).
+    When verified C descriptors & observed compile/section receipts are absent (e.g. baseline
+    prebuilt archives), honestly selects `fallbackReference` (`stubObj := none`) and links the
+    compiled Lean reference without fabricating unverified stubs. -/
+def buildWasmInitTreeshakeWith
+    (cacheDir : System.FilePath)
+    (profile : String)
+    (appObjs : Array System.FilePath)
+    (release : Bool)
+    (lto : Bool := false)
+    (nmBin : System.FilePath := Toolchain.llvmNmBin)
+    (emccBin : System.FilePath := Toolchain.emccBin)
+    (taggedArchives? : Option (Array TaggedArchiveInput) := none)
+    (useCompileLocks : Bool := true) : IO (Except String (Option TreeshakeOutcome)) := do
   let t0 ← Ffi.nowMs
-  try
-    let envVars ← Toolchain.buildEnv
-    let taggedArchives : Array (String × System.FilePath) := #[
-      ("closure", Toolchain.closureArchive),
-      ("Std", Toolchain.stdArchive),
-      ("Init", Toolchain.webrtDir / "build/init/libInit.a"),
-      ("leanrt", Toolchain.webrtDir / "build/leanrt/libleanrt.a")
-    ]
-    let (baseGraph, symGraphCached) ← loadCachedArchiveSymGraph Toolchain.llvmNmBin envVars taggedArchives
-    let fullGraph ← scanPathsWithNm Toolchain.llvmNmBin envVars "app" appObjs baseGraph
-    let plan := computeTreeshakePlan fullGraph
-    let cSha := Ffi.sha256Str plan.cSource
-    let optFlag := if release then "-Oz" else "-O1"
-    let flags : Array String := #[
-      optFlag, "-DNDEBUG", "-ffunction-sections", "-fdata-sections",
-      "-fwasm-exceptions", "-DLEAN_EMSCRIPTEN",
-      "-I", (Toolchain.webrtDir / "build/include").toString
-    ]
-    let stubKey := strTake (Ffi.sha256Str (cSha ++ ":" ++ Toolchain.emccBin.toString ++ ":" ++ " ".intercalate flags.toList)) 24
-    let tsDir := cacheDir / "treeshake"
-    IO.FS.createDirAll tsDir
-    let stubC := tsDir / s!"init_treeshake_{stubKey}.c"
-    let stubO := tsDir / s!"init_treeshake_{stubKey}.o"
-    let mut objCached := false
-    if ← stubO.pathExists then
-      objCached := true
-    else
-      IO.FS.writeFile stubC plan.cSource
-      let r ← Toolchain.runEm Toolchain.emccBin (flags ++ #["-c", stubC.toString, "-o", stubO.toString])
-      if r.exitCode != 0 then
-        return .error s!"init_treeshake compile failed: {tailStr r.stderr 1500}"
+  let manualDisable := ((← IO.getEnv "LAKEPORT_NO_INIT_TREESHAKE").getD "") == "1"
+  if manualDisable then
+    let dec : InitTreeshakeDecision := .fallbackReference .manualDisableEnv
     let t1 ← Ffi.nowMs
     let secs := Float.ofNat (t1 - t0).toNat / 1000.0
-    let j := Lean.Json.mkObj [
-      ("enabled", .bool true),
-      ("profile", .str profile),
-      ("symgraph_cached", .bool symGraphCached),
-      ("stub_obj_cached", .bool objCached),
-      ("stub_key", .str stubKey),
-      ("live_init", .num plan.liveInit),
-      ("total_init", .num plan.totalInit),
-      ("live_std", .num plan.liveStd),
-      ("total_std", .num plan.totalStd),
-      ("live_closure", .num plan.liveClosure),
-      ("total_closure", .num plan.totalClosure),
-      ("dead_stubs", .num plan.deadStubCount),
-      ("forwarded_live_inits", .num plan.liveInitCallCount),
-      ("seconds", match Lean.JsonNumber.fromFloat? secs with
-        | .inr n => Lean.Json.num n
-        | .inl _ => Lean.Json.num 0)
+    return .ok (some { stubObj := none, decision := dec, json := decisionToJson profile dec false false "" secs })
+  try
+    Toolchain.assertNotDevShm "wasmTreeshakeCacheDir" cacheDir
+    if lto then
+      let dec : InitTreeshakeDecision := .fallbackReference (.unsupportedLtoBitcodeBridge "Wasm app inputs")
+      return .ok (some {
+        stubObj := none, decision := dec
+        json := decisionToJson profile dec false false "" 0 })
+    let cleanHome ← ensureVerifiedCleanHome
+    let pid ← IO.Process.getPID
+    let scratchTmp := cacheDir / "treeshake-scratch" / s!"wasm-{pid}-{t0}"
+    Toolchain.assertNotDevShm "wasmTreeshakeScratch" scratchTmp
+    IO.FS.createDirAll scratchTmp
+    let (_, _, producerCache, _) ← Toolchain.ensureDirs
+    let platformVars : List (String × String) := [
+      ("EM_CONFIG", (Toolchain.emsdkDir / ".emscripten").toString),
+      ("EM_CACHE", producerCache.toString), ("EMCC_CORES", "1")]
+    let archives : Array TaggedArchiveInput := taggedArchives?.getD #[
+      { linkPos := 1, tag := "closure", path := Toolchain.closureArchive, mode := .singlePass },
+      { linkPos := 2, tag := "Std", path := Toolchain.stdArchive, mode := .singlePass },
+      { linkPos := 3, tag := "Init", path := Toolchain.webrtDir / "build/init/libInit.a", mode := .singlePass },
+      { linkPos := 4, tag := "leanrt", path := Toolchain.webrtDir / "build/leanrt/libleanrt.a", mode := .singlePass },
+      { linkPos := 5, tag := "leanrt", path := Toolchain.webrtDir / "build/libuv/libuv.a", mode := .singlePass }
     ]
-    return .ok (some { stubObj := stubO, json := j })
+    let inputPins ← pinLinkInputs ((archives.map (·.path)) ++ appObjs)
+    if !archives.isEmpty && !(← hasArchiveDescriptorBundle archives) then
+      verifyInputPins inputPins
+      let decision : InitTreeshakeDecision := .fallbackReference .missingSemanticDescriptor
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      return .ok (some {
+        stubObj := none, decision,
+        json := decisionToJson profile decision false false "" secs })
+    let sgOutcome ← loadCachedArchiveSymGraphV4Detailed nmBin cleanHome scratchTmp platformVars archives
+    let nmReal ← resolveExecutablePath nmBin.toString #[("PATH", some "/usr/bin:/bin")]
+    let nmDir := nmReal.parent.getD (System.FilePath.mk "/usr/bin")
+    let nmEnv := buildCleanSubprocessEnv cleanHome scratchTmp nmDir platformVars
+    let appMode : ArchiveLinkMode := if lto then .ltoBitcode else .singlePass
+    let appSymObjs ← scanPathsWithNmV4 nmReal nmEnv "app" 0 archives.size appMode appObjs
+    let objRecords ← buildPlannerObjRecords archives sgOutcome.objs appSymObjs cleanHome scratchTmp .wasmO3 appObjs
+    verifyInputPins inputPins
+    let decision := InitSemanticPlanner.decideInitTreeshakeWith Ffi.sha256Str objRecords false
+    match decision with
+    | .fallbackReference _ =>
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      return .ok (some {
+        stubObj := none, decision,
+        json := decisionToJson profile decision sgOutcome.cached false "" secs
+      })
+    | .rejected reason =>
+      return .error s!"wasm init_treeshake rejected ({reason.code}): {reason.detail}"
+    | .admittedPruned plan =>
+      let emccReal ← resolveExecutablePath emccBin.toString #[("PATH", some "/usr/bin:/bin")]
+      let emccDir := emccReal.parent.getD (System.FilePath.mk "/usr/bin")
+      let ccEnv := buildCleanSubprocessEnv cleanHome scratchTmp emccDir platformVars
+      let cleanDigest := computeCleanEnvKeyDigest Ffi.sha256Str defaultCleanHomeId emccDir.toString platformVars
+      let optFlag := if release then "-Oz" else "-O1"
+      let cflags : Array String := #[
+        "-x", "c", optFlag, "-DNDEBUG", "-ffunction-sections", "-fdata-sections",
+        "-fwasm-exceptions", "-DLEAN_EMSCRIPTEN",
+        "-I", (Toolchain.webrtDir / "build/include").toString
+      ]
+      let toolFiles ← resolveWasmCompilerToolFiles emccReal ccEnv cflags
+      let cSha := Ffi.sha256Str plan.cSource
+      let keyInput : StubCacheKeyInputV3 := {
+        descManifestSha256 := plan.descManifestSha256
+        targetTag := "wasm32"
+        targetTriple := Toolchain.wasmTargetTriple
+        cSourceSha256 := cSha
+        compilerToolFiles := toolFiles
+        cflags := cflags.toList
+        cleanEnvKeyDigest := cleanDigest
+      }
+      let stubKey := computeStubCacheKeyV3 Ffi.sha256Str keyInput
+      let tsCacheDir := cacheDir / "treeshake-v3"
+      IO.FS.createDirAll tsCacheDir
+      let privateOutO := scratchTmp / s!"init_treeshake_{strTake stubKey 16}.o"
+      let cachedBytes? ← match ← tryVerifiedStubHitV3 tsCacheDir keyInput stubKey .wasm32 with
+        | some (path, _) => pure (some (← IO.FS.readBinFile path))
+        | none => pure none
+      let stageDir := scratchTmp / s!"stage-{strTake stubKey 16}"
+      IO.FS.createDirAll stageDir
+      let stageC := stageDir / "init_treeshake.c"
+      let stageO := stageDir / "init_treeshake.o"
+      let stageDep := stageDir / "init_treeshake.d"
+      IO.FS.writeFile stageC plan.cSource
+      let prefixMapFlag := s!"-ffile-prefix-map={stageDir}={defaultStubPrefixMapDst}"
+      let compileAct : IO IO.Process.Output := IO.Process.output {
+        cmd := emccReal.toString
+        args := cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"]
+        cwd := some stageDir, env := ccEnv, inheritEnv := false
+      }
+      let res ← if useCompileLocks then Toolchain.withCompileLocks compileAct else compileAct
+      if res.exitCode != 0 then
+        return .error s!"init_treeshake compile failed: {tailStr (res.stdout ++ res.stderr) 1500}"
+      match ← validateAndPublishStubObjectV3 tsCacheDir stageDir stageO stageDep "init_treeshake.c"
+          keyInput stubKey sgOutcome.key sgOutcome.bodySha .wasm32 with
+      | .error e => return .error e
+      | .ok _ => pure ()
+      let freshBytes ← IO.FS.readBinFile stageO
+      let objCached := cachedBytes?.any (· == freshBytes)
+      -- A mutable shared cache object is never the executable output authority.
+      Toolchain.copyFileVerified stageO privateOutO
+      verifyInputPins inputPins
+      let outputPin ← pinLinkInputs #[privateOutO]
+      let t1 ← Ffi.nowMs
+      let secs := Float.ofNat (t1 - t0).toNat / 1000.0
+      return .ok (some {
+        stubObj := some privateOutO
+        decision
+        json := decisionToJson profile decision sgOutcome.cached objCached stubKey secs
+        inputPins := inputPins ++ outputPin
+      })
   catch e =>
     return .error s!"init_treeshake error: {e}"
+
+/-- Generate and compile (content-addressed cached under `stub/3`) `init_treeshake.o` for Wasm
+    linking when verified descriptors admit pruning, or fall back honestly to compiled reference. -/
+def buildWasmInitTreeshake (cacheDir : System.FilePath) (profile : String) (appObjs : Array System.FilePath)
+    (release : Bool) (lto : Bool := false) : IO (Except String (Option TreeshakeOutcome)) :=
+  buildWasmInitTreeshakeWith cacheDir profile appObjs release lto
 
 /-! ## Deterministic Brotli Pre-compression (via built-in Node `node:zlib`) -/
 

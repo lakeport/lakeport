@@ -25,3 +25,16 @@ Nothing in this directory is published automatically. Package names (`lakeport`,
 - Use `lakeport doctor [--json] [--fix] [--target web|android|ios|desktop|all]` to inspect pinned Lean 4.35.0, EMSDK 3.1.44, Tailwind CSS v4.3.5 CLI, prebuilt runtime caches, and OS-native SDKs.
 - Use `lakeport setup [--web] [--android] [--ios] [--desktop] [--all] [--check] [--dry-run]` to bootstrap missing pinned toolchains into `$LAKEPORT_HOME/toolchains` (default `~/.cache/lakeport/toolchains/`) with disk-backed staging and SHA-256 verification.
 - See `docs/implementation/259-zero-friction-install-and-distribution.md` for full architecture, verification receipts, and remaining cross-platform release gates.
+
+## Offline delivery regression checks
+
+`python3 packages/lakeport-npm/test-pack-locks.py` checks real lock ordering and
+scratch refusal with compiler shims and no SDK downloads. CI runs these fixtures.
+
+With the repository proof-audit resource helpers available, the Linux x64
+[test-delivery.py](test-delivery.py) runner accepts explicit `--cli`, `--init` and
+`--evidence-file` paths. It stages task-owned packages, uses offline npm with
+scripts disabled, checks both scaffold routes and checksum refusals, and removes
+its staging afterward. It reuses the supplied binaries; it does not compile them
+or establish managed-runtime setup readiness. Existing evidence files are never
+overwritten.

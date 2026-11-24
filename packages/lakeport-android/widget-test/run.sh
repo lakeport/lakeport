@@ -31,13 +31,14 @@ for dir in packages/lakeport-android/c packages/lakeport-android/test/native pac
 done
 cp "$REPO/packages/lakeport-android/build-host-jni.sh" "$TASK/native-source/packages/lakeport-android/build-host-jni.sh"
 find "$TASK/native-source" -type f -print0 | sort -z | xargs -0 sha256sum > "$TASK/native-inputs.sha256"
-LAKEPORT_ANDROID_TASK=$TASK LAKEPORT_TOOLCHAIN_CONFIG="$REPO/.lakeport/toolchain.json" \
+LAKEPORT_ANDROID_TASK=$TASK LAKEPORT_TOOLCHAIN_CONFIG="${LAKEPORT_TOOLCHAIN_CONFIG:-$REPO/.lakeport/toolchain.json}" \
  bash "$TASK/native-source/packages/lakeport-android/build-host-jni.sh" stub > "$TASK/native-build.log" 2>&1
 mkdir -p "$TASK/fixtures"
-for name in visible hidden restyle pointer raster-opaque raster-alpha scroll-dual scroll-visible text-pointer; do
- case $name in visible) css='input { width:200px;height:40px; }';; hidden) css='input { display:none; }';; restyle) css='input { width:200px;height:40px;color:red; }';; pointer) css='input { width:200px;height:40px;pointer-events:none; }';; raster-opaque) css='* { background-image:linear-gradient(red,blue); }';; raster-alpha) css='* { background-image:linear-gradient(rgb(255 0 0 / .5),rgb(0 0 255 / .25)); }';; scroll-dual) css='.scroller{display:block;width:100px;height:60px;overflow:auto}.content{display:block;width:300px;height:200px;background:red}';; scroll-visible) css='.scroller{display:block;width:100px;height:60px;overflow:visible}.content{display:block;width:300px;height:200px;background:red}';; text-pointer) css='.box{display:block;width:200px;height:40px}';; esac
+LAKEPORT_BIN=${LAKEPORT_BIN:-"$REPO/packages/lakeport-cli/bin/lakeport"}
+for name in visible hidden restyle pointer raster-opaque raster-alpha scroll-dual scroll-visible text-pointer a11y-counter a11y-tall input-error-flow; do
+ case $name in visible) css='input { width:200px;height:40px; }';; hidden) css='input { display:none; }';; restyle) css='input { width:200px;height:40px;color:red; }';; pointer) css='input { width:200px;height:40px;pointer-events:none; }';; raster-opaque) css='* { background-image:linear-gradient(red,blue); }';; raster-alpha) css='* { background-image:linear-gradient(rgb(255 0 0 / .5),rgb(0 0 255 / .25)); }';; scroll-dual) css='.scroller{display:block;width:100px;height:60px;overflow:auto}.content{display:block;width:300px;height:200px;background:red}';; scroll-visible) css='.scroller{display:block;width:100px;height:60px;overflow:visible}.content{display:block;width:300px;height:200px;background:red}';; text-pointer) css='.box{display:block;width:200px;height:40px}';; a11y-counter) css='main{display:block;padding:16px}h1{display:block;font-size:24px}p{display:block;font-size:18px}button{display:block;padding:8px 16px}';; a11y-tall) css='main{display:block;height:800px;padding:16px}p{display:block;font-size:18px}';; input-error-flow) css='.form{display:flex;flex-direction:column;gap:8px;width:200px}.scroll-form{display:flex;flex-direction:column;gap:8px;width:200px;height:90px;overflow-y:auto}input{display:block;width:180px;height:44px;font-size:16px;padding:8px;border:1px solid #888;box-sizing:border-box}';; esac
  printf '%s' "$css" > "$TASK/fixtures/$name.css"
- "$REPO/packages/lakeport-cli/bin/lakeport" compile-lpcss "$TASK/fixtures/$name.css" "$TASK/fixtures/$name.lpcss"
+ "$LAKEPORT_BIN" compile-lpcss "$TASK/fixtures/$name.css" "$TASK/fixtures/$name.lpcss"
 done
 MVN=("$TASK/apache-maven-3.9.9/bin/mvn" -B -f "$HERE/pom.xml" "-Dmaven.repo.local=$TASK/repository" "-Dwidget.task=$TASK")
 "${MVN[@]}" dependency:resolve

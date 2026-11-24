@@ -320,6 +320,75 @@ public final class HostEffects {
             this.headers = headers != null ? Collections.unmodifiableList(headers) : Collections.<String[]>emptyList();
             this.targetId = targetId;
         }
+
+        /**
+         * True when this effect is safe to cancel cooperatively on HMR cutover without
+         * risking half-committed local or remote mutations. Timers, KV reads, read-only
+         * HTTP ({@code GET}/{@code HEAD}/{@code OPTIONS}), and explicit HTTP cancel
+         * signals are cancelable; local writes, remote HTTP writes, WebSockets, and
+         * native plugins require quiescence before behavior HMR.
+         */
+        public boolean isCancelableForHmr() {
+            switch (opTag) {
+                case OP_SLEEP_MS:
+                case OP_KV_GET:
+                case TUPLE_OP_HTTP_CANCEL:
+                    return true;
+                case OP_HTTP_FETCH:
+                case TUPLE_OP_HTTP_REQUEST:
+                case TUPLE_OP_HTTP_STREAM:
+                    return isSafeReadHttpMethod(method);
+                default:
+                    return false;
+            }
+        }
+
+        /** Human-readable HMR policy category for diagnostics and refusal messages. */
+        public String hmrCategory() {
+            switch (opTag) {
+                case OP_SLEEP_MS:
+                    return "timer";
+                case OP_KV_GET:
+                    return "local KV read";
+                case OP_KV_SET:
+                    return "local KV write (set)";
+                case OP_KV_DELETE:
+                    return "local KV write (delete)";
+                case OP_CLIPBOARD_WRITE:
+                    return "clipboard write";
+                case OP_HAPTICS:
+                    return "haptic effect";
+                case OP_HTTP_FETCH:
+                case TUPLE_OP_HTTP_REQUEST:
+                case TUPLE_OP_HTTP_STREAM: {
+                    String m = normalizedHttpMethod(method);
+                    return isSafeReadHttpMethod(m) ? ("read-only HTTP " + m) : ("remote HTTP write (" + m + ")");
+                }
+                case TUPLE_OP_HTTP_CANCEL:
+                    return "HTTP cancel";
+                case TUPLE_OP_WS_CONNECT:
+                case TUPLE_OP_WS_SEND:
+                case TUPLE_OP_WS_SEND_BYTES:
+                case TUPLE_OP_WS_CLOSE:
+                    return "WebSocket effect";
+                case TUPLE_OP_PLUGIN_INVOKE:
+                    return "plugin invocation";
+                case TUPLE_OP_PLUGIN_SUBSCRIBE:
+                case TUPLE_OP_PLUGIN_UNSUBSCRIBE:
+                    return "plugin subscription";
+                default:
+                    return "effect op " + opTag;
+            }
+        }
+    }
+
+    public static String normalizedHttpMethod(String method) {
+        return (method == null || method.trim().isEmpty()) ? "GET" : method.trim().toUpperCase(Locale.ROOT);
+    }
+
+    public static boolean isSafeReadHttpMethod(String method) {
+        String m = normalizedHttpMethod(method);
+        return "GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m);
     }
 
     /** Decoded canonical LakeportEffects 4-tuple response `(respTag, reqId, statusOrFound, payload)`. */
@@ -674,10 +743,17 @@ public final class HostEffects {
 
     static final class ActiveHttp {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final String method;
+        final boolean isWrite;
         volatile HttpURLConnection conn;
         volatile java.net.Socket rawSocket;
         volatile InputStream stream;
         volatile Future<?> future;
+
+        ActiveHttp(String method) {
+            this.method = normalizedHttpMethod(method);
+            this.isWrite = !isSafeReadHttpMethod(this.method);
+        }
 
         void cancel() {
             if (cancelled.compareAndSet(false, true)) {
@@ -729,13 +805,17 @@ public final class HostEffects {
 
     /**
      * Session-owned transports & plugin executor (HTTP fetch/request/stream/cancel, text & binary WebSockets,
-     * and native plugin invoke/subscribe/unsubscribe).
+     * timers, KV/clipboard/haptics, and native plugin invoke/subscribe/unsubscribe).
      */
     public static final class Executor implements AutoCloseable {
         private final Map<Long, SocketConnection> sockets = new ConcurrentHashMap<Long, SocketConnection>();
         private final Map<Long, ActiveHttp> activeHttpRequests = new ConcurrentHashMap<Long, ActiveHttp>();
         private final Set<Long> cancelledHttpIds = Collections.newSetFromMap(new ConcurrentHashMap<Long, Boolean>());
         private final Map<Long, PluginSubscription> pluginSubscriptions = new ConcurrentHashMap<Long, PluginSubscription>();
+        private final Map<Long, AtomicBoolean> activePluginInvokes = new ConcurrentHashMap<Long, AtomicBoolean>();
+        private final Set<AtomicBoolean> activeTimers = Collections.newSetFromMap(new ConcurrentHashMap<AtomicBoolean, Boolean>());
+        private final Set<AtomicBoolean> activeLocalReads = Collections.newSetFromMap(new ConcurrentHashMap<AtomicBoolean, Boolean>());
+        private final Map<AtomicBoolean, String> activeLocalWrites = new ConcurrentHashMap<AtomicBoolean, String>();
         private final LakeportPluginRegistry pluginRegistry;
         private volatile boolean stopped;
 
@@ -745,6 +825,41 @@ public final class HostEffects {
 
         public Executor(LakeportPluginRegistry pluginRegistry) {
             this.pluginRegistry = pluginRegistry != null ? pluginRegistry : LakeportPluginRegistry.getInstance();
+        }
+
+        /** True when any timer, local op, HTTP request, WebSocket, or plugin call/subscription is currently active. */
+        public boolean hasInFlightEffects() {
+            return !activeTimers.isEmpty() || !activeLocalReads.isEmpty() || !activeLocalWrites.isEmpty()
+                    || !activeHttpRequests.isEmpty() || !sockets.isEmpty()
+                    || !activePluginInvokes.isEmpty() || !pluginSubscriptions.isEmpty();
+        }
+
+        /**
+         * Returns {@code null} when every currently in-flight effect is safe to cancel
+         * cooperatively on HMR cutover (timers, local KV reads, read-only HTTP GET/HEAD/OPTIONS),
+         * or a descriptive refusal reason when a non-cancelable effect requires quiescence.
+         */
+        public String hotReplacementBlocker() {
+            if (!activeLocalWrites.isEmpty()) {
+                return "pending local side effect (" + activeLocalWrites.values().iterator().next()
+                        + ") requires quiescence before HMR";
+            }
+            for (ActiveHttp h : activeHttpRequests.values()) {
+                if (h.isWrite && !h.cancelled.get()) {
+                    return "in-flight remote HTTP write (" + h.method
+                            + ") requires quiescence before HMR (cooperative cancellation cannot guarantee server rollback)";
+                }
+            }
+            if (!sockets.isEmpty()) {
+                return "active WebSocket connection requires quiescence before HMR";
+            }
+            if (!activePluginInvokes.isEmpty()) {
+                return "in-flight plugin invocation requires quiescence before HMR";
+            }
+            if (!pluginSubscriptions.isEmpty()) {
+                return "active plugin subscription requires quiescence before HMR";
+            }
+            return null;
         }
 
         private void emitTuple(LakeportSession.Scheduler scheduler, ResponseSink sink,
@@ -765,7 +880,7 @@ public final class HostEffects {
                 return;
             }
             if (req.opTag >= 2 && req.opTag <= 8) {
-                HostEffects.execute(req, pf, scheduler, sink);
+                executeLocalOrTimer(req, pf, scheduler, sink);
                 return;
             }
             switch (req.opTag) {
@@ -846,33 +961,158 @@ public final class HostEffects {
             }
         }
 
+        private void executeLocalOrTimer(final Request req, final Platform pf,
+                final LakeportSession.Scheduler scheduler, final ResponseSink sink) {
+            final AtomicBoolean token = new AtomicBoolean(true);
+            switch (req.opTag) {
+                case OP_SLEEP_MS: {
+                    activeTimers.add(token);
+                    long delay = Math.max(0L, req.sleepMs);
+                    scheduler.schedule(() -> {
+                        activeTimers.remove(token);
+                        if (!token.compareAndSet(true, false) || stopped) return;
+                        byte[] out = encodeTupleResponse(TUPLE_RESP_TIMER_FIRED, req.reqId, 0, "");
+                        if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                    }, delay);
+                    break;
+                }
+                case OP_KV_GET: {
+                    activeLocalReads.add(token);
+                    scheduler.schedule(() -> {
+                        activeLocalReads.remove(token);
+                        if (!token.compareAndSet(true, false) || stopped) return;
+                        byte[] out;
+                        try {
+                            String val = requirePlatform(pf).kvGet(req.key);
+                            out = val != null
+                                    ? encodeTupleResponse(TUPLE_RESP_KV_VALUE, req.reqId, 1, val)
+                                    : encodeTupleResponse(TUPLE_RESP_KV_VALUE, req.reqId, 0, "");
+                        } catch (Throwable t) {
+                            out = encodeTupleResponse(TUPLE_RESP_KV_VALUE, req.reqId, 1 + platformErrorTag(t), "");
+                        }
+                        if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                    }, 0L);
+                    break;
+                }
+                case OP_KV_SET: {
+                    activeLocalWrites.put(token, req.hmrCategory());
+                    scheduler.schedule(() -> {
+                        activeLocalWrites.remove(token);
+                        if (!token.compareAndSet(true, false) || stopped) return;
+                        byte[] out;
+                        String safeKey = req.key != null ? req.key : "";
+                        try {
+                            requirePlatform(pf).kvSet(req.key, req.value);
+                            out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, 0, safeKey);
+                        } catch (Throwable t) {
+                            out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, platformErrorTag(t), safeKey);
+                        }
+                        if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                    }, 0L);
+                    break;
+                }
+                case OP_KV_DELETE: {
+                    activeLocalWrites.put(token, req.hmrCategory());
+                    scheduler.schedule(() -> {
+                        activeLocalWrites.remove(token);
+                        if (!token.compareAndSet(true, false) || stopped) return;
+                        byte[] out;
+                        String safeKey = req.key != null ? req.key : "";
+                        try {
+                            requirePlatform(pf).kvDelete(req.key);
+                            out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, 0, safeKey);
+                        } catch (Throwable t) {
+                            out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, platformErrorTag(t), safeKey);
+                        }
+                        if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                    }, 0L);
+                    break;
+                }
+                case OP_CLIPBOARD_WRITE: {
+                    activeLocalWrites.put(token, req.hmrCategory());
+                    scheduler.schedule(() -> {
+                        activeLocalWrites.remove(token);
+                        if (!token.compareAndSet(true, false) || stopped) return;
+                        byte[] out;
+                        try {
+                            requirePlatform(pf).clipboardWrite(req.value);
+                            out = encodeTupleResponse(TUPLE_RESP_CLIPBOARD_ACK, req.reqId, 0, "");
+                        } catch (Throwable t) {
+                            out = encodeTupleResponse(TUPLE_RESP_CLIPBOARD_ACK, req.reqId, platformErrorTag(t), "");
+                        }
+                        if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                    }, 0L);
+                    break;
+                }
+                case OP_HAPTICS: {
+                    activeLocalWrites.put(token, req.hmrCategory());
+                    scheduler.schedule(() -> {
+                        activeLocalWrites.remove(token);
+                        if (!token.compareAndSet(true, false) || stopped) return;
+                        byte[] out;
+                        try {
+                            requirePlatform(pf).haptics(req.hapticStyle);
+                            out = encodeTupleResponse(TUPLE_RESP_HAPTIC_ACK, req.reqId, 0, "");
+                        } catch (Throwable t) {
+                            out = encodeTupleResponse(TUPLE_RESP_HAPTIC_ACK, req.reqId, platformErrorTag(t), "");
+                        }
+                        if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                    }, 0L);
+                    break;
+                }
+                default:
+                    throw new IllegalArgumentException("unsupported opTag " + req.opTag);
+            }
+        }
+
         private void executeSimpleHttp(final Request req,
                 final LakeportSession.Scheduler scheduler, final ResponseSink sink) {
-            final ActiveHttp active = new ActiveHttp();
+            final ActiveHttp active = new ActiveHttp(req.method);
             if (cancelledHttpIds.remove(req.reqId)) {
                 return;
             }
             activeHttpRequests.put(req.reqId, active);
             Future<?> f = HTTP_POOL.submit(() -> {
+                boolean deliveryScheduled = false;
                 try {
                     if (active.cancelled.get() || cancelledHttpIds.remove(req.reqId)) return;
                     HttpResult hr = performHttpTracked(req.method, req.url, req.headers, req.body,
                             true, active);
                     if (active.cancelled.get() || stopped) return;
                     byte[] payload = encodeTupleResponse(TUPLE_RESP_HTTP_RESULT, req.reqId, Math.max(0, hr.statusCode), hr.body);
-                    scheduler.schedule(() -> {
-                        if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, payload);
-                    }, 0L);
+                    deliveryScheduled = true;
+                    try {
+                        scheduler.schedule(() -> {
+                            try {
+                                if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, payload);
+                            } finally {
+                                activeHttpRequests.remove(req.reqId, active);
+                            }
+                        }, 0L);
+                    } catch (RuntimeException | Error scheduleErr) {
+                        deliveryScheduled = false;
+                        throw scheduleErr;
+                    }
                 } catch (Throwable t) {
                     if (active.cancelled.get() || stopped) return;
                     String msg = t.getMessage();
                     String errText = msg != null && !msg.isEmpty() ? msg : t.getClass().getSimpleName();
                     byte[] payload = encodeTupleResponse(TUPLE_RESP_HTTP_RESULT, req.reqId, 0, errText);
-                    scheduler.schedule(() -> {
-                        if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, payload);
-                    }, 0L);
+                    deliveryScheduled = true;
+                    try {
+                        scheduler.schedule(() -> {
+                            try {
+                                if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, payload);
+                            } finally {
+                                activeHttpRequests.remove(req.reqId, active);
+                            }
+                        }, 0L);
+                    } catch (RuntimeException | Error scheduleErr) {
+                        deliveryScheduled = false;
+                        throw scheduleErr;
+                    }
                 } finally {
-                    activeHttpRequests.remove(req.reqId, active);
+                    if (!deliveryScheduled) activeHttpRequests.remove(req.reqId, active);
                 }
             });
             active.future = f;
@@ -884,12 +1124,13 @@ public final class HostEffects {
 
         private void executeHttpRequest(final Request req,
                 final LakeportSession.Scheduler scheduler, final ResponseSink sink) {
-            final ActiveHttp active = new ActiveHttp();
+            final ActiveHttp active = new ActiveHttp(req.method);
             if (cancelledHttpIds.remove(req.reqId)) {
                 return;
             }
             activeHttpRequests.put(req.reqId, active);
             Future<?> f = HTTP_POOL.submit(() -> {
+                boolean deliveryScheduled = false;
                 try {
                     if (active.cancelled.get() || cancelledHttpIds.remove(req.reqId)) return;
                     HttpResult hr = performHttpTracked(req.method, req.url, req.headers, req.body, false, active);
@@ -898,20 +1139,40 @@ public final class HostEffects {
                     String packed = WirePack.packPair(encodedHeaders, hr.body);
                     final byte[] out = encodeTupleResponse(
                             TUPLE_RESP_HTTP_RESPONSE, req.reqId, Math.max(0, hr.statusCode), packed);
-                    scheduler.schedule(() -> {
-                        if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                    }, 0L);
+                    deliveryScheduled = true;
+                    try {
+                        scheduler.schedule(() -> {
+                            try {
+                                if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                            } finally {
+                                activeHttpRequests.remove(req.reqId, active);
+                            }
+                        }, 0L);
+                    } catch (RuntimeException | Error scheduleErr) {
+                        deliveryScheduled = false;
+                        throw scheduleErr;
+                    }
                 } catch (Throwable t) {
                     if (active.cancelled.get() || stopped) return;
                     String msg = t.getMessage();
                     String errText = msg != null && !msg.isEmpty() ? msg : t.getClass().getSimpleName();
                     String packedErr = WirePack.packPair("", errText);
                     final byte[] out = encodeTupleResponse(TUPLE_RESP_HTTP_RESPONSE, req.reqId, 0L, packedErr);
-                    scheduler.schedule(() -> {
-                        if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                    }, 0L);
+                    deliveryScheduled = true;
+                    try {
+                        scheduler.schedule(() -> {
+                            try {
+                                if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
+                            } finally {
+                                activeHttpRequests.remove(req.reqId, active);
+                            }
+                        }, 0L);
+                    } catch (RuntimeException | Error scheduleErr) {
+                        deliveryScheduled = false;
+                        throw scheduleErr;
+                    }
                 } finally {
-                    activeHttpRequests.remove(req.reqId, active);
+                    if (!deliveryScheduled) activeHttpRequests.remove(req.reqId, active);
                 }
             });
             active.future = f;
@@ -923,12 +1184,13 @@ public final class HostEffects {
 
         private void executeHttpStream(final Request req,
                 final LakeportSession.Scheduler scheduler, final ResponseSink sink) {
-            final ActiveHttp active = new ActiveHttp();
+            final ActiveHttp active = new ActiveHttp(req.method);
             if (cancelledHttpIds.remove(req.reqId)) {
                 return;
             }
             activeHttpRequests.put(req.reqId, active);
             Future<?> f = HTTP_POOL.submit(() -> {
+                boolean deliveryScheduled = false;
                 int status = 0;
                 HttpURLConnection conn = null;
                 RawHttpExchange rawEx = null;
@@ -1032,9 +1294,19 @@ public final class HostEffects {
                         final int finalStatus = Math.max(0, status);
                         final byte[] endBytes = encodeTupleResponse(
                                 TUPLE_RESP_HTTP_STREAM_END, req.reqId, finalStatus, "");
-                        scheduler.schedule(() -> {
-                            if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, endBytes);
-                        }, 0L);
+                        deliveryScheduled = true;
+                        try {
+                            scheduler.schedule(() -> {
+                                try {
+                                    if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, endBytes);
+                                } finally {
+                                    activeHttpRequests.remove(req.reqId, active);
+                                }
+                            }, 0L);
+                        } catch (RuntimeException | Error scheduleErr) {
+                            deliveryScheduled = false;
+                            throw scheduleErr;
+                        }
                     }
                 } catch (Throwable t) {
                     if (active.cancelled.get() || stopped) return;
@@ -1043,11 +1315,21 @@ public final class HostEffects {
                     final int statusOrZero = Math.max(0, status);
                     final byte[] errBytes = encodeTupleResponse(
                             TUPLE_RESP_HTTP_STREAM_END, req.reqId, statusOrZero, errText);
-                    scheduler.schedule(() -> {
-                        if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, errBytes);
-                    }, 0L);
+                    deliveryScheduled = true;
+                    try {
+                        scheduler.schedule(() -> {
+                            try {
+                                if (!stopped && !active.cancelled.get()) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, errBytes);
+                            } finally {
+                                activeHttpRequests.remove(req.reqId, active);
+                            }
+                        }, 0L);
+                    } catch (RuntimeException | Error scheduleErr) {
+                        deliveryScheduled = false;
+                        throw scheduleErr;
+                    }
                 } finally {
-                    activeHttpRequests.remove(req.reqId, active);
+                    if (!deliveryScheduled) activeHttpRequests.remove(req.reqId, active);
                     if (rawEx != null) {
                         rawEx.close();
                     }
@@ -1128,21 +1410,41 @@ public final class HostEffects {
                 return;
             }
             final AtomicBoolean settled = new AtomicBoolean(false);
+            activePluginInvokes.put(req.reqId, settled);
             final android.content.Context appCtx = ((pf == null ? null : pf.appContext()) instanceof android.content.Context)
                     ? (android.content.Context) (pf == null ? null : pf.appContext()) : null;
             final LakeportPluginCallback cb = new LakeportPluginCallback() {
+                private void scheduleCompletion(int respTag, long statusOrCode, String text) {
+                    if (stopped) {
+                        activePluginInvokes.remove(req.reqId, settled);
+                        return;
+                    }
+                    final byte[] bytes = encodeTupleResponse(respTag, req.reqId, statusOrCode, text);
+                    try {
+                        scheduler.schedule(() -> {
+                            try {
+                                if (!stopped) sink.onEffectResponse(NAMED_EFFECT_RESPONSE, bytes);
+                            } finally {
+                                activePluginInvokes.remove(req.reqId, settled);
+                            }
+                        }, 0L);
+                    } catch (RuntimeException | Error scheduleErr) {
+                        activePluginInvokes.remove(req.reqId, settled);
+                        throw scheduleErr;
+                    }
+                }
+
                 @Override
                 public void resolve(String res) {
                     if (!settled.compareAndSet(false, true)) return;
-                    emitTuple(scheduler, sink, TUPLE_RESP_PLUGIN_RESULT, req.reqId, 0L, res != null ? res : "");
+                    scheduleCompletion(TUPLE_RESP_PLUGIN_RESULT, 0L, res != null ? res : "");
                 }
 
                 @Override
                 public void reject(int code, String message) {
                     if (!settled.compareAndSet(false, true)) return;
                     int safeCode = (code >= 0 && code <= 6) ? code : LakeportPluginErrorCode.RUNTIME_ERROR;
-                    emitTuple(scheduler, sink, TUPLE_RESP_PLUGIN_ERROR, req.reqId, safeCode,
-                            message != null ? message : "");
+                    scheduleCompletion(TUPLE_RESP_PLUGIN_ERROR, safeCode, message != null ? message : "");
                 }
             };
             try {
@@ -1212,6 +1514,14 @@ public final class HostEffects {
         @Override
         public void close() {
             stopped = true;
+            for (AtomicBoolean t : activeTimers) t.set(false);
+            activeTimers.clear();
+            for (AtomicBoolean t : activeLocalReads) t.set(false);
+            activeLocalReads.clear();
+            for (AtomicBoolean t : activeLocalWrites.keySet()) t.set(false);
+            activeLocalWrites.clear();
+            for (AtomicBoolean settled : activePluginInvokes.values()) settled.set(true);
+            activePluginInvokes.clear();
             for (ActiveHttp h : activeHttpRequests.values()) {
                 h.cancel();
             }
@@ -1528,96 +1838,7 @@ public final class HostEffects {
 
     public static void execute(final Request req, final Platform platform,
             final LakeportSession.Scheduler scheduler, final ResponseSink sink) {
-        final Platform pf = platform;
-        if (req.opTag >= 9) {
-            DEFAULT_EXECUTOR.execute(req, pf, scheduler, sink);
-            return;
-        }
-        switch (req.opTag) {
-            case OP_HTTP_FETCH: {
-                DEFAULT_EXECUTOR.executeSimpleHttp(req, scheduler, sink);
-                break;
-            }
-            case OP_SLEEP_MS: {
-                long delay = Math.max(0L, req.sleepMs);
-                scheduler.schedule(
-                        () -> sink.onEffectResponse(NAMED_EFFECT_RESPONSE,
-                                encodeTupleResponse(TUPLE_RESP_TIMER_FIRED, req.reqId, 0, "")),
-                        delay);
-                break;
-            }
-            case OP_KV_GET: {
-                scheduler.schedule(() -> {
-                    byte[] out;
-                    try {
-                        String val = requirePlatform(pf).kvGet(req.key);
-                        out = val != null
-                                ? encodeTupleResponse(TUPLE_RESP_KV_VALUE, req.reqId, 1, val)
-                                : encodeTupleResponse(TUPLE_RESP_KV_VALUE, req.reqId, 0, "");
-                    } catch (Throwable t) {
-                        out = encodeTupleResponse(TUPLE_RESP_KV_VALUE, req.reqId, 1 + platformErrorTag(t), "");
-                    }
-                    sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                }, 0L);
-                break;
-            }
-            case OP_KV_SET: {
-                scheduler.schedule(() -> {
-                    byte[] out;
-                    String safeKey = req.key != null ? req.key : "";
-                    try {
-                        requirePlatform(pf).kvSet(req.key, req.value);
-                        out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, 0, safeKey);
-                    } catch (Throwable t) {
-                        out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, platformErrorTag(t), safeKey);
-                    }
-                    sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                }, 0L);
-                break;
-            }
-            case OP_KV_DELETE: {
-                scheduler.schedule(() -> {
-                    byte[] out;
-                    String safeKey = req.key != null ? req.key : "";
-                    try {
-                        requirePlatform(pf).kvDelete(req.key);
-                        out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, 0, safeKey);
-                    } catch (Throwable t) {
-                        out = encodeTupleResponse(TUPLE_RESP_KV_ACK, req.reqId, platformErrorTag(t), safeKey);
-                    }
-                    sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                }, 0L);
-                break;
-            }
-            case OP_CLIPBOARD_WRITE: {
-                scheduler.schedule(() -> {
-                    byte[] out;
-                    try {
-                        requirePlatform(pf).clipboardWrite(req.value);
-                        out = encodeTupleResponse(TUPLE_RESP_CLIPBOARD_ACK, req.reqId, 0, "");
-                    } catch (Throwable t) {
-                        out = encodeTupleResponse(TUPLE_RESP_CLIPBOARD_ACK, req.reqId, platformErrorTag(t), "");
-                    }
-                    sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                }, 0L);
-                break;
-            }
-            case OP_HAPTICS: {
-                scheduler.schedule(() -> {
-                    byte[] out;
-                    try {
-                        requirePlatform(pf).haptics(req.hapticStyle);
-                        out = encodeTupleResponse(TUPLE_RESP_HAPTIC_ACK, req.reqId, 0, "");
-                    } catch (Throwable t) {
-                        out = encodeTupleResponse(TUPLE_RESP_HAPTIC_ACK, req.reqId, platformErrorTag(t), "");
-                    }
-                    sink.onEffectResponse(NAMED_EFFECT_RESPONSE, out);
-                }, 0L);
-                break;
-            }
-            default:
-                throw new IllegalArgumentException("unsupported opTag " + req.opTag);
-        }
+        DEFAULT_EXECUTOR.execute(req, platform, scheduler, sink);
     }
 
     static final class HttpResult {

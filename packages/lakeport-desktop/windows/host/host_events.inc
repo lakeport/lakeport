@@ -387,50 +387,50 @@ static void on_mouse_down(HostApp *app, float x, float y, bool dblclk, WPARAM wp
 }
 
 static void on_mouse_up(HostApp *app, float x, float y, WPARAM wp) {
-    HOST_READ(app);
-    if (!host_reader) return;
-    if (GetCapture() == app->hwnd) ReleaseCapture();
-    app->mouse_down = false;
-    int64_t pressed_id = app->inter.active_id;
-    app->inter.active_id = -1;
-
-    uint32_t gen = lp_native_frame_generation(host_frame(app));
     {
-        LpElementEvent pev = {};
-        pev.kind = LP_EVENT_POINTER_UP;
-        pev.data.pointer.pointer_id = 1u;
-        pev.data.pointer.x = lpw_milli(app, x);
-        pev.data.pointer.y = lpw_milli(app, y);
-        pev.data.pointer.buttons = lpw_mouse_buttons_mask(wp);
-        pev.data.pointer.pressure = 0u;
-        pev.data.pointer.modifiers = lpw_current_modifiers();
-        lpw_deliver_at(app, x, y, &pev, gen);
-    }
+        HOST_READ(app);
+        if (!host_reader) return;
+        if (GetCapture() == app->hwnd) ReleaseCapture();
+        app->mouse_down = false;
+        int64_t pressed_id = app->inter.active_id;
+        app->inter.active_id = -1;
 
-    if (app->inter.dragging_id != -1) {
-        const LpLayoutNode *dz = lp_styled_doc_hit_drop_zone(host_doc(app), x, y);
-        uint32_t payload_id = app->drag_payload_id;
-        app->inter.dragging_id = -1;
-        app->inter.drop_over_id = -1;
-        app->drag_candidate = false;
-        if (dz) {
-            LpByteBuf p;
-            lp_buf_init(&p);
-            if (lp_codec_encode_drag_drop(payload_id, dz->drop_zone_id, &p)) {
-                host_send_named(app, LP_NAMED_DRAG_DROP, p.data, p.len);
+        uint32_t gen = lp_native_frame_generation(host_frame(app));
+        {
+            LpElementEvent pev = {};
+            pev.kind = LP_EVENT_POINTER_UP;
+            pev.data.pointer.pointer_id = 1u;
+            pev.data.pointer.x = lpw_milli(app, x);
+            pev.data.pointer.y = lpw_milli(app, y);
+            pev.data.pointer.buttons = lpw_mouse_buttons_mask(wp);
+            pev.data.pointer.pressure = 0u;
+            pev.data.pointer.modifiers = lpw_current_modifiers();
+            lpw_deliver_at(app, x, y, &pev, gen);
+        }
+
+        if (app->inter.dragging_id != -1) {
+            const LpLayoutNode *dz = lp_styled_doc_hit_drop_zone(host_doc(app), x, y);
+            uint32_t payload_id = app->drag_payload_id;
+            app->inter.dragging_id = -1;
+            app->inter.drop_over_id = -1;
+            app->drag_candidate = false;
+            if (dz) {
+                LpByteBuf p;
+                lp_buf_init(&p);
+                if (lp_codec_encode_drag_drop(payload_id, dz->drop_zone_id, &p)) {
+                    host_send_named(app, LP_NAMED_DRAG_DROP, p.data, p.len);
+                    host_process_queued_work(app, false);
+                }
+                lp_buf_free(&p);
+            }
+        } else {
+            app->drag_candidate = false;
+            const LpLayoutNode *hit = lpw_click_target(app, x, y);
+            if (hit && hit->enabled && hit->id >= 0 && (pressed_id == -1 || pressed_id == hit->id)) {
+                host_send_press(app, (uint32_t)hit->id);
                 host_process_queued_work(app, false);
             }
-            lp_buf_free(&p);
         }
-        host_mark_layout_dirty(app);
-        host_relayout_and_redraw(app);
-        return;
-    }
-    app->drag_candidate = false;
-    const LpLayoutNode *hit = lpw_click_target(app, x, y);
-    if (hit && hit->enabled && hit->id >= 0 && (pressed_id == -1 || pressed_id == hit->id)) {
-        host_send_press(app, (uint32_t)hit->id);
-        host_process_queued_work(app, false);
     }
     host_mark_layout_dirty(app);
     host_relayout_and_redraw(app);
@@ -847,7 +847,7 @@ static void lpw_ime_sync_caret(HostApp *app) {
 static bool lpw_edit_replace_range(HostApp *app, LpMirrorNode *mn,
                                    size_t from, size_t to,
                                    const char *insert, size_t insert_len) {
-    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled) return false;
+    if (!mn || mn->kind != LP_NODE_INPUT || !mn->enabled || lpw_input_is_read_only(mn)) return false;
     const char *cur = mn->value ? mn->value : "";
     size_t cur_len = strlen(cur);
     if (from > cur_len) from = cur_len;
@@ -888,6 +888,7 @@ static bool lpw_edit_replace_range(HostApp *app, LpMirrorNode *mn,
 }
 
 static void lpw_insert_text_at_selection(HostApp *app, LpMirrorNode *mn, const char *u8, bool multiline) {
+    if (!mn || lpw_input_is_read_only(mn)) return;
     const char *cur = mn->value ? mn->value : "";
     lpw_edit_sync_for_node(app, mn->id, cur);
     size_t lo = app->edit_cursor < app->edit_anchor ? app->edit_cursor : app->edit_anchor;
@@ -918,7 +919,7 @@ static bool on_ime_composition(HostApp *app, LPARAM lparam) {
     lpw_imm_load();
     if (!g_lpw_imm.get_context || !g_lpw_imm.release_context || !g_lpw_imm.get_comp_str) return false;
     LpMirrorNode *mn = focused_input(app);
-    if (!mn || lpw_native_edit_is_mounted(app, mn->id)) return false;
+    if (!mn || lpw_native_edit_is_mounted(app, mn->id) || lpw_input_is_read_only(mn)) return false;
     LPW_HIMC himc = g_lpw_imm.get_context(app->hwnd);
     if (!himc) return false;
     bool handled = false;
@@ -1022,6 +1023,8 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
     /* Fallback canvas editor (only when native Win32 EDIT is not mounted) */
     bool multiline = mn->style && ((mn->style->flags & LP_LPST_FLAG_MULTILINE) != 0 ||
                                    mn->style->tag_kind == LP_TAG_KIND_TEXTAREA);
+    bool read_only = lpw_input_is_read_only(mn);
+    bool is_password = lpw_input_is_password(mn);
     const char *cur = mn->value ? mn->value : "";
     size_t cur_len = strlen(cur);
     lpw_edit_sync_for_node(app, mn->id, cur);
@@ -1037,6 +1040,10 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
         return true;
     }
     if (ctrl && !alt && (vk == 'C' || vk == 'X')) {
+        /* Never export password plaintext to clipboard or local buffer; refuse cut on readOnly */
+        if (is_password || (vk == 'X' && read_only)) {
+            return true;
+        }
         if (has_sel) {
             size_t slen = sel_hi - sel_lo;
             char *clip = (char *)malloc(slen + 1);
@@ -1052,6 +1059,7 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
         return true;
     }
     if (ctrl && !alt && vk == 'V') {
+        if (read_only) return true;
         char *clip = lpw_clipboard_read(app->hwnd);
         if (!clip && app->clipboard_buf) clip = _strdup(app->clipboard_buf);
         if (clip) {
@@ -1078,6 +1086,7 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
         return true;
     }
     if (vk == VK_BACK) {
+        if (read_only) return true;
         if (has_sel) {
             lpw_edit_replace_range(app, mn, sel_lo, sel_hi, "", 0);
             return true;
@@ -1087,6 +1096,7 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
         return true;
     }
     if (vk == VK_DELETE) {
+        if (read_only) return true;
         if (has_sel) {
             lpw_edit_replace_range(app, mn, sel_lo, sel_hi, "", 0);
             return true;
@@ -1097,7 +1107,7 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
     }
     if (vk == VK_RETURN) {
         if (multiline) {
-            lpw_edit_replace_range(app, mn, sel_lo, sel_hi, "\n", 1);
+            if (!read_only) lpw_edit_replace_range(app, mn, sel_lo, sel_hi, "\n", 1);
             return true;
         }
         lpw_native_edit_dispatch_submit(app, mn->id);
@@ -1136,7 +1146,7 @@ static void on_char(HostApp *app, wchar_t ch) {
     app->pending_high_surrogate = 0;
     if ((GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) return;
     LpMirrorNode *mn = focused_input(app);
-    if (!mn || lpw_native_edit_is_mounted(app, mn->id)) return;
+    if (!mn || lpw_native_edit_is_mounted(app, mn->id) || lpw_input_is_read_only(mn)) return;
     char *u8 = lpw_wide_to_utf8(w);
     if (u8) {
         bool multiline = mn->style && ((mn->style->flags & LP_LPST_FLAG_MULTILINE) != 0 ||

@@ -3,6 +3,7 @@ static bool refuse_retain=false;
 static bool test_frame_retain(LpNativeFrame *f){return !refuse_retain && lp_native_frame_retain(f);}
 #define lp_native_frame_retain test_frame_retain
 #define LAKEPORT_HOST_NO_MAIN 1
+#define LAKEPORT_HOST_NO_BUILTIN_RUNTIME 1
 #include "lakeport_windows_host.cpp"
 #include <assert.h>
 extern "C" void windows_runtime_fixture(LpViewMirror *);

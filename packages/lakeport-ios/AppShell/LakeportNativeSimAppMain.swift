@@ -131,7 +131,9 @@ private final class LakeportNativeRootViewController: UIViewController {
             let viewport = makeViewport(rect: rect)
             backend.registerFontFaces(lpcssData: lpcssData, viewport: viewport, baseDirectory: bundleURL)
 
-            let hostSurface = NativeUIKitSurface(viewport: viewport, text: backend)
+            let viewRegistry = NativeAppleViewRegistry()
+            viewRegistry.applyAppShellConfigurators()
+            let hostSurface = NativeUIKitSurface(viewport: viewport, text: backend, viewRegistry: viewRegistry)
             hostSurface.frame = rect
             view.addSubview(hostSurface)
             self.surface = hostSurface

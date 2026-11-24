@@ -1,0 +1,141 @@
+{
+  "contract_schema": "lakeport.runtime-bundle-contract/1",
+  "bundle_schema": "lakeport.runtime-bundle/2",
+  "supported_schemas": [
+    "lakeport.runtime-bundle/2"
+  ],
+  "legacy_schemas": [
+    "lakeport.runtime-bundle/1"
+  ],
+  "release_repository": "lakeport/lakeport",
+  "default_release_base_url": "https://github.com/lakeport/lakeport/releases",
+  "asset_prefix": "lakeport-runtime-",
+  "asset_suffix": ".tar.gz",
+  "checksums_filename": "SHA256SUMS.txt",
+  "release_manifest_filename": "release-manifest.json",
+  "supported_targets": [
+    "linux-x64",
+    "linux-arm64",
+    "darwin-arm64",
+    "darwin-x64",
+    "win32-x64"
+  ],
+  "pins": {
+    "lean": "4.35.0",
+    "leanToolchain": "leanprover/lean4:v4.35.0",
+    "emsdk": "3.1.44",
+    "tailwind": "4.3.5"
+  },
+  "capabilities": [
+    "managed-web-sdk-v2",
+    "closure-receipt-relocation",
+    "sdk-source-closure",
+    "webrt-headers",
+    "em-sysroot-cache",
+    "web-runtime-assets"
+  ],
+  "allowed_top_level_dirs": [
+    "archives",
+    "closure",
+    "webrt",
+    "em-cache",
+    "sdk"
+  ],
+  "allowed_top_level_files": [
+    "manifest.json"
+  ],
+  "required_files": [
+    "manifest.json",
+    "archives/libStd.a",
+    "closure/historical-receipt.json",
+    "closure/relocation-manifest.json",
+    "closure/archives/libComponentEntry2Closure.a",
+    "webrt/build/init/libInit.a",
+    "webrt/build/init/cflags.txt",
+    "webrt/build/leanrt/libleanrt.a",
+    "webrt/build/libuv/libuv.a",
+    "webrt/build/include/lean/lean.h",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a",
+    "sdk/packages/lakeport-cli/src/.lakeport-sdk-marker",
+    "sdk/packages/lakeport-cli/templates/index.html",
+    "sdk/packages/lakeport-cli/web-runtime/boot.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/runtime-abi.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/canonical-codec.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/wire2.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/element.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/view-mirror.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/messages.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/dom-renderer.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/hydration-scheduler.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/legacy-websockets.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/ssg-prerender.mjs",
+    "sdk/packages/lakeport-web/host/lakeport_runtime.c",
+    "sdk/packages/lakeport-web/host/lakeport.h",
+    "sdk/packages/lakeport-web/host/web_codec_runtime.inc",
+    "sdk/packages/lakeport-host/native/web_host.c",
+    "sdk/packages/lakeport-host/native/web_codec.c",
+    "sdk/packages/lakeport-host/native/web_codec_values.c",
+    "sdk/packages/lakeport-host/native/web_projection.c",
+    "sdk/packages/lakeport-desktop/linux/lp2_wire_native.c",
+    "sdk/packages/lakeport-desktop/linux/lp2_wire_native.h",
+    "sdk/packages/lakeport-style/lakefile.toml",
+    "sdk/packages/lakeport-router/lakefile.toml",
+    "sdk/packages/lakeport-effects/lakefile.toml",
+    "sdk/packages/lakeport-json/lakefile.toml",
+    "sdk/packages/lakeport-xml/lakefile.toml"
+  ],
+  "required_archive_files": [
+    "archives/libStd.a",
+    "closure/archives/libComponentEntry2Closure.a",
+    "webrt/build/init/libInit.a",
+    "webrt/build/leanrt/libleanrt.a",
+    "webrt/build/libuv/libuv.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
+  ],
+  "required_webrt_pins": {
+    "webrt/build/init/libInit.a": "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258",
+    "webrt/build/libuv/libuv.a": "4f6dded4f1a9e4ad84bd8a8890da3b2b5ab3e24377315da2c5097dda053f3a00",
+    "webrt/build/init/cflags.txt": "d903c08dabbdd7fcb913bbd16c315ab6b121972ad0564ea950220b8956b81094"
+  },
+  "required_closure_roots": [
+    "LakeportWeb.Entry2.Root",
+    "LakeportStyle"
+  ],
+  "required_sdk_packages": [
+    "lakeport-style",
+    "lakeport-router",
+    "lakeport-effects",
+    "lakeport-json",
+    "lakeport-xml"
+  ],
+  "required_non_empty_prefixes": [
+    "closure/lib/",
+    "webrt/build/include/",
+    "em-cache/sysroot/include/"
+  ],
+  "sdk_tracked_dirs": [
+    "packages/lakeport-style",
+    "packages/lakeport-router",
+    "packages/lakeport-effects",
+    "packages/lakeport-json",
+    "packages/lakeport-xml",
+    "packages/lakeport-web/host",
+    "packages/lakeport-host/native",
+    "packages/lakeport-cli/web-runtime",
+    "packages/lakeport-cli/templates"
+  ],
+  "sdk_tracked_files": [
+    "packages/lakeport-desktop/linux/lp2_wire_native.c",
+    "packages/lakeport-desktop/linux/lp2_wire_native.h"
+  ],
+  "trust_boundary": {
+    "integrity_only": "SHA256SUMS.txt from the same release authority verifies archive byte integrity (corruption/truncation detection), not independent publisher cryptographic authenticity.",
+    "local_operator_boundary": "A local operator running under the same UID can modify managed prefix files, OS libraries, or compilers outside cryptographic enforcement."
+  }
+}

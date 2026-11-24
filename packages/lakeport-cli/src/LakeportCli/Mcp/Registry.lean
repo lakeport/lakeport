@@ -82,8 +82,7 @@ end DevServerEntry
     explicitly rejecting `/dev/shm` per `AGENTS.md`. -/
 def getLakeportCacheBase : IO System.FilePath := do
   let cand := Toolchain.cacheHome / "lakeport"
-  if cand.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"Lakeport cache directory ({cand}) must never use /dev/shm"
+  Toolchain.assertNotDevShm "Lakeport cache directory" cand
   pure cand
 
 /-- Resolve active dev-server registry directory (`LAKEPORT_DEV_REGISTRY_DIR` override or
@@ -96,8 +95,7 @@ def getRegistryDir : IO System.FilePath := do
       else pure ((← getLakeportCacheBase) / "dev-servers")
     | none =>
       pure ((← getLakeportCacheBase) / "dev-servers")
-  if dir.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"LAKEPORT_DEV_REGISTRY_DIR ({dir}) must never use /dev/shm"
+  Toolchain.assertNotDevShm "LAKEPORT_DEV_REGISTRY_DIR" dir
   pure dir
 
 /-- Resolve disk-backed dev server logs directory (`LAKEPORT_DEV_LOGS_DIR` override or
@@ -110,8 +108,7 @@ def getDevLogsDir : IO System.FilePath := do
       else pure ((← getLakeportCacheBase) / "dev-logs")
     | none =>
       pure ((← getLakeportCacheBase) / "dev-logs")
-  if dir.toString.startsWith "/dev/shm" then
-    throw <| IO.userError s!"LAKEPORT_DEV_LOGS_DIR ({dir}) must never use /dev/shm"
+  Toolchain.assertNotDevShm "LAKEPORT_DEV_LOGS_DIR" dir
   IO.FS.createDirAll dir
   pure dir
 

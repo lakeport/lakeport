@@ -17,14 +17,25 @@ internal final class NativeUIKitAccessibleElement: UIAccessibilityElement {
         super.init(accessibilityContainer: container)
         accessibilityLabel = descriptor.label
         accessibilityFrameInContainerSpace = descriptor.rect
+        let isInteractiveRole: Bool
         switch descriptor.role {
-        case .heading: accessibilityTraits = [.staticText, .header]
-        case .button: accessibilityTraits = .button
-        case .link: accessibilityTraits = .link
-        case .image: accessibilityTraits = .image
-        case .text: accessibilityTraits = .staticText
+        case .heading:
+            accessibilityTraits = [.staticText, .header]
+            isInteractiveRole = false
+        case .button:
+            accessibilityTraits = .button
+            isInteractiveRole = true
+        case .link:
+            accessibilityTraits = .link
+            isInteractiveRole = true
+        case .image:
+            accessibilityTraits = .image
+            isInteractiveRole = false
+        case .text:
+            accessibilityTraits = .staticText
+            isInteractiveRole = false
         }
-        if !descriptor.enabled { accessibilityTraits.insert(.notEnabled) }
+        if isInteractiveRole && !descriptor.enabled { accessibilityTraits.insert(.notEnabled) }
     }
 
     override func accessibilityActivate() -> Bool {
@@ -90,16 +101,26 @@ internal final class NativeAppKitAccessibleElement: NSAccessibilityElement {
         super.init()
         setAccessibilityParent(parent)
         setAccessibilityLabel(descriptor.label)
-        setAccessibilityEnabled(descriptor.enabled)
+        let isInteractiveRole: Bool
         switch descriptor.role {
         case .heading:
             setAccessibilityRole(.staticText)
             setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXHeading"))
-        case .button: setAccessibilityRole(.button)
-        case .link: setAccessibilityRole(.link)
-        case .image: setAccessibilityRole(.image)
-        case .text: setAccessibilityRole(.staticText)
+            isInteractiveRole = false
+        case .button:
+            setAccessibilityRole(.button)
+            isInteractiveRole = true
+        case .link:
+            setAccessibilityRole(.link)
+            isInteractiveRole = true
+        case .image:
+            setAccessibilityRole(.image)
+            isInteractiveRole = false
+        case .text:
+            setAccessibilityRole(.staticText)
+            isInteractiveRole = false
         }
+        setAccessibilityEnabled(isInteractiveRole ? descriptor.enabled : true)
     }
 
     override func accessibilityFrame() -> NSRect {

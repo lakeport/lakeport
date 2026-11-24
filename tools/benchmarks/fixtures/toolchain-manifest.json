@@ -1,0 +1,7 @@
+{
+  "schema": "lakeport-fixture-toolchain-manifest/1",
+  "note": "PROTOCOL_FIXTURE_NOT_LAKEPORT — used only to validate benchmark harness plumbing and provenance hashing.",
+  "lean": "protocol-fixture-none",
+  "emscripten": "protocol-fixture-none",
+  "runtime": "node-22-loopback-fixture"
+}

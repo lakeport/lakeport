@@ -1,0 +1,107 @@
+{
+  "schema": "lakeport.proof-audit.canaries/1",
+  "generated_at_utc": "2026-11-22T22:16:51.585566+00:00",
+  "mode": "full_lean_and_nanoda",
+  "resources_at_start": {
+    "mem_available_gib": 41.93,
+    "cgroup_headroom_gib": 24.09,
+    "cgroup_effective_headroom_gib": 37.69,
+    "cgroup_anon_gib": 9.09,
+    "cgroup_oom_kill": 11,
+    "disk_free_gib": 50.27
+  },
+  "all_canaries_rejected_as_expected": true,
+  "canaries": {
+    "baseline_clean_control": {
+      "passed": true,
+      "nanoda_rc": 0
+    },
+    "stale_export": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "STALE_SOURCE_SHA256"
+      ],
+      "errors": [
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/canaries/stale_export/src/CanaryBase.lean: receipt=7d7e52a886a8f5624a491e446065adc0d7e5ee1baf1420f26c740b95133a139f, disk=78cf7e2e4f1fd9402faed06f56ede5d0e35980dd9e50a35d2c8fe4df0526c2ce"
+        }
+      ]
+    },
+    "wrong_subject": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "MISSING_SUBJECT",
+        "WRONG_SUBJECT_TYPE_DIGEST"
+      ],
+      "errors": [
+        {
+          "code": "MISSING_SUBJECT",
+          "detail": [
+            "canary_missing_thm"
+          ]
+        },
+        {
+          "code": "WRONG_SUBJECT_TYPE_DIGEST",
+          "detail": "canary_claim: expected=f1e2567cb1dab12c1b07ce17c738709aeec6092fd11430653571b640a9cd891f, got=6aebf03496605f9463ca247e956e66d1d80ad1042b2a865709f924c3c76d5394"
+        }
+      ]
+    },
+    "tampered_manifest": {
+      "rejected_as_expected": true,
+      "error_codes": [
+        "MANIFEST_DIGEST_MISMATCH"
+      ],
+      "errors": [
+        {
+          "code": "MANIFEST_DIGEST_MISMATCH",
+          "detail": "export_sha256 mismatch: receipt=0f529764c596ea06ce8e21a700f319382aa303ecfcf9b009316ae32b79012335, disk=7f529764c596ea06ce8e21a700f319382aa303ecfcf9b009316ae32b79012335"
+        }
+      ]
+    },
+    "forbidden_axiom_sorry": {
+      "rejected_as_expected": true,
+      "ndjson_policy_ok": false,
+      "ndjson_extra_axioms": [
+        "sorryAx"
+      ],
+      "ndjson_forbidden_subjects": {
+        "canary_sorry": [
+          "sorryAx"
+        ]
+      },
+      "nanoda": {
+        "rc": 1,
+        "rejected": true,
+        "stdout": "",
+        "stderr": "Error: export file declares unpermitted axiom \"sorryAx\"\n\nrun with `-h` or `--help` for help"
+      }
+    },
+    "forbidden_axiom_custom": {
+      "rejected_as_expected": true,
+      "ndjson_policy_ok": false,
+      "ndjson_extra_axioms": [
+        "LakeportCanary.bogus"
+      ],
+      "ndjson_forbidden_subjects": {
+        "canary_custom": [
+          "LakeportCanary.bogus"
+        ]
+      },
+      "nanoda": {
+        "rc": 1,
+        "rejected": true,
+        "stdout": "",
+        "stderr": "Error: export file declares unpermitted axiom \"LakeportCanary.bogus\"\n\nrun with `-h` or `--help` for help"
+      }
+    },
+    "sandbox_fail_closed": {
+      "rejected_as_expected": true,
+      "audit_rc": 1,
+      "audit_err": "Traceback (most recent call last):\n  File \"/home/ubuntu/.t3/worktrees/lakeport/t3-fdf06bf6/tools/proof-audit/audit.py\", line 1243, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/home/ubuntu/.t3/worktrees/lakeport/t3-fdf06bf6/tools/proof-audit/audit.py\", line 1200, in main\n    auditor = ProofAuditor(\n              ^^^^^^^^^^^^^\n  File \"/home/ubuntu/.t3/worktrees/lakep",
+      "verify_receipt_error_codes": [
+        "FAIL_CLOSED_SANDBOX_REQUIRED"
+      ]
+    }
+  }
+}

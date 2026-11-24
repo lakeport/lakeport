@@ -446,12 +446,16 @@ static int run_live_gtk4_test(const char *css_path) {
     HostNativeInputInst *inp4 = host_native_input_find(&app, 4);
     HostNativeInputInst *inp5 = host_native_input_find(&app, 5);
     assert(inp4 && inp5);
-    assert(GTK_IS_TEXT(inp4->editor));
-    assert(inp4->container == inp4->editor);
-    assert(gtk_text_get_visibility(GTK_TEXT(inp4->editor)) == FALSE); /* password masking */
-    assert(strcmp(gtk_text_get_placeholder_text(GTK_TEXT(inp4->editor)), "Enter password") == 0);
-    assert(strcmp(gtk_editable_get_text(GTK_EDITABLE(inp4->editor)), "secret") == 0);
-    assert(gtk_editable_get_editable(GTK_EDITABLE(inp4->editor)) == TRUE);
+    assert(LP_IS_PASSWORD_SURFACE(inp4->container));
+    assert(inp4->editor == inp4->container);
+    assert(inp4->accessible == inp4->container);
+    assert(!GTK_IS_EDITABLE(inp4->container));
+    assert(!GTK_IS_TEXT(inp4->container));
+    assert(gtk_widget_get_first_child(inp4->container) == NULL);
+    assert(gtk_accessible_get_first_accessible_child(GTK_ACCESSIBLE(inp4->container)) == NULL);
+    assert(strcmp(lp_password_surface_get_placeholder_text(LP_PASSWORD_SURFACE(inp4->editor)), "Enter password") == 0);
+    assert(strcmp(lp_password_surface_get_text_utf8(LP_PASSWORD_SURFACE(inp4->editor)), "secret") == 0);
+    assert(lp_password_surface_get_editable(LP_PASSWORD_SURFACE(inp4->editor)) == TRUE);
     assert(gtk_widget_get_sensitive(inp4->editor) == TRUE);
 
     assert(GTK_IS_SCROLLED_WINDOW(inp5->container));
@@ -464,7 +468,7 @@ static int run_live_gtk4_test(const char *css_path) {
     assert(strcmp(t5, "Line 1") == 0);
     g_free(t5);
 
-    /* Echo-suppression: programmatic update from Lean updates GtkText WITHOUT firing capture */
+    /* Echo-suppression: programmatic update from Lean updates LpPasswordSurface WITHOUT firing capture */
     unsigned cap_before = g_input_captures;
     GtkWidget *orig_editor4 = inp4->editor;
     apply_update(&app, 4,
@@ -477,10 +481,10 @@ static int run_live_gtk4_test(const char *css_path) {
     assert(g_input_captures == cap_before); /* ZERO echo! */
     inp4 = host_native_input_find(&app, 4);
     assert(inp4 && inp4->editor == orig_editor4); /* Widget reused by canonical NodeId! */
-    assert(strcmp(gtk_editable_get_text(GTK_EDITABLE(inp4->editor)), "server_val") == 0);
-    assert(gtk_editable_get_editable(GTK_EDITABLE(inp4->editor)) == FALSE); /* readOnly synced */
+    assert(strcmp(lp_password_surface_get_text_utf8(LP_PASSWORD_SURFACE(inp4->editor)), "server_val") == 0);
+    assert(lp_password_surface_get_editable(LP_PASSWORD_SURFACE(inp4->editor)) == FALSE); /* readOnly synced */
 
-    /* Make editable again, then test real user text edit on GtkText -> canonical capture */
+    /* Switch password -> ordinary & make editable again; slot replaces LpPasswordSurface with GtkText */
     apply_update(&app, 4,
         make_props(make_input_content("server_val", "Enter password", false, NULL),
                    "Password", true, make_events((uint32_t[]){LP_EVENT_FOCUS, LP_EVENT_BLUR, LP_EVENT_SUBMIT}, 3),
@@ -489,6 +493,7 @@ static int run_live_gtk4_test(const char *css_path) {
         "server_val");
     host_layout(&app);
     inp4 = host_native_input_find(&app, 4);
+    assert(inp4 && inp4->container == inp4->editor && !LP_IS_PASSWORD_SURFACE(inp4->container));
     assert(gtk_text_get_visibility(GTK_TEXT(inp4->editor)) == TRUE);
     assert(gtk_editable_get_editable(GTK_EDITABLE(inp4->editor)) == TRUE);
     gtk_editable_set_text(GTK_EDITABLE(inp4->editor), "typed_by_user");

@@ -1,0 +1,2178 @@
+{
+  "package": "lakeport-style",
+  "export_sha256": "06a77966dc54d8939aabb7ff18da2c5b505901355f003e702633531802670fff",
+  "subjects_count": 171,
+  "subjects": {
+    "LakeportStyle.KeyedReactiveStyledApp.toStyledApp_render_eq_full": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6b5100dbbeb12cc501c448a81660e8625b54bc24a733acf532d051b8fa3549ea",
+      "level_params": [],
+      "transitive_decls": 2434,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveStyledApp.toStyledApp_init_render_eq_full": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bcdab570141284003afc852a675cc563e776808ed89911eaf6d2b136107c2a8c",
+      "level_params": [],
+      "transitive_decls": 2452,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.render_tree": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "35b34f48c55b93a6aaae7b09715afbf695122809f692374c73bd1f9ce5be41df",
+      "level_params": [],
+      "transitive_decls": 2308,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "044cb27752ca9f890106829cfd0315440102629ef90258ca686bd0c810bd73ac",
+      "level_params": [],
+      "transitive_decls": 2310,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveStyledApp.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ff12d46536261a13019edd10f8e3095baae1c456f86af74e71b2de987f968517",
+      "level_params": [],
+      "transitive_decls": 2310,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveStyledApp.toStyledApp_handleEvent_hit_reuses_view": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1d8bf3d3e5ef11dcf81f7df22dfd967a6250963bfbac1673378d9965d455237e",
+      "level_params": [],
+      "transitive_decls": 2456,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveStyledApp.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a04f8294cfc071b6a3862b4ef05ac6f12a6c48e7fbf830495138c2280293f5ec",
+      "level_params": [],
+      "transitive_decls": 2312,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveStyledApp.toStyledApp_render_eq_full": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "16e3a7be8138f979f705f81ea450229cc49d39c0e7d2340e5b2b3b9f1d711ded",
+      "level_params": [],
+      "transitive_decls": 2450,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_refused_sizes": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d19e13d17756973563d755bfa41282b2a19dace3acc3985d6831f1e9cacdc302",
+      "level_params": [],
+      "transitive_decls": 9917,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_nonpreflight": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a4409c9c2ad029250fd88e744c463614cdaa5eb03b37f957425224cafa93e84e",
+      "level_params": [],
+      "transitive_decls": 9899,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_installed_fit": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6a8c8a62b058142919aed57b853dd1ec9257a1dd09e5e0cbad4b3b9f484bd090",
+      "level_params": [],
+      "transitive_decls": 10086,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_next_of_not_installed": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "355c40be34b9d1307037659862ed18e1ce8b1bd462d77d1a1cd81fa44cf91e07",
+      "level_params": [],
+      "transitive_decls": 9818,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_terminal_sizes": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b1202e80d623a482e75f9cd31fc221f632347cc9beb48177f18a8cf26d5781fe",
+      "level_params": [],
+      "transitive_decls": 9831,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_undecoded_sizes": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c9b7fd4acdd513bdc7ca4c2b04ccf335406852a5a2c79a281a8c9ce8823cd60c",
+      "level_params": [],
+      "transitive_decls": 9917,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.StyledApp.step_preflight": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "629305138c0867d24765d62845b629d47604446a4c4a04bd959d636b97ea4fc5",
+      "level_params": [],
+      "transitive_decls": 9830,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.lookup_dedupGo._simp_1_6": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3ec04b599fc85cb77bfeecba7eadcebf59503f98ec6dccc8f5cae4cdda2a1dd5",
+      "level_params": [],
+      "transitive_decls": 74,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.keyLe_trans": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0fb3c5d1c6aa2d4a79bf6f0bdf5f60b99365d58388500abde406894251452fbe",
+      "level_params": [],
+      "transitive_decls": 1453,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportStyle.KeyIndex.0.PSigma.casesOn._arg_pusher": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "133f61e5cf8f0273b46589f517a210d76a4fef5091094a548b4f77431860ff2f",
+      "level_params": [
+        "u_1",
+        "u",
+        "v",
+        "u._@._hyg.2",
+        "v._@._hyg.3"
+      ],
+      "transitive_decls": 7,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.findAux_sound": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3218cc1bee30288d528531db73ffd6f54e16b6af0b832381c0d079d798272bb1",
+      "level_params": [],
+      "transitive_decls": 1554,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.strictlyIncFrom_pairwise": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "fe9bafa43ce89ebbe645f69a7a176f67d49c6d5b60c65de6a5e8c325950d62ca",
+      "level_params": [],
+      "transitive_decls": 1474,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.buildFast_eq_build._simp_1_2": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3ec04b599fc85cb77bfeecba7eadcebf59503f98ec6dccc8f5cae4cdda2a1dd5",
+      "level_params": [],
+      "transitive_decls": 74,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.filter_mergeSort._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c5130e53ab699415b7c58448475b8f11849c908e71accfb28a155380d92f0f1d",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 37,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.lookup_dedupGo": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4ee2ff3bbc17d129210c4483531e4bcd8d10f5ab78e7bfcc810babb2f4b9af46",
+      "level_params": [],
+      "transitive_decls": 2021,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.lookup_none_of_lt": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "97fddd7b983d074a18b0106c49c46238ba5ba8c4edaf44aef1e10af70a9d7126",
+      "level_params": [],
+      "transitive_decls": 1182,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.keyLe_total._simp_1_2": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3ec04b599fc85cb77bfeecba7eadcebf59503f98ec6dccc8f5cae4cdda2a1dd5",
+      "level_params": [],
+      "transitive_decls": 74,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.keyLe_total": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2eae888f194f5c8bd4a456df3aeafa80cdffa3ee5216ca5aecff0e63ebe51292",
+      "level_params": [],
+      "transitive_decls": 1421,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.build_sorted": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "26cb4dc459b8507ffdf478372fc757549478ec8d55d8ca0459ba2fb9dd754141",
+      "level_params": [],
+      "transitive_decls": 1927,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.find_build": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cfd8768702c539cbd239390fbb00766d67f98b4498d0277ca1d28d27b35178f6",
+      "level_params": [],
+      "transitive_decls": 3004,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.filter_mergeSort": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "39dd96f1ff9dac0bbefe2e771a966a3a6006259d051c99b3d6ce18b773df6b11",
+      "level_params": [],
+      "transitive_decls": 2822,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.dedupGo_sorted._simp_1_7": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3ec04b599fc85cb77bfeecba7eadcebf59503f98ec6dccc8f5cae4cdda2a1dd5",
+      "level_params": [],
+      "transitive_decls": 74,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.dedupGo_sorted._simp_1_6": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.buildFast_eq_build": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b2a9e98f04637fa7742bb6f72851acb7374489bbaa5451885b49c18809551e94",
+      "level_params": [],
+      "transitive_decls": 1967,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.contains_eq_lookup_isSome": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9366fa37145e267220fc685a99edcdb50a71ec71188431bae287f10cbaf3bda1",
+      "level_params": [],
+      "transitive_decls": 1233,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.find_eq_lookup": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "79f10bb0cfc349543247f0078d579714e86d6f0c054f371370bc0d4704b3e9ac",
+      "level_params": [],
+      "transitive_decls": 2156,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.dedupGo_of_strictly_sorted": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d7f658a800241f5b8fb06e58bcc8b1175b81d69ce582981e51d9d742b46baca1",
+      "level_params": [],
+      "transitive_decls": 554,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.contains_eq_lookup_isSome._simp_1_1": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d781dc95de9508475cbe31c41ab668a4a6fb42097feb105f50b351af7b257d8e",
+      "level_params": [
+        "u_1",
+        "u_2"
+      ],
+      "transitive_decls": 232,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.dedupGo_sorted._simp_1_5": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a9c0c87c3ba0ad6559c681f966a5b01b307886d6a74b40d472e5bc53a6eefbc7",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 77,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.sorted_toArray": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e99ab4904bd66b6dc01c5f362b57dbfca8412c235802e2fd9614416ffc968bd4",
+      "level_params": [],
+      "transitive_decls": 763,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.lookup_none_of_lt._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4a6db0d8a0e049711ad9961a6d6d4e2adbdf73ce685b64b37b8d344c179d227f",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 127,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.findAux_complete": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4ab86bdd45008006320d376c3d03da4acb02e1f37c8ab848770935c1e334d73e",
+      "level_params": [],
+      "transitive_decls": 1655,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.dedupInto_toList": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "536a7e955ec5956c028ae3679af1f648297174f78878ddc63dff578f267312ce",
+      "level_params": [],
+      "transitive_decls": 209,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.lookup_mergeSort": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "579243cd183237ed26bfe4efd68000bf9c143642d8544fa318861218067e4bee",
+      "level_params": [],
+      "transitive_decls": 2840,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.keyLe_trans._simp_1_2": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3ec04b599fc85cb77bfeecba7eadcebf59503f98ec6dccc8f5cae4cdda2a1dd5",
+      "level_params": [],
+      "transitive_decls": 74,
+      "used_opaques": []
+    },
+    "LakeportStyle.KeyIndex.dedupGo_sorted": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "fb71c639cd531ee3cccdb5d2f201009fb4cee36fd16e8abe0632a01c8caf527b",
+      "level_params": [],
+      "transitive_decls": 1521,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.build_eq": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "83bc69ea533dabb9d5be1bd8a74b7d1b700fb3d17974cddbcb77957ef84beb1f",
+      "level_params": [],
+      "transitive_decls": 1711,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyIndex.lookup_eq_filter": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cb0d5fd1dbbff37d4f8ec4983fc3595d691348336d313b91feea9fb559cbf3df",
+      "level_params": [],
+      "transitive_decls": 1138,
+      "used_opaques": []
+    },
+    "_private.LakeportStyle.Memo.0.LakeportStyle.MemoKeyedList.map_eq_iff_forall": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "95079363c849d583fac32f49e36c991318d3d55d10076b02690ef7bd98ed6858",
+      "level_params": [],
+      "transitive_decls": 135,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.refreshStep_fst": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3830d763c285e391e2fc85714fd9ab8c0184363d8c927e213c2a9cf366230d0b",
+      "level_params": [],
+      "transitive_decls": 2252,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportStyle.Memo.0.LakeportStyle.MemoKeyedList.map_eq_iff_forall._simp_1_2": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "59e6a865a7e5b9d3836955180cf24a8b871f5b92381a0b5b1fc0b6330f14d716",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 46,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.coherent": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3aaac5841c798c2adee125b3dda8fe99b170e035f18b22bed8997e5d048691a3",
+      "level_params": [],
+      "transitive_decls": 2249,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.refreshList_coherent": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ace4b8316a23f7e0a5b97294ac940768a2217dbfef868e24a81a2d40db7eb820",
+      "level_params": [],
+      "transitive_decls": 2272,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.refreshStep_spec": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3243be569db6d7f6c1365a654b6b7f2dc4dd4fafa861fb0e007e379a17209336",
+      "level_params": [],
+      "transitive_decls": 2266,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.views_eq": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "47f1f6a06adb9aab48a7de8fba07380dcc9e9073a02f2735fda4597485e259a5",
+      "level_params": [],
+      "transitive_decls": 2252,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "46ab8281bf418fed6f20d03ecdec52de61904fe2746c30acbb57e8a86b8c79e3",
+      "level_params": [],
+      "transitive_decls": 23,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.mk.congr_simp": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "203cd1b02edf59f72196959d61f3b4f662c44d0da26af256824d858c5ece2ff9",
+      "level_params": [],
+      "transitive_decls": 2248,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.refresh_miss": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0c69ae17f459ee9d404674515bfcc9f742474701892ff55915c54b020b0bc0d2",
+      "level_params": [],
+      "transitive_decls": 69,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.findByKeyEq_mem": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2a0a5ca4a8d03ae658aa3c00f56933a0a5c0b2b6378cd62599eef4d9896a0ad3",
+      "level_params": [],
+      "transitive_decls": 2257,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.mk.congr_simp": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "625e44c62dae95269ae53ca85ebb2bb632e8857242da21239c506d3c84513674",
+      "level_params": [],
+      "transitive_decls": 7,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.entry_coherent": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "474b779f13316a80855f5cefdf6e6347ea7c56024347e9730444bfb1a69fbd4e",
+      "level_params": [],
+      "transitive_decls": 2268,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportStyle.Memo.0.LakeportStyle.MemoKeyedList.map_eq_iff_forall._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.refreshList_fst": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "744bee094f2ac66de40745b251bc2716dade257b72ddd71921cab044ceed7c39",
+      "level_params": [],
+      "transitive_decls": 2256,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.refresh_items": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0dbbe7afbaf1682e63be6dc3c756a00c0cb600515f84939ea5573001baa1832f",
+      "level_params": [],
+      "transitive_decls": 2304,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.findByKeyEq.congr_simp": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "31d59fea7d0bb538d383a3c44e0ae222e8ff6880c1428ad6dfe3667a0977107f",
+      "level_params": [],
+      "transitive_decls": 2249,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.refresh_input": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0b79ef9b6fda598bb2d9e18771bf7442aa4af19ec966763b1b221fec1d12490e",
+      "level_params": [],
+      "transitive_decls": 39,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoCell.refresh_get": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6e97819d68e3b9ac1f23fcc8043f772ea90f0b7a75d60b1200da66e3d60c7e63",
+      "level_params": [],
+      "transitive_decls": 42,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "85054c574a9d3f40dc1c306264fc99d3711083b273ba01f2d1e70bb39c845bd6",
+      "level_params": [],
+      "transitive_decls": 2253,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.refresh_hit": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c5088a9002cf0f5816a5c8b418faa2f8962ff06c0720b859d8425100af391b6a",
+      "level_params": [],
+      "transitive_decls": 63,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoCell.coherent": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e292cc829642a9f43715d7ed4ef02666140a257724de7678f6a185f1c39d4cb6",
+      "level_params": [],
+      "transitive_decls": 7,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.refreshGo_toList": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3274f0d3eb146177946ef19e63cf1143fd1b9b33e83874c852c5fd6ad41461cf",
+      "level_params": [],
+      "transitive_decls": 2261,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.get_eq": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9b33a991403352169d534aeb94737826a3195ecdb6a5e7bdd600ec5754dc8e92",
+      "level_params": [],
+      "transitive_decls": 9,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.refresh_views": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a67bfa115eabde4a12ec47a85a29bd7d545055cfed1cb9c7a867dc8c325975dd",
+      "level_params": [],
+      "transitive_decls": 2308,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.transition_cache_hit": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7fdd297c2085b1a9ee9d644bb87429259c7a8488d4947fed034468037d8096b7",
+      "level_params": [],
+      "transitive_decls": 2342,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.transition_cache_miss_lifecycle": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6a4d7fada0a898a0af79f599e93097e32ac55138e7d1660f92cb268e41517312",
+      "level_params": [],
+      "transitive_decls": 2370,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.viewCoherent": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "04302ecb6f3f8e9b29c1d6ec40b6c1c7cb365fab61e1f6aa18b5e4f893fe3379",
+      "level_params": [],
+      "transitive_decls": 2255,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.mk.congr_simp": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d3acf4efdc1e295d10b8fd437dd4228c1f062849aa886ef3ea304976b576fdf3",
+      "level_params": [],
+      "transitive_decls": 2271,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.transition_domain": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a8b74ec62cd3e05f932c7ee75085c24fb0082404bcfd49af23c974861b439163",
+      "level_params": [],
+      "transitive_decls": 2356,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.aligned": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5cbe7a5360c84c8fa4e9f0933fc9220ffd44fc8cee73202a57edcf83240d986b",
+      "level_params": [],
+      "transitive_decls": 2273,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.SignalMemoEngine.stepExternal_eq_reference": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8ef7dbb00a361ac9daaa2b12a0fffb9d95f79640752903956f18f82a4179810e",
+      "level_params": [],
+      "transitive_decls": 4682,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.SignalMemoEngine.drainQueued_eq_reference": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e817c5dda1b9b29a6aeb8229be4e39f0eafd4d61cf6850c0e10c31ac9cae7243",
+      "level_params": [],
+      "transitive_decls": 4800,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e53e8f36bfdad859ab3fdc2ac466a8bb865d6cd0585d0d0e7191aacfcfcc87ff",
+      "level_params": [],
+      "transitive_decls": 2257,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.SignalMemoEngine.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "063f2d761a2837eb9f262c83e66be0aaf1970d0ef9c0554766a53750d10cd257",
+      "level_params": [],
+      "transitive_decls": 3332,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "29dd8cfd6e66953f62aa1db94d05f30ad2c0db227764dea3eef683504e5c6122",
+      "level_params": [],
+      "transitive_decls": 2276,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.itemsAligned": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9ad73c049bb819587fe6fc12f8b10619adfc5a65c64331387cd564482f74e057",
+      "level_params": [],
+      "transitive_decls": 2254,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.headerAligned": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c2c4ade004ccf3164d4753939178aca9431219845dfeacc6e59e243f1dafe5c1",
+      "level_params": [],
+      "transitive_decls": 2254,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.mk.congr_simp": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3bc2d0f6e0b2bed2a7a28e1ededd9f193529ab14e6422a88d28049f2ba51eba0",
+      "level_params": [],
+      "transitive_decls": 2252,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.transition_view_eq_fullRender": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4b48f12080b0047f9da3322132784192260f9f989a4293e3d5d96bad0124af8c",
+      "level_params": [],
+      "transitive_decls": 2362,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.applyLayoutResponse_stores_rect": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9be819186b91a79370dd5908b8bfcaa64fb4e6cb986cdceec5fd4a31b4e34aa0",
+      "level_params": [],
+      "transitive_decls": 2362,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.transition_cache_hit": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3209b6ae609cd056e79761bb254fbff194e8fa6c861de2f8922a88fb40a74045",
+      "level_params": [],
+      "transitive_decls": 2363,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.SignalMemoEngine.init_eq_reference": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1c52f576382d48d598784e338ffab3dae2ce8d1c7550cb3c114f331eeb33bc53",
+      "level_params": [],
+      "transitive_decls": 4593,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedReactiveViewState.cachedView_eq_fullRender": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0489e083c598456b0c27cf319db0ee4eb84af5dd3328bfd1269ca623cfac8f94",
+      "level_params": [],
+      "transitive_decls": 2263,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.SignalMemoEngine.cache_drop_noninterference": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4acf9754126f091614c1d00398104e4e27d0b3c9199b84564abe0eb445b88a60",
+      "level_params": [],
+      "transitive_decls": 4693,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ReactiveViewState.view_eq_fullRender": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cd8cd305476ea8d80f759aaa5492c6f2eee144903ad2fa7307d0607883228b75",
+      "level_params": [],
+      "transitive_decls": 2279,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.refresh_twice_views": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ceee922c2d3ccb895dcdcf44715c216a758229c7446e866b6f934af42c739307",
+      "level_params": [],
+      "transitive_decls": 2309,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.init_input": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7b039a901e39f45830649e29e31831bb817c548f2fc0aff71a96c19cbe43869c",
+      "level_params": [],
+      "transitive_decls": 9,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.refresh_views_length": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cd0c5823008adf630b13def8d7237f43c6c29859b31467e207022e588aec52d9",
+      "level_params": [],
+      "transitive_decls": 2310,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoCell.refresh_overwrite_get": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7954812b3a624e70a7af805d5c855e06ba419ac4711aee3697b3f4127f2533cc",
+      "level_params": [],
+      "transitive_decls": 53,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoCell.init_get": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b97afe32057e5d4aa7b5f7307cde49dde32d716af153500070490e0b84944dba",
+      "level_params": [],
+      "transitive_decls": 10,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoCell.refresh_idempotent": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9f26fc679e1de1b2118239a9a61ac1a3d3456428e2f3433159ef4aaef4e7e488",
+      "level_params": [],
+      "transitive_decls": 65,
+      "used_opaques": []
+    },
+    "LakeportStyle.MemoKeyedList.empty_views": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b66ba5acb54481f97d3eb4e2534053132ee7ee2ef67795f34cbe829a5a3d1b12",
+      "level_params": [],
+      "transitive_decls": 2252,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.MemoKeyedList.init_views": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5639e2e212c5cf50be38ea1c3bb8c6420e457c21d058ba6dd125b14e29535d61",
+      "level_params": [],
+      "transitive_decls": 2272,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.KeyedView.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5e0c3ff078bc439119ece3de8ab2e021ce7a051bc935e2c05f1e23bacc3a53e2",
+      "level_params": [],
+      "transitive_decls": 2250,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.ClassList.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0cd44c43e93f8ebb0fc6cc9bd47d87169e9cfb54cf402e41970093e34ade9207",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportStyle.Attrs.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b3ee9bd9b2e35c1667ed6009d72f3df012107bf935aa21af67dcd087547a3306",
+      "level_params": [],
+      "transitive_decls": 467,
+      "used_opaques": []
+    },
+    "LakeportStyle.ClassName.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "dfd97e1288fb09c78e46fce285cc465431ed2716d82afd3c88de8c954d82cd2a",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportStyle.Slots.mk.inj": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "48bb6d2529d8a04fd29b0581e1e95abb73066cde196feb306ebe6787ab15f87d",
+      "level_params": [],
+      "transitive_decls": 2251,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "ViewApi.ElementContent.allowsChildren._sparseCasesOn_1.else_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8ef7d31961fb46bcc49dc2ad44117b6b69660a0850c11958da415dbf3c69f73d",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 682,
+      "used_opaques": []
+    },
+    "LakeportStyle.inputStatic_eq_input": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b8912f70d790c2f41c6a6365830a0bfff7dce726cc0034ec9c8393dec7ddc258",
+      "level_params": [],
+      "transitive_decls": 3551,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.svgPath_eq": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d68f9d9258443501cc0c15241f7725d3c689cccbc59cea871218861c21c61f34",
+      "level_params": [],
+      "transitive_decls": 3555,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.elStatic_eq_el": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "dba8fd76324540dcc74fdd0f66140bbc54eb772834b407cb814d9b51fca5740e",
+      "level_params": [],
+      "transitive_decls": 3577,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.eraseView_valid": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7e45b339e034317b7ee21092ce5c80acd3543c4fdabfa09fe48aeb98898bc62b",
+      "level_params": [],
+      "transitive_decls": 2415,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.buttonStatic_eq_button": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9804bb88cd4a78cab2cf625ed308832dbf302317411761af8304db4aa6511a3c",
+      "level_params": [],
+      "transitive_decls": 3562,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.svgRect_eq": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a3fd49b02a19a3c7af53e18a4bfa866a7c03a8ca32437a1e74624db5e60f50a6",
+      "level_params": [],
+      "transitive_decls": 3555,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.errorBoundary_preserves_valid": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8e90561f525a6578af7affe5b9d43852c101c150ce7dd32b5d63c6cf20442c03",
+      "level_params": [],
+      "transitive_decls": 2269,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.treeText._sparseCasesOn_1.else_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e8d3490aa9429b9e95c8dab4c497915fd45cc3123ecc540e3f4f9c0a27cb5803",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 682,
+      "used_opaques": []
+    },
+    "LakeportStyle.svg_eq": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6a803f0ef1bb30f7317d2f3428f5e684d06a4f25d8aa5c434564564b192d5d2a",
+      "level_params": [],
+      "transitive_decls": 3564,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.element._sparseCasesOn_1.else_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "fb136f8c960fab065b2c8dffdd1718d8029f076817d3ab78590a5c7176c6104b",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 682,
+      "used_opaques": []
+    },
+    "LakeportStyle.check_tree": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b7c7639b051a0562de039e535a96791be95131b25988ace0afd1d2e765f721fd",
+      "level_params": [],
+      "transitive_decls": 2415,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.svgCircle_eq": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e437bfe843816a1164fb45fef22fc673ebb26ce80891f90a5eb3f6b8b594529d",
+      "level_params": [],
+      "transitive_decls": 3555,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.idLt_ne": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f6c4aed81502ad3d5a86c504963fbfa3f75a51b8674c3b5153dd7eab77c27f75",
+      "level_params": [],
+      "transitive_decls": 1495,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.lookup_dedupGo": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9a1b0b288e5ad31fe04a6f7094bfb2ae821dc479be1ecc82dbd5847ad4f81447",
+      "level_params": [],
+      "transitive_decls": 1630,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.dedupKeys.go_keys._simp_1_5": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "LakeportStyle.dedupKeys_go_of_nodup_disjoint": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "64d8d4ede59b2ef1662faa7961a66e5f5468924e1ae65c73377e6033eabab758",
+      "level_params": [],
+      "transitive_decls": 229,
+      "used_opaques": []
+    },
+    "LakeportStyle.dedupKeysFast_eq_dedupKeys": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c8907bdfaf1ed2802e755117766344e310f36c8891f7ac495a5ae7149927824e",
+      "level_params": [],
+      "transitive_decls": 2800,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.checkedChildren_trees": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "247a01598d3629e1c006ad1eb55579067ecce0ecfb3063256867acb5ad9dc904",
+      "level_params": [],
+      "transitive_decls": 3397,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.filterFirstSpec_eq_dedupGo": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5e0fb95b86d78482430e8bfe46ff783fb2d96034934550ea8d1691e851898268",
+      "level_params": [],
+      "transitive_decls": 1738,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.findAux_sound": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2d2d3cbb51d02b3beda51f61c6b6cefa3ca052007a81fde7df9216390942e3c2",
+      "level_params": [],
+      "transitive_decls": 1593,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.indexKeysInto_toList": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "aba6e4d2ddef0342293e2bd6ea5f0e53577122855dcd178694149b3edc9b35e2",
+      "level_params": [],
+      "transitive_decls": 91,
+      "used_opaques": []
+    },
+    "LakeportStyle.dedupKeys_nodup": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f487d393fba5655017ef8e5f72fab10f40b4f70c20a51f63db3f4e9440fbfca7",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 269,
+      "used_opaques": []
+    },
+    "_private.LakeportStyle.StyledView.KeyDedup.0.LakeportStyle.IdIndex.lookup_append_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "16031a744ec74451851ec551aa3b780fa2e4a9913bd675ae4e957cb6d7a9bb27",
+      "level_params": [],
+      "transitive_decls": 122,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.filterFirstInto_toList": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ce8d36d8014c726acfa0dac5dfd9ecedc236c77ccdea58ab42a6212d75f65a40",
+      "level_params": [],
+      "transitive_decls": 2621,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.filterFirstSpec_eq_dedupGo._simp_1_5": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "cd48411dd1d8df0994e41962d327a89adde7fe507d96ac805fbbfac0db4f35cd",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 98,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.idLe_total": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1758a66f776b7789a8226e6a2268908610602a764f5d0d116b645ac17ef03fed",
+      "level_params": [],
+      "transitive_decls": 1535,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.dedupKeys.go_map": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0856c0e2f38a1f3cfe243d2b2ee0126b35707f9cdee127fc348bcda2c86521b3",
+      "level_params": [
+        "u_1",
+        "u_2"
+      ],
+      "transitive_decls": 130,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.idLt_trans": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8f320e2a9576092470a386e39a286f7577f793d2cd2015f8456a38165fd9fc3c",
+      "level_params": [],
+      "transitive_decls": 1521,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.lookup_eq_filter": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "db1040629d1aa9cd78ee40dd607dd24d8d5f318e1aa2bb2eb6458596cbdf89b6",
+      "level_params": [],
+      "transitive_decls": 219,
+      "used_opaques": []
+    },
+    "LakeportStyle.dedupKeys_mem": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "38cdb0da91183be6c0cdf9ce22ed94a63d6b144831a39197097415a9af9da74a",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 167,
+      "used_opaques": []
+    },
+    "LakeportStyle.dedupKeys.go_mem": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "43a1ae9441286cebcc448c547e5dc00c350af342c6ce6da6b300e7a315d26ddf",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 165,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.isStrictlyIncreasing_nodup": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7317bbe629df2952ca22d699cf04c0ac0fd0f00901db05740d34ad16a34912d8",
+      "level_params": [],
+      "transitive_decls": 1594,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.idLt_eq_of_not_lt": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bf4946513ae8685241b8ba76f0bd8237b726ee67a304e9cd67699aec53e0614e",
+      "level_params": [],
+      "transitive_decls": 1522,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.dedupKeys_map": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8bdc6e386bf150cd229e967f41870832712512e883998575cc3fc4d98784405d",
+      "level_params": [
+        "u_1",
+        "u_2"
+      ],
+      "transitive_decls": 132,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.idLt_irrefl": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1302a3cf6f35619e682a74f9baf0e4e9f612add6c595d1fa47d5544d02a32586",
+      "level_params": [],
+      "transitive_decls": 1494,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.dedupKeys_go_of_nodup_disjoint._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "479cf1f8b29483913a1cc8d5959074b2e56e9f933b3f879d93b5b6a759a7030f",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 92,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.dedupGo_sorted": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "326bbb700cf932ea2730e6fd8485c1ab9da20c884a63533666c3a6dfd0723a52",
+      "level_params": [],
+      "transitive_decls": 1569,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.build_eq": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3f5520e2d864a1543ea9fb410f6aeb1dfdeb2a533698238306e8ceb640575a04",
+      "level_params": [],
+      "transitive_decls": 1702,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportStyle.StyledView.KeyDedup.0.PSigma.casesOn._arg_pusher": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "133f61e5cf8f0273b46589f517a210d76a4fef5091094a548b4f77431860ff2f",
+      "level_params": [
+        "u_1",
+        "u",
+        "v",
+        "u._@._hyg.2",
+        "v._@._hyg.3"
+      ],
+      "transitive_decls": 7,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.lookup_none_of_lt._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4a6db0d8a0e049711ad9961a6d6d4e2adbdf73ce685b64b37b8d344c179d227f",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 127,
+      "used_opaques": []
+    },
+    "LakeportStyle.checkedChildren._simp_1": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ab53edf699128b5d65086fbc0bf797f9289d09941af7c6cec545adc946f76586",
+      "level_params": [
+        "u_1",
+        "u_2"
+      ],
+      "transitive_decls": 175,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.lookup_mergeSort": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c1a25da64cbd9f61283c70dd7071be07df9dc676ad1b55c269e91de34fe11b96",
+      "level_params": [],
+      "transitive_decls": 2476,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.dedupInto_toList": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "4aa707937dcf1faa0cfae6cbb48464502d644942a84c0ecd1f017fb624ac0c77",
+      "level_params": [],
+      "transitive_decls": 156,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.findAux_complete": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2a3ba0c65d29e0cd573b7e8b4697d0f02cc11ea77c220985a597a1ca861e00cf",
+      "level_params": [],
+      "transitive_decls": 1614,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.filterFirstSpec_eq_dedupGo._simp_1_9": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "409c7acb1941fc099779545a0caa5983b5ee88d3808054ec83f1a81c031fe180",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 83,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.sorted_toArray": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "bccfc2429675db80bd82f5929b27354162a46497b6d8f213b604ec8d5202f314",
+      "level_params": [],
+      "transitive_decls": 767,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.strictlyIncFrom_spec": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a5c760d585db15ed889f36f3226ceebd13b18ee00f544f4497cfb24963d88e80",
+      "level_params": [],
+      "transitive_decls": 1543,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "_private.LakeportStyle.StyledView.KeyDedup.0.LakeportStyle.IdIndex.mem_of_lookup_some": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6d6f0f58025ce12aaf3c5eff7d3f8fce0e337fc826cbe1c6ac761d1b2a68b498",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.idLt_iff": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7de1e2533c96befa25f08bf9cdb8c6ef720955dd1e790507f05f984576ca4b8f",
+      "level_params": [],
+      "transitive_decls": 1492,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.find_eq_lookup": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f840439ba2232f14a3dabda3563123b32505af33f0762dbc70ac9fc6c8134e5c",
+      "level_params": [],
+      "transitive_decls": 1768,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.dedupGo_sorted._simp_1_5": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a9c0c87c3ba0ad6559c681f966a5b01b307886d6a74b40d472e5bc53a6eefbc7",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 77,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.filter_mergeSort": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1078b3e5038b955751231bc9a7ba0c990c7d0113415d94a4ab2396e388e8f4d0",
+      "level_params": [],
+      "transitive_decls": 2458,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "ViewApi.CheckedChildren.mk.congr_simp": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "59bac7de3a2f75c034c7fbb00f4864fea00394c5b46bcd1d20db7747db4986ea",
+      "level_params": [],
+      "transitive_decls": 2244,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.find_build": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ea5dd30219cf0d9ad72aba493ce45327b2c1dffe37cadbc207e280e1101656df",
+      "level_params": [],
+      "transitive_decls": 2611,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.idLe_trans": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "86ccdbdadf82e4c4ae566b4d86a1bcb3f8e9355a5aa595ca23ddc3259bba365b",
+      "level_params": [],
+      "transitive_decls": 1536,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.IdIndex.build_sorted": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "df0b59a3417ac6b863202be005093e5918a71e8884cb2bac084dceddc69bcf67",
+      "level_params": [],
+      "transitive_decls": 1942,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.dedupKeys.go_keys._simp_1_4": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "479cf1f8b29483913a1cc8d5959074b2e56e9f933b3f879d93b5b6a759a7030f",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 92,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.filter_mergeSort._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c5130e53ab699415b7c58448475b8f11849c908e71accfb28a155380d92f0f1d",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 37,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.dedupGo_sorted._simp_1_6": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "LakeportStyle.dedupKeys.go_keys": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "296c67a245e2b711ab906d3ed33b6842e58995ecf7c4f6bbd26dd8b230c4b235",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 267,
+      "used_opaques": []
+    },
+    "LakeportStyle.IdIndex.lookup_none_of_lt": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8710d925ed126cc37d2347fb75efb2aa34a26d2b4a1f775db8947628e3afa2a1",
+      "level_params": [],
+      "transitive_decls": 1565,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.VirtualWindow.virtualSlice_bounds": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "12fcd932e9ebb278038844cecc667ece7e325117fbbfefd057fcc0a21b51f161",
+      "level_params": [],
+      "transitive_decls": 1557,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.VirtualWindow.virtualSlice_covers": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9232b06636b207eabf418434ce6e2876872c829ca94e1e6f3ee6367049c07d2e",
+      "level_params": [],
+      "transitive_decls": 1495,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.VirtualWindow.virtualSlice_spec": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c4b6e2c83c6fd1f1952dd8454503a0496ccea552eb5393edd0590f5df9f0ec53",
+      "level_params": [],
+      "transitive_decls": 1561,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportStyle.VirtualWindow.virtualSlice_conservation": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "7d1fb56af92c110f575f8543c883e1e22e7b182cc759f3315b3b3daa575a9a1a",
+      "level_params": [],
+      "transitive_decls": 1560,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    }
+  }
+}

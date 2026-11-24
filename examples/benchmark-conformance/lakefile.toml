@@ -1,0 +1,34 @@
+name = "benchmark-conformance"
+version = "0.1.0"
+description = "Real compiled-Lean benchmark conformance fixture with proof-backed transitions and HMR checkpoint codec"
+license = "Apache-2.0"
+defaultTargets = ["BenchmarkConformance"]
+
+[[lean_lib]]
+name = "BenchmarkConformance"
+srcDir = "src"
+roots = ["App", "Domain.BenchLaws"]
+
+[lakeport]
+bundleId = "dev.lakeport.benchmarkconformance"
+entry = "App"
+app = "App.app"
+hmrSave = "Domain.Hmr.save"
+hmrLoad = "Domain.Hmr.load"
+hmrLaw = "Domain.Hmr.law"
+css = "app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Lakeport Benchmark Conformance LP_BENCH_TARGET_TITLE:initial"
+description = "Compiled-Lean benchmark conformance app for Lakeport build and edit-to-render measurement."
+themeColor = "#25496d"
+loading = "Loading Lakeport benchmark conformance fixture..."
+failure = "Benchmark conformance fixture failed to start."
+caps = { publicCap = 262144, heldCap = 262144 }
+
+# LP_BENCH_TARGET_START
+# target-specific-rev = "initial"
+# LP_BENCH_TARGET_END

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 0 1000 540" role="img" aria-labelledby="title desc">
+<title id="title">Selected Windows Node Wasm emitter observations, p50 and p95</title>
+<desc id="desc">Five of twenty-two measured workloads. Blue circles show prior algorithm p50; orange squares show indexed algorithm p50. End ticks show empirical p95, not confidence intervals. Logarithmic millisecond axis. One hundred paired observations per workload, one warmup, fixed prior-first order, one process. Not final performance admission.</desc>
+<rect width="1000" height="540" fill="white"/>
+<g font-family="sans-serif" font-size="14" fill="#18212b">
+<text x="20" y="30" font-size="20">Wasm emitter observations on Windows / Node 24.22.2</text>
+<text x="20" y="55">Selected workloads · 100 paired observations · p50 marker → p95 tick · log time axis</text>
+<circle cx="30" cy="82" r="5" fill="#315da8"/><text x="44" y="87">priorEmitWithPlaceFast</text>
+<rect x="280" y="77" width="10" height="10" fill="#ae4a19"/><text x="300" y="87">Complete.emit (indexed)</text>
+<line x1="300.000" x2="300.000" y1="106" y2="452" stroke="#d9dee5"/><text x="300.000" y="475" text-anchor="start">0.5 ms</text>
+<line x1="366.227" x2="366.227" y1="106" y2="452" stroke="#d9dee5"/><text x="366.227" y="475" text-anchor="middle">1 ms</text>
+<line x1="520.000" x2="520.000" y1="106" y2="452" stroke="#d9dee5"/><text x="520.000" y="475" text-anchor="middle">5 ms</text>
+<line x1="586.227" x2="586.227" y1="106" y2="452" stroke="#d9dee5"/><text x="586.227" y="475" text-anchor="middle">10 ms</text>
+<line x1="740.000" x2="740.000" y1="106" y2="452" stroke="#d9dee5"/><text x="740.000" y="475" text-anchor="middle">50 ms</text>
+<line x1="806.227" x2="806.227" y1="106" y2="452" stroke="#d9dee5"/><text x="806.227" y="475" text-anchor="middle">100 ms</text>
+<line x1="960.000" x2="960.000" y1="106" y2="452" stroke="#d9dee5"/><text x="960.000" y="475" text-anchor="end">500 ms</text>
+<text x="20" y="142">n=1000:noop</text>
+<g><title>n=1000:noop prior: p50 155.925 ms, p95 218.122 ms</title><line x1="848.668" x2="880.740" y1="127" y2="127" stroke="#315da8" stroke-width="2" stroke-dasharray="4 3"/><line x1="880.740" x2="880.740" y1="122" y2="132" stroke="#315da8" stroke-width="2"/>
+<circle cx="848.668" cy="127" r="5" fill="#315da8"/>
+</g>
+<g><title>n=1000:noop optimized: p50 0.993 ms, p95 1.968 ms</title><line x1="365.555" x2="430.912" y1="149" y2="149" stroke="#ae4a19" stroke-width="2"/><line x1="430.912" x2="430.912" y1="144" y2="154" stroke="#ae4a19" stroke-width="2"/>
+<rect x="360.555" y="144" width="10" height="10" fill="#ae4a19"/>
+</g>
+<text x="20" y="210">n=1000:text-edit-100pct</text>
+<g><title>n=1000:text-edit-100pct prior: p50 221.024 ms, p95 286.412 ms</title><line x1="882.003" x2="906.765" y1="195" y2="195" stroke="#315da8" stroke-width="2" stroke-dasharray="4 3"/><line x1="906.765" x2="906.765" y1="190" y2="200" stroke="#315da8" stroke-width="2"/>
+<circle cx="882.003" cy="195" r="5" fill="#315da8"/>
+</g>
+<g><title>n=1000:text-edit-100pct optimized: p50 1.500 ms, p95 2.496 ms</title><line x1="404.967" x2="453.620" y1="217" y2="217" stroke="#ae4a19" stroke-width="2"/><line x1="453.620" x2="453.620" y1="212" y2="222" stroke="#ae4a19" stroke-width="2"/>
+<rect x="399.967" y="212" width="10" height="10" fill="#ae4a19"/>
+</g>
+<text x="20" y="278">n=1000:del+prepend-10pct</text>
+<g><title>n=1000:del+prepend-10pct prior: p50 164.466 ms, p95 234.899 ms</title><line x1="853.763" x2="887.820" y1="263" y2="263" stroke="#315da8" stroke-width="2" stroke-dasharray="4 3"/><line x1="887.820" x2="887.820" y1="258" y2="268" stroke="#315da8" stroke-width="2"/>
+<circle cx="853.763" cy="263" r="5" fill="#315da8"/>
+</g>
+<g><title>n=1000:del+prepend-10pct optimized: p50 12.119 ms, p95 24.383 ms</title><line x1="604.589" x2="671.386" y1="285" y2="285" stroke="#ae4a19" stroke-width="2"/><line x1="671.386" x2="671.386" y1="280" y2="290" stroke="#ae4a19" stroke-width="2"/>
+<rect x="599.589" y="280" width="10" height="10" fill="#ae4a19"/>
+</g>
+<text x="20" y="346">n=500:reverse</text>
+<g><title>n=500:reverse prior: p50 67.323 ms, p95 92.714 ms</title><line x1="768.423" x2="798.999" y1="331" y2="331" stroke="#315da8" stroke-width="2" stroke-dasharray="4 3"/><line x1="798.999" x2="798.999" y1="326" y2="336" stroke="#315da8" stroke-width="2"/>
+<circle cx="768.423" cy="331" r="5" fill="#315da8"/>
+</g>
+<g><title>n=500:reverse optimized: p50 28.181 ms, p95 48.521 ms</title><line x1="685.217" x2="737.131" y1="353" y2="353" stroke="#ae4a19" stroke-width="2"/><line x1="737.131" x2="737.131" y1="348" y2="358" stroke="#ae4a19" stroke-width="2"/>
+<rect x="680.217" y="348" width="10" height="10" fill="#ae4a19"/>
+</g>
+<text x="20" y="414">n=500:random-42</text>
+<g><title>n=500:random-42 prior: p50 67.523 ms, p95 99.714 ms</title><line x1="768.706" x2="805.953" y1="399" y2="399" stroke="#315da8" stroke-width="2" stroke-dasharray="4 3"/><line x1="805.953" x2="805.953" y1="394" y2="404" stroke="#315da8" stroke-width="2"/>
+<circle cx="768.706" cy="399" r="5" fill="#315da8"/>
+</g>
+<g><title>n=500:random-42 optimized: p50 27.797 ms, p95 45.007 ms</title><line x1="683.906" x2="729.948" y1="421" y2="421" stroke="#ae4a19" stroke-width="2"/><line x1="729.948" x2="729.948" y1="416" y2="426" stroke="#ae4a19" stroke-width="2"/>
+<rect x="678.906" y="416" width="10" height="10" fill="#ae4a19"/>
+</g>
+<text x="20" y="510">Single process, fixed order and one warmup leave JIT, GC and host effects uncontrolled.</text>
+<text x="20" y="531">All 22 workload values and every observation are retained. No startup, DOM/FPS or final-admission claim.</text>
+</g></svg>
