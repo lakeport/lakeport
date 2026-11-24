@@ -28,6 +28,19 @@ descriptions below describe their own point in the audit.
 | Initializer object metadata | The [metadata inspector acceptance](initializer-object-metadata-acceptance.md) passes all 442 current SDK objects, thirteen fixture-object cases, malformed-input controls and three actual guard proofs. Real ELF/Wasm constructor metadata and a renamed typed ELF constructor are refused. | Object decoding is not fully proved; six-kernel replay, receipt/production integration, other targets and full CLI admission remain open. |
 | Linux password lifecycle and IME/HMR | The [compiled lifecycle wave](linux-password-lifecycle-ime-hmr-acceptance.md) retains its sanitizer/HMR evidence. The [current repaired-SDK consumer](current-linux-sdk-consumer-acceptance.md) now passes fresh GTK host/shared-C compilation, headless startup, all eight in-process checks and live X11/AT-SPI2 conformance with the insertion/detach SDK. | Generated fixture C is explicitly reused; current CLI native emission, current-SDK positive HMR, physical IME and spoken Orca remain separate gates. Windows/Apple current-SDK integration remains open. |
 
+## Current Windows and hosted integration checkpoint
+
+The [current repaired-SDK Windows component](current-windows-sdk-consumer-acceptance.md)
+passes a fresh 221-member AMD64 COFF cache and compiled-Lean host suites: 141
+conformance, 21 wrong-runtime, 17 Unicode/reuse and 291 negative checks, plus
+11 Windows-kernel axiom subjects. All nine hosted CI jobs passed at `3b92cffe`,
+including Windows x64/macOS ARM64 CLI builds and hosted storage. PR 7 remains
+draft and unmerged. Apple current repaired-SDK acceptance, initializer independent
+replay, production split loading and final delivery/performance remain open.
+A subsequent archive-retention transfer continued after a failed disk precheck;
+the linked acceptance note records this resource-policy violation and verified
+remote retention/local duplicate cleanup separately from passing compiler runs.
+
 ## Historical component evidence and promotion boundaries
 
 | Work | What the receipts establish | Remaining acceptance gate |
