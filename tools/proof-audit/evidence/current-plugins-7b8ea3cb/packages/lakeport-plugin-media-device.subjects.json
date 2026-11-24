@@ -1,0 +1,793 @@
+{
+  "package": "lakeport-plugin-media-device",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "ae888629150fa087a767d47bc0ae18b1a6f8d9958401c994d15fe9f6fea8b74e",
+  "subjects_count": 75,
+  "subjects": {
+    "LakeportMediaDevice.Audio.Event.error.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "42c6581e1e648becdf3b429c68142bfd437e9da9020ae23a8efb95c799d2b50c",
+      "type_alpha_u_sha256": "c2b1919f380e6735ab093f0deac3b52cd00b75b344bfe3b9e764c3ac4f3cb8c8",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9ad644087cb82b0b38935633b5081981ddf4ed506d04cd3353efa1058be5598e",
+      "type_alpha_u_sha256": "844b53534139fafa627e639a4a48b62bdc4ff8cfc3b3a1d1b73f6eb95a81f3e2",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Event.recorded.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "899d5e9a346aa9cc5ff216c1731a60964958f95d559a59e1c294fe632287fd19",
+      "type_alpha_u_sha256": "368e4abb9627a61f9e218f5ddab678cfc3f8c9b75af359509502b7b8c6816597",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Command.seek.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "178f6bc38baf90b405f324417a7440ff5008bdb6a8baf8a35561b2276d5825ac",
+      "type_alpha_u_sha256": "70c1f8a300f90152b3893701e6d18c0175e679f861c83250b5e78573681e0c01",
+      "level_params": [],
+      "transitive_decls": 370,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Event.state.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "525cf3d514c9ae5799e8f63e0b66831408014eb13c1d48b96a482a3a85657d84",
+      "type_alpha_u_sha256": "89d81a688c8c0ccdc45d3db3d553d0f73eee0c01f58d285fc1cb8a80261b9647",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Command.save.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "2509aa7dcce5aa2122b5d8b2e677998be26d871b89cd3e36f720b21f3b8e74a0",
+      "type_alpha_u_sha256": "d46683047f2469f502cd90b4c6f083e66f393018529970272a2ce2f5e246e6c1",
+      "level_params": [],
+      "transitive_decls": 370,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.File.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "12f62cd849690247d0b4740279146bed8485296b72676ef035b4268a9a6a02a4",
+      "type_alpha_u_sha256": "ce0ad7bd0159ffc851f1644d6e39a445516abb09323dcf8678b2a99c50c9c1fb",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Event.owner.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "283bf207d39dc975310e01faaf77baa1dae56d2b38ac33b831c81885fdc28439",
+      "type_alpha_u_sha256": "8c82d9339f7fcd4e77bec83cd6c2bb32389bc098167e99a86b2bb982dbf81815",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Command.play.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6e30d50562a1c60e056e02f03d00d9e45728ff30adf833f8b379e856d9586439",
+      "type_alpha_u_sha256": "eeba1e90f6421f832fc47f924702afe196e4f71ba1aeeb129a1ba605d57b4c37",
+      "level_params": [],
+      "transitive_decls": 370,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.Event.progress.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a7a5bbf8db82e624bd9d2f2332ca5ea6fd6c0ed9ee13a323c11b6088e054e8b9",
+      "type_alpha_u_sha256": "3242582be0c224e5052576c31c891052c4de25c2dc258e7ed635585d9a7b0dc4",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Audio.missing_rejected": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "30dbdf7275ecead98426cf555847b8fe0c5f3d477fd9c63312bf31d3c232cf81",
+      "type_alpha_u_sha256": "a097f04ef399cde304f82768f097990b8c4733280aa8ba34cb50adb52f7df40f",
+      "level_params": [],
+      "transitive_decls": 4112,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Camera.picker_rejects_excess_count": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "50dfd1568123460868ef306af0fafb378f15c7aee9fdbe009f4ad0c5363f45ae",
+      "type_alpha_u_sha256": "d1a445c16bd11692ec1452c7386122d166e38585ed1cd08a39eee8b79b669499",
+      "level_params": [],
+      "transitive_decls": 346,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Camera.CameraFacing.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "91be356300d948e16c392d55d0669eeb26f82edb7b30948700e57472b54bd11d",
+      "type_alpha_u_sha256": "cdd6cc610d190467de2383a11a3ebcc0780502a51ac814cf7cb82d7689ef0f9b",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Camera.capture_rejects_zero_quality": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "436b29461f65c54efb9c17cd5247bc6adaeeaee69c881f37382f2a10a32fec16",
+      "type_alpha_u_sha256": "75e82688f150a8005d4e90d234d225df9af720149649f50b9d611559858af9cb",
+      "level_params": [],
+      "transitive_decls": 138,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Camera.PickFilesRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f20023f89d910bc16866369acba7a1fa16451b863eb6f419b1184ea471a822b6",
+      "type_alpha_u_sha256": "617386072eecbae3d3e51335bc520a9355ebdb0e1200eddce306b31a4142d4ff",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Camera.PickedMedia.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5614b0a517a9d567f32849e74b47d4b5082615a7658f5ad8b839fa396d3485a2",
+      "type_alpha_u_sha256": "13ea1009ddbaca9e38807e86eac699ade69d846394d8720eee990ab425ceccd8",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Camera.CapturePhotoRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "47de5f620df1b5bcb085011f2f824ef1a1e7aa3fd5314442b4dc9440d8dcf419",
+      "type_alpha_u_sha256": "c800196d2880cee7578923785bc63b0b4cdff8f570474bbeabccf44d9b71c41d",
+      "level_params": [],
+      "transitive_decls": 21,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Camera.camera_unnegotiated_rejects": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "46027c69363a6246d541ff280c8fe04e0a458dfaae0f0bd6afc9bc9559fdb14d",
+      "type_alpha_u_sha256": "d13a49b1c317b82c12222193f3e86d382ae1e92c4da4687a711b18561d8fa0fe",
+      "level_params": [],
+      "transitive_decls": 4016,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Camera.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1fd67196317a1128c6a745e40547e6ea5de6b5770d1f0e89cbeb84f0ea1c51b4",
+      "type_alpha_u_sha256": "616028545156f18e8de77f295499345d12771bb02812e3b343e1a0780bc98a9b",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.setStrokeColor.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "26ac1e2fa9c3830c7f28a114b6ec9b019e818c4be369676204ba6ce9b53dcc35",
+      "type_alpha_u_sha256": "b446c796b718a054d4457e402ffbf80a96c102d75066d05b3330fedf5e5fee3b",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.scale.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "10267764cf92295caaf2b0bbd48526df6f1bf4d5fa6dc2790761b394950a89af",
+      "type_alpha_u_sha256": "34ad1094fcf960d9bcc4372578279430f722a28a172408b7098e68321bb6d193",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.strokeCircle.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "cf8889d0277071462a64ae1f21abaa04d3a513864a76ce51db444a64367b885b",
+      "type_alpha_u_sha256": "1b2f291d88acc102231500c75f28523a3b0faade29310b46be4738f884d5eb54",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.canvas_rejects_oversized_dims": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d34c6cdad544b24b59e69dde20bb1c22d885f1e7ac19c9e7308ccdb6fd0605a2",
+      "type_alpha_u_sha256": "57915ebd97bbe366d3b2635e7cf87ce442129355d87dd6442fc194f81843b9a4",
+      "level_params": [],
+      "transitive_decls": 3464,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.clearRect.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8e11e8098cafec44689ab7780aba49b202ad05221741c4d45be3abbc41cbe9e2",
+      "type_alpha_u_sha256": "1e35b457a5b4899c65238c3336c2040df26c880ecc95ab9dc2338ac680f0c4eb",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.canvas_rejects_empty_id": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "288deb90fff5ed3e5e95bd0952af985e811d51e133f7a2c88062f3a9bb7e66f0",
+      "type_alpha_u_sha256": "e6ee0a8ededcc31a3b92a689f16f4b4365b32e837c1d496e29fb515b0d8b936c",
+      "level_params": [],
+      "transitive_decls": 3464,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.translate.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "087b148e165266d4a78b3903bf2df687b075fe16ef9b91e1d4c6765dd121f2f4",
+      "type_alpha_u_sha256": "2b643c2499582f0bb1cb77b1aa5a6397248c5b4c2d4b7323e6afd269c1a0925a",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.canvas_accepts_valid": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "79c13d84bc0531b1b8305367206d1f14999117d7a0f94364e3b51d8c5626cd11",
+      "type_alpha_u_sha256": "f41b55d395fad7ff78afd963b44f78f4777f3fd2062c07c396cf1bb4e4bfd187",
+      "level_params": [],
+      "transitive_decls": 3464,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.setAlpha.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "bd682083728e9ac087b9dfe7061403192ce2b0fed54623b692fc1d954e432864",
+      "type_alpha_u_sha256": "92b6a38f7b2f0f4a7184d324d37f3fa1002f8aa7223d933ccb405eccee1a2c12",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e9abb70443bdf430cddce64e15b46f983182b95be6313244f69a4fca37664bbc",
+      "type_alpha_u_sha256": "f11a33eb1bfd6abc8dc99b8aac3d1d101c21c52af6760979ba73446798d323a6",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.canvas_unnegotiated_rejects": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8c40a1598effb91f5263dbe09b2a1357e57d1cf5e30fb5cdfecbcee14c201a9c",
+      "type_alpha_u_sha256": "6d46688863b5f07bc8c7fcdd2a4bb7ba4c28d5f876d11317a41f287ba9c6c822",
+      "level_params": [],
+      "transitive_decls": 4057,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.setLineWidth.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7f91e8a2069cf5c653299e19a70f447d32e641520102ff13dac11605674d8d7d",
+      "type_alpha_u_sha256": "cbb692704c7ea5a7d8b2fbbaf4d5d8bc77fddbcd3806cbea69ea92ddb6a11e77",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.fillText.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "91b7abbad11939d3219a59bfe7ec48bd403719d33f440353ba2ef8f14d6cfe28",
+      "type_alpha_u_sha256": "7a6c0fe06b8d98ccc5594d26f6b8bd825a879d0884539184e30ec41218a73c62",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.fillRect.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7802dcdc919bd615d90f7b9dc005ee0d03f5329185f6268f88110b8f6af0c052",
+      "type_alpha_u_sha256": "b509607487d356eefe04d328af53f43f24ad6b8a896146478d2a23d80a2ec121",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.rotate.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "486a20162a9220105d85eecd85b917c9a62f9b0ebfc6d14db4c372d6968f6330",
+      "type_alpha_u_sha256": "951a0923fb77ea596d73b77fb933cf9598b04866c790308c6f35ff63eeb204db",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.setFillColor.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b426143c0f319a8d9ebe5b4c0e4ea528949c94d1b86c2d3a0713418997c49997",
+      "type_alpha_u_sha256": "5306171ea2d0cb199106ea8a631256e65f1b026dfe42775b594df973c75d6e30",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.strokeRect.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5b90ea9874fcbb4f5e82e7348aa107d14ec72e3a54ec4994189d2ca7dbaee26e",
+      "type_alpha_u_sha256": "06cbba0aa4518b3ad2dcb41f36225af5a028d1fedf2abd4ecad9f4693addc142",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.fillCircle.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "d94b84dcf4809e88d7e2ee290b0cf2af177b62c11267703ab92e56a41e43dedd",
+      "type_alpha_u_sha256": "77511846d15e92ae6bb0bd256ccd0e1c16149c5f10bf21540f698f283c9fd185",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawOp.line.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a219f5b9d0c3394949b3d56067ff1d4b3abfcc87ea90657330f15b6c9521ba53",
+      "type_alpha_u_sha256": "c2d6d6821a39e092390329be27f34c9ea18dd7ed5f2aed147fc0a0356eba82f5",
+      "level_params": [],
+      "transitive_decls": 382,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.SnapshotResult.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "fc071adc5c1b12edfbe42c3cd4eaca9af784468c951fbcc60b45df48d0042c05",
+      "type_alpha_u_sha256": "e8673c3d5578b85832873ae1accbba8b3fc1a3444e2d702074352685ad02c97a",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Canvas.DrawRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9133d550610e6493b864c91c4b1385c56723328a9f9ebc0d60c1c7d3a8011386",
+      "type_alpha_u_sha256": "1ef2512c49045bc0548da26013db463752349ebacf6cfadaaf5a4e94f236edfa",
+      "level_params": [],
+      "transitive_decls": 352,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.Source.remote.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "36ad514111975b242e2a16604ec88c1ca4502abffa021c993336838224b0b371",
+      "type_alpha_u_sha256": "5857e672a11482a07adccb342f8e8626bec97b6bece17bed0e3c1816348e54e1",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.Event.owner.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8c6cf336bea6b9cda3c648b60a92fc5114a47c85a5d1117c35aea49aa72ae6a6",
+      "type_alpha_u_sha256": "ab97796990720bfb4c08cbae9d2a4f0942c8f199a803bc67ba4dc0963066e772",
+      "level_params": [],
+      "transitive_decls": 343,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.Props.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f3444e8b739ee5d7e47a8d4baf9802c7a9bb9ff750ff62da60ae769e0b7fe851",
+      "type_alpha_u_sha256": "22bb502041c12d7ad41e6f62f071f2d255651907f1c0af06fa2368c3e86c8fdc",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.Source.asset.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8bb63ab6fe556630c364cf4911bc451b01246684b3401670574c8200309c8e53",
+      "type_alpha_u_sha256": "f119a7197f2c204b3fdfb9d38177d5c43888892aaea639ade02f42de49071658",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1caefc9918f814509feb1d7721921fd712560e0c3defe5557c170d5b2c6c46f7",
+      "type_alpha_u_sha256": "a5f37dcfc9db847a81d8f5ac0f6dc30fdaf9d17aa6840f8e29c72befd22beddf",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.missing_capability_rejected": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1bccb5206ad034996c29824bf509199a4a368336367783896a051feed89ab42e",
+      "type_alpha_u_sha256": "d430857d839de3f27f3756ea3e1618dce9968f8110ebd1c748fec9e34bf40a51",
+      "level_params": [],
+      "transitive_decls": 4512,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Video.Fit.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "3f1029a30cc08eaf45619ab47959f6292f82e9c4e4c61fc51942d9a420d4ea4a",
+      "type_alpha_u_sha256": "a988c94f30b888899199d3e1b40e873bbb229c950bb40ee046cde3b2faa7d6d7",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.invalid_rejected": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "c103ceed09797670ea3ba383d2f5c52ef082e760627a1caad19ed45ecf22a7e7",
+      "type_alpha_u_sha256": "d42f59c5f9dbc33b2db205ff95cae5fca5d4c2828f49170dcd0460d590767697",
+      "level_params": [],
+      "transitive_decls": 4501,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Video.Source.handle.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "55b25b1048260e8a55a6058909e75cecd1bae6aea1a88005ec5d27d43fe4627b",
+      "type_alpha_u_sha256": "90ba01eaed9d3c728d3cb36bdf80c7b92122bbf53c96b6e1b60c0dae83d0bb96",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Video.Event.view.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "944b1947ce15a3a6b16f95adf5a8d4ae5b94b6f578b832beaa87d22f966a74b9",
+      "type_alpha_u_sha256": "97ea12cd76180effd7dafccb024241023b0fffb7a849423ad732de714c89bbd3",
+      "level_params": [],
+      "transitive_decls": 343,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.webview_rejects_file_scheme": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "83554087806268d801e1aecae79d212bfb99b9384f680119a33331431d756010",
+      "type_alpha_u_sha256": "aa45e67b379f9714ea5862d7f2e23520a9f715cdf4125959026624d13aa50649",
+      "level_params": [],
+      "transitive_decls": 3439,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.WebView.origin_allowlist_permits_listed": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "19f38488d9f2273f110680522966a4447c002885b38e2bf8bb3fe57333e3ab86",
+      "type_alpha_u_sha256": "22d1496ddda9d3c136ec50d44b0a5ef052168bc0f66c1340cf961a7b43a73577",
+      "level_params": [],
+      "transitive_decls": 422,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.Props.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ebd30b9688f75c2857d73bfba6b60a8370aa8e475606f22ae8916b65ab25ea3c",
+      "type_alpha_u_sha256": "c6452d3041cd155bc3489b9d893dd938e52cf9237c53b1d32f43c73685e91be7",
+      "level_params": [],
+      "transitive_decls": 335,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.webview_rejects_javascript_scheme": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b38b25c3d75af7828e69043d1c2f9478e60083e2549f1b1efa7cdc51cbee4c9c",
+      "type_alpha_u_sha256": "6d42964e13e82b3ab65775e2d88fcb9851034f7ec8da4d012c4f2fd4cb7d1496",
+      "level_params": [],
+      "transitive_decls": 3439,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.WebView.IncomingMessage.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ac0731161e1df6f721779e6d18a8bb84188608aa73566863fbdd8e054816afd3",
+      "type_alpha_u_sha256": "20ce5a36358248361c73be6d649712f710a3c6b1ba5f1549cf6dbfa8237978c3",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.Source.html.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7d71e444482b659c715135312c14179a309919dad3d408e53bf9b556f8e1d5b3",
+      "type_alpha_u_sha256": "dc03a1b387caf9156dab5a58ff6d4944353c0c469b8178b04d2acc756fcedd2d",
+      "level_params": [],
+      "transitive_decls": 333,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.origin_allowlist_denies_unlisted": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8c27d5049a409e6efb0084197b67dd99491f6e514af00b1a8759e15bdd09cdd6",
+      "type_alpha_u_sha256": "d9b2158174e4cfa5f2ef8c73b9f43728ca497d1beae0e9bfa8a62acfef259784",
+      "level_params": [],
+      "transitive_decls": 422,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.PostMessageRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "299f4cfe9e0c075fdea5d71e8edab2dac7be1d1bea1029d2e31e8b35fe4734e8",
+      "type_alpha_u_sha256": "fff94b2f62a200fb237540ae7260b4e54dc0773e51b45d4fc5a6881ac188e68a",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.webview_unnegotiated_rejects": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "aa0f713914972e9b11aaca719faf7975edfb70c47fcf24fb95971f166d92f3bc",
+      "type_alpha_u_sha256": "336ce73fc1dfda228fb916e544eb809be012f03186f56bd39d5c1528495e26d6",
+      "level_params": [],
+      "transitive_decls": 4047,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.WebView.webview_accepts_https": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f1577be765e13c26b3a6650a63724545e069459c7d8270fc4c4e46cf24d0fece",
+      "type_alpha_u_sha256": "6720b4b82b13e4736b12ad192e2f7f96ee1ee31fa1030d2aae765ecb73095736",
+      "level_params": [],
+      "transitive_decls": 3439,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.WebView.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f9f9518bd047d6edbfcc0560222892674fb9734686c317f8590ee9af1f67ba03",
+      "type_alpha_u_sha256": "ebdb8a6128e418bb853bac2a83fc19e8a6787e3e51608df61a57cfcb42d2de2f",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.WebView.webview_rejects_data_scheme": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b95edd6e3ae05c29687f15d208eab17b78c244d8f7b6fd1a084de084411183c9",
+      "type_alpha_u_sha256": "5c1d7ec55d82f211481e517f9bbd771e33d62ce582ac9a6c10b193db62fb9ed5",
+      "level_params": [],
+      "transitive_decls": 3439,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.WebView.Source.url.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b2084eef117585987b618b4e841dcd27767b55915e5be77cb5077a4ffac08d09",
+      "type_alpha_u_sha256": "8c9f63404cc2dbf7efd4f56ffa122d4f2476c1b4537289f11164882250ec4c3b",
+      "level_params": [],
+      "transitive_decls": 333,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Request.permission.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e65359d46682b877bc00f64c9c7397563275e478ec653ff5b36676ce924321ff",
+      "type_alpha_u_sha256": "7f45de5a8e44f677f64c56f31990f0fbd8e185838673ef7bfd1a3a5d7f7201ff",
+      "level_params": [],
+      "transitive_decls": 367,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Request.capture.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "739415fed23cb61db5928682a44a9629ae4a42fa1b1a8adeb30551e9c196090e",
+      "type_alpha_u_sha256": "ae84527d73a1819e9f4da1a0276e6fef6c5396d3af44928f8d1d48bd73cfa672",
+      "level_params": [],
+      "transitive_decls": 367,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.missing_negotiation_rejects": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "88d8ff8a593b89fa1ef0cda87ce662d9e9824d27ec6969cfae3045324c6948a2",
+      "type_alpha_u_sha256": "15e698f0175f5b9685bd3841077e0a2638224c24cb24d40c0d6407c495f941e9",
+      "level_params": [],
+      "transitive_decls": 4115,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Request.audio.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ceb2a1447a1f932460fa5dfd27d1cc9fb91073a2f2b97de37ed7334e41841797",
+      "type_alpha_u_sha256": "c11519fc113b1231e6c1d398e072c463c3679d050fa15483769fe15a9ef573e6",
+      "level_params": [],
+      "transitive_decls": 367,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.device_success": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "181337eca5abc172786eaf61f75856a1da9168bdc5741593c2e356c62e8a4d27",
+      "type_alpha_u_sha256": "f0abd2963ee6f341ef8fe23ca24ed28c0c4cc033cab6a7584608dc39ba22a05b",
+      "level_params": [],
+      "transitive_decls": 4115,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.invalid_rejects": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8540f3d7d7c34d6124efc78c7a3e44551677f727da154673726c1f20fc57898c",
+      "type_alpha_u_sha256": "210368d01c583d0f12322d9933f5f6d006651bcfbc37cff36cadd69e6df75286",
+      "level_params": [],
+      "transitive_decls": 4115,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.unadvertised_rejects": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e35dab9f1da60c84793091a6ef02c0bc8ccf00512438556d1e67dca8ccf6495a",
+      "type_alpha_u_sha256": "2cb4e025e996111d48eaed00a12ab7cfbaadc53fb216447dc7e8569352728e5b",
+      "level_params": [],
+      "transitive_decls": 4115,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Request.vibrate.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "cd15eaf7b7bc8d3ade206a794c93233b463eb54a11820686315d5269905deeb4",
+      "type_alpha_u_sha256": "d09a376d1ee85f69ccf99afb23d094bb9c9f7a255fe2b0410fe7f03a242c6e90",
+      "level_params": [],
+      "transitive_decls": 367,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Permission.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "88d0e54b4af54d24072c3f59e49ca72c159692ee7f536916331f672bee277afe",
+      "type_alpha_u_sha256": "e5c58767026f1c6f770e75580c9b2f293ee4fd16da3326b75e6a3f03168ba856",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.admitted_uses_actual_payload": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "270eac9124e96a1e69b27a6d3459d3058308c346672b5de021ed70a3385961cf",
+      "type_alpha_u_sha256": "7c3165e8380fb0e57eee4e114d045f08dfbc98ada4dfa3bc27e402d48b04ff16",
+      "level_params": [],
+      "transitive_decls": 4115,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportMediaDevice.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "23ed7851a0da061732759ab989dc22b08c89c3959e3d0bb0f87d5b53d961dfcc",
+      "type_alpha_u_sha256": "981b0c35fca4f1a44fc46d3516e0a67b195a22e993392c64886262f63abf5b62",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportMediaDevice.Request.location.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "2325feddc4cfb440edae8b40ef18a3eb7e056d27a257c023323be9d3102cc8f6",
+      "type_alpha_u_sha256": "d4f4d6619e622d0b43f75a31efbbd4d3a9fa0dd2a054ef9c51edef31d0574f37",
+      "level_params": [],
+      "transitive_decls": 367,
+      "used_opaques": []
+    }
+  }
+}

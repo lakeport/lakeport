@@ -1,0 +1,29 @@
+{
+  "schema": "lakeport.current-package-proof-wave/1",
+  "source_git_head": "7b8ea3cbe3417e2d6605be01611cb40fc6cecb5a",
+  "inventory_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/evidence/inventory.json",
+  "inventory_sha256": "3e28fcffcac8a33850594c20813cd8b47eadcf86a388b77faf18858d6d8a9ce6",
+  "source_manifest_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/evidence/source-manifest.json",
+  "source_manifest_sha256": "b82752ac40b4bb86399649ed4470eb780313a2a7da940144d3af10c6168d37ab",
+  "cache_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache",
+  "cache_cap_bytes": 2147483648,
+  "historical_receipts_modified": false,
+  "files": {
+    "run-result.json": "2978b80d6757cb34c44163f17fa160dbeea9065c693e50137aae0b200fc256d6",
+    "verification-summary.json": "fd6f2c0497e52af4ce5e85707e115187c0dc1d05821b3c0f69b5c83d1ea6a485",
+    "packages/lakeport-plugin-transport.json": "a89b05d99d20ab394bdb17864c4188628d844c2e23b78867181c065feecb363a",
+    "packages/lakeport-virtual.json": "be55c0e06721fc3768cbb0dae20318fd27ea97e50952ec2eea76adcdfebae498",
+    "packages/lakeport-plugin-on-device-ai.subjects.json": "f261141b9691056f20228dd61e7029f9067c62f18b37cb575ba4cc9c63f74f53",
+    "packages/lakeport-plugin-device-platform.json": "f05f67ab25676baefc5ca6d7ca558be4fa78a245eceb7ce575f437d38c86542e",
+    "packages/lakeport-primitives.subjects.json": "b76da9be304e6384451a0f06f28cb801b2a9843c8a03652dfcc92349d3598d11",
+    "packages/lakeport-shadcn.subjects.json": "db83fce1addfad94b8df77c87933720c7426022082f3d19d9d420bbde601983f",
+    "packages/lakeport-plugin-transport.subjects.json": "001dc864b27e4d135cc490cfd7f7c5ad09c023da585891a7ddad32c50cc1a64d",
+    "packages/lakeport-plugin-media-device.json": "67871b5904d92591ec617c8f3a2f23b0b0c0ae837672b520068a7edd41cba5b0",
+    "packages/lakeport-plugin-media-device.subjects.json": "b4175632a6af411f8c7efecfb485fa27b1f5082417145f05d20b8f224c5f06bf",
+    "packages/lakeport-plugin-on-device-ai.json": "f8118d0d57fc035c73847487000e34c520a77923073e2b5aff98e39883c579f3",
+    "packages/lakeport-virtual.subjects.json": "976e651af6260540d8823c4a26b2d3075b57edc8993e72375f34399db96e1409",
+    "packages/lakeport-plugin-device-platform.subjects.json": "6fce1024d893389c45811e882104134983d15be10d486f270a162988bd735158",
+    "packages/lakeport-shadcn.json": "9f6cf0a4205b4a87bc10032617eeb44654eb38b160aa46a142439b85adb0a7ae",
+    "packages/lakeport-primitives.json": "82a37a9cfb9f8dcc3ac4fac046283e14cc362fc200d83ce7a821aba44f680f39"
+  }
+}

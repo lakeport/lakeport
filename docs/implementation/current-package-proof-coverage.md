@@ -31,6 +31,26 @@ The task directory is `/home/ubuntu/.cache/lakeport/tasks/current-package-proof-
 
 Strict offline `verify_receipt.py --require-transitive-sources` re-hashed and re-analyzed both retained exports. Router returned `verified: true`, `export_reverified: true`, zero errors. Effects returned `export_reverified: true` but `verified: false`, with the sole error being Nanoda's recorded stack overflow. The [verification summary](../../tools/proof-audit/evidence/current-packages-e294ef71/verification-summary.json) preserves both outcomes.
 
+## Plugin and UI replay continuation
+
+A second local batch ran against `7b8ea3cbe3417e2d6605be01611cb40fc6cecb5a`, reusing the verified dependency cache. All seven complete-library selections passed all six independent kernels:
+
+| Package | Library modules | Non-helper theorem subjects | Kernels passed |
+| --- | ---: | ---: | ---: |
+| Device Platform | 9 | 41 | 6/6 |
+| Media Device | 6 | 75 | 6/6 |
+| On-device AI | 1 | 22 | 6/6 |
+| Transport | 10 | 96 | 6/6 |
+| Virtual | 7 | 146 | 6/6 |
+| Primitives | 15 | 108 | 6/6 |
+| Shadcn | 9 | 11 | 6/6 |
+
+All seven [strict offline verifications](../../tools/proof-audit/evidence/current-plugins-7b8ea3cb/verification-summary.json) returned `verified: true`, `export_reverified: true`, six kernel passes and zero errors.
+
+This is 499 subjects across 57 library modules. Shadcn's zero explicit static theorem declarations did not mean its elaborated library contained no theorem information. The receipt subject manifests, rather than a static regex count, define the replay selection.
+
+The continuation [receipts and manifests](../../tools/proof-audit/evidence/current-plugins-7b8ea3cb/) retain the exact source, transitive dependency, compiler artifact, export and checker identities. The original receipts are untouched. The run exited 0, took 633.112 seconds, and peaked at 1,332.3 MiB owned-process RSS under the enforced 3,072 MiB limit. The combined two-batch task remained below its 2 GiB disk cap; free disk ended at 15.34 GiB and the hierarchical OOM maximum stayed 11. No new browser, device, VM or hosted runtime execution occurred.
+
 ## Open gates and trust boundary
 
 Effects still lacks a successful sixth-kernel replay. Other missing package replays, CLI modules outside the selected Scheduler/initializer scopes, standalone harnesses, and full current-source package coverage remain open. Namespace sandbox execution is not established on this host; strict sandbox-required admission remains a separate gate.
