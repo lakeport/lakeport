@@ -64,6 +64,26 @@ fallback. It is test-only and eagerly loads both partitions. Shipped runtime/CLI
 asset bytes and production page loading are unchanged; progressive loading,
 shared Lean validation/proofs, browser/HMR and performance admission remain open.
 
+## Larger renderer sample capture
+
+The [Windows Node comparison](renderer-compare-windows-100.md) retains 100 paired
+observations for each of 22 workloads (4,400 timings), with exact workload/checksum
+admission, full raw samples and empirical p50/p95. The reused source-bound Wasm
+and pre/post Node executable hashes are retained. Fixed prior-first order, one
+warmup, one process and uncontrolled JIT/GC/host effects keep this diagnostic;
+final application/build/statistical non-regression admission remains open.
+
+## Authorized resource retirement and local follow-up
+
+Russell confirmed the Lakeport HMR emulator was obsolete. T3 device shutdown and
+retirement of only its task-owned writable state/snapshots and exact registration
+recovered about 3.25 GiB; private recreation configuration, shared Android SDK/system
+images and parent test evidence remain. Other devices were untouched. With a small
+output reserve, the [split candidate](split-wasm-verified-loader-candidate.md)
+then passed its actual five-route/failure gate locally on Linux Node 22.23.4 as
+well as Windows Node 24.22.2. It remains test-only, eager and unproved for general
+production activation; no production runtime bytes changed.
+
 ## Historical component evidence and promotion boundaries
 
 | Work | What the receipts establish | Remaining acceptance gate |

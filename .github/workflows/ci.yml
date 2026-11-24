@@ -154,6 +154,10 @@ jobs:
         id: split_loader_candidate_tests
         run: node --test packages/lakeport-cli/tests/split_wasm_loader_candidate.test.mjs
 
+      - name: Test renderer measurement admission and quantiles (Python fixtures)
+        id: renderer_statistics_tests
+        run: python3 -B -m unittest discover -s tools/benchmarks -p 'test_renderer*.py'
+
   cli-and-lean-verify:
     name: CLI, LSP, Lean Verifier & Router
     runs-on: ubuntu-24.04

@@ -1,7 +1,7 @@
 # Hash-pinned eager split-loader research candidate
 
 The test-only loader candidate passes 40 controlled admission/lifecycle tests and
-one actual compiled-Lean differential gate on Windows/Node. Production split
+actual compiled-Lean differential gates on Windows/Node and Linux/Node. Production split
 startup and progressive hydration remain **NOT ACCEPTED**. The candidate lives
 under CLI tests; `boot.mjs`, shipped runtime modules, CLI sources and current
 runtime asset bytes are unchanged. No default or advertised capability is enabled.
@@ -109,6 +109,31 @@ It contains the exact test/runtime/fixture inputs and job logs for replay. The
 workflow now runs the controlled candidate tests; it does not claim to execute
 the actual fixture gate on hosted CI. Workflow verification and 12 mutation tests
 pass locally.
+
+## Linux follow-up after authorized emulator retirement
+
+After Russell confirmed the old Lakeport HMR emulator was obsolete, it was stopped
+through T3 device tools and its exact writable state/registration retired. Shared
+Android SDK/system images and the parent test evidence were preserved. The cleanup
+covered 3,487,875,072 allocated bytes; observed free space increased by 3,487,834,112 bytes during retirement, leaving just over the local 10 GiB floor;
+this admitted the small existing-Wasm test, not an unbudgeted CLI/SDK rebuild.
+
+The identical committed candidate source passed the actual gate on **Linux Node
+22.23.4**: 1/1, zero skips; all 17 slots patched; the same five typed message/tree
+transcripts matched; missing/corrupt secondary responses rejected with zero
+delivery. It ran under canonical nonblocking locks, the local host/raw-cgroup and
+disk floors, a 3072 MiB RSS watchdog, 120-second timeout and 4 MiB output reserve.
+Observed wall time was 0.992 seconds and peak RSS 203.1 MiB. Node executable and
+candidate-source hashes were checked before/after; a post-run runtime check
+matches the accepted Windows snapshot and unchanged source. This does not exclude
+a hostile concurrent filesystem writer. Inputs remain ordinary trusted-workspace
+artifacts. OOM maximum remains 11.
+
+The follow-up is retained under the evidence root's `linux-v1/`, with its own
+admission, command, raw output, report and acceptance records. Earlier Windows
+and resource-refusal records are unchanged. The emulator retirement has a separate
+manifest and recreation configuration under
+`/home/ubuntu/.cache/lakeport/tasks/obsolete-lakeport-avd-retirement-20261124`.
 
 ## Remaining production gates
 

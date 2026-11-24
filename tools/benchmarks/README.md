@@ -213,3 +213,15 @@ clock/resource/cache checks. These rules apply to diagnostic and final runs;
 `--require-final` additionally enforces observed provenance and sample minima.
 These structural checks are unsigned local-data validation, not proof that a
 sample was observed or that recorded command outcomes are authentic.
+
+### Retained emitter comparison statistics
+
+`python3 tools/benchmarks/summarize-renderer-compare.py <raw-stdout> --samples 100
+--output <new-task-summary.json>` validates the exact workload inventory, arrays,
+checksums, original upper-middle medians and terminal marker using the existing
+stress runner. It reports nearest-rank empirical p50/p95, preserves every sample,
+records zero quantization and first/second-half medians, and refuses to overwrite
+raw or existing evidence. Store output in a disk-backed task directory. This
+summary is always diagnostic: fixed prior-first order, one warmup and one process
+do not establish final performance admission merely by reaching 100 observations.
+See the [Windows Node run](../../docs/implementation/renderer-compare-windows-100.md).
