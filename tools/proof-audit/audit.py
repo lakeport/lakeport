@@ -68,7 +68,20 @@ ALL_KERNELS = [
     "con-ron",
 ]
 
-SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement", "renderer_indexed_base_diff")
+SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement", "renderer_indexed_base_diff", "initializer_semantics")
+INITIALIZER_MODULES = (
+    "LakeportCli.InitSemanticSpec",
+    "LakeportCli.InitCParser",
+    "LakeportCli.InitSemanticPlanner",
+    "LakeportCli.InitObjectAudit",
+    "LakeportCli.InitArtifactBridge",
+    "LakeportCli.WasmCache",
+    "LakeportCli.NativeOpt",
+)
+INITIALIZER_REQUIRED_SUBJECTS = (
+    "LakeportCli.InitSemanticSpec.prunePreservesAdmissibleObservableTrace",
+    "LakeportCli.InitSemanticPlanner.decideInitTreeshakeWith_sound",
+)
 INDEXED_RENDERER_MODULES = (
     "LakeportHost.Renderer.Operations",
     "LakeportHost.Renderer.Diff.Forest",
@@ -1946,7 +1959,67 @@ class ProofAuditor:
                 results["renderer_fast_placement"] = fp_receipt
         if selected is None or "renderer_indexed_base_diff" in selected:
             results["renderer_indexed_base_diff"] = self.audit_indexed_renderer_bundle(kernels)
+        if selected is None or "initializer_semantics" in selected:
+            results["initializer_semantics"] = self.audit_initializer_bundle(kernels)
         return results
+
+    def audit_initializer_bundle(self, kernels: list[str]) -> dict[str, Any]:
+        """Replay all initializer theorem terms, including private non-helper subjects.
+
+        ArtifactBridge has no declared theorem: including it binds its source/import
+        closure, but does not turn its IO or the compiler into proved behavior.
+        """
+        modules = list(INITIALIZER_MODULES)
+        missing = [module for module in modules if module not in self.mod_info]
+        if missing:
+            raise RuntimeError(f"Initializer inventory missing modules: {missing}")
+        with acquire_compile_locks_nonblocking("bundle:initializer_semantics"):
+            sources = []
+            for module in modules:
+                result = self.compile_module(module)
+                if not result["ok"]:
+                    raise RuntimeError(f"Initializer module {module} failed to compile: {result}")
+                sources.append({"module": module, "path": self.mod_info[module]["path"],
+                                "source_sha256": result["source_sha256"],
+                                "olean_sha256": result["olean_sha256"]})
+            inspected = self.inspect_modules(modules)
+            if set(inspected) != set(modules):
+                raise RuntimeError("Initializer inspector module inventory mismatch")
+            by_module = {module: sorted({t["name"] for t in inspected[module]["theorems"]
+                                        if not t["helper"]}) for module in modules}
+            for module, names in by_module.items():
+                if not names and module != "LakeportCli.InitArtifactBridge":
+                    raise RuntimeError(f"Initializer module has no inspected theorem subjects: {module}")
+            targets = sorted({name for names in by_module.values() for name in names})
+            if not set(INITIALIZER_REQUIRED_SUBJECTS) <= set(targets):
+                raise RuntimeError("Initializer inspector omitted required semantic soundness subjects")
+            root = "AuditRoot_initializer_semantics"
+            self.compile_synthetic_root(root, modules)
+            replay = self.export_and_replay(bundle_id="initializer_semantics", root_module=root,
+                                            target_decls=targets, kernels=kernels, keep_export=True)
+            if set(replay.get("subjects", {})) != set(targets):
+                raise RuntimeError("Initializer export subject inventory mismatch")
+            receipt = {
+                "schema": "lakeport.proof-audit.bundle-receipt/2",
+                "bundle": "initializer_semantics",
+                "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "git_head": self.git_head, "toolchain": self._toolchain_receipt_block(),
+                "sandbox": self.bwrap,
+                "resource_limits": {"rss_limit_mb": self.rss_limit_mb,
+                                    "compile_timeout_s": self.compile_timeout,
+                                    "checker_timeout_s": self.checker_timeout},
+                "coverage_scope": "seven_initializer_production_modules_all_non_helper_theorems",
+                "coverage_note": "Logical terms and named assumptions only; ArtifactBridge source binding is not an IO correctness theorem. C parsing adequacy, artifact association, compilation, native/Wasm behavior and host conformance need separate evidence.",
+                "source_files": sources,
+                "transitive_source_files": self._collect_transitive_sources(modules),
+                "target_modules": modules, "theorem_subjects_by_module": by_module,
+                "required_semantic_subjects": list(INITIALIZER_REQUIRED_SUBJECTS),
+                "replay": replay,
+            }
+            destination = self.evidence_dir / "bundles" / "initializer_semantics.json"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            return receipt
 
     def audit_indexed_renderer_bundle(self, kernels: list[str]) -> dict[str, Any]:
         """Replay logical declarations, never benchmark or host runtime acceptance."""

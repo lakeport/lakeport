@@ -25,7 +25,7 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
      4. `nanoda_bin <config.json>` (`permitted_axioms: ["propext", "Quot.sound", "Classical.choice"]`, `unpermitted_axiom_hard_error: true`, `num_threads: 1`)
      5. `con-leche --verified --jobs=1 <export.ndjson>`
      6. `con-ron --verified --jobs=1 <export.ndjson>`
-   - Validates target/kernel names, duplicate/empty selectors, positive timeouts and finite RSS limits before initialization. Supported `--bundle` names are exactly `scheduler`, `renderer_fast_placement` and `renderer_indexed_base_diff`; receipt filenames do not automatically register new command selectors. The indexed bundle includes six renderer library modules plus `FastInitialRegression`, requiring all 48 placement subjects. Its Python admission fixtures pass; actual post-change Lean/export/kernel execution remains a separate gate. `--packages all` includes every package in the supplied inventory, using the established priority order first.
+   - Validates target/kernel names, duplicate/empty selectors, positive timeouts and finite RSS limits before initialization. Supported `--bundle` names are exactly `scheduler`, `renderer_fast_placement`, `renderer_indexed_base_diff` and `initializer_semantics`; receipt filenames do not automatically register new command selectors. The indexed bundle includes six renderer library modules plus `FastInitialRegression`, requiring all 48 placement subjects. Its Python admission fixtures pass; actual post-change Lean/export/kernel execution remains a separate gate. `--packages all` includes every package in the supplied inventory, using the established priority order first.
    - Returns `1` when a requested compilation, axiom/export policy, harness or independent kernel fails (including upstream checker limits). It no longer treats normal control-flow completion as success. `run-result.json` records individual unit outcomes, requested/executed kernels, coverage scope and runner/inventory digests. `--kernels none` is honored for bundles as well as packages; this is **not** independent replay. No-theorem/test-only packages record zero executed kernels explicitly. Usage errors return `2`; resource refusal also returns `2` with its resource diagnostic, and lock refusal remains `3`.
    - `--require-sandbox` fails closed if `bwrap` user/net namespace isolation is unavailable on the host (never silently downgrades).
 5. [`verify_receipt.py`](verify_receipt.py) — Offline verifier supporting both historical `/1` and hardened `/2` receipts. Re-hashes toolchain & checker binaries, direct `.lean` sources, transitive import sources (`STALE_TRANSITIVE_SOURCE_SHA256`), and `.ndjson` exports; catches malformed/corrupt exports cleanly; re-verifies every subject's `type_sha256`, `type_alpha_u_sha256`, and axiom closure; checks kernel outcomes; never reports `verified: true` when the export file is missing/pruned; and fails closed on `--require-sandbox`.
@@ -130,3 +130,23 @@ an unapplied compiled-wave requirement; the Python selector does not close that
 separate admission finding. Existing historical receipts are not refreshed by
 adding a command selector. C/Wasm code generation, the tail-recursion stress
 harness, benchmarks and host conformance remain separate runtime gates.
+
+### Initializer semantics replay selector
+
+`--bundle initializer_semantics` compiles and inspects all seven production
+initializer modules: `InitSemanticSpec`, `InitCParser`, `InitSemanticPlanner`,
+`InitObjectAudit`, `InitArtifactBridge`, `WasmCache` and `NativeOpt` under
+`LakeportCli`. It exports every inspected non-helper theorem, including private
+subjects, and requires the actual planner soundness and observable-trace
+preservation declarations. Missing inventory, failed compilation, an empty
+semantic theorem inventory or an export subject mismatch refuses acceptance.
+ArtifactBridge currently has no declared theorem; including its source/import
+closure does not prove its IO. Export/checker results retain their standard
+bundle-v2 source, tool and axiom bindings.
+
+The new selector's Python admission tests use doubles only. Actual compilation,
+export and six-kernel replay for this initializer bundle are **UNRUN**. Use a
+fresh evidence/cache directory and source-bound inventory when resource guards
+admit the wave. `--kernels none` is explicitly not independent replay. Compiler
+correctness, generated-C recognition adequacy, physical object association and
+native/Wasm execution retain their separate trust boundaries and runtime tests.

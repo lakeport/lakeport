@@ -119,6 +119,13 @@ class AuditCommandTests(unittest.TestCase):
         self.assertEqual(self.calls, [('bundles', [], {'renderer_indexed_base_diff'})])
         self.assertEqual(result['units'][0]['name'], 'renderer_indexed_base_diff')
 
+    def test_initializer_is_an_explicit_supported_selector(self):
+        rc, result, *_ = self.run_command(['--bundle', 'initializer_semantics', '--kernels', 'none'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls, [('bundles', [], {'initializer_semantics'})])
+        self.assertEqual(result['units'][0]['name'], 'initializer_semantics')
+        self.assertEqual(result['units'][0]['kernels_executed'], [])
+
     def test_contradictory_success_counters_do_not_hide_kernel_failure(self):
         self.package_override = package(audit.ALL_KERNELS)
         self.package_override['replay'].update(all_kernels_ok=True, kernels_passed_count=6)
