@@ -101,3 +101,7 @@ positive HMR behavior replacement against this SDK, Windows and Apple consumer
 reacceptance, independent initializer replay, final statistical benchmarks and
 main/delivery integration. Earlier sanitizer evidence remains at its original
 component identity; no new sanitizer replay is claimed here.
+
+## Fresh CLI and positive HMR follow-up
+
+The [current CLI/HMR acceptance](current-linux-cli-hmr-acceptance.md) subsequently closes fresh native emission, full CLI package/smoke/headless rendering, and positive actual-Lean HMR against the repaired SDK. Four emitted C units exactly match the live HMR fixture. This does not relabel the earlier archived fixture or add physical IME/Orca evidence.

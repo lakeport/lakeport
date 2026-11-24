@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Current-221-Module Compiled-Lean Positive No-Native-View HMR Acceptance Runner
 #
-# Builds three real Lean applications against the verified 221-module Linux SDK
+# Builds four real Lean applications against the verified 221-module Linux SDK
 # closure (Gen1 +1 step, Gen2 +2 step with compatible proved Hmr.save/Hmr.load,
 # Bad incompatible codec version 0x02), audits Hmr.law against standard 3 Lean
 # axioms only (zero sorry/native_decide), compiles Gen1 host test + Gen2/Bad
@@ -40,10 +40,26 @@ CLI_BIN="$CLI_DIR/bin/lakeport"
 LEAN_HOME="${LAKEPORT_LEAN_HOME:-$HOME/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux}"
 
 CLOSURE_RECEIPT="$CLOSURE_221_DIR/receipt.json"
+CLOSURE_OLEAN_DIR="${LAKEPORT_221_OLEAN_DIR:-$CLOSURE_221_DIR/lib}"
+if [[ ! -d "$CLOSURE_OLEAN_DIR" && -d "$CLOSURE_221_DIR/olean" ]]; then
+  CLOSURE_OLEAN_DIR="$CLOSURE_221_DIR/olean"
+fi
+CLI_RECEIPT="${LAKEPORT_CLI_BUILD_RECEIPT:-}"
+CLI_RETAINED_MANIFEST="${LAKEPORT_CLI_RETAINED_MANIFEST:-}"
+CLI_RECEIPT_CONFIG="${LAKEPORT_CLI_RECEIPT_CONFIG:-$OVERLAY_221}"
+REQUIRE_OBSERVED_CLI="${LAKEPORT_REQUIRE_OBSERVED_CLI:-0}"
 CLOSURE_ARCHIVE="$CLOSURE_221_DIR/archives/libComponentEntry2Closure_linux.a"
 
-mkdir -p "$TASK/tmp" "$TASK/build/gen1" "$TASK/build/gen2" "$TASK/build/gen3" "$TASK/build/bad" "$TASK/evidence"
-export TMPDIR="$TASK/tmp"
+if [[ -e "$TASK" || -L "$TASK" ]]; then
+  echo "FATAL: TASK must be new; preserve previous sources and receipts: $TASK" >&2
+  exit 2
+fi
+if [[ "$REQUIRE_OBSERVED_CLI" == 1 || -n "$CLI_RECEIPT" || -n "$CLI_RETAINED_MANIFEST" ]]; then
+  if [[ ! -f "$CLI_RECEIPT" || ! -f "$CLI_RETAINED_MANIFEST" || ! -f "$CLI_RECEIPT_CONFIG" ]]; then
+    echo "FATAL: observed CLI receipt, retained manifest and original toolchain config are required" >&2
+    exit 2
+  fi
+fi
 
 BASELINE_OOM_KILL=$(python3 - "$ROOT" <<'PY'
 import pathlib, sys
@@ -53,6 +69,12 @@ r = audit.check_resource_guard(None)
 print(r["cgroup_oom_kill"] if r["cgroup_oom_kill"] is not None else "")
 PY
 )
+
+mkdir -p "$TASK/tmp" "$TASK/build/gen1" "$TASK/build/gen2" "$TASK/build/gen3" "$TASK/build/bad" "$TASK/evidence"
+export TMPDIR="$TASK/tmp"
+if [[ -n "$CLI_RECEIPT" ]]; then
+  node "$ROOT/packages/lakeport-cli/tests/check_initializer_cli_receipt.mjs"     "$ROOT" "$CLI_BIN" "$CLI_RECEIPT" "$CLI_RECEIPT_CONFIG" "$CLI_RETAINED_MANIFEST"     > "$TASK/evidence/cli-provenance.json"
+fi
 
 check_guard() {
   local label="$1"
@@ -89,7 +111,6 @@ emit_hmr_variant() {
   local step_delta="$3"
   local version_byte="$4"
   local proj="$TASK/projects/$name"
-  rm -rf "$proj"
   mkdir -p "$proj/src"
 
   cat > "$proj/lakefile.toml" <<'TOML'
@@ -329,7 +350,7 @@ for name in gen1 gen2 gen3 bad; do
     flock -n 9 || { echo "LOCK_BUSY_REFUSAL: pure-compile.lock" >&2; exit 75; }
     exec 8>"$LOCK_DIR/lean-build.lock"
     flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
-    LEAN_PATH="$TASK/projects/$name/.lakeport/build/linux/olean:$CLOSURE_221_DIR/olean:$LEAN_HOME/lib/lean" \
+    LEAN_PATH="$TASK/projects/$name/.lakeport/build/linux/olean:$CLOSURE_OLEAN_DIR:$LEAN_HOME/lib/lean" \
       "$LEAN_HOME/bin/lean" "$AUDIT_LEAN" > "$LOG" 2>&1
   )
   cat "$LOG"
@@ -501,6 +522,11 @@ def sha256(p: pathlib.Path) -> str:
             h.update(ch)
     return h.hexdigest()
 
+provenance_path = task / "evidence" / "cli-provenance.json"
+provenance = json.loads(provenance_path.read_text()) if provenance_path.exists() else None
+if provenance is not None and not provenance.get("ok"):
+    raise SystemExit("FATAL: CLI provenance was not admitted")
+
 host_sources = {
     "lakeport_linux_host.c": linux_dir / "lakeport_linux_host.c",
     "host/host_state.h": linux_dir / "host" / "host_state.h",
@@ -516,14 +542,18 @@ host_sources = {
 }
 
 receipt = {
-    "schema": "lakeport.linux-compiled-hmr-221/1",
-    "component_scope": "borrowed-prior-cli-220-compiler + current-221-sdk-closure + candidate-linux-gtk-host",
+    "schema": "lakeport.linux-compiled-hmr-221/2",
+    "component_scope": ("observed-cli + selected-221-sdk + current-linux-gtk-host"
+                        if provenance is not None else "legacy-cli + selected-221-sdk + current-linux-gtk-host"),
+    "cli_provenance": provenance,
+    "cli_provenance_path": str(provenance_path) if provenance is not None else None,
+    "cli_provenance_sha256": sha256(provenance_path) if provenance is not None else None,
     "hmr_mode": "positive-actual-lean-no-native-view-checkpoint-restore-and-synthetic-native-ime-deferral",
     "inputs_sha256": {
         "closure_221_receipt_json": sha256(rcpt),
         "libComponentEntry2Closure_linux_a_221": sha256(arch),
         "toolchain_overlay_221_json": sha256(ovl),
-        "borrowed_prior_cli_bin": sha256(cli),
+        "selected_cli_bin": sha256(cli),
         "layout_native_c": sha256(layout_c),
         "hmr_axioms_gen1_log": sha256(task / "evidence" / "hmr_axioms_gen1.log"),
         "hmr_axioms_gen2_log": sha256(task / "evidence" / "hmr_axioms_gen2.log"),
