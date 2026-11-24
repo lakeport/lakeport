@@ -6,9 +6,9 @@ The fresh static inventory contains 30 Lean packages, 1,002 Lean files, and 7,06
 
 ## Corrected CLI scope reporting
 
-The package runner selects only `LakeportCli.Build.LeanScheduler` for `lakeport-cli`. Its previous claim that all other CLI application modules contained zero static theorems was false. Current library inventory contains 105 declarations outside that selection, including four in `LakeportCli.WasmSplit`. The initializer bundle is a separate selection and cannot silently widen the package receipt's scope.
+In the first wave, the package runner selected only `LakeportCli.Build.LeanScheduler` for `lakeport-cli`. Its previous claim that all other CLI application modules contained zero static theorems was false. Current library inventory contains 105 declarations outside that selection, including four in `LakeportCli.WasmSplit`. The initializer bundle is a separate selection and cannot silently widen the package receipt's scope.
 
-New receipts identify excluded CLI library modules and their static theorem count. The runner no longer calls all those modules non-theorem modules. Two reporting controls cover the excluded count and preserve the existing complete-library and example-exclusion categories. All 63 proof-audit Python unit tests passed; they do not run a logical kernel.
+That wave added receipts identifying excluded CLI library modules and their static theorem count. The runner no longer calls all those modules non-theorem modules. Two reporting controls cover the excluded count and preserve the existing complete-library and example-exclusion categories. All 63 proof-audit Python unit tests passed; they do not run a logical kernel.
 
 ## Historical receipt verification
 
@@ -51,8 +51,20 @@ This is 499 subjects across 57 library modules. Shadcn's zero explicit static th
 
 The continuation [receipts and manifests](../../tools/proof-audit/evidence/current-plugins-7b8ea3cb/) retain the exact source, transitive dependency, compiler artifact, export and checker identities. The original receipts are untouched. The run exited 0, took 633.112 seconds, and peaked at 1,332.3 MiB owned-process RSS under the enforced 3,072 MiB limit. The combined two-batch task remained below its 2 GiB disk cap; free disk ended at 15.34 GiB and the hierarchical OOM maximum stayed 11. No new browser, device, VM or hosted runtime execution occurred.
 
+## Complete CLI library replay
+
+The next wave removes the Scheduler-only special case. Current `--packages lakeport-cli` selects all CLI library modules through the same classification as other packages, including zero-static-theorem modules. Standalone test/vector harnesses remain separately classified; they are not silently treated as library coverage.
+
+Against CLI source at `84f4f691f8f91668da1fab0772b6abdbe0d995a2`, all **64/64 library modules compiled**, with zero failed or excluded CLI modules. The source inventory contains 177 explicit theorem declarations. Inspection found **633 non-helper subjects** (285 classified as user theorems and 348 constructor-injectivity/structure-proposition projection theorems). All six independent kernels passed, standard axioms only, and the run exited 0. Its [complete-library receipt](../../tools/proof-audit/evidence/current-cli-library-84f4f691/packages/lakeport-cli.json) preserves the exact module and source selection.
+
+The [required-subject control](../../tools/proof-audit/evidence/current-cli-library-84f4f691/required-subjects.json) checks all four current `LakeportCli.WasmSplit` theorem names, Scheduler soundness, initializer trace preservation and actual planner soundness in the exported subject map. The new selection unit test also checks that an ordinary zero-static-theorem module is targeted and separately classified test harnesses are excluded. All 63 proof-audit Python unit tests passed.
+
+Strict offline [receipt verification](../../tools/proof-audit/evidence/current-cli-library-84f4f691/verification-summary.json) returned `verified: true`, `export_reverified: true`, six kernel passes and zero errors. The compiled module set exactly matches the 64-module library selection, with module subject totals summing to 633.
+
+This local proof wave took 454.775 seconds, with peak owned-process RSS 1,883.0 MiB under the enforced 3,072 MiB cap. The combined package-proof task stayed below its 2 GiB disk cap; final free space was 15.06 GiB and hierarchical OOM maximum remained 11. The accepted CLI executable, shared toolchain and current SDK were not rebuilt or replaced. Full library proof replay does not prove CLI subprocess effects, archive/compiler trust, filesystem operations, native host behavior, or initializer C semantics.
+
 ## Open gates and trust boundary
 
-Effects still lacks a successful sixth-kernel replay. Other missing package replays, CLI modules outside the selected Scheduler/initializer scopes, standalone harnesses, and full current-source package coverage remain open. Namespace sandbox execution is not established on this host; strict sandbox-required admission remains a separate gate.
+Effects still lacks a successful sixth-kernel replay. Other missing package replays, standalone harnesses, and full current-source framework package coverage remain open. The complete CLI library selection is now replayed; its I/O and runtime trust boundaries remain separate. Namespace sandbox execution is not established on this host; strict sandbox-required admission remains a separate gate.
 
 Logical replay checks exported Lean proof terms and axiom closures. It does not prove compiler correctness, initializer effects, C/Wasm/native host glue, browser/device conformance, or physical accessibility and IME behavior. Earlier runtime and host receipts retain their own source and artifact identities.

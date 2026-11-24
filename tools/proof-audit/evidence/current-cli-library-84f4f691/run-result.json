@@ -1,0 +1,102 @@
+{
+  "schema": "lakeport.proof-audit.run-result/1",
+  "started_at_utc": "2026-11-24T07:25:57.633813+00:00",
+  "updated_at_utc": "2026-11-24T07:33:32.061157+00:00",
+  "inventory_sha256": "3e28fcffcac8a33850594c20813cd8b47eadcf86a388b77faf18858d6d8a9ce6",
+  "runner_sha256": "74e1c930d0732f5db872d58be5d95bab49e46479bc68a6f5c12f6f73d2f6c06a",
+  "baseline_resources": {
+    "mem_available_gib": 47.252845764160156,
+    "disk_free_gib": 15.31900405883789,
+    "cgroup_headroom_gib": 27.254215240478516,
+    "cgroup_effective_headroom_gib": 39.889007568359375,
+    "cgroup_anon_gib": 6.002635955810547,
+    "cgroup_oom_kill": 11,
+    "cgroup_oom_kill_by_path": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "cgroup_finite_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 29263990784,
+        "inactive_file_bytes": 13566504960,
+        "anon_bytes": 6445281280
+      }
+    ],
+    "cgroup_membership": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope"
+  },
+  "end_resources": {
+    "mem_available_gib": 45.36572265625,
+    "disk_free_gib": 15.059371948242188,
+    "cgroup_headroom_gib": 25.7177734375,
+    "cgroup_effective_headroom_gib": 37.857078552246094,
+    "cgroup_anon_gib": 6.165760040283203,
+    "cgroup_oom_kill": 11,
+    "cgroup_oom_kill_by_path": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "cgroup_finite_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 27614248960,
+        "inactive_file_bytes": 13034479616,
+        "anon_bytes": 6620434432
+      }
+    ],
+    "cgroup_membership": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-codex-fa1ba820.scope"
+  },
+  "peak_compile_rss_mb": 1868.0,
+  "peak_export_rss_mb": 1724.9,
+  "peak_checker_rss_mb": 613.9,
+  "halted_reason": null,
+  "exit_code": 0,
+  "requested_kernels": [
+    "leanchecker",
+    "leanchecker-paranoid",
+    "lean4lean",
+    "nanoda_bin",
+    "con-leche",
+    "con-ron"
+  ],
+  "units": [
+    {
+      "kind": "package",
+      "name": "lakeport-cli",
+      "ok": true,
+      "errors": [],
+      "kernels_requested": [
+        "leanchecker",
+        "leanchecker-paranoid",
+        "lean4lean",
+        "nanoda_bin",
+        "con-leche",
+        "con-ron"
+      ],
+      "kernels_executed": [
+        "con-leche",
+        "con-ron",
+        "lean4lean",
+        "leanchecker",
+        "leanchecker-paranoid",
+        "nanoda_bin"
+      ],
+      "coverage_scope": "complete_library",
+      "modules_targeted": 64,
+      "theorem_subjects": 633
+    }
+  ],
+  "requested_checks_passed": true
+}

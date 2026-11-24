@@ -1545,14 +1545,6 @@ class ProofAuditor:
         }
 
     def _package_coverage_scope(self, pkg_name: str, lib_files: list[dict[str, Any]], p: dict[str, Any]) -> tuple[str, str]:
-        if pkg_name == "lakeport-cli":
-            return (
-                "selected_proof_module_only",
-                f"Only `LakeportCli.Build.LeanScheduler` compiled/replayed in this package scope; "
-                f"{sum(f.get('theorems_total', 0) for f in lib_files if f['module'] != 'LakeportCli.Build.LeanScheduler')} "
-                "static theorem declarations in other CLI library modules are excluded. "
-                "Separate bundle receipts must be verified independently; this is not full CLI proof coverage.",
-            )
         if not lib_files:
             return (
                 "no_library_modules_test_only",
@@ -1582,11 +1574,6 @@ class ProofAuditor:
         coverage_scope, coverage_note = self._package_coverage_scope(pkg_name, lib_files, p)
         target_mods = [f["module"] for f in lib_files]
         excluded_cli_mods: list[str] = []
-        if pkg_name == "lakeport-cli":
-            excluded_cli_mods = [
-                f["module"] for f in lib_files if f["module"] != "LakeportCli.Build.LeanScheduler"
-            ]
-            target_mods = ["LakeportCli.Build.LeanScheduler"]
 
         print(f"\n=== Auditing package: {pkg_name} ({len(target_mods)} modules, scope={coverage_scope}) ===", flush=True)
         closure = self._topo_closure(target_mods)
