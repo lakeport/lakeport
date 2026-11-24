@@ -59,7 +59,61 @@ a 3072 MiB sampled RSS watchdog, host/raw-cgroup memory floors, a disk floor and
 a projected 256 MiB output cap. Existing CLI/build providers were not overwritten.
 No hosted CI, publication, deployment or claim of physical cancellation is added.
 
-Remaining: coherent rebuilt CLI and observed receipt, actual WebBuild/CLI error
-propagation, final version output, consumer regressions and independent replay
-of the new guard terms. Browser split activation and cross-host delivery remain
-separate. The component result does not certify those unrun gates.
+## Coherent CLI acceptance (24 November)
+
+The coherent incremental CLI build at `6aabe20a` passed through the maintained
+observed-capture runner and `build.sh`. The build regenerated downstream Lean
+consumers, reused C objects only when their generated-C hashes matched, linked
+`Main`, and bound the retained object manifest into the new receipt. It took
+411.864 seconds with peak child RSS 1916.1 MiB. This is one observed build,
+not a statistical benchmark.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Linux CLI (90,580,856 bytes) | `eefe5409c7d35cc53eb3c5eb8d485448e0bf00b51b82b465b51b6a7a398e78a3` |
+| Observed build receipt | `184ee663b68f7dbb97143f48af15848d6c1b11b9eba8980922e4e390705b2024` |
+| Retained build manifest | `a780d7f3c4bed4a568d6c742891d28ffa00577f11c260d76f94f3be27b9df857` |
+| Full-CLI acceptance summary | `2a651051bcec7d914fbc3a01b9d149eb2f845b2e1f4e9e22282296e465595332` |
+
+Strict receipt validation passed with exact commit/input closure and exact
+runtime assets. `--version` prints `lakeport 1.0.0 (Lean 4.35.0 native)`.
+The rebuilt CLI's real Binaryen framework test passes. Against a fresh copy of
+`examples/benchmark-conformance` and the current 221-module SDK, actual CLI
+commands verify:
+
+- `build web --no-split`: success, eager-core manifest.
+- `build web --split` with real Binaryen: success, split artifact manifest.
+- `build web --split` with a private SDK facade whose `wasm-split` exits 47:
+  nonzero exit containing the propagated hydration-manifest error, with no fresh
+  hydration manifest.
+- Project `split = true` with that same controlled failure: the same refusal.
+- Explicit `--no-split` overriding that project setting: success, eager core.
+
+The facade links the other tools read-only; the installed SDK is not modified.
+These tests prove command admission and artifact generation. They do not prove
+joint instantiation of the split modules or production progressive loading.
+An initial harness incorrectly expected an application without deferred-route
+settings to have no split targets; forced splitting selects fallback targets.
+The successful split and that harness failure remain recorded in
+`cli-acceptance-v1`; the corrected fault-injection suite is `cli-acceptance-v2`.
+
+The parameterized [full-CLI runner](../../packages/lakeport-cli/tests/required_split_cli_test.py)
+retains the exact executed v2 case commands and assertions; its setup accepts
+explicit receipt, retained manifest, toolchain and private work-directory paths.
+Help/syntax and case-body identity checks pass. It has not been rerun as a second
+full suite merely to repeat the same cases.
+
+Evidence is under the task root above: `cli-capture-v1` and `cli-acceptance-v2`.
+The old CLI capture remains historical and is not relabeled. Completed native
+component executables and obsolete compiler outputs were retired with hashes in
+`task-cache-cleanup-20261124/retired-generated-artifacts.json`; replaying those
+older executable stages now requires rebuilding from retained sources.
+
+All launches retained the 3072 MiB RSS bound, canonical compile locks, memory
+floors and projected disk allowances. Final acceptance observed 39.03 GiB host
+available RAM, 22.58 GiB raw cgroup headroom, 10.35 GiB disk free and unchanged
+ancestor OOM maximum 11. No hosted CI was used for this acceptance.
+
+Independent six-kernel replay of the three new guard terms, native cross-host
+rebuilds, browser split activation and production progressive delivery remain
+separate unrun gates. The new Linux CLI result does not certify them.
