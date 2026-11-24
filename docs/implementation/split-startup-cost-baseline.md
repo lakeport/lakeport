@@ -86,3 +86,7 @@ Raw records live under
 | `wrapper-smoke-v1/complete.json` | `20c4254873f8de17639367074c174d5ca058b0b648c85a7dec625d8374c9ec1b` |
 
 Accepted measurement wall time 228.948 s; peak owned RSS 1729.4 MiB. OOM maximum stayed 11. No `/dev/shm`, paid CI rerun, tool provisioning, remote or host-resource changes were used. Progressive closure/activation proofs, independent module ownership and final multi-app/device/network performance remain open.
+
+## Corrected producer follow-up
+
+The [compiled compression-order repair and repeated measurement](split-factory-compression-and-startup-cost.md) closes the missing factory-variant finding. The original 400-sample baseline above remains unchanged.
