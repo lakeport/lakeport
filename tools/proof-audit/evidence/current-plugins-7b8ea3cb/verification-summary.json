@@ -1,0 +1,93 @@
+[
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-plugin-device-platform.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-plugin-media-device.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-plugin-on-device-ai.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-plugin-transport.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-virtual.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-primitives.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v2/evidence/packages/lakeport-shadcn.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  }
+]

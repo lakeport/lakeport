@@ -1,0 +1,438 @@
+{
+  "schema": "lakeport.proof-audit.package-receipt/2",
+  "generated_at_utc": "2026-11-24T07:12:08.500217+00:00",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "package": "lakeport-plugin-device-platform",
+  "in_doc263_historical_28": true,
+  "coverage_scope": "complete_library",
+  "coverage_note": "All package library modules compiled and audited.",
+  "toolchain": {
+    "lean_version": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+    "lean_sha256": "bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38",
+    "leanexport_sha256": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+    "checker_binaries": {
+      "bin/con-leche": "23a32522ea2c79f4ec8b48916272b37a423bda171e57cd83cfcf142eec50e621",
+      "bin/con-ron": "60f4ca9fb9436c323789fa49aae33af6dcd1b9b54b43a66b461779ce79fd8eec",
+      "bin/lean": "bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38",
+      "bin/lean4lean": "baaec030a70c78562ced2c75866ab0d2410e81ce680b835179ed16570ad5ef97",
+      "bin/leanchecker": "12c38901cdbfab178f1bf6145dd30012e9a3b2c11ca695292a5884fa3cbaddb6",
+      "bin/leanchecker-paranoid": "ca74d1e9a856149ed05acb600d8931a574dd9f465745beeaf93e3de7b7cbe274",
+      "bin/leanexport": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+      "bin/nanoda_bin": "cbf13950fc4a48f635a0beceeb5ed32dd82568b870cfd081b6391c1f2cf02ba5",
+      "lib/lean/libleanshared.so": "efef27df56f2197139afe12f1a2b63913a05f1aba81ce88824c44100431ed8c4"
+    }
+  },
+  "sandbox": {
+    "exists": true,
+    "path": "/usr/bin/bwrap",
+    "sandbox_usable": false,
+    "status": "unavailable_host_apparmor_userns",
+    "probe_unshare_user_rc": 1,
+    "probe_unshare_user_stderr": "bwrap: setting up uid map: Permission denied",
+    "probe_unshare_net_rc": 1,
+    "probe_unshare_net_stderr": "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted",
+    "apparmor_restrict_unprivileged_userns": "1"
+  },
+  "resource_limits": {
+    "rss_limit_mb": 3072.0,
+    "compile_timeout_s": 300,
+    "checker_timeout_s": 300,
+    "min_mem_available_gib": 16.0,
+    "min_cgroup_headroom_gib": 16.0
+  },
+  "scope_caveat": "Independent logical kernel replay verifies Lean proof terms and axiom closures only; it does NOT verify C/Wasm runtime conformance or FFI/extern/implemented_by implementations.",
+  "modules_targeted": 9,
+  "modules_compiled_ok": 9,
+  "modules_failed": [],
+  "excluded_cli_modules_count": 0,
+  "excluded_cli_modules": [],
+  "excluded_cli_static_theorems_inventory": 0,
+  "static_declared_theorems_inventory": 17,
+  "elaborated_theorem_infos_total": 223,
+  "non_helper_theorems_total": 41,
+  "non_helper_public_theorems": 41,
+  "non_helper_private_theorems": 0,
+  "user_declared_theorems_kernel": 22,
+  "user_declared_public_theorems_kernel": 22,
+  "user_declared_private_theorems_kernel": 0,
+  "compiler_inj_or_proj_theorems": 19,
+  "permitted_axioms_policy": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "union_axioms_kernel_walk": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "extra_axiom_theorems_kernel_walk": {},
+  "local_axioms_declared": {},
+  "local_opaques_declared": {},
+  "user_non_safe_defs": {},
+  "m7_source_trust_inventory": {},
+  "kernel_compile_and_axiom_ok": true,
+  "replay": {
+    "bundle_id": "pkg_lakeport_plugin_device_platform",
+    "root_module": "AuditRoot_lakeport_plugin_device_platform",
+    "export_ok": true,
+    "export_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_plugin_device_platform.ndjson",
+    "export_kept_on_disk": true,
+    "export_bytes": 20540998,
+    "export_sha256": "6052117fccca5f0978c6996cd3738cf44df9f2131ce618c08ce3615cc0c98393",
+    "leanexport_sha256": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+    "export_wall_s": 2.414,
+    "export_peak_rss_mb": 755.9,
+    "ndjson_analyzer_role": "policy_and_digest_analyzer_not_independent_kernel",
+    "ndjson_analysis_wall_s": 2.567,
+    "ndjson_meta": {
+      "exporter": {
+        "name": "lean4export",
+        "version": "3.1.0"
+      },
+      "format": {
+        "version": "3.1.0"
+      },
+      "lean": {
+        "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+        "version": "4.35.0"
+      }
+    },
+    "ndjson_counts": {
+      "declarations_records": 3973,
+      "axioms_in_export": 3,
+      "theorems_in_export": 2348,
+      "defs_in_export": 1444,
+      "opaques_in_export": 1,
+      "quots_in_export": 4,
+      "inductives_in_export": 173,
+      "expressions_in_export": 376239
+    },
+    "ndjson_all_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "ndjson_extra_axioms": [],
+    "ndjson_unsafe_decls": [],
+    "ndjson_dangling_const_refs": [],
+    "ndjson_missing_subjects": [],
+    "ndjson_forbidden_axiom_subjects": {},
+    "ndjson_union_subject_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "ndjson_policy_ok": true,
+    "subjects_count": 41,
+    "kernels": {
+      "leanchecker": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 7.707,
+        "peak_rss_mb": 145.8,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker",
+        "binary_sha256": "12c38901cdbfab178f1bf6145dd30012e9a3b2c11ca695292a5884fa3cbaddb6",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker",
+          "--silent",
+          "--from-export",
+          "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_plugin_device_platform.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_plugin_device_platform_leanchecker.log",
+        "stdout": "",
+        "stderr": ""
+      },
+      "leanchecker-paranoid": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 10.207,
+        "peak_rss_mb": 87.7,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker-paranoid",
+        "binary_sha256": "ca74d1e9a856149ed05acb600d8931a574dd9f465745beeaf93e3de7b7cbe274",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker-paranoid",
+          "--silent",
+          "--from-export",
+          "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_plugin_device_platform.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_plugin_device_platform_leanchecker-paranoid.log",
+        "stdout": "",
+        "stderr": ""
+      },
+      "lean4lean": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 10.966,
+        "peak_rss_mb": 87.7,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/lean4lean",
+        "binary_sha256": "baaec030a70c78562ced2c75866ab0d2410e81ce680b835179ed16570ad5ef97",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/lean4lean",
+          "--import",
+          "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_plugin_device_platform.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_plugin_device_platform_lean4lean.log",
+        "stdout": "checked 3970 declarations",
+        "stderr": ""
+      },
+      "nanoda_bin": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 6.005,
+        "peak_rss_mb": 87.7,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/nanoda_bin",
+        "binary_sha256": "cbf13950fc4a48f635a0beceeb5ed32dd82568b870cfd081b6391c1f2cf02ba5",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/nanoda_bin",
+          "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/tmp/nanoda_pkg_lakeport_plugin_device_platform.json"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_plugin_device_platform_nanoda_bin.log",
+        "stdout": "",
+        "stderr": ""
+      },
+      "con-leche": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 11.747,
+        "peak_rss_mb": 93.8,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-leche",
+        "binary_sha256": "23a32522ea2c79f4ec8b48916272b37a423bda171e57cd83cfcf142eec50e621",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-leche",
+          "--verified",
+          "--jobs=1",
+          "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_plugin_device_platform.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_plugin_device_platform_con-leche.log",
+        "stdout": "con-leche: accepted 3973 declarations (--verified)",
+        "stderr": ""
+      },
+      "con-ron": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 5.015,
+        "peak_rss_mb": 166.9,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-ron",
+        "binary_sha256": "60f4ca9fb9436c323789fa49aae33af6dcd1b9b54b43a66b461779ce79fd8eec",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-ron",
+          "--verified",
+          "--jobs=1",
+          "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_plugin_device_platform.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_plugin_device_platform_con-ron.log",
+        "stdout": "con-ron: accepted 3973 declarations (--verified)",
+        "stderr": ""
+      }
+    },
+    "kernels_passed_count": 6,
+    "kernels_attempted_count": 6,
+    "all_kernels_ok": true
+  },
+  "modules": [
+    {
+      "module": "LakeportDevicePlatform.Biometrics",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Biometrics.lean",
+      "source_sha256": "3bb887e5ae97e43cfe188c51076b27a19c0d43413cfa1fd3f3843bc0686268fc",
+      "olean_sha256": "d1e6eebb7bc840de223893999d5dfe249da095570e4f6c6f5bf2979175fb591a",
+      "elaborated_theorems": 38,
+      "non_helper_public_theorems": 6,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 3,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 3,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.Clipboard",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Clipboard.lean",
+      "source_sha256": "9c54bf0dcc57c0bf60942939ac4e685c63d132fea9a5626334f479b0c31723fa",
+      "olean_sha256": "f4aa7e99ead10dffc25826d4244d8dfae42fbe45657dbe654253472b24389587",
+      "elaborated_theorems": 19,
+      "non_helper_public_theorems": 4,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 2,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 2,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.DeepLinks",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/DeepLinks.lean",
+      "source_sha256": "d4052e745fa93b066681e2fd3c1247f3a6f20a3f9fb1ee7b7f9e34c5cf13a307",
+      "olean_sha256": "96aa3e460990235a6c9da1ca99bd69a602a927e857fbaf37f4307123f39272d2",
+      "elaborated_theorems": 11,
+      "non_helper_public_theorems": 5,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 4,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 1,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.Geolocation",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Geolocation.lean",
+      "source_sha256": "ee34872fa3531d301d8ee794167f5047d7665d6dc8edf7edff845600a7a2abf3",
+      "olean_sha256": "dedaa7d0486c134f0933bb0c22e6b3e31be5cb77c26beb08ea9ab7577d228914",
+      "elaborated_theorems": 28,
+      "non_helper_public_theorems": 4,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 1,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 3,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.Haptics",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Haptics.lean",
+      "source_sha256": "5b3d5a348d557a681856fab0a94def59d4ad6da830199237c72a581082374cdc",
+      "olean_sha256": "1638c3da9f8e8b0ecb70e8e8a35a9e6b24b2ec9587f3517126f11c715d0122a1",
+      "elaborated_theorems": 26,
+      "non_helper_public_theorems": 5,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 4,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 1,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.Notifications",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Notifications.lean",
+      "source_sha256": "7c4056167853f8949618512650edf75fb9bb4b17fcaac0ec598ef186ab03b7c1",
+      "olean_sha256": "9b1986145cfc72b9ab49961d57519ebb3f48685203cd22f2ba04b438170ecc93",
+      "elaborated_theorems": 36,
+      "non_helper_public_theorems": 6,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 2,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 4,
+      "union_axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.Permissions",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Permissions.lean",
+      "source_sha256": "6d6a29dd34d4247f83cf312d0a43620c36a60196f4e163a12ffc0d03765b7722",
+      "olean_sha256": "2d84198507624f1add6a937aae583276c581b15ca7818353500daea240914e9d",
+      "elaborated_theorems": 34,
+      "non_helper_public_theorems": 6,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 5,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 1,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform.Share",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform/Share.lean",
+      "source_sha256": "c6eb8cf744f722477d6577fa3aff93f7cab5da8d0d3ca7a0359467f7b1a5d8a8",
+      "olean_sha256": "f80b33ebed9649ef408805d8e7907ba851cbfd5f9466b6e46849a1c344d099ae",
+      "elaborated_theorems": 31,
+      "non_helper_public_theorems": 5,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 1,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 4,
+      "union_axioms": [
+        "propext"
+      ]
+    },
+    {
+      "module": "LakeportDevicePlatform",
+      "path": "packages/lakeport-plugin-device-platform/src/LakeportDevicePlatform.lean",
+      "source_sha256": "962c9204eb842f9b0b96e7eb16ee7499e890a663a77b72c58ccf8bb0dd2ee633",
+      "olean_sha256": "0701fba13e01f51ef15efae5c456a37878fd3eb386746d394716a35f87ed6679",
+      "elaborated_theorems": 0,
+      "non_helper_public_theorems": 0,
+      "non_helper_private_theorems": 0,
+      "user_declared_public_theorems": 0,
+      "user_declared_private_theorems": 0,
+      "compiler_inj_or_proj_theorems": 0,
+      "union_axioms": []
+    }
+  ],
+  "transitive_source_files": [
+    {
+      "module": "LakeportEffects.Types",
+      "path": "packages/lakeport-effects/src/LakeportEffects/Types.lean",
+      "source_sha256": "ce36b84cab2b1c0f34a4d0dd28227ca161293357c5f4143eba895c26bf7d892b",
+      "olean_sha256": "799301c28c9fcfb9b28546c3c31ed342fa7c385c27afa2839e72c80343b42d1e"
+    },
+    {
+      "module": "LakeportEffects.Plugin",
+      "path": "packages/lakeport-effects/src/LakeportEffects/Plugin.lean",
+      "source_sha256": "14f000d5a6169740ecc3587e60a4b151e1b30ed495844f4d553d6ef35c312c84",
+      "olean_sha256": "10a6c8ca5baa6b9432a7c4afba8d1c07dd13ce6004feb60505cee46c8b51af09"
+    },
+    {
+      "module": "LakeportJson.Types",
+      "path": "packages/lakeport-json/src/LakeportJson/Types.lean",
+      "source_sha256": "0692bed7f265f9f2bc81d3a3e5e3f89c4c3666d25472a35a99a443bb26d5ae9c",
+      "olean_sha256": "f406173f89b0b3a04f6fd02b7256965b5eda3ee3895cf75915d5b0c42f2f0b2b"
+    },
+    {
+      "module": "LakeportJson.Swar",
+      "path": "packages/lakeport-json/src/LakeportJson/Swar.lean",
+      "source_sha256": "357bc788cb732df3051dfcac02096b85e943eefb605e412aa765234ee0b68c57",
+      "olean_sha256": "56d643a6ca855ba010f224cde8b2ec685526861e65089be6e0b244889ac926e8"
+    },
+    {
+      "module": "LakeportJson.Serializer",
+      "path": "packages/lakeport-json/src/LakeportJson/Serializer.lean",
+      "source_sha256": "9fdaf8d2a71a260e9fbe6d70e81527300ff1b2b3511fc5e0cfd859aa2181b84d",
+      "olean_sha256": "2c85e70abf616f1bb8c0cb8b4d3fc940d08e0476127af1d7835b8ae7d5e50b34"
+    },
+    {
+      "module": "LakeportJson.Parser",
+      "path": "packages/lakeport-json/src/LakeportJson/Parser.lean",
+      "source_sha256": "7c22ec441c67f07713223a6d7ef30fc4ec1f6dcef9c620d8442f31fe2958f1f0",
+      "olean_sha256": "d82fd15af6b1ba07f0c3b117e6a022ddb974a049f6cbe50033b29b7d602e1262"
+    },
+    {
+      "module": "LakeportJson.Codec",
+      "path": "packages/lakeport-json/src/LakeportJson/Codec.lean",
+      "source_sha256": "f11cb00e83b6c8527633ddd7f5cf1f8fc7ff75575774778d05e8261084561a36",
+      "olean_sha256": "48dc8bf0a10579ff13df6cc37e7974d173bd68370cdbec5dbe5a07445e5c6577"
+    }
+  ]
+}

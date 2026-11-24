@@ -1,0 +1,113 @@
+{
+  "package": "lakeport-shadcn",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "4dabaa907d4d4fcb1ad0bb9d389862793596189ef4a704aecb913fab0fc62565",
+  "subjects_count": 11,
+  "subjects": {
+    "LakeportShadcn.BadgeVariant.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6e602544a74aa332d5730981fd9af64beb48dcc412fec8762ce1e7f853a4a81a",
+      "type_alpha_u_sha256": "aa6e9b76b0e03f19dfc4848372ea427755d3906cf71e699cee95a88f1bc976b3",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportShadcn.ButtonVariant.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5a7c5394f59174c1823f26402448f0a15c1d0625f7db6fdad0170ff0cc44754b",
+      "type_alpha_u_sha256": "9e9a3be2ce594c48302ae1e09ddd41e8a109fc6fd2f34d91361bec1c0e9a64fc",
+      "level_params": [],
+      "transitive_decls": 38,
+      "used_opaques": []
+    },
+    "LakeportShadcn.ButtonSize.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "bc1cfb929a622a63d390a6cb8847fa0df8067ee1d93733f43f2dce0c1e772d72",
+      "type_alpha_u_sha256": "ba90a44460216ef9c6acca97c657ec266e9bf7c1a72e234f6d4acb431c8eb4fe",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportShadcn.AlertVariant.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "dfc6547072db3815cd1a69a8d476aedf5425b3bf6a111ac4711128e9f13829c5",
+      "type_alpha_u_sha256": "4f5906bcdf96dc8da6a3eeee4e33f47119f646f5e7fbc9923ddf41c9355f2afa",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportShadcn.VariantAxis.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "34181ce650c90bebba316ffaf651a6fec064d8bea32f1ecf03979750967a941e",
+      "type_alpha_u_sha256": "b0f107bbd7a861b37c3481045e91353e93e7bcce6a86f0c2f1f46013716aaf95",
+      "level_params": [],
+      "transitive_decls": 330,
+      "used_opaques": []
+    },
+    "LakeportShadcn.CompoundVariant.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "4557ef6713a012e1ab0dfc6eade1da0f5e43c19727ae5a62f33dd78e6a461070",
+      "type_alpha_u_sha256": "922d804304931352116ca68e755bef94ba2330e600b7e26802de334b3a58b97b",
+      "level_params": [],
+      "transitive_decls": 330,
+      "used_opaques": []
+    },
+    "LakeportShadcn.VariantConfig.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "dec07a1dcea4f1df9c2a2a1b3a08615a4ebc1968dec93f087666315a70e4a27d",
+      "type_alpha_u_sha256": "9c0b81ccf6cfd3c35fe3772011f094b7d2a4b35362bc757066f8d2ce7cede66e",
+      "level_params": [],
+      "transitive_decls": 334,
+      "used_opaques": []
+    },
+    "_private.LakeportShadcn.Cn.0.PSigma.casesOn._arg_pusher": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "133f61e5cf8f0273b46589f517a210d76a4fef5091094a548b4f77431860ff2f",
+      "type_alpha_u_sha256": "9af08d89c9341878df11f65bd6a952598b34200b02ac4ff924eff9dd2e4b2b91",
+      "level_params": [
+        "u_1",
+        "u",
+        "v",
+        "u._@._hyg.2",
+        "v._@._hyg.3"
+      ],
+      "transitive_decls": 7,
+      "used_opaques": []
+    },
+    "LakeportShadcn.ToggleSize.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b7c5c1bf8eb6de7ac8179dd18b7976930aa34c53fb3eb1d6902e463e974a58f7",
+      "type_alpha_u_sha256": "89b3cb0ce965e5a3fb3648645fd391d6a5a5e0691cbfbc8c0f3eba3bb16031af",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportShadcn.ToggleVariant.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c8411c30c495dfed924ae33e45ea49dee96bb162a9b2b0039cd4330da2ac3e4d",
+      "type_alpha_u_sha256": "df6133dfd04f102373a0153ac1461076ce3baaf5161be1b93c03da55c1a9535b",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportShadcn.RegistryEntry.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "75d1cc11d4400e383e1d7ed70a1cd154728825e9178e34f148712ff961b2ea28",
+      "type_alpha_u_sha256": "8ffdb4fe2e01751f9dc9644c1feb4f40bcbbeded640efcac5e21dcac8d590267",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    }
+  }
+}

@@ -1,0 +1,443 @@
+{
+  "package": "lakeport-plugin-device-platform",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "6052117fccca5f0978c6996cd3738cf44df9f2131ce618c08ce3615cc0c98393",
+  "subjects_count": 41,
+  "subjects": {
+    "LakeportDevicePlatform.Biometrics.AuthRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "309d0a6364d57bc00808bf0dc8e29a9df271311ef9bd17dd7264f029d0642e9d",
+      "type_alpha_u_sha256": "c38ae9ccccd8c5d02a40ffa9900e33b5d4fe48fcbaae154db7d0ceb252c6844b",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Biometrics.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "fdf98cc46f9247787cc1d44d0f122791d6ddc31ff0a85c67414a974bebf0c144",
+      "type_alpha_u_sha256": "1580a3c5e080a8d0ade38f0e79987570b00c7f6be3e3eae2d466bd297996e272",
+      "level_params": [],
+      "transitive_decls": 337,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Biometrics.BiometryType.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b2ace1dcb6eea8af4f4ef38c42e621fada89b65a7e94c952405b72f4da6d3a74",
+      "type_alpha_u_sha256": "cc19720901a3513c7f3a17fe1aff4b57de747edde44799adfc0e043bc752880f",
+      "level_params": [],
+      "transitive_decls": 40,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Biometrics.AuthResult.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f43f6bd681fb8e71fc9df614dcb8eb673a17f133e6abebd7f0e8e667279f92b5",
+      "type_alpha_u_sha256": "e755ee74b69f1059b96bc92f26a30089966a7971c175049a97ccf708f5bbd816",
+      "level_params": [],
+      "transitive_decls": 340,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Biometrics.unavailable_biometrics_rejected": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "95889f2aeb81dab7dcb8f97edcbb0d82698008d323d86092b9140108263dcf47",
+      "type_alpha_u_sha256": "fc37c9bc959d4d51151d19160025ce9febb7b4222290917d39941cc6304a4a14",
+      "level_params": [],
+      "transitive_decls": 4022,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Biometrics.empty_reason_rejected": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2023017883c04cbc1a2c6023545f88033148b7934594cf195ef132a5f0fb1da2",
+      "type_alpha_u_sha256": "b7a2e4ccfee7a6379f83154ada547eb69fd9311364192937a42a53c07da4ab07",
+      "level_params": [],
+      "transitive_decls": 3423,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Clipboard.ClipboardItem.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b86b75da9c37824cf3775f02ffd0f2a0b25b1c4c40ac0d077fceb3fc4dcead2b",
+      "type_alpha_u_sha256": "eb0cb4ee54ec7715de016d75a6a54f522acb7919628dddf6740edc83f75622cc",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Clipboard.text_clipboard_item_valid": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9d62c4fff91ad67c3665d5583074f98392706d7ae2e2f84f5fc2d22fc1618463",
+      "type_alpha_u_sha256": "fcc58e325d39a161598854197167247d82e6cf9a23dab500bef7027f2454b6d2",
+      "level_params": [],
+      "transitive_decls": 3424,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Clipboard.empty_clipboard_item_invalid": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0867706367b48ddddec31c9673c04f580e49f30ef489e68addfbaa95b09bc5c7",
+      "type_alpha_u_sha256": "59f9849853a1a21b9f9edba4a927b2d460f691b89e792321f6cb5c72058f266d",
+      "level_params": [],
+      "transitive_decls": 3424,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Clipboard.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ea6efca3f6e56aab5167dc545c83407708e3e04dd8a74e2430e8d42724296f69",
+      "type_alpha_u_sha256": "5100da7793b4a5a61978a790ed06d264e94182857557f2d2c246c826dfef8397",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.DeepLinks.external_allows_https": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "41526ae846d1cebc1e42acb86b15370c8740d8eb990e1649489f9e31eadcf3f8",
+      "type_alpha_u_sha256": "a784ee6de307830df7701a3dcebe6b152505184ec443f62173afdf0540c54f74",
+      "level_params": [],
+      "transitive_decls": 3441,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.DeepLinks.external_allows_mailto": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b01664bee96e0fb720d9a5f171b8b971e789f399ca15d7510f47bcd53fab9f84",
+      "type_alpha_u_sha256": "de0887143627f94c4c6db8e6cadd9cf9cb5e843a8da8a0b0b57520db205f47c6",
+      "level_params": [],
+      "transitive_decls": 3441,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.DeepLinks.external_blocks_javascript": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8826d619e0c99d68e300ad05fe163d2b421e3725654c260b565981176e4a64bc",
+      "type_alpha_u_sha256": "21d92d3b646e78686f1df29b970fe733596172ce61e908ad7e80a3282a6537c5",
+      "level_params": [],
+      "transitive_decls": 3441,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.DeepLinks.DeepLinkEvent.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9c2fb57b6be3af683fe272321f59ae7d9289d25336862b35a266e1c4b7194c28",
+      "type_alpha_u_sha256": "c7c9ab035536a049eca2455fa2486b71e34cd3abc3948a3e9916ddf4fdb17830",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.DeepLinks.external_blocks_file": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "803f1cf5ad8f3a69fedd46a4434222ad58ee7ab6af2d3becd7095fda358c34da",
+      "type_alpha_u_sha256": "dd953f884401db4f1972a0608d7772facb5bf0efd6c4c92d54bf9ece59bb37a6",
+      "level_params": [],
+      "transitive_decls": 3441,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Geolocation.Position.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0f967c8b0ed1745c1abbf50de7e5e9ff00e9d5eb6f07661962eb67d414f6bec0",
+      "type_alpha_u_sha256": "9fdc2f4de545009bbfb7dd2a755149ee30bb328c37eba005e9d80570b9873789",
+      "level_params": [],
+      "transitive_decls": 26,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Geolocation.PositionRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a09dbfd91e2cdcd14fc0ae68cc1100e020275c66563c66e136030a682ab9e227",
+      "type_alpha_u_sha256": "fdff85bfdda7423ec39c2b8135fd8c0ab914c391206484b9d429771a8f4377d6",
+      "level_params": [],
+      "transitive_decls": 21,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Geolocation.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7124efb712aa145757d95dd3ab62137f219d707a51009fdc9dde2267fa33659a",
+      "type_alpha_u_sha256": "d60804b948bbf84c0f595e198fcfd1bc1c2a6cce9ec1dbf17137ded1ec313988",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Geolocation.timeout_zero_rejected": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "db171942d2a7ef1cc7dd909124e132aaa9f2b0cafb4cb4f9f413e5c23047e9b9",
+      "type_alpha_u_sha256": "ce230cada0036730db6db2cfc05808f183f3af27e5c01e0616573fe981cb23e7",
+      "level_params": [],
+      "transitive_decls": 133,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Haptics.NotificationFeedback.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a160c9624f4a553727a85f5afb3813d2740288c66b2292a4c87c3ff52ad196a5",
+      "type_alpha_u_sha256": "88828552c9099bd04b578cdb32ef0c62b96ad02ef8f45814b86fe0488eeb3eee",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Haptics.vibrate_duration_ok": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "90dd5dff08f74a512d7cc6748213e7bc8592be857a9b88a1944c77b902e42acd",
+      "type_alpha_u_sha256": "4adc9de18106d3369f6155c9f1baa7297422cd7af1780d6163ea29d436d08906",
+      "level_params": [],
+      "transitive_decls": 128,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Haptics.ImpactStyle.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "dd05d2233056a24bb50264f4cd31c660a77bcf642df1fccaa8e24a012fb6bd70",
+      "type_alpha_u_sha256": "2c6a8a69e67d157cd21bb66a89d8574c872099c167185b5a3380a48c10ed5610",
+      "level_params": [],
+      "transitive_decls": 37,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Haptics.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6812fb7e3eb56be740e0ac2af8510830aba356d33ab6f6a0e8853d27a8d789b9",
+      "type_alpha_u_sha256": "9d0cf833376f592cbaa40d101c50f729a78c4b815c99c2a41e52f0c677fade7f",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Haptics.vibrate_duration_bounded": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5b6f10f7393544383a13627877a442690924ef8b248be2989361d6151ce50ba5",
+      "type_alpha_u_sha256": "bccf82f239ec1d71e2e3b080f6a225a1618aabb13125001992578279950d5f2a",
+      "level_params": [],
+      "transitive_decls": 128,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Notifications.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "d571d4a00079ac7746b018deb735ad07346a0842fa48c8305f86482c7f82f55e",
+      "type_alpha_u_sha256": "99cf69167678a58b47b59a28443d50e59fe98109470b7b8d1cee83c05868468e",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Notifications.empty_notification_id_invalid": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8a32ab41c55986267efa66839b58255538c3bdf1e3fa62e3769273a3a96c1b3e",
+      "type_alpha_u_sha256": "4364ce0ad6c2614c22af546864867de36f6813374ffa37122be10718ec54e24a",
+      "level_params": [],
+      "transitive_decls": 3424,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Notifications.PushRegistration.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "3a4d26f1948aa44d04d73dffdcc459121d8e2eb92ba100ca7f021644dfb545da",
+      "type_alpha_u_sha256": "139ab1bf5c864d1cdd83a8aa9d1df2789953a83204a373e88d9b2ed49819bc5a",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Notifications.NotificationEvent.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "fe082f5c81767e942d587ef4727f890688d19a503b0e6d6ce35608e0b8b6b08b",
+      "type_alpha_u_sha256": "15205133ba47d4c7353695bea41c363036f23c7237748dbf8646051ffe882b48",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Notifications.LocalNotificationRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "72b3b304f09f9143c72c51d67ce196383b4081998803bdb788caa576e3ed04e0",
+      "type_alpha_u_sha256": "2a9e4918bb53a3a22615bbb2ea183f3f79f26782dc1b61db70f4ad76f0ce3e76",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Notifications.valid_notification_request": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "52ed9e81757025fe6ef49fb4da989cf9908acab64e117bdcbcd51636bfdf6cfe",
+      "type_alpha_u_sha256": "50e391ee1cf01aea91aeced4b0b6468c0e4dafc3511083b9da82594e58e765cb",
+      "level_params": [],
+      "transitive_decls": 3424,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportDevicePlatform.Permissions.PermissionResult.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "70446ea9e88f47f33ddf5364ad0b18f25956d5e11447a83ea9f1dd9a04dc7562",
+      "type_alpha_u_sha256": "d05dfa17f07dac0c4556bfc4457698863bfac3539003ca8fcb2c8ce9f630ee08",
+      "level_params": [],
+      "transitive_decls": 336,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Permissions.PermissionKind.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f02e4932f6de498dacb7c517bd60f29d43a65d4b732fc2d0f1bd6cb89a60e92f",
+      "type_alpha_u_sha256": "bc14b3b2c8729fad49c51ac53563054107501291f600c47b64ad8a8a369a5b4d",
+      "level_params": [],
+      "transitive_decls": 41,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Permissions.denied_not_usable": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9ff95cdd7334ec1d2ff076a8e8c2ee5980b4fd11854f0089c42a4ec2a1d09cf0",
+      "type_alpha_u_sha256": "1d3624e91a11a7e5b4d652e66978ab95840c5c12354646bf132ec5e7bac999a2",
+      "level_params": [],
+      "transitive_decls": 381,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Permissions.PermissionStatus.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "939ef9421770921ff264880170aa1d988f98ca768400e13c9f5c15d48e4ecc8c",
+      "type_alpha_u_sha256": "3ed18d7a634b52e4e76af702c900d394c556ed10ca0a04d52c99136f80e65d10",
+      "level_params": [],
+      "transitive_decls": 39,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Permissions.granted_is_usable": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f3ab4a2d22e0af381f460347782cd21b318b80572e45afff3ef7adf734514520",
+      "type_alpha_u_sha256": "bb1949e8cb360f4fb9c9ca1ab5fea778124a14eb0692dad599fa5aad5cfda240",
+      "level_params": [],
+      "transitive_decls": 381,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Permissions.permanently_denied_not_usable": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0e086acd3d8c4b98ad496697a76b708c5c4424022d943e62a6c1ef8b89e1fbf5",
+      "type_alpha_u_sha256": "182426000eb558ab7b4d6c5f6d063483b963420dd2a54cb485ebcda6f518f6ba",
+      "level_params": [],
+      "transitive_decls": 381,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Share.Capabilities.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "d4570a4530d4c9641a9c16adf378292df1934ee862824e1d07f784a022a01a90",
+      "type_alpha_u_sha256": "20cb87757aa80da0c64775c5933f32d2fbb3923165fd09599ce6f233305704c1",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Share.ShareRequest.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1baca26e4ffbb8a44f7f6a40d51597229adac2f85434586a41034f511f8976b7",
+      "type_alpha_u_sha256": "a1222969dffb460110e7bbe8dfd615b5c3ba248236ccadf7c043a6dc53d5f405",
+      "level_params": [],
+      "transitive_decls": 333,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Share.empty_share_invalid": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "417486b603172fc88c84895667e19dfb70ef1f4f7e317d3e35d4fa679b427bc8",
+      "type_alpha_u_sha256": "c1ab778682b49c304d1c493dc79c896bc2a976e2dd46ceb99a495676fd8618a6",
+      "level_params": [],
+      "transitive_decls": 356,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Share.ShareResult.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c814076ad72de2da411215e02b82889bb0382958435a7b3836ff91192ca65669",
+      "type_alpha_u_sha256": "dac91d0c88574e400bebf13cd552827c8b90d019cad9bedac949dc39055d6756",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportDevicePlatform.Share.ShareFile.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "622756540bcb8129fcee7479ba542d8343eab8ca2d6ce7ec67a64d3c6096cd91",
+      "type_alpha_u_sha256": "94338b101225f711320761bf4b0791a229c8d0301c2ce571f05fe456e734b0ca",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    }
+  }
+}

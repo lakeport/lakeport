@@ -1,0 +1,1110 @@
+{
+  "package": "lakeport-primitives",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "fa4ae9fe2beaa9befa2493c6223c63dce1ad4474706b3bb571e2abe549e57180",
+  "subjects_count": 108,
+  "subjects": {
+    "LakeportPrimitives.CommandItemSpec.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "86c05f59e68e0d0d32098b67d80804216f29e4d065fad49a5947e226ee87d548",
+      "type_alpha_u_sha256": "5e0b9e30fb4e12347e68bf2e255265825e87a176d18f06c61846ef83cdbfa9c0",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.CommandState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "34f49bbc5898d64a16f8c2e3340b2508eb4f5c8a43efba8f6373ccd223b1e376",
+      "type_alpha_u_sha256": "d1466e129650b5d4b1180bb86abfe671fd32d42817ecb4559a2f9a9d4f2dbd82",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.CommandAction.selectItem.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c490cfd33b3c8b1295e8c1f9bf2e439314b4cc4541a80ab4b3bee4eb96c36961",
+      "type_alpha_u_sha256": "da513f97b7d99df117a3f964885454acc6377950b7b6823511632eeed469b974",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.CheckedState.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a80a46f9f1a104dd9f900400401631dd51d0c807f837faa77a0223e476397a44",
+      "type_alpha_u_sha256": "98edfb613fb3af395f3810b763acfd06f5f836d897d429d96c22af34540c9ca2",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Direction.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "244d467accb136f16a068614b1b0528e97aa35e06b8d9b0de4be906fb0805b0e",
+      "type_alpha_u_sha256": "5ace4f3efd3e1901fa2387fbb17e70fd79060f018db3548dcd9e8890c14786e3",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.dedupBindingsGo_spec._simp_1_5": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "type_alpha_u_sha256": "c048897d149ed1da432789d3951e1e226d7f2efca29972105dc4f1d766047587",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.dedupBindingsGo_spec": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a4408a8feef016a7ce9f16bebdcb1a8a740d202f5e780395e23fbf6e8f65b42b",
+      "type_alpha_u_sha256": "c10ddcc4d1542c48e709a5687f04bf51349e9642f6aeefc4ebdc58f3f33ec108",
+      "level_params": [],
+      "transitive_decls": 292,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.dedupBindingsGo_spec._simp_1_4": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "479cf1f8b29483913a1cc8d5959074b2e56e9f933b3f879d93b5b6a759a7030f",
+      "type_alpha_u_sha256": "c06ba2f4c7c28093d3da214b3e3809cd1ae6a5980b17fa50880f6c13edd87a7b",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 92,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Orientation.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "66964c357895373ec2e8164bb755e0ea82cbe2964674e2226a99f96a8f447949",
+      "type_alpha_u_sha256": "3bbe55543e04f6f2e09c78f56bbdd2279b2f93a9706cd735143e631199263fd8",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.AriaProps.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "2510e9df42a4abeac1f6b5e0162a7367813ae73d729ac10e25615d9107c6c71e",
+      "type_alpha_u_sha256": "7686764308ee744d399055a0c79a5889da2a1b5e3a397396443d44a7ba709811",
+      "level_params": [],
+      "transitive_decls": 428,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.CheckboxState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "51b6be613df5628665928e199a74c12f80ad0e192d6e0994ca95f458b2db72ef",
+      "type_alpha_u_sha256": "c1847dc2a9d478b93c89976888aa201f34df0a3069dd99d90c491b1146559d74",
+      "level_params": [],
+      "transitive_decls": 27,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ToggleGroupState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "513839e2f0258fe9645ad4031cee9bb1bc8fdc7d4cbfa0ed3029ccd5e5da3687",
+      "type_alpha_u_sha256": "4d273f95e975f73e119ca31cabd7440308fd90a73c32558ff5ad223b1a0985ce",
+      "level_params": [],
+      "transitive_decls": 337,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ToggleState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a7b0f4da43594888e16ff3724c42080ddd5c629d0d68748f6efb82d0473492df",
+      "type_alpha_u_sha256": "7030dad4e2fc15899ff1b5f74b434ddd3e7cb29f2d5687540b136d3bb926bb00",
+      "level_params": [],
+      "transitive_decls": 23,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.SwitchState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "af0ed463c9d10338714405b07f3e73d44f4aa85cc3f33851ba497496844357a7",
+      "type_alpha_u_sha256": "ebe7d3f569ae0b81226059162b45b270d611bc6455b82024a4ee6387e11c923d",
+      "level_params": [],
+      "transitive_decls": 23,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.RadioGroupState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7339fcf4b856b584b9b3318531eb5acb2546a07846bc2fd76b103cefd17a3177",
+      "type_alpha_u_sha256": "6113693f21939c2d06aa5792cfd0d7861e6fc9ab620dd2715af83d5ef0fe5f14",
+      "level_params": [],
+      "transitive_decls": 339,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ToggleGroupMode.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1391db99ab27b3c6896cbc424dd7d22824cff07145f0db7e66ad0aab5aa575b7",
+      "type_alpha_u_sha256": "bf4764c2bf8c28bf26b3db9c1fb3580385ad0ad80f5141a6d769ac4331c3ebf4",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.DismissableConfig.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "59dc530dea9f3e72ee8535a807f3658c23cf5d5491e7d894874b900d54811e47",
+      "type_alpha_u_sha256": "b1f2026ecd0284b414bebba2e3f76e4236130283c6295c3845fa22396e342707",
+      "level_params": [],
+      "transitive_decls": 18,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PopperConfig.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "424ed3804581797f8421e101e6eaf0e9da02fd795b814cea73cf66dc5b72fa03",
+      "type_alpha_u_sha256": "30aa61265affe535ce7bd6a5a1eece9360a18d345841c1f95e5983c1dbd2d3be",
+      "level_params": [],
+      "transitive_decls": 33,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PortalLayerKind.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8f55d3b3ba9a72ff1e00f17dd183e8970a40a0cde2ee73ad194aa213eeab1669",
+      "type_alpha_u_sha256": "f4076d0633ec8ac86ed78cf4e60acc7b22c3b624f6b0467aa2ae25865eb38bf7",
+      "level_params": [],
+      "transitive_decls": 39,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.RovingFocusState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "efbb7919ca8fec5acdd9d922bb06bb1a849bb8e5267d8c3e3dca7e7248c78ff8",
+      "type_alpha_u_sha256": "e7173fa5bf9e5e8acf5be3244b5a89eb76a37129036ef1934058d77ea6b7de8c",
+      "level_params": [],
+      "transitive_decls": 337,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.FocusScopeState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "2a308afea6c66211fd5f33cdb20999f2f5ce07df99c96f34f3bace669f4d002a",
+      "type_alpha_u_sha256": "571da8392a354d1d0daf9ec94a729f9f32cf5cd68ec6772e4dfa4ed106194d70",
+      "level_params": [],
+      "transitive_decls": 338,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PopperPlacement.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "628aec03cb4dba48307cfd6688414a960473e10b67f7d364e93d1d1bbab26692",
+      "type_alpha_u_sha256": "9d2ccaf2ca578d6d6a559a9b0d1d1f3b8045b72cc7682e1a5441a81a9d11fdd6",
+      "level_params": [],
+      "transitive_decls": 30,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Side.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "3d5613668da84e594b24a28198e624c0af52eb52015d64cd0e19478c9e9fff9f",
+      "type_alpha_u_sha256": "d88eb43af78378f3258bce78fff484bad853bcb341b608604dcdd1207b3a0d23",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PresenceEvent.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7987ca5201ba360d3fea49c3bdb5dd3cc584313a8d9362c16d4f4cb56ac264d1",
+      "type_alpha_u_sha256": "b3404d96631830a7403377b8c6dcedd1c659b3f8da1b53597190123b8393def6",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Slot.mergeOnto_element_a11y": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5495ebfc2b49e56f10d126e57f998f5c843283c8ec32c15c1098bcf7c2522adf",
+      "type_alpha_u_sha256": "18eddc9086dac8bb1fb3671710f374517d0afd171b2452e6dfac14d7b47775a0",
+      "level_params": [],
+      "transitive_decls": 3742,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Rect.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "42fff5748fd22a718afd6d35e5acfdd24956bcce38f470abf140681ca928410a",
+      "type_alpha_u_sha256": "1cc12daec926780fa783a5b4b9af8242a80340380efeff9bd888a87adfdb20df",
+      "level_params": [],
+      "transitive_decls": 21,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PortalStack.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5d07c06bde61ccb2f4b211dba4ef45740656c7fb62045e2fb9b94a44804aabd2",
+      "type_alpha_u_sha256": "b3fa12d02258ca71480cb4a4c3c56de631c187cff6ee3265378bdd38e8eeb83a",
+      "level_params": [],
+      "transitive_decls": 338,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Align.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b170ac2645fa695248aaa15258037f2b8114a7f6d9963f0912c5e58fcc63a2dc",
+      "type_alpha_u_sha256": "9c92662a3e6f980996a208aca91fe4629a869b8ebd474d2c821980f3d9536458",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.SlotProps.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "85e9f64118e16297bb9bcf2813c9ae5441b08294512af3c86a5dbb4508dae167",
+      "type_alpha_u_sha256": "63f98af5db1767881e6de8b124407cbfa2f98e48adcb6ba6bc53b8b718e30e13",
+      "level_params": [],
+      "transitive_decls": 482,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PortalEntry.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c20aebfcd7c1eb4f54463f4b3d2a01d8c579f628586de2375106b786a63f0ff6",
+      "type_alpha_u_sha256": "5f5591e33f8f8718c07ea682d6628d4efd4e550d59c2f1ae0935153733fb3989",
+      "level_params": [],
+      "transitive_decls": 336,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.RovingItem.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b3dc5ec21b4bcaa82f310ba211fe6f1792921f7f49abbf97050a867923a4a9d3",
+      "type_alpha_u_sha256": "cedd7d52d51f3fcf9fff9e88ba088f0ac35aa5fb9db7c4460de274ccd4c1aaf9",
+      "level_params": [],
+      "transitive_decls": 328,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.DismissReason.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "57d7477b1821c31091421223c46413379118de5d7b4e3a94c2f8b349216450ac",
+      "type_alpha_u_sha256": "7bc88f397f634d41165dfc7f63847b2a9be9822d947cba825472303262321818",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PresenceState.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9458c50435c1d5194914dd9d12100e51433120206d727cd597bc42ad06cc3e04",
+      "type_alpha_u_sha256": "67c54fdc2abb5bee83a2759d9c7856607a083803c64422c459c30e627d8d0483",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Slot.mergeOnto_valid": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d1ff8d7eb2272e34fe9eb80ad9d46281f99380e4b42fcdced0a000984741a60f",
+      "type_alpha_u_sha256": "5278c078a64db292abcb2439190b595cd4410b443c1428d6a285c3ab1c7abf5d",
+      "level_params": [],
+      "transitive_decls": 3737,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Controllable.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0487f39c7d6b7882b072d6566efff2937e3180c7c30381ce9cd9f214fdc8f2a1",
+      "type_alpha_u_sha256": "c05d5c16a429753f587f764c2fbd8acd5938ce3fd62c4bc52e1e6d24347410ab",
+      "level_params": [],
+      "transitive_decls": 26,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PopperMeasurementRefs.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e2adb789c56688e01f3cafd5a5ae70da3fe47948a7f42dcf6d842a6ec6105842",
+      "type_alpha_u_sha256": "5d3178042bd501d33663292afce77f28a141f36c258e06090ba33b3486210f84",
+      "level_params": [],
+      "transitive_decls": 330,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.DialogState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "d7e726bb37cc9f6bc81c4a4abb10eef4032a016394af198db6e038dfa4eb156f",
+      "type_alpha_u_sha256": "a51619260d44ea45363143f6f5e02c17610f9dca5cb2cb3fe2e363d107730392",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.TabsActivationMode.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6a57ad43b3b2bcff2bf4f645134a9ba7c93f1bf98e6ec06b70cc9d92ca054b83",
+      "type_alpha_u_sha256": "e855a6eaf6d020f6645e089162805b1b725bec92a75efc88d6ef97a6cc244206",
+      "level_params": [],
+      "transitive_decls": 34,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.CollapsibleState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "fd8526f94ad9bbfb8c4fb97ce70c7972ff6bdcf7c9f7fad6268149baef6b2888",
+      "type_alpha_u_sha256": "8d0e18ffcc5528f9eeb0513198e48289e39526bf0d93257f981b954ef192f5da",
+      "level_params": [],
+      "transitive_decls": 28,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.AccordionState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b61e1945a7fc52e74a45ea8a732f72b6b526bd88c63b243f3e58b71137e0d789",
+      "type_alpha_u_sha256": "fbf0b4b958a33687a21807ce16d989c67a923d90885fbc668c47efd58bc73c86",
+      "level_params": [],
+      "transitive_decls": 335,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.TabsState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "abce445bee3e12c29aea38f384a7f8b23cf35fead2ff1452aab17b80ac903673",
+      "type_alpha_u_sha256": "84c7a5a141d2dc72855971afae515e8a498c658d6cf7d5152a21a5da0883c8a9",
+      "level_params": [],
+      "transitive_decls": 342,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.AccordionMode.single.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "fb7588bf3227ee156f1f57ca15a0c7feb3df76ad3868b46d3e25afb03ef06eb4",
+      "type_alpha_u_sha256": "c7bf3d48d96d00f3c5322a12387298f8e30fd4d26cfaa234213931ccec4b1ad5",
+      "level_params": [],
+      "transitive_decls": 18,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ScrollbarGeometry.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8a1dd203e0b7b073b8fe6b726ea2d6f2666a702be6912cfb53c7125c6f06d993",
+      "type_alpha_u_sha256": "6be3c9aed74a2c0bfdaa42848cd66f9a97cc855e025a891f2f54bbaafb2452a1",
+      "level_params": [],
+      "transitive_decls": 21,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.AvatarLoadStatus.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "400ac56aa7b4b6df44f51d7f9dcb6303c9d51da6d96c009db37878c5c63d44bd",
+      "type_alpha_u_sha256": "0e3ba763d0172d4b68a7f7f1b1b10849eb477890703e1c1cfe5113319ba6f611",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ScrollAreaType.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a2f8750a759f0936b187235b0782ada4644a0e867030987d161efa91227bc35d",
+      "type_alpha_u_sha256": "11c10352e8ce870684a68ed86e7d3389239f3512a31a8d905baabbb442b915ba",
+      "level_params": [],
+      "transitive_decls": 36,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ScrollMetrics.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6980b4fceb91b159c68c181f5d3b53c2d93c77b575025d6cc6f4b351382fb0eb",
+      "type_alpha_u_sha256": "7355687cc40b53eebd84182ce8f312c682fe99e11c97bf28275a1601869b4172",
+      "level_params": [],
+      "transitive_decls": 18,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.AriaProps.toDataAttrs._sparseCasesOn_1.else_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ac57ee84f42cb5853c7612410b0aa9f90aad106696316b1e4eea452d630f2e83",
+      "type_alpha_u_sha256": "7c7d20f32ec8696a261574aba42ad1de431ad71ba73688b54ea55a3c5ba213db",
+      "level_params": [
+        "u_1",
+        "u"
+      ],
+      "transitive_decls": 374,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_key._simp_1_2": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9695d9b1ff2c080a6b2e31e2d4d7dd684b1abce3058c609c59bc60417bd75122",
+      "type_alpha_u_sha256": "0f7bcccf79c1909e25fc056cc28f2addb2a82ceb79937d47354a918d553d9624",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 62,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.focusScope_unmount_restores_focus": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6126c7cbc69450bf058882cdc19eecd60d8d71b9ac20bd21c30d9df66e9628f5",
+      "type_alpha_u_sha256": "11e642b37dd119471b3e627e18f4eaf5af7927c118954b9aaaaaf66bb18656d0",
+      "level_params": [],
+      "transitive_decls": 362,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.presence_non_animated_close_unmounted": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "655522280fd2365301b3d5b94ea7d19bc2a0b6a15eb629e2eaf1238735abf3da",
+      "type_alpha_u_sha256": "6cbfdc84e7879966c183cb8216dc13ffcc6b664a9449d016188816a707df0c02",
+      "level_params": [],
+      "transitive_decls": 52,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_expanded": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "854b3a83598ba0f503fa5748d3ca5c12cb57fd1d9a480e05d6bf0a98a12f89a3",
+      "type_alpha_u_sha256": "f8c4394360c74f7ba2c45553de89a7eca19c32bed85aa3f17a750ba0e6f0a489",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.toast_enqueue_bounded": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "54d2649f0e3e6a9ff1ac1b1ea824d5e144577ead3c0b6d3e975e35fcde1bde8e",
+      "type_alpha_u_sha256": "403c83bfeba2e228b420ea529d1cbf0779b918c285e3567b43187ec8cbfdd2c9",
+      "level_params": [],
+      "transitive_decls": 1504,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.controllable_current_controlled": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0b1657337c16bdbd7ec69bfc7d689df967b389fbf824ed5bc730bed4d1141653",
+      "type_alpha_u_sha256": "62513249ea36b7350964f5902209cbb5bc20535b49d006959e41b89f6c15335a",
+      "level_params": [],
+      "transitive_decls": 20,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.controllable_current_uncontrolled": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f9d7300d88fa22fab014502f1c0e0541633c3d1f2c1fb01231a3d34418060227",
+      "type_alpha_u_sha256": "23c1cee9c55a17a69f318917e72ac9c34d4671d67ab5e1c45dab4b45a91634a8",
+      "level_params": [],
+      "transitive_decls": 20,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.rovingFocus_enabledItems_not_disabled": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "8b8ae578ba95b28e9b4c5f4342a1e2774fe8b19b10a53e2ff335b39daecb07f8",
+      "type_alpha_u_sha256": "109875e3fef9f9085e7b4672a7f5f78588bd88659bba782131b9dd4ada85c39e",
+      "level_params": [],
+      "transitive_decls": 459,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.AriaProps.toDataAttrs._sparseCasesOn_2.else_eq": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3a7c7bcb13dd6f07cb42b73d41560c2b9a12f92761df34af33b3a30d0c07e637",
+      "type_alpha_u_sha256": "542b76ef511ad3314079a5f1ce90ea5f34c40fcae7f04829a821d12fb42adc8e",
+      "level_params": [
+        "u"
+      ],
+      "transitive_decls": 368,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.slot_mergeOnto_preserves_nodeRef": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "035d28700b7accd9d1048ffd2197c85dd2af121ccc83db5b34727f163ffa340d",
+      "type_alpha_u_sha256": "f26ed7fd950059cfd5096baa86b624ec56c75ba1e9698bfdcef4084c72f316c6",
+      "level_params": [],
+      "transitive_decls": 3743,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_checked": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "65ff051f42ffef18c2ec25bd2eb9415a506dfdef2361359a4f089463ed6509df",
+      "type_alpha_u_sha256": "6063d26bf2a1dcdc230d867edfca697286f0f39458bc3e8c801af4f25fd08837",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.presence_non_animated_open_mounted": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ed1b7ee32eef205c7f96aafd8779d79d0e9f06f778c1f166e6454400393c3609",
+      "type_alpha_u_sha256": "fce996234295cdf57442ae60c13eebdc15972c6fd4b408fc175776d26e245b3d",
+      "level_params": [],
+      "transitive_decls": 52,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_current": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5e1c0beb95952c10821b184353bb85124d371383a4a3dc8cdb6425e8132dab89",
+      "type_alpha_u_sha256": "a6437b75020658410234d3f642f209558813abcc9d10c2a846f390385b547273",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.portalStack_zIndex_strictly_increasing": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "0335c3dd4c5f59a56321f1fcdbcf7ee1c0ffb5521d26d6954a4b7b14a2ea0ae9",
+      "type_alpha_u_sha256": "84ef6e2fe7fae9607669de8e56d26937f7218a522aa0eb0cc211893b7e38a0a0",
+      "level_params": [],
+      "transitive_decls": 1420,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_key": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a7964f608c97321a113de163089d2476b584f99f2d25cf82212f2af325558dd8",
+      "type_alpha_u_sha256": "fe9f711f627d83296812f1dc31481e007651f58ea28220257234c6f9f66384a2",
+      "level_params": [],
+      "transitive_decls": 839,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.progress_clampPercentBps_le": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "23def5f52bbe9c191e064d1ac44eeada499c450327b8050fa3de06f293dd5150",
+      "type_alpha_u_sha256": "32e19b8943f8c68e093acaafeadc429bc7f90c024e8c7c025163f2500fd399c0",
+      "level_params": [],
+      "transitive_decls": 1154,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.controllable_update_uncontrolled_sets": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8423d2374f53fa1e8ad5738e75d3e54151aba10f17d2ae637f9cca96049602d1",
+      "type_alpha_u_sha256": "ca733aa05453b4d8c280ecf18a2fd8d9ee176bc9776f9d7ca31817b23067674f",
+      "level_params": [],
+      "transitive_decls": 55,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.slot_mergeOnto_valid": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d1ff8d7eb2272e34fe9eb80ad9d46281f99380e4b42fcdced0a000984741a60f",
+      "type_alpha_u_sha256": "5278c078a64db292abcb2439190b595cd4410b443c1428d6a285c3ab1c7abf5d",
+      "level_params": [],
+      "transitive_decls": 3738,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_modal": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "21aedc2904d64cf7354fa7085a0cc2db8691107aa04d92235430035de0753ff2",
+      "type_alpha_u_sha256": "82efe6870a0101c1c9fde9e312fee13183faa703cec81c44fdbdf71858af59d6",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_selected": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "beded902e996cafc6e0c9d056bb0bfca09c9e118d7b084599c0d3249955a55ab",
+      "type_alpha_u_sha256": "6bd9c94283bf8229b956dcd4e09578aea39ffbd2a4792807d0e74bbcc72c3dbd",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.slider_percentBps_le": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "29f34767b4e3d90af79c6b5c098d7fbc89dad13720b2ea4c446eee88807a07e1",
+      "type_alpha_u_sha256": "ac0ecf6a731fc87b0be723d367020189520bea87060f7efe904edd207db09208",
+      "level_params": [],
+      "transitive_decls": 1490,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_label": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "ea84c3ca34bfb43fff75db67875ca1b1c5c81d6a7c98302719ca4bab5cd43e3f",
+      "type_alpha_u_sha256": "b82158e1bd0bb3c4dfd55fd40ca01f2e2274a95fbb083bc3e7af3517a2fbdc38",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.slot_mergeOnto_preserves_a11y": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9785933aa45fbe4bd75a457c2cb23d99f3ce7ab41c90f7cd7087d66c918411bf",
+      "type_alpha_u_sha256": "8e5b876db7ae8a80b71beb4def64ff277a7f96ab2c47eb981e59c309eb7378b3",
+      "level_params": [],
+      "transitive_decls": 3743,
+      "used_opaques": [
+        "Lean.opaqueId",
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_disabled": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d044ed73b5add5535eb4605e70b7db0489905540091796d418f5dbe22feebd8c",
+      "type_alpha_u_sha256": "e49a2b4965eb4e6ba02fba1a2e1a6165c891795331fc90d36f1659fd6d6c56ed",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_controls": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "a57f5d2d6ba5a78dcae7c829723b53b043b34a43840b567574be5a761399fac0",
+      "type_alpha_u_sha256": "d8de7776e4b6ac31f8e9ff50d26712eebd8f06d57b2e7f9eab3d7bd4bafd9891",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.slider_clamp_bounds": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "3d34d9b2f04db36e8cbe1893f0029965ade38e7cf8483e3fadf9e1d32c9b2d1f",
+      "type_alpha_u_sha256": "9f7d09c67383291d48d01260cc3888b5c14fbca17108ca4002e02671b5d75d10",
+      "level_params": [],
+      "transitive_decls": 1439,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.Laws.rovingFocus_focusFirst_enabled": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "853c3ecfe21117b451e4a06f16e0d2c248e1ff03c92c4c06c18f6fdd96cee1eb",
+      "type_alpha_u_sha256": "8f8b1a8e2377837c3cfd9c73651d6c23143a4ff7ebd629755e99f8a279dff217",
+      "level_params": [],
+      "transitive_decls": 479,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_key._simp_1_1": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1070e5e5a1cee8edf1008248b9fcc313640c5f2e2360d15348ec6587964a5283",
+      "type_alpha_u_sha256": "c048897d149ed1da432789d3951e1e226d7f2efca29972105dc4f1d766047587",
+      "level_params": [
+        "u_1"
+      ],
+      "transitive_decls": 59,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.presence_unmounting_animEnd_unmounts": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c1d7107ed322c536c5057fb6af5f846ddfb5f44bcf2ae42bb1f40b33dde5ffb9",
+      "type_alpha_u_sha256": "68f96418226f9129dc466c8fbde56e9e43bd05dca33be107ac7e7b81afad4c1c",
+      "level_params": [],
+      "transitive_decls": 52,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_live": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2e08e1cc4435ae7886a4be8170a874d3b05583f3f015f18b269e0ef76d5cdb0d",
+      "type_alpha_u_sha256": "48ca296a094ad897b2fa348da96d55a8d174b1de37803175af2b6d0e7d443c2f",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_role": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "9dd0cdab71914f03e9ae1416b5ec7a019e92211f41036c2bdc885a498df15255",
+      "type_alpha_u_sha256": "c05e9b453f69cbe4cee77b6752ab26a449f048078f9de47a6e9e7f4234d9b55a",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "_private.LakeportPrimitives.Laws.0.LakeportPrimitives.Laws.lookup_attrList_none_of_not_mem": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "66095aea8bf12b7bb7d4398d3ae408a99dbd82bf586c0ee46b4a24ca07b49d94",
+      "type_alpha_u_sha256": "c27e45fb033487e3671ce7882f3a743678491eeb8a0c900796ed3db953e52f19",
+      "level_params": [],
+      "transitive_decls": 452,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_labelledby": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "e44a484761a582b9e26bbcf179e2bfe4e7843c6a85f73f289732e9d9f8bbf171",
+      "type_alpha_u_sha256": "d0ef41cb926a9c5464aae96f83595e911d760174afa353fcfc98eadb2cefde60",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_hidden": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "125ef4163508d7191ba75e52a5acb34412c40a97c7339941fb305957b621674e",
+      "type_alpha_u_sha256": "04d889ea99842e509fe4ed80a7c727a76224a6eb795ad100d93f53b7759c8670",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.focusScope_mount_emits_focus": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "ad223d9c1fe2021b32e916f685df2c9cb135d16a7b3a4e8a0a620f8896ee5ee8",
+      "type_alpha_u_sha256": "d21e892329e12dcefe122f01f1d6f13cffcf989d75a661cd18e05672287ab96f",
+      "level_params": [],
+      "transitive_decls": 429,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_pressed": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "956f61c477aee1d1cba7f9311c3eda493c9fb64416b67735817dff0ec4d3aae9",
+      "type_alpha_u_sha256": "6aa42fe43fbce9707456266fd1518d51225cef32ee77ea59061e97047a5477b0",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.ariaProps_toDataAttrs_no_aria_describedby": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f60bc72a37bb74d3063f889183579ce84d6b85e9493f5e12a0811c460692aa26",
+      "type_alpha_u_sha256": "a08ff7256c8d927e8f91cdd4197949d6b019907da2efcf1816c7f3bd0cd7eb44",
+      "level_params": [],
+      "transitive_decls": 843,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.accordion_single_init_len": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d4627ddee30235ae6dd43dfd93c59f5711ffbe93f211f47c1aca533ce8c82cbc",
+      "type_alpha_u_sha256": "18bcb10b252a71135e6fe6432bce99cd126208206f58f94a5e5fc964fae03f31",
+      "level_params": [],
+      "transitive_decls": 518,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.controllable_update_controlled_preserves": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c02ade6c41ec03f538b3140a23883b32fc4b2d816ce8531114959168171990de",
+      "type_alpha_u_sha256": "005b0188b03286198ab22dfe03de9c201777a3b8beb0e45a5d41521251430d39",
+      "level_params": [],
+      "transitive_decls": 55,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.presence_unmounted_close_idempotent": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "e5b407734c3ae61f82cb549ec64b72dfc19a591360d304884eba0c5206218eec",
+      "type_alpha_u_sha256": "e411f4fdabe9876252ef00eb62e2062ea61e26d877cddd2b47a61597248c9e58",
+      "level_params": [],
+      "transitive_decls": 52,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.Laws.accordion_single_toggle_len": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "6b134c083e419a055632fe9807d1f0be2fd2f3ddf7982e2c44be1892bbf1537e",
+      "type_alpha_u_sha256": "b09fb8cbeb38599b642f17e0ba791b543c7125b79bc354e33244d01e6beb9f78",
+      "level_params": [],
+      "transitive_decls": 1534,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportPrimitives.MenuItemSpec.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "171663f56c609f55ba2016539838456b684d3229598dfed81de174e06c44f721",
+      "type_alpha_u_sha256": "88fecf2d11ccb003b3ba73f478b5804fe6a4d15cbba75ccc5c291f5ecf107165",
+      "level_params": [],
+      "transitive_decls": 340,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "94e1092fd71e7ede723134edecb84f2130769ce024b372611e68421b73877dfe",
+      "type_alpha_u_sha256": "82c7f972dc098e6c733ceea1d6611dce7e7afb44e69e9f40c621fdfd16e62503",
+      "level_params": [],
+      "transitive_decls": 346,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuItemKind.checkbox.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "d134791f42487cb4457631527ed26dee1a996cb207b7c41db9261a160e383a2c",
+      "type_alpha_u_sha256": "d3c915a74dcaf0c67ec0bcd36982a185071bf2a715d7ae619aacb1f6053fbbc9",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuAction.dismiss.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "71f06a2c2deef4a9d04540c02b0309c455f80a690eb08df01ad0ed42f282c316",
+      "type_alpha_u_sha256": "16adcf7010ffb488e373547b1c379059024087c110251eb075ab02eff4e06a60",
+      "level_params": [],
+      "transitive_decls": 358,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuItemKind.submenu.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "b6e7e447e9bb78c0c9c93a6e9bf820be37052a5e44080b51533a217f732549d2",
+      "type_alpha_u_sha256": "a1fc8c2e6a9727772af1bbface641863ca83f1d68a4e31de35247df709fc7830",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuItemKind.radio.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "949be1a2f8c9dae7df9bb92c4a6f98e9806ec0e7e89d8d3cc89abdaf111fff9b",
+      "type_alpha_u_sha256": "15ef8c153e944d049ced6a588d7afbc73100018d93256d330bd2c41b55621b9a",
+      "level_params": [],
+      "transitive_decls": 355,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuAction.openSubmenu.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "4482b43f0b7a25b221068977c1b562d51a1c17e3a748016134ef14224b7e8d05",
+      "type_alpha_u_sha256": "948d0b253f9df77da98fcb8ee38e46eee42e5ae36a3706f01f493a9ddc6509de",
+      "level_params": [],
+      "transitive_decls": 358,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.MenuAction.selectItem.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "57362cb385744477077347eec254096c4ed65bf2d55438bde8fce7eab7a05a85",
+      "type_alpha_u_sha256": "9f9a6b865cc25f96f95e9971807e7b274fe5c375c7fb72f9f6b7a258b0d20cd8",
+      "level_params": [],
+      "transitive_decls": 358,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.PopoverState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f2824c6879e8d67d17770ff1ee8a8d6e572ac7a51c7b6017018a6b20d7a7a715",
+      "type_alpha_u_sha256": "5e9c46a27adb7dff6b8d512a7ebd9b225acebb861dad8ef4f9c98dc34cf0d221",
+      "level_params": [],
+      "transitive_decls": 354,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.HoverPhase.closing.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6887944ec8d0b2ba13a537b22efc298e2356d08fc330f32a91f9bd0b65380e9f",
+      "type_alpha_u_sha256": "a511a44a7b4d1dce1a0901cbd5bda4b0addcece7e0faf984fe045ec1e8cce710",
+      "level_params": [],
+      "transitive_decls": 79,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.TooltipProviderState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "aec7d03d7f46b56af6e5ad2e157c5563bf5893a3435ddedbd519492b731cc5f2",
+      "type_alpha_u_sha256": "7f9852f77524e74e2615307156cb1414064ef740141947eb4868e1acf1d3fd91",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.HoverCardState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "44b85c9f2b49b0503318e5c86ef7e1146227b480d233320b1fde419be7b57bcc",
+      "type_alpha_u_sha256": "9944792b60668f222cd8d49e9bd12b3e752ab3067bb6caaebdc67694253cc7aa",
+      "level_params": [],
+      "transitive_decls": 40,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.HoverPhase.opening.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "07013186850fc165cded68fad1287b18b77c28b9a0fea3db064c0076a5ece4ed",
+      "type_alpha_u_sha256": "5b99f90cbc0c61d92966d6bba4ab9d81007824a13062a0a4ea21da3cabb88919",
+      "level_params": [],
+      "transitive_decls": 79,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.SelectOption.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "730b415bc39277ffe88460bab8396b5fbbbd051bfc44638dc6a24cad0f41b6da",
+      "type_alpha_u_sha256": "40aaadde029aedf179f1ac91c62cfab8a84c013b89734d4131966d38315696d0",
+      "level_params": [],
+      "transitive_decls": 331,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.SelectState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "c34aef0660799ab36f9a160f44cee085efb1ca4834a191f5dd32b71acfc05b62",
+      "type_alpha_u_sha256": "3792ccf455406463f86b7fc91ab63c8aa3ea6edde4bfc1ce25610798dd947123",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.SheetState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1417fabc2b7a907378351655361ee19b2bda487f89219745eceb01b3e449a1db",
+      "type_alpha_u_sha256": "28bd4dbef1c389b0fdd45113ec381699557acf146432e827ece5632053979b77",
+      "level_params": [],
+      "transitive_decls": 359,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.SliderState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8a8a5b12dcde6d9976e1f8509f520d7a0d5907d04e509c532ca89ad242ae7e87",
+      "type_alpha_u_sha256": "7dcb83281e072fe644f3067b2cec7ff95802c0db930a4b96e0810aceac60616a",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ToastVariant.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "32abe2d5cd000cd30df865af830eea1cdb03822db54dc8fd1b0b4c054db61967",
+      "type_alpha_u_sha256": "6f239b667d445b35c5c269cd06c65f7f51c804da373e78c063fcba71147a3fb8",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ToastItem.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "2a9bdac4f1437450f9f5182c29b40326d7b4fe993fac5136d91c258e5398ed79",
+      "type_alpha_u_sha256": "7fa5640b0ff84907b74535114578f9604973803e2cfc798e0879ea18c21a3372",
+      "level_params": [],
+      "transitive_decls": 338,
+      "used_opaques": []
+    },
+    "LakeportPrimitives.ToastQueueState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5abb04fa61b8c1e3eb0418a0686baf7bd6d2aa80101da24652f171a24ce967ba",
+      "type_alpha_u_sha256": "a5a00a888a53532cba4942742bb0883a87fb14567fc2a575bac8b84261f37f29",
+      "level_params": [],
+      "transitive_decls": 340,
+      "used_opaques": []
+    }
+  }
+}
