@@ -1,8 +1,8 @@
 # Current CLI bounded framework acceptance and evidence custody
 
-On 24 November the current observed CLI passed 36 bounded framework cases in
-eight exact filters. This closes their previous older-binary-only scope; it is
-not a full-framework, compiler, native-host, browser or performance acceptance.
+On 24 November the current observed CLI passed 39 framework cases across eleven
+exact filters: the initial 36 bounded cases below plus three follow-up gates. This closes their previous older-binary-only scope; it is
+not a full-framework, native GUI, browser or performance acceptance.
 
 ## Observed binary and source binding
 
@@ -46,6 +46,53 @@ These short single runs are functional evidence, not stable timing measurements.
 
 The other framework filters remain separate: these 36 passes do not inherit
 older scheduler/object-cache results as a new unfiltered current-binary pass.
+
+## Native I/O, native inputs and Binaryen follow-up
+
+The same observed binary passed three additional exact filters at verification
+source `58cafb2c`, each after strict receipt/retained-manifest verification and
+under the same 16 MiB output reservation, locks and resource/RSS/deadline guards.
+No CLI rebuild was performed; compiler and runtime implementation inputs remain
+identical to the original observed receipt.
+
+| Filter | Result | Acceptance JSON SHA-256 |
+| --- | --- | --- |
+| `runtime.cli_io_boundary` | 1/1 PASS | `1dfa0056207a3b8cf1ae2ca56fdae0773870f81dece4e3dcaaba8e5d6293bbbb` |
+| `project.native_inputs` | 1/1 PASS | `683f8ff47ce122a316abd8576bd3fc037d718e906c686acdd80864f2213e8910` |
+| `wasm.split_multi_chunk_binaryen` | 1/1 PASS | `7f662babfe96b2827dc8d4a04df3534c20a3ee0b9164280abe39bbd6f87b59ab` |
+
+Raw evidence directories have those three `current-cli-*` names under the task
+root. Each has isolated summary JSON, command/stdout/stderr, source/tool pins,
+observed binary/receipt identity and acceptance data. The peak observed child
+RSS across these gates was 198.2 MiB, not a product-memory budget.
+
+- **Native CLI I/O:** the current CLI dispatches the committed native harness,
+  which includes actual `cli_ffi.c`, links the pinned Lean shared runtime, and
+  compiles/executes both plain and ASan/UBSan variants. Both logs contain
+  `PASS native CLI IO bounds`. Cases cover embedded-NUL text rejection, HTTP
+  framing/truncation/long inputs, filesystem calls and ZIP metadata corruption,
+  empty deflate data and output-error handling. `detect_leaks=0` is explicit;
+  this is not LSan evidence. Compiler, selected header/runtime and C source
+  hashes plus produced binary hashes are retained, not a hermetic compiler proof.
+- **Native inputs:** executed schema, XML/plist/privacy merging, lockfile, local
+  Maven/AAR resolution and tamper, XCFramework slice/SwiftPM pinning, desktop
+  staging and mock Gradle/SwiftPM delegation fixtures. Optional
+  `LAKEPORT_NATIVE_TEST_ANDROID_SDK` and `LAKEPORT_NATIVE_TEST_GSON` were unset;
+  their real aapt2/upstream Gson branches remain unrun. No native GUI or actual
+  Gradle/SwiftPM platform build is established.
+- **Binaryen:** the actual configured `wasm-as`/`wasm-split` processes run on a
+  tiny synthetic WAT fixture with `BINARYEN_CORES=1`. The CLI checks split
+  artifacts, digest/size/manifest metadata, individual Node `WebAssembly.compile`
+  validation and explicit `--no-split` emission. This does not prove joint
+  instantiation or compiled-Lean application semantics.
+
+The workflow now calls `runtime.cli_io_boundary` after its existing offline
+framework subset and retains its evidence with `always()` artifact upload. Local
+workflow syntax/structure verification and all twelve workflow mutation tests
+pass. Hosted execution of this new step remains pending at this revision.
+
+Eleven other framework cases remain outside this combined 39-case checkpoint;
+prior component runs do not turn this into an unfiltered framework pass.
 
 ## Historical export relocation
 

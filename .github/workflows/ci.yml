@@ -225,6 +225,22 @@ jobs:
           packages/lakeport-cli/bin/lakeport test --framework -k lpcss
           packages/lakeport-cli/bin/lakeport test --framework -k native_inputs
 
+      - name: Execute CLI filesystem HTTP and ZIP bounds (plain and ASan UBSan)
+        id: cli_io_boundary
+        timeout-minutes: 3
+        env:
+          LAKEPORT_TASK_DIR: ${{ runner.temp }}/lakeport-cli-io
+        run: packages/lakeport-cli/bin/lakeport test --framework -k runtime.cli_io_boundary
+
+      - name: Retain CLI I/O boundary evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-io-boundary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lakeport-cli-io/evidence
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Validate storage SQLite wire contract, proofs and real Linux/Wasm engines
         id: storage_sqlite_component
         timeout-minutes: 5

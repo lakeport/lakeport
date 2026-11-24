@@ -87,8 +87,9 @@ production activation; no production runtime bytes changed.
 ## Current CLI bounded regression follow-up
 
 The [current-binary filter acceptance](current-cli-bounded-filter-acceptance.md)
-passes 36 cases across eight bounded CSS/LPCS/TSX, utility, project and pipeline
-filters using observed CLI `caba6ed9`, with strict receipt/input/runtime/retained
+passes 39 cases across eleven exact filters: bounded CSS/LPCS/TSX, utility,
+project/pipeline, native-input fixtures, real Binaryen emission and plain plus
+ASan/UBSan native CLI I/O using observed CLI `caba6ed9`, with strict receipt/input/runtime/retained
 manifest verification. This replaces older-binary-only coverage for those cases;
 it is not a new unfiltered framework pass. A subsequent actual-Lean Linux Node
 replay also passes the split candidate's reader-cancellation revision. The same
