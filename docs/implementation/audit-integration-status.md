@@ -2,7 +2,7 @@
 
 This is an acceptance register for the follow-up work, not a release certificate.
 Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked remote
-`main` is `7c4d9882c39603a8b5b93ae06eac93f67eed2b82`; the original audit baseline
+`main` is `a0be4807104780e6da55ae37eac59356b9d7cecc`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -59,6 +59,21 @@ The corrected eager split remains slower/larger in this one-app loopback setup;
 no automatic progressive activation or performance gain is admitted. Independent
 progressive boundaries, activation proofs and multi-app/device performance remain
 open. Existing historical source/binary receipts keep their own identities.
+
+## Current Linux CLI and live HMR — 24 November
+
+The [current Linux acceptance](current-linux-cli-hmr-acceptance.md) now freshly
+emits four compiled-Lean variants using observed CLI `cdb7833d` and the repaired
+221-module SDK. All six live GTK HMR checks pass, including incompatible refusal,
+newest-only cutover, state/focus/selection preservation, synthetic IME deferral
+and new compiled +5/+2 behavior. A separate full `build linux`, ELF smoke and
+headless render pass; all four Gen1 C units match the live HMR fixture exactly.
+About 977 MiB of exact private SDK duplicates were retired with restoration hashes.
+
+The Apple VM is reachable with Xcode installed, but a new read-only admission
+check reports 13.92 GiB conservative available RAM below the 16 GiB floor. No
+remote compilation or device mutation was attempted. Physical IME/screen readers,
+Apple acceptance and final release/performance remain separate open gates.
 
 ## Current Windows and hosted integration checkpoint
 
