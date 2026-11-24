@@ -86,7 +86,17 @@ async function readBounded(response, limit, signal, exact = null) {
   requireThat(response?.ok, `split fetch failed: ${response?.status ?? 'no response'}`);
   requireThat(response.body && typeof response.body.getReader === 'function', 'split fetch requires a readable body');
   const reader = response.body.getReader(), chunks = [];
-  let length = 0;
+  let length = 0, cancelled = false;
+  const cancelReader = reason => {
+    if (cancelled) return;
+    cancelled = true;
+    // Cancellation closes pending reads synchronously, but transport cleanup
+    // may return a promise that never settles. Do not retain our reader lock
+    // or delay terminal settlement while waiting for that cleanup.
+    try { Promise.resolve(reader.cancel(reason)).catch(() => {}); } catch {}
+  };
+  const onAbort = () => cancelReader(signal.reason);
+  signal?.addEventListener('abort', onAbort, {once: true});
   try {
     while (true) {
       checkAbort(signal);
@@ -104,9 +114,12 @@ async function readBounded(response, limit, signal, exact = null) {
     for (const value of chunks) { bytes.set(value, offset); offset += value.byteLength; }
     return bytes;
   } catch (error) {
-    try { await reader.cancel(error); } catch {}
+    cancelReader(error);
     throw error;
-  } finally { try { reader.releaseLock(); } catch {} }
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    try { reader.releaseLock(); } catch {}
+  }
 }
 
 /** Uses the existing single-terminal factory lifecycle. No monolithic fallback.

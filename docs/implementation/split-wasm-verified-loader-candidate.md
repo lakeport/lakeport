@@ -1,7 +1,7 @@
 # Hash-pinned eager split-loader research candidate
 
-The test-only loader candidate passes 40 controlled admission/lifecycle tests and
-actual compiled-Lean differential gates on Windows/Node and Linux/Node. Production split
+The test-only loader candidate passes 42 local controlled admission/lifecycle tests.
+Its preceding revision passes actual compiled-Lean differential gates on Windows/Node and Linux/Node. Production split
 startup and progressive hydration remain **NOT ACCEPTED**. The candidate lives
 under CLI tests; `boot.mjs`, shipped runtime modules, CLI sources and current
 runtime asset bytes are unchanged. No default or advertised capability is enabled.
@@ -41,13 +41,35 @@ map) are bounded-spike implementation limits, not adopted product/performance bu
 ## Executed controlled and real-Wasm gates
 
 [Controlled tests](../../packages/lakeport-cli/tests/split_wasm_loader_candidate.test.mjs)
-pass 40/40, zero skips, locally and inside the guarded Windows job. Cases include
+passed 40/40, zero skips, locally and inside the guarded Windows job at the original
+candidate revision. The reader-cancellation follow-up below passes 42/42 locally. Cases include
 manifest/artifact pinning, lengths, malformed/duplicate map identities, paths,
 namespace/dependency mismatch, unsupported partitions, route references, incomplete
 table patching, missing/corrupt bytes, pre-abort, late response cancellation,
 abort during compilation, oversized responses and a primary start that calls an
 unpatched placeholder. These use Wasm engine doubles; they do not prove engine
 or compiled-Lean behavior.
+
+### Reader-cancellation follow-up
+
+A new controlled regression failed on the preceding candidate: after aborting a
+supplied fetch response whose body stalled, startup rejected but the body had
+received zero cancellation calls and retained its reader. The reader now listens
+to the hook's abort signal, cancels once, removes its listener and releases its
+lock. It does not await an underlying transport cleanup promise that may never
+settle. This releases the candidate's reader; it cannot force an arbitrary
+transport implementation to release its own resources.
+
+Both external abort and failure of a parallel secondary request now cancel an
+already-reading sibling. The first new case deliberately returns a never-settling
+cleanup promise. Both assert zero compilation/delivery, a single cancellation,
+an unlocked stream and the original failed/aborted terminal state. The full local
+controlled suite passes **42/42, zero skips**, using Node 22.23.4; raw output is
+retained at `split-loader-candidate-20261124/reader-cancellation-tests.log` under
+the disk-backed task root. No compiler, browser or actual-Wasm run was launched
+for this follow-up while local disk was below the build floor. The real-Wasm
+results below retain their preceding source identity; they are not relabeled as
+verification of this reader change. Production loading remains unaccepted.
 
 The [actual harness](../../packages/lakeport-cli/tests/split_wasm_loader_candidate_actual.test.mjs)
 then uses the retained current workspace-board SSG Wasm/factory and unchanged runtime. Windows

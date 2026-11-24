@@ -182,3 +182,50 @@ await test('observable redirects are refused and their bodies cancelled', async 
   const {result} = f.run(); await assert.rejects(result, /redirect refused/);
   assert.equal(cancelled, 1); assert.equal(f.compileCount(), 0);
 });
+
+await test('abort cancels a stalled response reader even when fetch ignores its signal', async () => {
+  const f = fixture(), controller = new AbortController(); f.options.signal = controller.signal;
+  let entered, cancelled = 0, body;
+  const reading = new Promise(resolve => { entered = resolve; });
+  f.options.fetch = async () => {
+    body = new ReadableStream({
+      pull() { entered(); },
+      // A transport's cleanup may itself never settle. Startup must still reject,
+      // and the pending read must be cancelled and its lock released.
+      cancel() { cancelled++; return new Promise(() => {}); },
+    });
+    return new Response(body);
+  };
+  const {h, result} = f.run(); await reading;
+  controller.abort(new Error('cancel stalled reader'));
+  await assert.rejects(result, /cancel stalled reader/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cancelled, 1);
+  assert.equal(body.locked, false);
+  assert.equal(h.state, 'aborted'); assert.equal(h.deliverCount, 0);
+  assert.equal(f.compileCount(), 0);
+});
+
+await test('failed secondary cancels an already-reading sibling without late delivery', async () => {
+  const f = fixture(), originalFetch = f.options.fetch;
+  let entered, cancelled = 0, body;
+  const reading = new Promise(resolve => { entered = resolve; });
+  f.options.fetch = async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === '/wasm/core.wasm') {
+      body = new ReadableStream({pull() { entered(); }, cancel() { cancelled++; }});
+      return new Response(body);
+    }
+    if (path === '/wasm/chunk-deferred.wasm') {
+      await reading;
+      return new Response('missing', {status: 404});
+    }
+    return originalFetch(url, init);
+  };
+  const {h, result} = f.run();
+  await assert.rejects(result, /fetch failed/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cancelled, 1); assert.equal(body.locked, false);
+  assert.equal(h.state, 'failed'); assert.equal(h.deliverCount, 0);
+  assert.equal(f.compileCount(), 0);
+});
