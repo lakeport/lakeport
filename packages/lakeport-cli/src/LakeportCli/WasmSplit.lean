@@ -469,6 +469,23 @@ private def shouldEnableSplitting (routes : Array RouteHydrationEntry) (opts : S
     (routes.filter fun r => !r.staticOnly && r.strategy != "eager").size > 0 ||
     (routes.filter fun r => !r.staticOnly).size > 1
 
+/-- An explicit split request succeeds only when a real split was produced. -/
+def admitSplitOutcome (requested : Option Bool) (produced : Bool) (status : String) : Except String Unit :=
+  if requested == some true && !produced then
+    .error s!"required Wasm split was not produced: {status}"
+  else .ok ()
+
+theorem admitSplitOutcome_required_failure (status : String) :
+    admitSplitOutcome (some true) false status =
+      .error s!"required Wasm split was not produced: {status}" := by rfl
+
+theorem admitSplitOutcome_required_success (status : String) :
+    admitSplitOutcome (some true) true status = .ok () := by rfl
+
+theorem admitSplitOutcome_auto (produced : Bool) (status : String) :
+    admitSplitOutcome none produced status = .ok () := by
+  cases produced <;> rfl
+
 /-- Emit deterministic `dist/web/hydration-manifest.json` and, when code-splitting is enabled and
     Binaryen `wasm-split` is available, execute real Wasm splitting into `wasm/core.wasm` and
     `wasm/chunk-deferred.wasm` with full SHA-256 digests and compressed sizes. -/
@@ -524,6 +541,10 @@ def emitHydrationManifest
           splitStatus := "split-active"
         | .error err =>
           splitStatus := s!"split-failed: {err}"
+
+  match admitSplitOutcome splitOpts.splitOverride splitResOpt.isSome splitStatus with
+  | .error err => return .error err
+  | .ok () => pure ()
 
   let analyzeStructureJson (p : System.FilePath) (sym? : Option System.FilePath) : IO Lean.Json := do
     match ← SizeReport.analyzeWasm p 0 sym? with

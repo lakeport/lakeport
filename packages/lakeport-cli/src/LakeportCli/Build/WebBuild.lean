@@ -1013,7 +1013,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   }
   let hydrationManifestJson ← match ← WasmSplit.emitHydrationManifest dist stNat.app.name mode release linkMods stNat.deps hydRoutes (some symMoved) splitOpts with
     | .ok (_, mj) => pure mj
-    | .error _ => pure .null
+    | .error err => return .error (.toolError s!"hydration manifest failed: {err}")
 
   -- Run Vite-style `optimizeBundle` -> `generateBundle` -> `writeBundle` hooks
   let tBund0 ← Ffi.nowMs
