@@ -1,0 +1,446 @@
+{
+  "package": "lakeport-router",
+  "git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "export_sha256": "32f749d59d2efd64bafe5156ae891606333d5cfe3d68927b33826f5e31e19952",
+  "subjects_count": 42,
+  "subjects": {
+    "LakeportRouter.RouterMsg.navigate.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f1eb7c889f367805bc13a4f6c45c26ee0ba643f90836382200753d749c13c352",
+      "type_alpha_u_sha256": "202fba2b10347dcf0f4fbdbd5957d81a36ff552dc5e2629798d694fda71fdc7e",
+      "level_params": [],
+      "transitive_decls": 329,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.closeSheet_idempotent": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "befe49ea1383bad75ecd1fe2e2ba548b5e04def0bfadc844aec8c2762ed952d6",
+      "type_alpha_u_sha256": "19464a285487e33f15824dbde02f0a4565bcd9cf91e5ccd678a7ea0a5ff0a9de",
+      "level_params": [],
+      "transitive_decls": 332,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.stepBack_openSheet": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "51134f0123e4be0443e536be8c32e1d4129c2ca3537d205bb0e95edbec93f1df",
+      "type_alpha_u_sha256": "8aeccfc85dd9461ed69069703edcf642f5c2fdc4a69927692fe1ec0a85f142b0",
+      "level_params": [],
+      "transitive_decls": 346,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.ofRoot_stepBack": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "28ddad5af8b7ef7a3bf5aca30e432a3cf7f086b4d654bb512d4a9c9e08c7c92b",
+      "type_alpha_u_sha256": "f363376ac2544d313e1dcc7a8c30da2844c588f2f862bc1a3ddd8c53ee5d4364",
+      "level_params": [],
+      "transitive_decls": 346,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.ofRoot_canGoBack": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "cf057f5899f14edc3e8c0ee71f3eb56552c6585702f9dd7c69ba641677ff5b82",
+      "type_alpha_u_sha256": "f539944531cfe8c5005f6cffcfb78ee3553382dd22247c03b8c2f08a5126264b",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.navMeasure_eq_zero_iff": {
+      "axioms": [
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b02cae54cc0361360663b24e5adc00d978200fe0c8db6bbf1de895ddd0f3cbff",
+      "type_alpha_u_sha256": "a907a371b146ecd28785aacbf60b2de15ac3f669ceba60ae666c5893dc2c716c",
+      "level_params": [],
+      "transitive_decls": 417,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.toggleDrawer_involutive": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "35ca586580a867f5fb6028a5a81fd9e3cd5575b29e71490e4586599936a27308",
+      "type_alpha_u_sha256": "8127c735f83211b12110a2ba3b01e2a63147a19d54309b7aaaabad3a4ab789ab",
+      "level_params": [],
+      "transitive_decls": 336,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.switchTab_activeRoute": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "75721fbcf75feb288d3e7beb539317c54d96988c887c9be4dbd80e212c7567be",
+      "type_alpha_u_sha256": "0bf8fb48d24b1dd238a378ae3ac0945b57eaaca6d462a86635aacc790a41c70c",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.ofRoot_navMeasure": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "32df992d426615209a0724835cc733248b65c54900598ee9279f6bed69ca9f77",
+      "type_alpha_u_sha256": "50537b9fa6514b9409736ed271e80936f85551798a54890e4df1045de324d830",
+      "level_params": [],
+      "transitive_decls": 347,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.stepBack_push": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "1f716d1145d52baabaacb42fd7f87740a710b740aa722239990ee8a57244a2f4",
+      "type_alpha_u_sha256": "b5d45c50429b0b577d94d341782629004071c7884f3c607bc431d576d6e3bc42",
+      "level_params": [],
+      "transitive_decls": 346,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.push_canGoBack": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "efad23b88eef36a80501274c340635dbccab6c0b348be928bf8b506b16b8206b",
+      "type_alpha_u_sha256": "9049253287064100bf858244ab8555efe87bc79a52a1937953697f5acff7f0b7",
+      "level_params": [],
+      "transitive_decls": 342,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.openSheet_activeRoute": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "bce13f19f2f28df908ee7ff7412553370e138178e27d4a76c173ff7b0b93fc68",
+      "type_alpha_u_sha256": "ba4f4cb560154bd1dbd3f020f081fb857bde2253313956056114474191d066c5",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.ofRoot_activeRoute": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "2a62d59270d4639069c1904bb3aae5dee5d723494f72368c78d48641f4061c85",
+      "type_alpha_u_sha256": "8c99dd3367f2bac5567c5dc4cd34ef46aa16d26cf5c139e291bb3ab7dc33fd17",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.openSheet_canGoBack": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7487c93d098e0e1ed72a9658514a7716b1c07f9a3e4610caeb3f35676bdd8977",
+      "type_alpha_u_sha256": "d94ca114be342a3251cb9e1c73f6f647479c3c51be2045c492b88934485733e1",
+      "level_params": [],
+      "transitive_decls": 342,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.switchTab_navMeasure": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "0b065053af40b11befb8f4dc65bf7066310c647f47839a9d2aea0f6cc7aa0739",
+      "type_alpha_u_sha256": "7e8fa044642765044a4c2de12de184ca562df4c21bdc8d15a5e1b3a24acfc2e2",
+      "level_params": [],
+      "transitive_decls": 347,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.push_activeRoute": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "3548cb28bd8dd89d7ddf53fb5a6a77271c36481eaf79d4ba3d13194afbb84783",
+      "type_alpha_u_sha256": "ab3189bc34f694ced4850a58a03f970a52974ebe6a73c5c6514ac28060ccd3c6",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.push_stackTop": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8a217db9f451acc16609dbc5e2ef3127da5c7a0d9ac18b5887afcf27bf4b790e",
+      "type_alpha_u_sha256": "d2fd379856c980b88787ad3da6acbf8ea18bea19b12e41b42fcaf60461e1c700",
+      "level_params": [],
+      "transitive_decls": 335,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.push_stackDepth": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "d789001ec930c483fc5f5e878d919b08f41d3a7954a22a9f50b40136e11ad047",
+      "type_alpha_u_sha256": "b26af709a93a98d1f59c0813f40d69e4c6f60ea544d3f82a5976b844bf272b47",
+      "level_params": [],
+      "transitive_decls": 1378,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.RouterState.switchTab_idempotent": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "a1815cca2762bb37ae1df7959758f9ceeba838af046278a38ba9b6ca67726960",
+      "type_alpha_u_sha256": "57050bb78fc3b0cf14108aa508b55d8e081e81481732524d8b57e2acacfd9942",
+      "level_params": [],
+      "transitive_decls": 329,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.applyBack_ofRoot": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "44ec8510f50399afaccf5cc6b95d62f5a6ac3594a6de6d6a1b810217f4997d92",
+      "type_alpha_u_sha256": "1f093ac569051a48dfa369ad392f41fcf9ceba310002f769f16898323bfd96d5",
+      "level_params": [],
+      "transitive_decls": 349,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.activeLocation_navigateLocation": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "67f081657826ea722defcb2d5566e6c1b6d3ca76f4839580a6f6c65d55811b68",
+      "type_alpha_u_sha256": "c315d6f722b5328257e3cde4e770227d784480ebde2146829a0bf89a77e38e38",
+      "level_params": [],
+      "transitive_decls": 370,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.activeLocation_push": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "5c7ea9a2297f703b546f6c071259b4707f577ff6e24beab65444256007f3762f",
+      "type_alpha_u_sha256": "23aa15642dc98cc3888267c71acbdae9ac64651d76741bbe5136fb9ca3b773be",
+      "level_params": [],
+      "transitive_decls": 339,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.ofRoot_stackTop": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "076305463964251cab04f629e4db8f8ec2e739a093e514815c32954ae6dcdaf1",
+      "type_alpha_u_sha256": "073c514d8a3c394adeed80019d7cb93362c07c47f79816180c4177c54cb1e19f",
+      "level_params": [],
+      "transitive_decls": 335,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.ofRoot_stackDepth": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "6347f755508947cab37cb9cd3d37e9e24e30474816abc282a1c7c4ded6dca364",
+      "type_alpha_u_sha256": "b85958bd28f909eeee5f531156a1f2c3573ddedfea8a0630d123dcad3a55be8b",
+      "level_params": [],
+      "transitive_decls": 333,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.switchTab_canGoBack": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "f359f5c91c7e683fda5b96815950faafa866a525eaf4d7412bf8c0029535757a",
+      "type_alpha_u_sha256": "3de149468425245f583f420078857c035b9b8537d99c4286a6ce3d26f37dcf58",
+      "level_params": [],
+      "transitive_decls": 341,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.stepBack_decreases": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "b16d47b9f5602b16842ac88d053dfa47599fb5d9cbc66404fcde7d884862dd4b",
+      "type_alpha_u_sha256": "cad6440b5d2b326028b6b7f498afbc09237125d059a3257fac715146d05d8db5",
+      "level_params": [],
+      "transitive_decls": 1385,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.Presentation.ofNat_ctorIdx": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "8c2c7206b7b91c845dcfe0c10c587d388c4d56baef21daa5b9a80280abe255aa",
+      "type_alpha_u_sha256": "09f90b2014b676949988311ec1d53d7650389c9b96efcd995788a295812c61b2",
+      "level_params": [],
+      "transitive_decls": 35,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "95db1da88008148b6cc3b78b571d752dd1bd9331ec1a2160b885557aef43ad7b",
+      "type_alpha_u_sha256": "9379504ebd7eef693842e47944354acc78d655e83a8f1cc8f8ef8d9a476fa54e",
+      "level_params": [],
+      "transitive_decls": 335,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.canGoBack_eq_isSome": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7bf245df83b105f00ab130437f75a5719bf88ce5e383dc09e7bf56c5ef70efde",
+      "type_alpha_u_sha256": "b3250844bb9aafa725dfd9f170f2c7477848d48ad73e0aa900b7d2b21fa0189a",
+      "level_params": [],
+      "transitive_decls": 353,
+      "used_opaques": []
+    },
+    "LakeportRouter.RouterState.activeRoute_navigateRoute": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "4322ab92c34a461d18a3b5655b98bdd4a624838dac2eef84894025c979a67cd3",
+      "type_alpha_u_sha256": "d3bff1d350b261ecde8ba19875e1bacdf480c6e55f66673a2107f97ca7329191",
+      "level_params": [],
+      "transitive_decls": 351,
+      "used_opaques": []
+    },
+    "LakeportRouter.UrlCodec.parseUrl_formatUrl": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "2937b928bbfd10b4a34313b45d2f2d080d753ad682fb46ac2e240805ce873d52",
+      "type_alpha_u_sha256": "18c2269637513ef19d27c5d6b652b4fc397d3100af2ed7e1414361d567ae3e76",
+      "level_params": [],
+      "transitive_decls": 3472,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.Location.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "9ada81867b1b99d04dcee9f984787c7b65c3650abb1806cc3f92a1e101647c4f",
+      "type_alpha_u_sha256": "21476adf95c97f2f9a96b6880e2a2b665b603b3cff2c49cea9c905de1f3a6290",
+      "level_params": [],
+      "transitive_decls": 333,
+      "used_opaques": []
+    },
+    "LakeportRouter.charDigit?_digitChar": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "5c2c606eb9381e6f6af92405c207157fcd29dd1a8a03ca7b3ef657f32fcc18a8",
+      "type_alpha_u_sha256": "d2a9eb3c05c798a29ade957703e8bbc2557fbde859b43bebf2ff458fbef6441d",
+      "level_params": [],
+      "transitive_decls": 1421,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.parseDigitsAcc_natToDigitsPos": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f1ab8b2c8d89250b9eae002b69279186bd8695638dc43ffb60d8363881e1cc73",
+      "type_alpha_u_sha256": "4341aa5c32ef6e5b059df1a9faf32bed1a771848d0fe9eab711310909b14d476",
+      "level_params": [],
+      "transitive_decls": 1524,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.UrlCodec.parseUrl_route": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "928e493754f962f442853544b5b88eb13615c84220139dfaf4ec536daed1e13e",
+      "type_alpha_u_sha256": "69d052f3e6dd607859cfc0bb7b745efb7404f5c7b4d47806b2030f09ebcd124d",
+      "level_params": [],
+      "transitive_decls": 3453,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.natToDigitsPos_ne_nil": {
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "1622e29af9adc9b06f04d8464646305fc89f468db9e8c1b628d302cf0f12afff",
+      "type_alpha_u_sha256": "354a75e4b4e2149f342da157f4b7554154c0584eba2a5c4b4ccd5b339a9e1ef9",
+      "level_params": [],
+      "transitive_decls": 1499,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.decodeNatSeg_encodeNatSeg": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "65ef82954358386abda91bcd7327cf5e13b58964f764ca3bd14a51eefceb463c",
+      "type_alpha_u_sha256": "351970bdc0d5febe56594dfc6c7ab9b66655d1a7751b977012c7c41ced6f2b47",
+      "level_params": [],
+      "transitive_decls": 3484,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.UrlCodec.parseUrl_suffixes": {
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "extra_axioms": [],
+      "type_sha256": "f8b4525d47dda7ac2f558399f52b990db413fabb01aaccc2febf28cbda19b7ae",
+      "type_alpha_u_sha256": "7c06ce4b655a43c550c8d6a53688491935b969576294031ce02e30c6cd82a6bf",
+      "level_params": [],
+      "transitive_decls": 3454,
+      "used_opaques": [
+        "String.Internal.append"
+      ]
+    },
+    "LakeportRouter.parseDigitsAcc_append": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "4f8f4682d744bea2673257b2a4e8fa71fffde16da0daf77f2364902434f052a6",
+      "type_alpha_u_sha256": "84bf4df94141495bbf6eb6d76d525b851c909074379fda1a08f34350f6cda979",
+      "level_params": [],
+      "transitive_decls": 217,
+      "used_opaques": []
+    },
+    "_private.LakeportRouter.Url.0.PSigma.casesOn._arg_pusher": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "133f61e5cf8f0273b46589f517a210d76a4fef5091094a548b4f77431860ff2f",
+      "type_alpha_u_sha256": "9af08d89c9341878df11f65bd6a952598b34200b02ac4ff924eff9dd2e4b2b91",
+      "level_params": [
+        "u_1",
+        "u",
+        "v",
+        "u._@._hyg.2",
+        "v._@._hyg.3"
+      ],
+      "transitive_decls": 7,
+      "used_opaques": []
+    },
+    "LakeportRouter.UrlCodec.mk.inj": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "7a91594da1b6b2c7053419c379ece22d5724b8feccb8f1aa833b6b0b208f5302",
+      "type_alpha_u_sha256": "5312539ac668c85350cd3fc45044c4862926c61baebdfc18de01b54645bfb8e8",
+      "level_params": [],
+      "transitive_decls": 333,
+      "used_opaques": []
+    },
+    "LakeportRouter.LawfulUrlCodec.ofSegments_toSegments": {
+      "axioms": [],
+      "extra_axioms": [],
+      "type_sha256": "134aff2e6644e534e1112b13bc14adb231112e4d528f3cd6b63b2eb480617526",
+      "type_alpha_u_sha256": "95aad04f84076e1b0af6658d72a9f39c4429507e39ca9e2938e40d5648de5f19",
+      "level_params": [],
+      "transitive_decls": 330,
+      "used_opaques": []
+    }
+  }
+}

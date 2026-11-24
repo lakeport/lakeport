@@ -1,0 +1,33 @@
+[
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/evidence/packages/lakeport-effects.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": false,
+    "source_and_metadata_ok": false,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 5,
+    "kernels_total": 6,
+    "error_count": 1,
+    "errors": [
+      {
+        "code": "KERNEL_REJECTED",
+        "detail": "nanoda_bin: status=checker_limit_stack_overflow, rc=-6, killed=None"
+      }
+    ],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/evidence/packages/lakeport-router.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  }
+]

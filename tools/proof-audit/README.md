@@ -32,6 +32,12 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
 6. [`run_canaries.py`](run_canaries.py) — Runs 10 rejecting canaries (`stale_export`, `wrong_subject`, `tampered_manifest`, `forbidden_axiom_sorry`, `forbidden_axiom_custom`, `sandbox_fail_closed`, `transitive_import_stale`, `malformed_corrupt_export`, `pruned_export_not_pass`, `initializer_load_exts_boundary`) in an isolated scratch directory and records structured evidence in `canaries.json`. The sandbox-refusal canary substitutes an unavailable capability probe while exercising the real admission guard, forbids child compiler/checker launches, and uses its own cache/evidence paths. This makes the negative test portable to hosts where `bwrap` works; it does not establish actual sandbox execution, which requires separate host receipts.
 7. [`summarize.py`](summarize.py) — Aggregates receipts into `<evidence-dir>/audit-summary.json` with a complete `SHA-256` receipt index, explicit `coverage_scope` and `checker_limits` accounting, and optional `--historical-dir` reconciliation that tags unchanged historical receipts without ever renaming them as current.
 
+## Package coverage interpretation
+
+`lakeport-cli` package replay deliberately selects only `LakeportCli.Build.LeanScheduler`. Its receipt reports every excluded CLI library module and the excluded static theorem count; it does not establish full CLI coverage. The `initializer_semantics` bundle is a separate selection, and theorem-bearing modules outside both selections (including `LakeportCli.WasmSplit`) still require their own replay. Static counts locate proof declarations; they do not establish successful elaboration or independent replay.
+
+A historical receipt with missing transitive bindings or a pruned export remains historical evidence. Do not relabel it as currently verified. Retain exports with `--keep-all-exports` when producing new independently verifiable package evidence.
+
 ## Usage
 
 ```bash

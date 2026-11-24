@@ -1,0 +1,331 @@
+{
+  "scope": "20 top-level historical package receipts only; excludes newer bundle/delta directories",
+  "command": "python3 tools/proof-audit/verify_receipt.py --require-transitive-sources <receipt>",
+  "receipts_checked": 20,
+  "verified_current": 0,
+  "error_occurrences": {
+    "MISSING_TRANSITIVE_SOURCE_BINDING": 19,
+    "MISSING_EXPORT_FILE": 19,
+    "KERNEL_REJECTED": 5,
+    "STALE_SOURCE_SHA256": 6
+  },
+  "interpretation": "Missing source bindings and exports prevent current admission. Recorded checker rejection is a historical checker outcome, not a newly executed logical counterexample. Newer renderer/initializer bundle receipts are outside this selection.",
+  "receipts": [
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-desktop.json",
+      "package": "lakeport-desktop",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-memo.json",
+      "package": "lakeport-memo",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_memo.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-core.json",
+      "package": "lakeport-core",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_core.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-data-codec.json",
+      "package": "lakeport-data-codec",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "KERNEL_REJECTED",
+          "detail": "nanoda_bin: status=rejected, rc=-6, killed=None"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_data_codec.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-style.json",
+      "package": "lakeport-style",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "KERNEL_REJECTED",
+          "detail": "nanoda_bin: status=rejected, rc=-6, killed=None"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_style.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-app.json",
+      "package": "lakeport-app",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_app.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-json.json",
+      "package": "lakeport-json",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_json.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-app-memo.json",
+      "package": "lakeport-app-memo",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_app_memo.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-view.json",
+      "package": "lakeport-view",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_view.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-producer.json",
+      "package": "lakeport-producer",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_producer.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-host.json",
+      "package": "lakeport-host",
+      "errors": [
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "packages/lakeport-host/LakeportHost/Renderer/CompleteDiff.lean: receipt=36956f55937b4564842f6bac9d5fcb1e98895351ea764e58fa88150c54fb3c1d, disk=6cb3940bc78974af42a8fc785804f9d6010e25bd00b72372ecec43ce987e173a"
+        },
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "packages/lakeport-host/LakeportHost/Renderer/Diff/FastPlacementProof.lean: receipt=bdd0cb1c4f42e29abe4dcc43bd28c1968527b4e8d378c3537dd3694684391c0d, disk=056123bf0a02cc38361ff09eb5d647b109ac353b8d3c427ce4d28408809754ea"
+        },
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "packages/lakeport-host/LakeportHost/Renderer/Diff/Forest.lean: receipt=adf3840ae8d5b2b091b04f324671818f9f94ff9ff6b3b3b0bb5a78d507ab56c7, disk=222c7c9bda2555ff511cbcf242bc76934c02a130afb15f282e017d20cd9d07d5"
+        },
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "packages/lakeport-host/LakeportHost/Renderer/Diff/RemoveCreate.lean: receipt=d8e3beb244a6ca319d557f22ce78265d514b54265c3a40a627e48d6d17b07708, disk=2d4a4ad9e7aca29a404d9ade74b28bd349d7543f88ddc7788346a71b8787b688"
+        },
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "packages/lakeport-host/LakeportHost/Renderer/Operations.lean: receipt=81afb9ab0f30eb881961422219813046f15f12da7882b71f1eebcfd7df31a076, disk=b577929b7b97accb77a3ae207386022f0180034b1fb3e3ca6ceaacdfbc6eea26"
+        },
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_host.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-command-bytes.json",
+      "package": "lakeport-command-bytes",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "KERNEL_REJECTED",
+          "detail": "nanoda_bin: status=rejected, rc=-6, killed=None"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_command_bytes.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-xml.json",
+      "package": "lakeport-xml",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_xml.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-cli.json",
+      "package": "lakeport-cli",
+      "errors": [
+        {
+          "code": "STALE_SOURCE_SHA256",
+          "detail": "packages/lakeport-cli/src/LakeportCli/Build/LeanScheduler.lean: receipt=1bd2f72b4d4f3de198b32512fa16712488e103de626e1abde2add1d98d70df1f, disk=2b0b4a2413dc8a1db6284cdbd54fc11e2890a105ea53074ca3526d7141d437c1"
+        },
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_cli.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-context-display.json",
+      "package": "lakeport-context-display",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_context_display.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-context.json",
+      "package": "lakeport-context",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_context.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-signals.json",
+      "package": "lakeport-signals",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_signals.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-web.json",
+      "package": "lakeport-web",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "KERNEL_REJECTED",
+          "detail": "lean4lean: status=rejected, rc=1, killed=None"
+        },
+        {
+          "code": "KERNEL_REJECTED",
+          "detail": "nanoda_bin: status=rejected, rc=-6, killed=None"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_web.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/packages/lakeport-codec.json",
+      "package": "lakeport-codec",
+      "errors": [
+        {
+          "code": "MISSING_TRANSITIVE_SOURCE_BINDING",
+          "detail": "receipt lacks transitive_source_files closure"
+        },
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/proof-audit/exports/pkg_lakeport_codec.ndjson"
+        }
+      ]
+    },
+    {
+      "path": "tools/proof-audit/evidence/storage-delta-c7268ef6/packages/lakeport-plugin-storage.json",
+      "package": "lakeport-plugin-storage",
+      "errors": [
+        {
+          "code": "MISSING_EXPORT_FILE",
+          "detail": "/home/ubuntu/.cache/lakeport/tasks/renderer-221-replay-20261123/storage-audit-cache/exports/pkg_lakeport_plugin_storage.ndjson"
+        }
+      ]
+    }
+  ]
+}
