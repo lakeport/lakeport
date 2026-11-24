@@ -41,6 +41,19 @@ A subsequent archive-retention transfer continued after a failed disk precheck;
 the linked acceptance note records this resource-policy violation and verified
 remote retention/local duplicate cleanup separately from passing compiler runs.
 
+## Initializer independent replay checkpoint — 24 November
+
+The [independent initializer replay](initializer-independent-kernel-replay.md)
+passes all 201 inspected non-helper subjects across seven production modules in
+six kernels, with four transitive repository source dependencies. The retained
+37 MB export and bundle pass transitive-source/export re-verification. Two prior
+disk-guard halts remain recorded; the final stage reused the verified export and
+ran all six checkers. Required sandbox verification still fails closed on this
+host. Verified owned cleanup/remote relocation recovered local space without
+rewriting historical receipts; restoration journals are required before old replay.
+This closes the named initializer logical replay gate, not C/compiler/IO trust,
+production split loading, current Apple host or final delivery/performance gates.
+
 ## Historical component evidence and promotion boundaries
 
 | Work | What the receipts establish | Remaining acceptance gate |
