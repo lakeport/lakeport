@@ -28,6 +28,22 @@ descriptions below describe their own point in the audit.
 | Initializer object metadata | The [metadata inspector acceptance](initializer-object-metadata-acceptance.md) passes all 442 current SDK objects, thirteen fixture-object cases, malformed-input controls and three actual guard proofs. Real ELF/Wasm constructor metadata and a renamed typed ELF constructor are refused. | Object decoding is not fully proved; six-kernel replay, receipt/production integration, other targets and full CLI admission remain open. |
 | Linux password lifecycle and IME/HMR | The [compiled lifecycle wave](linux-password-lifecycle-ime-hmr-acceptance.md) retains its sanitizer/HMR evidence. The [current repaired-SDK consumer](current-linux-sdk-consumer-acceptance.md) now passes fresh GTK host/shared-C compilation, headless startup, all eight in-process checks and live X11/AT-SPI2 conformance with the insertion/detach SDK. | Generated fixture C is explicitly reused; current CLI native emission, current-SDK positive HMR, physical IME and spoken Orca remain separate gates. Windows current-SDK component acceptance is recorded below; Apple remains open. |
 
+## Verified eager split startup — 24 November
+
+The [final local acceptance](verified-eager-split-startup-acceptance.md) binds
+observed CLI `856b937a` to source `9a1a4a68`, exact runtime inputs and the current
+221-module SDK. Four-route split SSG, two actual Node tests and eleven Chromium
+checks pass, including the unchanged emitted page with shipped runtime files and
+zero monolithic Wasm requests. Old/new CLI/frontend compatibility and automatic
+ordinary startup pass real compiled-Lean counter checks. The factory and complete
+initialization closure are hash-pinned; both partitions install eagerly.
+
+This supersedes the historical production-execution gap above for explicit split
+requests. It does not establish progressive loading, general semantic equivalence,
+other-browser/host acceptance, latency gains or final delivery. The same note
+records resource halts, intermediate identities, skipped optional probes and the
+7.5 GiB obsolete compiler-output retirement without rewriting old receipts.
+
 ## Current Windows and hosted integration checkpoint
 
 The [current repaired-SDK Windows component](current-windows-sdk-consumer-acceptance.md)
