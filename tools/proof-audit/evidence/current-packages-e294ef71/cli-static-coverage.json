@@ -1,0 +1,38 @@
+{
+  "scope": "static inventory only, not proof replay",
+  "theorem_bearing_library_modules": [
+    {
+      "module": "LakeportCli.Build.LeanScheduler",
+      "static_theorems": 72
+    },
+    {
+      "module": "LakeportCli.InitCParser",
+      "static_theorems": 2
+    },
+    {
+      "module": "LakeportCli.InitObjectAudit",
+      "static_theorems": 3
+    },
+    {
+      "module": "LakeportCli.InitSemanticPlanner",
+      "static_theorems": 13
+    },
+    {
+      "module": "LakeportCli.InitSemanticSpec",
+      "static_theorems": 48
+    },
+    {
+      "module": "LakeportCli.NativeOpt",
+      "static_theorems": 2
+    },
+    {
+      "module": "LakeportCli.WasmCache",
+      "static_theorems": 33
+    },
+    {
+      "module": "LakeportCli.WasmSplit",
+      "static_theorems": 4
+    }
+  ],
+  "excluded_from_scheduler_package_scope": 105
+}

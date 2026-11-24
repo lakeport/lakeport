@@ -1548,7 +1548,10 @@ class ProofAuditor:
         if pkg_name == "lakeport-cli":
             return (
                 "selected_proof_module_only",
-                "Only pure proof module `LakeportCli.Build.LeanScheduler` compiled/replayed; remaining CLI application modules (0 static theorems) intentionally excluded from pure proof audit.",
+                f"Only `LakeportCli.Build.LeanScheduler` compiled/replayed in this package scope; "
+                f"{sum(f.get('theorems_total', 0) for f in lib_files if f['module'] != 'LakeportCli.Build.LeanScheduler')} "
+                "static theorem declarations in other CLI library modules are excluded. "
+                "Separate bundle receipts must be verified independently; this is not full CLI proof coverage.",
             )
         if not lib_files:
             return (
@@ -1578,9 +1581,9 @@ class ProofAuditor:
         ]
         coverage_scope, coverage_note = self._package_coverage_scope(pkg_name, lib_files, p)
         target_mods = [f["module"] for f in lib_files]
-        skipped_non_theorem_cli_mods: list[str] = []
+        excluded_cli_mods: list[str] = []
         if pkg_name == "lakeport-cli":
-            skipped_non_theorem_cli_mods = [
+            excluded_cli_mods = [
                 f["module"] for f in lib_files if f["module"] != "LakeportCli.Build.LeanScheduler"
             ]
             target_mods = ["LakeportCli.Build.LeanScheduler"]
@@ -1758,7 +1761,11 @@ class ProofAuditor:
             "modules_targeted": len(target_mods),
             "modules_compiled_ok": len(compiled_target_mods),
             "modules_failed": failed_mods,
-            "skipped_non_theorem_cli_modules_count": len(skipped_non_theorem_cli_mods),
+            "excluded_cli_modules_count": len(excluded_cli_mods),
+            "excluded_cli_modules": excluded_cli_mods,
+            "excluded_cli_static_theorems_inventory": sum(
+                f.get("theorems_total", 0) for f in lib_files if f["module"] in excluded_cli_mods
+            ),
             "static_declared_theorems_inventory": static_target_thms,
             "elaborated_theorem_infos_total": total_elaborated_thm_infos,
             "non_helper_theorems_total": len(all_non_helper_thms),

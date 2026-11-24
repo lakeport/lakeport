@@ -561,3 +561,8 @@ Its SHA-bound candidate remains unapplied; fresh six-kernel, coherent SDK, codeg
 and unchanged linked-Wasm stress gates remain required. [Terminal source-restored
 checkout retirement](restored-wave-source-retirement.md) preserves complete Git
 source and task artifacts while recovering the next wave's resource margin.
+
+
+## Current package proof coverage follow-up (24 November 2026)
+
+The [current package coverage wave](current-package-proof-coverage.md) corrects the CLI Scheduler-only scope claim: 105 static theorem declarations lie outside that package selection, and separate bundle receipts do not imply complete CLI coverage. Fresh Router library replay passes six kernels on 42 subjects and strict offline source/export verification. Fresh Effects replay covers 185 subjects but remains incomplete at five kernels because Nanoda overflows its stack; the combined run exits 1. Historical receipts remain unchanged. Full package coverage and runtime acceptance remain separate open gates.

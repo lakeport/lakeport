@@ -1,0 +1,21 @@
+{
+  "schema": "lakeport.current-package-proof-wave/1",
+  "source_git_head": "e294ef71ac8565d5959702c8b9bfbb6adac15711",
+  "inventory_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/evidence/inventory.json",
+  "inventory_sha256": "3e28fcffcac8a33850594c20813cd8b47eadcf86a388b77faf18858d6d8a9ce6",
+  "source_manifest_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/evidence/source-manifest.json",
+  "source_manifest_sha256": "b82752ac40b4bb86399649ed4470eb780313a2a7da940144d3af10c6168d37ab",
+  "task_root": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124",
+  "cache_cap_bytes": 2147483648,
+  "historical_receipts_modified": false,
+  "files": {
+    "run-result.json": "61ea9682393b4a868ebeb6acf0d175c62300727fbb010aed53be78c7a0d00b3d",
+    "cli-static-coverage.json": "b6d30ca3fab072d5a0141961db1b08864354cb36aa8475951b53a960f605eff4",
+    "verification-summary.json": "66f159708d34ed32c8d3d28b54d6ef2ec549fc0c1c3c09a5cac149b711f7a433",
+    "historical-package-coverage-summary.json": "d3000f9a741d4f7980b2a1578b03352efc7539f613d7f9d6fe62ef63584d195f",
+    "packages/lakeport-effects.json": "1f749dcc50988d5f20a710a80f0ba945ef8e59a106cf95484581742d05683bbf",
+    "packages/lakeport-router.subjects.json": "47d8ff0678dd8a0f85cb7c0b0bd0b066d15ac9bbd6bcfb5ca7498b422eb136a6",
+    "packages/lakeport-router.json": "1cfec6e7bf79113bfac583e9fbad24a38e8a11a5c5a3dfe0e533f7408be3bef1",
+    "packages/lakeport-effects.subjects.json": "d0639d816cb071683968112a558bf524e88fddec5ee4ccee8ee370708f5db323"
+  }
+}
