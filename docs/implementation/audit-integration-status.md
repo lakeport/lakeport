@@ -2,7 +2,7 @@
 
 This is an acceptance register for the follow-up work, not a release certificate.
 Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked remote
-`main` is `2e37827d9f8044e387f6315320fe40a2851681df`; the original audit baseline
+`main` is `9d7a408cdcc1a467f602f482fb9c5906bb4ab41c`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -37,6 +37,10 @@ checks pass, including the unchanged emitted page with shipped runtime files and
 zero monolithic Wasm requests. Old/new CLI/frontend compatibility and automatic
 ordinary startup pass real compiled-Lean counter checks. The factory and complete
 initialization closure are hash-pinned; both partitions install eagerly.
+
+PR 9 merged as `9d7a408c`, with the exact tested tree. The subsequent
+[Firefox acceptance](firefox-verified-split-startup-acceptance.md) passes 8/8
+real Gecko checks, including stalled-secondary cancellation before navigation.
 
 This supersedes the historical production-execution gap above for explicit split
 requests. It does not establish progressive loading, general semantic equivalence,

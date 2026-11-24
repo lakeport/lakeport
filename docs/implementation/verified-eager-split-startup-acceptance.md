@@ -146,3 +146,7 @@ statistical startup/byte measurements, current Apple repaired-SDK acceptance and
 release delivery. Local success is not a green hosted CI result. GitHub's most
 recent jobs were refused before startup by its payment/spending-limit gate; no
 rerun, billing change or paid provisioning is part of this acceptance.
+
+## Firefox follow-up
+
+The [Firefox acceptance](firefox-verified-split-startup-acceptance.md) subsequently passes eight real Gecko checks, including emitted-page auto-start, five-state equivalence, six failure cases and actual stalled-secondary cancellation. It closes the bounded Firefox gate listed above; progressive loading and WebKit remain open.

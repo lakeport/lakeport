@@ -30,6 +30,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -75,7 +76,10 @@ function getDiskBackedTempRoot() {
     || process.env.TMPDIR
     || join(process.env.XDG_CACHE_HOME || join(process.env.HOME || '.', '.cache'), 'lakeport/tasks/web-browser-test');
   const resolved = resolve(base);
-  if (resolved === '/dev/shm' || resolved.startsWith('/dev/shm/')) {
+  let parent = resolved;
+  while (!existsSync(parent)) parent = dirname(parent);
+  const canonical = realpathSync(parent);
+  if (resolved === '/dev/shm' || resolved.startsWith('/dev/shm/') || canonical === '/dev/shm' || canonical.startsWith('/dev/shm/')) {
     throw new Error(`Refusing to place Firefox profile under /dev/shm (${resolved})`);
   }
   mkdirSync(resolved, { recursive: true });
@@ -215,13 +219,34 @@ describe('[real Firefox Nightly (Gecko) + compiled Lean Wasm + HTTP via WebDrive
   let browser;
   let tmpRoot;
   let profileDir;
+  const splitDir = process.env.LAKEPORT_SPLIT_WASM_DIST;
+  const requireSplit = process.env.LAKEPORT_REQUIRE_VERIFIED_SPLIT === '1';
+  let splitManifest, splitDescriptor, splitHtml;
+  const splitFiles = new Map();
+  let splitFault = 'valid', useShippedRuntime = false;
+  let splitRequests = [];
+  const stalledResponses = new Set();
 
   before(async () => {
+    if (requireSplit && !splitDir) throw new Error('required emitted split fixture missing');
     if (!firefoxBin || (!keyedWasmDir && !boardWasmDir)) return;
     const keyedJs = keyedWasmDir ? readFileSync(join(keyedWasmDir, 'app_lp2.js'), 'utf8') : null;
     const keyedWasm = keyedWasmDir ? readFileSync(join(keyedWasmDir, 'app_lp2.wasm')) : null;
     const boardJs = boardWasmDir ? readFileSync(join(boardWasmDir, 'app_lp2.js'), 'utf8') : null;
     const boardWasm = boardWasmDir ? readFileSync(join(boardWasmDir, 'app_lp2.wasm')) : null;
+
+    if (splitDir) {
+      splitHtml = readFileSync(join(splitDir, 'index.html'), 'utf8');
+      splitDescriptor = JSON.parse(splitHtml.match(/id="lakeport-config"[^>]*>(.*?)<\/script>/s)[1]).splitStartup;
+      assert(splitDescriptor, 'split fixture must contain an emitted startup descriptor');
+      const bytes = readFileSync(join(splitDir, splitDescriptor.url));
+      splitManifest = JSON.parse(bytes);
+      splitFiles.set(splitDescriptor.url, bytes);
+      for (const path of [splitManifest.core_chunk.js, splitManifest.core_chunk.wasm,
+        splitManifest.deferred_chunks[0].wasm, splitManifest.deferred_chunks[0].placeholder_map]) {
+        splitFiles.set(path, readFileSync(join(splitDir, path)));
+      }
+    }
 
     const keyedHtml = (disableMoveBefore) => `<!doctype html>
 <html lang="en">
@@ -389,9 +414,43 @@ describe('[real Firefox Nightly (Gecko) + compiled Lean Wasm + HTTP via WebDrive
 
     server = createServer((req, res) => {
       const p = new URL(req.url, 'http://127.0.0.1').pathname;
+      splitRequests.push(p);
+      if (p === '/split/emitted' && splitHtml) {
+        res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+        res.end(splitHtml); return;
+      }
+      if (p === '/split/manual' || p === '/split/csp-block') {
+        res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'" +
+            (p === '/split/csp-block' ? '' : ' blob:') + "; style-src 'self' 'unsafe-inline'"});
+        res.end('<!doctype html><html><body><div id="lakeport-root"></div><div id="lakeport-status"></div></body></html>'); return;
+      }
+      if (splitFiles.has(p)) {
+        if (splitFault === 'stalled-secondary' && p === splitManifest.deferred_chunks[0].wasm) {
+          // Headers are delivered, but the body stays pending until the caller aborts.
+          // No timer/profile/process survives the test's abort or server teardown.
+          stalledResponses.add(res);
+          res.once('close', () => stalledResponses.delete(res));
+          res.writeHead(200, {'Content-Type': 'application/wasm', 'Cache-Control': 'no-store'});
+          res.flushHeaders(); return;
+        }
+        if (splitFault === 'missing-secondary' && p === splitManifest.deferred_chunks[0].wasm) {
+          res.writeHead(404); res.end('missing'); return;
+        }
+        let bytes = splitFiles.get(p);
+        const corrupt = {'corrupt-factory': splitManifest.core_chunk.js,
+          'corrupt-secondary': splitManifest.deferred_chunks[0].wasm,
+          'corrupt-map': splitManifest.deferred_chunks[0].placeholder_map,
+          'corrupt-manifest': splitDescriptor.url}[splitFault];
+        if (p === corrupt) {bytes = Buffer.from(bytes); bytes[bytes.length - 1] ^= 1;}
+        res.writeHead(200, {'Content-Type': p.endsWith('.wasm') ? 'application/wasm' :
+          p.endsWith('.mjs') ? 'text/javascript; charset=utf-8' : 'application/json', 'Cache-Control': 'no-store'});
+        res.end(bytes); return;
+      }
+
       if (p.startsWith('/runtime/') && p.endsWith('.mjs')) {
         const name = p.slice('/runtime/'.length);
-        const filePath = join(RUNTIME_DIR, name);
+        const filePath = join(useShippedRuntime ? join(splitDir, 'runtime') : RUNTIME_DIR, name);
         if (!name.includes('/') && !name.includes('..') && existsSync(filePath)) {
           res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
           res.end(readFileSync(filePath));
@@ -472,6 +531,12 @@ describe('[real Firefox Nightly (Gecko) + compiled Lean Wasm + HTTP via WebDrive
     tmpRoot = getDiskBackedTempRoot();
     profileDir = mkdtempSync(join(tmpRoot, 'ff-profile-'));
     browser = await launchFirefox(firefoxBin, profileDir, tmpRoot);
+    await browser.bidi.send('script.addPreloadScript', {functionDeclaration: `() => {
+      window.__splitUnhandled = [];
+      window.addEventListener('unhandledrejection', event => {
+        window.__splitUnhandled.push(String(event.reason?.message ?? event.reason));
+      });
+    }`});
   });
 
   after(async () => {
@@ -549,6 +614,142 @@ describe('[real Firefox Nightly (Gecko) + compiled Lean Wasm + HTTP via WebDrive
     }
     return false;
   }
+
+  function skipSplit(t) {
+    if (skipOrFail(t, boardWasmDir, 'workspace-board')) return true;
+    if (!splitDescriptor) {
+      if (requireSplit) assert.fail('required emitted split fixture missing');
+      t.skip('emitted split fixture not provided'); return true;
+    }
+    return false;
+  }
+
+  test('verified eager split matches five compiled-Lean states and typed route replies in Firefox', async t => {
+    if (skipSplit(t)) return;
+    splitFault = 'valid'; let reference;
+    for (const split of [false, true]) {
+      splitRequests = [];
+      await withTab('/split/manual', async ({evalJson, errors}) => {
+        const result = await evalJson(`(async () => {
+          const {mount, unmount} = await import('/runtime/boot.mjs');
+          const session = await mount({hmr:false,manageHistory:false,logError:false,
+            wasm:'/board-wasm/app_lp2.js',...${JSON.stringify(split ? {splitStartup:splitDescriptor} : {})}});
+          if (!session) throw new Error('mount failed');
+          const snapshot = () => ({state:structuredClone(session.session),
+            nodes:structuredClone(session.mirror.roots().flatMap(n => session.mirror.preorder(n.id)))});
+          const rows = [snapshot()];
+          for (const route of ['/motion','/router','/','/motion']) {
+            const reply = session.navigate(route);
+            if (reply.class !== 'installed') throw new Error('route refused: '+reply.class);
+            rows.push({...snapshot(),message:structuredClone(reply.message)});
+          }
+          unmount(document.getElementById('lakeport-root')); return {rows,ua:navigator.userAgent};
+        })()`);
+        assert.deepEqual(errors, []);
+        if (split) assert.deepEqual(result.rows, reference); else reference = result.rows;
+        assert.deepEqual(result.rows.map(row => row.nodes.length), [267,172,131,267,172]);
+        assert.match(result.ua, /Firefox\/159\./);
+      });
+      if (split) {
+        assert(!splitRequests.includes('/board-wasm/app_lp2.wasm'));
+        for (const path of splitFiles.keys()) assert.equal(splitRequests.filter(p => p === path).length, 1);
+      }
+    }
+  });
+
+  test('unchanged emitted split page auto-boots shipped runtime in Firefox without monolithic requests', async t => {
+    if (skipSplit(t)) return;
+    splitFault = 'valid'; splitRequests = []; useShippedRuntime = true;
+    try {
+      await withTab('/split/emitted', async ({evalJson, errors}) => {
+        const result = await evalJson(`(async () => {
+          const {getSession, unmount} = await import('/runtime/boot.mjs');
+          const root = document.getElementById('lakeport-root'), status = document.getElementById('lakeport-status');
+          const until = Date.now() + 10000;
+          while (Date.now() < until) {
+            const session = getSession(root);
+            if (session && !session.terminal && status.hidden && session.mirror.roots().length) {
+              const nodes = session.mirror.roots().flatMap(n => session.mirror.preorder(n.id)).length;
+              unmount(root); return {nodes,text:root.textContent};
+            }
+            if (status.getAttribute('data-state') === 'error') throw new Error(status.textContent);
+            await new Promise(resolve => setTimeout(resolve,20));
+          }
+          throw new Error('emitted split startup timeout');
+        })()`);
+        assert.equal(result.nodes, 267); assert.deepEqual(errors, []);
+      });
+      assert(!splitRequests.includes('/wasm/app_lp2.js'));
+      assert(!splitRequests.includes('/wasm/app_lp2.wasm'));
+      for (const path of splitFiles.keys()) assert(splitRequests.includes(path));
+      console.log(JSON.stringify({status:'FIREFOX_EMITTED_SPLIT_AUTO_BOOT_PASS',requests:splitRequests}));
+    } finally {useShippedRuntime = false;}
+  });
+
+  test('Firefox split digest, missing-secondary and Blob CSP failures settle without reference fallback', async t => {
+    if (skipSplit(t)) return;
+    try {
+      for (const fault of ['missing-secondary','corrupt-secondary','corrupt-factory','corrupt-map','corrupt-manifest','csp-block']) {
+        splitFault = fault; splitRequests = [];
+        await withTab(fault === 'csp-block' ? '/split/csp-block' : '/split/manual', async ({evalJson}) => {
+          const result = await evalJson(`(async () => {
+            const {mount,listSessions} = await import('/runtime/boot.mjs'); const errors = [];
+            const session = await mount({hmr:false,logError:false,splitStartup:${JSON.stringify(splitDescriptor)},
+              failure:'Split startup failed.',onError:e => errors.push(e.message)});
+            const status = document.getElementById('lakeport-status');
+            return {failed:session===null,errors,state:status.getAttribute('data-state'),text:status.textContent,sessions:listSessions().length,unhandled:window.__splitUnhandled};
+          })()`);
+          assert.equal(result.failed,true,fault); assert.equal(result.errors.length,1,fault);
+          assert.match(result.errors[0],fault==='missing-secondary'?/404/:fault==='csp-block'?/import|module|fetch/i:/digest mismatch/);
+          assert.equal(result.state,'error');assert.equal(result.text,'Split startup failed.');assert.equal(result.sessions,0);assert.deepEqual(result.unhandled,[]);
+        });
+        assert(!splitRequests.includes('/wasm/app_lp2.wasm'));assert(!splitRequests.includes('/board-wasm/app_lp2.wasm'));
+      }
+    } finally {splitFault = 'valid';}
+  });
+
+  test('Firefox unmount and superseding remount abort a stalled split secondary without stale sessions', async t => {
+    if (skipSplit(t)) return;
+    try {
+      for (const remount of [false,true]) {
+        splitFault = 'stalled-secondary'; splitRequests = [];
+        await withTab('/split/manual', async ({evalJson,errors}) => {
+          await evalJson(`(async () => {
+            const {mount} = await import('/runtime/boot.mjs'); window.__splitErrors = [];
+            window.__pendingSplit = mount({hmr:false,logError:false,splitStartup:${JSON.stringify(splitDescriptor)},
+              onError:e => window.__splitErrors.push(e.message)});
+            return true;
+          })()`);
+          const until = Date.now() + 10000;
+          while (!splitRequests.includes(splitManifest.deferred_chunks[0].wasm) && Date.now() < until) {
+            await new Promise(resolve => setTimeout(resolve,20));
+          }
+          assert(splitRequests.includes(splitManifest.deferred_chunks[0].wasm),'secondary fetch must really be stalled');
+          assert.equal(stalledResponses.size,1,'exactly one body must be pending before cancellation');
+          const result = await evalJson(`(async () => {
+            const {mount,unmount,listSessions,getSession} = await import('/runtime/boot.mjs');
+            const root = document.getElementById('lakeport-root'); let winner;
+            if (${remount}) winner = await mount({hmr:false,logError:false,wasm:'/board-wasm/app_lp2.js'});
+            else unmount(root);
+            const retired = await window.__pendingSplit;
+            const nodes = winner?.mirror.roots().flatMap(n => winner.mirror.preorder(n.id)).length ?? 0;
+            const state = {retiredNull:retired===null,winner:!!winner,nodes,
+              sessions:listSessions().length,currentMatches:getSession(root)===winner,
+              errors:window.__splitErrors,unhandled:window.__splitUnhandled};
+            if (winner) unmount(root);
+            state.afterCleanup = listSessions().length; return state;
+          })()`);
+          assert.equal(result.retiredNull,true); assert.equal(result.winner,remount);
+          assert.equal(result.sessions,remount?1:0);assert.equal(result.afterCleanup,0);
+          if (remount) {assert.equal(result.nodes,267);assert.equal(result.currentMatches,true);}
+          assert.deepEqual(result.errors,[]);assert.deepEqual(result.unhandled,[]);assert.deepEqual(errors,[]);
+          const closedBy = Date.now() + 3000;
+          while (stalledResponses.size && Date.now() < closedBy) await new Promise(resolve => setTimeout(resolve,20));
+          assert.equal(stalledResponses.size,0,'fetch must close before navigation or server teardown');
+        });
+      }
+    } finally {splitFault = 'valid';}
+  });
 
   test('workspace-board compiled Lean Wasm streaming mount, wrong-MIME buffered fallback, and 404 error settlement in real Firefox 159', async (t) => {
     if (skipOrFail(t, boardWasmDir, 'workspace-board')) return;
