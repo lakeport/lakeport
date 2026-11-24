@@ -22,6 +22,7 @@ import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {
   existsSync,
   mkdtempSync,
@@ -221,6 +222,10 @@ describe('[real Chromium browser + real compiled Lean wasm + HTTP] startup, fall
   let slowResponses = [];
   let slowAbortedCount = 0;
   let wasmRequestLog = [];
+  let splitManifest, splitDescriptor, emittedShell, emittedDescriptor, emittedRoot;
+  let useEmittedRuntime = false;
+  let splitMode = 'valid', splitRequests = [];
+  const splitFiles = new Map();
 
   before(async () => {
     if (!realWasmDir || !chromiumBin) return;
@@ -231,6 +236,22 @@ describe('[real Chromium browser + real compiled Lean wasm + HTTP] startup, fall
     leanWasmBrotli = brotliCompressSync(leanWasmBytes, {
       params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 },
     });
+
+    if (process.env.LAKEPORT_SPLIT_WASM_DIST) {
+      const dir = resolve(process.env.LAKEPORT_SPLIT_WASM_DIST);
+      emittedRoot = dir; emittedShell = readFileSync(join(dir,'index.html'),'utf8');
+      emittedDescriptor = JSON.parse(emittedShell.match(/id="lakeport-config"[^>]*>(.*?)<\/script>/s)[1]).splitStartup;
+      const bytes = readFileSync(join(dir, 'hydration-manifest.json'));
+      splitManifest = JSON.parse(bytes);
+      splitDescriptor = {schema:'lakeport-split-startup/1',mode:'verified-eager',initializationChunks:['core','deferred'],progressive:false,
+        url:'/hydration-manifest.json',sha256:createHash('sha256').update(bytes).digest('hex')};
+      assert.equal(createHash('sha256').update(leanJsText).digest('hex'), splitManifest.core_chunk.js_sha256);
+      splitFiles.set('/hydration-manifest.json', bytes);
+      if(emittedDescriptor)splitFiles.set(emittedDescriptor.url,bytes);
+      if(splitManifest.core_chunk.js !== '/wasm/app_lp2.js') splitFiles.set(splitManifest.core_chunk.js,Buffer.from(leanJsText));
+      for (const rel of [splitManifest.core_chunk.wasm, splitManifest.deferred_chunks[0].wasm,
+          splitManifest.deferred_chunks[0].placeholder_map]) splitFiles.set(rel, readFileSync(join(dir,rel)));
+    }
 
     const sendHtml = (res, html, extraHeaders = {}) => {
       res.writeHead(200, {
@@ -268,10 +289,30 @@ describe('[real Chromium browser + real compiled Lean wasm + HTTP] startup, fall
     server = createServer((req, res) => {
       const reqUrl = new URL(req.url, 'http://127.0.0.1');
       const p = reqUrl.pathname;
+      splitRequests.push(p);
+      if(p === '/page/emitted-split' && emittedShell){sendHtml(res,emittedShell);return;}
+      if (p === '/page/split' || p === '/page/split-csp-block') {
+        sendHtml(res, shellPage({cfgJson: JSON.stringify({app:'split-browser',wasm:'/wasm/app_lp2.js',hmr:false,failure:'Split startup failed.'})}), {
+          'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'" +
+            (p === '/page/split' ? " blob:" : "") + "; style-src 'self' 'unsafe-inline'",
+        });
+        return;
+      }
+      if (splitFiles.has(p)) {
+        if (splitMode === 'missing-secondary' && p === splitManifest.deferred_chunks[0].wasm) {
+          res.writeHead(404);res.end('missing');return;
+        }
+        let bytes = splitFiles.get(p);
+        if ((splitMode === 'corrupt-secondary' && p === splitManifest.deferred_chunks[0].wasm) || (splitMode === 'corrupt-factory' && p === splitManifest.core_chunk.js)) {
+          bytes=Buffer.from(bytes);bytes[bytes.length-1]^=1;
+        }
+        res.writeHead(200,{'Content-Type':p.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(p)?'text/javascript':'application/octet-stream','Cache-Control':'no-store'});
+        res.end(bytes);return;
+      }
 
       if (p.startsWith('/runtime/') && p.endsWith('.mjs')) {
         const name = p.slice('/runtime/'.length);
-        const filePath = join(RUNTIME_DIR, name);
+        const filePath = join(useEmittedRuntime ? join(emittedRoot,'runtime') : RUNTIME_DIR, name);
         if (!name.includes('/') && !name.includes('..') && existsSync(filePath)) {
           res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
           res.end(readFileSync(filePath));
@@ -281,7 +322,7 @@ describe('[real Chromium browser + real compiled Lean wasm + HTTP] startup, fall
 
       if (p === '/wasm/app_lp2.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(leanJsText);
+        res.end(splitMode === 'corrupt-factory' ? leanJsText.slice(0,-1)+'?' : leanJsText);
         return;
       }
 
@@ -566,6 +607,95 @@ describe('[real Chromium browser + real compiled Lean wasm + HTTP] startup, fall
       try { await browser.cdp.send('Target.disposeBrowserContext', { browserContextId }); } catch {}
     }
   }
+
+  function guardSplit(t) {
+    if (!guardBrowser(t)) return false;
+    if (splitDescriptor) return true;
+    if (process.env.LAKEPORT_REQUIRE_VERIFIED_SPLIT === '1') assert.fail('required split fixture missing');
+    t.skip('LAKEPORT_SPLIT_WASM_DIST not set');return false;
+  }
+
+  test('verified split startup executes exact factory blob and matches five real Lean browser states', async t => {
+    if (!guardSplit(t)) return;
+    splitMode='valid';let reference;
+    for (const split of [false,true]) {
+      splitRequests=[];
+      await withIsolatedPage(`${baseUrl}/page/split`,async ({evaluate,pageErrors,unhandledRejections}) => {
+        const result=await evaluate(`(async()=>{
+          const {mount,unmount}=await import('/runtime/boot.mjs');const errors=[];
+          const session=await mount({hmr:false,manageHistory:false,logError:false,onError:e=>errors.push(e.message),
+            ...${JSON.stringify(split?{splitStartup:splitDescriptor}:{})}});
+          if(!session)return {errors};
+          const snapshot=()=>({state:structuredClone(session.session),nodes:structuredClone(session.mirror.roots().flatMap(n=>session.mirror.preorder(n.id)))});
+          const rows=[snapshot()];
+          for(const route of ['/motion','/router','/','/motion']){const r=session.navigate(route);if(r.class!=='installed')throw new Error(r.class);rows.push({...snapshot(),message:structuredClone(r.message)});}
+          const text=document.getElementById('lakeport-root').textContent;
+          unmount(document.getElementById('lakeport-root'));return {errors,rows,text};
+        })()`);
+        assert.deepEqual(result.errors,[]);assert(result.text.length>0);
+        if(split)assert.deepEqual(result.rows,reference);else reference=result.rows;
+        assert.deepEqual(result.rows.map(r=>r.nodes.length),[267,172,131,267,172]);
+        assert.deepEqual(pageErrors,[]);assert.deepEqual(await unhandledRejections(),[]);
+      });
+      if(split){
+        assert(!splitRequests.includes('/wasm/app_lp2.wasm'),'split browser must not fetch monolithic Wasm');
+        for(const path of splitFiles.keys())if(path!==(emittedDescriptor?.url))assert.equal(splitRequests.filter(p=>p===path).length,1);
+      }
+    }
+  });
+
+  test('verified split browser failures and CSP denial settle visibly without monolithic fallback', async t => {
+    if (!guardSplit(t)) return;
+    for(const mode of ['missing-secondary','corrupt-secondary','corrupt-factory','csp-block']) {
+      splitMode=mode;splitRequests=[];
+      await withIsolatedPage(`${baseUrl}/page/${mode==='csp-block'?'split-csp-block':'split'}`,async ({evaluate,unhandledRejections})=>{
+        const result=await evaluate(`(async()=>{
+          const {mount,listSessions}=await import('/runtime/boot.mjs');const errors=[];
+          const session=await mount({hmr:false,logError:false,splitStartup:${JSON.stringify(splitDescriptor)},onError:e=>errors.push(e.message)});
+          const status=document.getElementById('lakeport-status');
+          return {failed:session===null,errors,state:status.getAttribute('data-state'),text:status.textContent,sessions:listSessions().length};
+        })()`);
+        assert.equal(result.failed,true,mode);assert.equal(result.errors.length,1,mode);
+        assert.match(result.errors[0],mode==='missing-secondary'?/404/:mode==='csp-block'?/import|module|fetch/i:/digest mismatch/);
+        assert.equal(result.state,'error');assert.equal(result.text,'Split startup failed.');assert.equal(result.sessions,0);
+        assert.deepEqual(await unhandledRejections(),[]);
+      });
+      assert(!splitRequests.includes('/wasm/app_lp2.wasm'),mode+': no monolithic fallback');
+    }
+    splitMode='valid';
+  });
+
+  test('fresh emitted page auto-boots its shipped split runtime without monolithic preload or fetch',async t=>{
+    if(!guardSplit(t))return;
+    if(!emittedDescriptor){
+      if(process.env.LAKEPORT_REQUIRE_EMITTED_SPLIT==='1')assert.fail('fresh emitted split startup descriptor required');
+      t.skip('retained fixture predates emitted split startup');return;
+    }
+    splitMode='valid';splitRequests=[];useEmittedRuntime=true;
+    try{
+      await withIsolatedPage(`${baseUrl}/page/emitted-split`,async ({evaluate,pageErrors,unhandledRejections})=>{
+        const result=await evaluate(`(async()=>{
+          const {getSession,unmount}=await import('/runtime/boot.mjs');
+          const root=document.getElementById('lakeport-root'),status=document.getElementById('lakeport-status');
+          const session=await new Promise((resolve,reject)=>{
+            const stop=()=>{clearTimeout(timer);observer.disconnect();};
+            const check=()=>{const s=getSession(root);if(s&&!s.terminal&&s.mirror.roots().length&&status.hidden){stop();resolve(s);}else if(status.getAttribute('data-state')==='error'){stop();reject(new Error(status.textContent));}};
+            const observer=new MutationObserver(check);const timer=setTimeout(()=>{stop();reject(new Error('emitted split page did not become ready'));},10000);
+            observer.observe(document.body,{attributes:true,childList:true,subtree:true});check();
+          });
+          const result={nodes:session.mirror.roots().flatMap(n=>session.mirror.preorder(n.id)).length,text:root.textContent};
+          unmount(root);return result;
+        })()`);
+        assert(result.nodes>0);assert(result.text.length>0);
+        assert.deepEqual(pageErrors,[]);assert.deepEqual(await unhandledRejections(),[]);
+        console.log(JSON.stringify({status:'EMITTED_SPLIT_BROWSER_AUTO_BOOT_PASS',nodes:result.nodes,requests:splitRequests}));
+      });
+      assert(!splitRequests.includes('/wasm/app_lp2.wasm'),'emitted split page must not preload/fetch monolithic Wasm');
+      assert(!splitRequests.includes('/wasm/app_lp2.js'),'emitted split page uses the admitted content-addressed factory');
+      assert(splitRequests.includes(emittedDescriptor.url));
+      for(const path of [splitManifest.core_chunk.wasm,splitManifest.core_chunk.js,splitManifest.deferred_chunks[0].wasm])assert(splitRequests.includes(path));
+    }finally{useEmittedRuntime=false;}
+  });
 
   test('streaming mount with <link rel="preload" as="fetch" crossorigin> renders live Lean DOM cleanly', async (t) => {
     if (!guardBrowser(t)) return;

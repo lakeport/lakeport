@@ -5,6 +5,8 @@ executable loading is a proposed optimization; it is not implemented or proved.
 
 > **Reconciliation note (2026-11-22, baseline `850eee95`):** The 2026-11-17 statement above remains authoritative for gating and proof obligations. Compiler-side Binaryen split scaffolding (`WasmSplit.lean`) and browser scheduler scaffolding (`hydration-scheduler.mjs`) have since landed, while runtime chunk loading, `registerRoot()` wiring, real compiled-Lean Wasm split execution, Lean proofs, and browser measurements remain unimplemented/unmeasured. See **Status reconciliation (2026-11-22)** below and [263 — Completion Register](263-completion-register-and-plan.md).
 
+> **24 November follow-up:** [Production verified eager split execution](verified-eager-split-startup-acceptance.md) now loads both required partitions before initialization on an explicit split request. This closes the tested emitted-page execution gap; it does not satisfy the progressive scheduling/proof/measurement obligations below.
+
 ## Baseline and immediate change
 
 Interactive pages must start loading and hydrating as their page module executes,

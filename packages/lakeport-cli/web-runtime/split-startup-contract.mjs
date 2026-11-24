@@ -1,0 +1,1 @@
+export default Object.freeze({"schema":"lakeport-split-startup/1","mode":"verified-eager","manifestSchema":"lakeport-hydration-manifest/1","initializationChunks":["core","deferred"],"progressive":false});

@@ -1,5 +1,7 @@
 # Hash-pinned eager split-loader research candidate
 
+> **24 November follow-up:** [Verified eager split startup](verified-eager-split-startup-acceptance.md) now passes a fresh source-bound CLI build, emitted-page Chromium execution and old/new frontend compatibility. The record below retains its historical source and artifact identities. Progressive loading remains open.
+
 The test-only loader candidate passes 42 local controlled admission/lifecycle tests.
 Its preceding revision passes actual compiled-Lean differential gates on Windows/Node and Linux/Node. Production split
 startup and progressive hydration remain **NOT ACCEPTED**. The candidate lives

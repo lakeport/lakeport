@@ -1,5 +1,7 @@
 # Current split-Wasm execution gap and joint-instantiation experiment
 
+> **24 November follow-up:** [Verified eager split startup](verified-eager-split-startup-acceptance.md) now passes a fresh source-bound CLI build, emitted-page Chromium execution and old/new frontend compatibility. The record below retains its historical source and artifact identities. Progressive loading remains open.
+
 This checkpoint follows `34579d2a`. Production split execution is **NOT
 ACCEPTED**. The passing [current Web acceptance](current-web-cli-sdk-acceptance.md)
 still establishes monolithic compiled-Lean browser execution and split artifact

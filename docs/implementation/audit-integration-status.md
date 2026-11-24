@@ -1,8 +1,8 @@
-# Audit integration status — 2026-11-23
+# Audit integration status — 2026-11-24
 
 This is an acceptance register for the follow-up work, not a release certificate.
-Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked local and remote
-`main` was `402fd7db65943958fc16f794ef70de041c328c7e`; the original audit baseline
+Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked remote
+`main` is `2e37827d9f8044e387f6315320fe40a2851681df`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -28,18 +28,62 @@ descriptions below describe their own point in the audit.
 | Initializer object metadata | The [metadata inspector acceptance](initializer-object-metadata-acceptance.md) passes all 442 current SDK objects, thirteen fixture-object cases, malformed-input controls and three actual guard proofs. Real ELF/Wasm constructor metadata and a renamed typed ELF constructor are refused. | Object decoding is not fully proved; six-kernel replay, receipt/production integration, other targets and full CLI admission remain open. |
 | Linux password lifecycle and IME/HMR | The [compiled lifecycle wave](linux-password-lifecycle-ime-hmr-acceptance.md) retains its sanitizer/HMR evidence. The [current repaired-SDK consumer](current-linux-sdk-consumer-acceptance.md) now passes fresh GTK host/shared-C compilation, headless startup, all eight in-process checks and live X11/AT-SPI2 conformance with the insertion/detach SDK. | Generated fixture C is explicitly reused; current CLI native emission, current-SDK positive HMR, physical IME and spoken Orca remain separate gates. Windows current-SDK component acceptance is recorded below; Apple remains open. |
 
+## Verified eager split startup — 24 November
+
+The [final local acceptance](verified-eager-split-startup-acceptance.md) binds
+observed CLI `856b937a` to source `9a1a4a68`, exact runtime inputs and the current
+221-module SDK. Four-route split SSG, two actual Node tests and eleven Chromium
+checks pass, including the unchanged emitted page with shipped runtime files and
+zero monolithic Wasm requests. Old/new CLI/frontend compatibility and automatic
+ordinary startup pass real compiled-Lean counter checks. The factory and complete
+initialization closure are hash-pinned; both partitions install eagerly.
+
+This supersedes the historical production-execution gap above for explicit split
+requests. It does not establish progressive loading, general semantic equivalence,
+other-browser/host acceptance, latency gains or final delivery. The same note
+records resource halts, intermediate identities, skipped optional probes and the
+7.5 GiB obsolete compiler-output retirement without rewriting old receipts.
+
 ## Current Windows and hosted integration checkpoint
 
 The [current repaired-SDK Windows component](current-windows-sdk-consumer-acceptance.md)
 passes a fresh 221-member AMD64 COFF cache and compiled-Lean host suites: 141
 conformance, 21 wrong-runtime, 17 Unicode/reuse and 291 negative checks, plus
 11 Windows-kernel axiom subjects. All nine hosted CI jobs passed at `3b92cffe`,
-including Windows x64/macOS ARM64 CLI builds and hosted storage. PR 7 remains
-draft and unmerged. Apple current repaired-SDK acceptance, initializer independent
-replay, production split loading and final delivery/performance remain open.
+including Windows x64/macOS ARM64 CLI builds and hosted storage. PR 7 merged at
+`0db984c6`; PR 8 subsequently merged the locally accepted required-split repair at
+`2e37827d`. Their later hosted jobs were refused before startup by GitHub's
+account payment/spending-limit gate; this is not a current hosted CI pass.
+The named initializer replay is recorded below. Apple current repaired-SDK
+acceptance, production split loading and final delivery/performance remain open.
 A subsequent archive-retention transfer continued after a failed disk precheck;
 the linked acceptance note records this resource-policy violation and verified
 remote retention/local duplicate cleanup separately from passing compiler runs.
+
+## Required split and current Linux CLI checkpoint — 24 November
+
+The [required-split acceptance](required-split-admission-component.md) records
+observed coherent Linux CLI `eefe5409`, exact retained-manifest/input binding,
+seven interpreter/native emitter cases, the real Binaryen framework check,
+actual application eager/split artifact generation, propagated explicit and
+configured split-tool failures, and the no-split override. The merged tree
+matches tested head `93ccc8ad`; strict receipt verification passes on merged
+main by exact input closure reuse. `--version` now reports `native` rather than
+mislabeling Windows PE as ELF. Native Windows execution remains attached to its
+[earlier component](native-windows-current-cli-acceptance.md), not this new binary.
+Production startup still uses the monolithic module. Artifact splitting does not
+close progressive split execution, joint instantiation, independent replay of
+the new three guard terms, or new cross-host CLI rebuild gates.
+
+The superseded Linux CLI compiler cache is retained as a verified local compressed
+archive, with every member's SHA-256 and original path in
+`initializer-reference-cli-20261123/superseded-build-relocation.json`. Restore it
+before replaying historical compiler stages. The current coherent build cache is
+`split-required-admission-20261124/cli-capture-v1/build`. Completed disposable
+application/Emscripten test caches were retired with hashes in
+`task-cache-cleanup-20261124/completed-split-tests-retirement.json`; sources,
+generated C, Wasm outputs, logs and receipts remain. Historical receipt bytes
+were not rewritten. No package publication or deployment occurred.
 
 ## Initializer independent replay checkpoint — 24 November
 

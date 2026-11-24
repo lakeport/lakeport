@@ -577,6 +577,17 @@ private def emitStaticWebEdgeFiles (dist : System.FilePath) (webCfg : WebConfig)
       IO.FS.writeFile ignorePath
         "*.gz\n*.br\n/asset-manifest.json\n/bundle.lpcss\n/ssg-manifest.json\n"
 
+/-- Only compiler-owned split file names are retired between local builds. -/
+private def generatedSplitArtifactName (name : String) : Bool := Id.run do
+  let bare := if name.endsWith ".gz" then strTake name (name.length - 3)
+    else if name.endsWith ".br" then strTake name (name.length - 3) else name
+  if #["core.wasm", "chunk-deferred.wasm", "core.wasm.placeholders"].contains bare then return true
+  for (stem, suffix) in #[("core-", ".wasm"), ("deferred-", ".wasm"),
+      ("factory-", ".mjs"), ("placeholders-", ".map")] do
+    if bare.startsWith stem && bare.endsWith suffix && bare.length == stem.length + 64 + suffix.length then
+      if WasmSplit.validSplitManifestDigest (strTake (strDrop bare stem.length) 64) then return true
+  return false
+
 /-- Run `lakeport build web <project>`. -/
 def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePath := none)
     (quiet : Bool := false) (release : Bool := false) (modeOverride : Option String := none)
@@ -589,6 +600,13 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   let st0 ← match ← initPipeline projectDir "web" true true quiet (command := command) (release := release) with
     | .ok s => pure s
     | .error e => return .error e
+  let effectiveSplitOverride := match splitOverride with
+    | some value => some value
+    | none => st0.app.lakeport.web.split
+  if effectiveSplitOverride == some true then
+    for name in splitRuntimeFiles do
+      if !(← (Toolchain.webRuntimeDir / name).pathExists) then
+        return .error (.toolError "verified split frontend is unavailable; update the SDK or use --no-split")
   let stCheck ← match ← runCheckPipeline st0 with
     | .ok s => pure s
     | .error e => return .error e
@@ -774,15 +792,21 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     for e in (← wasmDir.readDir) do
       if e.fileName.startsWith "app_lp2-" then
         removeDirRecursiveIfExists e.path
+      else if generatedSplitArtifactName e.fileName then
+        if (← Ffi.isSymlink e.path.toString) || !(← e.path.isDir) then
+          IO.FS.removeFile e.path
   let rtDir := dist / "runtime"
   IO.FS.createDirAll rtDir
   let mut rtHashes : Array (String × Lean.Json) := #[]
   let mut rtHashInput := ""
+  let mut stagedRuntimeFiles : Array String := #[]
   for f in runtimeFiles do
-    Toolchain.copyFileVerified (Toolchain.webRuntimeDir / f) (rtDir / f)
-    let h ← Ffi.sha256File (rtDir / f).toString
-    rtHashes := rtHashes.push (f, .str h)
-    rtHashInput := rtHashInput ++ s!"{f}:{h}\n"
+    if (← (Toolchain.webRuntimeDir / f).pathExists) || !splitRuntimeFiles.contains f then
+      Toolchain.copyFileVerified (Toolchain.webRuntimeDir / f) (rtDir / f)
+      stagedRuntimeFiles := stagedRuntimeFiles.push f
+      let h ← Ffi.sha256File (rtDir / f).toString
+      rtHashes := rtHashes.push (f, .str h)
+      rtHashInput := rtHashInput ++ s!"{f}:{h}\n"
 
   Toolchain.copyFileVerified (stNat.cssOutDir / "bundle.css") (dist / "bundle.css")
   Toolchain.copyFileVerified (stNat.cssOutDir / "bundle.lpcss") (dist / "bundle.lpcss")
@@ -833,7 +857,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let rtHash8 := strTake (Ffi.sha256Str rtHashInput) 8
     let hashedRtDir := dist / s!"runtime-{rtHash8}"
     IO.FS.createDirAll hashedRtDir
-    for f in runtimeFiles do
+    for f in stagedRuntimeFiles do
       Toolchain.copyFileVerified (rtDir / f) (hashedRtDir / f)
     runtimePrefix := s!"/runtime-{rtHash8}"
 
@@ -850,6 +874,46 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
 
   let lk := stNat.app.lakeport
   let webCfg := lk.web
+  let mode := modeOverride.getD webCfg.mode
+  let ssgRoutesEff := Project.effectiveSsgRoutes webCfg
+  -- Emit the split artifact manifest (`dist/web/hydration-manifest.json`)
+  -- and run real Binaryen `wasm-split` when splitting is enabled (`--split` or multi-route deferred config).
+  let hydRoutes : Array WasmSplit.RouteHydrationEntry :=
+    if mode == "ssg" then
+      ssgRoutesEff.map fun r =>
+        let isStatic := webCfg.staticOnlyRoutes.contains r
+        let isDeferred := webCfg.deferredRoutes.contains r
+        let htmlRel := if r == "/" then "index.html" else (strDropWhile r (· == '/')) ++ "/index.html"
+        { route := r, htmlFile := htmlRel, staticOnly := isStatic,
+          strategy := if isStatic then "static-only" else if isDeferred then "deferred" else "eager" }
+    else
+      let base := #[{ route := "/", htmlFile := "index.html", staticOnly := false, strategy := "eager" }]
+      base ++ (webCfg.deferredRoutes.filter (· != "/")).map fun r =>
+        let htmlRel := (strDropWhile r (· == '/')) ++ "/index.html"
+        { route := r, htmlFile := htmlRel, staticOnly := false, strategy := "deferred" }
+  let splitOpts : WasmSplit.SplitOptions := {
+    splitOverride := effectiveSplitOverride
+    deferredModules := webCfg.deferredModules
+    deferredRoutes := webCfg.deferredRoutes
+    verifyWithNode := true
+  }
+  let (hydrationManifestPath, hydrationManifestJson) ← match ← WasmSplit.emitHydrationManifest dist stNat.app.name mode release linkMods stNat.deps hydRoutes (some symMoved) splitOpts (contentAddressed := true) with
+    | .ok result => pure result
+    | .error err => return .error (.toolError s!"hydration manifest failed: {err}")
+
+  let mut splitStartup : Option Lean.Json := none
+  if effectiveSplitOverride == some true &&
+      (hydrationManifestJson.getObjValAs? String "splitting_mode").toOption == some "wasm-split-deferred" then
+    if !splitRuntimeFiles.all stagedRuntimeFiles.contains then
+      return .error (.toolError "verified split frontend changed while staging")
+    let contractText ← IO.FS.readFile (rtDir / "split-startup-contract.mjs")
+    let manifestSha ← Ffi.sha256File hydrationManifestPath.toString
+    let descriptor ← match WasmSplit.makeSplitStartupDescriptor contractText manifestSha with
+      | .ok value => pure value
+      | .error err => return .error (.toolError s!"split startup contract failed: {err}")
+    Toolchain.copyFileVerified hydrationManifestPath (dist / s!"hydration-manifest-{manifestSha}.json")
+    splitStartup := some descriptor
+
   let title := webCfg.title.getD stNat.app.name
   let desc := webCfg.description.getD title
   let ep0 := lk.hostEpoch[0]?.getD 42
@@ -872,6 +936,8 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     ("loading", .str webCfg.loading),
     ("failure", .str webCfg.failure)
   ]
+  if let some descriptor := splitStartup then
+    cfgPairs := cfgPairs.push ("splitStartup", descriptor)
   if !webPluginsJson.isEmpty then
     cfgPairs := cfgPairs.push ("plugins", .arr webPluginsJson)
   -- Inject strictly public (`LAKEPORT_PUBLIC_*`) env variables into `#lakeport-config` (never private secrets)
@@ -907,6 +973,10 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   html := html.replace "{{THEME_COLOR}}" (htmlEscape webCfg.themeColor)
   html := html.replace "{{LOADING}}" (htmlEscape webCfg.loading)
   html := html.replace "{{CONFIG}}" (cfgJson.compress.replace "</" "<\\/")
+  if splitStartup.isSome then
+    -- No legacy monolithic or unverified factory preload on verified split startup.
+    html := html.replace "  <link rel=\"preload\" href=\"/wasm/app_lp2.wasm\" as=\"fetch\" type=\"application/wasm\" crossorigin>\n" ""
+    html := html.replace "  <link rel=\"modulepreload\" href=\"/wasm/app_lp2.js\">\n" ""
   html := html.replace "href=\"/wasm/app_lp2.wasm\"" s!"href=\"{wasmBinUrl}\""
   html := html.replace "href=\"/wasm/app_lp2.js\"" s!"href=\"{wasmJsUrl}\""
   html := html.replace "href=\"/bundle.css\"" s!"href=\"{bundleCssUrl}\""
@@ -949,8 +1019,6 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       let _ ← WasmCache.brotliKeep (dist / hRel) brQuality
 
   -- Gatsby-style multi-entry SSG (build-time pre-render only, ZERO SSR); runs AFTER the gzip step
-  let mode := modeOverride.getD webCfg.mode
-  let ssgRoutesEff := Project.effectiveSsgRoutes webCfg
   let siteDisplayName :=
     match title.splitOn "|" with
     | first :: _ => let s := strTrim first; if s.isEmpty then stNat.app.name else s
@@ -990,31 +1058,6 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   let edgeRoutes := if mode == "ssg" then ssgRoutesEff else #["/"]
   emitStaticWebEdgeFiles dist webCfg edgeRoutes bundleCssUrl wasmJsUrl wasmBinUrl runtimePrefix assetsRes release
 
-  -- Emit deterministic progressive hydration manifest (`dist/web/hydration-manifest.json`)
-  -- and run real Binaryen `wasm-split` when splitting is enabled (`--split` or multi-route deferred config).
-  let hydRoutes : Array WasmSplit.RouteHydrationEntry :=
-    if mode == "ssg" then
-      ssgRoutesEff.map fun r =>
-        let isStatic := webCfg.staticOnlyRoutes.contains r
-        let isDeferred := webCfg.deferredRoutes.contains r
-        let htmlRel := if r == "/" then "index.html" else (strDropWhile r (· == '/')) ++ "/index.html"
-        { route := r, htmlFile := htmlRel, staticOnly := isStatic,
-          strategy := if isStatic then "static-only" else if isDeferred then "deferred" else "eager" }
-    else
-      let base := #[{ route := "/", htmlFile := "index.html", staticOnly := false, strategy := "eager" }]
-      base ++ (webCfg.deferredRoutes.filter (· != "/")).map fun r =>
-        let htmlRel := (strDropWhile r (· == '/')) ++ "/index.html"
-        { route := r, htmlFile := htmlRel, staticOnly := false, strategy := "deferred" }
-  let splitOpts : WasmSplit.SplitOptions := {
-    splitOverride := match splitOverride with | some b => some b | none => webCfg.split
-    deferredModules := webCfg.deferredModules
-    deferredRoutes := webCfg.deferredRoutes
-    verifyWithNode := true
-  }
-  let hydrationManifestJson ← match ← WasmSplit.emitHydrationManifest dist stNat.app.name mode release linkMods stNat.deps hydRoutes (some symMoved) splitOpts with
-    | .ok (_, mj) => pure mj
-    | .error err => return .error (.toolError s!"hydration manifest failed: {err}")
-
   -- Run Vite-style `optimizeBundle` -> `generateBundle` -> `writeBundle` hooks
   let tBund0 ← Ffi.nowMs
   let mut bundleState : PluginHooks.BundleState := {
@@ -1045,6 +1088,14 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   stNat.pipeline.recordPhase "assets+bundle" (tBund1 - tStage0).toNat
     s!"{assetsRes.assets.size} assets, {assetsRes.fonts.size} fonts, {assetsRes.publicFiles.size} public, {bundleState.extraFiles.size} plugin file(s)"
   let _ := tBund0
+
+  if let some descriptor := splitStartup then
+    let manifestSha ← match descriptor.getObjValAs? String "sha256" with
+      | .ok value => pure value
+      | .error err => return .error (.toolError err)
+    match ← WasmSplit.verifySplitStartupArtifacts dist manifestSha with
+    | .ok () => pure ()
+    | .error err => return .error (.toolError s!"final split artifact admission failed: {err}")
 
   let distListing ← listFilesRelSorted dist
   let mut distHashes : Array (String × Lean.Json) := #[]
