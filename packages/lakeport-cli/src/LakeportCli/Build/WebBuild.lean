@@ -876,6 +876,37 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   let webCfg := lk.web
   let mode := modeOverride.getD webCfg.mode
   let ssgRoutesEff := Project.effectiveSsgRoutes webCfg
+  -- Compress before freezing split aliases so their metadata and .gz/.br variants
+  -- describe the same available transfer artifacts as the ordinary factory.
+  let brQuality : Nat := if release then 11 else 4
+  let mut sizePairs : Array (String × Lean.Json) := #[]
+  let mut wasmGz : Nat := 0
+  let mut wasmBr : Nat := 0
+  let mut jsRaw : Nat := 0
+  let mut jsGz : Nat := 0
+  let mut jsBr : Nat := 0
+  let mut cssRaw : Nat := 0
+  let mut cssGz : Nat := 0
+  let mut cssBr : Nat := 0
+  for (label, rel) in #[("wasm", "wasm/app_lp2.wasm"), ("js", "wasm/app_lp2.js"), ("css", "bundle.css")] do
+    match ← gzipKeep (dist / rel) with
+    | .ok (raw, gz) =>
+      if label == "wasm" then wasmGz := gz
+      else if label == "js" then jsRaw := raw; jsGz := gz
+      else if label == "css" then cssRaw := raw; cssGz := gz
+      sizePairs := sizePairs ++ #[(s!"{label}Bytes", Lean.Json.num raw), (s!"{label}GzipBytes", Lean.Json.num gz)]
+    | .error msg =>
+      return .error (.buildFailed #[{ file := (dist / rel).toString, line := 1, col := 1, message := msg, code := "gzip" }] "gzip")
+    if let some (_, br) ← WasmCache.brotliKeep (dist / rel) brQuality then
+      if label == "wasm" then wasmBr := br
+      else if label == "js" then jsBr := br
+      else if label == "css" then cssBr := br
+      sizePairs := sizePairs.push (s!"{label}BrotliBytes", Lean.Json.num br)
+  for hRelOpt in #[hashedWasmBinRel, hashedWasmJsRel, hashedCssRel] do
+    if let some hRel := hRelOpt then
+      let _ ← gzipKeep (dist / hRel)
+      let _ ← WasmCache.brotliKeep (dist / hRel) brQuality
+
   -- Emit the split artifact manifest (`dist/web/hydration-manifest.json`)
   -- and run real Binaryen `wasm-split` when splitting is enabled (`--split` or multi-route deferred config).
   let hydRoutes : Array WasmSplit.RouteHydrationEntry :=
@@ -987,36 +1018,6 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     html := replaceBetween html "<script type=\"module\">" "</script>"
       s!"<script type=\"module\" src=\"{htmlEscape entryUrl}\"></script>"
   IO.FS.writeFile (dist / "index.html") html
-
-  -- Pre-compress the transfer-critical assets (both profiles): gzip-9 + Brotli (q11 release / q4 debug)
-  let brQuality : Nat := if release then 11 else 4
-  let mut sizePairs : Array (String × Lean.Json) := #[]
-  let mut wasmGz : Nat := 0
-  let mut wasmBr : Nat := 0
-  let mut jsRaw : Nat := 0
-  let mut jsGz : Nat := 0
-  let mut jsBr : Nat := 0
-  let mut cssRaw : Nat := 0
-  let mut cssGz : Nat := 0
-  let mut cssBr : Nat := 0
-  for (label, rel) in #[("wasm", "wasm/app_lp2.wasm"), ("js", "wasm/app_lp2.js"), ("css", "bundle.css")] do
-    match ← gzipKeep (dist / rel) with
-    | .ok (raw, gz) =>
-      if label == "wasm" then wasmGz := gz
-      else if label == "js" then jsRaw := raw; jsGz := gz
-      else if label == "css" then cssRaw := raw; cssGz := gz
-      sizePairs := sizePairs ++ #[(s!"{label}Bytes", Lean.Json.num raw), (s!"{label}GzipBytes", Lean.Json.num gz)]
-    | .error msg =>
-      return .error (.buildFailed #[{ file := (dist / rel).toString, line := 1, col := 1, message := msg, code := "gzip" }] "gzip")
-    if let some (_, br) ← WasmCache.brotliKeep (dist / rel) brQuality then
-      if label == "wasm" then wasmBr := br
-      else if label == "js" then jsBr := br
-      else if label == "css" then cssBr := br
-      sizePairs := sizePairs.push (s!"{label}BrotliBytes", Lean.Json.num br)
-  for hRelOpt in #[hashedWasmBinRel, hashedWasmJsRel, hashedCssRel] do
-    if let some hRel := hRelOpt then
-      let _ ← gzipKeep (dist / hRel)
-      let _ ← WasmCache.brotliKeep (dist / hRel) brQuality
 
   -- Gatsby-style multi-entry SSG (build-time pre-render only, ZERO SSR); runs AFTER the gzip step
   let siteDisplayName :=

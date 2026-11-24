@@ -2,7 +2,7 @@
 
 This is an acceptance register for the follow-up work, not a release certificate.
 Its integration snapshot includes audit branch `3b103ac8`; individual receipts retain their own earlier source and artifact pins. The last checked remote
-`main` is `9d7a408cdcc1a467f602f482fb9c5906bb4ab41c`; the original audit baseline
+`main` is `7c4d9882c39603a8b5b93ae06eac93f67eed2b82`; the original audit baseline
 remains `850eee9506a25189d43d5612b544fc4492fbc21b`.
 
 The [baseline inventory and roadmap](263-completion-register-and-plan.md) remains
@@ -47,6 +47,18 @@ requests. It does not establish progressive loading, general semantic equivalenc
 other-browser/host acceptance, latency gains or final delivery. The same note
 records resource halts, intermediate identities, skipped optional probes and the
 7.5 GiB obsolete compiler-output retirement without rewriting old receipts.
+
+## Split startup measurement and factory compression — 24 November
+
+The [source-bound compression repair and cost comparison](split-factory-compression-and-startup-cost.md)
+records strict Lean compilation, observed CLI `cdb7833d`, exact gzip/Brotli bytes,
+fresh SSG, Node 2/2, Chromium 11/11, Firefox 8/8 and 100 samples per mode/cache
+cohort (400 navigations) before and after the producer repair. Compression now
+precedes immutable alias creation, saving 115,810 factory response-body bytes.
+The corrected eager split remains slower/larger in this one-app loopback setup;
+no automatic progressive activation or performance gain is admitted. Independent
+progressive boundaries, activation proofs and multi-app/device performance remain
+open. Existing historical source/binary receipts keep their own identities.
 
 ## Current Windows and hosted integration checkpoint
 

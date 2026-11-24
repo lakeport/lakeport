@@ -225,3 +225,16 @@ raw or existing evidence. Store output in a disk-backed task directory. This
 summary is always diagnostic: fixed prior-first order, one warmup and one process
 do not establish final performance admission merely by reaching 100 observations.
 See the [Windows Node run](../../docs/implementation/renderer-compare-windows-100.md).
+
+### Actual emitted split startup cost
+
+Use `python3 -B tools/benchmarks/run-split-startup-cost.py --reference <web-dist>
+--split <web-dist> --out <new-disk-task-dir> --browser <chromium> --samples 100`.
+The parent output directory must exist. It enforces the 10 GiB disk/16 GiB
+memory floors and 3072 MiB owned-process RSS cap. The Node harness compares
+unchanged emitted `/motion/` pages, matched original Lean Wasm/runtime bytes,
+actual ready-session canonical trees and hit-tested CDP input. New HTTP-cache
+contexts and second-navigation warm samples are counterbalanced; browser/OS
+caches remain warm/shared. Metrics and raw samples are descriptive, with no
+arbitrary speed threshold or progressive speedup claim. See the
+[retained baseline and compression finding](../../docs/implementation/split-startup-cost-baseline.md).
