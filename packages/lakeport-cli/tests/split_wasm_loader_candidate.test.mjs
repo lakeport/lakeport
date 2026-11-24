@@ -229,3 +229,69 @@ await test('failed secondary cancels an already-reading sibling without late del
   assert.equal(h.state, 'failed'); assert.equal(h.deliverCount, 0);
   assert.equal(f.compileCount(), 0);
 });
+
+// Production startup additionally verifies factory bytes before executing them.
+const {prepareSplitStartup} = await import('../web-runtime/split-wasm-loader.mjs');
+function startupFixture() {
+  const js = text('export default function verifiedFactory() {}');
+  const f = fixture(m => Object.assign(m.core_chunk, {
+    js: '/wasm/app_lp2.js', js_sha256: sha(js), js_raw_bytes: js.length,
+  }));
+  f.files.set('/wasm/app_lp2.js', js);
+  const descriptor = {...f.descriptor, schema: 'lakeport-split-startup/1', mode: 'verified-eager', initializationChunks: ['core','deferred'], progressive: false};
+  let imports = 0, revokes = 0;
+  const options = {...f.options,
+    URL: {createObjectURL: value => URL.createObjectURL(value), revokeObjectURL: url => { revokes++; URL.revokeObjectURL(url); }},
+    importModule: async url => {
+      imports++;
+      assert.equal(await (await fetch(url)).text(), new TextDecoder().decode(js));
+      return {default: f.factory};
+    }};
+  return {...f, js, descriptor, options, imports: () => imports, revokes: () => revokes};
+}
+await test('production split startup imports only verified factory bytes and fetches manifest once', async () => {
+  const f = startupFixture(), ready = await prepareSplitStartup(f.descriptor, f.options);
+  assert.equal(f.imports(), 1); assert.equal(f.revokes(), 1); assert.equal(f.compileCount(), 0);
+  assert.deepEqual(await instantiateWasmModule(ready.factory, {}, {streamingHook: ready.streamingHook}), {initialized: true});
+  assert.equal(ready.streamingHook.loadingMode, 'verified-eager-split');
+  assert.equal(ready.streamingHook.patches, 2);
+  assert.equal(f.calls.filter(x => new URL(x.url).pathname === '/hydration-manifest.json').length, 1);
+  assert.equal(f.calls.length, 5); assert(!f.calls.some(x => x.url.endsWith('.wasm') && x.url.includes('app_lp2')));
+});
+await test('production factory tamper or truncation is refused before any module import or Wasm compile', async t => {
+  for (const mode of ['tamper', 'missing', 'short']) await t.test(mode, async () => {
+    const f = startupFixture();
+    if (mode === 'missing') f.files.delete('/wasm/app_lp2.js');
+    else if (mode === 'short') f.files.set('/wasm/app_lp2.js', f.js.slice(1));
+    else { const changed = f.js.slice(); changed[0] ^= 1; f.files.set('/wasm/app_lp2.js', changed); }
+    await assert.rejects(prepareSplitStartup(f.descriptor, f.options));
+    assert.equal(f.imports(), 0); assert.equal(f.revokes(), 0); assert.equal(f.compileCount(), 0);
+  });
+});
+await test('production descriptor and factory export refusals do not select monolithic loading', async t => {
+  for (const mode of ['schema', 'mode', 'digest', 'initialization-closure', 'progressive', 'export', 'csp']) await t.test(mode, async () => {
+    const f = startupFixture();
+    if (mode === 'schema') f.descriptor.schema = 'future';
+    if (mode === 'mode') f.descriptor.mode = 'progressive';
+    if (mode === 'digest') f.descriptor.sha256 = '0'.repeat(64);
+    if (mode === 'initialization-closure') f.descriptor.initializationChunks = ['core'];
+    if (mode === 'progressive') f.descriptor.progressive = true;
+    if (mode === 'export') f.options.importModule = async () => ({default: {}});
+    if (mode === 'csp') f.options.importModule = async () => { throw new Error('CSP refused blob module'); };
+    await assert.rejects(prepareSplitStartup(f.descriptor, f.options));
+    assert.equal(f.compileCount(), 0);
+    assert.equal(f.revokes(), ['export', 'csp'].includes(mode) ? 1 : 0);
+  });
+});
+await test('abort during verified factory import revokes its URL and prevents factory delivery', async () => {
+  const f = startupFixture(), ac = new AbortController(); let finishImport, started;
+  const importStarted = new Promise(resolve => { started = resolve; });
+  f.options.signal = ac.signal;
+  f.options.importModule = async () => new Promise(resolve => { finishImport = resolve; started(); });
+  const pending = prepareSplitStartup(f.descriptor, f.options);
+  await importStarted;
+  ac.abort(new Error('factory startup cancelled'));
+  finishImport({default: f.factory});
+  await assert.rejects(pending, /factory startup cancelled/);
+  assert.equal(f.revokes(), 1); assert.equal(f.compileCount(), 0); assert.equal(f.receiveCount(), 0);
+});

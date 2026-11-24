@@ -62,6 +62,7 @@ import {
   HydrationScheduler,
   validateHydrationPlan,
 } from './hydration-scheduler.mjs';
+import {prepareSplitStartup} from './split-wasm-loader.mjs';
 
 export {
   PLUGIN_ERROR_CODE,
@@ -2188,6 +2189,7 @@ export async function mount(options = {}) {
     signal: externalSignal,
     wasmBinaryUrl: optWasmBinaryUrl,
     instantiateWasm: optInstantiateWasm,
+    importWasmFactory: optImportWasmFactory,
     fetch: optFetch,
     WebAssembly: optWebAssembly,
     onError: optOnError,
@@ -2330,7 +2332,26 @@ export async function mount(options = {}) {
   };
 
   try {
-    let factory = wasmFactory ?? (typeof cfg.wasm === 'function' ? cfg.wasm : null);
+    const baseUrl = doc?.baseURI ?? win?.location?.href;
+    const hookOpts = {
+      window: win,
+      baseUrl,
+      signal: mountController?.signal,
+    };
+    if (optFetch !== undefined) hookOpts.fetch = optFetch;
+    if (optWebAssembly !== undefined) hookOpts.WebAssembly = optWebAssembly;
+    if (optLogError !== undefined) hookOpts.logError = optLogError;
+    let splitStartup = null;
+    if (Object.hasOwn(cfg, 'splitStartup')) {
+      if (wasmFactory || optInstantiateWasm || optWasmBinaryUrl || typeof cfg.wasm === 'function') {
+        throw new Error('split startup cannot override verified factory or Wasm admission');
+      }
+      splitStartup = await raceAbort(prepareSplitStartup(cfg.splitStartup, {
+        ...hookOpts,
+        ...(optImportWasmFactory === undefined ? {} : {importModule: optImportWasmFactory}),
+      }));
+    }
+    let factory = splitStartup?.factory ?? wasmFactory ?? (typeof cfg.wasm === 'function' ? cfg.wasm : null);
     if (!factory) {
       if (typeof cfg.wasm !== 'string' || !cfg.wasm) throw new Error('missing wasm bundle');
       const href = doc?.baseURI ? new URL(cfg.wasm, doc.baseURI).href : cfg.wasm;
@@ -2349,23 +2370,16 @@ export async function mount(options = {}) {
         ? cfg.wasm.replace(/\.m?js([?#].*)?$/i, '.wasm$1')
         : null
     );
-    const baseUrl = doc?.baseURI ?? win?.location?.href;
-    const hookOpts = {
-      window: win,
-      baseUrl,
-      signal: mountController?.signal,
-    };
-    if (optFetch !== undefined) hookOpts.fetch = optFetch;
-    if (optWebAssembly !== undefined) hookOpts.WebAssembly = optWebAssembly;
-    if (optLogError !== undefined) hookOpts.logError = optLogError;
-
-    streamingHook = optInstantiateWasm ?? (
+    streamingHook = splitStartup?.streamingHook ?? optInstantiateWasm ?? (
       (!wasmFactory || optWasmBinaryUrl)
         ? createStreamingWasmHook(wasmBinaryUrl, hookOpts)
         : undefined
     );
 
-    const factoryOpts = { print: () => {}, printErr: () => {} };
+    // A verified Blob module has no hierarchical import.meta.url. Use the
+    // factory's supported resource hook; the split admission hook owns loading.
+    const factoryOpts = { print: () => {}, printErr: () => {},
+      ...(splitStartup ? {locateFile: splitStartup.locateFile} : {}) };
     const rawModule = await instantiateWasmModule(factory, factoryOpts, {
       streamingHook,
       signal: mountController?.signal,

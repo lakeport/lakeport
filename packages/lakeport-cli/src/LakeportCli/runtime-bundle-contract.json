@@ -70,6 +70,8 @@
     "sdk/packages/lakeport-cli/web-runtime/messages.mjs",
     "sdk/packages/lakeport-cli/web-runtime/dom-renderer.mjs",
     "sdk/packages/lakeport-cli/web-runtime/hydration-scheduler.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/split-wasm-loader.mjs",
+    "sdk/packages/lakeport-cli/web-runtime/split-startup-contract.mjs",
     "sdk/packages/lakeport-cli/web-runtime/legacy-websockets.mjs",
     "sdk/packages/lakeport-cli/web-runtime/ssg-prerender.mjs",
     "sdk/packages/lakeport-web/host/lakeport_runtime.c",

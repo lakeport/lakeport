@@ -12,7 +12,7 @@ namespace LakeportCli.Build
 def rootModuleName : String := "LakeportAppRoot"
 
 def runtimeFiles : Array String := #[
-  "runtime-abi.mjs", "canonical-codec.mjs", "wire2.mjs", "element.mjs", "view-mirror.mjs", "messages.mjs", "dom-renderer.mjs", "hydration-scheduler.mjs", "boot.mjs", "legacy-websockets.mjs"
+  "runtime-abi.mjs", "canonical-codec.mjs", "wire2.mjs", "element.mjs", "view-mirror.mjs", "messages.mjs", "dom-renderer.mjs", "hydration-scheduler.mjs", "split-wasm-loader.mjs", "split-startup-contract.mjs", "boot.mjs", "legacy-websockets.mjs"
 ]
 
 def containsSubstr (s sub : String) : Bool :=

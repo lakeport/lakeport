@@ -486,6 +486,78 @@ theorem admitSplitOutcome_auto (produced : Bool) (status : String) :
     admitSplitOutcome none produced status = .ok () := by
   cases produced <;> rfl
 
+def validSplitManifestDigest (value : String) : Bool :=
+  value.length == 64 && value.toList.all (fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f'))
+
+/-- Decode the shared, data-only ESM contract. The admitted mode installs the
+    entire split pair before initialization; this never certifies lazy roots. -/
+def makeSplitStartupDescriptor (contractText manifestSha : String) : Except String Lean.Json := do
+  if !validSplitManifestDigest manifestSha then
+    throw "invalid split startup manifest digest"
+  let raw := strTrim contractText
+  let contractPrefix := "export default Object.freeze("
+  if !raw.startsWith contractPrefix || !raw.endsWith ");" then
+    throw "invalid split startup contract encoding"
+  let contract ← Lean.Json.parse (strTake (strDrop raw contractPrefix.length) (raw.length - contractPrefix.length - 2))
+  let schema ← contract.getObjValAs? String "schema"
+  let mode ← contract.getObjValAs? String "mode"
+  let manifestSchema ← contract.getObjValAs? String "manifestSchema"
+  let chunks ← contract.getObjVal? "initializationChunks"
+  let progressive ← contract.getObjValAs? Bool "progressive"
+  if schema != "lakeport-split-startup/1" || mode != "verified-eager" ||
+      manifestSchema != "lakeport-hydration-manifest/1" || progressive ||
+      chunks != Lean.Json.arr #[.str "core", .str "deferred"] then
+    throw "unsupported split startup contract"
+  return Lean.Json.mkObj [
+    ("schema", .str schema), ("mode", .str mode),
+    ("url", .str s!"/hydration-manifest-{manifestSha}.json"), ("sha256", .str manifestSha),
+    ("initializationChunks", chunks), ("progressive", .bool false)]
+
+theorem makeSplitStartupDescriptor_rejects_bad_digest (contractText manifestSha : String)
+    (h : validSplitManifestDigest manifestSha = false) :
+    makeSplitStartupDescriptor contractText manifestSha = .error "invalid split startup manifest digest" := by
+  unfold makeSplitStartupDescriptor
+  rw [h]
+  rfl
+
+/-- Final transport bytes remain pinned after bundle hooks have settled. -/
+def verifySplitStartupArtifacts (webDir : System.FilePath) (manifestSha : String) : IO (Except String Unit) := do
+  if !validSplitManifestDigest manifestSha then
+    return .error "invalid final split manifest digest"
+  let pinned := webDir / s!"hydration-manifest-{manifestSha}.json"
+  if !(← pinned.pathExists) || (← Ffi.sha256File pinned.toString) != manifestSha then
+    return .error "pinned split manifest changed after emission"
+  if (← Ffi.sha256File (webDir / "hydration-manifest.json").toString) != manifestSha then
+    return .error "split manifest alias changed after emission"
+  let manifest ← match Lean.Json.parse (← IO.FS.readFile pinned) with
+    | .ok value => pure value
+    | .error err => return .error err
+  let entries : Except String (Array (String × String)) := do
+    let core ← manifest.getObjVal? "core_chunk"
+    let secondary ← manifest.getObjValAs? (Array Lean.Json) "deferred_chunks"
+    if secondary.size != 1 then throw "unsupported final split partition count"
+    let deferred := secondary[0]!
+    let mut pins := #[]
+    for (entry, pathKey, shaKey) in #[(core, "wasm", "wasm_sha256"),
+        (core, "js", "js_sha256"), (core, "monolithic_fallback_wasm", "monolithic_fallback_sha256"),
+        (deferred, "wasm", "wasm_sha256"), (deferred, "placeholder_map", "placeholder_map_sha256")] do
+      pins := pins.push (← entry.getObjValAs? String pathKey, ← entry.getObjValAs? String shaKey)
+    pins := pins.push ("/wasm/app_lp2.js", ← core.getObjValAs? String "js_sha256")
+    return pins
+  let pins ← match entries with
+    | .ok value => pure value
+    | .error err => return .error err
+  for (path, expected) in pins do
+    if !validSplitManifestDigest expected then
+      return .error "invalid final split artifact digest"
+    if !path.startsWith "/wasm/" ||
+        !(path.splitOn "/" |>.drop 1).all (fun part => !part.isEmpty && part != "." && part != "..") then
+      return .error "noncanonical final split artifact path"
+    let file := webDir / strDrop path 1
+    if !(← file.pathExists) || (← Ffi.sha256File file.toString) != expected then
+      return .error s!"split artifact changed after emission: {path}"
+  return .ok ()
+
 /-- Emit deterministic `dist/web/hydration-manifest.json` and, when code-splitting is enabled and
     Binaryen `wasm-split` is available, execute real Wasm splitting into `wasm/core.wasm` and
     `wasm/chunk-deferred.wasm` with full SHA-256 digests and compressed sizes. -/
@@ -499,6 +571,7 @@ def emitHydrationManifest
     (routes : Array RouteHydrationEntry)
     (extraSymPath : Option System.FilePath := none)
     (splitOpts : SplitOptions := {})
+    (contentAddressed : Bool := false)
     : IO (Except String (System.FilePath × Lean.Json)) := do
   let wasmPath ← do
     if ← (webDir / "wasm/app_lp2.wasm").pathExists then pure (webDir / "wasm/app_lp2.wasm")
@@ -572,16 +645,28 @@ def emitHydrationManifest
       let defMeta ← analyzeStructureJson sr.deferredWasmPath none
       let monoSha ← Ffi.sha256File wasmPath.toString
       let phSha ← if ← sr.placeholderMapPath.pathExists then Ffi.sha256File sr.placeholderMapPath.toString else pure ""
+      let coreRel := if contentAddressed then s!"/wasm/core-{coreSha}.wasm" else "/wasm/core.wasm"
+      let defRel := if contentAddressed then s!"/wasm/deferred-{defSha}.wasm" else "/wasm/chunk-deferred.wasm"
+      let jsRel := if contentAddressed then s!"/wasm/factory-{jsSha}.mjs" else "/wasm/app_lp2.js"
+      let mapRel := if contentAddressed then s!"/wasm/placeholders-{phSha}.map" else "/wasm/core.wasm.placeholders"
+      if contentAddressed then
+        for (src, rel) in #[(sr.coreWasmPath, coreRel), (sr.deferredWasmPath, defRel),
+            (jsPath, jsRel), (sr.placeholderMapPath, mapRel)] do
+          let dest := webDir / strDrop rel 1
+          for suffix in #["", ".gz", ".br"] do
+            let artifactSource := System.FilePath.mk (src.toString ++ suffix)
+            if ← artifactSource.pathExists then
+              Toolchain.copyFileVerified artifactSource (System.FilePath.mk (dest.toString ++ suffix))
       let coreObj := Lean.Json.mkObj [
         ("id", .str "core"),
-        ("wasm", .str "/wasm/core.wasm"),
+        ("wasm", .str coreRel),
         ("wasm_sha256", .str coreSha),
         ("wasm_raw_bytes", .num coreRaw),
         ("wasm_gzip_bytes", .num coreGz),
         ("wasm_brotli_bytes", .num coreBr),
         ("monolithic_fallback_wasm", .str "/wasm/app_lp2.wasm"),
         ("monolithic_fallback_sha256", .str monoSha),
-        ("js", .str "/wasm/app_lp2.js"),
+        ("js", .str jsRel),
         ("js_sha256", .str jsSha),
         ("js_raw_bytes", .num jsRaw),
         ("js_gzip_bytes", .num jsGz),
@@ -590,12 +675,12 @@ def emitHydrationManifest
       ]
       let defObj := Lean.Json.mkObj [
         ("id", .str "deferred"),
-        ("wasm", .str "/wasm/chunk-deferred.wasm"),
+        ("wasm", .str defRel),
         ("wasm_sha256", .str defSha),
         ("wasm_raw_bytes", .num defRaw),
         ("wasm_gzip_bytes", .num defGz),
         ("wasm_brotli_bytes", .num defBr),
-        ("placeholder_map", .str "/wasm/core.wasm.placeholders"),
+        ("placeholder_map", .str mapRel),
         ("placeholder_map_sha256", .str phSha),
         ("placeholder_count", .num sr.placeholderCount),
         ("placeholder_namespace", .str "lakeport_placeholders"),
