@@ -860,7 +860,7 @@ def runCli (args : List String) : IO UInt32 := do
     IO.println usageText
     pure 0
   | ["--version"] | ["-V"] | ["version"] =>
-    IO.println "lakeport 1.0.0 (Lean 4.35.0 native ELF)"
+    IO.println "lakeport 1.0.0 (Lean 4.35.0 native)"
     pure 0
   | ["--dump-tsx-schema"] | ["dump-tsx-schema"] =>
     IO.println (LpTsx.dumpTsxSchemaJson.pretty 2)
