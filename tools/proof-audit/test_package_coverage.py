@@ -4,18 +4,30 @@ from audit import ProofAuditor
 
 
 class PackageCoverageTests(unittest.TestCase):
-    def test_cli_reports_excluded_theorems_without_claiming_bundle_coverage(self):
+    def test_cli_targets_every_library_module_including_zero_static_theorems(self):
+        from unittest.mock import Mock
         runner = ProofAuditor.__new__(ProofAuditor)
-        scope, note = runner._package_coverage_scope('lakeport-cli', [
-            {'module': 'LakeportCli.Build.LeanScheduler', 'theorems_total': 72},
-            {'module': 'LakeportCli.WasmSplit', 'theorems_total': 4},
-            {'module': 'LakeportCli.InitSemanticSpec', 'theorems_total': 48},
-            {'module': 'LakeportCli.Main', 'theorems_total': 0},
-        ], {})
-        self.assertEqual(scope, 'selected_proof_module_only')
-        self.assertIn('52 static theorem declarations', note)
-        self.assertIn('not full CLI proof coverage', note)
-        self.assertIn('verified independently', note)
+        files = [
+            {'module': 'LakeportCli.Build.LeanScheduler', 'theorems_total': 72, 'category': 'public_proof_library'},
+            {'module': 'LakeportCli.WasmSplit', 'theorems_total': 4, 'category': 'public_proof_library'},
+            {'module': 'LakeportCli.InitSemanticSpec', 'theorems_total': 48, 'category': 'public_proof_library'},
+            {'module': 'LakeportCli.Main', 'theorems_total': 0, 'category': 'public_proof_library'},
+            {'module': 'StandaloneTest', 'theorems_total': 3, 'category': 'current_test_harness'},
+            {'module': None, 'theorems_total': 1, 'category': 'current_test_harness'},
+        ]
+        runner.pkg_info = {'lakeport-cli': {'files': files}}
+        scope, note = runner._package_coverage_scope('lakeport-cli', files[:4], {})
+        self.assertEqual(scope, 'complete_library')
+        self.assertIn('All package library modules', note)
+        class StopBeforeCompile(Exception):
+            pass
+        runner._topo_closure = Mock(side_effect=StopBeforeCompile)
+        with self.assertRaises(StopBeforeCompile):
+            runner.audit_package('lakeport-cli', [], False)
+        self.assertEqual(runner._topo_closure.call_args.args[0], [
+            'LakeportCli.Build.LeanScheduler', 'LakeportCli.WasmSplit',
+            'LakeportCli.InitSemanticSpec', 'LakeportCli.Main',
+        ])
 
     def test_full_library_and_example_exclusion_remain_explicit(self):
         runner = ProofAuditor.__new__(ProofAuditor)

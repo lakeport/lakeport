@@ -34,7 +34,9 @@ Pinned Lean `4.35.0` (commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) source-
 
 ## Package coverage interpretation
 
-`lakeport-cli` package replay deliberately selects only `LakeportCli.Build.LeanScheduler`. Its receipt reports every excluded CLI library module and the excluded static theorem count; it does not establish full CLI coverage. The `initializer_semantics` bundle is a separate selection, and theorem-bearing modules outside both selections (including `LakeportCli.WasmSplit`) still require their own replay. Static counts locate proof declarations; they do not establish successful elaboration or independent replay.
+Current `--packages lakeport-cli` targets every CLI library module, using the same selection as other packages; it no longer silently selects Scheduler alone. Modules with zero explicit static theorem declarations remain targets because elaboration can generate theorem information. Standalone harnesses retain their separate classification and gates.
+
+Historical `selected_proof_module_only` CLI receipts establish only their recorded Scheduler selection. Separate `initializer_semantics` bundle receipts do not widen those old package receipts. Static counts locate proof declarations; they do not establish successful elaboration or independent replay.
 
 A historical receipt with missing transitive bindings or a pruned export remains historical evidence. Do not relabel it as currently verified. Retain exports with `--keep-all-exports` when producing new independently verifiable package evidence.
 
