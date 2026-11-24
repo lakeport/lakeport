@@ -1,0 +1,23 @@
+{
+  "schema": "lakeport.current-package-proof-wave/1",
+  "source_git_head": "92a0b87e1ae3bcb276cc37cb0b7fdd509825f26b",
+  "inventory_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/evidence/inventory.json",
+  "inventory_sha256": "3e28fcffcac8a33850594c20813cd8b47eadcf86a388b77faf18858d6d8a9ce6",
+  "source_manifest_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/evidence/source-manifest.json",
+  "source_manifest_sha256": "b82752ac40b4bb86399649ed4470eb780313a2a7da940144d3af10c6168d37ab",
+  "cache_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v5/cache",
+  "cache_cap_bytes": 2147483648,
+  "historical_receipts_modified": false,
+  "files": {
+    "run-result.json": "a1213674b054e5c38b27d2a95d0475c20c66288c57beac92f7fbf4b8b6fbfb34",
+    "count-reconciliation.json": "abb2629a380c9aae168dbb858e168724a4b39fb4f2a13dd519117cf005aa1cb6",
+    "duplicate-subject-diagnosis.json": "e4100dab1d4538014079ea8d53bc4f06997f6dd5bfc465fa323ceacaffaf6158",
+    "module-set-control.json": "a1c7ab9a892cbb133e1693799237e9281283453b0b2dcc8df29800f8c2d10c4e",
+    "verification-summary.json": "9bfd6db9f628f9e6f4b4c1c15790dc6ea822595f8d0f2e71757db2a70b0fd609",
+    "initial-occurrence-accounting/run-result.json": "a07b80adb6bf8a459c8214de2d00f726cbd225deabd5ec7a0d57d694e863462f",
+    "packages/lakeport-session.json": "733dc7ee5749e65b54e0f4cf9a67594e340d2e3c1196af019fd0d19f87048779",
+    "packages/lakeport-session.subjects.json": "b3b092a10cabe5eab08bfd5a05e6182c7202d58c08e480f675457a97a577f428",
+    "initial-occurrence-accounting/packages/lakeport-session.json": "5256532c946ff2fc1b1ce52d632d9bec53f1e90da6e3e192cf75a8a3034152a4"
+  },
+  "corrected_runner_sha256": "0f273de19fd0bd508af255a728dfe0a055a3bd83d7eeb2470d142b926a3fa7ef"
+}

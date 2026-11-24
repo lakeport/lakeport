@@ -1677,6 +1677,24 @@ class ProofAuditor:
                 }
             )
 
+        # A shared elaborator-generated declaration can occur in multiple module
+        # inventories. Replay every distinct name once while preserving occurrence
+        # counts separately; per-module summaries still describe their inventories.
+        non_helper_occurrences = len(all_non_helper_thms)
+        duplicate_non_helper_subjects: dict[str, int] = {}
+        for name in all_non_helper_thms:
+            duplicate_non_helper_subjects[name] = duplicate_non_helper_subjects.get(name, 0) + 1
+        duplicate_non_helper_subjects = {
+            name: count for name, count in duplicate_non_helper_subjects.items() if count > 1
+        }
+        all_non_helper_thms = list(dict.fromkeys(all_non_helper_thms))
+        public_non_helper_thms = list(dict.fromkeys(public_non_helper_thms))
+        private_non_helper_thms = list(dict.fromkeys(private_non_helper_thms))
+        user_declared_thms = list(dict.fromkeys(user_declared_thms))
+        user_declared_pub_thms = list(dict.fromkeys(user_declared_pub_thms))
+        user_declared_priv_thms = list(dict.fromkeys(user_declared_priv_thms))
+        compiler_inj_or_proj_thms = list(dict.fromkeys(compiler_inj_or_proj_thms))
+
         # Export & multi-kernel replay if requested and theorems exist
         replay_res: dict[str, Any] | None = None
         if kernels and compiled_target_mods and all_non_helper_thms:
@@ -1756,6 +1774,8 @@ class ProofAuditor:
             "static_declared_theorems_inventory": static_target_thms,
             "elaborated_theorem_infos_total": total_elaborated_thm_infos,
             "non_helper_theorems_total": len(all_non_helper_thms),
+            "non_helper_theorem_occurrences_total": non_helper_occurrences,
+            "duplicate_non_helper_subject_occurrences": duplicate_non_helper_subjects,
             "non_helper_public_theorems": len(public_non_helper_thms),
             "non_helper_private_theorems": len(private_non_helper_thms),
             "user_declared_theorems_kernel": len(user_declared_thms),

@@ -1,0 +1,44 @@
+{
+  "inspector_sha256": "cc6134635c7a288e2ada7e962702b854e4c3fec1dabac663d46361fcce9b5942",
+  "module_count": 375,
+  "non_helper_occurrences": 4261,
+  "distinct_subjects": 4241,
+  "duplicate_occurrences": 20,
+  "duplicates": {
+    "LakeportSession.Supervisor.Driver.executeInternal._sparseCasesOn_1.else_eq": [
+      "LakeportSession.Supervisor.DriverAckOtherEvents",
+      "LakeportSession.Supervisor.DriverAdvanceNecessity",
+      "LakeportSession.Supervisor.DriverCallSources",
+      "LakeportSession.Supervisor.DriverMint",
+      "LakeportSession.Supervisor.DriverPatchSources",
+      "LakeportSession.Supervisor.DriverRejection",
+      "LakeportSession.Supervisor.DriverSafety"
+    ],
+    "LakeportSession.Supervisor.prepare._sparseCasesOn_6.else_eq": [
+      "LakeportSession.Supervisor.DriverAdvanceNecessity",
+      "LakeportSession.Supervisor.Proofs"
+    ],
+    "LakeportSession.Supervisor.reloadStep._sparseCasesOn_5.else_eq": [
+      "LakeportSession.Supervisor.DriverAdvanceNecessity",
+      "LakeportSession.Supervisor.Proofs"
+    ],
+    "LakeportSession.Supervisor.Driver.precandidatePending._sparseCasesOn_1.else_eq": [
+      "LakeportSession.Supervisor.DriverAdvanceNecessity",
+      "LakeportSession.Supervisor.DriverAwaitBindingPrepare",
+      "LakeportSession.Supervisor.DriverAwaitContinuityCore",
+      "LakeportSession.Supervisor.DriverCommitCore",
+      "LakeportSession.Supervisor.DriverCutIdentityCore",
+      "LakeportSession.Supervisor.DriverForeignJournal",
+      "LakeportSession.Supervisor.DriverMintCore",
+      "LakeportSession.Supervisor.DriverPatchFreePrepare",
+      "LakeportSession.Supervisor.DriverProfileStable",
+      "LakeportSession.Supervisor.DriverReleaseCore",
+      "LakeportSession.Supervisor.DriverReservationCore",
+      "LakeportSession.Supervisor.DriverSlotCallFrames"
+    ],
+    "LakeportSession.Supervisor.dispatchIds._sparseCasesOn_1.else_eq": [
+      "LakeportSession.Supervisor.DriverAdvanceReloadRuns",
+      "LakeportSession.Supervisor.TargetPolicy"
+    ]
+  }
+}

@@ -38,6 +38,8 @@ Current `--packages lakeport-cli` targets every CLI library module, using the sa
 
 Historical `selected_proof_module_only` CLI receipts establish only their recorded Scheduler selection. Separate `initializer_semantics` bundle receipts do not widen those old package receipts. Static counts locate proof declarations; they do not establish successful elaboration or independent replay.
 
+Package theorem totals now count distinct declaration names. A shared elaborator-generated equation can appear in multiple module inventories: per-module counts retain those occurrences, while `non_helper_theorem_occurrences_total` and `duplicate_non_helper_subject_occurrences` explain their difference from the distinct package total. Deduplication retains every distinct export target; it does not change helper classification or proof policy.
+
 A historical receipt with missing transitive bindings or a pruned export remains historical evidence. Do not relabel it as currently verified. Retain exports with `--keep-all-exports` when producing new independently verifiable package evidence.
 
 ## Usage

@@ -1,0 +1,8 @@
+{
+  "original_occurrence_count": 4261,
+  "corrected_distinct_subject_count": 4241,
+  "original_export_sha256": "5e4080a3ca66599271fbd7510bbe4188785d6fc1021e9faaab47e77605df832a",
+  "corrected_export_sha256": "5e4080a3ca66599271fbd7510bbe4188785d6fc1021e9faaab47e77605df832a",
+  "exports_byte_identical": true,
+  "distinct_selection_preserved": true
+}
