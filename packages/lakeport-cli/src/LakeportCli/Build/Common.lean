@@ -11,9 +11,11 @@ namespace LakeportCli.Build
 
 def rootModuleName : String := "LakeportAppRoot"
 
+def splitRuntimeFiles : Array String := #["split-wasm-loader.mjs", "split-startup-contract.mjs"]
+
 def runtimeFiles : Array String := #[
-  "runtime-abi.mjs", "canonical-codec.mjs", "wire2.mjs", "element.mjs", "view-mirror.mjs", "messages.mjs", "dom-renderer.mjs", "hydration-scheduler.mjs", "split-wasm-loader.mjs", "split-startup-contract.mjs", "boot.mjs", "legacy-websockets.mjs"
-]
+  "runtime-abi.mjs", "canonical-codec.mjs", "wire2.mjs", "element.mjs", "view-mirror.mjs", "messages.mjs", "dom-renderer.mjs", "hydration-scheduler.mjs", "boot.mjs", "legacy-websockets.mjs"
+] ++ splitRuntimeFiles
 
 def containsSubstr (s sub : String) : Bool :=
   (s.splitOn sub).length > 1

@@ -600,6 +600,13 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   let st0 ← match ← initPipeline projectDir "web" true true quiet (command := command) (release := release) with
     | .ok s => pure s
     | .error e => return .error e
+  let effectiveSplitOverride := match splitOverride with
+    | some value => some value
+    | none => st0.app.lakeport.web.split
+  if effectiveSplitOverride == some true then
+    for name in splitRuntimeFiles do
+      if !(← (Toolchain.webRuntimeDir / name).pathExists) then
+        return .error (.toolError "verified split frontend is unavailable; update the SDK or use --no-split")
   let stCheck ← match ← runCheckPipeline st0 with
     | .ok s => pure s
     | .error e => return .error e
@@ -792,11 +799,14 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   IO.FS.createDirAll rtDir
   let mut rtHashes : Array (String × Lean.Json) := #[]
   let mut rtHashInput := ""
+  let mut stagedRuntimeFiles : Array String := #[]
   for f in runtimeFiles do
-    Toolchain.copyFileVerified (Toolchain.webRuntimeDir / f) (rtDir / f)
-    let h ← Ffi.sha256File (rtDir / f).toString
-    rtHashes := rtHashes.push (f, .str h)
-    rtHashInput := rtHashInput ++ s!"{f}:{h}\n"
+    if (← (Toolchain.webRuntimeDir / f).pathExists) || !splitRuntimeFiles.contains f then
+      Toolchain.copyFileVerified (Toolchain.webRuntimeDir / f) (rtDir / f)
+      stagedRuntimeFiles := stagedRuntimeFiles.push f
+      let h ← Ffi.sha256File (rtDir / f).toString
+      rtHashes := rtHashes.push (f, .str h)
+      rtHashInput := rtHashInput ++ s!"{f}:{h}\n"
 
   Toolchain.copyFileVerified (stNat.cssOutDir / "bundle.css") (dist / "bundle.css")
   Toolchain.copyFileVerified (stNat.cssOutDir / "bundle.lpcss") (dist / "bundle.lpcss")
@@ -847,7 +857,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let rtHash8 := strTake (Ffi.sha256Str rtHashInput) 8
     let hashedRtDir := dist / s!"runtime-{rtHash8}"
     IO.FS.createDirAll hashedRtDir
-    for f in runtimeFiles do
+    for f in stagedRuntimeFiles do
       Toolchain.copyFileVerified (rtDir / f) (hashedRtDir / f)
     runtimePrefix := s!"/runtime-{rtHash8}"
 
@@ -882,7 +892,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
         let htmlRel := (strDropWhile r (· == '/')) ++ "/index.html"
         { route := r, htmlFile := htmlRel, staticOnly := false, strategy := "deferred" }
   let splitOpts : WasmSplit.SplitOptions := {
-    splitOverride := match splitOverride with | some b => some b | none => webCfg.split
+    splitOverride := effectiveSplitOverride
     deferredModules := webCfg.deferredModules
     deferredRoutes := webCfg.deferredRoutes
     verifyWithNode := true
@@ -892,7 +902,10 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     | .error err => return .error (.toolError s!"hydration manifest failed: {err}")
 
   let mut splitStartup : Option Lean.Json := none
-  if (hydrationManifestJson.getObjValAs? String "splitting_mode").toOption == some "wasm-split-deferred" then
+  if effectiveSplitOverride == some true &&
+      (hydrationManifestJson.getObjValAs? String "splitting_mode").toOption == some "wasm-split-deferred" then
+    if !splitRuntimeFiles.all stagedRuntimeFiles.contains then
+      return .error (.toolError "verified split frontend changed while staging")
     let contractText ← IO.FS.readFile (rtDir / "split-startup-contract.mjs")
     let manifestSha ← Ffi.sha256File hydrationManifestPath.toString
     let descriptor ← match WasmSplit.makeSplitStartupDescriptor contractText manifestSha with

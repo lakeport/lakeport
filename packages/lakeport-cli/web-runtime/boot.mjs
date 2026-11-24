@@ -62,7 +62,6 @@ import {
   HydrationScheduler,
   validateHydrationPlan,
 } from './hydration-scheduler.mjs';
-import {prepareSplitStartup} from './split-wasm-loader.mjs';
 
 export {
   PLUGIN_ERROR_CODE,
@@ -2346,6 +2345,10 @@ export async function mount(options = {}) {
       if (wasmFactory || optInstantiateWasm || optWasmBinaryUrl || typeof cfg.wasm === 'function') {
         throw new Error('split startup cannot override verified factory or Wasm admission');
       }
+      // Older CLIs stage only the original runtime file inventory. They do not
+      // emit splitStartup, so keep their ordinary startup graph compatible.
+      const {prepareSplitStartup} = await raceAbort(import('./split-wasm-loader.mjs'));
+      if (cancelKind || mountController?.signal?.aborted) return null;
       splitStartup = await raceAbort(prepareSplitStartup(cfg.splitStartup, {
         ...hookOpts,
         ...(optImportWasmFactory === undefined ? {} : {importModule: optImportWasmFactory}),
