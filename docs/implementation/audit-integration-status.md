@@ -54,6 +54,16 @@ rewriting historical receipts; restoration journals are required before old repl
 This closes the named initializer logical replay gate, not C/compiler/IO trust,
 production split loading, current Apple host or final delivery/performance gates.
 
+## Split-loader research follow-up
+
+The [hash-pinned eager candidate](split-wasm-verified-loader-candidate.md) passes
+40 controlled cases and a guarded actual Windows/Node compiled-Lean differential:
+all 17 mapped slots are patched before initialization, five message/tree transcripts
+match the monolithic reference, and missing/corrupt secondary responses fail without
+fallback. It is test-only and eagerly loads both partitions. Shipped runtime/CLI
+asset bytes and production page loading are unchanged; progressive loading,
+shared Lean validation/proofs, browser/HMR and performance admission remain open.
+
 ## Historical component evidence and promotion boundaries
 
 | Work | What the receipts establish | Remaining acceptance gate |

@@ -150,6 +150,10 @@ jobs:
         id: web_motion_test
         run: node packages/lakeport-web/tests/motion_virtual_test.mjs
 
+      - name: Test split-loader research candidate admission (controlled Wasm doubles)
+        id: split_loader_candidate_tests
+        run: node --test packages/lakeport-cli/tests/split_wasm_loader_candidate.test.mjs
+
   cli-and-lean-verify:
     name: CLI, LSP, Lean Verifier & Router
     runs-on: ubuntu-24.04

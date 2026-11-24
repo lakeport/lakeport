@@ -105,3 +105,12 @@ requests must not silently report successful split execution through the
 monolithic path. Native consumer reacceptance and main integration remain separate
 tasks; this optional optimization checkpoint is not a whole-framework release
 certificate.
+
+## Follow-up candidate
+
+The [hash-pinned eager-loader candidate](split-wasm-verified-loader-candidate.md)
+adds bounded artifact admission, full mapped-table replacement checks and terminal
+failure controls. It passes 40 controlled cases and an actual Windows/Node
+compiled-Lean five-route differential, including missing/corrupt-secondary controls.
+It remains test-only and eager; production page loading and progressive scheduler
+admission are still open. The original observations and hashes above are unchanged.
