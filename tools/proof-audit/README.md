@@ -42,6 +42,8 @@ Package theorem totals now count distinct declaration names. A shared elaborator
 
 A historical receipt with missing transitive bindings or a pruned export remains historical evidence. Do not relabel it as currently verified. Retain exports with `--keep-all-exports` when producing new independently verifiable package evidence.
 
+Nanoda failure labeling requires an explicit Rust stack-overflow diagnostic. A bare abort or assertion panic is an ordinary checker failure; neither can produce an accepted proof result. Current package-wide execution and remaining limits are recorded in the [library coverage matrix](../../docs/implementation/current-framework-library-proof-matrix.md).
+
 ## Usage
 
 ```bash

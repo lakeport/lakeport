@@ -1,0 +1,292 @@
+[
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-app.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-app"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-app-memo.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-app-memo"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-codec.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-codec"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-command-bytes.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": false,
+    "source_and_metadata_ok": false,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 5,
+    "kernels_total": 6,
+    "error_count": 1,
+    "errors": [
+      {
+        "code": "KERNEL_REJECTED",
+        "detail": "nanoda_bin: status=checker_limit_stack_overflow, rc=-6, killed=None"
+      }
+    ],
+    "warnings": [],
+    "package": "lakeport-command-bytes"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-context.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-context"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-context-display.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-context-display"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-core.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-core"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-data-codec.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": false,
+    "source_and_metadata_ok": false,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 5,
+    "kernels_total": 6,
+    "error_count": 1,
+    "errors": [
+      {
+        "code": "KERNEL_REJECTED",
+        "detail": "nanoda_bin: status=checker_limit_stack_overflow, rc=-6, killed=None"
+      }
+    ],
+    "warnings": [],
+    "package": "lakeport-data-codec"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-desktop.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": false,
+    "export_status": "not_applicable",
+    "kernels_passed": 0,
+    "kernels_total": 0,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-desktop"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-host.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-host"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-json.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-json"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-memo.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-memo"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-plugin-storage.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-plugin-storage"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-producer.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-producer"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-signals.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-signals"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-style.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": false,
+    "source_and_metadata_ok": false,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 5,
+    "kernels_total": 6,
+    "error_count": 1,
+    "errors": [
+      {
+        "code": "KERNEL_REJECTED",
+        "detail": "nanoda_bin: status=checker_limit_stack_overflow, rc=-6, killed=None"
+      }
+    ],
+    "warnings": [],
+    "package": "lakeport-style"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-view.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-view"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-web.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": false,
+    "source_and_metadata_ok": false,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 4,
+    "kernels_total": 6,
+    "error_count": 2,
+    "errors": [
+      {
+        "code": "KERNEL_REJECTED",
+        "detail": "lean4lean: status=checker_limit_deterministic_timeout, rc=1, killed=None"
+      },
+      {
+        "code": "KERNEL_REJECTED",
+        "detail": "nanoda_bin: status=checker_limit_stack_overflow, rc=-6, killed=None"
+      }
+    ],
+    "warnings": [],
+    "package": "lakeport-web"
+  },
+  {
+    "receipt_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v6/evidence/packages/lakeport-xml.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": [],
+    "package": "lakeport-xml"
+  }
+]

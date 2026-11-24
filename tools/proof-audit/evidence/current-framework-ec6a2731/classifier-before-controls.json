@@ -1,0 +1,30 @@
+{
+  "runner_sha256": "0f273de19fd0bd508af255a728dfe0a055a3bd83d7eeb2470d142b926a3fa7ef",
+  "scope": "pure Python synthetic diagnostic classification; no logical checker execution",
+  "cases": [
+    {
+      "case": "nanoda_abort_without_diagnostic",
+      "expected": "fail",
+      "observed": "checker_limit_stack_overflow",
+      "misclassified": true
+    },
+    {
+      "case": "nanoda_assertion_abort",
+      "expected": "fail",
+      "observed": "checker_limit_stack_overflow",
+      "misclassified": true
+    },
+    {
+      "case": "nanoda_explicit_stack",
+      "expected": "checker_limit_stack_overflow",
+      "observed": "checker_limit_stack_overflow",
+      "misclassified": false
+    },
+    {
+      "case": "other_checker_abort",
+      "expected": "fail",
+      "observed": "fail",
+      "misclassified": false
+    }
+  ]
+}

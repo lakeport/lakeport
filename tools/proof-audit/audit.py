@@ -760,7 +760,8 @@ def classify_kernel_status(kernel: str, kr: dict[str, Any]) -> str:
     if kr.get("budget_refused") or kr.get("killed_reason"):
         return "budget_refused"
     combined = f"{kr.get('stderr', '')}\n{kr.get('stdout', '')}"
-    if kernel == "nanoda_bin" and (kr["rc"] == -6 or "overflowed its stack" in combined):
+    if (kernel == "nanoda_bin" and "has overflowed its stack" in combined
+            and "fatal runtime error: stack overflow" in combined):
         return "checker_limit_stack_overflow"
     if kernel == "lean4lean" and "(kernel) deterministic timeout" in combined:
         return "checker_limit_deterministic_timeout"

@@ -1,0 +1,27 @@
+{
+  "scope": "single diagnostic native-checker stack capacity probe; no baseline receipt promotion",
+  "native_stack_limit_bytes": 134217728,
+  "baseline_native_stack_limit_bytes": 67108864,
+  "rss_limit_mb": 3072,
+  "baseline_receipt_sha256": "311375903370d81b9672f456d929075c06e41ea9002983c98dfe4e9dabd5524d",
+  "export_sha256": "b113f0e8d7c493a9e814a38acf313e2bdbce10728df78e87049bfd25b975187f",
+  "checker_sha256": "cbf13950fc4a48f635a0beceeb5ed32dd82568b870cfd081b6391c1f2cf02ba5",
+  "config_sha256": "00cbd63c9140868d2d20e9a42b4121351589fdcd6c2027a10f23d7e831f658d2",
+  "result": {
+    "rc": -6,
+    "ok": false,
+    "killed_reason": null,
+    "budget_refused": false,
+    "lock_busy": false,
+    "wall_s": 26.053,
+    "peak_rss_mb": 1598.5,
+    "rss_limit_mb": 3072,
+    "rss_scope": "observed_owned_descendants_with_pid_start_identity",
+    "observed_owned_processes": 1,
+    "rss_observation_error": null,
+    "preserve_stack_limit": true,
+    "resource_guard_checked_after_exit": true,
+    "stdout": "",
+    "stderr": "\nthread 'main' (3739801) has overflowed its stack\nfatal runtime error: stack overflow, aborting\n"
+  }
+}
