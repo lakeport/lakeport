@@ -623,6 +623,10 @@ static bool lpw_uia_node_supports_toggle(const LpMirrorNode *mn) {
 static bool lpw_uia_node_supports_invoke(const LpLayoutNode *n, const LpMirrorNode *mn) {
     if (n && n->kind == LP_LN_BUTTON) return true;
     if (mn && mn->element && lp_element_props_subscribed(mn->element, LP_EVENT_CLICK)) return true;
+    if (lpw_mirror_is_link(mn)) {
+        const char *href = lp_element_attr(mn->element, "href");
+        if (lpw_href_is_safe_external(href)) return true;
+    }
     return false;
 }
 
@@ -1222,6 +1226,7 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::Invoke(void) {
     HostApp *app = root ? root->app : NULL;
     if (!app || app->terminal || !app->frame) return S_OK;
     bool sent = false;
+    char *external_uri = NULL;
     {
         HOST_READ(app);
         if (!host_reader) return S_OK;
@@ -1230,7 +1235,23 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::Invoke(void) {
         if (!n || !mn || lpw_a11y_node_is_disabled(n, mn) || !lpw_uia_node_supports_invoke(n, mn)) {
             return LPW_UIA_E_ELEMENTNOTENABLED;
         }
-        sent = host_send_press(app, (uint32_t)node_id);
+        if (mn->element && lp_element_props_subscribed(mn->element, LP_EVENT_CLICK)) {
+            sent = host_send_press(app, (uint32_t)node_id);
+        } else if (lpw_mirror_is_link(mn)) {
+            const char *href = lp_element_attr(mn->element, "href");
+            if (lpw_href_is_safe_external(href)) {
+                size_t len = strlen(href);
+                external_uri = (char *)malloc(len + 1);
+                if (external_uri) memcpy(external_uri, href, len + 1);
+            }
+        } else {
+            sent = host_send_press(app, (uint32_t)node_id);
+        }
+    }
+    if (external_uri) {
+        lpw_open_external_uri(app, external_uri);
+        free(external_uri);
+        return S_OK;
     }
     if (sent) {
         host_process_queued_work(app, false);

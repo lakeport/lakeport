@@ -148,8 +148,69 @@ public final class NativeSemantic {
             loading=Loading.values()[tag(r.get(5))];decoding=Decoding.values()[tag(r.get(6))];
         }
     }
+    public enum LinkTarget {
+        SELF("_self"), BLANK("_blank"), PARENT("_parent"), TOP("_top");
+        public final String htmlValue;
+        LinkTarget(String htmlValue) { this.htmlValue = htmlValue; }
+        public static LinkTarget fromHtml(String value) {
+            if ("_blank".equals(value)) return BLANK;
+            if ("_parent".equals(value)) return PARENT;
+            if ("_top".equals(value)) return TOP;
+            return SELF;
+        }
+    }
+    public static final class Link {
+        public final String href;
+        public final LinkTarget target;
+        public final String rel;
+        private Link(List<?> r) {
+            Object h = !r.isEmpty() ? r.get(0) : null;
+            href = h instanceof String ? (String) h : "";
+            Object t = r.size() > 1 ? r.get(1) : null;
+            if (t instanceof Number) {
+                int idx = tag(t);
+                LinkTarget[] vals = LinkTarget.values();
+                target = idx >= 0 && idx < vals.length ? vals[idx] : LinkTarget.SELF;
+            } else if (t instanceof String) {
+                target = LinkTarget.fromHtml((String) t);
+            } else {
+                target = LinkTarget.SELF;
+            }
+            Object rl = r.size() > 2 ? r.get(2) : null;
+            rel = rl instanceof String ? (String) rl : null;
+        }
+    }
     /** Width/height hints are semantic source only: layout uses the C node geometry. */
     public static Image image(NativeDocument.Element node) {return new Image(record(node,Kind.IMAGE));}
+    public static Link link(NativeDocument.Element node) {return new Link(record(node,Kind.LINK));}
+    public static Link linkOrNull(NativeDocument.Element node) {return is(node,Kind.LINK)?link(node):null;}
+    /**
+     * Validates an external URI for safe Android {@code ACTION_VIEW} launch.
+     * Permits only {@code http://}, {@code https://}, and {@code mailto:} with non-empty targets
+     * and rejects control characters, relative paths, and unsafe schemes ({@code javascript:},
+     * {@code file:}, {@code content:}, {@code intent:}, {@code data:}, etc.).
+     */
+    public static String safeExternalHref(String rawHref) {
+        if (rawHref == null) return null;
+        String trimmed = rawHref.trim();
+        if (trimmed.isEmpty()) return null;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c < 0x20 || c == 0x7f) return null;
+        }
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("https://")) {
+            return trimmed.length() > "https://".length() && !Character.isWhitespace(trimmed.charAt(8)) ? trimmed : null;
+        }
+        if (lower.startsWith("http://")) {
+            return trimmed.length() > "http://".length() && !Character.isWhitespace(trimmed.charAt(7)) ? trimmed : null;
+        }
+        if (lower.startsWith("mailto:")) {
+            String rest = trimmed.substring("mailto:".length()).trim();
+            return rest.isEmpty() ? null : trimmed;
+        }
+        return null;
+    }
     public static SvgKind svgKind(NativeDocument.Element node) {return SvgKind.values()[tag(record(node,Kind.SVG).get(0))];}
     public static String svg(NativeDocument.Element node,SvgAttribute attribute) {
         if(!is(node,Kind.SVG))return null;

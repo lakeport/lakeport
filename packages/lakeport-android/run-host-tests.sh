@@ -47,7 +47,7 @@ if [ "$MODE" = application ]; then
   java -Xcheck:jni -Dlp2.lib="$TASK/build/host/liblakeport_lp2_host_jni_current.so" -cp "$C:$JAR" \
     dev.lakeport.runtime.CurrentFrameTest "$APP_LPCSS" || failures=1
 fi
-for suite in ProductionLoaderRefusalTest CompleteElementTest OrderedNativePropertiesTest UiSemanticTest NativeWireTest NativeMirrorTest NativeDataTest NativeMetadataTest SessionInstallFailureTest NativeWebSocketTest session.EffectPayloadTest session.TypedEffectOutcomeTest; do
+for suite in ProductionLoaderRefusalTest CompleteElementTest OrderedNativePropertiesTest UiSemanticTest NativeWireTest NativeMirrorTest NativeDataTest NativeMetadataTest SessionInstallFailureTest NativeWebSocketTest session.HmrDeliveryTest session.EffectPayloadTest session.TypedEffectOutcomeTest; do
   java -Xcheck:jni -Dlp2.lib="$TASK/build/host/liblakeport_lp2_host_jni.so" -cp "$C:$JAR" "dev.lakeport.runtime.$suite" || failures=1
 done
 A=$TASK/classes/android

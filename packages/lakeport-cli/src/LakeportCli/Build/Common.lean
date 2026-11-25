@@ -101,6 +101,106 @@ partial def listFilesRelSorted (root : System.FilePath) : IO (Array String) := d
   let files ← walk root #[]
   pure (Toolchain.sortByteOrder files)
 
+structure BuildCliOptions where
+  target : String
+  projectDir : String
+  installUdid : Option String := none
+  diagJson : Option String := none
+  release : Bool := false
+  distribute : Bool := false
+  modeOpt : Option String := none
+  splitOpt : Option Bool := none
+  deriving Repr, Inhabited, BEq
+
+inductive BuildCliParseResult where
+  | help
+  | ok (opts : BuildCliOptions)
+  | err (msg : String)
+  deriving Repr, Inhabited, BEq
+
+/-- Parse `lakeport build` CLI arguments, enforcing `--distribute` (verified distribution intent, implies `--release`)
+    separately from `--release` (local/dev-release optimization). -/
+def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
+  let mut targetOpt : Option String := none
+  let mut projectOpt : Option String := none
+  let mut installUdid : Option String := none
+  let mut diagJson : Option String := none
+  let mut release := false
+  let mut distribute := false
+  let mut modeOpt : Option String := none
+  let mut splitOpt : Option Bool := none
+  let mut rest := args
+  while !rest.isEmpty do
+    match rest with
+    | "--help" :: _ | "-h" :: _ =>
+      return .help
+    | "--install-udid" :: v :: tl =>
+      installUdid := some v
+      rest := tl
+    | "--diagnostics-json" :: v :: tl =>
+      diagJson := some v
+      rest := tl
+    | "--release" :: tl =>
+      release := true
+      rest := tl
+    | "--distribute" :: tl =>
+      distribute := true
+      release := true
+      rest := tl
+    | "--split" :: tl | "--no-split" :: tl =>
+      let want := rest.head? == some "--split"
+      if let some prev := splitOpt then
+        if prev != want then
+          return .err "lakeport build: --split and --no-split are mutually exclusive"
+      splitOpt := some want
+      rest := tl
+    | "--ssg" :: tl | "--spa" :: tl =>
+      let m := if rest.head? == some "--ssg" then "ssg" else "spa"
+      if let some prev := modeOpt then
+        if prev != m then
+          return .err "lakeport build: --ssg and --spa are mutually exclusive"
+      modeOpt := some m
+      rest := tl
+    | hd :: tl =>
+      if hd.startsWith "--install-udid=" then
+        installUdid := some (strDrop hd 15)
+        rest := tl
+      else if hd.startsWith "--diagnostics-json=" then
+        diagJson := some (strDrop hd 19)
+        rest := tl
+      else if hd.startsWith "-" then
+        return .err s!"lakeport build: unknown option '{hd}'"
+      else if targetOpt.isNone then
+        targetOpt := some hd
+        rest := tl
+      else if projectOpt.isNone then
+        projectOpt := some hd
+        rest := tl
+      else
+        return .err s!"lakeport build: unexpected argument '{hd}'"
+    | [] => break
+
+  let some target := targetOpt
+    | return .err "lakeport build: missing target (web|android|ios|macos|linux|windows)"
+  let some proj := projectOpt
+    | return .err "lakeport build: missing <project-dir>"
+  if !Project.allBuildTargets.contains target then
+    return .err s!"lakeport build: invalid target '{target}' (expected web|android|ios|macos|linux|windows)"
+  if modeOpt.isSome && target != "web" then
+    return .err s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
+  if splitOpt.isSome && target != "web" then
+    return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
+  return .ok {
+    target
+    projectDir := proj
+    installUdid
+    diagJson
+    release
+    distribute
+    modeOpt
+    splitOpt
+  }
+
 structure BuildResult where
   app : Package
   packages : Array Package
@@ -117,6 +217,9 @@ structure BuildResult where
   wasmSha256 : String := ""
   wasmGzipBytes : Nat := 0
   release : Bool := false
+  distribute : Bool := false
+  signingStatus : String := "unsigned"
+  distributionVerified : Bool := false
   objCacheHits : Nat := 0
   objCacheMisses : Nat := 0
   ssgRoutes : Nat := 0
@@ -143,6 +246,7 @@ structure PipelineState where
   quiet : Bool
   command : String := "build"
   release : Bool := false
+  distribute : Bool := false
   config : Config.ResolvedConfig
   pipeline : Pipeline.PipelineInstance
   dotDir : System.FilePath
@@ -211,12 +315,13 @@ def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Opti
 
 def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bool) (requireEntry : Bool)
     (quiet : Bool := false) (command : String := "build") (release : Bool := false)
-    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) :
+    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false) :
     IO (Except CliError PipelineState) := do
+  let effRelease := release || distribute
   match ← Project.loadPackage projectDir with
   | .error e => return .error e
   | .ok app =>
-    let baseCfg ← match ← Config.loadResolvedConfig app command target release with
+    let baseCfg ← match ← Config.loadResolvedConfig app command target effRelease none distribute with
       | .ok c => pure c
       | .error e => return .error e
     let pipeInst ← match ← Pipeline.PipelineInstance.create baseCfg extraPlugins with
@@ -234,7 +339,8 @@ def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bo
       requireEntry
       quiet
       command
-      release
+      release := effRelease
+      distribute
       config := pipeInst.config
       pipeline := pipeInst
       dotDir := dot

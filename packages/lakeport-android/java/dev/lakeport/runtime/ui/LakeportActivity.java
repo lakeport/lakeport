@@ -110,6 +110,7 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
         admitNativeCandidate(pending);
     };
     private int background = 1;
+    private CharSequence configuredAppTitle;
 
     /** SharedPreferences commit of the acknowledged save revision (named 1 is sent only after commit() == true). */
     static final class PrefsStorage implements LakeportSession.StorageHook {
@@ -210,6 +211,7 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
         setContentView(frame); // first: the decor view must exist before insets / getInsetsController (Android 15)
         applyInsets(frame);
 
+        configuredAppTitle = getTitle();
         if (stylesheet == null && startFailure == null) loadAssets();
         if (session == null && startFailure == null) startSession();
         if (session == null) {
@@ -332,7 +334,11 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
             } catch (RuntimeException refusal) { android.util.Log.w("Lakeport", "Native HMR bootstrap refused", refusal); }
             return;
         }
-        hmrClient = new HmrClient(url.trim(), main::post, sheet -> {
+        HmrClient.DelayedDispatcher hmrDispatcher = new HmrClient.DelayedDispatcher() {
+            @Override public void post(Runnable action) { main.post(action); }
+            @Override public void postDelayed(Runnable action, long delayMs) { main.postDelayed(action, delayMs); }
+        };
+        hmrClient = new HmrClient(url.trim(), hmrDispatcher, sheet -> {
             try {
                 if (renderer != null) renderer.updateStylesheet(sheet);
                 stylesheet = sheet.clone();
@@ -344,7 +350,27 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
                 // updateStylesheet rolls back atomically; keep installed app alive on stylesheet candidate failure.
                 android.util.Log.w("Lakeport", "HMR stylesheet candidate rolled back", failure);
             }
-        });
+        })
+                .setComposingStateProvider(() -> renderer != null && renderer.hasActiveInputDeferral())
+                .setEffectLifecycleHook(new HmrClient.EffectLifecycleHook() {
+                    @Override public void cancelEffects() {
+                        if (session != null && session.terminal == null) {
+                            String blocker = session.hotReplacementEffectBlocker();
+                            if (blocker != null) {
+                                android.util.Log.w("Lakeport", "HMR effect quiescence notice: " + blocker);
+                            }
+                        }
+                    }
+                    @Override public void rebindEffects() {
+                        if (renderer != null && session != null && session.terminal == null) {
+                            renderer.hydrate();
+                        }
+                    }
+                })
+                .setCodeReloadListener(ev -> {
+                    android.util.Log.i("Lakeport", "HMR code reload event kind=" + ev.kind
+                            + " seq=" + ev.sequence + (ev.sha256 != null ? " sha=" + ev.sha256 : ""));
+                });
         hmrClient.start();
     }
 
@@ -391,11 +417,16 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
             }
             final class StagedHost implements LakeportAndroidRenderer.Host {
                 boolean admitted; String failure; Integer documentColor;
+                boolean hasPendingTitle; String pendingTitle;
                 @Override public void failed(String detail) {
                     if (admitted) LakeportActivity.this.failed(detail); else failure = detail;
                 }
                 @Override public void documentBackground(int argb) {
                     if (admitted) LakeportActivity.this.documentBackground(argb); else documentColor = argb;
+                }
+                @Override public void onTitleChanged(String title) {
+                    if (admitted) LakeportActivity.this.onTitleChanged(title);
+                    else { pendingTitle = title; hasPendingTitle = true; }
                 }
             }
             LakeportAndroidRenderer nextRenderer = null;
@@ -439,6 +470,7 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
                 previous.view().setVisibility(View.GONE);
                 frame.removeView(previous.view()); previous.tearDown();
                 if (host.documentColor != null) documentBackground(host.documentColor);
+                if (host.hasPendingTitle) onTitleChanged(host.pendingTitle);
                 android.util.Log.i("Lakeport", "Native HMR admitted reload=" + epoch.reload + " sha=" + acceptedModuleSha);
             } finally {
                 if (nextRenderer != null) { frame.removeView(nextRenderer.view()); nextRenderer.tearDown(); }
@@ -483,6 +515,11 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
     private void loadAssets() {
         try {
             JSONObject cfg = new JSONObject(new String(readAsset(this, "lakeport-app.json"), "UTF-8"));
+            String appTitle = cfg.optString("title", "").trim();
+            if (!appTitle.isEmpty()) {
+                configuredAppTitle = appTitle;
+                setTitle(configuredAppTitle);
+            }
             JSONArray e = cfg.getJSONArray("hostEpoch");
             epoch = new Wire2.Epoch(e.getLong(0), e.getLong(1), e.getLong(2));
             String hmr = cfg.optString("hmrUrl", "").trim();
@@ -554,6 +591,15 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
         background = bg;
         frame.setBackgroundColor(bg);
         systemBars(CssColor.luminance(bg) > 0.5);
+    }
+
+    @Override
+    public void onTitleChanged(String title) {
+        if (title != null && !title.isEmpty()) {
+            setTitle(title);
+        } else if (configuredAppTitle != null) {
+            setTitle(configuredAppTitle);
+        }
     }
 
     /* ------------------------------------------------------------------ window */

@@ -69,29 +69,20 @@ def mdxHooks (s : AppState) : RenderHooks UiEvent Nat where
 private def navBtn (active onWater : Bool) (label href : String) : V :=
   if onWater then
     if active then
-      <button class="cursor-pointer border-b-2 border-shallows py-1 text-sm font-medium text-foam" onClick={UiEvent.nav href}>{label}</button>
+      <a href={href} class="cursor-pointer border-b-2 border-shallows py-1 text-sm font-medium text-foam" onClick={UiEvent.nav href}>{label}</a>
     else
-      <button class="cursor-pointer border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam" onClick={UiEvent.nav href}>{label}</button>
+      <a href={href} class="cursor-pointer border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam" onClick={UiEvent.nav href}>{label}</a>
   else
     if active then
-      <button class="cursor-pointer border-b-2 border-lake py-1 text-sm font-medium text-deep dark:border-shallows dark:text-foam" onClick={UiEvent.nav href}>{label}</button>
+      <a href={href} class="cursor-pointer border-b-2 border-lake py-1 text-sm font-medium text-deep dark:border-shallows dark:text-foam" onClick={UiEvent.nav href}>{label}</a>
     else
-      <button class="cursor-pointer border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam" onClick={UiEvent.nav href}>{label}</button>
+      <a href={href} class="cursor-pointer border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam" onClick={UiEvent.nav href}>{label}</a>
 
 private def mobileNavBtn (active : Bool) (label href : String) : V :=
   if active then
-    <button class="w-full cursor-pointer border-l-2 border-lake py-2.5 pl-4 text-left text-sm font-medium text-deep dark:border-shallows dark:text-foam" onClick={UiEvent.nav href}>{label}</button>
+    <a href={href} class="w-full cursor-pointer border-l-2 border-lake py-2.5 pl-4 text-left text-sm font-medium text-deep dark:border-shallows dark:text-foam" onClick={UiEvent.nav href}>{label}</a>
   else
-    <button class="w-full cursor-pointer border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam" onClick={UiEvent.nav href}>{label}</button>
-
-private def extLink (href label cls : String) (fallback : V) : V :=
-  <native-view
-    class="inline-flex items-center"
-    view="dev.lakeport.site.extlink"
-    props={[("href", .string href), ("label", .string label), ("cls", .string cls)]}
-  >
-    {fallback}
-  </native-view>
+    <a href={href} class="w-full cursor-pointer border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam" onClick={UiEvent.nav href}>{label}</a>
 
 private def headerInner (s : AppState) (onWater : Bool) : V :=
   let r := s.router.activeRoute
@@ -103,9 +94,9 @@ private def headerInner (s : AppState) (onWater : Bool) : V :=
   let themeLabel := if s.dark then "Light" else "Dark"
   let menuLabel := if s.mobileNavOpen then "Close" else "Menu"
   <div class="flex w-full items-center justify-between gap-6">
-    <button class="inline-flex cursor-pointer items-center" label="Lakeport home" onClick={UiEvent.nav "/"}>
+    <a href={"/"} class="inline-flex cursor-pointer items-center" label="Lakeport home" onClick={UiEvent.nav "/"}>
       <img src={logoSrc} alt="Lakeport" class="h-7 w-auto sm:h-8" />
-    </button>
+    </a>
 
     <div class="flex items-center gap-6">
       <nav class="hidden items-center gap-6 md:flex">
@@ -114,13 +105,9 @@ private def headerInner (s : AppState) (onWater : Bool) : V :=
         {navBtn (r == .ecosystem) onWater "Packages" "/ecosystem"}
         {navBtn (r == .showcase) onWater "Examples" "/showcase"}
         {if onWater then
-          extLink "https://github.com/lakeport/lakeport" "GitHub"
-            "border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam"
-            <span class="border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam">GitHub</span>
+          <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam">GitHub</a>
          else
-          extLink "https://github.com/lakeport/lakeport" "GitHub"
-            "border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam"
-            <span class="border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam">GitHub</span>}
+          <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam">GitHub</a>}
       </nav>
 
       {if onWater then
@@ -154,9 +141,7 @@ private def mobileDrawer (s : AppState) : V :=
         {mobileNavBtn (r == .whyLean) "Why Lean" "/why-lean"}
         {mobileNavBtn (r == .ecosystem) "Packages" "/ecosystem"}
         {mobileNavBtn (r == .showcase) "Examples" "/showcase"}
-        {extLink "https://github.com/lakeport/lakeport" "GitHub"
-          "w-full border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam"
-          <span class="w-full border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam">GitHub</span>}
+        <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="w-full border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam">GitHub</a>
       </div>
     </div>
   else
@@ -187,30 +172,28 @@ def siteHeader (s : AppState) (onWater : Bool) : V :=
     </header>
 
 private def footerNavBtn (label href : String) : V :=
-  <button
+  <a href={href}
     class="block cursor-pointer py-1 text-left text-sm text-stone-700 transition hover:text-lake dark:text-foam/75 dark:hover:text-shallows"
     onClick={UiEvent.nav href}
-  >{label}</button>
+  >{label}</a>
 
 def siteFooter (s : AppState) : V :=
   <footer class="border-t border-stone-200 bg-mist dark:border-stone-800 dark:bg-abyss">
     <div class="mx-auto max-w-6xl px-6 py-14 sm:px-10">
       <div class="grid grid-cols-1 gap-10 md:grid-cols-12">
         <div class="md:col-span-4">
-          <button class="inline-flex cursor-pointer items-center" label="Lakeport home" onClick={UiEvent.nav "/"}>
+          <a href={"/"} class="inline-flex cursor-pointer items-center" label="Lakeport home" onClick={UiEvent.nav "/"}>
             <img
               src={if s.dark then "/assets/logo/lakeport-logo-reverse.svg" else "/assets/logo/lakeport-logo.svg"}
               alt="Lakeport"
               class="h-7 w-auto"
             />
-          </button>
+          </a>
           <p class="mt-4 max-w-xs text-sm leading-relaxed text-stone-600 dark:text-stone-300">
             Apps your agents can prove. A Lean 4 framework in development for native and web applications.
           </p>
           <div class="mt-4">
-            {extLink "https://github.com/lakeport/lakeport" "github.com/lakeport/lakeport"
-              "font-mono text-xs text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
-              <span class="font-mono text-xs text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows">github.com/lakeport/lakeport</span>}
+            <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="font-mono text-xs text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows">github.com/lakeport/lakeport</a>
           </div>
         </div>
 

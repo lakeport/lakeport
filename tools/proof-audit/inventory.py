@@ -119,7 +119,14 @@ def strip_lean_comments_and_strings(source: str) -> tuple[str, str]:
 
 
 def parse_header_imports_and_module(code_no_comments: str) -> tuple[bool, list[str]]:
-    """Parse Lean header `module` marker and `import` commands, stopping at the first non-header command."""
+    """Approximate zero-compiler line scanner for static pre-check inventory statistics.
+
+    This fallback intentionally avoids launching Lean during `inventory.py`.
+    Before computing any build key or compiling any library module, `audit.py`
+    unconditionally replaces these fields via the compiled Lean 4.35.0
+    `inspect_module --headers` (`Lean.Parser.parseHeader`) reporter and verifies
+    compiled `ModuleData.isModule` / `ModuleData.imports` before issuing receipts.
+    """
     is_split = False
     imports: list[str] = []
     for raw_line in code_no_comments.splitlines():

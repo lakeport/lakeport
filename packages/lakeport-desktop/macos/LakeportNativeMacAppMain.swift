@@ -262,6 +262,14 @@ private final class LakeportNativeMacAppDelegate: NSObject, NSApplicationDelegat
             let hostSurface = NativeAppKitSurface(viewport: viewport, text: loaded.backend)
             hostSurface.frame = root.bounds
             hostSurface.autoresizingMask = [.width, .height]
+            let defaultTitle = loaded.config.title
+            hostSurface.onRouterTitleChanged = { [weak win] routerTitle in
+                guard let win else { return }
+                let desired = (routerTitle?.isEmpty == false) ? routerTitle! : defaultTitle
+                if win.title != desired {
+                    win.title = desired
+                }
+            }
             root.addSubview(hostSurface)
             self.surface = hostSurface
 

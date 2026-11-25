@@ -25,6 +25,9 @@ structure IosBuildSpec where
   outApp : System.FilePath
   installUdid : Option String := none
   release : Bool := false
+  distribute : Bool := false
+  signingIdentity : Option String := none
+  provisioningProfile : Option System.FilePath := none
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
   deriving Repr, Inhabited
@@ -283,8 +286,15 @@ private def renderAppleLibFlags (libs : Array String) : String :=
     else some s!"-l{s}"
   if parts.isEmpty then "" else " " ++ " ".intercalate parts
 
-private def renderXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolver.StagedXcframework) :
+private def shellSingleQuote (s : String) : String :=
+  "'" ++ (s.replace "'" "'\\''") ++ "'"
+
+private def renderXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolver.StagedXcframework)
+    (signingIdentity : Option String := none) :
     (String × String × Array String) := Id.run do
+  let signArg := match signingIdentity with
+    | some id => shellSingleQuote id
+    | none => "-"
   let mut compileFlags : Array String := #[]
   let mut linkFlags : Array String := #[]
   let mut embedLines : Array String := #[]
@@ -297,10 +307,10 @@ private def renderXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolver.S
       let fwBin := s!"{fwSrc}/{x.libraryName}"
       if x.embed then
         needsRpath := true
-        embedLines := embedLines.push s!"mkdir -p \"$OUT_APP/Frameworks\" && rm -rf \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && codesign --force --sign - \"$OUT_APP/Frameworks/{x.libraryName}.framework\""
+        embedLines := embedLines.push s!"mkdir -p \"$OUT_APP/Frameworks\" && rm -rf \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && codesign --force --sign {signArg} \"$OUT_APP/Frameworks/{x.libraryName}.framework\""
       else
         needsRpath := true
-        embedLines := embedLines.push s!"if [ -f \"{fwBin}\" ] && file \"{fwBin}\" | grep -q 'dynamically linked shared library'; then mkdir -p \"$OUT_APP/Frameworks\" && rm -rf \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && codesign --force --sign - \"$OUT_APP/Frameworks/{x.libraryName}.framework\"; fi"
+        embedLines := embedLines.push s!"if [ -f \"{fwBin}\" ] && file \"{fwBin}\" | grep -q 'dynamically linked shared library'; then mkdir -p \"$OUT_APP/Frameworks\" && rm -rf \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Frameworks/{x.libraryName}.framework\" && codesign --force --sign {signArg} \"$OUT_APP/Frameworks/{x.libraryName}.framework\"; fi"
     else
       if let some hRel := x.headersRelDir then
         compileFlags := compileFlags.push s!"-I $RDIR/{hRel}"
@@ -321,7 +331,9 @@ def renderIosBuildScript
     (extraLibFlags : String := "")
     (xcframeworks : Array NativeDeps.AppleResolver.StagedXcframework := #[])
     (hasSwiftPm : Bool := false)
-    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax) : String :=
+    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax)
+    (signingIdentity : Option String := none)
+    (hasProvisioningProfile : Bool := false) : String :=
   let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let archList := " ".intercalate archs.toList
   let cOpt := NativeOpt.nativeOptFlag release
@@ -329,7 +341,10 @@ def renderIosBuildScript
   let deadStrip := NativeOpt.appleDeadStripFlags release
   let releaseStrip := if release then "1" else "0"
   let pluginDefine := if hasPlugins then " -DLAKEPORT_HAS_AUTOLINK_PLUGINS" else ""
-  let (xcfCompileFlags, xcfLinkFlags, xcfEmbedLines) := renderXcframeworkSwiftFlags xcframeworks
+  let signArg := match signingIdentity with
+    | some id => shellSingleQuote id
+    | none => "-"
+  let (xcfCompileFlags, xcfLinkFlags, xcfEmbedLines) := renderXcframeworkSwiftFlags xcframeworks signingIdentity
   let spmBuildBlock : List String :=
     if !hasSwiftPm then []
     else [
@@ -603,13 +618,19 @@ def renderIosBuildScript
     "if [ -d \"$RDIR/assets\" ]; then",
     "  cp -R \"$RDIR/assets\" \"$OUT_APP/assets\"",
     "fi"
-  ] ++ xcfEmbedLines.toList ++ [
+  ] ++ xcfEmbedLines.toList ++ (if hasProvisioningProfile then [
+    "if [ ! -f \"$RDIR/embedded.mobileprovision\" ]; then",
+    "  echo \"missing staged embedded.mobileprovision for --distribute iOS build\" >&2",
+    "  exit 1",
+    "fi",
+    "cp \"$RDIR/embedded.mobileprovision\" \"$OUT_APP/embedded.mobileprovision\""
+  ] else []) ++ [
     "",
     "plutil -lint \"$OUT_APP/Info.plist\" >/dev/null",
     "if [ -f \"$RDIR/assets/lakeport-signing.entitlements\" ]; then",
-    "  codesign --force --sign - --entitlements \"$RDIR/assets/lakeport-signing.entitlements\" \"$OUT_APP\"",
+    s!"  codesign --force --sign {signArg} --entitlements \"$RDIR/assets/lakeport-signing.entitlements\" \"$OUT_APP\"",
     "else",
-    "  codesign --force --sign - \"$OUT_APP\"",
+    s!"  codesign --force --sign {signArg} \"$OUT_APP\"",
     "fi",
     "\"$LIPO\" -archs \"$FINAL_BIN\" > \"$META_DIR/archs.txt\"",
     "\"$VTOOL\" -show-build \"$FINAL_BIN\" > \"$META_DIR/vtool.txt\" || true",
@@ -628,10 +649,39 @@ private def runCmdChecked (cmd : String) (args : Array String) (tmpDir : System.
     throw <| IO.userError s!"IosPackager command '{cmd}' failed (exit {res.exitCode}):\n{strTake (res.stdout ++ res.stderr) 4000}"
   pure res.stdout
 
+/-- Fail-closed distribution signing validator for iOS `--distribute` builds.
+    Refuses ad-hoc `codesign --sign -` and requires a real signing identity and provisioning profile. -/
+def validateDistribution (spec : IosBuildSpec) : IO (Option (String × System.FilePath)) := do
+  if !spec.distribute then
+    return none
+  let idOpt := spec.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty)
+  let profileOpt := spec.provisioningProfile.filter (fun p => !(strTrim p.toString).isEmpty)
+  let some identity := idOpt
+    | throw <| IO.userError (
+        "iOS --distribute requires a verified signing identity " ++
+        "(set LAKEPORT_IOS_SIGNING_IDENTITY or lakeport.json distribution.ios.signingIdentity); " ++
+        "refusing silent fallback to ad-hoc codesign --sign -. " ++
+        "Use --release without --distribute for optimized local/simulator builds.")
+  if identity == "-" then
+    throw <| IO.userError (
+      "iOS --distribute refuses ad-hoc signing identity '-'; " ++
+      "provide a valid Apple Distribution / Development signing identity. " ++
+      "Use --release without --distribute for local ad-hoc builds.")
+  let some profilePath := profileOpt
+    | throw <| IO.userError (
+        "iOS --distribute requires a provisioning profile " ++
+        "(set LAKEPORT_IOS_PROVISIONING_PROFILE or lakeport.json distribution.ios.provisioningProfile); " ++
+        "refusing silent fallback to ad-hoc codesign --sign -. " ++
+        "Use --release without --distribute for optimized local/simulator builds.")
+  if !(← profilePath.pathExists) then
+    throw <| IO.userError s!"iOS --distribute provisioning profile does not exist: {profilePath}; refusing ad-hoc fallback"
+  return some (identity, profilePath)
+
 /-- Pure Lean iOS Simulator `.app` packager targeting the modern ABI5/schema3/NativeFrame Apple runtime (zero Python, zero retired lp2i/legacy UIKit). -/
 def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
   if spec.generatedCDir.isNone then
     throw <| IO.userError "application packaging requires generatedCDir from lakeport build; fixture roots are not application builds"
+  let verifiedSigning? ← validateDistribution spec
   if spec.archs.isEmpty then
     throw <| IO.userError "IosBuildSpec.archs must not be empty"
   if spec.hostEpoch.size != 3 then
@@ -805,6 +855,10 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
   ]
   IO.FS.writeFile (stageDir / "lakeport-app.json") (appCfgJson.pretty 2 ++ "\n")
 
+  if let some (_, profilePath) := verifiedSigning? then
+    Toolchain.copyFileVerified profilePath (stageDir / "embedded.mobileprovision")
+  let effRelease := spec.release || spec.distribute
+
   let (appleBudget, _) ← match ← WasmCache.resolveCommonWorkerBudgetEnv with
     | .ok r => pure r
     | .error err => throw <| IO.userError err
@@ -816,8 +870,9 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
   let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/ios-build-{slug}-{buildStamp}"
   let extraFwFlags := renderAppleFrameworkFlags iosFws
   let extraLibFlags := renderAppleLibFlags appleNative.extraLibraries
-  let scriptText := renderIosBuildScript remoteDir execName spec.minIos spec.archs genRootInit spec.release hasPlugins
+  let scriptText := renderIosBuildScript remoteDir execName spec.minIos spec.archs genRootInit effRelease hasPlugins
     extraFwFlags extraLibFlags appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
+    (verifiedSigning?.map (·.1)) verifiedSigning?.isSome
   IO.FS.writeFile (stageDir / "build_ios_sim.sh") scriptText
 
   -- Sync staged workspace to configured remote & run POSIX /bin/sh build
@@ -934,6 +989,11 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
       ("LakeportNativeSimAppMain.swift", .str appShellSha)
     ]),
     ("installed_udid", installedJson),
+    ("release_requested", .bool effRelease),
+    ("distribute_requested", .bool spec.distribute),
+    ("signingStatus", .str (if verifiedSigning?.isSome then "verified-codesign" else "ad-hoc")),
+    ("distributionVerified", .bool verifiedSigning?.isSome),
+    ("provisioning_profile_embedded", .bool verifiedSigning?.isSome),
     ("vtool_summary", .str vtoolSummary)
   ]
 

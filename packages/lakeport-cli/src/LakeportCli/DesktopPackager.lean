@@ -26,6 +26,10 @@ structure DesktopBuildSpec where
   plugins : Array PluginConfig := #[]
   outPath : System.FilePath
   release : Bool := false
+  distribute : Bool := false
+  signingIdentity : Option String := none
+  linuxSigner : Option String := none
+  windowsCertificate : Option String := none
   devModule : Bool := false
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
@@ -335,8 +339,15 @@ private def renderAppleLibFlags (libs : Array String) : String :=
     else some s!"-l{s}"
   if parts.isEmpty then "" else " " ++ " ".intercalate parts
 
-private def renderMacXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolver.StagedXcframework) :
+private def shellSingleQuote (s : String) : String :=
+  "'" ++ (s.replace "'" "'\\''") ++ "'"
+
+private def renderMacXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolver.StagedXcframework)
+    (signingIdentity : Option String := none) :
     (String × String × Array String) := Id.run do
+  let signFlags := match signingIdentity with
+    | some id => s!"--options runtime --sign {shellSingleQuote id}"
+    | none => "--sign -"
   let mut compileFlags : Array String := #[]
   let mut linkFlags : Array String := #[]
   let mut embedLines : Array String := #[]
@@ -350,10 +361,10 @@ private def renderMacXcframeworkSwiftFlags (xcfs : Array NativeDeps.AppleResolve
       let fwVerBin := s!"{fwSrc}/Versions/Current/{x.libraryName}"
       if x.embed then
         needsRpath := true
-        embedLines := embedLines.push s!"mkdir -p \"$OUT_APP/Contents/Frameworks\" && rm -rf \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && codesign --force --sign - \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\""
+        embedLines := embedLines.push s!"mkdir -p \"$OUT_APP/Contents/Frameworks\" && rm -rf \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && codesign --force {signFlags} \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\""
       else
         needsRpath := true
-        embedLines := embedLines.push s!"if ([ -f \"{fwBin}\" ] && file \"{fwBin}\" | grep -q 'dynamically linked shared library') || ([ -f \"{fwVerBin}\" ] && file \"{fwVerBin}\" | grep -q 'dynamically linked shared library'); then mkdir -p \"$OUT_APP/Contents/Frameworks\" && rm -rf \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && codesign --force --sign - \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\"; fi"
+        embedLines := embedLines.push s!"if ([ -f \"{fwBin}\" ] && file \"{fwBin}\" | grep -q 'dynamically linked shared library') || ([ -f \"{fwVerBin}\" ] && file \"{fwVerBin}\" | grep -q 'dynamically linked shared library'); then mkdir -p \"$OUT_APP/Contents/Frameworks\" && rm -rf \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && cp -R \"{fwSrc}\" \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\" && codesign --force {signFlags} \"$OUT_APP/Contents/Frameworks/{x.libraryName}.framework\"; fi"
     else
       if let some hRel := x.headersRelDir then
         compileFlags := compileFlags.push s!"-I $RDIR/{hRel}"
@@ -371,14 +382,18 @@ def renderMacosBuildScript
     (extraLibFlags : String := "")
     (xcframeworks : Array NativeDeps.AppleResolver.StagedXcframework := #[])
     (hasSwiftPm : Bool := false)
-    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax) : String :=
+    (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax)
+    (signingIdentity : Option String := none) : String :=
   let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let cOpt := NativeOpt.nativeOptFlag release
   let swiftOpt := NativeOpt.appleSwiftOptFlags release
   let deadStrip := NativeOpt.appleDeadStripFlags release
   let releaseStrip := if release then "1" else "0"
   let pluginDefine := if hasPlugins then " -DLAKEPORT_HAS_AUTOLINK_PLUGINS" else ""
-  let (xcfCompileFlags, xcfLinkFlags, xcfEmbedLines) := renderMacXcframeworkSwiftFlags xcframeworks
+  let signFlags := match signingIdentity with
+    | some id => s!"--options runtime --sign {shellSingleQuote id}"
+    | none => "--sign -"
+  let (xcfCompileFlags, xcfLinkFlags, xcfEmbedLines) := renderMacXcframeworkSwiftFlags xcframeworks signingIdentity
   let spmBuildBlock : List String :=
     if !hasSwiftPm then []
     else [
@@ -648,16 +663,39 @@ def renderMacosBuildScript
     "",
     "plutil -lint \"$OUT_APP/Contents/Info.plist\" >/dev/null",
     "if [ -f \"$RDIR/assets/lakeport-signing.entitlements\" ]; then",
-    "  codesign --force --sign - --entitlements \"$RDIR/assets/lakeport-signing.entitlements\" \"$OUT_APP\"",
+    s!"  codesign --force {signFlags} --entitlements \"$RDIR/assets/lakeport-signing.entitlements\" \"$OUT_APP\"",
     "else",
-    "  codesign --force --sign - \"$OUT_APP\"",
+    s!"  codesign --force {signFlags} \"$OUT_APP\"",
     "fi",
     "\"$VTOOL\" -show-build \"$FINAL_BIN\" > \"$META_DIR/vtool.txt\" || true",
     ""
   ])
 
+/-- Fail-closed distribution signing validator for macOS `--distribute` builds.
+    Refuses ad-hoc `codesign --sign -` and requires a real signing identity. -/
+def validateMacosDistribution (spec : DesktopBuildSpec) : IO (Option String) := do
+  if !spec.distribute then
+    return none
+  if spec.devModule then
+    throw <| IO.userError "macOS --distribute cannot be combined with development hot-reload modules"
+  let idOpt := spec.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty)
+  let some identity := idOpt
+    | throw <| IO.userError (
+        "macOS --distribute requires a verified Developer ID / Apple Distribution signing identity " ++
+        "(set LAKEPORT_MACOS_SIGNING_IDENTITY or lakeport.json distribution.macos.signingIdentity); " ++
+        "refusing silent fallback to ad-hoc codesign --sign -. " ++
+        "Use --release without --distribute for optimized local ad-hoc builds.")
+  if identity == "-" then
+    throw <| IO.userError (
+      "macOS --distribute refuses ad-hoc signing identity '-'; " ++
+      "provide a real Developer ID / Apple Distribution signing identity. " ++
+      "Use --release without --distribute for local ad-hoc builds.")
+  return some identity
+
 /-- Pure Lean macOS `.app` packager targeting the modern ABI5/schema3/NativeFrame/NativeAppKitSurface Apple runtime (zero Python, zero retired lp2i/legacy AppKit). -/
 def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
+  let verifiedIdentity? ← validateMacosDistribution spec
+  let effRelease := spec.release || spec.distribute
   if spec.hostEpoch.size != 3 then
     throw <| IO.userError "DesktopBuildSpec.hostEpoch must have 3 elements"
   if spec.hostEpoch.any (· == 0) then
@@ -825,9 +863,9 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
     if (strTrim remote).isEmpty then throw <| IO.userError "LAKEPORT_APPLE_REMOTE must not be empty"
     let remoteHome ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "pwd"] tmp
     let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/macos-build-{execName}-{nowVal}"
-    let scriptText := renderMacosBuildScript remoteDir execName minMacos genRootInit spec.release hasPlugins
+    let scriptText := renderMacosBuildScript remoteDir execName minMacos genRootInit effRelease hasPlugins
       (renderAppleFrameworkFlags frameworks) (renderAppleLibFlags appleNative.extraLibraries)
-      appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
+      appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers verifiedIdentity?
     IO.FS.writeFile (stageDir / "build_macos_app.sh") scriptText
 
     let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmp
@@ -913,8 +951,11 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
       ("symbols_verified", .bool true),
       ("root_init", .str genRootInit),
       ("plugins", .arr (spec.plugins.map fun pl => .str pl.id)),
-      ("release_requested", .bool spec.release),
-      ("swift_optimization", .str (if spec.release then "O-wmo" else "Onone")),
+      ("release_requested", .bool effRelease),
+      ("distribute_requested", .bool spec.distribute),
+      ("signingStatus", .str (if verifiedIdentity?.isSome then "verified-codesign" else "ad-hoc")),
+      ("distributionVerified", .bool verifiedIdentity?.isSome),
+      ("swift_optimization", .str (if effRelease then "O-wmo" else "Onone")),
       ("lpcss_sha256", .str stagedLpcssSha),
       ("fonts", .arr (fontNames.map Lean.Json.str)),
       ("framework_closure", fwInfo),
@@ -1058,8 +1099,31 @@ private def ensureLinuxClosureArchive (_taskDir tmpDir : System.FilePath) (exclu
     IO (System.FilePath × Lean.Json) :=
   buildValidatedLinuxClosureArchive Toolchain.closureReleaseDir tmpDir excludeModStems
 
+/-- Fail-closed distribution signing validator for Linux `--distribute` builds.
+    Refuses to emit an unsigned ELF binary under `--distribute`. -/
+def validateLinuxDistribution (spec : DesktopBuildSpec) : IO Unit := do
+  if !spec.distribute then
+    return ()
+  if spec.devModule then
+    throw <| IO.userError "Linux --distribute cannot be combined with development hot-reload modules"
+  let signerOpt := spec.linuxSigner.map strTrim |>.filter (fun s => !s.isEmpty)
+  match signerOpt with
+  | none =>
+    throw <| IO.userError (
+      "Linux --distribute requires verified package/binary signing credentials " ++
+      "(set LAKEPORT_LINUX_SIGNER or lakeport.json distribution.desktop.linuxSigner); " ++
+      "refusing to emit an unsigned ELF binary as a verified distribution artifact. " ++
+      "Use --release without --distribute for optimized unsigned local builds.")
+  | some signer =>
+    throw <| IO.userError (
+      s!"Linux --distribute cannot verify signature with '{signer}' inside the Linux ELF packager " ++
+      "(verified Linux package signing execution is not yet integrated); " ++
+      "refusing to claim distributionVerified on an unsigned ELF binary. " ++
+      "Use --release without --distribute and sign the output artifact externally.")
+
 /-- Compile and link a native Linux x86_64 LP2 desktop executable at `spec.outPath` using the full GTK4 native host. -/
 def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
+  validateLinuxDistribution spec
   if spec.hostEpoch.size != 3 then
     throw <| IO.userError s!"DesktopBuildSpec.hostEpoch must have 3 elements, got {spec.hostEpoch.size}"
   if spec.hostEpoch.any (fun n => n > 4294967295) || spec.nodeCapacity > 4294967295 then
@@ -1404,7 +1468,11 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       ("lpcss_sha256", .str lpcssSha),
       ("fonts", .arr (fontNames.map Lean.Json.str)),
       ("closure_provenance", closureProvenance),
-      ("native_dependencies", .arr desktopDeps.receipts)
+      ("native_dependencies", .arr desktopDeps.receipts),
+      ("release_requested", .bool spec.release),
+      ("distribute_requested", .bool spec.distribute),
+      ("signingStatus", .str "unsigned"),
+      ("distributionVerified", .bool false)
     ]
     Toolchain.saveJson (System.FilePath.mk (spec.outPath.toString ++ ".receipt.json")) receipt
     let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
@@ -1413,7 +1481,30 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
     let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
     throw e
 
+/-- Fail-closed distribution signing validator for Windows `--distribute` builds.
+    Refuses to emit an unsigned PE executable under `--distribute`. -/
+def validateWindowsDistribution (spec : DesktopBuildSpec) : IO Unit := do
+  if !spec.distribute then
+    return ()
+  if spec.devModule then
+    throw <| IO.userError "Windows --distribute cannot be combined with development hot-reload modules"
+  let certOpt := spec.windowsCertificate.map strTrim |>.filter (fun s => !s.isEmpty)
+  match certOpt with
+  | none =>
+    throw <| IO.userError (
+      "Windows --distribute requires a verified Authenticode signing certificate " ++
+      "(set LAKEPORT_WINDOWS_CERT or lakeport.json distribution.desktop.windowsCertificate); " ++
+      "refusing to emit an unsigned PE executable as a verified distribution artifact. " ++
+      "Use --release without --distribute for optimized unsigned local builds.")
+  | some cert =>
+    throw <| IO.userError (
+      s!"Windows --distribute cannot execute Authenticode signing with '{cert}' inside the Linux-hosted Windows packager " ++
+      "(verified Authenticode signing execution is not yet integrated); " ++
+      "refusing to claim distributionVerified on an unsigned PE executable. " ++
+      "Use --release without --distribute and sign the output .exe with signtool/osslsigncode.")
+
 def packageWindows (spec : DesktopBuildSpec) : IO Lean.Json := do
+  validateWindowsDistribution spec
   if spec.devModule && spec.release then
     throw <| IO.userError "native development modules cannot be enabled in a release Windows host"
   if spec.hostEpoch.size != 3 then
@@ -1566,8 +1657,12 @@ def packageWindows (spec : DesktopBuildSpec) : IO Lean.Json := do
       Toolchain.copyFileVerified module target
       pure (receipt.setObjVal! "dev_module" (info.setObjVal! "path" (.str target.toString)))
     else pure receipt
-    let receipt := (receipt.setObjVal! "out_path" (.str spec.outPath.toString)).setObjVal!
-      "native_dependencies" (.arr desktopDeps.receipts)
+    let receipt := ((((((receipt.setObjVal! "out_path" (.str spec.outPath.toString)).setObjVal!
+      "native_dependencies" (.arr desktopDeps.receipts)).setObjVal!
+      "release_requested" (.bool spec.release)).setObjVal!
+      "distribute_requested" (.bool spec.distribute)).setObjVal!
+      "signingStatus" (.str "unsigned")).setObjVal!
+      "distributionVerified" (.bool false))
     Toolchain.saveJson (System.FilePath.mk (spec.outPath.toString ++ ".receipt.json")) receipt
     pure receipt
   finally

@@ -904,6 +904,8 @@ static void clear_doc_nodes(LpStyledDocument *doc) {
 
     free(doc->current_url);
     doc->current_url = NULL;
+    free(doc->current_title);
+    doc->current_title = NULL;
     doc->can_go_back = false;
 }
 
@@ -11671,6 +11673,20 @@ static void build_node_rec(BuildControl *bc, LpStyledDocument *doc,
             const LpElementValue *url = lp_element_value_at(router, 0);
             doc->current_url = dup_cstr(bc, (const char *)url->as.span.ptr);
             LP_BC_CHECK_VOID(bc);
+            LpElementString rtitle = {0};
+            if (lp_element_router_title(mn->element, &rtitle)) {
+                if (rtitle.length == SIZE_MAX) {
+                    build_fail(bc, LP_NATIVE_RESOURCE_FAILURE);
+                    return;
+                }
+                char *title_copy = build_malloc(bc, rtitle.length + 1);
+                LP_BC_CHECK_VOID(bc);
+                if (rtitle.length > 0 && rtitle.data) {
+                    memcpy(title_copy, rtitle.data, rtitle.length);
+                }
+                title_copy[rtitle.length] = '\0';
+                doc->current_title = title_copy;
+            }
             doc->can_go_back = lp_element_value_at(router, 1)->as.boolean;
         }
     }
@@ -13329,7 +13345,7 @@ static bool hit_node_rec(LpLayoutNode *n,
     if (n->style.pointer_events_none) return false;
 
     if (interactive_only) {
-        if ((n->kind == LP_LN_BUTTON || n->kind == LP_LN_INPUT || n->draggable) && n->id >= 0) {
+        if ((n->kind == LP_LN_BUTTON || n->kind == LP_LN_INPUT || n->style.tag_kind == LP_TAG_KIND_A || n->draggable) && n->id >= 0) {
             *out_hit = n;
             return true;
         }
@@ -13672,7 +13688,7 @@ static LpNativeStatus construct_candidate_ex(LpStyledDocument *doc,const LpViewM
  const LpDisplayOverride *display_overrides,size_t display_override_count,
  const LpViewTransitionBuildState *vt_state) {
     if(report) memset(report,0,sizeof(*report));
-    if(!doc || doc->root_context || doc->root || doc->all_nodes || doc->scrolls || doc->fixed_layer || doc->current_url ||
+    if(!doc || doc->root_context || doc->root || doc->all_nodes || doc->scrolls || doc->fixed_layer || doc->current_url || doc->current_title ||
        doc->node_count || doc->scroll_count || (count && !scrolls) || (display_override_count && !display_overrides) || !tm ||
        !isfinite(vp.width_px) || !isfinite(vp.height_px)) return LP_NATIVE_INVALID_INPUT;
     BuildControl *bc=calloc(1,sizeof(*bc));
@@ -13851,7 +13867,7 @@ static LpNativeStatus construct_with_containers(LpStyledDocument *doc,const LpVi
         return construct_candidate_ex(doc,mirror,sheet,tm,vp,inter,scrolls,count,diagnostics,reject,report,error,checked,0,NULL,NULL,NULL,false,display_overrides,display_override_count,vt_state);
     }
     if(report) memset(report,0,sizeof(*report));
-    if(!doc || doc->root_context || doc->root || doc->all_nodes || doc->scrolls || doc->fixed_layer || doc->current_url ||
+    if(!doc || doc->root_context || doc->root || doc->all_nodes || doc->scrolls || doc->fixed_layer || doc->current_url || doc->current_title ||
        doc->node_count || doc->scroll_count || (count && !scrolls) || (display_override_count && !display_overrides) || !tm ||
        !isfinite(vp.width_px) || !isfinite(vp.height_px)) {
         g_lp_last_container_passes = 0;

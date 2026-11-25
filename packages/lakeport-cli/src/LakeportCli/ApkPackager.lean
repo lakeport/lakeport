@@ -29,6 +29,11 @@ structure ApkBuildSpec where
   plugins : Array PluginConfig := #[]
   outApk : System.FilePath
   release : Bool := false
+  distribute : Bool := false
+  releaseKeystore : Option System.FilePath := none
+  releaseKeyAlias : Option String := none
+  releaseStorePassword : Option String := none
+  releaseKeyPassword : Option String := none
   devModule : Bool := false
   devPublicKey : Option System.FilePath := none
   projectRoot : Option System.FilePath := none
@@ -393,13 +398,14 @@ private def runCmdLogged
     (args : Array String)
     (tmpDir : System.FilePath)
     (logRef : IO.Ref (Array Lean.Json))
-    (cwd : Option System.FilePath := none) : IO String := do
+    (cwd : Option System.FilePath := none)
+    (extraEnv : Array (String × Option String) := #[]) : IO String := do
   let envVars : Array (String × Option String) := #[
     ("TMPDIR", some tmpDir.toString),
     ("TEMP", some tmpDir.toString),
     ("TMP", some tmpDir.toString),
     ("LC_ALL", some "C")
-  ]
+  ] ++ extraEnv
   let res ← IO.Process.output {
     cmd := cmd
     args := args
@@ -805,10 +811,34 @@ private def buildNativeAbi
   ]
   pure (stripped, info)
 
+/-- Fail-closed distribution signing validator for Android `--distribute` builds.
+    Refuses any silent fallback to `debug.keystore`. -/
+def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × String × String × String)) := do
+  if !spec.distribute then
+    return none
+  if spec.devModule then
+    throw <| IO.userError "Android --distribute cannot be combined with development hot-reload modules"
+  let ksOpt := spec.releaseKeystore.filter (fun p => !(strTrim p.toString).isEmpty)
+  let aliasOpt := spec.releaseKeyAlias.map strTrim |>.filter (fun s => !s.isEmpty)
+  let storePassOpt := spec.releaseStorePassword.filter (fun s => !s.isEmpty)
+  let keyPassOpt := spec.releaseKeyPassword.filter (fun s => !s.isEmpty)
+  let (some ksPath, some keyAlias, some storePass, some keyPass) := (ksOpt, aliasOpt, storePassOpt, keyPassOpt)
+    | throw <| IO.userError (
+        "Android --distribute requires verified release signing credentials " ++
+        "(keystore path, key alias, store password, and key password via " ++
+        "LAKEPORT_ANDROID_KEYSTORE / LAKEPORT_ANDROID_KEY_ALIAS / LAKEPORT_ANDROID_STORE_PASSWORD / " ++
+        "LAKEPORT_ANDROID_KEY_PASSWORD or lakeport.json distribution.android); " ++
+        "refusing silent fallback to debug.keystore. " ++
+        "Use --release without --distribute for optimized local/dev-release builds.")
+  if !(← ksPath.pathExists) then
+    throw <| IO.userError s!"Android --distribute release keystore does not exist: {ksPath}; refusing silent fallback to debug.keystore"
+  return some (ksPath, keyAlias, storePass, keyPass)
+
 /-- Pure Lean Android NDK + `aapt2` + `d8` + `zipalign` + `apksigner` + `ApiCheck` APK packager. -/
 def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
   if spec.generatedCDir.isNone then
     throw <| IO.userError "application packaging requires generatedCDir from lakeport build; fixture roots are not application builds"
+  let releaseSigning? ← validateDistribution spec
   if !isValidApplicationId spec.applicationId then
     throw <| IO.userError s!"invalid Android applicationId: '{spec.applicationId}'"
   if spec.hostEpoch.size != 3 then
@@ -1151,39 +1181,60 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     let _ ← runCmdLogged (btDir / "zipalign").toString #["-c", "-P", "16", "4", alignedApk.toString] tmpDir logRef
     let _ ← runCmdLogged (btDir / "zipalign").toString #["-c", "-p", "4", alignedApk.toString] tmpDir logRef
 
-    -- Debug keystore (reusable in taskDir/keystore/debug.keystore)
-    let ksPath := taskDir / "keystore/debug.keystore"
-    if !(← ksPath.pathExists) then
-      if let some kp := ksPath.parent then IO.FS.createDirAll kp
-      let _ ← runCmdLogged "keytool" #[
-        "-genkeypair",
-        "-keystore", ksPath.toString,
-        "-storepass", "android",
-        "-keypass", "android",
-        "-alias", "lakeport",
-        "-keyalg", "RSA",
-        "-keysize", "2048",
-        "-validity", "10000",
-        "-dname", "CN=Lakeport Debug, O=Lakeport, C=US"
-      ] tmpDir logRef
-
     if let some outParent := spec.outApk.parent then
       IO.FS.createDirAll outParent
 
-    let _ ← runCmdLogged (btDir / "apksigner").toString #[
-      "sign",
-      "--ks", ksPath.toString,
-      "--ks-pass", "pass:android",
-      "--key-pass", "pass:android",
-      "--ks-key-alias", "lakeport",
-      "--v1-signing-enabled", "false",
-      "--v2-signing-enabled", "true",
-      "--v3-signing-enabled", "true",
-      "--v4-signing-enabled", "false",
-      "--min-sdk-version", toString effMinSdk,
-      "--out", spec.outApk.toString,
-      alignedApk.toString
-    ] tmpDir logRef
+    match releaseSigning? with
+    | some (ksPath, keyAlias, storePass, keyPass) =>
+      let _ ← runCmdLogged (btDir / "apksigner").toString #[
+        "sign",
+        "--ks", ksPath.toString,
+        "--ks-pass", "env:LAKEPORT_APKSIGNER_STORE_PASS",
+        "--key-pass", "env:LAKEPORT_APKSIGNER_KEY_PASS",
+        "--ks-key-alias", keyAlias,
+        "--v1-signing-enabled", "false",
+        "--v2-signing-enabled", "true",
+        "--v3-signing-enabled", "true",
+        "--v4-signing-enabled", "false",
+        "--min-sdk-version", toString effMinSdk,
+        "--out", spec.outApk.toString,
+        alignedApk.toString
+      ] tmpDir logRef none #[
+        ("LAKEPORT_APKSIGNER_STORE_PASS", some storePass),
+        ("LAKEPORT_APKSIGNER_KEY_PASS", some keyPass)
+      ]
+    | none =>
+      if spec.distribute then
+        throw <| IO.userError "Android --distribute signing configuration missing; refusing silent fallback to debug.keystore"
+      -- Debug keystore (reusable in taskDir/keystore/debug.keystore) for non-distribution builds
+      let ksPath := taskDir / "keystore/debug.keystore"
+      if !(← ksPath.pathExists) then
+        if let some kp := ksPath.parent then IO.FS.createDirAll kp
+        let _ ← runCmdLogged "keytool" #[
+          "-genkeypair",
+          "-keystore", ksPath.toString,
+          "-storepass", "android",
+          "-keypass", "android",
+          "-alias", "lakeport",
+          "-keyalg", "RSA",
+          "-keysize", "2048",
+          "-validity", "10000",
+          "-dname", "CN=Lakeport Debug, O=Lakeport, C=US"
+        ] tmpDir logRef
+      let _ ← runCmdLogged (btDir / "apksigner").toString #[
+        "sign",
+        "--ks", ksPath.toString,
+        "--ks-pass", "pass:android",
+        "--key-pass", "pass:android",
+        "--ks-key-alias", "lakeport",
+        "--v1-signing-enabled", "false",
+        "--v2-signing-enabled", "true",
+        "--v3-signing-enabled", "true",
+        "--v4-signing-enabled", "false",
+        "--min-sdk-version", toString effMinSdk,
+        "--out", spec.outApk.toString,
+        alignedApk.toString
+      ] tmpDir logRef
 
     let verOut ← runCmdLogged (btDir / "apksigner").toString #[
       "verify", "--verbose", "--min-sdk-version", toString effMinSdk, spec.outApk.toString
@@ -1354,11 +1405,19 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
         ("path", .str spec.outApk.toString),
         ("sha256", .str apkSha),
         ("bytes", .num apkBytes),
-        ("signing", .str "v2+v3 (debug key)"),
+        ("signing", .str (if releaseSigning?.isSome then "v2+v3 (verified release keystore)" else "v2+v3 (debug-key)")),
+        ("signingStatus", .str (if releaseSigning?.isSome then "verified-release" else "debug-key")),
+        ("distributionVerified", .bool releaseSigning?.isSome),
+        ("release_requested", .bool spec.release),
+        ("distribute_requested", .bool spec.distribute),
         ("zipalign", .str "-P 16 4 (16 KB / 4 KB page aligned)"),
         ("badging", .arr badgingHead),
         ("entries", .arr (entryNames.map Lean.Json.str))
       ]),
+      ("signingStatus", .str (if releaseSigning?.isSome then "verified-release" else "debug-key")),
+      ("distributionVerified", .bool releaseSigning?.isSome),
+      ("release_requested", .bool spec.release),
+      ("distribute_requested", .bool spec.distribute),
       ("tools", Lean.Json.mkObj [
         ("ndk", .str "r28c (28.2.13676358)"),
         ("build_tools", .str "35.0.0"),

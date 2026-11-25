@@ -13,6 +13,7 @@ import json
 import math
 import os
 import pathlib
+import posixpath
 import re
 import resource
 import signal
@@ -984,13 +985,31 @@ def verify_disasm_callchain(disasm_text: str) -> dict[str, Any]:
     return verify_disasm_callchain_lines(disasm_text.splitlines())
 
 
+def _validate_raw_posix_archive_path(raw_path: str) -> str:
+    """Validate a canonical absolute POSIX archive path without touching the local host filesystem."""
+    if not raw_path or not raw_path.startswith("/") or raw_path == "/":
+        raise VerificationError(
+            f"expected_fw_archive_raw must be an absolute non-root POSIX path: {raw_path!r}"
+        )
+    if "//" in raw_path or "\x00" in raw_path:
+        raise VerificationError(
+            f"expected_fw_archive_raw must not contain repeated slashes or NUL bytes: {raw_path!r}"
+        )
+    if posixpath.normpath(raw_path) != raw_path:
+        raise VerificationError(
+            f"expected_fw_archive_raw must be normalized (no '.', '..', or trailing slash): {raw_path!r}"
+        )
+    return raw_path
+
+
 def verify_linked_binary(
     *,
     binary_path: pathlib.Path,
     platform: str,
     label: str,
     link_map_path: pathlib.Path,
-    expected_fw_archive: pathlib.Path,
+    expected_fw_archive: pathlib.Path | None = None,
+    expected_fw_archive_raw: str | None = None,
     symbols_text: str,
     disasm_text: str | None = None,
     disasm_path: pathlib.Path | None = None,
@@ -998,6 +1017,27 @@ def verify_linked_binary(
 ) -> dict[str, Any]:
     """Verify Mach-O executable target, defined symbols, ld64 map archive provenance,
     zero secondary old framework archive usage, and post-link indexed-renderer callchain."""
+    if (expected_fw_archive is None) == (expected_fw_archive_raw is None):
+        raise VerificationError(
+            "verify_linked_binary requires exactly one of expected_fw_archive or expected_fw_archive_raw"
+        )
+    if expected_fw_archive_raw is not None:
+        expected_fw_raw = _validate_raw_posix_archive_path(expected_fw_archive_raw)
+        expected_fw_display = expected_fw_raw
+        match_mode = "raw"
+
+        def _matches_expected_fw(arch_path: str) -> bool:
+            return arch_path == expected_fw_raw
+    else:
+        assert expected_fw_archive is not None
+        expected_fw_resolved_path = expected_fw_archive.resolve()
+        expected_fw_resolved = str(expected_fw_resolved_path)
+        expected_fw_display = str(expected_fw_archive)
+        match_mode = "resolved"
+
+        def _matches_expected_fw(arch_path: str) -> bool:
+            return arch_path == expected_fw_resolved or pathlib.Path(arch_path).resolve() == expected_fw_resolved_path
+
     bin_bytes = binary_path.read_bytes()
     macho = inspect_macho_bytes(
         bin_bytes,
@@ -1033,8 +1073,7 @@ def verify_linked_binary(
     if missing_indexed:
         raise VerificationError(f"{label}: missing current-221 indexed renderer symbols: {missing_indexed}")
 
-    parsed_map = parse_ld64_map(link_map_path.read_text())
-    expected_fw_resolved = str(expected_fw_archive.resolve())
+    parsed_map = parse_ld64_map(link_map_path.read_text(encoding="utf-8", errors="replace"))
 
     forb_subs = forbidden_archive_substrings or [
         "libComponentEntry2Closure_macos.a",
@@ -1042,7 +1081,7 @@ def verify_linked_binary(
         "apple-conformance-20261122",
     ]
     for arch_path in parsed_map["archives"]:
-        if arch_path == expected_fw_resolved or pathlib.Path(arch_path).resolve() == expected_fw_archive.resolve():
+        if _matches_expected_fw(arch_path):
             continue
         for bad_sub in forb_subs:
             if bad_sub in arch_path:
@@ -1059,9 +1098,9 @@ def verify_linked_binary(
         mem = parsed_map["symbol_to_member"].get(sym)
         if not arch:
             raise VerificationError(f"{label}: linker map has no archive attribution for {sym}")
-        if pathlib.Path(arch).resolve() != expected_fw_archive.resolve():
+        if not _matches_expected_fw(arch):
             raise VerificationError(
-                f"{label}: indexed renderer symbol {sym} came from {arch!r}, expected {expected_fw_archive}"
+                f"{label}: indexed renderer symbol {sym} came from {arch!r}, expected {expected_fw_display}"
             )
         indexed_attribution[sym] = {"archive": arch, "member": mem or ""}
 
@@ -1082,7 +1121,8 @@ def verify_linked_binary(
         "forbidden_symbols_ok": True,
         "indexed_renderer_symbols_ok": True,
         "secondary_framework_archive_linked": False,
-        "expected_fw_archive": str(expected_fw_archive),
+        "expected_fw_archive": expected_fw_display,
+        "expected_fw_archive_match_mode": match_mode,
         "linked_archives": parsed_map["archives"],
         "indexed_renderer_attribution": indexed_attribution,
         "callchain": callchain,
@@ -1182,7 +1222,7 @@ def _cmd_verify_archive(args: argparse.Namespace) -> int:
 def _cmd_verify_linked_binary(args: argparse.Namespace) -> int:
     bin_path = pathlib.Path(args.binary)
     if args.symbols_file:
-        symbols_text = pathlib.Path(args.symbols_file).read_text()
+        symbols_text = pathlib.Path(args.symbols_file).read_text(encoding="utf-8", errors="replace")
     else:
         symbols_text = subprocess.check_output(["nm", "-gU", str(bin_path)], text=True)
     disasm_text: str | None = None
@@ -1196,7 +1236,8 @@ def _cmd_verify_linked_binary(args: argparse.Namespace) -> int:
         platform=args.platform,
         label=args.label,
         link_map_path=pathlib.Path(args.link_map),
-        expected_fw_archive=pathlib.Path(args.expected_fw_archive),
+        expected_fw_archive=pathlib.Path(args.expected_fw_archive) if args.expected_fw_archive else None,
+        expected_fw_archive_raw=args.expected_fw_archive_raw,
         symbols_text=symbols_text,
         disasm_text=disasm_text,
         disasm_path=disasm_path,
@@ -1264,7 +1305,12 @@ def main(argv: list[str] | None = None) -> int:
     p_bin.add_argument("--platform", required=True, choices=["macos", "ios-sim"])
     p_bin.add_argument("--label", required=True, choices=["appkit", "ios"])
     p_bin.add_argument("--link-map", required=True)
-    p_bin.add_argument("--expected-fw-archive", required=True)
+    fw_group = p_bin.add_mutually_exclusive_group(required=True)
+    fw_group.add_argument("--expected-fw-archive")
+    fw_group.add_argument(
+        "--expected-fw-archive-raw",
+        help="Exact canonical absolute POSIX archive path recorded in ld64 -map (for cross-host offline replay without host symlink resolution)",
+    )
     p_bin.add_argument("--symbols-file")
     p_bin.add_argument("--disasm-file")
     p_bin.add_argument("--run-otool-disasm", action="store_true")

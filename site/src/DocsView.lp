@@ -24,18 +24,18 @@ def docsIndexPage : V :=
             Practical guides organized into four parts and fifteen chapters: getting started with a verified local-first app, recommended frontend patterns, built-in SDKs and capabilities, and an architectural reference for contributors working on Lakeport itself.
           </p>
           <div class="mt-8 flex flex-wrap items-center gap-6">
-            <button
+            <a href={"/docs/introduction"}
               class="cursor-pointer rounded bg-lake px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-lake-dark dark:bg-shallows dark:text-abyss dark:hover:bg-shallows-light"
               onClick={UiEvent.nav "/docs/introduction"}
-            >Start with Introduction</button>
-            <button
+            >Start with Introduction</a>
+            <a href={"/docs/getting-started"}
               class="cursor-pointer text-sm font-medium text-deep underline decoration-stone-300 underline-offset-4 transition hover:decoration-lake dark:text-foam dark:decoration-stone-700 dark:hover:decoration-shallows"
               onClick={UiEvent.nav "/docs/getting-started"}
-            >Build your first app</button>
-            <button
+            >Build your first app</a>
+            <a href={"/docs/architecture-overview"}
               class="cursor-pointer text-sm font-medium text-deep underline decoration-stone-300 underline-offset-4 transition hover:decoration-lake dark:text-foam dark:decoration-stone-700 dark:hover:decoration-shallows"
               onClick={UiEvent.nav "/docs/architecture-overview"}
-            >How Lakeport is built</button>
+            >How Lakeport is built</a>
           </div>
         </div>
       </div>
@@ -53,7 +53,7 @@ def docsIndexPage : V :=
 
             <div class="divide-y divide-stone-200 border-t border-stone-200 lg:col-span-8 lg:border-t-0 dark:divide-stone-800 dark:border-stone-800">
               {(docsInSection sec).map fun d =>
-                (<button
+                (<a href={("/docs/" ++ d.slug)}
                   class="group grid w-full cursor-pointer grid-cols-1 gap-1 py-4 text-left sm:grid-cols-12 sm:items-baseline sm:gap-4"
                   onClick={UiEvent.nav ("/docs/" ++ d.slug)}
                 >
@@ -63,7 +63,7 @@ def docsIndexPage : V :=
                   <span class="text-sm leading-relaxed text-stone-700 sm:col-span-7 dark:text-foam/75">
                     {d.summary}
                   </span>
-                </button> : V)}
+                </a> : V)}
             </div>
           </div> : V)}
       </div>
@@ -82,22 +82,22 @@ private def sidebarSection (active : DocSlug) (query : String) (sec : String) : 
       <div class="flex flex-col border-l border-stone-200 dark:border-stone-800">
         {items.map fun d =>
           (if d == active then
-            <button
+            <a href={("/docs/" ++ d.slug)}
               class="-ml-px w-full cursor-pointer border-l-2 border-lake py-1.5 pl-3 text-left text-sm font-medium text-lake dark:border-shallows dark:text-shallows"
               onClick={UiEvent.nav ("/docs/" ++ d.slug)}
-            >{d.title}</button>
+            >{d.title}</a>
            else
-            <button
+            <a href={("/docs/" ++ d.slug)}
               class="-ml-px w-full cursor-pointer border-l-2 border-transparent py-1.5 pl-3 text-left text-sm text-stone-700 transition hover:border-stone-300 hover:text-deep dark:text-foam/75 dark:hover:border-stone-700 dark:hover:text-foam"
               onClick={UiEvent.nav ("/docs/" ++ d.slug)}
-            >{d.title}</button> : V)}
+            >{d.title}</a> : V)}
       </div>
     </div>
 
 private def pagerCard (isNext : Bool) : Option DocSlug → V
   | some target =>
     if isNext then
-      <button
+      <a href={("/docs/" ++ target.slug)}
         class="group flex cursor-pointer flex-col items-end rounded border border-stone-200 p-4 text-right transition hover:border-lake dark:border-stone-800 dark:hover:border-shallows"
         onClick={UiEvent.nav ("/docs/" ++ target.slug)}
       >
@@ -105,9 +105,9 @@ private def pagerCard (isNext : Bool) : Option DocSlug → V
         <span class="mt-1 font-display text-sm font-semibold text-deep group-hover:text-lake dark:text-foam dark:group-hover:text-shallows">
           {target.title}
         </span>
-      </button>
+      </a>
     else
-      <button
+      <a href={("/docs/" ++ target.slug)}
         class="group flex cursor-pointer flex-col items-start rounded border border-stone-200 p-4 text-left transition hover:border-lake dark:border-stone-800 dark:hover:border-shallows"
         onClick={UiEvent.nav ("/docs/" ++ target.slug)}
       >
@@ -115,7 +115,7 @@ private def pagerCard (isNext : Bool) : Option DocSlug → V
         <span class="mt-1 font-display text-sm font-semibold text-deep group-hover:text-lake dark:text-foam dark:group-hover:text-shallows">
           {target.title}
         </span>
-      </button>
+      </a>
   | none => <div />
 
 def docsArticlePage (s : AppState) (slug : DocSlug) : V :=
@@ -143,10 +143,10 @@ def docsArticlePage (s : AppState) (slug : DocSlug) : V :=
           </div>
 
           <div class="mb-5">
-            <button
+            <a href={"/docs"}
               class="cursor-pointer font-mono text-xs text-lake hover:underline dark:text-shallows"
               onClick={UiEvent.nav "/docs"}
-            >{"← All 15 chapters"}</button>
+            >{"← All 15 chapters"}</a>
           </div>
 
           {sectionsOrder.map (sidebarSection slug s.docsSearch)}
@@ -154,10 +154,10 @@ def docsArticlePage (s : AppState) (slug : DocSlug) : V :=
       </aside>
 
       <main class="min-w-0 lg:col-span-7">
-        <button
+        <a href={"/docs"}
           class="mb-5 cursor-pointer font-mono text-xs text-lake hover:underline lg:hidden dark:text-shallows"
           onClick={UiEvent.nav "/docs"}
-        >{"← All chapters"}</button>
+        >{"← All chapters"}</a>
         <div class="mb-4 flex flex-wrap items-center gap-3 font-mono text-xs text-stone-600 dark:text-stone-300">
           <span class="text-lake dark:text-shallows">{slug.sectionName}</span>
           <span>{"·"}</span>

@@ -96,6 +96,12 @@ public final class NativeFrame {
         return (0..<document.pointee.node_count).compactMap { nodes[$0].map { NativeFrameNode(frame: self, node: $0) } }
     }
     public var animationsRunning: Bool { lp_native_frame_animations_running(pointer) }
+    public var currentTitle: String? {
+        guard let document = lp_native_frame_document(pointer),
+              let ptr = document.pointee.current_title else { return nil }
+        let title = String(cString: ptr)
+        return title.isEmpty ? nil : title
+    }
     public var texts: [String] {
         guard let mirror = lp_native_frame_mirror(pointer) else { return [] }
         var result: [String] = []
@@ -465,6 +471,17 @@ public struct NativeFrameNode {
         guard let el = element else { return false }
         var ck = LP_CONTENT_CONTAINER
         return lp_element_props_kind(el, &ck) && ck == LP_CONTENT_LINK
+    }
+    internal var enclosingLink: NativeFrameNode? {
+        var cur: UnsafePointer<LpLayoutNode>? = node
+        while let ptr = cur {
+            let candidate = NativeFrameNode(frame: frame, node: ptr)
+            if candidate.id >= 0 && candidate.enabled && candidate.isLink {
+                return candidate
+            }
+            cur = ptr.pointee.parent.map { UnsafePointer($0) }
+        }
+        return nil
     }
     public var nativeViewType: String? {
         guard let el = element else { return nil }

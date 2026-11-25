@@ -3,7 +3,6 @@
 // and replays pre-hydration clicks on SSG routes.
 
 const WATER_VIEW = "dev.lakeport.site.water";
-const EXTLINK_VIEW = "dev.lakeport.site.extlink";
 let waterModule = null;
 const loadWater = () => (waterModule ??= import("./water.mjs"));
 
@@ -19,25 +18,6 @@ const waterView = {
   },
 };
 
-function renderExtLink(host, props) {
-  const map = Array.isArray(props) ? Object.fromEntries(props) : (props || {});
-  const a = document.createElement("a");
-  a.href = String(map.href || "#");
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  a.className = String(map.cls || "");
-  a.textContent = String(map.label || "");
-  host.replaceChildren(a);
-}
-
-const extLinkView = {
-  mount: renderExtLink,
-  update: renderExtLink,
-  dispose(host) {
-    host.replaceChildren();
-  },
-};
-
 const existing = Array.isArray(globalThis.__LAKEPORT_PLUGINS__)
   ? globalThis.__LAKEPORT_PLUGINS__
   : [];
@@ -45,7 +25,7 @@ globalThis.__LAKEPORT_PLUGINS__ = [
   ...existing,
   {
     id: "dev.lakeport.site",
-    views: { [WATER_VIEW]: waterView, [EXTLINK_VIEW]: extLinkView },
+    views: { [WATER_VIEW]: waterView },
   },
 ];
 

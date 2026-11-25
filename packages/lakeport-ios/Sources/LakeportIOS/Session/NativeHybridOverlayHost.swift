@@ -615,7 +615,7 @@ internal func nsModifiers(from flags: NSEvent.ModifierFlags) -> NativeEventModif
 }
 
 @MainActor
-internal func nsCursor(for rawValue: UInt32, nodeKind: UInt32) -> NSCursor {
+internal func nsCursor(for rawValue: UInt32, nodeKind: UInt32, isLink: Bool = false) -> NSCursor {
     switch rawValue {
     case LP_CURSOR_POINTER.rawValue: return .pointingHand
     case LP_CURSOR_TEXT.rawValue: return .iBeam
@@ -633,6 +633,7 @@ internal func nsCursor(for rawValue: UInt32, nodeKind: UInt32) -> NSCursor {
         return .resizeUpDown
     case LP_CURSOR_AUTO.rawValue:
         if nodeKind == LP_LN_INPUT.rawValue { return .iBeam }
+        if isLink { return .pointingHand }
         return .arrow
     default:
         return .arrow

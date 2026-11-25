@@ -20,6 +20,7 @@ public final class NativeDocument implements AutoCloseable {
  public final Element root;
  public final CanvasBackground canvas;
  public final String currentUrl;
+ public final String currentTitle;
  public final boolean canGoBack;
  public final NativeFrameSnapshot.Record source;
  public NativeDocument(NativeStyleFrame.Frame frame) {this(frame.project());}
@@ -41,11 +42,25 @@ public final class NativeDocument implements AutoCloseable {
    root=lookup(map,required(source,"root"));fixedLayer=links(map,(List<?>)required(source,"fixed_layer"));
    scrolls=(List<?>)required(source,"scrolls");
    canvas=new CanvasBackground(owningSnapshot.canvas,map);
+   String resolvedTitle=null;
+   Object rawTitle=source.get("current_title");
+   if(rawTitle instanceof String&&!((String)rawTitle).isEmpty()){
+    resolvedTitle=(String)rawTitle;
+   }else{
+    for(Element e:allNodes){
+     NativeSemantic.Router router=NativeSemantic.router(e);
+     if(router!=null&&router.title!=null&&!router.title.isEmpty()){
+      resolvedTitle=router.title;
+      break;
+     }
+    }
+   }
+   currentTitle=resolvedTitle;
   } catch(Throwable failure) {owner.release();throw failure;}
  }
  private NativeDocument(NativeDocument d) {
   owner=d.owner;owner.retain();identity=d.identity;elements=d.elements;allNodes=d.allNodes;
-  fixedLayer=d.fixedLayer;scrolls=d.scrolls;root=d.root;canvas=d.canvas;source=d.source;currentUrl=d.currentUrl;canGoBack=d.canGoBack;
+  fixedLayer=d.fixedLayer;scrolls=d.scrolls;root=d.root;canvas=d.canvas;source=d.source;currentUrl=d.currentUrl;currentTitle=d.currentTitle;canGoBack=d.canGoBack;
  }
  public synchronized NativeDocument deepSnapshot(){checkOpen();return new NativeDocument(this);}
  public synchronized void checkOpen(){if(closed)throw new IllegalStateException("closed document pin");}

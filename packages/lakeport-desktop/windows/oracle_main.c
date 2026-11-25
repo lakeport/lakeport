@@ -191,7 +191,7 @@ static int map_tag_kind(const char *tag) {
         {"footer", LP_TAG_KIND_FOOTER}, {"nav", LP_TAG_KIND_NAV}, {"h1", LP_TAG_KIND_H1},
         {"h2", LP_TAG_KIND_H2}, {"h3", LP_TAG_KIND_H3}, {"p", LP_TAG_KIND_P},
         {"button", LP_TAG_KIND_BUTTON}, {"input", LP_TAG_KIND_INPUT}, {"textarea", LP_TAG_KIND_TEXTAREA},
-        {"a", LP_TAG_KIND_SPAN}, {"label", LP_TAG_KIND_SPAN}, {"strong", LP_TAG_KIND_SPAN},
+        {"a", LP_TAG_KIND_A}, {"label", LP_TAG_KIND_SPAN}, {"strong", LP_TAG_KIND_SPAN},
         {"em", LP_TAG_KIND_SPAN}, {"b", LP_TAG_KIND_SPAN}, {"i", LP_TAG_KIND_SPAN},
         {"code", LP_TAG_KIND_SPAN}, {"small", LP_TAG_KIND_SPAN}, {NULL, 0}
     };

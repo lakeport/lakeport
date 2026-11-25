@@ -10,7 +10,7 @@ namespace LakeportCli.CssParser
 
 def tags : Array String := #[
   "div", "span", "header", "section", "main", "aside", "footer", "nav",
-  "h1", "h2", "h3", "p", "button", "input", "textarea"
+  "h1", "h2", "h3", "p", "button", "input", "textarea", "a"
 ]
 
 def tagAny : UInt8 := 0xFF

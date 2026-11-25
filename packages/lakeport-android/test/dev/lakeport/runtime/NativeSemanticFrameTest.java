@@ -37,6 +37,36 @@ public final class NativeSemanticFrameTest {
                 if(!field.placeholder.isEmpty()||!field.placeholder_display_text.isEmpty()||!"Accessible label".equals(field.semantic.label))throw new AssertionError("typed empty placeholder replaced by accessibility label");
             }
         }
-        System.out.println("NativeSemanticFrameTest PASS: actual canonical SVG duplicate winner, C geometry and live painter projection, typed events, final border colors and independent input label/placeholder");
+        // Canonical Link semantic props + safe external URI allowlist + Router currentTitle resolution.
+        Wire2.Term linkProps=ctor(4,0,record(
+            ctor(3,7,record(string("https://lakeport.dev/docs"),nat(1),some(string("noopener noreferrer")))),
+            string("Documentation"),bool(true),seq(),
+            some(record(string("/docs"),bool(true),some(string("Docs — Lakeport")))),
+            none(),record(string("a"),seq(),seq()),none(),none()));
+        try(ViewMirror mirror=new ViewMirror();NativeStyleFrame engine=new NativeStyleFrame(CurrentFrameTest.facts())){
+            mirror.install(frame(0x261a,11,linkProps),false);
+            try(NativeStyleFrame.Frame frame=engine.build(mirror,Files.readAllBytes(Path.of(args[0])),CurrentFrameTest.environment(),new long[]{1,2,3},new long[]{-1,-1,-1,-1,-1},new long[0],new float[0],new long[0],null);NativeDocument document=new NativeDocument(frame)){
+                NativeDocument.Element anchor=document.element(11);
+                if(!NativeSemantic.is(anchor,NativeSemantic.Kind.LINK))throw new AssertionError("expected Kind.LINK");
+                NativeSemantic.Link link=NativeSemantic.link(anchor);
+                if(!"https://lakeport.dev/docs".equals(link.href))throw new AssertionError("link href mismatch: "+link.href);
+                if(link.target!=NativeSemantic.LinkTarget.BLANK)throw new AssertionError("link target mismatch: "+link.target);
+                if(!"noopener noreferrer".equals(link.rel))throw new AssertionError("link rel mismatch: "+link.rel);
+                if(!"Docs — Lakeport".equals(document.currentTitle))throw new AssertionError("document currentTitle mismatch: "+document.currentTitle);
+                try(NativeDocument snap=document.deepSnapshot()){
+                    if(!"Docs — Lakeport".equals(snap.currentTitle))throw new AssertionError("deepSnapshot lost currentTitle");
+                }
+            }
+        }
+        if(!"https://lakeport.dev".equals(NativeSemantic.safeExternalHref(" https://lakeport.dev ")))throw new AssertionError("https must be allowed");
+        if(!"http://example.org/a?b=1".equals(NativeSemantic.safeExternalHref("http://example.org/a?b=1")))throw new AssertionError("http must be allowed");
+        if(!"mailto:hi@lakeport.dev".equals(NativeSemantic.safeExternalHref("mailto:hi@lakeport.dev")))throw new AssertionError("mailto must be allowed");
+        if(NativeSemantic.safeExternalHref("javascript:alert(1)")!=null)throw new AssertionError("javascript: must be rejected");
+        if(NativeSemantic.safeExternalHref("file:///etc/passwd")!=null)throw new AssertionError("file: must be rejected");
+        if(NativeSemantic.safeExternalHref("content://contacts/people")!=null)throw new AssertionError("content: must be rejected");
+        if(NativeSemantic.safeExternalHref("intent://scan/#Intent;end")!=null)throw new AssertionError("intent: must be rejected");
+        if(NativeSemantic.safeExternalHref("/relative/path")!=null)throw new AssertionError("relative route must not launch external intent");
+        if(NativeSemantic.safeExternalHref("https://evil.com\nInjected")!=null)throw new AssertionError("control chars must be rejected");
+        System.out.println("NativeSemanticFrameTest PASS: actual canonical SVG duplicate winner, C geometry and live painter projection, typed events, final border colors, independent input label/placeholder, Link semantic props/URI allowlist, and Router currentTitle");
     }
 }

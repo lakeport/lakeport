@@ -116,6 +116,30 @@ structure EnvConfig where
   publicVars : Array (String × String) := #[]
   deriving Repr, Inhabited, BEq
 
+structure AndroidSigningConfig where
+  keystorePath : Option String := none
+  keyAlias : Option String := none
+  storePasswordEnv : Option String := none
+  keyPasswordEnv : Option String := none
+  deriving Repr, Inhabited, BEq
+
+structure AppleSigningConfig where
+  signingIdentity : Option String := none
+  provisioningProfile : Option String := none
+  deriving Repr, Inhabited, BEq
+
+structure DesktopSigningConfig where
+  linuxSigner : Option String := none
+  windowsCertificate : Option String := none
+  deriving Repr, Inhabited, BEq
+
+structure DistributionConfig where
+  android : AndroidSigningConfig := {}
+  ios : AppleSigningConfig := {}
+  macos : AppleSigningConfig := {}
+  desktop : DesktopSigningConfig := {}
+  deriving Repr, Inhabited, BEq
+
 structure ResolvedConfig where
   root : System.FilePath
   /-- `"build"` | `"serve"` | `"check"`. -/
@@ -125,6 +149,9 @@ structure ResolvedConfig where
   /-- Active target (`web`, `android`, `ios`, `macos`, `linux`, `windows`). -/
   target : String := "web"
   release : Bool := false
+  /-- Verified production distribution build intent (`--distribute`, distinct from local `--release` optimization). -/
+  distribute : Bool := false
+  distribution : DistributionConfig := {}
   outDir : String := "dist"
   targets : Array String := Project.allBuildTargets
   aliases : Array (String × String) := #[]
@@ -340,15 +367,50 @@ private def parsePluginsArray (ctx : String) (j : Lean.Json) : Except CliError (
     return out
   | _ => throw (.projectError s!"{ctx}: expected array of plugin objects")
 
+private def parseDistributionJson (ctx : String) (j : Lean.Json) : Except CliError DistributionConfig := do
+  let _ ← expectObj ctx j
+  let android ← match getField? j "android" with
+    | none => pure ({} : AndroidSigningConfig)
+    | some aj =>
+      let _ ← expectObj s!"{ctx}.android" aj
+      let keystorePath ← getOptStr s!"{ctx}.android" aj "keystorePath"
+      let keyAlias ← getOptStr s!"{ctx}.android" aj "keyAlias"
+      let storePasswordEnv ← getOptStr s!"{ctx}.android" aj "storePasswordEnv"
+      let keyPasswordEnv ← getOptStr s!"{ctx}.android" aj "keyPasswordEnv"
+      pure ({ keystorePath, keyAlias, storePasswordEnv, keyPasswordEnv } : AndroidSigningConfig)
+  let ios ← match getField? j "ios" with
+    | none => pure ({} : AppleSigningConfig)
+    | some ij =>
+      let _ ← expectObj s!"{ctx}.ios" ij
+      let signingIdentity ← getOptStr s!"{ctx}.ios" ij "signingIdentity"
+      let provisioningProfile ← getOptStr s!"{ctx}.ios" ij "provisioningProfile"
+      pure ({ signingIdentity, provisioningProfile } : AppleSigningConfig)
+  let macos ← match getField? j "macos" with
+    | none => pure ({} : AppleSigningConfig)
+    | some mj =>
+      let _ ← expectObj s!"{ctx}.macos" mj
+      let signingIdentity ← getOptStr s!"{ctx}.macos" mj "signingIdentity"
+      let provisioningProfile ← getOptStr s!"{ctx}.macos" mj "provisioningProfile"
+      pure ({ signingIdentity, provisioningProfile } : AppleSigningConfig)
+  let desktop ← match getField? j "desktop" with
+    | none => pure ({} : DesktopSigningConfig)
+    | some dj =>
+      let _ ← expectObj s!"{ctx}.desktop" dj
+      let linuxSigner ← getOptStr s!"{ctx}.desktop" dj "linuxSigner"
+      let windowsCertificate ← getOptStr s!"{ctx}.desktop" dj "windowsCertificate"
+      pure ({ linuxSigner, windowsCertificate } : DesktopSigningConfig)
+  return { android, ios, macos, desktop }
+
 /-- Parse a `lakeport.json` document into a `ResolvedConfig` layered atop defaults from `app`. -/
 def parseLakeportJson (cfgPath : System.FilePath) (j : Lean.Json)
     (app : Package) (command : String) (target : String) (release : Bool)
-    (modeOverride : Option String := none) : Except CliError ResolvedConfig := do
+    (modeOverride : Option String := none) (distribute : Bool := false) : Except CliError ResolvedConfig := do
   let ctx := cfgPath.toString
   let _ ← expectObj ctx j
+  let effRelease := release || distribute
   let defaultMode := match modeOverride with
     | some m => m
-    | none => if command == "serve" then "development" else if release then "production" else "development"
+    | none => if command == "serve" then "development" else if effRelease then "production" else "development"
   let outDir := (← getOptStr ctx j "outDir").getD app.lakeport.outDir
   let targets ← match getField? j "targets" with
     | some _ =>
@@ -380,10 +442,10 @@ def parseLakeportJson (cfgPath : System.FilePath) (j : Lean.Json)
   if let some twVal := getField? j "tailwind" then
     let tw ← parseTailwindJson s!"{ctx}.tailwind" twVal css.tailwind
     css := { css with tailwind := tw }
-  if release then
+  if effRelease then
     css := { css with tailwind := { css.tailwind with optimize := true } }
 
-  let mut assets : AssetsConfig := { hash := release }
+  let mut assets : AssetsConfig := { hash := effRelease }
   if let some pubDir ← getOptStr ctx j "publicDir" then
     assets := { assets with publicDir := pubDir }
   if let some aj := getField? j "assets" then
@@ -409,12 +471,18 @@ def parseLakeportJson (cfgPath : System.FilePath) (j : Lean.Json)
     | some pj => parsePluginsArray s!"{ctx}.plugins" pj
     | none => pure #[]
 
+  let distribution ← match getField? j "distribution" with
+    | some dj => parseDistributionJson s!"{ctx}.distribution" dj
+    | none => pure {}
+
   return {
     root := app.root
     command
     mode := env.mode
     target
-    release
+    release := effRelease
+    distribute
+    distribution
     outDir
     targets
     aliases
@@ -431,7 +499,8 @@ def parseLakeportJson (cfgPath : System.FilePath) (j : Lean.Json)
 /-- Load `lakeport.json` from `app.root` if present, otherwise derive defaults from `app` (`lakefile.toml`). -/
 def loadResolvedConfig (app : Package) (command : String := "build")
     (target : String := "web") (release : Bool := false)
-    (modeOverride : Option String := none) : IO (Except CliError ResolvedConfig) := do
+    (modeOverride : Option String := none) (distribute : Bool := false) : IO (Except CliError ResolvedConfig) := do
+  let effRelease := release || distribute
   let envModeOpt ← IO.getEnv "LAKEPORT_MODE"
   let effMode := modeOverride.orElse (fun _ => envModeOpt.filter (fun s => !(strTrim s).isEmpty))
   let cfgPath := app.root / "lakeport.json"
@@ -439,23 +508,24 @@ def loadResolvedConfig (app : Package) (command : String := "build")
     let raw ← IO.FS.readFile cfgPath
     match Lean.Json.parse raw with
     | .error e => return .error (.projectError s!"{cfgPath}: invalid JSON: {e}")
-    | .ok j => return parseLakeportJson cfgPath j app command target release effMode
+    | .ok j => return parseLakeportJson cfgPath j app command target effRelease effMode distribute
   else
     let defaultMode := match effMode with
       | some m => m
-      | none => if command == "serve" then "development" else if release then "production" else "development"
+      | none => if command == "serve" then "development" else if effRelease then "production" else "development"
     return .ok {
       root := app.root
       command
       mode := defaultMode
       target
-      release
+      release := effRelease
+      distribute
       outDir := app.lakeport.outDir
       css := {
         entry := app.lakeport.css
-        tailwind := { optimize := release }
+        tailwind := { optimize := effRelease }
       }
-      assets := { hash := release }
+      assets := { hash := effRelease }
       env := { mode := defaultMode }
       configPath := none
     }
@@ -497,6 +567,7 @@ def ResolvedConfig.toPublicJson (c : ResolvedConfig) : Lean.Json :=
     ("mode", .str c.mode),
     ("target", .str c.target),
     ("release", .bool c.release),
+    ("distribute", .bool c.distribute),
     ("outDir", .str c.outDir),
     ("targets", .arr (c.targets.map .str)),
     ("configPath", match c.configPath with | some p => .str p.toString | none => .null),

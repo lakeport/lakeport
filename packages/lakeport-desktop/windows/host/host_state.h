@@ -255,6 +255,7 @@ typedef struct HostApp {
     bool               ime_composing;
     bool               win_caret_created;
     void              *uia_provider;
+    char              *last_window_title;
 } HostApp;
 
 /* Multi-window live counter: PostQuitMessage(0) only fires when last host window closes */
@@ -291,5 +292,10 @@ static void lpw_a11y_apply_focus_commands(HostApp *app);
 static void lpw_ime_clear_preedit(HostApp *app);
 static void lpw_ime_sync_caret(HostApp *app);
 static void lpw_edit_click_position(HostApp *app, const LpLayoutNode *hit, float x, bool select_all);
+static bool lpw_mirror_is_link(const LpMirrorNode *mn);
+static const LpLayoutNode *lpw_enclosing_link(HostApp *app, const LpLayoutNode *hit);
+static bool lpw_href_is_safe_external(const char *href);
+static void lpw_open_external_uri(HostApp *app, const char *href);
+static void lpw_sync_window_title(HostApp *app);
 
 #endif /* LAKEPORT_WIN_HOST_STATE_H */

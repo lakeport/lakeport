@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {loadPage,createEvent} from '../web-runtime/ssg-prerender.mjs';
 import {mount} from '../web-runtime/boot.mjs';
-const cli=fileURLToPath(new URL('../bin/lakeport',import.meta.url));
+const cli=process.env.LAKEPORT_CLI||fileURLToPath(new URL('../bin/lakeport',import.meta.url));
 function diskTempRoot(raw) {
   const requested=resolve(raw);let existing=requested;const tail=[];
   while(!existsSync(existing)) {

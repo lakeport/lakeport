@@ -198,4 +198,63 @@ public final class HmrA11yFixture {
                 CompleteElementTest.ctor(5, 0, unit()));
         installRecord(session, rec);
     }
+
+    private static Wire2.Term linkProps(String href, int targetTag, String rel, String label, boolean enabled, boolean bindClick) {
+        Wire2.Term content = CompleteElementTest.ctor(3, 7, CompleteElementTest.record(
+                string(href), nat(targetTag), rel == null ? none() : some(string(rel))));
+        Wire2.Term emptySeq = CompleteElementTest.ctor(1, 0, unit());
+        Wire2.Term bindings = bindClick
+                ? CompleteElementTest.ctor(1, 1, CompleteElementTest.record(nat(0), unit()))
+                : emptySeq;
+        return CompleteElementTest.ctor(4, 0, CompleteElementTest.record(
+                content,
+                string(label == null ? "" : label),
+                bool(enabled),
+                bindings,
+                none(),
+                none(),
+                CompleteElementTest.record(string(""), emptySeq, emptySeq),
+                none(),
+                none()));
+    }
+
+    public static void createLink(LakeportSession session, long containerId, long linkId, long textId,
+                                  String href, int targetTag, String rel, String text, boolean enabled, boolean bindClick) {
+        createContainer(session, containerId, 4, "", true);
+        Wire2.RawRecord rec = new Wire2.RawRecord(0x261a, new long[]{linkId}, new String[0]);
+        rec.payload = linkProps(href, targetTag, rel, "", enabled, bindClick);
+        installRecord(session, rec);
+        createTextElement(session, textId, text);
+        place(session, linkId, containerId, 0);
+        place(session, textId, linkId, 0);
+    }
+
+    private static Wire2.Term routerContainerProps(String url, boolean canGoBack, String title) {
+        Wire2.Term emptySeq = CompleteElementTest.ctor(1, 0, unit());
+        Wire2.Term content = CompleteElementTest.ctor(3, 0, nat(4)); // container <main>
+        Wire2.Term router = some(CompleteElementTest.record(
+                string(url), bool(canGoBack), title == null ? none() : some(string(title))));
+        return CompleteElementTest.ctor(4, 0, CompleteElementTest.record(
+                content,
+                string(""),
+                bool(true),
+                emptySeq,
+                router,
+                none(),
+                CompleteElementTest.record(string(""), emptySeq, emptySeq),
+                none(),
+                none()));
+    }
+
+    public static void createRouterRoot(LakeportSession session, long rootId, String url, boolean canGoBack, String title) {
+        Wire2.RawRecord rec = new Wire2.RawRecord(0x261a, new long[]{rootId}, new String[0]);
+        rec.payload = routerContainerProps(url, canGoBack, title);
+        installRecord(session, rec);
+    }
+
+    public static void updateRouterRoot(LakeportSession session, long rootId, String url, boolean canGoBack, String title) {
+        Wire2.RawRecord rec = new Wire2.RawRecord(0x261b, new long[]{rootId}, new String[0]);
+        rec.payload = pair(routerContainerProps(url, canGoBack, title), CompleteElementTest.ctor(5, 0, unit()));
+        installRecord(session, rec);
+    }
 }

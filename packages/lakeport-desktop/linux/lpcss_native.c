@@ -1908,12 +1908,12 @@ static int supp_tag_code(const char *t) {
     if (streq_ci(t, "body")) return LP_TAG_MATCH_BODY;
     static const char *const k_tags[LP_TAG_KIND_COUNT] = {
         "div", "span", "header", "section", "main", "aside", "footer", "nav",
-        "h1", "h2", "h3", "p", "button", "input", "textarea"
+        "h1", "h2", "h3", "p", "button", "input", "textarea", "a"
     };
     for (int i = 0; i < LP_TAG_KIND_COUNT; i++) {
         if (streq_ci(t, k_tags[i])) return i;
     }
-    if (streq_ci(t, "a") || streq_ci(t, "label") || streq_ci(t, "strong") || streq_ci(t, "em") ||
+    if (streq_ci(t, "label") || streq_ci(t, "strong") || streq_ci(t, "em") ||
         streq_ci(t, "b") || streq_ci(t, "i") || streq_ci(t, "code") || streq_ci(t, "small")) {
         return LP_TAG_KIND_SPAN;
     }
@@ -23926,7 +23926,7 @@ static void add_ua_defaults_ctx(CssEvalContext *ctx, DeclMap *m, int tag_kind) {
         tag_kind == LP_TAG_KIND_NAV || tag_kind == LP_TAG_KIND_P ||
         tag_kind == LP_TAG_KIND_H1 || tag_kind == LP_TAG_KIND_H2 || tag_kind == LP_TAG_KIND_H3) {
         declare_expanded_ctx(ctx, m, "display", "block", hi, lo++, 0, false, false);
-    } else if (tag_kind == LP_TAG_KIND_SPAN || tag_kind == LP_TAG_KIND_RAW_TEXT) {
+    } else if (tag_kind == LP_TAG_KIND_SPAN || tag_kind == LP_TAG_KIND_RAW_TEXT || tag_kind == LP_TAG_KIND_A) {
         declare_expanded_ctx(ctx, m, "display", "inline", hi, lo++, 0, false, false);
     } else if (tag_kind == LP_TAG_KIND_BUTTON) {
         declare_expanded_ctx(ctx, m, "display", "inline-block", hi, lo++, 0, false, false);

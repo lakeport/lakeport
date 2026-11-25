@@ -29,7 +29,7 @@ def view (s : AppState) : V :=
   let r := s.router.activeRoute
   let url := routePath r
   let isHome := r == .home
-  <RouterShell url={url} canBack={s.router.canGoBack}>
+  <RouterShell url={url} canBack={s.router.canGoBack} title={some (routeTitle r)}>
     <div
       class="min-h-screen bg-mist font-sans text-deep transition-colors dark:bg-abyss dark:text-foam"
       data-theme={if s.dark then "dark" else "light"}

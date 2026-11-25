@@ -58,7 +58,8 @@ extern "C" {
 #define LP_TAG_KIND_BUTTON       12
 #define LP_TAG_KIND_INPUT        13
 #define LP_TAG_KIND_TEXTAREA     14
-#define LP_TAG_KIND_COUNT        15
+#define LP_TAG_KIND_A            15
+#define LP_TAG_KIND_COUNT        16
 
 #define LP_TAG_MATCH_HTML        0xFD
 #define LP_TAG_MATCH_BODY        0xFC

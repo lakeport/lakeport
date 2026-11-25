@@ -288,6 +288,18 @@ static bool host_apply_scroll_fast_path(HostApp *app, int64_t node_id, float nx,
     return true;
 }
 
+static void host_sync_window_title(HostApp *app) {
+    if (!app || app->cfg.headless || !app->window) return;
+    const LpStyledDocument *doc = host_doc(app);
+    const char *desired = (doc && doc->current_title && doc->current_title[0])
+                              ? doc->current_title
+                              : (app->cfg.title ? app->cfg.title : "");
+    const char *current = gtk_window_get_title(GTK_WINDOW(app->window));
+    if (!current || strcmp(current, desired) != 0) {
+        gtk_window_set_title(GTK_WINDOW(app->window), desired);
+    }
+}
+
 static void host_layout(HostApp *app) {
     if (app->terminal) return;
     /* Platform allocation precedes candidate construction. Terminal failure below
@@ -381,6 +393,7 @@ static void host_layout(HostApp *app) {
 
     bool prev_syncing_layout = app->syncing_layout;
     app->syncing_layout = true;
+    host_sync_window_title(app);
     host_sync_native_view_geometry(app);
     host_sync_native_inputs(app);
     host_sync_a11y_tree(app);

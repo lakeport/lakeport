@@ -80,20 +80,20 @@ private def heroBand (s : AppState) : V :=
           </p>
 
           <div class="mt-9 flex flex-wrap items-center gap-4 sm:gap-5">
-            <button
+            <a href={"/docs/introduction"}
               class="cursor-pointer rounded bg-shallows px-5 py-2.5 text-sm font-semibold text-abyss transition hover:bg-shallows-light"
               onClick={UiEvent.nav "/docs/introduction"}
-            >Read the docs</button>
+            >Read the docs</a>
 
             <button
               class="cursor-pointer rounded border border-foam/30 px-5 py-2.5 text-sm font-medium text-foam transition hover:border-shallows hover:text-shallows"
               onClick={UiEvent.copy "hero-prompt" claudePrompt}
             >{if heroCopied then "Copied Claude Code prompt" else "Copy Claude Code prompt"}</button>
 
-            <button
+            <a href={"/docs/installation"}
               class="cursor-pointer text-sm font-medium text-foam/90 underline decoration-foam/40 underline-offset-4 transition hover:decoration-shallows"
               onClick={UiEvent.nav "/docs/installation"}
-            >Install & quickstart</button>
+            >Install & quickstart</a>
           </div>
         </div>
 
@@ -113,10 +113,10 @@ private def heroBand (s : AppState) : V :=
 
             <div class="flex flex-wrap items-center justify-between gap-2 border-t border-foam/12 bg-deep/75 px-4 py-3 font-mono text-xs">
               <span class="text-foam/70">Proofs stripped before build · 0 B added to app</span>
-              <button
+              <a href={"/why-lean"}
                 class="cursor-pointer text-shallows underline decoration-shallows/40 underline-offset-4 hover:decoration-shallows"
                 onClick={UiEvent.nav "/why-lean"}
-              >Why Lean</button>
+              >Why Lean</a>
             </div>
           </div>
         </div>
@@ -183,14 +183,14 @@ private def waterlineSection (s : AppState) : V :=
         </div>
 
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <button
+          <a href={"/docs/pure-core-and-proofs"}
             class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
             onClick={UiEvent.nav "/docs/pure-core-and-proofs"}
-          >Client state & proofs →</button>
-          <button
+          >Client state & proofs →</a>
+          <a href={"/docs/views-and-tsx"}
             class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75 dark:decoration-stone-700 dark:hover:text-foam"
             onClick={UiEvent.nav "/docs/views-and-tsx"}
-          >Views & .lp syntax →</button>
+          >Views & .lp syntax →</a>
         </div>
       </div>
 
@@ -273,14 +273,14 @@ private def platformsSection : V :=
           </div>
 
           <div class="mt-5 flex flex-wrap gap-x-6 gap-y-2">
-            <button
+            <a href={"/docs/styling-and-lpcss"}
               class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
               onClick={UiEvent.nav "/docs/styling-and-lpcss"}
-            >CSS engine & Tailwind plugin →</button>
-            <button
+            >CSS engine & Tailwind plugin →</a>
+            <a href={"/docs/architecture-overview"}
               class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75 dark:decoration-stone-700 dark:hover:text-foam"
               onClick={UiEvent.nav "/docs/architecture-overview"}
-            >Architecture overview →</button>
+            >Architecture overview →</a>
           </div>
         </div>
 
@@ -307,10 +307,10 @@ private def stackColumn (title body docLabel docHref : String) : V :=
     <h3 class="font-display text-xl font-semibold tracking-tight text-deep dark:text-foam">{title}</h3>
     <p class="mt-3 text-sm leading-relaxed text-stone-700 dark:text-foam/80">{body}</p>
     <div class="mt-4">
-      <button
+      <a href={docHref}
         class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
         onClick={UiEvent.nav docHref}
-      >{docLabel ++ " →"}</button>
+      >{docLabel ++ " →"}</a>
     </div>
   </div>
 
@@ -369,14 +369,14 @@ private def toolingSection : V :=
             Official extensions for VS Code, Cursor, and Zed connect <span class="font-mono text-deep dark:text-foam">.lp</span> files straight to the Lean compiler with inline diagnostics, go-to-definition on components, and CSS class completions.
           </p>
           <div class="mt-6 flex flex-col items-start gap-2">
-            <button
+            <a href={"/docs/cli-and-mcp"}
               class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
               onClick={UiEvent.nav "/docs/cli-and-mcp"}
-            >Read: CLI, IDE & MCP reference →</button>
-            <button
+            >Read: CLI, IDE & MCP reference →</a>
+            <a href={"/docs/compiler-and-runtime"}
               class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75 dark:decoration-stone-700 dark:hover:text-foam"
               onClick={UiEvent.nav "/docs/compiler-and-runtime"}
-            >Read: Compiler pipeline & runtime internals →</button>
+            >Read: Compiler pipeline & runtime internals →</a>
           </div>
         </div>
 
@@ -407,10 +407,10 @@ private def manualSection : V :=
           </p>
         </div>
 
-        <button
+        <a href={"/docs"}
           class="cursor-pointer self-start text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake sm:self-auto dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
           onClick={UiEvent.nav "/docs"}
-        >Open full index →</button>
+        >Open full index →</a>
       </div>
 
       <div class="mt-10 grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-4">
@@ -421,10 +421,10 @@ private def manualSection : V :=
             </h3>
             <div class="mt-3.5 flex flex-col gap-2">
               {(docsInSection sec).map fun d =>
-                (<button
+                (<a href={("/docs/" ++ d.slug)}
                   class="cursor-pointer text-left text-sm text-stone-700 transition hover:text-lake dark:text-foam/75 dark:hover:text-shallows"
                   onClick={UiEvent.nav ("/docs/" ++ d.slug)}
-                >{d.title}</button> : V)}
+                >{d.title}</a> : V)}
             </div>
           </div> : V)}
       </div>
@@ -444,14 +444,14 @@ private def startSection (s : AppState) : V :=
           Create a standard CSS project in one command (or pass <span class="font-mono text-deep dark:text-foam">--template tailwind</span> to include the Tailwind plugin and starter components), or paste the prompt into Claude Code inside an empty directory.
         </p>
         <div class="mt-5 flex flex-wrap gap-5">
-          <button
+          <a href={"/docs/installation"}
             class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows"
             onClick={UiEvent.nav "/docs/installation"}
-          >Installation →</button>
-          <button
+          >Installation →</a>
+          <a href={"/docs/getting-started"}
             class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75"
             onClick={UiEvent.nav "/docs/getting-started"}
-          >First app →</button>
+          >First app →</a>
         </div>
       </div>
 
