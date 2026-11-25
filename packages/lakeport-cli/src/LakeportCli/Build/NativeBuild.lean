@@ -19,11 +19,12 @@ namespace LakeportCli.Build
 
 /-- Run `lakeport prepare-native <project> --target <android|ios|macos|linux|windows>`. -/
 def prepareNative (projectDir : System.FilePath) (target : String) (quiet : Bool := false)
-    (command : String := "build") (release : Bool := false) :
+    (command : String := "build") (release : Bool := false) (distribute : Bool := false) :
     IO (Except CliError BuildResult) := do
   if !Project.nativeTargets.contains target then
     return .error (.projectError s!"unsupported native target '{target}' (expected android|ios|macos|linux|windows)")
-  let st0 ← match ← initPipeline projectDir target true true quiet (command := command) (release := release) with
+  let effRelease := release || distribute
+  let st0 ← match ← initPipeline projectDir target true true quiet (command := command) (release := effRelease) (distribute := distribute) with
     | .ok s => pure s
     | .error e => return .error e
   let stCheck ← match ← runCheckPipeline st0 with
@@ -194,14 +195,110 @@ private def validateCommonWorkerBudgetPreflight : IO (Except CliError Unit) := d
   | .ok _ => pure (.ok ())
   | .error msg => pure (.error (.toolError msg))
 
+private def nonEmptyEnvTrimmed (varName : String) : IO (Option String) := do
+  match ← IO.getEnv varName with
+  | some v =>
+    let t := strTrim v
+    pure (if t.isEmpty then none else some t)
+  | none => pure none
+
+private def nonEmptyEnvRaw (varName : String) : IO (Option String) := do
+  match ← IO.getEnv varName with
+  | some v => pure (if v.isEmpty then none else some v)
+  | none => pure none
+
+private def resolveProjectRelPath (root : System.FilePath) (raw : String) : System.FilePath :=
+  let p := System.FilePath.mk raw
+  if p.isAbsolute then p else root / p
+
+private def loadProjectDistributionConfig (projectDir : System.FilePath) (target : String)
+    (release distribute : Bool) : IO (Except CliError (System.FilePath × Config.DistributionConfig)) := do
+  match ← Project.loadPackage projectDir with
+  | .error e => return .error e
+  | .ok app =>
+    match ← Config.loadResolvedConfig app "build" target (release || distribute) none distribute with
+    | .error e => return .error e
+    | .ok cfg => return .ok (app.root, cfg.distribution)
+
+private def resolveAndroidSigning (appRoot : System.FilePath) (cfg : Config.AndroidSigningConfig) :
+    IO (Option System.FilePath × Option String × Option String × Option String) := do
+  let ksRaw ← match ← nonEmptyEnvTrimmed "LAKEPORT_ANDROID_KEYSTORE" with
+    | some p => pure (some p)
+    | none => pure (cfg.keystorePath.map strTrim |>.filter (fun s => !s.isEmpty))
+  let ksPath := ksRaw.map (resolveProjectRelPath appRoot)
+  let aliasOpt ← match ← nonEmptyEnvTrimmed "LAKEPORT_ANDROID_KEY_ALIAS" with
+    | some a => pure (some a)
+    | none => pure (cfg.keyAlias.map strTrim |>.filter (fun s => !s.isEmpty))
+  let storePassOpt ← match ← nonEmptyEnvRaw "LAKEPORT_ANDROID_STORE_PASSWORD" with
+    | some p => pure (some p)
+    | none =>
+      match cfg.storePasswordEnv.map strTrim |>.filter (fun s => !s.isEmpty) with
+      | some envName => nonEmptyEnvRaw envName
+      | none => pure none
+  let keyPassOpt ← match ← nonEmptyEnvRaw "LAKEPORT_ANDROID_KEY_PASSWORD" with
+    | some p => pure (some p)
+    | none =>
+      match cfg.keyPasswordEnv.map strTrim |>.filter (fun s => !s.isEmpty) with
+      | some envName => nonEmptyEnvRaw envName
+      | none => pure none
+  pure (ksPath, aliasOpt, storePassOpt, keyPassOpt)
+
+private def resolveIosSigning (appRoot : System.FilePath) (cfg : Config.AppleSigningConfig) :
+    IO (Option String × Option System.FilePath) := do
+  let idOpt ← match ← nonEmptyEnvTrimmed "LAKEPORT_IOS_SIGNING_IDENTITY" with
+    | some v => pure (some v)
+    | none => pure (cfg.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty))
+  let profRaw ← match ← nonEmptyEnvTrimmed "LAKEPORT_IOS_PROVISIONING_PROFILE" with
+    | some v => pure (some v)
+    | none => pure (cfg.provisioningProfile.map strTrim |>.filter (fun s => !s.isEmpty))
+  pure (idOpt, profRaw.map (resolveProjectRelPath appRoot))
+
+private def resolveMacosSigning (cfg : Config.AppleSigningConfig) : IO (Option String) := do
+  match ← nonEmptyEnvTrimmed "LAKEPORT_MACOS_SIGNING_IDENTITY" with
+  | some v => pure (some v)
+  | none => pure (cfg.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty))
+
+private def resolveLinuxSigner (cfg : Config.DesktopSigningConfig) : IO (Option String) := do
+  match ← nonEmptyEnvTrimmed "LAKEPORT_LINUX_SIGNER" with
+  | some v => pure (some v)
+  | none => pure (cfg.linuxSigner.map strTrim |>.filter (fun s => !s.isEmpty))
+
+private def resolveWindowsCertificate (cfg : Config.DesktopSigningConfig) : IO (Option String) := do
+  match ← nonEmptyEnvTrimmed "LAKEPORT_WINDOWS_CERT" with
+  | some v => pure (some v)
+  | none => pure (cfg.windowsCertificate.map strTrim |>.filter (fun s => !s.isEmpty))
+
+private def receiptSigningInfo (receipt : Lean.Json) (defaultStatus : String) : (String × Bool) :=
+  let status := (receipt.getObjValAs? String "signingStatus").toOption.getD defaultStatus
+  let verified := (receipt.getObjValAs? Bool "distributionVerified").toOption.getD false
+  (status, verified)
+
 /-- Run `lakeport build android <project>`. -/
 def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false)
     (distOverride : Option System.FilePath := none)
-    (devPublicKey : Option System.FilePath := none) : IO (Except CliError BuildResult) := do
+    (devPublicKey : Option System.FilePath := none)
+    (distribute : Bool := false) : IO (Except CliError BuildResult) := do
+  let effRelease := release || distribute
   match ← validateCommonWorkerBudgetPreflight with
   | .ok () => pure ()
   | .error e => return .error e
-  let prep ← match ← prepareNative projectDir "android" quiet with
+  if distribute then
+    let (appRoot, distCfg) ← match ← loadProjectDistributionConfig projectDir "android" effRelease distribute with
+      | .ok r => pure r
+      | .error e => return .error e
+    let (ksPath, keyAlias, storePass, keyPass) ← resolveAndroidSigning appRoot distCfg.android
+    let preflightSpec : ApkPackager.ApkBuildSpec := {
+      appName := "preflight", applicationId := "com.lakeport.preflight", title := "preflight",
+      lpcss := "", outApk := "", release := effRelease, distribute := true,
+      releaseKeystore := ksPath, releaseKeyAlias := keyAlias,
+      releaseStorePassword := storePass, releaseKeyPassword := keyPass,
+      devModule := devModule
+    }
+    try
+      let _ ← ApkPackager.validateDistribution preflightSpec
+    catch e =>
+      return .error (.buildFailed #[{ file := "lakeport.json", line := 1, col := 1, message := s!"{e}", code := "distribute" }] "distribute")
+  let prep ← match ← prepareNative projectDir "android" quiet (release := effRelease) (distribute := distribute) with
     | .ok r => pure r
     | .error e => return .error e
   let natDir := prep.nativeDir.getD (prep.app.root / ".lakeport/native/android")
@@ -213,6 +310,8 @@ def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release
   let appId := lk.android.applicationId.getD lk.bundleId
   let title := lk.android.title.getD (lk.web.title.getD prep.app.name)
   let outApk := dist / s!"{prep.app.name}.apk"
+  let androidDistCfg := (prep.config.map (·.distribution.android)).getD {}
+  let (ksPath, keyAlias, storePass, keyPass) ← resolveAndroidSigning prep.app.root androidDistCfg
   let spec : ApkPackager.ApkBuildSpec := {
     appName := prep.app.name
     applicationId := appId
@@ -229,30 +328,54 @@ def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release
     appAssetsDir := some (prep.app.root / "assets")
     plugins := Project.discoverPlugins prep.app
     outApk := outApk
-    release := release
+    release := effRelease
+    distribute := distribute
+    releaseKeystore := ksPath
+    releaseKeyAlias := keyAlias
+    releaseStorePassword := storePass
+    releaseKeyPassword := keyPass
     devModule := devModule
     devPublicKey := devPublicKey
   }
   try
-    let _ ← ApkPackager.packageApk spec
+    let receipt ← ApkPackager.packageApk spec
     let apkBytes ← IO.FS.readBinFile outApk
+    let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-release" else "debug-key")
     return .ok { prep with
       distDir := dist
       apkPath := some outApk
       apkBytes := apkBytes.size
-      release := release
+      release := effRelease
+      distribute := distribute
+      signingStatus := sigStatus
+      distributionVerified := distVerified
     }
   catch e =>
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"APK packager failed: {e}", code := "android" }] "apk")
 
 /-- Run `lakeport build ios <project> [--install-udid UDID]`. -/
 def buildIos (projectDir : System.FilePath) (installUdid : Option String := none) (quiet : Bool := false)
-    (release : Bool := false) :
+    (release : Bool := false) (distribute : Bool := false) :
     IO (Except CliError BuildResult) := do
+  let effRelease := release || distribute
   match ← validateCommonWorkerBudgetPreflight with
   | .ok () => pure ()
   | .error e => return .error e
-  let prep ← match ← prepareNative projectDir "ios" quiet with
+  if distribute then
+    let (appRoot, distCfg) ← match ← loadProjectDistributionConfig projectDir "ios" effRelease distribute with
+      | .ok r => pure r
+      | .error e => return .error e
+    let (sigId, profPath) ← resolveIosSigning appRoot distCfg.ios
+    let preflightSpec : IosPackager.IosBuildSpec := {
+      appName := "preflight", bundleId := "com.lakeport.preflight", title := "preflight",
+      lpcss := "", outApp := "", release := effRelease, distribute := true,
+      signingIdentity := sigId, provisioningProfile := profPath
+    }
+    try
+      let _ ← IosPackager.validateDistribution preflightSpec
+    catch e =>
+      return .error (.buildFailed #[{ file := "lakeport.json", line := 1, col := 1, message := s!"{e}", code := "distribute" }] "distribute")
+  let prep ← match ← prepareNative projectDir "ios" quiet (release := effRelease) (distribute := distribute) with
     | .ok r => pure r
     | .error e => return .error e
   let natDir := prep.nativeDir.getD (prep.app.root / ".lakeport/native/ios")
@@ -262,6 +385,8 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
   let title := lk.ios.title.getD (lk.web.title.getD prep.app.name)
   let archs := ((lk.ios.archs.splitOn ",").map strTrim).filter (fun s => !s.isEmpty) |>.toArray
   let outApp := dist / s!"{prep.app.name}.app"
+  let iosDistCfg := (prep.config.map (·.distribution.ios)).getD {}
+  let (sigId, profPath) ← resolveIosSigning prep.app.root iosDistCfg
   let spec : IosPackager.IosBuildSpec := {
     appName := prep.app.name
     bundleId := bundleId
@@ -277,20 +402,46 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
     plugins := Project.discoverPlugins prep.app
     outApp := outApp
     installUdid := installUdid
-    release := release
+    release := effRelease
+    distribute := distribute
+    signingIdentity := sigId
+    provisioningProfile := profPath
   }
   try
-    let _ ← IosPackager.packageIosSimApp spec
-    return .ok { prep with appBundlePath := some outApp, release := release }
+    let receipt ← IosPackager.packageIosSimApp spec
+    let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-codesign" else "ad-hoc")
+    return .ok { prep with
+      appBundlePath := some outApp
+      release := effRelease
+      distribute := distribute
+      signingStatus := sigStatus
+      distributionVerified := distVerified
+    }
   catch e =>
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"iOS packager failed: {e}", code := "ios" }] "ios")
 
 /-- Run `lakeport build macos <project>`. -/
-def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) : IO (Except CliError BuildResult) := do
+def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false)
+    (distribute : Bool := false) : IO (Except CliError BuildResult) := do
+  let effRelease := release || distribute
   match ← validateCommonWorkerBudgetPreflight with
   | .ok () => pure ()
   | .error e => return .error e
-  let prep ← match ← prepareNative projectDir "macos" quiet with
+  if distribute then
+    let (_, distCfg) ← match ← loadProjectDistributionConfig projectDir "macos" effRelease distribute with
+      | .ok r => pure r
+      | .error e => return .error e
+    let sigId ← resolveMacosSigning distCfg.macos
+    let preflightSpec : DesktopPackager.DesktopBuildSpec := {
+      appName := "preflight", bundleId := "com.lakeport.preflight", title := "preflight",
+      lpcss := "", generatedCDir := "", rootSymbol := "", outPath := "",
+      release := effRelease, distribute := true, signingIdentity := sigId
+    }
+    try
+      let _ ← DesktopPackager.validateMacosDistribution preflightSpec
+    catch e =>
+      return .error (.buildFailed #[{ file := "lakeport.json", line := 1, col := 1, message := s!"{e}", code := "distribute" }] "distribute")
+  let prep ← match ← prepareNative projectDir "macos" quiet (release := effRelease) (distribute := distribute) with
     | .ok r => pure r
     | .error e => return .error e
   let natDir := prep.nativeDir.getD (prep.app.root / ".lakeport/native/macos")
@@ -299,6 +450,8 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
   let bundleId := lk.desktop.bundleId.getD lk.bundleId
   let title := lk.desktop.title.getD (lk.web.title.getD prep.app.name)
   let outApp := dist / s!"{prep.app.name}.app"
+  let macDistCfg := (prep.config.map (·.distribution.macos)).getD {}
+  let sigId ← resolveMacosSigning macDistCfg
   let spec : DesktopPackager.DesktopBuildSpec := {
     appName := prep.app.name
     bundleId := bundleId
@@ -313,20 +466,45 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
     appAssetsDir := some (prep.app.root / "assets")
     plugins := Project.discoverPlugins prep.app
     outPath := outApp
-    release := release
+    release := effRelease
+    distribute := distribute
+    signingIdentity := sigId
   }
   try
-    let _ ← DesktopPackager.packageMacos spec
-    return .ok { prep with appBundlePath := some outApp, release := release }
+    let receipt ← DesktopPackager.packageMacos spec
+    let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-codesign" else "ad-hoc")
+    return .ok { prep with
+      appBundlePath := some outApp
+      release := effRelease
+      distribute := distribute
+      signingStatus := sigStatus
+      distributionVerified := distVerified
+    }
   catch e =>
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"macOS packager failed: {e}", code := "macos" }] "macos")
 
 /-- Run `lakeport build linux <project>`. -/
-def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false) (distOverride : Option System.FilePath := none) : IO (Except CliError BuildResult) := do
+def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false)
+    (distOverride : Option System.FilePath := none) (distribute : Bool := false) : IO (Except CliError BuildResult) := do
+  let effRelease := release || distribute
   match ← validateCommonWorkerBudgetPreflight with
   | .ok () => pure ()
   | .error e => return .error e
-  let prep ← match ← prepareNative projectDir "linux" quiet with
+  if distribute then
+    let (_, distCfg) ← match ← loadProjectDistributionConfig projectDir "linux" effRelease distribute with
+      | .ok r => pure r
+      | .error e => return .error e
+    let signer ← resolveLinuxSigner distCfg.desktop
+    let preflightSpec : DesktopPackager.DesktopBuildSpec := {
+      appName := "preflight", bundleId := "com.lakeport.preflight", title := "preflight",
+      lpcss := "", generatedCDir := "", rootSymbol := "", outPath := "",
+      release := effRelease, distribute := true, linuxSigner := signer, devModule := devModule
+    }
+    try
+      DesktopPackager.validateLinuxDistribution preflightSpec
+    catch e =>
+      return .error (.buildFailed #[{ file := "lakeport.json", line := 1, col := 1, message := s!"{e}", code := "distribute" }] "distribute")
+  let prep ← match ← prepareNative projectDir "linux" quiet (release := effRelease) (distribute := distribute) with
     | .ok r => pure r
     | .error e => return .error e
   let natDir := prep.nativeDir.getD (prep.app.root / ".lakeport/native/linux")
@@ -338,6 +516,8 @@ def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release :
   let bundleId := lk.desktop.bundleId.getD lk.bundleId
   let title := lk.desktop.title.getD (lk.web.title.getD prep.app.name)
   let outBin := dist / prep.app.name
+  let desktopDistCfg := (prep.config.map (·.distribution.desktop)).getD {}
+  let signer ← resolveLinuxSigner desktopDistCfg
   let spec : DesktopPackager.DesktopBuildSpec := {
     appName := prep.app.name
     bundleId := bundleId
@@ -353,11 +533,21 @@ def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release :
     plugins := Project.discoverPlugins prep.app
     outPath := outBin
     devModule := devModule
-    release := release
+    release := effRelease
+    distribute := distribute
+    linuxSigner := signer
   }
   try
-    let _ ← DesktopPackager.packageLinux spec
-    return .ok { prep with distDir := dist, linuxBinPath := some outBin, release := release }
+    let receipt ← DesktopPackager.packageLinux spec
+    let (sigStatus, distVerified) := receiptSigningInfo receipt "unsigned"
+    return .ok { prep with
+      distDir := dist
+      linuxBinPath := some outBin
+      release := effRelease
+      distribute := distribute
+      signingStatus := sigStatus
+      distributionVerified := distVerified
+    }
   catch e =>
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"Linux desktop packager failed: {e}", code := "linux" }] "linux")
 
@@ -375,15 +565,30 @@ def probeWindowsCross : IO (Array (String × Option String)) := do
     out := out.push (c, if r.exitCode == 0 then some (strTrim r.stdout) else none)
   pure out
 
-/-- Run `lakeport build windows <project> [--release]`. Success requires the packager to return AND a
+/-- Run `lakeport build windows <project> [--release] [--distribute]`. Success requires the packager to return AND a
     PE image (`MZ`) at `dist/windows/<app>.exe`; anything else is an explicit failed gate (no fake success). -/
 def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false)
-    (distOverride : Option System.FilePath := none) :
+    (distOverride : Option System.FilePath := none) (distribute : Bool := false) :
     IO (Except CliError BuildResult) := do
+  let effRelease := release || distribute
   match ← validateCommonWorkerBudgetPreflight with
   | .ok () => pure ()
   | .error e => return .error e
-  let prep ← match ← prepareNative projectDir "windows" quiet with
+  if distribute then
+    let (_, distCfg) ← match ← loadProjectDistributionConfig projectDir "windows" effRelease distribute with
+      | .ok r => pure r
+      | .error e => return .error e
+    let cert ← resolveWindowsCertificate distCfg.desktop
+    let preflightSpec : DesktopPackager.DesktopBuildSpec := {
+      appName := "preflight", bundleId := "com.lakeport.preflight", title := "preflight",
+      lpcss := "", generatedCDir := "", rootSymbol := "", outPath := "",
+      release := effRelease, distribute := true, windowsCertificate := cert, devModule := devModule
+    }
+    try
+      DesktopPackager.validateWindowsDistribution preflightSpec
+    catch e =>
+      return .error (.buildFailed #[{ file := "lakeport.json", line := 1, col := 1, message := s!"{e}", code := "distribute" }] "distribute")
+  let prep ← match ← prepareNative projectDir "windows" quiet (release := effRelease) (distribute := distribute) with
     | .ok r => pure r
     | .error e => return .error e
   let natDir := prep.nativeDir.getD (prep.app.root / ".lakeport/native/windows")
@@ -402,6 +607,8 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
     else s!"cross toolchain candidates: {", ".intercalate found.toList}"
   let gateFail (msg : String) : IO (Except CliError BuildResult) :=
     pure (.error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"gate windows-build FAILED: {msg}; {probeStr}. No .exe produced; runtime behaviour on Windows is UNKNOWN.", code := "windows" }] "windows"))
+  let desktopDistCfg := (prep.config.map (·.distribution.desktop)).getD {}
+  let cert ← resolveWindowsCertificate desktopDistCfg
   let spec : DesktopPackager.DesktopBuildSpec := {
     appName := prep.app.name
     bundleId := bundleId
@@ -416,7 +623,9 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
     appAssetsDir := some (prep.app.root / "assets")
     plugins := Project.discoverPlugins prep.app
     outPath := outExe
-    release := release
+    release := effRelease
+    distribute := distribute
+    windowsCertificate := cert
     devModule := devModule
   }
   let receipt ← try DesktopPackager.packageWindows spec
@@ -426,14 +635,22 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
   let exeBytes ← IO.FS.readBinFile outExe
   if exeBytes.size < 2 || exeBytes.get! 0 != 0x4d || exeBytes.get! 1 != 0x5a then
     return ← gateFail s!"{outExe} is not a PE image (missing MZ header)"
-  let rep := setTop (setTop prep.reportJson "windows" receipt) "release" (.bool release)
+  let (sigStatus, distVerified) := receiptSigningInfo receipt "unsigned"
+  let rep := setTop (setTop (setTop (setTop (setTop prep.reportJson "windows" receipt)
+    "release" (.bool effRelease))
+    "distribute" (.bool distribute))
+    "signingStatus" (.str sigStatus))
+    "distributionVerified" (.bool distVerified)
   Toolchain.saveJson (prep.app.root / ".lakeport/build/windows/build-manifest.json") rep
   return .ok { prep with
     distDir := dist
     windowsExePath := some outExe
     windowsExeBytes := exeBytes.size
     reportJson := rep
-    release := release
+    release := effRelease
+    distribute := distribute
+    signingStatus := sigStatus
+    distributionVerified := distVerified
   }
 
 end LakeportCli.Build

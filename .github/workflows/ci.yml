@@ -80,8 +80,15 @@ jobs:
           python3 tests/workflows/verify_workflows.py
           python3 tests/workflows/test_verify_workflows.py
 
+      - name: Test docs navigation gate, Apple archive verifier, and authoring pilot
+        id: python_standalone_gates
+        run: |
+          python3 -m unittest discover -s site/tools -p test_docs_navigation.py -v
+          python3 -m unittest packages/lakeport-ios/Tests/Standalone/test_apple_archive_verifier.py -v
+          python3 -m unittest discover -s tools/authoring-pilot -p 'test_*.py' -v
+
   c-sanitizers:
-    name: Native Motion ASan/UBSan Tests & C FFI Compile Check
+    name: Native Motion & Runtime Boundary ASan/UBSan/TSan Tests & C FFI Compile Check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -133,6 +140,13 @@ jobs:
             -I"$TC/include" -c packages/lakeport-cli/c/cli_ffi.c -o "$out"
           rm -f "$out"
 
+      - name: Run C runtime boundary, thread quarantine, and codec thread-safety tests (ASan/UBSan/LSan/TSan)
+        id: runtime_boundary_san
+        run: |
+          LAKEPORT_RUNTIME_TEST_DIR="${RUNNER_TEMP:-/tmp}/lakeport-runtime-boundary" \
+          LAKEPORT_SKIP_HEAP_STABILITY=1 \
+            bash packages/lakeport-web/tests-instance/run.sh
+
   web-motion-standalone:
     name: Web Motion & Virtual Standalone Tests (Node)
     runs-on: ubuntu-24.04
@@ -157,6 +171,15 @@ jobs:
       - name: Test renderer measurement admission and quantiles (Python fixtures)
         id: renderer_statistics_tests
         run: python3 -B -m unittest discover -s tools/benchmarks -p 'test_renderer*.py'
+
+      - name: Test benchmark harness validator, provenance capture, and protocol E2E
+        id: benchmark_harness_tests
+        run: |
+          XDG_CACHE_HOME="${RUNNER_TEMP:-/tmp}/lakeport-bench-cache" \
+            node --test --test-concurrency=1 \
+            tools/benchmarks/tests/validator_negative.test.mjs \
+            tools/benchmarks/tests/provenance_capture.test.mjs \
+            tools/benchmarks/tests/harness_protocol_e2e.test.mjs
 
   cli-and-lean-verify:
     name: CLI, LSP, Lean Verifier & Router

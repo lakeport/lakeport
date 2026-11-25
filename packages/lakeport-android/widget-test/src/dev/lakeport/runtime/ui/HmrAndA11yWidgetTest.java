@@ -2,6 +2,8 @@ package dev.lakeport.runtime.ui;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -17,6 +19,7 @@ import dev.lakeport.runtime.css.ViewportContext;
 import dev.lakeport.runtime.plugin.LakeportNativeViewFactory;
 import dev.lakeport.runtime.plugin.LakeportPluginRegistry;
 import dev.lakeport.runtime.plugin.NativeProperties;
+import dev.lakeport.runtime.session.HmrClient;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -680,5 +683,203 @@ public class HmrAndA11yWidgetTest {
             scrollSession.dispose("test-finished");
             acScroll.destroy();
         }
+    }
+
+    @Test
+    public void linkAccessibilityAndSafeExternalUriLaunch() throws Exception {
+        // 1. Unbound https:// link exposes link a11y roleDescription and launches ACTION_VIEW Intent.
+        ActivityController<Activity> acHttps = Robolectric.buildActivity(Activity.class).setup();
+        LakeportSession sHttps = new LakeportSession(new Lp2Client(), new Wire2.Epoch(79, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createLink(sHttps, 1, 2, 3, "https://lakeport.dev/docs", 1, "noopener", "Read Docs", true, false);
+        LakeportAndroidRenderer rHttps = new LakeportAndroidRenderer(
+                acHttps.get(), sHttps, css("a11y-counter"),
+                new ViewportContext(320, 480, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            acHttps.get().setContentView(rHttps.view());
+            rHttps.hydrate();
+            layout(rHttps.view(), 320, 480);
+
+            View linkView = node(rHttps, 2).outer;
+            assertTrue("unbound https link is clickable", linkView.isClickable());
+            assertTrue("unbound https link is focusable", linkView.isFocusable());
+
+            AccessibilityNodeInfo info = linkView.createAccessibilityNodeInfo();
+            try {
+                CharSequence roleDesc = info.getExtras().getCharSequence("AccessibilityNodeInfo.roleDescription");
+                assertEquals("native Kind.LINK exposes TalkBack roleDescription=link", "link", roleDesc == null ? null : roleDesc.toString());
+                assertTrue("link a11y node is clickable", info.isClickable());
+            } finally {
+                info.recycle();
+            }
+
+            assertTrue("clicking unbound https link succeeds", linkView.performClick());
+            Intent launched = org.robolectric.Shadows.shadowOf(acHttps.get()).getNextStartedActivity();
+            assertNotNull("ACTION_VIEW intent launched for https link", launched);
+            assertEquals(Intent.ACTION_VIEW, launched.getAction());
+            assertEquals(Uri.parse("https://lakeport.dev/docs"), launched.getData());
+        } finally {
+            rHttps.tearDown();
+            sHttps.dispose("test-finished");
+            acHttps.destroy();
+        }
+
+        // 2. Unbound mailto: link launches ACTION_VIEW Intent.
+        ActivityController<Activity> acMail = Robolectric.buildActivity(Activity.class).setup();
+        LakeportSession sMail = new LakeportSession(new Lp2Client(), new Wire2.Epoch(80, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createLink(sMail, 1, 2, 3, "mailto:team@lakeport.dev", 0, null, "Email Us", true, false);
+        LakeportAndroidRenderer rMail = new LakeportAndroidRenderer(
+                acMail.get(), sMail, css("a11y-counter"),
+                new ViewportContext(320, 480, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            acMail.get().setContentView(rMail.view());
+            rMail.hydrate();
+            layout(rMail.view(), 320, 480);
+
+            View mailView = node(rMail, 2).outer;
+            assertTrue("unbound mailto link is clickable", mailView.isClickable());
+            assertTrue("clicking unbound mailto link succeeds", mailView.performClick());
+            Intent launched = org.robolectric.Shadows.shadowOf(acMail.get()).getNextStartedActivity();
+            assertNotNull("ACTION_VIEW intent launched for mailto link", launched);
+            assertEquals(Intent.ACTION_VIEW, launched.getAction());
+            assertEquals(Uri.parse("mailto:team@lakeport.dev"), launched.getData());
+        } finally {
+            rMail.tearDown();
+            sMail.dispose("test-finished");
+            acMail.destroy();
+        }
+
+        // 3. Unsafe scheme (javascript:) MUST NOT become clickable or launch an Intent.
+        ActivityController<Activity> acUnsafe = Robolectric.buildActivity(Activity.class).setup();
+        LakeportSession sUnsafe = new LakeportSession(new Lp2Client(), new Wire2.Epoch(81, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createLink(sUnsafe, 1, 2, 3, "javascript:alert(1)", 0, null, "Bad Link", true, false);
+        LakeportAndroidRenderer rUnsafe = new LakeportAndroidRenderer(
+                acUnsafe.get(), sUnsafe, css("a11y-counter"),
+                new ViewportContext(320, 480, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            acUnsafe.get().setContentView(rUnsafe.view());
+            rUnsafe.hydrate();
+            layout(rUnsafe.view(), 320, 480);
+
+            View badView = node(rUnsafe, 2).outer;
+            assertFalse("unsafe javascript: link must not be clickable", badView.isClickable());
+            badView.performClick();
+            assertNull("unsafe javascript: link must never start an Activity",
+                    org.robolectric.Shadows.shadowOf(acUnsafe.get()).getNextStartedActivity());
+        } finally {
+            rUnsafe.tearDown();
+            sUnsafe.dispose("test-finished");
+            acUnsafe.destroy();
+        }
+
+        // 4. Bound link (with click event binding) stays owned by Lean session and does NOT launch external Intent.
+        ActivityController<Activity> acBound = Robolectric.buildActivity(Activity.class).setup();
+        LakeportSession sBound = new LakeportSession(new Lp2Client(), new Wire2.Epoch(82, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createLink(sBound, 1, 2, 3, "https://lakeport.dev/internal", 0, null, "Bound Link", true, true);
+        List<String> boundHostFailures = new ArrayList<>();
+        LakeportAndroidRenderer rBound = new LakeportAndroidRenderer(
+                acBound.get(), sBound, css("a11y-counter"),
+                new ViewportContext(320, 480, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { boundHostFailures.add(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            acBound.get().setContentView(rBound.view());
+            rBound.hydrate();
+            layout(rBound.view(), 320, 480);
+
+            View boundView = node(rBound, 2).outer;
+            assertTrue("bound link is clickable", boundView.isClickable());
+            boundView.performClick();
+            assertTrue("bound link click routes to Lean session dispatch",
+                    boundHostFailures.stream().anyMatch(m -> m.contains("dispatch:LP2_E_NOT_READY")));
+            assertNull("bound link must not bypass session with external ACTION_VIEW intent",
+                    org.robolectric.Shadows.shadowOf(acBound.get()).getNextStartedActivity());
+        } finally {
+            rBound.tearDown();
+            sBound.dispose("test-finished");
+            acBound.destroy();
+        }
+    }
+
+    @Test
+    public void activityTitleSynchronizesFromRouterMetadataAndFallsBack() throws Exception {
+        ActivityController<Activity> ac = Robolectric.buildActivity(Activity.class).setup();
+        ac.get().setTitle("Default App");
+        LakeportSession session = new LakeportSession(new Lp2Client(), new Wire2.Epoch(83, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createRouterRoot(session, 1, "/inbox", false, "Inbox — Lakeport");
+        List<String> reportedTitles = new ArrayList<>();
+        LakeportAndroidRenderer r = new LakeportAndroidRenderer(
+                ac.get(), session, css("a11y-counter"),
+                new ViewportContext(320, 480, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                    @Override public void onTitleChanged(String title) {
+                        reportedTitles.add(title);
+                        ac.get().setTitle(title != null && !title.isEmpty() ? title : "Default App");
+                    }
+                });
+        try {
+            ac.get().setContentView(r.view());
+            r.hydrate();
+            layout(r.view(), 320, 480);
+            assertEquals("Inbox — Lakeport", r.currentTitle());
+            assertEquals("Inbox — Lakeport", ac.get().getTitle().toString());
+            assertEquals(List.of("Inbox — Lakeport"), reportedTitles);
+
+            // Redundant relayout with unchanged title does not spam onTitleChanged.
+            r.relayout();
+            assertEquals(1, reportedTitles.size());
+
+            // Route update changes Activity title.
+            HmrA11yFixture.updateRouterRoot(session, 1, "/settings", true, "Settings — Lakeport");
+            r.relayout();
+            assertEquals("Settings — Lakeport", r.currentTitle());
+            assertEquals("Settings — Lakeport", ac.get().getTitle().toString());
+            assertEquals(List.of("Inbox — Lakeport", "Settings — Lakeport"), reportedTitles);
+
+            // Clearing route title falls back to configured default title.
+            HmrA11yFixture.updateRouterRoot(session, 1, "/", false, null);
+            r.relayout();
+            assertNull(r.currentTitle());
+            assertEquals("Default App", ac.get().getTitle().toString());
+            assertEquals(3, reportedTitles.size());
+            assertNull(reportedTitles.get(2));
+        } finally {
+            r.tearDown();
+            session.dispose("test-finished");
+            ac.destroy();
+        }
+    }
+
+    @Test
+    public void hmrClientEditTextComposingHelperMatchesInputConnection() throws Exception {
+        ActivityController<Activity> ac = Robolectric.buildActivity(Activity.class).setup();
+        EditText edit = new EditText(ac.get());
+        ac.get().setContentView(edit);
+        assertTrue(edit.requestFocus());
+        assertFalse("idle EditText is not composing", HmrClient.isEditTextComposing(edit));
+
+        InputConnection ic = edit.onCreateInputConnection(new EditorInfo());
+        assertNotNull(ic);
+        ic.setComposingText("kanji", 1);
+        assertTrue("active composing span detected by HmrClient.isEditTextComposing", HmrClient.isEditTextComposing(edit));
+
+        ic.finishComposingText();
+        assertFalse("finished composing span clears HmrClient.isEditTextComposing", HmrClient.isEditTextComposing(edit));
+        ac.destroy();
     }
 }

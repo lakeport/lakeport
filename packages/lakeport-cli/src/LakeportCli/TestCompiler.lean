@@ -2627,6 +2627,203 @@ private def testWasmSplitMultiChunk (workRoot : System.FilePath) : IO Unit := do
     | _ => #[]
   assertEq eagerDef.size 0 "no-split deferred_chunks empty"
 
+/-- Verify `--release` vs `--distribute` intent separation and fail-closed signing refusal across
+    CLI argument parsing, `lakeport.json` config, and all native packagers (Android, iOS, macOS, Linux, Windows). -/
+private def testDistributeIntentSeparation (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "distribute-intent"
+  removeDirIfExists dir
+  IO.FS.createDirAll dir
+  let dummyGenDir := dir / "gen-c"
+  IO.FS.createDirAll dummyGenDir
+  let dummyLpcss := dir / "bundle.lpcss"
+  IO.FS.writeBinFile dummyLpcss ByteArray.empty
+
+  -- 1. CLI argument parsing: `--release` and `--distribute` are distinct; `--distribute` implies `--release`.
+  match Build.parseBuildCliArgs ["android", "/tmp/demo"] with
+  | .ok o =>
+    assertEq o.release false "plain build release=false"
+    assertEq o.distribute false "plain build distribute=false"
+  | other => throw <| IO.userError s!"unexpected parseBuildCliArgs plain: {reprStr other}"
+
+  match Build.parseBuildCliArgs ["android", "/tmp/demo", "--release"] with
+  | .ok o =>
+    assertEq o.release true "--release sets release=true"
+    assertEq o.distribute false "--release does not set distribute"
+  | other => throw <| IO.userError s!"unexpected parseBuildCliArgs --release: {reprStr other}"
+
+  match Build.parseBuildCliArgs ["android", "/tmp/demo", "--distribute"] with
+  | .ok o =>
+    assertEq o.release true "--distribute implies release=true"
+    assertEq o.distribute true "--distribute sets distribute=true"
+  | other => throw <| IO.userError s!"unexpected parseBuildCliArgs --distribute: {reprStr other}"
+
+  -- 2. Android: `--distribute` fails closed without real keystore credentials or when keystore is missing.
+  let androidNoCreds : ApkPackager.ApkBuildSpec := {
+    appName := "demo", applicationId := "com.lakeport.demo", title := "Demo",
+    lpcss := dummyLpcss, generatedCDir := some dummyGenDir, outApk := dir / "demo.apk",
+    release := true, distribute := true
+  }
+  let androidRefusedMissing ← try
+    let _ ← ApkPackager.packageApk androidNoCreds
+    pure false
+  catch e =>
+    pure (containsSub e.toString "debug.keystore" && containsSub e.toString "LAKEPORT_ANDROID_KEYSTORE")
+  assertCond androidRefusedMissing "Android packageApk refuses --distribute without release signing credentials"
+
+  let androidBadKs : ApkPackager.ApkBuildSpec := {
+    androidNoCreds with
+    releaseKeystore := some (dir / "missing.keystore"),
+    releaseKeyAlias := some "release",
+    releaseStorePassword := some "storepass",
+    releaseKeyPassword := some "keypass"
+  }
+  let androidRefusedBadKs ← try
+    let _ ← ApkPackager.packageApk androidBadKs
+    pure false
+  catch e =>
+    pure (containsSub e.toString "does not exist")
+  assertCond androidRefusedBadKs "Android packageApk refuses nonexistent release keystore"
+
+  let dummyKs := dir / "release.keystore"
+  IO.FS.writeBinFile dummyKs (ByteArray.mk #[1, 2, 3, 4])
+  let androidValidKs ← ApkPackager.validateDistribution { androidBadKs with releaseKeystore := some dummyKs }
+  assertCond androidValidKs.isSome "Android validateDistribution accepts complete existing keystore credentials"
+
+  -- 3. iOS: `--distribute` refuses missing identity, ad-hoc `-`, and missing/nonexistent provisioning profile.
+  let iosNoCreds : IosPackager.IosBuildSpec := {
+    appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+    lpcss := dummyLpcss, generatedCDir := some dummyGenDir, outApp := dir / "demo.app",
+    release := true, distribute := true
+  }
+  let iosRefusedMissingId ← try
+    let _ ← IosPackager.packageIosSimApp iosNoCreds
+    pure false
+  catch e =>
+    pure (containsSub e.toString "LAKEPORT_IOS_SIGNING_IDENTITY" && containsSub e.toString "codesign --sign -")
+  assertCond iosRefusedMissingId "iOS packageIosSimApp refuses --distribute without signing identity"
+
+  let iosRefusedAdHoc ← try
+    let _ ← IosPackager.packageIosSimApp { iosNoCreds with signingIdentity := some "-" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "ad-hoc signing identity '-'")
+  assertCond iosRefusedAdHoc "iOS packageIosSimApp refuses ad-hoc '-' signing identity under --distribute"
+
+  let iosRefusedMissingProf ← try
+    let _ ← IosPackager.packageIosSimApp { iosNoCreds with signingIdentity := some "Apple Distribution: Example (TEAM)" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "LAKEPORT_IOS_PROVISIONING_PROFILE")
+  assertCond iosRefusedMissingProf "iOS packageIosSimApp refuses --distribute without provisioning profile"
+
+  let iosRefusedBadProf ← try
+    let _ ← IosPackager.packageIosSimApp {
+      iosNoCreds with
+      signingIdentity := some "Apple Distribution: Example (TEAM)",
+      provisioningProfile := some (dir / "missing.mobileprovision")
+    }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "does not exist")
+  assertCond iosRefusedBadProf "iOS packageIosSimApp refuses nonexistent provisioning profile"
+
+  let dummyProf := dir / "dist.mobileprovision"
+  IO.FS.writeBinFile dummyProf (ByteArray.mk #[5, 6, 7, 8])
+  let iosValid ← IosPackager.validateDistribution {
+    iosNoCreds with
+    signingIdentity := some "Apple Distribution: Example (TEAM)",
+    provisioningProfile := some dummyProf
+  }
+  assertCond iosValid.isSome "iOS validateDistribution accepts real identity + existing provisioning profile"
+
+  let iosDistScript := IosPackager.renderIosBuildScript "/tmp/r" "DemoApp" "17.0" #["arm64"] "init_Demo"
+    true false "" "" #[] false 2 (some "Apple Distribution: Example (TEAM)") true
+  assertCond (containsSub iosDistScript "--sign 'Apple Distribution: Example (TEAM)'") "iOS distribute script signs with verified identity"
+  assertCond (containsSub iosDistScript "embedded.mobileprovision") "iOS distribute script embeds provisioning profile"
+  assertCond (!containsSub iosDistScript "--sign -") "iOS distribute script never falls back to ad-hoc --sign -"
+
+  -- 4. macOS: `--distribute` refuses missing identity and ad-hoc `-`; verified script uses hardened runtime.
+  let macNoCreds : DesktopPackager.DesktopBuildSpec := {
+    appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+    lpcss := dummyLpcss, generatedCDir := dummyGenDir, rootSymbol := "initialize_Demo",
+    outPath := dir / "demo.app", release := true, distribute := true
+  }
+  let macRefusedMissingId ← try
+    let _ ← DesktopPackager.packageMacos macNoCreds
+    pure false
+  catch e =>
+    pure (containsSub e.toString "LAKEPORT_MACOS_SIGNING_IDENTITY" && containsSub e.toString "codesign --sign -")
+  assertCond macRefusedMissingId "macOS packageMacos refuses --distribute without signing identity"
+
+  let macRefusedAdHoc ← try
+    let _ ← DesktopPackager.packageMacos { macNoCreds with signingIdentity := some "-" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "ad-hoc signing identity '-'")
+  assertCond macRefusedAdHoc "macOS packageMacos refuses ad-hoc '-' identity under --distribute"
+
+  let macValid ← DesktopPackager.validateMacosDistribution { macNoCreds with signingIdentity := some "Developer ID Application: Example" }
+  assertEq macValid (some "Developer ID Application: Example") "macOS validateMacosDistribution accepts real identity"
+
+  let macDistScript := DesktopPackager.renderMacosBuildScript "/tmp/r" "DemoApp" "14.0" "init_Demo"
+    true false "" "" #[] false 2 (some "Developer ID Application: Example")
+  assertCond (containsSub macDistScript "--options runtime --sign 'Developer ID Application: Example'") "macOS distribute script signs with hardened runtime"
+  assertCond (!containsSub macDistScript "--sign -") "macOS distribute script never falls back to ad-hoc --sign -"
+
+  -- 5. Linux & Windows: `--distribute` fails closed rather than claiming distributionVerified on unsigned binaries.
+  let linuxRefusedNoSigner ← try
+    let _ ← DesktopPackager.packageLinux { macNoCreds with outPath := dir / "demo-linux" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "LAKEPORT_LINUX_SIGNER" && containsSub e.toString "unsigned ELF")
+  assertCond linuxRefusedNoSigner "Linux packageLinux refuses --distribute without signer"
+
+  let linuxRefusedUnintegrated ← try
+    let _ ← DesktopPackager.packageLinux { macNoCreds with outPath := dir / "demo-linux", linuxSigner := some "gpg:ABC123" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "distributionVerified")
+  assertCond linuxRefusedUnintegrated "Linux packageLinux fails closed under --distribute rather than emitting unsigned binary"
+
+  let winRefusedNoCert ← try
+    let _ ← DesktopPackager.packageWindows { macNoCreds with outPath := dir / "demo.exe" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "LAKEPORT_WINDOWS_CERT" && containsSub e.toString "unsigned PE")
+  assertCond winRefusedNoCert "Windows packageWindows refuses --distribute without certificate"
+
+  let winRefusedUnintegrated ← try
+    let _ ← DesktopPackager.packageWindows { macNoCreds with outPath := dir / "demo.exe", windowsCertificate := some "cert.pfx" }
+    pure false
+  catch e =>
+    pure (containsSub e.toString "distributionVerified")
+  assertCond winRefusedUnintegrated "Windows packageWindows fails closed under --distribute rather than emitting unsigned exe"
+
+  -- 6. `lakeport.json` distribution config parsing + `distribute` implies `release`.
+  let cfgDir := dir / "cfg-proj"
+  IO.FS.createDirAll cfgDir
+  IO.FS.writeFile (cfgDir / "lakeport.json") (
+    "{\n" ++
+    "  \"distribution\": {\n" ++
+    "    \"android\": { \"keystorePath\": \"keys/rel.jks\", \"keyAlias\": \"app\", \"storePasswordEnv\": \"MY_SP\", \"keyPasswordEnv\": \"MY_KP\" },\n" ++
+    "    \"ios\": { \"signingIdentity\": \"Apple Distribution: Co\", \"provisioningProfile\": \"keys/app.mobileprovision\" },\n" ++
+    "    \"macos\": { \"signingIdentity\": \"Developer ID Application: Co\" },\n" ++
+    "    \"desktop\": { \"linuxSigner\": \"gpg:KEY\", \"windowsCertificate\": \"keys/win.pfx\" }\n" ++
+    "  }\n" ++
+    "}\n")
+  let dummyPkg : Package := { name := "cfg-proj", root := cfgDir, srcDir := cfgDir }
+  match ← Config.loadResolvedConfig dummyPkg "build" "android" false none true with
+  | .error e => throw <| IO.userError s!"loadResolvedConfig failed: {e}"
+  | .ok cfg =>
+    assertEq cfg.distribute true "ResolvedConfig distribute=true"
+    assertEq cfg.release true "ResolvedConfig distribute implies release=true"
+    assertEq cfg.distribution.android.keystorePath (some "keys/rel.jks") "parsed android keystorePath"
+    assertEq cfg.distribution.android.keyAlias (some "app") "parsed android keyAlias"
+    assertEq cfg.distribution.ios.signingIdentity (some "Apple Distribution: Co") "parsed ios signingIdentity"
+    assertEq cfg.distribution.macos.signingIdentity (some "Developer ID Application: Co") "parsed macos signingIdentity"
+    assertEq cfg.distribution.desktop.linuxSigner (some "gpg:KEY") "parsed desktop linuxSigner"
+    assertEq cfg.distribution.desktop.windowsCertificate (some "keys/win.pfx") "parsed desktop windowsCertificate"
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -2681,6 +2878,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("project.plugin_web_staging", testPluginWebStaging workRoot),
     ("build.object_cache_inputs_and_tamper", testObjectCacheInputs workRoot),
     ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
+    ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
     ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),

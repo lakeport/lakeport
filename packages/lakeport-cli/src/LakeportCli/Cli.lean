@@ -29,8 +29,9 @@ def usageText : String :=
   "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--no-reachability]\n" ++
   "                 [--fail-on-unused] [--include-deps] [--exclude-symbol SYM] [--exclude-module MOD]\n" ++
   "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
-  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
-  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); cached objects in .lakeport/cache/obj-<target>-release\n" ++
+  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
+  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); local/dev-release optimization (debug/ad-hoc/unsigned unless --distribute)\n" ++
+  "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
   "      --ssg/--spa     web only: override [lakeport.web].mode (ssg = build-time multi-entry pre-render, zero SSR)\n" ++
   "      --split/--no-split  web only: enable/disable Binaryen wasm-split multi-chunk code splitting\n" ++
   "  lakeport size <project-dir> [--target web|linux|android|macos|ios|all] [--json] [--top N] [--budget-kb N]\n" ++
@@ -247,118 +248,57 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
     return 0
 
 private def runBuildCmd (args : List String) : IO UInt32 := do
-  let mut targetOpt : Option String := none
-  let mut projectOpt : Option String := none
-  let mut installUdid : Option String := none
-  let mut diagJson : Option String := none
-  let mut release := false
-  let mut modeOpt : Option String := none
-  let mut splitOpt : Option Bool := none
-  let mut rest := args
-  while !rest.isEmpty do
-    match rest with
-    | "--help" :: _ | "-h" :: _ =>
+  let opts ← match Build.parseBuildCliArgs args with
+    | .help =>
       IO.println usageText
       return 0
-    | "--install-udid" :: v :: tl =>
-      installUdid := some v
-      rest := tl
-    | "--diagnostics-json" :: v :: tl =>
-      diagJson := some v
-      rest := tl
-    | "--release" :: tl =>
-      release := true
-      rest := tl
-    | "--split" :: tl | "--no-split" :: tl =>
-      let want := rest.head? == some "--split"
-      if let some prev := splitOpt then
-        if prev != want then
-          IO.eprintln "lakeport build: --split and --no-split are mutually exclusive"
-          return 2
-      splitOpt := some want
-      rest := tl
-    | "--ssg" :: tl | "--spa" :: tl =>
-      let m := if rest.head? == some "--ssg" then "ssg" else "spa"
-      if let some prev := modeOpt then
-        if prev != m then
-          IO.eprintln "lakeport build: --ssg and --spa are mutually exclusive"
-          return 2
-      modeOpt := some m
-      rest := tl
-    | hd :: tl =>
-      if hd.startsWith "--install-udid=" then
-        installUdid := some (strDrop hd 15)
-        rest := tl
-      else if hd.startsWith "--diagnostics-json=" then
-        diagJson := some (strDrop hd 19)
-        rest := tl
-      else if hd.startsWith "-" then
-        IO.eprintln s!"lakeport build: unknown option '{hd}'"
-        return 2
-      else if targetOpt.isNone then
-        targetOpt := some hd
-        rest := tl
-      else if projectOpt.isNone then
-        projectOpt := some hd
-        rest := tl
-      else
-        IO.eprintln s!"lakeport build: unexpected argument '{hd}'"
-        return 2
-    | [] => break
+    | .err msg =>
+      IO.eprintln msg
+      return 2
+    | .ok o => pure o
 
-  let some target := targetOpt | do
-    IO.eprintln "lakeport build: missing target (web|android|ios|macos|linux|windows)"
-    return 2
-  let some proj := projectOpt | do
-    IO.eprintln "lakeport build: missing <project-dir>"
-    return 2
-  if modeOpt.isSome && target != "web" then
-    IO.eprintln s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
-    return 2
-  if splitOpt.isSome && target != "web" then
-    IO.eprintln s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
-    return 2
-  let projFp := System.FilePath.mk proj
-  let profile := if release then "release" else "debug"
+  let target := opts.target
+  let projFp := System.FilePath.mk opts.projectDir
+  let profile := if opts.distribute then "distribute" else if opts.release then "release" else "debug"
   let t0 ← Ffi.nowMs
 
   match target with
   | "web" =>
-    let res ← Build.buildWeb projFp none false release modeOpt (splitOverride := splitOpt)
-    handleBuildResult "build" diagJson res fun br => do
+    let res ← Build.buildWeb projFp none false opts.release opts.modeOpt (splitOverride := opts.splitOpt)
+    handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let ssgNote := if br.ssgRoutes > 0 then s!", ssg {br.ssgRoutes} route(s)" else ""
       IO.println s!"lakeport build web ({profile}): ok -> {br.distDir} (wasm {br.wasmBytes} bytes, gzip {br.wasmGzipBytes} bytes, obj cache {br.objCacheHits} hit/{br.objCacheMisses} miss{ssgNote}, {fmtElapsed t0 t1})"
   | "android" =>
-    let res ← Build.buildAndroid projFp false release
-    handleBuildResult "build" diagJson res fun br => do
+    let res ← Build.buildAndroid projFp false opts.release (distribute := opts.distribute)
+    handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let apkP := br.apkPath.getD (br.distDir / s!"{br.app.name}.apk")
-      IO.println s!"lakeport build android ({profile}): ok -> {apkP} ({br.apkBytes} bytes, {fmtElapsed t0 t1})"
+      IO.println s!"lakeport build android ({profile}): ok -> {apkP} ({br.apkBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "ios" =>
-    let res ← Build.buildIos projFp installUdid false release
-    handleBuildResult "build" diagJson res fun br => do
+    let res ← Build.buildIos projFp opts.installUdid false opts.release (distribute := opts.distribute)
+    handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
-      IO.println s!"lakeport build ios ({profile}): ok -> {appP} ({fmtElapsed t0 t1})"
+      IO.println s!"lakeport build ios ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "macos" =>
-    let res ← Build.buildMacos projFp false release
-    handleBuildResult "build" diagJson res fun br => do
+    let res ← Build.buildMacos projFp false opts.release (distribute := opts.distribute)
+    handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
-      IO.println s!"lakeport build macos ({profile}): ok -> {appP} ({fmtElapsed t0 t1})"
+      IO.println s!"lakeport build macos ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "linux" =>
-    let res ← Build.buildLinux projFp false release
-    handleBuildResult "build" diagJson res fun br => do
+    let res ← Build.buildLinux projFp false opts.release (distribute := opts.distribute)
+    handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let binP := br.linuxBinPath.getD (br.distDir / br.app.name)
-      IO.println s!"lakeport build linux ({profile}): ok -> {binP} ({fmtElapsed t0 t1})"
+      IO.println s!"lakeport build linux ({profile}): ok -> {binP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "windows" =>
-    let res ← Build.buildWindows projFp false release
-    handleBuildResult "build" diagJson res fun br => do
+    let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute)
+    handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let exeP := br.windowsExePath.getD (br.distDir / s!"{br.app.name}.exe")
-      IO.println s!"lakeport build windows ({profile}): ok -> {exeP} ({br.windowsExeBytes} bytes, {fmtElapsed t0 t1})"
+      IO.println s!"lakeport build windows ({profile}): ok -> {exeP} ({br.windowsExeBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | _ =>
     IO.eprintln s!"lakeport build: invalid target '{target}' (expected web|android|ios|macos|linux|windows)"
     pure 2

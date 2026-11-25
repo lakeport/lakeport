@@ -1,7 +1,10 @@
 package dev.lakeport.runtime.ui;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BlendMode;
 import android.graphics.BlendModeColorFilter;
@@ -17,6 +20,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.text.LineBreakConfig;
+import android.net.Uri;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
@@ -64,7 +68,11 @@ import java.util.*;
 /** Native widgets over one immutable shared-C frame. Java projects platform input and paint;
  * CSS, layout, keyframes, transitions and FLIP are evaluated only by the owning C engine. */
 public final class LakeportAndroidRenderer implements LakeportSession.Listener, CssBoxViewGroup.Geometry {
-    public interface Host { void failed(String message); void documentBackground(int argb); }
+    public interface Host {
+        void failed(String message);
+        void documentBackground(int argb);
+        default void onTitleChanged(String title) {}
+    }
     private interface CanvasDraw { void draw(Canvas canvas); }
     static final class NodeView {
         final long id; final String type; final boolean genericButton;
@@ -1507,6 +1515,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     private boolean hasRootGeom;
     private double prevRootW,prevRootH,prevRootScrollW,prevRootScrollH;
     private NativeDocument dragDocument; private NativeDocument.Element dragSource;
+    private String lastReportedTitle; private boolean titleReported;
     public long relayouts,lastRelayoutMicros,diagnosticCount,unresolvedCssCount;
     public int materialized,culledSkipped,svgShapesSkipped;
 
@@ -1884,7 +1893,8 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     }
     private static void populateA11yInfo(android.view.accessibility.AccessibilityNodeInfo info,NativeDocument.Element e,boolean genericButton){
         NativeSemantic.A11y a=NativeSemantic.a11y(e);
-        String role=a!=null?a.role:null;
+        boolean isNativeLink=NativeSemantic.is(e,NativeSemantic.Kind.LINK);
+        String role=a!=null&&a.role!=null?a.role:(isNativeLink?"link":null);
         if(role!=null){
             switch(role){
                 case "button":case "menuitem":case "menuitemcheckbox":case "menuitemradio":
@@ -1900,6 +1910,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                     break;
                 case "link":
                     info.setClassName("android.widget.Button");
+                    info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription","link");
                     break;
                 default:break;
             }
@@ -1928,6 +1939,19 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         if(Boolean.TRUE.equals(a.ariaModal)&&Build.VERSION.SDK_INT>=28){
             String paneTitle=a.ariaLabel!=null&&!a.ariaLabel.isEmpty()?a.ariaLabel:(e.semantic!=null?e.semantic.label:null);
             if(paneTitle!=null&&!paneTitle.isEmpty())info.setPaneTitle(paneTitle);
+        }
+    }
+    private void openExternalUri(NodeView binding,String safeHref){
+        if(safeHref==null||!binding.live||binding.binding==null)return;
+        try(NativeDocument captured=binding.binding.deepSnapshot()){
+            if(!current(captured)||binding.el==null||!effectiveEnabled(binding.el))return;
+            Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(safeHref));
+            if(!(ctx instanceof Activity))intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try{
+                ctx.startActivity(intent);
+            }catch(ActivityNotFoundException|SecurityException failure){
+                android.util.Log.w("Lakeport","Unable to open external URI",failure);
+            }
         }
     }
     private void applyA11y(View target,NodeView v,NativeDocument.Element e){
@@ -2007,13 +2031,23 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             }
             traceInput(v.edit,e.id,write?"write-sync":"preserve-sync");
         }
-        v.outer.setEnabled(effectiveEnabled(e));
+        boolean enabled=effectiveEnabled(e);
+        v.outer.setEnabled(enabled);
         if(e.semantic!=null&&!"text".equals(e.semantic.type))v.outer.setContentDescription(nonEmptyOrNull(e.semantic.label));
         boolean own=NativeSemantic.allows(e,0)||v.button!=null;
         View target=v.edit!=null?v.edit:v.outer;boolean click=eventTarget(e,0)!=null;
-        target.setOnClickListener(click?x->{NativeWire.Event event=new NativeWire.Event();event.kind=0;emit(v,event);}:null);
-        target.setClickable(!e.paint.pointer_events_none&&(click||v.edit!=null));
-        if(v.edit==null)target.setFocusable(own||NativeSemantic.allows(e,5)||NativeSemantic.allows(e,6)||NativeSemantic.allows(e,7)||NativeSemantic.allows(e,8));
+        NativeSemantic.Link link=NativeSemantic.linkOrNull(e);
+        final String externalHref=(!click&&link!=null&&enabled)?NativeSemantic.safeExternalHref(link.href):null;
+        boolean externalLink=externalHref!=null;
+        if(click){
+            target.setOnClickListener(x->{NativeWire.Event event=new NativeWire.Event();event.kind=0;emit(v,event);});
+        }else if(externalLink){
+            target.setOnClickListener(x->openExternalUri(v,externalHref));
+        }else{
+            target.setOnClickListener(null);
+        }
+        target.setClickable(!e.paint.pointer_events_none&&(click||externalLink||v.edit!=null));
+        if(v.edit==null)target.setFocusable(own||externalLink||NativeSemantic.allows(e,5)||NativeSemantic.allows(e,6)||NativeSemantic.allows(e,7)||NativeSemantic.allows(e,8));
         target.setLongClickable(e.draggable||v.edit!=null);applyA11y(target,v,e);apply(v);
     }
     private static final class NativeMount {
@@ -2150,6 +2184,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                     NativeCanvasDrawable oldCanvas=canvasBackground;root.setBackground(candidateCanvas);canvasBackground=candidateCanvas;candidateCanvas=null;
                     if(oldCanvas!=null)oldCanvas.close();
                     host.documentBackground(doc.canvas.backgroundColor);
+                    reportTitleIfChanged(doc.currentTitle);
                     hasRootGeom=true;
                     prevRootW=doc.root.width;prevRootH=doc.root.height;
                     prevRootScrollW=doc.root.scroll_width;prevRootScrollH=doc.root.scroll_height;
@@ -2192,6 +2227,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                         applyScrollbarAndOverscroll(docScroll,false,oldDoc.root);
                         applyScrollbarAndOverscroll(docHorizontal,true,oldDoc.root);
                         host.documentBackground(oldDoc.canvas.backgroundColor);
+                        reportTitleIfChanged(oldDoc.currentTitle);
                     }
                     throw failure;
                 }finally{
@@ -2818,7 +2854,15 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         if(!(child.getTag() instanceof NodeView))return false;NativeDocument.Element e=((NodeView)child.getTag()).el;if(e==null||!e.laid_out)return false;
         out[0]=px(e.abs_x)-px(ox);out[1]=px(e.abs_y)-px(oy);out[2]=px(e.abs_x+e.width)-px(ox);out[3]=px(e.abs_y+e.height)-px(oy);return true;
     }
+    private void reportTitleIfChanged(String title){
+        if(!titleReported||!Objects.equals(lastReportedTitle,title)){
+            titleReported=true;
+            lastReportedTitle=title;
+            host.onTitleChanged(title);
+        }
+    }
     public String currentUrl(){return doc==null?null:doc.currentUrl;}
+    public String currentTitle(){return doc==null?null:doc.currentTitle;}
     public boolean canGoBack(){return doc!=null&&doc.canGoBack;}
     public int viewCount(){return views.size();}
     public String describe(){return "views "+views.size()+", relayouts "+relayouts+", last "+lastRelayoutMicros+"us, unresolved CSS "+unresolvedCssCount+", "+viewport;}
