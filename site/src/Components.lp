@@ -84,9 +84,6 @@ private def mobileNavBtn (active : Bool) (label href : String) : V :=
   else
     <a href={href} class="w-full cursor-pointer border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam" onClick={UiEvent.nav href}>{label}</a>
 
-private def extLink (href label cls : String) (_fallback : V) : V :=
-  <a class={cls} href={href} target="_blank" rel="noopener noreferrer">{label}</a>
-
 private def headerInner (s : AppState) (onWater : Bool) : V :=
   let r := s.router.activeRoute
   let logoSrc :=
@@ -108,13 +105,9 @@ private def headerInner (s : AppState) (onWater : Bool) : V :=
         {navBtn (r == .ecosystem) onWater "Packages" "/ecosystem"}
         {navBtn (r == .showcase) onWater "Examples" "/showcase"}
         {if onWater then
-          extLink "https://github.com/lakeport/lakeport" "GitHub"
-            "border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam"
-            <span class="border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam">GitHub</span>
+          <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="border-b-2 border-transparent py-1 text-sm text-foam/80 transition hover:text-foam">GitHub</a>
          else
-          extLink "https://github.com/lakeport/lakeport" "GitHub"
-            "border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam"
-            <span class="border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam">GitHub</span>}
+          <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="border-b-2 border-transparent py-1 text-sm text-stone-700 transition hover:text-deep dark:text-foam/75 dark:hover:text-foam">GitHub</a>}
       </nav>
 
       {if onWater then
@@ -148,9 +141,7 @@ private def mobileDrawer (s : AppState) : V :=
         {mobileNavBtn (r == .whyLean) "Why Lean" "/why-lean"}
         {mobileNavBtn (r == .ecosystem) "Packages" "/ecosystem"}
         {mobileNavBtn (r == .showcase) "Examples" "/showcase"}
-        {extLink "https://github.com/lakeport/lakeport" "GitHub"
-          "w-full border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam"
-          <span class="w-full border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam">GitHub</span>}
+        <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="w-full border-l-2 border-transparent py-2.5 pl-4 text-left text-sm text-stone-700 hover:text-deep dark:text-foam/80 dark:hover:text-foam">GitHub</a>
       </div>
     </div>
   else
@@ -202,9 +193,7 @@ def siteFooter (s : AppState) : V :=
             Apps your agents can prove. A Lean 4 framework in development for native and web applications.
           </p>
           <div class="mt-4">
-            {extLink "https://github.com/lakeport/lakeport" "github.com/lakeport/lakeport"
-              "font-mono text-xs text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows"
-              <span class="font-mono text-xs text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows">github.com/lakeport/lakeport</span>}
+            <a href="https://github.com/lakeport/lakeport" target="_blank" rel="noopener noreferrer" class="font-mono text-xs text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows dark:decoration-shallows/40 dark:hover:decoration-shallows">github.com/lakeport/lakeport</a>
           </div>
         </div>
 

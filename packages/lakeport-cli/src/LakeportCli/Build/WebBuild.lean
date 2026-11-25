@@ -476,28 +476,32 @@ private def applyWebRouteSeo (html : String) (webCfg : WebConfig) (siteName defa
     s!"<meta name=\"description\" content=\"{escDesc}\">"
   if let some rawOrigin := webCfg.siteOrigin then
     let origin := strDropRightWhile rawOrigin (· == '/')
-    if !origin.isEmpty && (out.splitOn "rel=\"canonical\"").length == 1 then
-      let canonical := origin ++ (if route == "/" then "/" else route)
-      let mut extra : Array String := #[
-        s!"  <link rel=\"canonical\" href=\"{htmlEscape canonical}\">",
-        "  <meta property=\"og:type\" content=\"website\">",
-        s!"  <meta property=\"og:site_name\" content=\"{htmlEscape siteName}\">",
-        s!"  <meta property=\"og:url\" content=\"{htmlEscape canonical}\">",
-        s!"  <meta property=\"og:title\" content=\"{escTitle}\">",
-        s!"  <meta property=\"og:description\" content=\"{escDesc}\">",
-        "  <meta name=\"twitter:card\" content=\"summary_large_image\">",
-        s!"  <meta name=\"twitter:title\" content=\"{escTitle}\">",
-        s!"  <meta name=\"twitter:description\" content=\"{escDesc}\">"
-      ]
-      if let some rawImg := webCfg.ogImage then
-        let imgUrl :=
-          if rawImg.startsWith "http://" || rawImg.startsWith "https://" then rawImg
-          else if rawImg.startsWith "/" then origin ++ rawImg
-          else origin ++ "/" ++ rawImg
-        extra := extra.push s!"  <meta property=\"og:image\" content=\"{htmlEscape imgUrl}\">"
-        extra := extra.push s!"  <meta name=\"twitter:image\" content=\"{htmlEscape imgUrl}\">"
-      let block := "\n".intercalate extra.toList ++ "\n</head>"
-      out := out.replace "</head>" block
+    if !origin.isEmpty then
+      match out.splitOn "</head>" with
+      | headPart :: restParts =>
+        if !restParts.isEmpty && (headPart.splitOn "rel=\"canonical\"").length == 1 then
+          let canonical := origin ++ (if route == "/" then "/" else route)
+          let mut extra : Array String := #[
+            s!"  <link rel=\"canonical\" href=\"{htmlEscape canonical}\">",
+            "  <meta property=\"og:type\" content=\"website\">",
+            s!"  <meta property=\"og:site_name\" content=\"{htmlEscape siteName}\">",
+            s!"  <meta property=\"og:url\" content=\"{htmlEscape canonical}\">",
+            s!"  <meta property=\"og:title\" content=\"{escTitle}\">",
+            s!"  <meta property=\"og:description\" content=\"{escDesc}\">",
+            "  <meta name=\"twitter:card\" content=\"summary_large_image\">",
+            s!"  <meta name=\"twitter:title\" content=\"{escTitle}\">",
+            s!"  <meta name=\"twitter:description\" content=\"{escDesc}\">"
+          ]
+          if let some rawImg := webCfg.ogImage then
+            let imgUrl :=
+              if rawImg.startsWith "http://" || rawImg.startsWith "https://" then rawImg
+              else if rawImg.startsWith "/" then origin ++ rawImg
+              else origin ++ "/" ++ rawImg
+            extra := extra.push s!"  <meta property=\"og:image\" content=\"{htmlEscape imgUrl}\">"
+            extra := extra.push s!"  <meta name=\"twitter:image\" content=\"{htmlEscape imgUrl}\">"
+          let block := "\n".intercalate extra.toList ++ "\n</head>"
+          out := headPart ++ block ++ "</head>".intercalate restParts
+      | [] => pure ()
   return out
 
 private def emitStaticWebEdgeFiles (dist : System.FilePath) (webCfg : WebConfig)

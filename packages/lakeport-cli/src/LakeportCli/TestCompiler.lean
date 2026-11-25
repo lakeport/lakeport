@@ -184,7 +184,9 @@ private def testNativeChain : IO Unit := do
   assertEq ((CssParser.nativeChain "input::file-selector-button").get!)[0]!.extPseudo 3 "::file-selector-button ext code"
   assertEq ((CssParser.nativeChain ".f:hover::file-selector-button").get!)[0]!.pseudo (0x70 ||| 1) ":hover::file-selector-button"
   assertEq ((CssParser.nativeChain ".f:hover::file-selector-button").get!)[0]!.extPseudo 3 ":hover::file-selector-button ext code"
-  for bad in #["a:hover", ".a::part(x)", ".a::before .b", ".a:nth-child(2 of .b)", ".a:file-selector-button"] do
+  assertEq ((CssParser.nativeChain "a:hover").get!)[0]!.tag 15 "a tag index (LP_TAG_KIND_A)"
+  assertEq ((CssParser.nativeChain "a:hover").get!)[0]!.pseudo 1 "a:hover pseudo flag"
+  for bad in #["marquee:hover", ".a::part(x)", ".a::before .b", ".a:nth-child(2 of .b)", ".a:file-selector-button"] do
     assertCond (CssParser.nativeChain bad).isNone s!"expected none for {bad}"
 
 private def testImportantAndCustomProps : IO Unit := do
