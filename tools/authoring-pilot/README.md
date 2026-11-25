@@ -2,8 +2,10 @@
 
 This directory prepares four separate calibration tasks inspired by
 [B05/B06/B18/B20](../../docs/research/04-specification-adequacy.md#proposed-20-task-benchmark-not-executed).
-It contains public intent, examples and **bad-variant descriptions**, not hidden
-test traces, executable oracles, executable mutants or a runnable app benchmark.
+It contains public intent, examples, **bad-variant descriptions**, and public
+executable calibration fixtures (`calibration/` + `run_calibration.py`), not
+hidden confirmatory test traces, isolated hidden oracles, or a runnable
+multi-arm app benchmark.
 These tasks are excluded from a later confirmatory set because they may be used
 to tune the framework, instructions and evaluator.
 
@@ -14,18 +16,25 @@ weakened contract or editable local checker. Every brief requires a useful
 positive path. All-error, disabled-control or model-only proof solutions cannot
 satisfy the stated intent.
 
-Run the read-only structure check and its fixture controls:
+Run the read-only structure check, executable public calibration suite, and tests:
 
 ```bash
 python3 -B tools/authoring-pilot/check_preparation.py
-python3 -B -m unittest discover -s tools/authoring-pilot -p test_preparation.py -v
+python3 -B tools/authoring-pilot/run_calibration.py
+python3 -B -m unittest discover -s tools/authoring-pilot -p 'test_*.py' -v
 ```
 
-Exit zero means only that the public preparation has the required structure.
-The output always has `protected_run_accepted: false`. This command must not be
-used as application, oracle, mutant, proof, agent-authoring or benchmark evidence.
-`--require-protected-run` always exits two and explains the missing acceptance;
-setting a manifest field to `passed` cannot promote its status.
+Exit zero from `check_preparation.py` means only that the public preparation has
+the required structure (`protected_run_accepted: false`). Exit zero from
+`run_calibration.py` emits a SHA-256-bound `lakeport.authoring-pilot-calibration/1`
+receipt explicitly tagged `scope: "public_calibration_only"`,
+`confirmatory_eligible: false`, and `protected_run_accepted: false`, verifying
+that the 4 public calibration oracles pass all 8 alternative correct
+implementations and kill all 20 executable mutants. Neither command may be used
+as hidden confirmatory, proof, agent-authoring, or comparative benchmark
+evidence. `--require-protected-run` on both scripts always exits two and explains
+the missing acceptance; setting a manifest field to `passed` cannot promote its
+status.
 
 The hidden oracle must remain outside agent-readable files, Git history and
 network access, as required by the existing evaluation protocol. Shared T3
