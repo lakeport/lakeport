@@ -310,9 +310,9 @@ def execLakeportCall (cfg : GatewayConfig) (args : Lean.Json) : IO Lean.Json := 
       ("name", .str toolName),
       ("arguments", toolArgs)
     ]
-    -- Compilation checks can take up to 60s on cold cache; quick queries take <5s
+    -- Compilation checks can take up to 180s on cold cache; quick queries take <5s
     let timeoutMs : UInt32 :=
-      if toolName == "get_compilation_issues" || toolName == "get_errors" || toolName == "get_reachability" then 60000
+      if toolName == "get_compilation_issues" || toolName == "get_errors" || toolName == "get_reachability" then 180000
       else 15000
     match ← Registry.callHttpJsonRpc targetUrl "tools/call" (some rpcParams) timeoutMs with
     | .error httpErr =>
@@ -396,7 +396,7 @@ def execLakeportCheck (cfg : GatewayConfig) (args : Lean.Json) : IO Lean.Json :=
         (some (Lean.Json.mkObj [
           ("name", .str "get_compilation_issues"),
           ("arguments", Lean.Json.mkObj [("target", .str target), ("precheck", .bool precheck)])
-        ])) 60000
+        ])) 180000
       if let .ok compRes := compCall then
         let compPayload := unwrapStructuredToolResult compRes
         let checkOk := (compPayload.getObjValAs? Bool "ok").toOption.getD false

@@ -2406,7 +2406,18 @@ export async function mount(options = {}) {
         } else if (s.lastRefusal?.reason?.kind === 'resource') show('This session has reached its limit. Refresh the page to keep going.', 'error');
         else if (lastSyncedUrl !== null) syncHistory(s, false);
       } });
-    session.hydrationScheduler = new HydrationScheduler();
+    session.hydrationScheduler = new HydrationScheduler(
+      splitStartup?.loadingMode === 'progressive-deferred'
+        ? {
+            loadDeferredChunk: splitStartup.loadDeferredChunk,
+            deferredLoaded: splitStartup.isDeferredLoaded?.() ?? false,
+            onDeferredError: (err) => {
+              if (!session.terminal) fail(err);
+            },
+          }
+        : undefined
+    );
+    if (splitStartup) session.splitStartup = splitStartup;
     await session.loadConfiguredPlugins({ signal: mountController?.signal });
     if (cancelKind || mountController?.signal?.aborted) {
       cleanupSession(cancelKind === 'superseded' ? 'remount' : cancelKind);

@@ -976,7 +976,8 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       return .error (.toolError "verified split frontend changed while staging")
     let contractText ← IO.FS.readFile (rtDir / "split-startup-contract.mjs")
     let manifestSha ← Ffi.sha256File hydrationManifestPath.toString
-    let descriptor ← match WasmSplit.makeSplitStartupDescriptor contractText manifestSha with
+    let loadingMode := (hydrationManifestJson.getObjValAs? String "loading_mode").toOption.getD "verified-eager-joint"
+    let descriptor ← match WasmSplit.makeSplitStartupDescriptorForMode contractText manifestSha loadingMode with
       | .ok value => pure value
       | .error err => return .error (.toolError s!"split startup contract failed: {err}")
     Toolchain.copyFileVerified hydrationManifestPath (dist / s!"hydration-manifest-{manifestSha}.json")

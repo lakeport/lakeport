@@ -87,6 +87,12 @@ jobs:
           python3 -m unittest packages/lakeport-ios/Tests/Standalone/test_apple_archive_verifier.py -v
           python3 -m unittest discover -s tools/authoring-pilot -p 'test_*.py' -v
 
+      - name: Audit cross-plugin capability matrix and run checker unit tests
+        id: plugin_capability_audit
+        run: |
+          python3 tools/ci/check_plugin_capabilities.py
+          python3 -m unittest -v tools/ci/test_plugin_capabilities.py
+
   c-sanitizers:
     name: Native Motion & Runtime Boundary ASan/UBSan/TSan Tests & C FFI Compile Check
     runs-on: ubuntu-24.04
@@ -167,6 +173,10 @@ jobs:
       - name: Test split-loader research candidate admission (controlled Wasm doubles)
         id: split_loader_candidate_tests
         run: node --test packages/lakeport-cli/tests/split_wasm_loader_candidate.test.mjs
+
+      - name: Test progressive split-Wasm admission, loader, and scheduler contracts
+        id: progressive_split_wasm_tests
+        run: node --test packages/lakeport-cli/tests/progressive_split_wasm.test.mjs
 
       - name: Test renderer measurement admission and quantiles (Python fixtures)
         id: renderer_statistics_tests
