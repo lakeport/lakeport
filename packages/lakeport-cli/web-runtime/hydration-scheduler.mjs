@@ -12,6 +12,7 @@ export const HYDRATION_PRIORITY = Object.freeze({
   nearby: 2,
   'below-fold': 3,
   idle: 4,
+  'on-demand': 5,
 });
 
 function normalizeAbortError(reason) {
@@ -521,12 +522,19 @@ export class HydrationScheduler {
     this.completed = new Set();
     this.draining = false;
     this.disposed = false;
+    this._deferredLoader = typeof options.loadDeferredChunk === 'function' ? options.loadDeferredChunk : null;
+    this._deferredLoaded = Boolean(options.deferredLoaded);
+    this._deferredPromise = null;
+    this._deferredError = null;
+    this._onDeferredError = typeof options.onDeferredError === 'function' ? options.onDeferredError : null;
     this.stats = {
       registered: 0,
       hydrated: 0,
       promotedByInteraction: 0,
       promotedByViewport: 0,
       droppedStale: 0,
+      deferredChunkLoads: 0,
+      deferredChunkFailures: 0,
     };
     this._observer = null;
     this._elToId = new WeakMap();
@@ -554,6 +562,54 @@ export class HydrationScheduler {
     }
   }
 
+  /** Bind a verified deferred Wasm chunk loader (e.g. `splitStartup.loadDeferredChunk`). */
+  bindDeferredLoader(loadFn, options = {}) {
+    this._deferredLoader = typeof loadFn === 'function' ? loadFn : null;
+    this._deferredLoaded = Boolean(options.loaded);
+    this._deferredPromise = null;
+    this._deferredError = null;
+    if (typeof options.onError === 'function') {
+      this._onDeferredError = options.onError;
+    }
+  }
+
+  /** Ensure the deferred Wasm chunk is fetched, verified, and patched before hydrating deferred roots. */
+  ensureDeferredLoaded(reason = 'hydration') {
+    if (!this._deferredLoader || this._deferredLoaded) {
+      return Promise.resolve({ loaded: true, alreadyLoaded: true });
+    }
+    if (this._deferredError) {
+      return Promise.reject(this._deferredError);
+    }
+    if (this._deferredPromise) {
+      return this._deferredPromise;
+    }
+    let rawPromise;
+    try {
+      rawPromise = Promise.resolve(this._deferredLoader({ reason }));
+    } catch (syncErr) {
+      rawPromise = Promise.reject(syncErr);
+    }
+    this._deferredPromise = rawPromise
+      .then((res) => {
+        this._deferredLoaded = true;
+        this._deferredPromise = null;
+        this.stats.deferredChunkLoads++;
+        return res ?? { loaded: true };
+      })
+      .catch((err) => {
+        const normalized = err instanceof Error ? err : new Error(String(err));
+        this._deferredError = normalized;
+        this._deferredPromise = null;
+        this.stats.deferredChunkFailures++;
+        if (this._onDeferredError) {
+          try { this._onDeferredError(normalized); } catch (_) {}
+        }
+        throw normalized;
+      });
+    return this._deferredPromise;
+  }
+
   /** Advance owner epoch (e.g. on route navigation) so stale queued work is dropped safely. */
   advanceEpoch() {
     this.epoch++;
@@ -567,12 +623,15 @@ export class HydrationScheduler {
     return this.epoch;
   }
 
-  /** Register a hydration root with an explicit strategy (`eager`, `visible`, `interaction`, `idle`). */
+  /** Register a hydration root with an explicit strategy (`eager`, `visible`, `interaction`, `idle`, `on-demand`). */
   registerRoot(id, el, hydrateFn, options = {}) {
     if (this.disposed) return;
     const attrStrategy =
       el && typeof el.getAttribute === 'function' ? el.getAttribute('data-lp-hydrate') : null;
+    const attrChunk =
+      el && typeof el.getAttribute === 'function' ? el.getAttribute('data-lp-chunk') : null;
     const strategy = options.strategy || attrStrategy || 'eager';
+    const requiresDeferred = Boolean(options.requiresDeferred || attrChunk === 'deferred');
     const priority =
       HYDRATION_PRIORITY[strategy] !== undefined ? HYDRATION_PRIORITY[strategy] : HYDRATION_PRIORITY['below-fold'];
 
@@ -581,6 +640,8 @@ export class HydrationScheduler {
       el: el || null,
       hydrateFn,
       strategy,
+      requiresDeferred,
+      pendingDeferred: false,
       priority,
       epoch: this.epoch,
       order: this.stats.registered++,
@@ -589,7 +650,7 @@ export class HydrationScheduler {
 
     if (el) {
       this._elToId.set(el, id);
-      if (this._observer && priority > HYDRATION_PRIORITY.eager) {
+      if (this._observer && priority > HYDRATION_PRIORITY.eager && strategy !== 'on-demand') {
         try { this._observer.observe(el); } catch (_) {}
       }
       if (typeof el.addEventListener === 'function' && priority > HYDRATION_PRIORITY.eager) {
@@ -605,12 +666,14 @@ export class HydrationScheduler {
 
     if (strategy === 'eager' || (!this._observer && strategy === 'visible')) {
       this._hydrateNow(entry);
-    } else {
+    } else if (strategy !== 'on-demand') {
       this._scheduleDrain();
     }
   }
 
-  /** Immediately promote a registered root (e.g., on user interaction) and hydrate it synchronously. */
+  /** Immediately promote a registered root (e.g., on user interaction) and hydrate it.
+   *  When the root requires an unloaded deferred Wasm chunk, initiates verified async loading
+   *  and completes hydration once patched; use `promoteAsync` to await settlement. */
   promote(id, reason = 'interaction') {
     const entry = this.entries.get(id);
     if (!entry) return false;
@@ -622,7 +685,34 @@ export class HydrationScheduler {
     }
     entry.priority = HYDRATION_PRIORITY.interaction;
     if (reason === 'interaction') this.stats.promotedByInteraction++;
-    return this._hydrateNow(entry);
+    return this._hydrateNow(entry, reason);
+  }
+
+  /** Promote a registered root and await deferred Wasm chunk loading + patching if required. */
+  async promoteAsync(id, reason = 'interaction') {
+    const entry = this.entries.get(id);
+    if (!entry) return false;
+    if (entry.epoch !== this.epoch) {
+      this._unobserve(entry);
+      this.entries.delete(id);
+      this.stats.droppedStale++;
+      return false;
+    }
+    if (entry.requiresDeferred && this._deferredLoader && !this._deferredLoaded) {
+      try {
+        await this.ensureDeferredLoaded(reason);
+      } catch (err) {
+        this._unobserve(entry);
+        this.entries.delete(id);
+        throw err;
+      }
+      if (this.disposed || entry.epoch !== this.epoch || !this.entries.has(id)) {
+        return false;
+      }
+    }
+    entry.priority = HYDRATION_PRIORITY.interaction;
+    if (reason === 'interaction') this.stats.promotedByInteraction++;
+    return this._hydrateNow(entry, reason);
   }
 
   /** Drain queued roots in strict priority order within `budgetMs`. */
@@ -630,27 +720,49 @@ export class HydrationScheduler {
     if (this.disposed || this.entries.size === 0) return 0;
     const t0 = this.now();
     let count = 0;
-    const sorted = Array.from(this.entries.values()).sort(
-      (a, b) => a.priority - b.priority || a.order - b.order
-    );
+    const sorted = Array.from(this.entries.values())
+      .filter((e) => e.strategy !== 'on-demand')
+      .sort((a, b) => a.priority - b.priority || a.order - b.order);
     for (const entry of sorted) {
-      if (!this.entries.has(entry.id)) continue;
+      if (!this.entries.has(entry.id) || entry.pendingDeferred) continue;
       if (count > 0 && budgetMs > 0 && this.now() - t0 >= budgetMs) {
         break;
       }
-      if (this._hydrateNow(entry)) count++;
+      if (this._hydrateNow(entry, entry.strategy)) count++;
     }
-    if (this.entries.size > 0) {
+    const remainingAuto = Array.from(this.entries.values()).some(
+      (e) => e.strategy !== 'on-demand' && !e.pendingDeferred
+    );
+    if (remainingAuto) {
       this._scheduleDrain();
     }
     return count;
   }
 
-  _hydrateNow(entry) {
+  _hydrateNow(entry, reason = entry.strategy) {
     if (entry.epoch !== this.epoch) {
       this._unobserve(entry);
       this.entries.delete(entry.id);
       this.stats.droppedStale++;
+      return false;
+    }
+    if (entry.requiresDeferred && this._deferredLoader && !this._deferredLoaded) {
+      if (!entry.pendingDeferred) {
+        entry.pendingDeferred = true;
+        this.ensureDeferredLoaded(reason).then(
+          () => {
+            entry.pendingDeferred = false;
+            if (!this.disposed && entry.epoch === this.epoch && this.entries.has(entry.id)) {
+              this._hydrateNow(entry, reason);
+            }
+          },
+          () => {
+            entry.pendingDeferred = false;
+            this._unobserve(entry);
+            this.entries.delete(entry.id);
+          }
+        );
+      }
       return false;
     }
     this._unobserve(entry);
@@ -673,6 +785,10 @@ export class HydrationScheduler {
 
   _scheduleDrain() {
     if (this.draining || this.disposed || this.entries.size === 0) return;
+    const hasAuto = Array.from(this.entries.values()).some(
+      (e) => e.strategy !== 'on-demand' && !e.pendingDeferred
+    );
+    if (!hasAuto) return;
     this.draining = true;
     const run = () => {
       this.draining = false;

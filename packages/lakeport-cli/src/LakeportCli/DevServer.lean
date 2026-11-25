@@ -396,11 +396,104 @@ private def formatMiddlewareWireReply (resp : PluginHooks.ServerMiddlewareResp) 
   let ctEff := if ct.isEmpty then "text/plain; charset=utf-8" else ct
   s!"{statusStr}\n{ctEff}\n{resp.body}"
 
+/-- Resolve dev file-watcher polling interval from `LAKEPORT_DEV_POLL_MS`
+    (default 250ms, bounded to 25..5000ms). -/
+def resolveDevPollMs : IO UInt32 := do
+  let raw := ((← IO.getEnv "LAKEPORT_DEV_POLL_MS").map strTrim).getD ""
+  if raw.isEmpty then
+    return 250
+  match raw.toNat? with
+  | some n =>
+    let bounded := max 25 (min 5000 n)
+    return bounded.toUInt32
+  | none => return 250
+
+private structure BenchTelemetry where
+  epoch : Nat := 0
+  pollIntervalMs : Nat := 250
+  failedRebuilds : Nat := 0
+  hasRebuild : Bool := false
+  kind : String := "idle"
+  ok : Bool := true
+  detectMs : Nat := 0
+  transpileMs : Nat := 0
+  leanMs : Nat := 0
+  codegenMs : Nat := 0
+  wasmMs : Nat := 0
+  publishMs : Nat := 0
+  totalMs : Nat := 0
+  analyzeMs : Nat := 0
+  checkMs : Nat := 0
+  compileMs : Nat := 0
+  linkMs : Nat := 0
+  deriving Repr, Inhabited
+
+private def BenchTelemetry.toJson (bt : BenchTelemetry) : Lean.Json :=
+  let lastRebuildJson : Lean.Json :=
+    if !bt.hasRebuild then .null
+    else Lean.Json.mkObj [
+      ("epoch", .num bt.epoch),
+      ("kind", .str bt.kind),
+      ("ok", .bool bt.ok),
+      ("detectMs", .num bt.detectMs),
+      ("transpileMs", .num bt.transpileMs),
+      ("leanMs", .num bt.leanMs),
+      ("codegenMs", .num bt.codegenMs),
+      ("wasmMs", .num bt.wasmMs),
+      ("publishMs", .num bt.publishMs),
+      ("totalMs", .num bt.totalMs),
+      ("phases", Lean.Json.mkObj [
+        ("analyze", .num bt.analyzeMs),
+        ("check", .num bt.checkMs),
+        ("compile", .num bt.compileMs),
+        ("link", .num bt.linkMs)
+      ])
+    ]
+  Lean.Json.mkObj [
+    ("schema", .str "lakeport-bench-telemetry/1"),
+    ("epoch", .num bt.epoch),
+    ("pollIntervalMs", .num bt.pollIntervalMs),
+    ("failedRebuilds", .num bt.failedRebuilds),
+    ("detectMs", .num bt.detectMs),
+    ("transpileMs", .num bt.transpileMs),
+    ("leanMs", .num bt.leanMs),
+    ("codegenMs", .num bt.codegenMs),
+    ("wasmMs", .num bt.wasmMs),
+    ("publishMs", .num bt.publishMs),
+    ("totalMs", .num bt.totalMs),
+    ("lastRebuild", lastRebuildJson)
+  ]
+
+private def phaseTimingMs (timings : Array Pipeline.PhaseTiming) (phaseName : String) : Nat :=
+  timings.foldl (fun acc t => if t.phase == phaseName then acc + t.durationMs else acc) 0
+
+private def jsonSecondsToMs (j : Lean.Json) : Nat :=
+  let s := strTrim j.compress
+  match s.splitOn "." with
+  | [whole] => (whole.toNat?.getD 0) * 1000
+  | whole :: frac :: _ =>
+    let w := whole.toNat?.getD 0
+    let f3 := strTake (frac ++ "000") 3
+    w * 1000 + f3.toNat?.getD 0
+  | _ => 0
+
+private def extractObjectCompileMs (reportJson : Lean.Json) : Nat :=
+  match reportJson.getObjVal? "phases" with
+  | .ok phasesObj =>
+    match phasesObj.getObjVal? "object_cache" with
+    | .ok ocObj =>
+      match ocObj.getObjVal? "compile_seconds" with
+      | .ok secs => jsonSecondsToMs secs
+      | .error _ => 0
+    | .error _ => 0
+  | .error _ => 0
+
 /-- Build `projectDir` for the selected platform and run the Persistent-Session HMR + Tier-1 MCP server (`lakeport dev <project>`). -/
 def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (port : UInt32 := 8787)
     (readyPortFile : String := "") (stopFlagFile : Option System.FilePath := none)
     (enableMcp : Bool := true) (platform : String := "web") : IO Unit := do
   if port.toNat > 65535 then throw <| IO.userError "dev: port must be in 0..65535"
+  let devPollMs ← resolveDevPollMs
   let envDisable := ((← IO.getEnv "LAKEPORT_DISABLE_MCP").map (fun s => (strTrim s).toLower)).getD ""
   let mcpDisabledByEnv := envDisable == "1" || envDisable == "true" || envDisable == "yes"
   let mcpActive := enableMcp && !mcpDisabledByEnv
@@ -488,16 +581,21 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
   -- Full rebuilds run off the serve loop, so the C server keeps answering HTTP/SSE
   -- (for example native clients polling their signed manifest) while Lean compiles.
   -- Edits seen during a build mark it dirty; exactly one follow-up build then runs.
-  let pendingRef ← IO.mkRef (none : Option (Task (Except IO.Error (Except CliError Build.BuildResult)) × String))
+  let benchTelemetryRef ← IO.mkRef ({ pollIntervalMs := devPollMs.toNat } : BenchTelemetry)
+  let pendingRef ← IO.mkRef (none : Option (Task (Except IO.Error (Except CliError Build.BuildResult)) × String × Nat × UInt64))
   let dirtyRef ← IO.mkRef false
-  let startRebuild : IO Unit := do
+  let dirtyDetectMsRef ← IO.mkRef (0 : Nat)
+  let startRebuild (detectMs : Nat := 0) : IO Unit := do
     let serial := (← reloadRef.get) + 1
+    let tStartMono ← Ffi.nowMs
     -- A candidate never overwrites the files used by a previously announced module.
     let candidateRel := s!"__lakeport_generations/{serial}"
     let candidateDir := if platform == "web" then distDir / candidateRel else distDir
     let task ← IO.asTask (prio := .dedicated) (buildDev projectDir platform (some candidateDir) true androidKey)
-    pendingRef.set (some (task, candidateRel))
-  let finishRebuild : Except CliError Build.BuildResult → String → IO String := fun built candidateRel => do
+    pendingRef.set (some (task, candidateRel, detectMs, tStartMono))
+  let finishRebuild : Except CliError Build.BuildResult → String → Nat → UInt64 → IO String :=
+      fun built candidateRel detectMs tStartMono => do
+    let tPublishStart ← Ffi.nowMs
     match built with
     | .ok res =>
       if let some session ← nativeRef.get then
@@ -540,12 +638,63 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       ]
       if let some finalEv ← runHmrHooks wasmMsg then
         events := events.push finalEv.compress
+      let tPublishEnd ← Ffi.nowMs
+      let cssLoadMs := phaseTimingMs res.phaseTimings "css:load"
+      let lowerMs := phaseTimingMs res.phaseTimings "lower"
+      let cssBundleMs := phaseTimingMs res.phaseTimings "css:bundle"
+      let analyzeMs := cssLoadMs + lowerMs + cssBundleMs
+      let leanMs := phaseTimingMs res.phaseTimings "lean"
+      let wasmLinkTotalMs := phaseTimingMs res.phaseTimings "wasm:link"
+      let rawCompileMs := extractObjectCompileMs res.reportJson
+      let codegenMs := min rawCompileMs wasmLinkTotalMs
+      let wasmMs := wasmLinkTotalMs - codegenMs
+      let publishMs := (tPublishEnd - tPublishStart).toNat
+      let totalMs := (tPublishEnd - tStartMono).toNat
+      benchTelemetryRef.modify fun prev => {
+        prev with
+        epoch := max (prev.epoch + 1) nextReload
+        pollIntervalMs := devPollMs.toNat
+        hasRebuild := true
+        kind := "wasm"
+        ok := true
+        detectMs
+        transpileMs := lowerMs
+        leanMs
+        codegenMs
+        wasmMs
+        publishMs
+        totalMs
+        analyzeMs
+        checkMs := leanMs
+        compileMs := codegenMs
+        linkMs := wasmMs
+      }
       Mcp.DevEndpoint.appendLog mcpState "info" "hmr"
         s!"{platform} candidate reload=#{nextReload} ({strTake res.wasmSha256 12})"
       IO.println s!"[hmr] {platform} candidate reload=#{nextReload} ({strTake res.wasmSha256 12})"
       (← IO.getStdout).flush
       return "\n".intercalate events.toList
     | .error (.buildFailed diags phase) =>
+      let tErrEnd ← Ffi.nowMs
+      benchTelemetryRef.modify fun prev => {
+        prev with
+        pollIntervalMs := devPollMs.toNat
+        failedRebuilds := prev.failedRebuilds + 1
+        hasRebuild := true
+        kind := s!"wasm-error:{phase}"
+        ok := false
+        detectMs
+        transpileMs := 0
+        leanMs := 0
+        codegenMs := 0
+        wasmMs := 0
+        publishMs := 0
+        totalMs := (tErrEnd - tStartMono).toNat
+        analyzeMs := 0
+        checkMs := 0
+        compileMs := 0
+        linkMs := 0
+      }
       Mcp.DevEndpoint.recordBuildOutcome mcpState false diags (some phase)
       Mcp.DevEndpoint.appendLog mcpState "error" "build"
         s!"HMR rebuild failed in {phase} ({diags.size} diagnostic(s))"
@@ -553,13 +702,35 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       for d in diags do IO.eprintln ("  " ++ d.format)
       return ""
     | .error e =>
+      let tErrEnd ← Ffi.nowMs
+      benchTelemetryRef.modify fun prev => {
+        prev with
+        pollIntervalMs := devPollMs.toNat
+        failedRebuilds := prev.failedRebuilds + 1
+        hasRebuild := true
+        kind := "wasm-error"
+        ok := false
+        detectMs
+        transpileMs := 0
+        leanMs := 0
+        codegenMs := 0
+        wasmMs := 0
+        publishMs := 0
+        totalMs := (tErrEnd - tStartMono).toNat
+        analyzeMs := 0
+        checkMs := 0
+        compileMs := 0
+        linkMs := 0
+      }
       Mcp.DevEndpoint.appendLog mcpState "error" "build" s!"HMR rebuild error: {e}"
       IO.eprintln s!"[hmr] rebuild error: {e}"
       return ""
 
-  let pushCssUpdate (reason : String) : IO String := do
+  let pushCssUpdate (reason : String) (detectMs : Nat := 0) (recordTelemetry : Bool := true) : IO String := do
+    let tCssStart ← Ffi.nowMs
     match ← Build.rebundleCssDetailed projectDir (some distDir) platform with
     | .ok outcome =>
+      let tCssBuilt ← Ffi.nowMs
       if let some session ← nativeRef.get then
         let publication := (← publicationRef.get) + 1
         publicationRef.set publication
@@ -587,16 +758,81 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
         ("tailwind", .bool outcome.tailwindActive),
         ("elapsedMs", .num outcome.elapsedMs)
       ]
-      match ← runHmrHooks msg with
-      | some finalMsg => return finalMsg.compress
-      | none => return ""
+      let outEv ← match ← runHmrHooks msg with
+        | some finalMsg => pure finalMsg.compress
+        | none => pure ""
+      let tCssPubEnd ← Ffi.nowMs
+      if recordTelemetry then
+        let curReload ← reloadRef.get
+        benchTelemetryRef.modify fun prev => {
+          prev with
+          epoch := max (prev.epoch + 1) curReload
+          pollIntervalMs := devPollMs.toNat
+          hasRebuild := true
+          kind := "css"
+          ok := true
+          detectMs
+          transpileMs := 0
+          leanMs := 0
+          codegenMs := 0
+          wasmMs := 0
+          publishMs := (tCssPubEnd - tCssBuilt).toNat
+          totalMs := (tCssPubEnd - tCssStart).toNat
+          analyzeMs := outcome.elapsedMs
+          checkMs := 0
+          compileMs := 0
+          linkMs := 0
+        }
+      return outEv
     | .error (.buildFailed diags _) =>
+      let tCssErrEnd ← Ffi.nowMs
+      if recordTelemetry then
+        benchTelemetryRef.modify fun prev => {
+          prev with
+          pollIntervalMs := devPollMs.toNat
+          failedRebuilds := prev.failedRebuilds + 1
+          hasRebuild := true
+          kind := "css-error"
+          ok := false
+          detectMs
+          transpileMs := 0
+          leanMs := 0
+          codegenMs := 0
+          wasmMs := 0
+          publishMs := 0
+          totalMs := (tCssErrEnd - tCssStart).toNat
+          analyzeMs := 0
+          checkMs := 0
+          compileMs := 0
+          linkMs := 0
+        }
       Mcp.DevEndpoint.recordBuildOutcome mcpState false diags (some "css")
       Mcp.DevEndpoint.appendLog mcpState "error" "hmr"
         s!"CSS hot-swap failed ({diags.size} diagnostic(s))"
       for d in diags do IO.eprintln d.format
       return ""
     | .error e =>
+      let tCssErrEnd ← Ffi.nowMs
+      if recordTelemetry then
+        benchTelemetryRef.modify fun prev => {
+          prev with
+          pollIntervalMs := devPollMs.toNat
+          failedRebuilds := prev.failedRebuilds + 1
+          hasRebuild := true
+          kind := "css-error"
+          ok := false
+          detectMs
+          transpileMs := 0
+          leanMs := 0
+          codegenMs := 0
+          wasmMs := 0
+          publishMs := 0
+          totalMs := (tCssErrEnd - tCssStart).toNat
+          analyzeMs := 0
+          checkMs := 0
+          compileMs := 0
+          linkMs := 0
+        }
       Mcp.DevEndpoint.appendLog mcpState "error" "hmr" s!"CSS hot-swap error: {e}"
       IO.eprintln s!"[hmr] css error: {e}"
       return ""
@@ -620,26 +856,35 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
         return "__STOP__"
     try
       let curPipeline ← pipelineRef.get
-      if let some (task, candidateRel) ← pendingRef.get then
+      if let some (task, candidateRel, detectMs, tStartMono) ← pendingRef.get then
+        let tScan0 ← Ffi.nowMs
         let (nextSnap, changed) ← snapshotFiles (← collectWatchedFiles (← pkgsRef.get) (some curPipeline.config)) (← snapRef.get)
+        let tScan1 ← Ffi.nowMs
         snapRef.set nextSnap
-        if !changed.isEmpty then dirtyRef.set true
+        if !changed.isEmpty then
+          dirtyRef.set true
+          dirtyDetectMsRef.set (tScan1 - tScan0).toNat
         if !(← IO.hasFinished task) then return ""
         pendingRef.set none
-        let out ← finishRebuild (← IO.ofExcept task.get) candidateRel
+        let out ← finishRebuild (← IO.ofExcept task.get) candidateRel detectMs tStartMono
         if ← dirtyRef.get then
           dirtyRef.set false
-          startRebuild
+          let queuedDetectMs ← dirtyDetectMsRef.get
+          dirtyDetectMsRef.set 0
+          startRebuild queuedDetectMs
         return out
+      let tDetect0 ← Ffi.nowMs
       let pkgs ← pkgsRef.get
       let files ← collectWatchedFiles pkgs (some curPipeline.config)
       mcpState.watchedCountRef.set files.size
       let prevSnap ← snapRef.get
       let (nextSnap, changed) ← snapshotFiles files prevSnap
+      let tDetect1 ← Ffi.nowMs
       if changed.isEmpty then
         snapRef.set nextSnap
         return ""
       snapRef.set nextSnap
+      let detectMs := (tDetect1 - tDetect0).toNat
 
       let hmrCtx : PluginHooks.HmrContext := {
         changedFiles := changed.map System.FilePath.mk
@@ -662,7 +907,7 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
         | some finalEv => return finalEv.compress
         | none => return ""
       | .cssOnly reason _ =>
-        return ← pushCssUpdate reason
+        return ← pushCssUpdate reason detectMs true
       | .fullRebuild _ _ =>
         -- If Tailwind is active and a `.lp` or `.css` file changed, eagerly push updated Tailwind CSS
         -- in milliseconds while Lean compiles in the background.
@@ -671,11 +916,11 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
         let touchesLpOrCss := changed.any fun p => p.endsWith ".lp" || p.endsWith ".css"
         if twOn && touchesLpOrCss then
           let prevCss ← cssShaRef.get
-          let ev ← pushCssUpdate "incremental Tailwind CSS pre-push before Lean rebuild"
+          let ev ← pushCssUpdate "incremental Tailwind CSS pre-push before Lean rebuild" detectMs false
           let nextCss ← cssShaRef.get
           if nextCss != prevCss then
             eagerCssEvent := ev
-        startRebuild
+        startRebuild detectMs
         return eagerCssEvent
     catch e =>
       Mcp.DevEndpoint.appendLog mcpState "error" "server" s!"Watcher error: {e}"
@@ -689,6 +934,12 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       if let .ok nSse := reqJson.getObjValAs? Nat "sseClients" then
         mcpState.activeClientsRef.set nSse
       let path := (reqJson.getObjValAs? String "path").toOption.getD ""
+      if path == "/_lakeport/bench-telemetry" then
+        let method := ((reqJson.getObjValAs? String "method").toOption.getD "GET").toUpper
+        if method != "GET" && method != "HEAD" then
+          return "405\napplication/json\n{\"error\":\"method not allowed\"}"
+        let bt ← benchTelemetryRef.get
+        return s!"200\napplication/json\n{bt.toJson.compress}"
       if path.startsWith "/_lakeport/" then
         return ← Mcp.DevEndpoint.handleHttpRequest mcpState reqJsonRaw
       let mws ← serverCtx.middlewaresRef.get
@@ -718,7 +969,7 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
         | none => pure false
       let started ← NativeDev.start session initRes (!willStop)
       nativeRef.set (some started)
-    Ffi.devServeExt distDir.toString host port 1 (if mcpActive then 1 else 0) 250 readyPortFile
+    Ffi.devServeExt distDir.toString host port 1 (if mcpActive then 1 else 0) devPollMs readyPortFile
       onBound onPoll onHttp
   finally
     if let some session ← nativeRef.get then NativeDev.stop session

@@ -941,13 +941,23 @@ function buildCanonicalPhases({
 
   // Server-side phases from structured dev telemetry (or honest unavailable_from_cli)
   const srv = serverTelemetry?.lastRebuild || null;
-  const detectMs = srv && typeof srv.detectMs === 'number' ? srv.detectMs : null;
+  const hasTopTelemetry =
+    serverTelemetry &&
+    typeof serverTelemetry === 'object' &&
+    typeof serverTelemetry.epoch === 'number' &&
+    serverTelemetry.epoch > 0;
+  const detectMs =
+    srv && typeof srv.detectMs === 'number' && Number.isFinite(srv.detectMs)
+      ? srv.detectMs
+      : hasTopTelemetry && typeof serverTelemetry.detectMs === 'number' && Number.isFinite(serverTelemetry.detectMs)
+        ? serverTelemetry.detectMs
+        : null;
   if (detectMs !== null) {
     phases.detect = makePhaseEntry({
       durationMs: round3(Math.max(0, detectMs)),
       status: 'measured',
       source: 'dev-server-telemetry',
-      note: `watcher pollGranularityMs=${pollGranularityMs}`,
+      note: `watcher pollGranularityMs=${serverTelemetry?.pollIntervalMs ?? pollGranularityMs}`,
     });
   } else {
     phases.detect = makePhaseEntry({
@@ -958,6 +968,13 @@ function buildCanonicalPhases({
     });
   }
 
+  const topPhaseFallback = {
+    analyze: hasTopTelemetry ? serverTelemetry.transpileMs : null,
+    check: hasTopTelemetry ? serverTelemetry.leanMs : null,
+    compile: hasTopTelemetry ? serverTelemetry.codegenMs : null,
+    link: hasTopTelemetry ? serverTelemetry.wasmMs : null,
+  };
+
   const mapServerPhase = (key, applicable = true) => {
     if (!applicable) {
       return makePhaseEntry({
@@ -966,8 +983,13 @@ function buildCanonicalPhases({
         source: isCssOnly ? 'css-fast-path' : 'scenario-not-applicable',
       });
     }
-    const val = srv?.phases?.[key];
-    if (typeof val === 'number' && Number.isFinite(val)) {
+    const val =
+      typeof srv?.phases?.[key] === 'number' && Number.isFinite(srv.phases[key])
+        ? srv.phases[key]
+        : typeof topPhaseFallback[key] === 'number' && Number.isFinite(topPhaseFallback[key])
+          ? topPhaseFallback[key]
+          : null;
+    if (val !== null) {
       return makePhaseEntry({
         durationMs: round3(Math.max(0, val)),
         status: 'measured',
@@ -2241,10 +2263,10 @@ export async function runBenchmarkMatrix(opts) {
   if (
     cliBinding.isLakeportTiming &&
     interactiveClasses.length > 0 &&
-    pollGranularityMs !== REAL_CLI_DEV_POLL_MS
+    (!Number.isInteger(pollGranularityMs) || pollGranularityMs < 25 || pollGranularityMs > 5000)
   ) {
     throw new Error(
-      `Invalid --poll-ms ${pollGranularityMs} for real Lakeport CLI: packages/lakeport-cli DevServer.lean currently hardcodes ${REAL_CLI_DEV_POLL_MS}ms polling and ignores LAKEPORT_BENCH_POLL_MS. Use --poll-ms ${REAL_CLI_DEV_POLL_MS} so reported poll granularity matches reality.`
+      `Invalid --poll-ms ${pollGranularityMs} for real Lakeport CLI: LAKEPORT_DEV_POLL_MS in DevServer.lean accepts integers in 25..5000 ms (default ${REAL_CLI_DEV_POLL_MS}ms).`
     );
   }
 
@@ -2310,7 +2332,7 @@ export async function runBenchmarkMatrix(opts) {
       maxJobs: budgets.maxJobs,
       pollGranularityMs,
       pollGranularitySource: cliBinding.isLakeportTiming
-        ? 'real-cli-hardcoded-devServeExt-250ms'
+        ? 'real-cli-env-LAKEPORT_DEV_POLL_MS'
         : 'protocol-fixture-env-LAKEPORT_BENCH_POLL_MS',
       resourceSnapshotStart: {
         memory: budgets.memory,
@@ -2513,7 +2535,7 @@ export async function runBenchmarkMatrix(opts) {
         extraEnv: {
           ...cliExtraEnv,
           ...(cliBinding.isLakeportTiming
-            ? {}
+            ? { LAKEPORT_DEV_POLL_MS: String(pollGranularityMs) }
             : { LAKEPORT_BENCH_POLL_MS: String(pollGranularityMs) }),
         },
       });
