@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - TagKind
 
-/// Element kinds shared by `.lpcss` v1 selector `tagMatch` and the `LPST` v1 `tagKind` byte (0 = div .. 14 = textarea),
+/// Element kinds shared by `.lpcss` v1 selector `tagMatch` and the `LPST` v1 `tagKind` byte (0 = div .. 15 = a),
 /// plus selector-only codes `0xFE` (`:root`) and `0xFF` (`*`), and runtime-only kinds `RAW_TEXT` (-1) and `DOCUMENT` (-2).
 public enum TagKind {
     public static let DIV = 0
@@ -20,8 +20,9 @@ public enum TagKind {
     public static let BUTTON = 12
     public static let INPUT = 13
     public static let TEXTAREA = 14
+    public static let A = 15
 
-    public static let COUNT = 15
+    public static let COUNT = 16
     public static let MATCH_ROOT = 0xFE
     public static let MATCH_ANY = 0xFF
     public static let RAW_TEXT = -1
@@ -29,7 +30,7 @@ public enum TagKind {
 
     public static let NAMES = [
         "div", "span", "header", "section", "main", "aside", "footer", "nav",
-        "h1", "h2", "h3", "p", "button", "input", "textarea"
+        "h1", "h2", "h3", "p", "button", "input", "textarea", "a"
     ]
 
     public static func isWire(_ k: Int) -> Bool { k >= 0 && k < COUNT }

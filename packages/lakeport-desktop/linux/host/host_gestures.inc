@@ -10,6 +10,43 @@ static int64_t host_event_target(HostApp *app, double x, double y, LpElementEven
 static int64_t host_key_target(HostApp *app, LpElementEventKind kind);
 static void host_deliver_at(HostApp *app, double x, double y, const LpElementEvent *event, uint32_t gen);
 
+static bool host_mirror_is_link(const LpMirrorNode *mn) {
+    LpElementContentKind ck = LP_CONTENT_CONTAINER;
+    return mn && mn->enabled && mn->element &&
+           lp_element_props_kind(mn->element, &ck) && ck == LP_CONTENT_LINK;
+}
+
+static const LpLayoutNode *host_enclosing_link(HostApp *app, const LpLayoutNode *hit) {
+    for (const LpLayoutNode *n = hit; n; n = n->parent) {
+        if (n->id < 0 || !n->enabled) continue;
+        LpMirrorNode *mn = lp_mirror_get(host_mirror(app), (uint32_t)n->id);
+        if (host_mirror_is_link(mn)) return n;
+    }
+    return NULL;
+}
+
+static bool host_href_is_safe_external(const char *href) {
+    if (!href || !href[0]) return false;
+    return g_ascii_strncasecmp(href, "http://", 7) == 0 ||
+           g_ascii_strncasecmp(href, "https://", 8) == 0 ||
+           g_ascii_strncasecmp(href, "mailto:", 7) == 0;
+}
+
+static void host_open_external_uri(HostApp *app, const char *href) {
+    if (!app || app->cfg.headless || !host_href_is_safe_external(href)) return;
+#if GTK_CHECK_VERSION(4, 10, 0)
+    GtkUriLauncher *launcher = gtk_uri_launcher_new(href);
+    if (launcher) {
+        gtk_uri_launcher_launch(launcher,
+                                app->window ? GTK_WINDOW(app->window) : NULL,
+                                NULL, NULL, NULL);
+        g_object_unref(launcher);
+    }
+#else
+    g_app_info_launch_default_for_uri(href, NULL, NULL);
+#endif
+}
+
 static void on_gtk_enter(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
     HostApp *app = (HostApp *)user_data;
     app->pointer_inside = true;
@@ -31,6 +68,7 @@ static void on_gtk_motion(GtkEventControllerMotion *ctrl, double x, double y, gp
         if (!cname && hit) {
             if (hit->kind == LP_LN_INPUT && hit->enabled) cname = "text";
             else if (hit->kind == LP_LN_BUTTON && hit->enabled) cname = "pointer";
+            else if (host_enclosing_link(app, hit) != NULL) cname = "pointer";
             else cname = "default";
         }
         gtk_widget_set_cursor_from_name(app->drawing_area, cname ? cname : "default");
@@ -67,12 +105,21 @@ static void on_gtk_leave(GtkEventControllerMotion *ctrl, gpointer user_data) {
     }
 }
 
-static const LpLayoutNode *host_click_target(HostApp *app, double x, double y) {
+static const LpLayoutNode *host_click_target(HostApp *app, double x, double y, const char **out_external_href) {
+    if (out_external_href) *out_external_href = NULL;
     for (const LpLayoutNode *node = lp_styled_doc_hit_test(host_doc(app), (float)x, (float)y, false);
          node; node = node->parent) {
         if (node->id < 0 || !node->enabled) continue;
         LpMirrorNode *mounted = lp_mirror_get(host_mirror(app), (uint32_t)node->id);
-        if (mounted && mounted->element && lp_element_props_subscribed(mounted->element, LP_EVENT_CLICK)) return node;
+        if (!mounted || !mounted->element) continue;
+        if (lp_element_props_subscribed(mounted->element, LP_EVENT_CLICK)) return node;
+        if (host_mirror_is_link(mounted)) {
+            const char *href = lp_element_attr(mounted->element, "href");
+            if (host_href_is_safe_external(href)) {
+                if (out_external_href) *out_external_href = href;
+                return node;
+            }
+        }
     }
     return NULL;
 }
@@ -116,7 +163,7 @@ static void on_gtk_pressed(GtkGestureClick *gesture, int n_press, double x, doub
         gtk_widget_grab_focus(app->drawing_area);
     }
 
-    const LpLayoutNode *click_target = host_click_target(app, x, y);
+    const LpLayoutNode *click_target = host_click_target(app, x, y, NULL);
     int64_t next_active = click_target ? click_target->id : -1;
 
     int64_t old_focus = app->inter.focus_id;
@@ -160,10 +207,15 @@ static void on_gtk_released(GtkGestureClick *gesture, int n_press, double x, dou
         return;
     }
 
-    const LpLayoutNode *hit = host_click_target(app, x, y);
+    const char *external_href = NULL;
+    const LpLayoutNode *hit = host_click_target(app, x, y, &external_href);
     if (hit && (pressed_id == -1 || pressed_id == hit->id)) {
-        host_send_press(app, (uint32_t)hit->id);
-        host_process_queued_work(app, false);
+        if (external_href) {
+            host_open_external_uri(app, external_href);
+        } else {
+            host_send_press(app, (uint32_t)hit->id);
+            host_process_queued_work(app, false);
+        }
     }
     host_mark_layout_dirty(app);
     host_relayout_and_redraw(app);
@@ -935,12 +987,23 @@ static gboolean on_gtk_key_pressed(GtkEventControllerKey *ctrl,
         }
         if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter || keyval == GDK_KEY_space) &&
             !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK))) {
+            bool is_link = host_mirror_is_link(mn);
+            if (is_link && keyval == GDK_KEY_space) {
+                return FALSE;
+            }
             if (mn->element && lp_element_props_subscribed(mn->element, LP_EVENT_CLICK)) {
                 host_send_press(app, mn->id);
                 host_process_queued_work(app, false);
                 host_mark_layout_dirty(app);
                 host_relayout_and_redraw(app);
                 return TRUE;
+            }
+            if (is_link) {
+                const char *href = lp_element_attr(mn->element, "href");
+                if (host_href_is_safe_external(href)) {
+                    host_open_external_uri(app, href);
+                    return TRUE;
+                }
             }
         }
         return FALSE;

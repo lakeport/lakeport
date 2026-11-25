@@ -359,6 +359,8 @@ LpNodeStyle *lp_node_style_project(uint32_t node_id,
         tag >= 10)
       goto bad;
     style->tag_kind = tag < 5 ? tags[tag] : 1;
+  } else if (kind == LP_CONTENT_LINK) {
+    style->tag_kind = 15;
   }
   const LpElementValue *drag = lp_element_value_at(props, 7),
                        *drop = lp_element_value_at(props, 8);

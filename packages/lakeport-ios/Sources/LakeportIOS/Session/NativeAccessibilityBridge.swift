@@ -39,8 +39,14 @@ internal final class NativeUIKitAccessibleElement: UIAccessibilityElement {
     }
 
     override func accessibilityActivate() -> Bool {
-        guard node.id >= 0, node.id <= Int64(UInt32.max), node.enabled, node.subscribes(to: 0) else { return false }
-        return events.element(UInt32(node.id), .click)
+        guard node.id >= 0, node.id <= Int64(UInt32.max), node.enabled else { return false }
+        if node.subscribes(to: 0) {
+            return events.element(UInt32(node.id), .click)
+        }
+        if node.isLink, let url = NativeBitmapPointer.safeExternalURL(for: node.attribute("href")) {
+            return NativeBitmapPointer.openExternalURL(url)
+        }
+        return false
     }
 }
 
@@ -89,14 +95,23 @@ internal final class NativeAppKitAccessibleElement: NSAccessibilityElement {
         let nodeId = descriptor.node.id
         let nodeEnabled = descriptor.enabled
         let subscribesClick = descriptor.node.subscribes(to: 0)
+        let externalURL = descriptor.node.isLink
+            ? NativeBitmapPointer.safeExternalURL(for: descriptor.node.attribute("href"))
+            : nil
         self.frameProvider = { [weak parent] in
             guard let parent, let window = parent.window else { return localRect }
             let winRect = parent.convert(localRect, to: nil)
             return window.convertToScreen(winRect)
         }
         self.pressAction = {
-            guard nodeId >= 0, nodeId <= Int64(UInt32.max), nodeEnabled, subscribesClick else { return false }
-            return events.element(UInt32(nodeId), .click)
+            guard nodeId >= 0, nodeId <= Int64(UInt32.max), nodeEnabled else { return false }
+            if subscribesClick {
+                return events.element(UInt32(nodeId), .click)
+            }
+            if let externalURL {
+                return NativeBitmapPointer.openExternalURL(externalURL)
+            }
+            return false
         }
         super.init()
         setAccessibilityParent(parent)

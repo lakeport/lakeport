@@ -50,6 +50,9 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     private var activeNodeId: Int64 = -1
     private var focusedNodeId: Int64 = -1
     private var activeCursor: NSCursor = .arrow
+    public var onRouterTitleChanged: ((String?) -> Void)?
+    private var lastRouterTitle: String?
+    private var hasReportedRouterTitle = false
 
     public var hasTransientInteraction: Bool {
         if gesture != nil || gestureCoordinator.hasActiveGesture { return true }
@@ -227,6 +230,12 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         }
         CATransaction.commit()
         updateDisplayClockActivity()
+        let nextTitle = value.bitmap.assets.frame.currentTitle
+        if !hasReportedRouterTitle || nextTitle != lastRouterTitle {
+            hasReportedRouterTitle = true
+            lastRouterTitle = nextTitle
+            onRouterTitleChanged?(nextTitle)
+        }
     }
 
     private func retire(_ value: NativeBitmapPresentation) {
@@ -745,7 +754,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         let pt = convert(event.locationInWindow, from: nil)
         let node = active.bitmap.assets.frame.hitTest(x: Float(pt.x), y: Float(pt.y), interactive: false)
         let nextHover = node?.id ?? -1
-        let cursor = node.map { nsCursor(for: $0.cursorRawValue, nodeKind: $0.kind) } ?? .arrow
+        let cursor = node.map { nsCursor(for: $0.cursorRawValue, nodeKind: $0.kind, isLink: $0.enclosingLink != nil) } ?? .arrow
         if cursor !== activeCursor {
             activeCursor = cursor
             cursor.set()
@@ -876,6 +885,12 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         }
         if (key == " " || key == "\r") && node.kind == LP_LN_BUTTON.rawValue && node.subscribes(to: 0) {
             _ = active.events.element(UInt32(focusedNodeId), .click)
+        } else if (key == "\r" || key == "\u{0003}") && node.isLink {
+            if node.subscribes(to: 0) {
+                _ = active.events.element(UInt32(focusedNodeId), .click)
+            } else if let url = NativeBitmapPointer.safeExternalURL(for: node.attribute("href")) {
+                _ = NativeBitmapPointer.openExternalURL(url)
+            }
         }
     }
 

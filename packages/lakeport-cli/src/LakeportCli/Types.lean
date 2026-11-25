@@ -283,7 +283,7 @@ structure StructuralTest where
 mutual
 structure ChainCompound where
   combinator : UInt8     -- 0 subject, 1 descendant, 2 child, 3 adjacent sibling, 4 general sibling
-  tag : UInt8            -- 0..14 tag index, 0xFC body, 0xFD html, 0xFE root, 0xFF any
+  tag : UInt8            -- 0..15 tag index, 0xFC body, 0xFD html, 0xFE root, 0xFF any
   pseudo : UInt8         -- class bits: 1 hover, 2 focus/focus-visible, 4 active, 8 disabled, 0x80 :checked;
                          -- element enum (mask 0x70): 0x10 ::before, 0x20 ::after, 0x30 ::marker, 0x40 ::placeholder,
                          --   0x50 ::selection, 0x60 ::backdrop, 0x70 extended (extPseudo 1 ::first-line, 2 ::first-letter,
@@ -323,7 +323,7 @@ partial def validateChain (chain : Array ChainCompound) (depth : Nat := 0)
     if count > 4096 then throw "selector compound budget exceeds 4096"
     let c := chain[i]!
     if (i == 0) != (c.combinator == 0) || c.combinator > 4 then throw "invalid selector combinator"
-    if !(c.tag <= 14 || c.tag == 0xFC || c.tag == 0xFD || c.tag == 0xFE || c.tag == 0xFF) then throw "invalid selector tag"
+    if !(c.tag <= 15 || c.tag == 0xFC || c.tag == 0xFD || c.tag == 0xFE || c.tag == 0xFF) then throw "invalid selector tag"
     let pe := c.pseudo &&& 0x70
     let validExt := if pe == 0x70 then (c.extPseudo >= 1 && c.extPseudo <= 8) else c.extPseudo == 0
     if !validExt || (i > 0 && pe != 0) || (depth > 0 && pe != 0) then

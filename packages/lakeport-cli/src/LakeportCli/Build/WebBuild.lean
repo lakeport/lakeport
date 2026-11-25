@@ -429,15 +429,48 @@ private def rewriteAndRehashMjsAssets (dist : System.FilePath) (assetsRes : Asse
       Toolchain.saveJson mf (res.toManifestJson "web")
   return res
 
+private def nonEmptyOpt (o : Option String) : Option String :=
+  match o with
+  | some s => if (strTrim s).isEmpty then none else some s
+  | none => none
+
+private def readSsgRouteTitles (dist : System.FilePath) (ssgResult : Lean.Json) :
+    IO (Std.HashMap String String) := do
+  let mut titles : Std.HashMap String String := {}
+  let mf := (ssgResult.getObjValAs? String "manifest").toOption.getD "ssg-manifest.json"
+  if !isSafeRelFile mf then
+    return titles
+  let fp := dist / mf
+  if !(← fp.pathExists) then
+    return titles
+  let raw ← try IO.FS.readFile fp catch _ => return titles
+  match Lean.Json.parse raw with
+  | .error _ => return titles
+  | .ok parsed =>
+    match parsed.getObjVal? "pages" with
+    | .ok (.arr pages) =>
+      for p in pages do
+        match (p.getObjValAs? String "route").toOption, (p.getObjValAs? String "title").toOption with
+        | some route, some t =>
+          if !(strTrim t).isEmpty then
+            titles := titles.insert route t
+        | _, _ => pure ()
+    | _ => pure ()
+  return titles
+
 private def applyWebRouteSeo (html : String) (webCfg : WebConfig) (siteName defaultTitle defaultDesc : String)
-    (route : String) : String := Id.run do
+    (route : String) (ssgTitle? : Option String := none) : String := Id.run do
   let metaOpt := webCfg.routes.find? (fun m => m.route == route)
-  let rTitle := (metaOpt.bind (·.title)).getD defaultTitle
+  let ssgTitle := nonEmptyOpt ssgTitle?
+  let routeTitle := nonEmptyOpt (metaOpt.bind (·.title))
+  let rTitle := match ssgTitle with
+    | some t => t
+    | none => routeTitle.getD defaultTitle
   let rDesc := (metaOpt.bind (·.description)).getD defaultDesc
   let escTitle := htmlEscape rTitle
   let escDesc := htmlEscape rDesc
   let mut out := html
-  if (metaOpt.bind (·.title)).isSome then
+  if ssgTitle.isNone && routeTitle.isSome then
     out := replaceBetween out "<title>" "</title>" s!"<title>{escTitle}</title>"
   out := replaceBetween out "<meta name=\"description\" content=\"" "\">"
     s!"<meta name=\"description\" content=\"{escDesc}\">"
@@ -1029,12 +1062,13 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       match ← runSsgPrerender dist ssgRoutesEff webCfg.staticOnlyRoutes with
       | .ok j =>
         if webCfg.siteOrigin.isSome || !webCfg.routes.isEmpty then
+          let ssgTitles ← readSsgRouteTitles dist j
           for r in ssgRoutesEff do
             let htmlRel := if r == "/" then "index.html" else (strDropWhile r (· == '/')) ++ "/index.html"
             let fp := dist / htmlRel
             if ← fp.pathExists then
               let rawHtml ← IO.FS.readFile fp
-              let seoHtml := applyWebRouteSeo rawHtml webCfg siteDisplayName title desc r
+              let seoHtml := applyWebRouteSeo rawHtml webCfg siteDisplayName title desc r (ssgTitles.get? r)
               if seoHtml != rawHtml then
                 IO.FS.writeFile fp seoHtml
                 let _ ← gzipKeep fp

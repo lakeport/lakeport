@@ -222,9 +222,31 @@ static void host_relayout(HostApp *app) {
     }
     app->layout_build_count++;
     app->dirty_flags &= ~(LPW_DIRTY_LAYOUT | LPW_DIRTY_SCROLL);
+    lpw_sync_window_title(app);
     sync_native_hwnds(app);
     lpw_reconcile_native_edits(app);
     lpw_a11y_apply_focus_commands(app);
+}
+
+static void lpw_sync_window_title(HostApp *app) {
+    if (!app || app->cfg.headless || !app->hwnd) return;
+    const LpStyledDocument *doc = host_doc(app);
+    const char *desired = (doc && doc->current_title && doc->current_title[0])
+                              ? doc->current_title
+                              : (app->cfg.title ? app->cfg.title : "");
+    if (app->last_window_title && strcmp(app->last_window_title, desired) == 0) return;
+    wchar_t *wtitle = lpw_utf8_to_wide(desired);
+    if (wtitle) {
+        SetWindowTextW(app->hwnd, wtitle);
+        free(wtitle);
+    }
+    size_t n = strlen(desired);
+    char *copy = (char *)malloc(n + 1);
+    if (copy) {
+        memcpy(copy, desired, n + 1);
+        free(app->last_window_title);
+        app->last_window_title = copy;
+    }
 }
 
 static void host_relayout_and_redraw(HostApp *app) {

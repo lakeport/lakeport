@@ -92,14 +92,67 @@ static bool lpw_deliver_at(HostApp *app, float x, float y, const LpElementEvent 
     return false;
 }
 
-static const LpLayoutNode *lpw_click_target(HostApp *app, float x, float y) {
+static bool lpw_ascii_prefix_ieq(const char *s, const char *prefix) {
+    if (!s || !prefix) return false;
+    while (*prefix) {
+        unsigned char a = (unsigned char)*s++;
+        unsigned char b = (unsigned char)*prefix++;
+        if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + ('a' - 'A'));
+        if (a != b) return false;
+    }
+    return true;
+}
+
+static bool lpw_href_is_safe_external(const char *href) {
+    if (!href || !href[0]) return false;
+    return lpw_ascii_prefix_ieq(href, "http://") ||
+           lpw_ascii_prefix_ieq(href, "https://") ||
+           lpw_ascii_prefix_ieq(href, "mailto:");
+}
+
+static bool lpw_mirror_is_link(const LpMirrorNode *mn) {
+    LpElementContentKind ck = LP_CONTENT_CONTAINER;
+    return mn && mn->enabled && mn->element &&
+           lp_element_props_kind(mn->element, &ck) && ck == LP_CONTENT_LINK;
+}
+
+static const LpLayoutNode *lpw_enclosing_link(HostApp *app, const LpLayoutNode *hit) {
+    if (!app || !app->frame) return NULL;
+    const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
+    for (const LpLayoutNode *n = hit; n; n = n->parent) {
+        if (n->id < 0 || !n->enabled) continue;
+        const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
+        if (lpw_mirror_is_link(mn)) return n;
+    }
+    return NULL;
+}
+
+static void lpw_open_external_uri(HostApp *app, const char *href) {
+    if (!app || app->cfg.headless || !lpw_href_is_safe_external(href)) return;
+    wchar_t *wurl = lpw_utf8_to_wide(href);
+    if (wurl) {
+        ShellExecuteW(app->hwnd, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+        free(wurl);
+    }
+}
+
+static const LpLayoutNode *lpw_click_target(HostApp *app, float x, float y, const char **out_external_href) {
+    if (out_external_href) *out_external_href = NULL;
     if (!app || !app->frame) return NULL;
     const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
     for (const LpLayoutNode *n = lp_styled_doc_hit_test(host_doc(app), x, y, false); n; n = n->parent) {
         if (n->id < 0 || !n->enabled) continue;
         const LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, (uint32_t)n->id);
-        if (mn && mn->enabled && mn->element && lp_element_props_subscribed(mn->element, LP_EVENT_CLICK)) {
+        if (!mn || !mn->enabled || !mn->element) continue;
+        if (lp_element_props_subscribed(mn->element, LP_EVENT_CLICK)) {
             return n;
+        }
+        if (lpw_mirror_is_link(mn)) {
+            const char *href = lp_element_attr(mn->element, "href");
+            if (lpw_href_is_safe_external(href)) {
+                if (out_external_href) *out_external_href = href;
+                return n;
+            }
         }
     }
     return NULL;
@@ -318,7 +371,7 @@ static void on_mouse_down(HostApp *app, float x, float y, bool dblclk, WPARAM wp
         app->mouse_down = true;
     }
 
-    const LpLayoutNode *click_hit = lpw_click_target(app, x, y);
+    const LpLayoutNode *click_hit = lpw_click_target(app, x, y, NULL);
     int64_t next_active = click_hit ? click_hit->id : -1;
     int64_t prev_focus = app->inter.focus_id;
     uint32_t gen = lp_native_frame_generation(host_frame(app));
@@ -387,6 +440,7 @@ static void on_mouse_down(HostApp *app, float x, float y, bool dblclk, WPARAM wp
 }
 
 static void on_mouse_up(HostApp *app, float x, float y, WPARAM wp) {
+    char *pending_uri = NULL;
     {
         HOST_READ(app);
         if (!host_reader) return;
@@ -425,12 +479,23 @@ static void on_mouse_up(HostApp *app, float x, float y, WPARAM wp) {
             }
         } else {
             app->drag_candidate = false;
-            const LpLayoutNode *hit = lpw_click_target(app, x, y);
+            const char *external_href = NULL;
+            const LpLayoutNode *hit = lpw_click_target(app, x, y, &external_href);
             if (hit && hit->enabled && hit->id >= 0 && (pressed_id == -1 || pressed_id == hit->id)) {
-                host_send_press(app, (uint32_t)hit->id);
-                host_process_queued_work(app, false);
+                if (external_href) {
+                    size_t len = strlen(external_href);
+                    pending_uri = (char *)malloc(len + 1);
+                    if (pending_uri) memcpy(pending_uri, external_href, len + 1);
+                } else {
+                    host_send_press(app, (uint32_t)hit->id);
+                    host_process_queued_work(app, false);
+                }
             }
         }
+    }
+    if (pending_uri) {
+        lpw_open_external_uri(app, pending_uri);
+        free(pending_uri);
     }
     host_mark_layout_dirty(app);
     host_relayout_and_redraw(app);
@@ -1002,12 +1067,23 @@ static bool on_key_down(HostApp *app, WPARAM vk, LPARAM lparam) {
         /* Keyboard activation (Enter / Space) on focused button, link, checkbox, etc. */
         if ((vk == VK_RETURN || vk == VK_SPACE) && !ctrl && !alt && app->inter.focus_id >= 0) {
             const LpMirrorNode *fn = lp_mirror_get(lp_native_frame_mirror(host_frame(app)), (uint32_t)app->inter.focus_id);
+            bool is_link = lpw_mirror_is_link(fn);
+            if (is_link && vk == VK_SPACE) {
+                return false;
+            }
             if (fn && fn->enabled && fn->element && lp_element_props_subscribed(fn->element, LP_EVENT_CLICK)) {
                 host_send_press(app, (uint32_t)app->inter.focus_id);
                 host_process_queued_work(app, false);
                 host_mark_layout_dirty(app);
                 host_relayout_and_redraw(app);
                 return true;
+            }
+            if (is_link) {
+                const char *href = lp_element_attr(fn->element, "href");
+                if (lpw_href_is_safe_external(href)) {
+                    lpw_open_external_uri(app, href);
+                    return true;
+                }
             }
         }
         if (vk == VK_ESCAPE && app->inter.focus_id >= 0) {

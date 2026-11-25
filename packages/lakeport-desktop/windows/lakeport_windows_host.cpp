@@ -1127,6 +1127,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 } else if (hit && hit->kind == LP_LN_INPUT && hit->enabled) cur = IDC_IBEAM;
                 else if (hit && hit->kind == LP_LN_BUTTON && hit->enabled) cur = IDC_HAND;
+                else if (hit && lpw_enclosing_link(app, hit) != NULL) cur = IDC_HAND;
                 else if (app->inter.dragging_id != -1) cur = IDC_SIZEALL;
                 SetCursor(LoadCursorW(NULL, cur));
                 return TRUE;
@@ -1392,6 +1393,8 @@ static void host_cleanup(HostApp *app) {
     if (app->d2d) app->d2d->Release();
     lp_measurer_destroy(app->measurer);
     free(app->clipboard_buf);
+    free(app->last_window_title);
+    app->last_window_title = NULL;
     lpw_kv_free(&app->kv);
     for (size_t i = 0; i < app->queued_effect_count; i++) lp_effect_req_free(&app->queued_effects[i]);
     free(app->queued_effects);

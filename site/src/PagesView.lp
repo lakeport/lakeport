@@ -81,14 +81,14 @@ def whyLeanPage : V :=
             A proof checks your app's state model; it cannot verify remote servers, operating systems, or network links. Lakeport separates compiler-verified claims from trusted runtime boundaries and empirical cross-target checks.
           </p>
           <div class="mt-6 flex flex-col items-start gap-2">
-            <button
+            <a href={"/docs/pure-core-and-proofs"}
               class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows"
               onClick={UiEvent.nav "/docs/pure-core-and-proofs"}
-            >Read: Client state and proofs →</button>
-            <button
+            >Read: Client state and proofs →</a>
+            <a href={"/docs/contributor-guide"}
               class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75"
               onClick={UiEvent.nav "/docs/contributor-guide"}
-            >Read: Contributor guide →</button>
+            >Read: Contributor guide →</a>
           </div>
         </div>
 
@@ -186,18 +186,18 @@ def ecosystemPage : V :=
         ]}
 
       <div class="mt-12 flex flex-wrap gap-6">
-        <button
+        <a href={"/docs/views-and-tsx"}
           class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows"
           onClick={UiEvent.nav "/docs/views-and-tsx"}
-        >Views & .lp syntax →</button>
-        <button
+        >Views & .lp syntax →</a>
+        <a href={"/docs/effects-and-offline"}
           class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75"
           onClick={UiEvent.nav "/docs/effects-and-offline"}
-        >Effects, device plugins & native SDKs →</button>
-        <button
+        >Effects, device plugins & native SDKs →</a>
+        <a href={"/docs/reservoir-and-bundle-size"}
           class="cursor-pointer text-sm font-medium text-stone-700 underline decoration-stone-300 underline-offset-4 hover:text-deep dark:text-foam/75"
           onClick={UiEvent.nav "/docs/reservoir-and-bundle-size"}
-        >Bundle size & Wasm downloads →</button>
+        >Bundle size & Wasm downloads →</a>
       </div>
     </section>
   </main>
@@ -211,10 +211,10 @@ private def showcaseItem (title subtitle body docLabel docHref : String) : V :=
     <div class="lg:col-span-8">
       <p class="text-base leading-relaxed text-stone-700 dark:text-foam/80">{body}</p>
       <div class="mt-4">
-        <button
+        <a href={docHref}
           class="cursor-pointer text-sm font-medium text-lake underline decoration-lake/40 underline-offset-4 hover:decoration-lake dark:text-shallows"
           onClick={UiEvent.nav docHref}
-        >{docLabel ++ " →"}</button>
+        >{docLabel ++ " →"}</a>
       </div>
     </div>
   </div>

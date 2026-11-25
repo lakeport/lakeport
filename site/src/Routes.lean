@@ -59,6 +59,14 @@ def classifyRoute : SiteRoute → Presentation
 def routePath (r : SiteRoute) : String :=
   routeCodec.formatPath r
 
+def routeTitle : SiteRoute → String
+  | .home => "Lakeport | Apps your agents can prove"
+  | .whyLean => "Why Lean? | Lakeport"
+  | .ecosystem => "Packages & SDKs | Lakeport"
+  | .showcase => "Examples & Architecture | Lakeport"
+  | .docsIndex => "Documentation Manual | Lakeport Docs"
+  | .docsPage slug => slug.title ++ " | Lakeport Docs"
+
 def parseSiteUrl (raw : String) : SiteRoute :=
   ((routeCodec.parseUrl raw).map (·.route)).getD .home
 

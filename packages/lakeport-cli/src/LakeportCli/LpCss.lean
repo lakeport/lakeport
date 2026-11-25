@@ -156,7 +156,7 @@ private partial def encodeSelectorChain (initialSt : StringInterner) (initialBod
       throw (.lpcssError "compound too large")
     if (ci == 0) != (c.combinator == 0) || c.combinator > 4 then
       throw (.lpcssError s!"bad combinator {c.combinator} at chain[{ci}]")
-    if !(c.tag <= 14 || c.tag == 0xFC || c.tag == 0xFD || c.tag == 0xFE || c.tag == 0xFF) then
+    if !(c.tag <= 15 || c.tag == 0xFC || c.tag == 0xFD || c.tag == 0xFE || c.tag == 0xFF) then
       throw (.lpcssError s!"bad tag {c.tag}")
     let pe := c.pseudo &&& 0x70
     let validExt := if pe == 0x70 then (c.extPseudo >= 1 && c.extPseudo <= 8) else c.extPseudo == 0
@@ -892,7 +892,7 @@ private partial def decodeSelectorChain (buf : ByteArray) (strings : Array Strin
     off := off + 4
     if (ci == 0) != (comb == 0) || comb > (if (flg &&& 4) != 0 then 4 else 2) then
       throw (.lpcssError s!"rule {k}: bad combinator {comb} at {ci}")
-    if !(tag <= 14 || tag == 0xFE || tag == 0xFF || ((flg &&& 256) != 0 && (tag == 0xFC || tag == 0xFD))) then
+    if !(tag <= 15 || tag == 0xFE || tag == 0xFF || ((flg &&& 256) != 0 && (tag == 0xFC || tag == 0xFD))) then
       throw (.lpcssError s!"rule {k}: bad tag {tag}")
     let pe := pseudo &&& 0x70
     let isExtPe := pe == 0x30 || pe == 0x50 || pe == 0x60 || pe == 0x70

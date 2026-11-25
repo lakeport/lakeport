@@ -41,8 +41,11 @@ def renderInline {E F : Type} (hooks : RenderHooks E F) : Inline → StyledView 
   | .strong s => <span class={MdxCss.strongSpan}>{s}</span>
   | .em s => <span class={MdxCss.emSpan}>{s}</span>
   | .link label href =>
-    if href.startsWith "/" then
-      <button class={MdxCss.linkText} onClick={hooks.onNavigate href}>{label}</button>
+    if href.startsWith "/" && !href.startsWith "//" then
+      <a class={MdxCss.linkText} href={href} onClick={hooks.onNavigate href}>{label}</a>
+    else if href.startsWith "https://" || href.startsWith "http://" ||
+        href.startsWith "mailto:" || href.startsWith "#" then
+      <a class={MdxCss.linkText} href={href}>{label}</a>
     else
       <span class={MdxCss.linkText}>{label}</span>
 

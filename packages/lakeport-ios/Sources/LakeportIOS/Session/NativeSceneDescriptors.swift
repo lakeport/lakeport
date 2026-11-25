@@ -3,6 +3,11 @@ import CLakeportLP2
 import CoreGraphics
 import CoreText
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - Shared Hybrid Scene Descriptors & Pointer Helpers
 
@@ -513,10 +518,33 @@ internal enum NativeBitmapPointer {
         _ = current.events.element(gesture.serial, .pointer(kind, event))
     }
 
+    static func safeExternalURL(for href: String?) -> URL? {
+        guard let href, !href.isEmpty, let url = URL(string: href),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || scheme == "mailto" else { return nil }
+        return url
+    }
+
+    @discardableResult
+    static func openExternalURL(_ url: URL) -> Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        return true
+        #elseif canImport(AppKit)
+        return NSWorkspace.shared.open(url)
+        #else
+        return false
+        #endif
+    }
+
     static func click(point: CGPoint, gesture: NativeBitmapGesture, current: NativeBitmapPresentation?) {
         guard let current, current.bitmap.assets.frame.epoch == gesture.epoch,
-              let node = target(current, point: point), node.id == Int64(gesture.serial), node.enabled, node.subscribes(to: 0) else { return }
-        _ = current.events.element(gesture.serial, .click)
+              let node = target(current, point: point), node.id == Int64(gesture.serial), node.enabled else { return }
+        if node.subscribes(to: 0) {
+            _ = current.events.element(gesture.serial, .click)
+        } else if node.isLink, let url = safeExternalURL(for: node.attribute("href")) {
+            _ = openExternalURL(url)
+        }
     }
 
     static func milli(_ value: CGFloat) -> Int64 {

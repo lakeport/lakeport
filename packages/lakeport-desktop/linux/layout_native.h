@@ -297,8 +297,9 @@ typedef struct LpStyledDocument {
     size_t            selection_count;
     size_t            selection_cap;
 
-    char          *current_url;  /* mounted element's typed router URL */
-    bool           can_go_back;  /* mounted element's typed router history state */
+    char          *current_url;   /* mounted element's typed router URL */
+    char          *current_title; /* mounted element's typed router title (optional) */
+    bool           can_go_back;   /* mounted element's typed router history state */
 } LpStyledDocument;
 
 void lp_styled_doc_init(LpStyledDocument *doc);
