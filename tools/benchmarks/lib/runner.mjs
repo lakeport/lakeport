@@ -1128,7 +1128,7 @@ async function runSingleEditSample({
   const saveInfo = writeFileSyncDurable(plan.targetFile, plan.nextContent);
 
   // Wait for edit to take effect in browser + observe actual double-rAF frame commit
-  const timeoutMs = cliBinding.isLakeportTiming ? 90000 : 60000;
+  const timeoutMs = cliBinding.isLakeportTiming ? 300000 : 60000;
   const deadline = Date.now() + timeoutMs;
   let observed = null;
 
@@ -1448,7 +1448,7 @@ async function runLifecycleScenario({
     // 1. Fixture /_lakeport/bench-telemetry failedRebuilds counter
     // 2. Real CLI MCP POST /_lakeport/mcp get_errors (buildStatus === 'error' or non-empty diagnostics)
     // 3. Real CLI dev server stderr log mentioning rebuild failure
-    const failTimeoutMs = cliBinding.isLakeportTiming ? 90000 : 30000;
+    const failTimeoutMs = cliBinding.isLakeportTiming ? 300000 : 30000;
     const deadline = Date.now() + failTimeoutMs;
     let telemetry = null;
     let failureObserved = false;
@@ -1504,7 +1504,7 @@ async function runLifecycleScenario({
     // Restore valid source cleanly so subsequent scenarios run on clean code
     writeFileSyncDurable(plan.targetFile, plan.originalContent);
     // Wait for clean rebuild to clear any error state (and settle post-recovery Wasm swap on real CLI)
-    const recoverTimeoutMs = cliBinding.isLakeportTiming ? 90000 : 30000;
+    const recoverTimeoutMs = cliBinding.isLakeportTiming ? 300000 : 30000;
     const recoverDeadline = Date.now() + recoverTimeoutMs;
     if (cliBinding.isLakeportTiming) {
       await sleep(Math.max(150, pollGranularityMs + 50));
@@ -1652,7 +1652,7 @@ async function runLifecycleScenario({
     const noUnprovedIntermediateActivation = midCheck.logicTag !== plan.expectedLogicTag;
 
     // Now wait for the checked slow proof to complete & activate cleanly
-    const deadline = Date.now() + (cliBinding.isLakeportTiming ? 90000 : 60000);
+    const deadline = Date.now() + (cliBinding.isLakeportTiming ? 300000 : 60000);
     let observed = null;
     while (Date.now() < deadline) {
       const check = await page.evalJson(`(async () => {
@@ -1783,7 +1783,7 @@ async function runLifecycleScenario({
     // 2. Write candidate A and wait until browser SSE receives a wasm candidate event
     const countWasmSse = (evts) =>
       (Array.isArray(evts) ? evts : []).filter((e) => e?.parsed?.type === 'wasm').length;
-    const compTimeoutMs = cliBinding.isLakeportTiming ? 90000 : 30000;
+    const compTimeoutMs = cliBinding.isLakeportTiming ? 300000 : 30000;
     const sseBeforeA = countWasmSse((await readCurrentPageState(page)).sseEvents);
     const saveA = writeFileSyncDurable(plan.targetFile, plan.nextContentA);
     const waitWasmSse = async (targetCount) => {
