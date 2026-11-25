@@ -2565,7 +2565,7 @@ export async function runBenchmarkMatrix(opts) {
           target,
           taskDir: safeTaskDir,
           env: devEnv,
-          timeoutMs: cliBinding.isLakeportTiming ? 180000 : 120000,
+          timeoutMs: cliBinding.isLakeportTiming ? 420000 : 120000,
           cleanupRegistry,
         });
         browser = await launchHeadlessChromium({
