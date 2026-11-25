@@ -222,3 +222,107 @@ test('native badInput refuses incomplete edits even when the public value is emp
     assert.equal(r.hasUnmigratedInputState(), false, 'ordinary canonical validation errors are not uncommitted input');
   } finally { r.dispose(); }
 });
+
+test('SSG hydration adoption does not emit bogus preHydrationEdits for untouched non-text or browser-sanitized inputs', () => {
+  const document = createDocument();
+  const container = document.createElement('main');
+  container.setAttribute('data-lp-ssg-route', '/');
+  document.body.appendChild(container);
+
+  // Untouched checkbox/radio with HTML default/on value ("on") and empty defaultValue ("")
+  const cb = document.createElement('input');
+  cb.setAttribute('data-node', '1');
+  cb.setAttribute('type', 'checkbox');
+  cb.value = 'on';
+  container.appendChild(cb);
+
+  const rd = document.createElement('input');
+  rd.setAttribute('data-node', '2');
+  rd.setAttribute('type', 'radio');
+  rd.value = 'on';
+  container.appendChild(rd);
+
+  // Untouched file input
+  const fl = document.createElement('input');
+  fl.setAttribute('data-node', '3');
+  fl.setAttribute('type', 'file');
+  fl.value = 'C:\\fakepath\\untouched.txt';
+  container.appendChild(fl);
+
+  // Untouched range input whose native browser midpoint is "50" while defaultValue is ""
+  const rg = document.createElement('input');
+  rg.setAttribute('data-node', '4');
+  rg.setAttribute('type', 'range');
+  let rgValue = '50';
+  Object.defineProperty(rg, 'value', {
+    get: () => rgValue,
+    set: v => { rgValue = v === '' ? '50' : String(v); },
+    configurable: true,
+  });
+  rg.cloneNode = () => {
+    const clone = { _value: '' };
+    Object.defineProperty(clone, 'value', {
+      get: () => clone._value,
+      set: v => { clone._value = v === '' ? '50' : String(v); },
+    });
+    return clone;
+  };
+  container.appendChild(rg);
+
+  // Genuinely edited text input before hydration
+  const tx = document.createElement('input');
+  tx.setAttribute('data-node', '5');
+  tx.setAttribute('type', 'text');
+  tx.setAttribute('value', 'initial');
+  tx.value = 'typed-before-hydration';
+  container.appendChild(tx);
+
+  const r = new DomRenderer(container, { document });
+  try {
+    const res = r.commit([
+      create(1, input(8)),
+      create(2, input(9)),
+      create(3, input(11)),
+      create(4, input(10)),
+      create(5, input(0, { value: 'initial' })),
+      place(1, null, 0), place(2, null, 1), place(3, null, 2), place(4, null, 3), place(5, null, 4),
+    ]);
+    assert.deepEqual(res.preHydrationEdits, [{ id: 5, value: 'typed-before-hydration' }]);
+    assert.equal(r.element(1).value, 'on');
+    assert.equal(r.element(2).value, 'on');
+    assert.equal(r.element(4).value, '50');
+    assert.equal(r.element(5).value, 'typed-before-hydration');
+  } finally { r.dispose(); }
+});
+
+test('controlled valueWrite=[1] vs preserve valueWrite=[0] and disabled/readOnly attributes stay consistent', () => {
+  const inputFull = (type, { value = '', checked = false, indeterminate = false, enabled = true, readOnly = false } = {}) =>
+    decodeElementProps([[2, value, null, '', 0, [type, checked, indeterminate, null, null, null, false, readOnly, null, null, null]],
+      '', enabled, [], null, null, ['', [], []], null, null]);
+  const setWrite = (id, props, val) => ({ op: { type: 'setElement', id, props, valueWrite: [1, val] } });
+  const r = host();
+  try {
+    r.commit([
+      create(1, inputFull(0, { value: 'hello', readOnly: true, enabled: true })),
+      create(2, inputFull(8, { checked: true, enabled: false })),
+    ]);
+    assert.equal(r.element(1).readOnly, true);
+    assert.equal(r.element(1).disabled, false);
+    assert.equal(r.element(2).disabled, true);
+    assert.equal(r.hasUnmigratedInputState(), false);
+
+    // User edits live DOM; preserve commit with old value still flags unmigrated
+    r.element(1).value = 'hello!';
+    r.commit([set(1, inputFull(0, { value: 'hello', readOnly: false, enabled: true }))]);
+    assert.equal(r.element(1).readOnly, false);
+    assert.equal(r.hasUnmigratedInputState(), true);
+
+    // Controlled write forces canonical value back and clears unmigrated state
+    r.commit([setWrite(1, inputFull(0, { value: 'clamped', readOnly: true, enabled: false }), 'clamped')]);
+    assert.equal(r.element(1).value, 'clamped');
+    assert.equal(r.element(1).readOnly, true);
+    assert.equal(r.element(1).disabled, true);
+    assert.equal(r.hasUnmigratedInputState(), false);
+  } finally { r.dispose(); }
+});
+
