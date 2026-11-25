@@ -138,6 +138,22 @@ const LpScrollState *lp_native_frame_scrolls(const LpNativeFrame *,size_t *count
 bool lp_native_frame_animations_running(const LpNativeFrame *);
 bool lp_native_frame_view_transition_active(const LpNativeFrame *);
 bool lp_native_frame_view_transition_skipped(const LpNativeFrame *);
+
+typedef struct {
+    uint64_t frames_total;
+    uint64_t fast_path_hits;
+    uint64_t full_rebuilds;
+    uint64_t clone_ns;
+    uint64_t style_layout_ns;
+    uint64_t scroll_only_hits;
+    uint64_t hover_state_hits;
+    uint64_t noop_hits;
+} LpNativeFrameStats;
+
+void lp_native_engine_stats(const LpNativeEngine *engine, LpNativeFrameStats *out);
+void lp_native_engine_stats_reset(LpNativeEngine *engine);
+void lp_native_engine_set_fast_path(LpNativeEngine *engine, bool enabled);
+bool lp_native_engine_fast_path_enabled(const LpNativeEngine *engine);
 #ifdef __cplusplus
 }
 #endif

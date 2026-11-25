@@ -11,6 +11,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__) && !defined(__wasm__)
+#include <stdatomic.h>
+static atomic_uint_fast64_t g_lp_mirror_rev_seq = 1;
+static uint64_t mirror_next_revision(void) {
+  return (uint64_t)atomic_fetch_add_explicit(&g_lp_mirror_rev_seq, 1, memory_order_relaxed);
+}
+#else
+static uint64_t g_lp_mirror_rev_seq = 1;
+static uint64_t mirror_next_revision(void) { return g_lp_mirror_rev_seq++; }
+#endif
 #ifdef LP_WIRE_TEST_HOOKS
 /* Fault injection is absent from production; every shared decoder/mirror
  * allocation below participates, including derived CSS cache preparation. */
@@ -2175,7 +2185,10 @@ static void free_mirror_node(LpMirrorNode *n) {
   free(n);
 }
 
-void lp_mirror_init(LpViewMirror *m) { memset(m, 0, sizeof(*m)); }
+void lp_mirror_init(LpViewMirror *m) {
+  memset(m, 0, sizeof(*m));
+  m->revision = mirror_next_revision();
+}
 void lp_mirror_reset(LpViewMirror *m) {
   if (!m)
     return;
@@ -2184,6 +2197,7 @@ void lp_mirror_reset(LpViewMirror *m) {
     m->buckets[i] = NULL;
   }
   m->count = m->root_count = m->router_count = 0;
+  m->revision = mirror_next_revision();
 }
 void lp_mirror_free(LpViewMirror *m) {
   if (!m)
@@ -2432,6 +2446,7 @@ bool lp_mirror_apply_op(LpViewMirror *m, const LpReplyOp *op, char *err,
     n->error = error;
     n->error_len = error_len;
     n->enabled = lp_element_value_at(v, 2)->as.boolean;
+    m->revision = mirror_next_revision();
     return true;
   element_failed:
     lp_element_value_free(v);
@@ -2459,6 +2474,7 @@ bool lp_mirror_apply_op(LpViewMirror *m, const LpReplyOp *op, char *err,
     n->value = value;
     n->value_len = op->value_len;
     n->last_value_write_generation = m->generation;
+    m->revision = mirror_next_revision();
     return true;
   }
   case LP_OP_PLACE: {
@@ -2511,6 +2527,7 @@ bool lp_mirror_apply_op(LpViewMirror *m, const LpReplyOp *op, char *err,
       n->parent_id = parent->id;
     } else
       ++m->root_count;
+    m->revision = mirror_next_revision();
     return true;
   }
   case LP_OP_REMOVE:
@@ -2521,6 +2538,7 @@ bool lp_mirror_apply_op(LpViewMirror *m, const LpReplyOp *op, char *err,
     }
     mirror_detach(m, n);
     mirror_remove_subtree(m, op->id);
+    m->revision = mirror_next_revision();
     return true;
   default:
     return false;
@@ -2615,6 +2633,7 @@ bool lp_mirror_clone(LpViewMirror *out, const LpViewMirror *src, char *err,
       goto bad; /* no style authority independent of props */
     tmp.count++;
   }
+  tmp.revision = mirror_next_revision();
   lp_mirror_free(out);
   *out = tmp;
   return true;
@@ -2639,6 +2658,7 @@ bool lp_mirror_install_reply(LpViewMirror *m, const LpReplyMessage *r,
       return false;
     }
   }
+  tmp.revision = mirror_next_revision();
   lp_mirror_free(m);
   *m = tmp;
   return true;
@@ -2655,5 +2675,5 @@ bool lp_mirror_observe_input(LpViewMirror *m, uint32_t id, uint32_t captured,
  }
  char *copy=dup_span(bytes,len);
  if(!copy){set_err(err,cap,"Mirror.observationAllocationFailed");return false;}
- free(n->value);n->value=copy;n->value_len=len;return true;
+ free(n->value);n->value=copy;n->value_len=len;m->revision=mirror_next_revision();return true;
 }

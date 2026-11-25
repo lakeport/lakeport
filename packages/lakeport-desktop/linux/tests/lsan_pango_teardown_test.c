@@ -29,15 +29,32 @@ int main(void) {
         assert(build_st == LP_NATIVE_READY && doc.root != NULL);
         lp_styled_doc_free(&doc);
 
+        /* Exercise Cairo surface + PangoCairo glyph rendering to ensure holdover caches clean up. */
+        cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 256, 64);
+        assert(surf != NULL);
+        cairo_t *cr = cairo_create(surf);
+        assert(cr != NULL);
+        PangoLayout *pl = lp_measurer_pango_layout(tm);
+        assert(pl != NULL);
+        pango_layout_set_text(pl, "Cairo + Fontconfig LSan clean teardown", -1);
+        cairo_move_to(cr, 4.0, 8.0);
+        pango_cairo_show_layout(cr, pl);
+        g_object_unref(pl);
+        cairo_destroy(cr);
+        cairo_surface_destroy(surf);
+
         lp_measurer_destroy(tm);
+
+        /* Verify shutdown + re-initialization mid-process leaves zero leaks. */
+        if (cycle == 1) {
+            lp_native_text_shutdown();
+        }
     }
 
-    /* Release Cairo static scaled-font holdover caches before Fontconfig teardown,
-     * then run idempotent explicit global Fontconfig shutdown. */
-    cairo_debug_reset_static_data();
-    lp_pango_global_shutdown();
-    lp_pango_global_shutdown();
+    /* Idempotent explicit full Linux text-stack teardown (Cairo + Fontconfig). */
+    lp_native_text_shutdown();
+    lp_native_text_shutdown();
 
-    printf("PASS: lsan_pango_teardown (4 cycles, strict detect_leaks=1, 0 suppressions)\n");
+    printf("PASS: lsan_pango_teardown (4 cycles + Cairo paint + re-init, strict detect_leaks=1, 0 suppressions)\n");
     return 0;
 }

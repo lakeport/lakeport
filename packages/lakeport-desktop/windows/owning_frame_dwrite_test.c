@@ -78,6 +78,7 @@ int main(int argc,char **argv){
  LpScrollState scroll={1,10,20};r.scrolls=&scroll;r.scroll_count=1;assert(lp_native_frame_build(engine,&r,&frame,NULL,&err)==LP_NATIVE_READY);assert(frame!=old);size_t count=0;assert(lp_native_frame_scrolls(frame,&count)&&count==1);assert(lp_native_frame_scrolls(old,&count)==NULL || count==0);
  LpNativeFrame *prior=frame;uint32_t unknown=999;r.native_mounts=&unknown;r.native_mount_count=1;
  assert(lp_native_frame_build(engine,&r,&frame,NULL,&err)==LP_NATIVE_INVALID_INPUT);assert(frame==prior);r.native_mount_count=0;r.native_mounts=NULL;
+ lp_native_engine_set_fast_path(engine,false);
  provider.fail=true;assert(lp_native_frame_build(engine,&r,&frame,NULL,&err)==LP_NATIVE_MEASUREMENT_FAILED);assert(frame==prior);provider.fail=false;
  lp_mirror_free(&mirror);lp_native_stylesheet_release(sheet);lp_native_engine_release(engine);lp_measurer_destroy(tm);
  assert(lp_native_frame_find(old,2));assert(lp_native_frame_find(frame,2));lp_native_frame_release(old);

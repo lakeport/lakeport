@@ -10056,6 +10056,102 @@ static void compute_extents(LpStyledDocument *doc, LpLayoutNode *n) {
     }
 }
 
+static void apply_node_scroll_offset(const LpStyledDocument *doc, LpLayoutNode *n) {
+    const LpComputedStyle *s = &n->style;
+    float bl = s->border_left + n->scrollbar_gutter_left;
+    float bt = s->border_top;
+    float client_w = fmaxf(0.0f, n->width - bl - s->border_right - n->scrollbar_gutter_right);
+    float client_h = fmaxf(0.0f, n->height - bt - s->border_bottom - n->scrollbar_gutter_bottom);
+    bool neg_x = scroll_origin_neg_x(s);
+    bool neg_y = scroll_origin_neg_y(s);
+    float sx = 0.0f, sy = 0.0f;
+    lookup_saved_scroll(doc, n->id, &sx, &sy);
+    float max_x = fmaxf(0.0f, n->scroll_width - client_w);
+    float max_y = fmaxf(0.0f, n->scroll_height - client_h);
+    if (n->scroll_x) {
+        n->scroll_offset_x = neg_x ? fmaxf(-max_x, fminf(0.0f, sx)) : fmaxf(0.0f, fminf(max_x, sx));
+    } else {
+        n->scroll_offset_x = 0.0f;
+    }
+    if (n->scroll_y) {
+        n->scroll_offset_y = neg_y ? fmaxf(-max_y, fminf(0.0f, sy)) : fmaxf(0.0f, fminf(max_y, sy));
+    } else {
+        n->scroll_offset_y = 0.0f;
+    }
+    if ((n->scroll_x || n->scroll_y) && s->scroll_snap_axis != LP_SCROLL_SNAP_NONE) {
+        float snap_x = n->scroll_offset_x, snap_y = n->scroll_offset_y;
+        if (lp_scroll_snap_resolve(n, n->scroll_offset_x, n->scroll_offset_y,
+                                   n->scroll_offset_x, n->scroll_offset_y,
+                                   &snap_x, &snap_y)) {
+            n->scroll_offset_x = snap_x;
+            n->scroll_offset_y = snap_y;
+        }
+    }
+}
+
+LpNativeStatus lp_styled_doc_update_scrolls_inplace(LpStyledDocument *doc,
+                                                    const LpScrollState *scrolls,
+                                                    size_t scroll_count,
+                                                    LpLayoutNode *const *scroll_nodes,
+                                                    size_t scroll_node_count,
+                                                    LpLayoutNode *const *sticky_nodes,
+                                                    size_t sticky_node_count,
+                                                    bool use_node_lists) {
+    if (!doc || (scroll_count && !scrolls) || scroll_count > SIZE_MAX / sizeof(*scrolls)) {
+        return LP_NATIVE_INVALID_INPUT;
+    }
+    for (size_t i = 0; i < scroll_count; i++) {
+        if (!isfinite(scrolls[i].scroll_x) || !isfinite(scrolls[i].scroll_y)) {
+            return LP_NATIVE_INVALID_INPUT;
+        }
+    }
+    if (scroll_count == 0) {
+        free(doc->scrolls);
+        doc->scrolls = NULL;
+        doc->scroll_count = 0;
+        doc->scroll_cap = 0;
+    } else {
+        if (scroll_count > doc->scroll_cap) {
+            LpScrollState *buf = (LpScrollState *)malloc(scroll_count * sizeof(*buf));
+            if (!buf) return LP_NATIVE_RESOURCE_FAILURE;
+            free(doc->scrolls);
+            doc->scrolls = buf;
+            doc->scroll_cap = scroll_count;
+        }
+        memcpy(doc->scrolls, scrolls, scroll_count * sizeof(*scrolls));
+        doc->scroll_count = scroll_count;
+    }
+    if (use_node_lists) {
+        for (size_t i = 0; i < scroll_node_count; i++) {
+            apply_node_scroll_offset(doc, scroll_nodes[i]);
+        }
+        for (size_t i = 0; i < sticky_node_count; i++) {
+            LpLayoutNode *n = sticky_nodes[i];
+            float dx = 0.0f, dy = 0.0f;
+            lp_styled_doc_sticky_offset(n, &dx, &dy);
+            if (!isfinite(dx) || !isfinite(dy)) return LP_NATIVE_INVALID_METRICS;
+            n->paint_facts.sticky_dx = dx;
+            n->paint_facts.sticky_dy = dy;
+        }
+    } else {
+        for (size_t i = 0; i < doc->node_count; i++) {
+            LpLayoutNode *n = doc->all_nodes[i];
+            if (n->scroll_x || n->scroll_y) apply_node_scroll_offset(doc, n);
+        }
+        for (size_t i = 0; i < doc->node_count; i++) {
+            LpLayoutNode *n = doc->all_nodes[i];
+            if (n->style.position == LP_POS_STICKY) {
+                float dx = 0.0f, dy = 0.0f;
+                lp_styled_doc_sticky_offset(n, &dx, &dy);
+                if (!isfinite(dx) || !isfinite(dy)) return LP_NATIVE_INVALID_METRICS;
+                n->paint_facts.sticky_dx = dx;
+                n->paint_facts.sticky_dy = dy;
+            }
+        }
+    }
+    return LP_NATIVE_READY;
+}
+
 static void position_pass_inflow(BuildControl *bc, LayoutCtx *ctx, LpLayoutNode *n) {
     for (size_t i = 0; i < n->child_count; i++) {
         LpLayoutNode *c = n->children[i];
