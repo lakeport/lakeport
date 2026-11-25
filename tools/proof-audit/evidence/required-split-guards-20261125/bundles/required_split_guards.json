@@ -1,0 +1,418 @@
+{
+  "schema": "lakeport.proof-audit.bundle-receipt/2",
+  "bundle": "required_split_guards",
+  "generated_at_utc": "2026-11-25T06:57:37.988602+00:00",
+  "git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "toolchain": {
+    "lean_version": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+    "lean_sha256": "bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38",
+    "leanexport_sha256": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+    "checker_binaries": {
+      "bin/con-leche": "23a32522ea2c79f4ec8b48916272b37a423bda171e57cd83cfcf142eec50e621",
+      "bin/con-ron": "60f4ca9fb9436c323789fa49aae33af6dcd1b9b54b43a66b461779ce79fd8eec",
+      "bin/lean": "bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38",
+      "bin/lean4lean": "baaec030a70c78562ced2c75866ab0d2410e81ce680b835179ed16570ad5ef97",
+      "bin/leanchecker": "12c38901cdbfab178f1bf6145dd30012e9a3b2c11ca695292a5884fa3cbaddb6",
+      "bin/leanchecker-paranoid": "ca74d1e9a856149ed05acb600d8931a574dd9f465745beeaf93e3de7b7cbe274",
+      "bin/leanexport": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+      "bin/nanoda_bin": "cbf13950fc4a48f635a0beceeb5ed32dd82568b870cfd081b6391c1f2cf02ba5",
+      "lib/lean/libleanshared.so": "efef27df56f2197139afe12f1a2b63913a05f1aba81ce88824c44100431ed8c4"
+    }
+  },
+  "sandbox": {
+    "exists": true,
+    "path": "/usr/bin/bwrap",
+    "sandbox_usable": false,
+    "status": "unavailable_host_apparmor_userns",
+    "probe_unshare_user_rc": 1,
+    "probe_unshare_user_stderr": "bwrap: setting up uid map: Permission denied",
+    "probe_unshare_net_rc": 1,
+    "probe_unshare_net_stderr": "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted",
+    "apparmor_restrict_unprivileged_userns": "1"
+  },
+  "resource_limits": {
+    "rss_limit_mb": 3072.0,
+    "compile_timeout_s": 300,
+    "checker_timeout_s": 300
+  },
+  "coverage_scope": "required_split_admission_guard_terms_and_descriptor_guard",
+  "coverage_note": "Independent six-kernel replay of the pure WasmSplit admission/descriptor guard terms; Binaryen execution, browser instantiation and progressive delivery remain separate runtime gates.",
+  "source_files": [
+    {
+      "module": "LakeportCli.WasmSplit",
+      "path": "packages/lakeport-cli/src/LakeportCli/WasmSplit.lean",
+      "source_sha256": "94aa4f422dd057571b4c05a61734d8a2766bc9ae08116b14add6ed42115c32aa",
+      "olean_sha256": "13671d35037094c311bc10f5d2604570a991e02d26be33a24f74bc069895483f"
+    }
+  ],
+  "transitive_source_files": [
+    {
+      "module": "LakeportCli.Ffi",
+      "path": "packages/lakeport-cli/src/LakeportCli/Ffi.lean",
+      "source_sha256": "963c17a7f29e02b8d85afcb74a0c1dcef745683d6835731be57f4c164324d08d",
+      "olean_sha256": "4129a8c5b6341f44927f0dafb097e9c792d132d3a6dc63de8f35d4f6958a28c2"
+    },
+    {
+      "module": "LakeportCli.Types",
+      "path": "packages/lakeport-cli/src/LakeportCli/Types.lean",
+      "source_sha256": "7b0f9663e505ec9d235ac5d2a8d7ad1a52f75b677f011a3d44676a6ec4a97c68",
+      "olean_sha256": "f64d792147793cff53c354fef2d3a0ddbbbab3b1e62440a20c8f39b1aa51ac08"
+    },
+    {
+      "module": "LakeportCli.Toolchain",
+      "path": "packages/lakeport-cli/src/LakeportCli/Toolchain.lean",
+      "source_sha256": "ad9f908672d4474d9eb5b6c2e2001fed22225c9bfef57606b7b6fe671add1068",
+      "olean_sha256": "be1f6faa2a4835ed30508def70ceced198bdfd48e6ead58c8506fbd8c3319448"
+    },
+    {
+      "module": "LakeportCli.Build.LeanScheduler",
+      "path": "packages/lakeport-cli/src/LakeportCli/Build/LeanScheduler.lean",
+      "source_sha256": "2b0b4a2413dc8a1db6284cdbd54fc11e2890a105ea53074ca3526d7141d437c1",
+      "olean_sha256": "e29e77a1c7f068a7968b5b3d1a35036b942d4016d72b1c20098ffd5fe5769fd9"
+    },
+    {
+      "module": "LakeportCli.InitSemanticSpec",
+      "path": "packages/lakeport-cli/src/LakeportCli/InitSemanticSpec.lean",
+      "source_sha256": "e8215f98b12d3ab142e0829fe0e1c35c59c90451c28f081d40fdaace1dcd7398",
+      "olean_sha256": "d93ac9e7191706a9627fd52fa2e2902d69857d2febfb74438da4d8a88ca63fff"
+    },
+    {
+      "module": "LakeportCli.InitCParser",
+      "path": "packages/lakeport-cli/src/LakeportCli/InitCParser.lean",
+      "source_sha256": "38cb9f81db6efe32ed99876e215026a133a665eabd9ab7a0cc3379aeeca9d352",
+      "olean_sha256": "e971b6a866c6e28a852aa952efc1186aac7568b475793412d2176252e84b7fa6"
+    },
+    {
+      "module": "LakeportCli.InitSemanticPlanner",
+      "path": "packages/lakeport-cli/src/LakeportCli/InitSemanticPlanner.lean",
+      "source_sha256": "c3d4e354f9af5a9b3c3b7f424b8c8ec324e540ae05322128b7cae784ba5ae71b",
+      "olean_sha256": "211258d7414ebb3b56d74fe25ee6fc3efab9d6232457e4d91a9dbb26d658fc42"
+    },
+    {
+      "module": "LakeportCli.InitObjectAudit",
+      "path": "packages/lakeport-cli/src/LakeportCli/InitObjectAudit.lean",
+      "source_sha256": "7a9d1676d52cfa09c4920f5cd4c7e4b04aef8bfd93ca3e2cd85903a63f39fce3",
+      "olean_sha256": "0cd7c6be286298a7dc225114414402574c215b424c07315dfb4da65d5e4f5720"
+    },
+    {
+      "module": "LakeportCli.InitArtifactBridge",
+      "path": "packages/lakeport-cli/src/LakeportCli/InitArtifactBridge.lean",
+      "source_sha256": "9a11a49fc89e9fc382836d3ffa9893f00671efa866bbb5b951aaee6528b76217",
+      "olean_sha256": "7f1a6f33bbaecd72ffe1ab37015577ce8ebe48b6ce0c9e62228845a40339833b"
+    },
+    {
+      "module": "LakeportCli.WasmCache",
+      "path": "packages/lakeport-cli/src/LakeportCli/WasmCache.lean",
+      "source_sha256": "b3ace09db83617795665b947e6174788dbc2018c84642b245e767fed7a0b0092",
+      "olean_sha256": "90d1486aeeafd1d0fea91146c0c8f218e309c1dc5e12c075147ee2467b54d323"
+    },
+    {
+      "module": "LakeportCli.SizeReport",
+      "path": "packages/lakeport-cli/src/LakeportCli/SizeReport.lean",
+      "source_sha256": "ace0ea0a109cda3a6e3b0b04f92b1029db7dcef4a15e978b8a63432f03c7ae05",
+      "olean_sha256": "c8307bb34dbc74c8c826c26c07962417982f207250e3be4687fc625635a81010"
+    }
+  ],
+  "target_modules": [
+    "LakeportCli.WasmSplit"
+  ],
+  "theorem_subjects_by_module": {
+    "LakeportCli.WasmSplit": [
+      "LakeportCli.WasmSplit.RouteHydrationEntry.mk.inj",
+      "LakeportCli.WasmSplit.SplitExecutionResult.mk.inj",
+      "LakeportCli.WasmSplit.SplitOptions.mk.inj",
+      "LakeportCli.WasmSplit.WasmFuncTable.mk.inj",
+      "LakeportCli.WasmSplit.admitSplitOutcome_auto",
+      "LakeportCli.WasmSplit.admitSplitOutcome_required_failure",
+      "LakeportCli.WasmSplit.admitSplitOutcome_required_success",
+      "LakeportCli.WasmSplit.makeSplitStartupDescriptor_rejects_bad_digest"
+    ]
+  },
+  "required_guard_subjects": [
+    "LakeportCli.WasmSplit.admitSplitOutcome_required_failure",
+    "LakeportCli.WasmSplit.admitSplitOutcome_required_success",
+    "LakeportCli.WasmSplit.admitSplitOutcome_auto",
+    "LakeportCli.WasmSplit.makeSplitStartupDescriptor_rejects_bad_digest"
+  ],
+  "replay": {
+    "bundle_id": "required_split_guards",
+    "root_module": "AuditRoot_required_split_guards",
+    "export_ok": true,
+    "export_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/exports/required_split_guards.ndjson",
+    "export_kept_on_disk": true,
+    "export_bytes": 37986882,
+    "export_sha256": "c9e6e7bab410634c8d653291cd59fd70d984b0f1e1c0d29eb23294bb7681c66c",
+    "leanexport_sha256": "f6a6483d518a11b323c28b9bac176d2220df0e9fc3230833815db9586669c074",
+    "export_wall_s": 5.946,
+    "export_peak_rss_mb": 904.4,
+    "ndjson_analyzer_role": "policy_and_digest_analyzer_not_independent_kernel",
+    "ndjson_analysis_wall_s": 6.226,
+    "ndjson_meta": {
+      "exporter": {
+        "name": "lean4export",
+        "version": "3.1.0"
+      },
+      "format": {
+        "version": "3.1.0"
+      },
+      "lean": {
+        "githash": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+        "version": "4.35.0"
+      }
+    },
+    "ndjson_counts": {
+      "declarations_records": 5273,
+      "axioms_in_export": 3,
+      "theorems_in_export": 3211,
+      "defs_in_export": 1840,
+      "opaques_in_export": 8,
+      "quots_in_export": 4,
+      "inductives_in_export": 207,
+      "expressions_in_export": 708529
+    },
+    "ndjson_all_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "ndjson_extra_axioms": [],
+    "ndjson_unsafe_decls": [],
+    "ndjson_dangling_const_refs": [],
+    "ndjson_missing_subjects": [],
+    "ndjson_forbidden_axiom_subjects": {},
+    "ndjson_union_subject_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "ndjson_policy_ok": true,
+    "subjects_count": 8,
+    "subjects": {
+      "LakeportCli.WasmSplit.RouteHydrationEntry.mk.inj": {
+        "axioms": [],
+        "extra_axioms": [],
+        "type_sha256": "5dce7e2ee41a8a5593614b085b08167c017b1a95050fc390389dda17028e10ff",
+        "type_alpha_u_sha256": "949259130145b34b5a607e779dffbf70b402de89e1c21c83981832cfa766a6f8",
+        "level_params": [],
+        "transitive_decls": 328,
+        "used_opaques": []
+      },
+      "LakeportCli.WasmSplit.SplitExecutionResult.mk.inj": {
+        "axioms": [],
+        "extra_axioms": [],
+        "type_sha256": "9d7a9273e29f076d8497d363cfa8f43c3d9b688e2c730785210e949247808e97",
+        "type_alpha_u_sha256": "522b02bfa18c57e7c08f047b4b109f585dfd65f6b7bf582eb7acf0bf61c17b7d",
+        "level_params": [],
+        "transitive_decls": 330,
+        "used_opaques": []
+      },
+      "LakeportCli.WasmSplit.SplitOptions.mk.inj": {
+        "axioms": [],
+        "extra_axioms": [],
+        "type_sha256": "173e82ea9a7578a7fb9c40920b70860779427790ecc44dc034f8234efb90cd01",
+        "type_alpha_u_sha256": "8cb7769d6cff26b2853460d224274171f2409b052e94d8d47ef6f091caa47f45",
+        "level_params": [],
+        "transitive_decls": 331,
+        "used_opaques": []
+      },
+      "LakeportCli.WasmSplit.WasmFuncTable.mk.inj": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "9f2180ea6f9ec699609579971c12fee8e5761887a571a63c31bcb9a0d5a60d13",
+        "type_alpha_u_sha256": "0945c803b6bdff10546c9d8b32a87c290e1a2012c163d715054c7ea1e7459dec",
+        "level_params": [],
+        "transitive_decls": 2356,
+        "used_opaques": [
+          "String.Internal.append",
+          "System.Platform.getNumBits"
+        ]
+      },
+      "LakeportCli.WasmSplit.admitSplitOutcome_auto": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "a69010b23709aab669d1755ffa64410cbc2b69aa89b7dae8aea74dcfb190cf7e",
+        "type_alpha_u_sha256": "2a65398238ac355a78eb2ffce2f9565994c09d45f4a1e054eb0bd50ba18eccee",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      },
+      "LakeportCli.WasmSplit.admitSplitOutcome_required_failure": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "d613ddca1e037a0812ae85b3e766745ec13447c1e0c2521141eb9abae8b37231",
+        "type_alpha_u_sha256": "7a49164e8521d7288025fe46e2d5834f2f0b6c41d222dbf8d86d283cbfc470d4",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      },
+      "LakeportCli.WasmSplit.admitSplitOutcome_required_success": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "0da8c190bff3a2188dce87cef187984d26925dbd70839d8e4a49ad16298a717b",
+        "type_alpha_u_sha256": "fda795bcdf6a1757ac59366ad160ce2c1760233ac5b9543925b36449b37f0281",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      },
+      "LakeportCli.WasmSplit.makeSplitStartupDescriptor_rejects_bad_digest": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "2a58fca0a245486cf98cee54626458b1198a91ae25c6db1888a41a88a834161a",
+        "type_alpha_u_sha256": "da109a3c35a18e00d49fd4448c7219311c7a0941d4a71307eb93145f4604edd6",
+        "level_params": [],
+        "transitive_decls": 5245,
+        "used_opaques": [
+          "Lean.Json.Parser.anyCore",
+          "Lean.opaqueId",
+          "String.Internal.append",
+          "String.Internal.length",
+          "String.Internal.pushn",
+          "_private.Init.Data.Format.Basic.0.Std.Format.be",
+          "_private.Lean.Data.Json.Basic.0.Lean.Json.beq'"
+        ]
+      }
+    },
+    "kernels": {
+      "leanchecker": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 18.958,
+        "peak_rss_mb": 165.2,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker",
+        "binary_sha256": "12c38901cdbfab178f1bf6145dd30012e9a3b2c11ca695292a5884fa3cbaddb6",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker",
+          "--silent",
+          "--from-export",
+          "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/exports/required_split_guards.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/logs/required_split_guards_leanchecker.log",
+        "stdout": "",
+        "stderr": ""
+      },
+      "leanchecker-paranoid": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 28.791,
+        "peak_rss_mb": 139.0,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker-paranoid",
+        "binary_sha256": "ca74d1e9a856149ed05acb600d8931a574dd9f465745beeaf93e3de7b7cbe274",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/leanchecker-paranoid",
+          "--silent",
+          "--from-export",
+          "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/exports/required_split_guards.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/logs/required_split_guards_leanchecker-paranoid.log",
+        "stdout": "",
+        "stderr": ""
+      },
+      "lean4lean": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 37.637,
+        "peak_rss_mb": 139.0,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/lean4lean",
+        "binary_sha256": "baaec030a70c78562ced2c75866ab0d2410e81ce680b835179ed16570ad5ef97",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/lean4lean",
+          "--config:whnf=1000000",
+          "--config:whnfEager=1000000",
+          "--config:lazyDelta=1000000",
+          "--config:etaExpand=100000",
+          "--config:recDepth=100000",
+          "--config:inductiveFuel=100000",
+          "--import",
+          "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/exports/required_split_guards.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/logs/required_split_guards_lean4lean.log",
+        "stdout": "[anonymous]:thmDecl _private.Init.Data.Array.Extract.0.Array.extract_append._proof_1_1: lean4lean took 1614\nchecked 5270 declarations",
+        "stderr": ""
+      },
+      "nanoda_bin": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 13.445,
+        "peak_rss_mb": 139.0,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/nanoda_bin",
+        "binary_sha256": "cbf13950fc4a48f635a0beceeb5ed32dd82568b870cfd081b6391c1f2cf02ba5",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/nanoda_bin",
+          "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/tmp/nanoda_required_split_guards.json"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/logs/required_split_guards_nanoda_bin.log",
+        "stdout": "",
+        "stderr": ""
+      },
+      "con-leche": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 27.614,
+        "peak_rss_mb": 139.0,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-leche",
+        "binary_sha256": "23a32522ea2c79f4ec8b48916272b37a423bda171e57cd83cfcf142eec50e621",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-leche",
+          "--verified",
+          "--jobs=1",
+          "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/exports/required_split_guards.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/logs/required_split_guards_con-leche.log",
+        "stdout": "con-leche: accepted 5273 declarations (--verified)",
+        "stderr": ""
+      },
+      "con-ron": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "killed_reason": null,
+        "budget_refused": false,
+        "wall_s": 11.399,
+        "peak_rss_mb": 192.6,
+        "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-ron",
+        "binary_sha256": "60f4ca9fb9436c323789fa49aae33af6dcd1b9b54b43a66b461779ce79fd8eec",
+        "cmd": [
+          "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/con-ron",
+          "--verified",
+          "--jobs=1",
+          "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/exports/required_split_guards.ndjson"
+        ],
+        "log_path": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/audit-cache/logs/required_split_guards_con-ron.log",
+        "stdout": "con-ron: accepted 5273 declarations (--verified)",
+        "stderr": ""
+      }
+    },
+    "kernels_passed_count": 6,
+    "kernels_attempted_count": 6,
+    "all_kernels_ok": true
+  }
+}

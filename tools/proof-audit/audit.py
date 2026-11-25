@@ -68,7 +68,20 @@ ALL_KERNELS = [
     "con-ron",
 ]
 
-SUPPORTED_BUNDLES = ("scheduler", "renderer_fast_placement", "renderer_indexed_base_diff", "initializer_semantics")
+SUPPORTED_BUNDLES = (
+    "scheduler",
+    "renderer_fast_placement",
+    "renderer_indexed_base_diff",
+    "initializer_semantics",
+    "required_split_guards",
+)
+REQUIRED_SPLIT_GUARD_MODULES = ("LakeportCli.WasmSplit",)
+REQUIRED_SPLIT_GUARD_SUBJECTS = (
+    "LakeportCli.WasmSplit.admitSplitOutcome_required_failure",
+    "LakeportCli.WasmSplit.admitSplitOutcome_required_success",
+    "LakeportCli.WasmSplit.admitSplitOutcome_auto",
+    "LakeportCli.WasmSplit.makeSplitStartupDescriptor_rejects_bad_digest",
+)
 INITIALIZER_MODULES = (
     "LakeportCli.InitSemanticSpec",
     "LakeportCli.InitCParser",
@@ -96,6 +109,25 @@ INDEXED_RENDERER_MODULES = (
 )
 INDEXED_REGRESSION_PATH = "packages/lakeport-host/tests/FastInitialRegression.lean"
 MODULE_CACHE_SCHEMA = "lakeport.proof-audit.module-cache/2"
+
+# Explicit finite Lean4Lean FuelConfig bounds: raises deterministic reduction
+# budget (whnf/lazyDelta/recDepth/etc.) without weakening soundness checks so
+# large structural rfl proofs (e.g. Lakeport.Web.Wire2.Reply2.Structural.op_tag)
+# complete cleanly within the 3072 MiB RSS cap.
+LEAN4LEAN_FUEL_CONFIG: dict[str, int] = {
+    "whnf": 1_000_000,
+    "whnfEager": 1_000_000,
+    "lazyDelta": 1_000_000,
+    "etaExpand": 100_000,
+    "recDepth": 100_000,
+    "inductiveFuel": 100_000,
+}
+
+
+def build_lean4lean_cmd(bin_path: pathlib.Path, export_path: pathlib.Path) -> list[str]:
+    flags = [f"--config:{k}={v}" for k, v in LEAN4LEAN_FUEL_CONFIG.items()]
+    return [str(bin_path), *flags, "--import", str(export_path)]
+
 
 KERNEL_TO_TC_REL = {
     "leanchecker": "bin/leanchecker",
@@ -1438,7 +1470,7 @@ class ProofAuditor:
             elif k == "leanchecker-paranoid":
                 kcmd = [str(bin_path), "--silent", "--from-export", str(export_path)]
             elif k == "lean4lean":
-                kcmd = [str(bin_path), "--import", str(export_path)]
+                kcmd = build_lean4lean_cmd(bin_path, export_path)
             elif k == "con-leche":
                 kcmd = [str(bin_path), "--verified", "--jobs=1", str(export_path)]
             elif k == "con-ron":
@@ -1976,7 +2008,60 @@ class ProofAuditor:
             results["renderer_indexed_base_diff"] = self.audit_indexed_renderer_bundle(kernels)
         if selected is None or "initializer_semantics" in selected:
             results["initializer_semantics"] = self.audit_initializer_bundle(kernels)
+        if selected is None or "required_split_guards" in selected:
+            results["required_split_guards"] = self.audit_required_split_guards_bundle(kernels)
         return results
+
+    def audit_required_split_guards_bundle(self, kernels: list[str]) -> dict[str, Any]:
+        """Replay the LakeportCli.WasmSplit guard theorems across independent kernels."""
+        modules = list(REQUIRED_SPLIT_GUARD_MODULES)
+        missing = [module for module in modules if module not in self.mod_info]
+        if missing:
+            raise RuntimeError(f"Required-split inventory missing modules: {missing}")
+        with acquire_compile_locks_nonblocking("bundle:required_split_guards"):
+            sources = []
+            for module in modules:
+                result = self.compile_module(module)
+                if not result["ok"]:
+                    raise RuntimeError(f"Required-split module {module} failed to compile: {result}")
+                sources.append({"module": module, "path": self.mod_info[module]["path"],
+                                "source_sha256": result["source_sha256"],
+                                "olean_sha256": result["olean_sha256"]})
+            inspected = self.inspect_modules(modules)
+            if set(inspected) != set(modules):
+                raise RuntimeError("Required-split inspector module inventory mismatch")
+            by_module = {module: sorted({t["name"] for t in inspected[module]["theorems"]
+                                        if not t["helper"]}) for module in modules}
+            targets = sorted({name for names in by_module.values() for name in names})
+            if not set(REQUIRED_SPLIT_GUARD_SUBJECTS) <= set(targets):
+                raise RuntimeError("Required-split inspector omitted required guard subjects")
+            root = "AuditRoot_required_split_guards"
+            self.compile_synthetic_root(root, modules)
+            replay = self.export_and_replay(bundle_id="required_split_guards", root_module=root,
+                                            target_decls=targets, kernels=kernels, keep_export=True)
+            if set(replay.get("subjects", {})) != set(targets):
+                raise RuntimeError("Required-split export subject inventory mismatch")
+            receipt = {
+                "schema": "lakeport.proof-audit.bundle-receipt/2",
+                "bundle": "required_split_guards",
+                "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "git_head": self.git_head, "toolchain": self._toolchain_receipt_block(),
+                "sandbox": self.bwrap,
+                "resource_limits": {"rss_limit_mb": self.rss_limit_mb,
+                                    "compile_timeout_s": self.compile_timeout,
+                                    "checker_timeout_s": self.checker_timeout},
+                "coverage_scope": "required_split_admission_guard_terms_and_descriptor_guard",
+                "coverage_note": "Independent six-kernel replay of the pure WasmSplit admission/descriptor guard terms; Binaryen execution, browser instantiation and progressive delivery remain separate runtime gates.",
+                "source_files": sources,
+                "transitive_source_files": self._collect_transitive_sources(modules),
+                "target_modules": modules, "theorem_subjects_by_module": by_module,
+                "required_guard_subjects": list(REQUIRED_SPLIT_GUARD_SUBJECTS),
+                "replay": replay,
+            }
+            destination = self.evidence_dir / "bundles" / "required_split_guards.json"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            return receipt
 
     def audit_initializer_bundle(self, kernels: list[str]) -> dict[str, Any]:
         """Replay all initializer theorem terms, including private non-helper subjects.

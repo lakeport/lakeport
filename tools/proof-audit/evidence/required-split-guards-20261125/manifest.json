@@ -1,0 +1,14 @@
+{
+  "schema": "lakeport.required-split-guards-replay/1",
+  "date": "2026-11-25",
+  "source_git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "audit_py_sha256": "1e876a031e328a84118cfcbfb50a69c58de00721edf6519956a4cdabf0069ef6",
+  "files": {
+    "bundles/required_split_guards.json": "41209e2299690a386719d981a35df1f498713a9a9fbb7da5505e3673d7c1dc8f",
+    "packages/lakeport-cli.json": "dc67248b91ae17910db62d031ea4301be2dae05ed5fa695c9d959a38627bcb54",
+    "packages/lakeport-cli.subjects.json": "78b873cb8eb27da28ed62859870c2f645363c4e1751081f7ae47d9df311b9f7d",
+    "required-subjects.json": "46c10889871947a3d360a0af32369150cb348932a948123370765aafb4332f71",
+    "run-result.json": "3bc58392f46fccc2ca8f8031f15de8c2160defb8998ac092ac113ac688472ba3",
+    "verification-summary.json": "2d17810ae70b5d81e53ed24389926ae6d5ec6e3d53f6c151baa18a5880b2dcaf"
+  }
+}

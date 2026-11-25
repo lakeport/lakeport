@@ -1,0 +1,14 @@
+{
+  "schema": "lakeport.checker-limits-investigation/1",
+  "date": "2026-11-25",
+  "source_git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "audit_py_sha256": "1e876a031e328a84118cfcbfb50a69c58de00721edf6519956a4cdabf0069ef6",
+  "files": {
+    "lean4lean-fuel-resolution.json": "d197f79918cc7248805818158afb06e23a830e716d746e1169620e440816cb7a",
+    "nanoda-stack-probes.json": "b3511dd88cdf39fba1cf3cbcdd9671251ba702b3c87a9fa6e830723fc051c4e4",
+    "packages/lakeport-web.json": "95125e39ade03bdee734e3619e6b51cbfd5746f442fa76335619cc071d1c8105",
+    "packages/lakeport-web.subjects.json": "e5181333406276e49115bdb894bbaa7b283833be36f646d9cd5936033270184c",
+    "run-result.json": "f26e094ddb2553c915d7c454117ceea393d76ed379c760ad82359cf8f629a0ae",
+    "verification-summary.json": "d28643f5c794524923fa37a914d9741fd2a3f347115fb0db7c24f57f5289ae44"
+  }
+}

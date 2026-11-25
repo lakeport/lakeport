@@ -1,0 +1,13 @@
+{
+  "counter": {
+    "git_object": "0838d1385b7e622f14e7a7ec108e91de407901cb^:experiments/web-runtime/app/LakeportCounter.lean",
+    "sha256": "c27833769ad166f125a383a693616cdc04ce63b6263e29a4ef77532afc9e3365",
+    "materialized": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/standalone-harnesses/run-final/pinned-sources/LakeportCounter.lean"
+  },
+  "memo_alias": {
+    "source": "/home/ubuntu/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/worktrees/710b08a9-7f1e-4135-8324-8c5890a14038/subagent-Standalone-Harnesses---6-Kernel-Engineer-self-8c692d88-lakeport/examples/reactive-app-memo/Fixtures.lean",
+    "sha256": "9857d0f81bd19195bdbb9d3bc9edfa5d75578bf6576d7eb95632d9950c93a6f1",
+    "materialized": "/home/ubuntu/.cache/lakeport/tasks/wave3-subagent-3a/standalone-harnesses/run-final/pinned-sources/AppMemoFixtures.lean",
+    "bytes_unchanged": true
+  }
+}
