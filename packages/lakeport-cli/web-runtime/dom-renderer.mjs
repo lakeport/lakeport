@@ -275,6 +275,16 @@ export class DomRenderer {
     }
   }
 
+  // Setting a detached clone invokes the same native value sanitizer without
+  // changing the live control's value, selection, or dirty state.
+  #sanitizedInputValue(el, raw) {
+    const value = String(raw ?? '');
+    if (typeof el?.cloneNode !== 'function') return value;
+    const projected = el.cloneNode(false);
+    projected.value = value;
+    return String(projected.value ?? '');
+  }
+
   // These are physical control observations, not application decisions. A full
   // code-generation tree replacement needs an explicit input-state handoff;
   // keep the live tree while composition or an unreported edit is outstanding.
@@ -300,12 +310,9 @@ export class DomRenderer {
           if (Number(node.el.files?.length ?? 0) > 0 || String(node.el.value ?? '') !== '') return true;
         } else {
           const committed = content?.value ?? node.value ?? '';
-          if (String(node.el.value ?? '') !== String(committed)) {
-            // Setting a detached clone invokes the same native value sanitizer
-            // without changing the live value, selection or dirty state.
-            const projected = node.el.cloneNode(false);
-            projected.value = String(committed);
-            if (String(node.el.value ?? '') !== String(projected.value ?? '')) return true;
+          if (String(node.el.value ?? '') !== String(committed) &&
+              String(node.el.value ?? '') !== this.#sanitizedInputValue(node.el, committed)) {
+            return true;
           }
         }
       } else if (this.#contentKind(node) === 'select' && !this.#selectHandoff.matches(node)) {
@@ -1011,11 +1018,16 @@ export class DomRenderer {
       lpChildren: [], parentId: undefined, nativeMounted: null,
       dragPayload: null, dropZone: null, composing: false, _closingProgrammatically: false, ...initOf(op) };
     if (kind === 'element' && op.props.content.kind === 'input') {
-      const cur = el.value;
-      const def = typeof el.defaultValue === 'string' ? el.defaultValue : (el.getAttribute('value') ?? n.value);
-      if (typeof cur === 'string' && cur !== def && cur !== n.value) {
-        n.keepDomValue = true; // the user typed before hydration: keep it and replay it into Lean
-        edits.push(Object.freeze({ id: n.id, value: cur }));
+      const itype = tag === 'input' ? (op.props.content.inputType ?? 'text') : 'text';
+      if (itype !== 'checkbox' && itype !== 'radio' && itype !== 'file') {
+        const cur = el.value;
+        const def = typeof el.defaultValue === 'string' ? el.defaultValue : (el.getAttribute('value') ?? n.value);
+        if (typeof cur === 'string' && cur !== def && cur !== n.value &&
+            cur !== this.#sanitizedInputValue(el, def) &&
+            cur !== this.#sanitizedInputValue(el, n.value)) {
+          n.keepDomValue = true; // the user typed before hydration: keep it and replay it into Lean
+          edits.push(Object.freeze({ id: n.id, value: cur }));
+        }
       }
     }
     this.nodes.set(n.id, n);
