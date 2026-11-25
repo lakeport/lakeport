@@ -1,0 +1,28 @@
+[
+  {
+    "receipt_path": "/home/ubuntu/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/worktrees/710b08a9-7f1e-4135-8324-8c5890a14038/subagent-Standalone-Harnesses---6-Kernel-Engineer-self-8c692d88-lakeport/tools/proof-audit/evidence/required-split-guards-20261125/bundles/required_split_guards.json",
+    "schema": "lakeport.proof-audit.bundle-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  },
+  {
+    "receipt_path": "/home/ubuntu/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/worktrees/710b08a9-7f1e-4135-8324-8c5890a14038/subagent-Standalone-Harnesses---6-Kernel-Engineer-self-8c692d88-lakeport/tools/proof-audit/evidence/required-split-guards-20261125/packages/lakeport-cli.json",
+    "schema": "lakeport.proof-audit.package-receipt/2",
+    "verified": true,
+    "source_and_metadata_ok": true,
+    "export_reverified": true,
+    "export_status": "reverified",
+    "kernels_passed": 6,
+    "kernels_total": 6,
+    "error_count": 0,
+    "errors": [],
+    "warnings": []
+  }
+]

@@ -40,6 +40,8 @@ presence in this index does not establish promotion to `main` or production read
 
 **24 November startup follow-up:** [Verified eager split startup](verified-eager-split-startup-acceptance.md) passes fresh emitted-page execution and compatibility checks. Both partitions initialize together; progressive scheduler/closure proofs and startup measurements remain open.
 
+**25 November proof-audit follow-up (`e12752dc`):** [Standalone harness elaboration, checker-limit investigation, and required-split 6-kernel replay](standalone-harness-proof-audit-20261125.md) records 120/126 passing standalone Lean test harnesses (6 explicit `compile_failed` diagnostics), resolves the `lean4lean` deterministic timeout on `lakeport-web` via finite `FuelConfig` bounds (raising library replay to 169/174 kernel executions and pinning all 5 remaining `nanoda_bin` stack/RSS limits), and verifies 6/6 independent kernels on both the `required_split_guards` bundle and the full 64-module `lakeport-cli` package.
+
 **Pre-release authority (2026-11-16):** [214 — unfreeze and core redesign](214-pre-release-unfreeze-plan.md) supersedes interface freezes and no-host-edit restrictions in earlier records. All interfaces remain changeable before 1.0. Historical receipts describe their original subjects; their guarantees must be re-established for redesigned implementations.
 
 CSS work targets the [broader CSS standard](css-standards-target.md), with real

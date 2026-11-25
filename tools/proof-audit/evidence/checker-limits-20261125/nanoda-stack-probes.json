@@ -1,0 +1,219 @@
+{
+  "schema": "lakeport.proof-audit.nanoda-stack-probes/1",
+  "date": "2026-11-25",
+  "source_git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "checker": "nanoda_bin",
+  "checker_sha256": "cbf13950fc4a48f635a0beceeb5ed32dd82568b870cfd081b6391c1f2cf02ba5",
+  "rss_limit_mb": 3072,
+  "num_threads": 1,
+  "permitted_axioms": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "unpermitted_axiom_hard_error": true,
+  "stack_controls_applied": [
+    "RLIMIT_STACK",
+    "RUST_MIN_STACK"
+  ],
+  "conclusion": "All 5 Nanoda checker limits are pinned as structural checker memory/stack scaling limits under the 3,072 MiB RSS cap. Nanoda heap scales ~12-14x stack depth (~870-998 MB at 64 MiB, ~1,598 MB at 128 MiB, ~3,042-3,079 MB at 256 MiB), triggering the enforced 3,072 MiB RSS cap before recursive stack exhaustion resolves. All 5 packages pass the other 5 independent kernels (leanchecker, leanchecker-paranoid, lean4lean, con-leche, con-ron). Therefore audit.py retains the 64 MiB native stack limit and 3,072 MiB RSS cap.",
+  "packages": [
+    {
+      "package": "lakeport-command-bytes",
+      "baseline_receipt": "tools/proof-audit/evidence/current-framework-ec6a2731/packages/lakeport-command-bytes.json",
+      "baseline_receipt_sha256": "140e28da920e1d02e10a6c9ab647e33651bc75abf3d6ff0fe58ebd1dee754f41",
+      "export_sha256": "915249b00c5155e6eb5fc46f89aeced1656ad30954ba282ab2d4d90f66f997a7",
+      "config_sha256": "77e83a04b5924f2ab5316fe2c6a75b12a95dd426a92eb89716671e49e1b3b845",
+      "baseline_64mib": {
+        "stack_mib": 64,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 10.346,
+        "peak_rss_mb": 875.4
+      },
+      "probes": [
+        {
+          "stack_mib": 256,
+          "status": "checker_limit_stack_overflow",
+          "rc": -6,
+          "ok": false,
+          "budget_refused": false,
+          "killed_reason": null,
+          "wall_s": 62.555,
+          "peak_rss_mb": 3047.6,
+          "stderr": "thread 'main' (1062190) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+        },
+        {
+          "stack_mib": 512,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded",
+          "wall_s": 63.556,
+          "peak_rss_mb": 3075.3,
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "package": "lakeport-data-codec",
+      "baseline_receipt": "tools/proof-audit/evidence/current-framework-ec6a2731/packages/lakeport-data-codec.json",
+      "baseline_receipt_sha256": "311375903370d81b9672f456d929075c06e41ea9002983c98dfe4e9dabd5524d",
+      "export_sha256": "b113f0e8d7c493a9e814a38acf313e2bdbce10728df78e87049bfd25b975187f",
+      "config_sha256": "00cbd63c9140868d2d20e9a42b4121351589fdcd6c2027a10f23d7e831f658d2",
+      "baseline_64mib": {
+        "stack_mib": 64,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 10.43,
+        "peak_rss_mb": 871.0
+      },
+      "probes": [
+        {
+          "stack_mib": 256,
+          "status": "checker_limit_stack_overflow",
+          "rc": -6,
+          "ok": false,
+          "budget_refused": false,
+          "killed_reason": null,
+          "wall_s": 56.292,
+          "peak_rss_mb": 3042.6,
+          "stderr": "thread 'main' (1064316) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+        },
+        {
+          "stack_mib": 512,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded",
+          "wall_s": 57.105,
+          "peak_rss_mb": 3077.4,
+          "stderr": ""
+        }
+      ],
+      "historical_128mib": {
+        "stack_mib": 128,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 26.053,
+        "peak_rss_mb": 1598.5
+      }
+    },
+    {
+      "package": "lakeport-effects",
+      "baseline_receipt": "tools/proof-audit/evidence/current-packages-e294ef71/packages/lakeport-effects.json",
+      "baseline_receipt_sha256": "1f749dcc50988d5f20a710a80f0ba945ef8e59a106cf95484581742d05683bbf",
+      "export_sha256": "50797d9879c56056767528bdb0b70ad138f4ba9d6a81e8c84f8a956e36959492",
+      "config_sha256": "dfe5d87d4c3f259fdd6068f92dbe6a50a2f99f6abd2990811b41a7e71a3413f7",
+      "baseline_64mib": {
+        "stack_mib": 64,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 18.148,
+        "peak_rss_mb": 868.8
+      },
+      "probes": [
+        {
+          "stack_mib": 256,
+          "status": "checker_limit_stack_overflow",
+          "rc": -6,
+          "ok": false,
+          "budget_refused": false,
+          "killed_reason": null,
+          "wall_s": 72.901,
+          "peak_rss_mb": 3055.0,
+          "stderr": "thread 'main' (1065843) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+        },
+        {
+          "stack_mib": 512,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded",
+          "wall_s": 83.461,
+          "peak_rss_mb": 3075.5,
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "package": "lakeport-style",
+      "baseline_receipt": "tools/proof-audit/evidence/current-framework-ec6a2731/packages/lakeport-style.json",
+      "baseline_receipt_sha256": "fcd6441b731cd0c0f8ea239e4529e300df7d0b23425f95852769002015affe22",
+      "export_sha256": "a4382b07c09ff70291c0ec7e2b9990f3ea6f12ba0edec9e0c9890355ba233684",
+      "config_sha256": "944cb83b300c7f1f989955e2bbaededbfec1e034252f444f1433a331f64f93c1",
+      "baseline_64mib": {
+        "stack_mib": 64,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 16.749,
+        "peak_rss_mb": 966.7
+      },
+      "probes": [
+        {
+          "stack_mib": 256,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded",
+          "wall_s": 77.958,
+          "peak_rss_mb": 3079.3,
+          "stderr": ""
+        },
+        {
+          "stack_mib": 512,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded",
+          "wall_s": 67.535,
+          "peak_rss_mb": 3074.3,
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "package": "lakeport-web",
+      "baseline_receipt": "tools/proof-audit/evidence/current-framework-ec6a2731/packages/lakeport-web.json",
+      "baseline_receipt_sha256": "ff6d44f246e47e851296004286953e818c69063466541de1d90494119e56fec4",
+      "export_sha256": "bcd88f8b7cf964483c0323f4754e3079d434d69d52f33ee997f7f07fadfa8d14",
+      "config_sha256": "5d9fbe2bafaa2df0ec64eb3054befb12411bc9c8342cfc79d6034f0306cc81fb",
+      "baseline_64mib": {
+        "stack_mib": 64,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 14.289,
+        "peak_rss_mb": 998.4
+      },
+      "probes": [
+        {
+          "stack_mib": 256,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded_3077MB",
+          "wall_s": 72.435,
+          "peak_rss_mb": 3078.8,
+          "stderr": ""
+        },
+        {
+          "stack_mib": 512,
+          "status": "budget_refused",
+          "rc": -15,
+          "ok": false,
+          "budget_refused": true,
+          "killed_reason": "rss_limit_3072MB_exceeded_3075MB",
+          "wall_s": 69.054,
+          "peak_rss_mb": 3075.4,
+          "stderr": ""
+        }
+      ]
+    }
+  ]
+}

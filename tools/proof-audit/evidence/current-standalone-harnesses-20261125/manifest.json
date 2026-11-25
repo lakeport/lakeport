@@ -1,0 +1,146 @@
+{
+  "schema": "lakeport.current-standalone-harnesses/1",
+  "date": "2026-11-25",
+  "source_git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "inventory_sha256": "98baa784f0470c8e82eb406e05c8a884daf774fa51595be9c7cc5403485343be",
+  "harness_audit_py_sha256": "e2c0565fb8a3480468028a0fdb9ce9f9a7c95a44240c84ac7062b8db6ae889ea",
+  "harness_plan_py_sha256": "7886ccc7ca1b4b7dfa8b4b6c74995d5f1574d3ca341bb419faa1efb379e6277b",
+  "selected": 126,
+  "completed_rows": 126,
+  "status_counts": {
+    "pass": 120,
+    "compile_failed": 6
+  },
+  "per_package_counts": {
+    "lakeport-app": {
+      "total": 12,
+      "pass": 11,
+      "compile_failed": 1
+    },
+    "lakeport-app-memo": {
+      "total": 2,
+      "pass": 2,
+      "compile_failed": 0
+    },
+    "lakeport-cli": {
+      "total": 22,
+      "pass": 21,
+      "compile_failed": 1
+    },
+    "lakeport-codec": {
+      "total": 3,
+      "pass": 3,
+      "compile_failed": 0
+    },
+    "lakeport-context": {
+      "total": 4,
+      "pass": 4,
+      "compile_failed": 0
+    },
+    "lakeport-core": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-desktop": {
+      "total": 8,
+      "pass": 8,
+      "compile_failed": 0
+    },
+    "lakeport-effects": {
+      "total": 2,
+      "pass": 2,
+      "compile_failed": 0
+    },
+    "lakeport-host": {
+      "total": 21,
+      "pass": 20,
+      "compile_failed": 1
+    },
+    "lakeport-json": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-memo": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-plugin-device-platform": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-plugin-media-device": {
+      "total": 2,
+      "pass": 2,
+      "compile_failed": 0
+    },
+    "lakeport-plugin-storage": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-plugin-transport": {
+      "total": 7,
+      "pass": 7,
+      "compile_failed": 0
+    },
+    "lakeport-primitives": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-router": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-session": {
+      "total": 2,
+      "pass": 2,
+      "compile_failed": 0
+    },
+    "lakeport-shadcn": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    },
+    "lakeport-signals": {
+      "total": 3,
+      "pass": 3,
+      "compile_failed": 0
+    },
+    "lakeport-style": {
+      "total": 4,
+      "pass": 4,
+      "compile_failed": 0
+    },
+    "lakeport-virtual": {
+      "total": 1,
+      "pass": 0,
+      "compile_failed": 1
+    },
+    "lakeport-web": {
+      "total": 24,
+      "pass": 22,
+      "compile_failed": 2
+    },
+    "lakeport-xml": {
+      "total": 1,
+      "pass": 1,
+      "compile_failed": 0
+    }
+  },
+  "max_peak_rss_mb_passing": 1603.4,
+  "max_peak_rss_mb_all": 3093.8,
+  "max_wall_s_passing": 47.455,
+  "files": {
+    "cli-provider-provenance.json": "dd9ab46a34b9205482abb0a6f9bc1a23d840c2a7a736fce8cfe56bd09443943e",
+    "failure-diagnostics.json": "9ed24e84ecaf202ac2018ec9542ca4c2ea220e2addbc4533adb880e93d6857fb",
+    "results.json": "0acf7f650efc9dc2cd7afc60673a2022a04b47ba4ec520230e420d4155ca8903",
+    "source-producers.json": "af91cab5f9ece8dc8a1168934e2a8c1a2d0a85f34133ff8baa4fb5df284d0582",
+    "summary.json": "a4ea74d53fbeb6905bb397e11d643871066d6b633c29bb0a014f8e416832da4a"
+  }
+}

@@ -1,0 +1,233 @@
+{
+  "schema": "lakeport.proof-audit.required-split-guards-summary/1",
+  "date": "2026-11-25",
+  "source_git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "bundle_receipt": "tools/proof-audit/evidence/required-split-guards-20261125/bundles/required_split_guards.json",
+  "bundle_receipt_sha256": "41209e2299690a386719d981a35df1f498713a9a9fbb7da5505e3673d7c1dc8f",
+  "cli_package_receipt": "tools/proof-audit/evidence/required-split-guards-20261125/packages/lakeport-cli.json",
+  "cli_package_receipt_sha256": "dc67248b91ae17910db62d031ea4301be2dae05ed5fa695c9d959a38627bcb54",
+  "bundle_kernels_passed": 6,
+  "bundle_kernels_total": 6,
+  "bundle_kernels": {
+    "leanchecker": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 18.958,
+      "peak_rss_mb": 165.2
+    },
+    "leanchecker-paranoid": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 28.791,
+      "peak_rss_mb": 139.0
+    },
+    "lean4lean": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 37.637,
+      "peak_rss_mb": 139.0
+    },
+    "nanoda_bin": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 13.445,
+      "peak_rss_mb": 139.0
+    },
+    "con-leche": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 27.614,
+      "peak_rss_mb": 139.0
+    },
+    "con-ron": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 11.399,
+      "peak_rss_mb": 192.6
+    }
+  },
+  "cli_package_kernels_passed": 6,
+  "cli_package_kernels_total": 6,
+  "cli_package_kernels": {
+    "leanchecker": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 25.153,
+      "peak_rss_mb": 589.4
+    },
+    "leanchecker-paranoid": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 31.265,
+      "peak_rss_mb": 614.6
+    },
+    "lean4lean": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 31.904,
+      "peak_rss_mb": 514.6
+    },
+    "nanoda_bin": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 18.858,
+      "peak_rss_mb": 256.4
+    },
+    "con-leche": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 37.79,
+      "peak_rss_mb": 501.8
+    },
+    "con-ron": {
+      "ok": true,
+      "status": "pass",
+      "rc": 0,
+      "wall_s": 16.522,
+      "peak_rss_mb": 544.4
+    }
+  },
+  "cli_module_count": 64,
+  "cli_subject_count": 640,
+  "subjects": [
+    {
+      "name": "LakeportCli.WasmSplit.admitSplitOutcome_required_failure",
+      "in_bundle_export": true,
+      "bundle_axioms": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "d613ddca1e037a0812ae85b3e766745ec13447c1e0c2521141eb9abae8b37231",
+        "type_alpha_u_sha256": "7a49164e8521d7288025fe46e2d5834f2f0b6c41d222dbf8d86d283cbfc470d4",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      },
+      "in_cli_package_export": true,
+      "cli_package_axioms": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "d613ddca1e037a0812ae85b3e766745ec13447c1e0c2521141eb9abae8b37231",
+        "type_alpha_u_sha256": "7a49164e8521d7288025fe46e2d5834f2f0b6c41d222dbf8d86d283cbfc470d4",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      }
+    },
+    {
+      "name": "LakeportCli.WasmSplit.admitSplitOutcome_required_success",
+      "in_bundle_export": true,
+      "bundle_axioms": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "0da8c190bff3a2188dce87cef187984d26925dbd70839d8e4a49ad16298a717b",
+        "type_alpha_u_sha256": "fda795bcdf6a1757ac59366ad160ce2c1760233ac5b9543925b36449b37f0281",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      },
+      "in_cli_package_export": true,
+      "cli_package_axioms": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "0da8c190bff3a2188dce87cef187984d26925dbd70839d8e4a49ad16298a717b",
+        "type_alpha_u_sha256": "fda795bcdf6a1757ac59366ad160ce2c1760233ac5b9543925b36449b37f0281",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      }
+    },
+    {
+      "name": "LakeportCli.WasmSplit.admitSplitOutcome_auto",
+      "in_bundle_export": true,
+      "bundle_axioms": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "a69010b23709aab669d1755ffa64410cbc2b69aa89b7dae8aea74dcfb190cf7e",
+        "type_alpha_u_sha256": "2a65398238ac355a78eb2ffce2f9565994c09d45f4a1e054eb0bd50ba18eccee",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      },
+      "in_cli_package_export": true,
+      "cli_package_axioms": {
+        "axioms": [
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "a69010b23709aab669d1755ffa64410cbc2b69aa89b7dae8aea74dcfb190cf7e",
+        "type_alpha_u_sha256": "2a65398238ac355a78eb2ffce2f9565994c09d45f4a1e054eb0bd50ba18eccee",
+        "level_params": [],
+        "transitive_decls": 410,
+        "used_opaques": []
+      }
+    },
+    {
+      "name": "LakeportCli.WasmSplit.makeSplitStartupDescriptor_rejects_bad_digest",
+      "in_bundle_export": true,
+      "bundle_axioms": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "2a58fca0a245486cf98cee54626458b1198a91ae25c6db1888a41a88a834161a",
+        "type_alpha_u_sha256": "da109a3c35a18e00d49fd4448c7219311c7a0941d4a71307eb93145f4604edd6",
+        "level_params": [],
+        "transitive_decls": 5245,
+        "used_opaques": [
+          "Lean.Json.Parser.anyCore",
+          "Lean.opaqueId",
+          "String.Internal.append",
+          "String.Internal.length",
+          "String.Internal.pushn",
+          "_private.Init.Data.Format.Basic.0.Std.Format.be",
+          "_private.Lean.Data.Json.Basic.0.Lean.Json.beq'"
+        ]
+      },
+      "in_cli_package_export": true,
+      "cli_package_axioms": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "extra_axioms": [],
+        "type_sha256": "2a58fca0a245486cf98cee54626458b1198a91ae25c6db1888a41a88a834161a",
+        "type_alpha_u_sha256": "da109a3c35a18e00d49fd4448c7219311c7a0941d4a71307eb93145f4604edd6",
+        "level_params": [],
+        "transitive_decls": 5245,
+        "used_opaques": [
+          "Lean.Json.Parser.anyCore",
+          "Lean.opaqueId",
+          "String.Internal.append",
+          "String.Internal.length",
+          "String.Internal.pushn",
+          "_private.Init.Data.Format.Basic.0.Std.Format.be",
+          "_private.Lean.Data.Json.Basic.0.Lean.Json.beq'"
+        ]
+      }
+    }
+  ]
+}

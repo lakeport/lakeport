@@ -138,7 +138,7 @@ theorem baseTable_live (epoch : Nat) : BaseLive (baseTable epoch) := by
   have all : bindings.all (fun b => b.handle.moduleEpoch == 0 && b.handle.namespaceId == 7) = true := by decide
   have metadata := List.all_eq_true.mp all original originalMem
   simp only [Bool.and_eq_true, beq_iff_eq] at metadata
-  refine ⟨rfl,metadata.1,metadata.2,?_,by simp [baseTable,Live]⟩
+  refine ⟨rfl,metadata.1,metadata.2,?_,by simp [baseTable]⟩
   exact List.mem_map.mpr ⟨_,List.mem_map.mpr ⟨original,originalMem,rfl⟩,rfl⟩
 
 theorem reconcile_roots_live (state : Canonical schema) (wf : TableWF state.table)
@@ -171,12 +171,14 @@ theorem stage_roots_live (state : Canonical schema) (wf : SchemaWF schema state)
     · contradiction
     · rename_i table reconciled
       have live := reconcile_roots_live state (graph_table_wf state wf.2.1) wf.1 ready _ table reconciled
+      dsimp only at done
       split at done
       · try dsimp only at done
         split at done
         · contradiction
         · cases done
-          exact live
+          intro b member
+          exact (live_prune_iff table b.handle).mpr (live b member)
       · contradiction
 
 theorem stage_projection (state : Canonical schema) (event : AppSlice.Event) (step : Nat)
@@ -187,7 +189,8 @@ theorem stage_projection (state : Canonical schema) (event : AppSlice.Event) (st
   · contradiction
   · split at done
     · contradiction
-    · split at done
+    · dsimp only at done
+      split at done
       · try dsimp only at done
         split at done
         · contradiction

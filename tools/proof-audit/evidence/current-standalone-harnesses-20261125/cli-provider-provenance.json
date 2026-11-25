@@ -1,0 +1,28 @@
+{
+  "command": [
+    "node",
+    "/home/ubuntu/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/worktrees/710b08a9-7f1e-4135-8324-8c5890a14038/subagent-Standalone-Harnesses---6-Kernel-Engineer-self-8c692d88-lakeport/packages/lakeport-cli/tests/check_initializer_cli_receipt.mjs",
+    "/home/ubuntu/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/worktrees/710b08a9-7f1e-4135-8324-8c5890a14038/subagent-Standalone-Harnesses---6-Kernel-Engineer-self-8c692d88-lakeport",
+    "/home/ubuntu/.cache/lakeport/tasks/wave2-integration-20261125/cli-out/lakeport",
+    "/home/ubuntu/.cache/lakeport/tasks/wave2-integration-20261125/cli-out/observed-cli-receipt.json",
+    "/home/ubuntu/.cache/lakeport/tasks/wave2-integration-20261125/toolchain-221.json",
+    "/home/ubuntu/.cache/lakeport/tasks/wave2-integration-20261125/cli-build/build-objects-receipt.json"
+  ],
+  "result": {
+    "rc": 0,
+    "ok": true,
+    "killed_reason": null,
+    "budget_refused": false,
+    "lock_busy": false,
+    "wall_s": 4.116,
+    "peak_rss_mb": 150.6,
+    "rss_limit_mb": 3072,
+    "rss_scope": "observed_owned_descendants_with_pid_start_identity",
+    "observed_owned_processes": 2,
+    "rss_observation_error": null,
+    "preserve_stack_limit": false,
+    "resource_guard_checked_after_exit": true,
+    "stdout": "{\"ok\":true,\"errors\":[],\"sourceBindingMode\":\"exact-input-closure-reuse\",\"runtimeAssetBindingMode\":\"exact-match\",\"runtimeAssetsDrift\":false,\"cliSha256\":\"17ac615a4558735fe139d709e56e9c0548258707ff831baa889a0ba6acaf4692\",\"sourceSha\":\"e12752dcaaa2c37da0639f2a4b633e4ba163fa80\",\"inputClosureSha256\":\"b7a14dcb330e298f10a18e3abb984c41e8a88e130d989fe9fa957884632a7752\",\"receiptSha256\":\"fe2d2ca0bf21f642577f8292975b595f0476e518101c84890fa5a35cd552955f\"}\n",
+    "stderr": ""
+  }
+}

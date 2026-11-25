@@ -1,0 +1,117 @@
+{
+  "schema": "lakeport.proof-audit.lean4lean-fuel-resolution/1",
+  "date": "2026-11-25",
+  "source_git_head": "e12752dcaaa2c37da0639f2a4b633e4ba163fa80",
+  "package": "lakeport-web",
+  "checker": "lean4lean",
+  "checker_sha256": "baaec030a70c78562ced2c75866ab0d2410e81ce680b835179ed16570ad5ef97",
+  "cli_config_discovery": {
+    "probe_diagnostic": "uncaught exception: in --config:foo=1: unknown field 'foo' in config JSON (valid: [etaExpand, inductiveFuel, lazyDelta, recDepth, whnf, whnfEager])",
+    "valid_fields": [
+      "etaExpand",
+      "inductiveFuel",
+      "lazyDelta",
+      "recDepth",
+      "whnf",
+      "whnfEager"
+    ],
+    "wired_audit_py_fuel_config": {
+      "whnf": 1000000,
+      "whnfEager": 1000000,
+      "lazyDelta": 1000000,
+      "etaExpand": 100000,
+      "recDepth": 100000,
+      "inductiveFuel": 100000
+    },
+    "soundness_note": "FuelConfig bounds are finite reduction-step budgets only; no soundness check, axiom restriction, or kernel invariant is weakened."
+  },
+  "before_historical": {
+    "receipt": "tools/proof-audit/evidence/current-framework-ec6a2731/packages/lakeport-web.json",
+    "receipt_sha256": "ff6d44f246e47e851296004286953e818c69063466541de1d90494119e56fec4",
+    "kernels_passed": 4,
+    "kernels_total": 6,
+    "lean4lean": {
+      "ok": false,
+      "status": "checker_limit_deterministic_timeout",
+      "rc": 1,
+      "killed_reason": null,
+      "budget_refused": false,
+      "wall_s": 48.069,
+      "peak_rss_mb": 443.0,
+      "binary": "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/lean4lean",
+      "binary_sha256": "baaec030a70c78562ced2c75866ab0d2410e81ce680b835179ed16570ad5ef97",
+      "cmd": [
+        "/home/ubuntu/shm-offload-20261110/lakeport-contract-toolchain-ubuntu/lean-4.35.0-linux/bin/lean4lean",
+        "--import",
+        "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/exports/pkg_lakeport_web.ndjson"
+      ],
+      "log_path": "/home/ubuntu/.cache/lakeport/tasks/current-package-proof-replay-20261124/batch-v1/cache/logs/pkg_lakeport_web_lean4lean.log",
+      "stdout": "[anonymous]:thmDecl Lakeport.Web.Wire2.Reply2.Structural.metadata_roundtrip: lean4lean took 1400",
+      "stderr": "uncaught exception: at Lakeport.Web.Wire2.Reply2.Structural.op_tag: (kernel) deterministic timeout"
+    }
+  },
+  "standalone_probe": {
+    "status": "pass",
+    "wall_s": 98.445,
+    "peak_rss_mb": 271.4,
+    "declarations_checked": 15228,
+    "slowest_declaration": "Lakeport.Web.Wire2.Reply2.Structural.op_tag (3940 ms)",
+    "stdout": "[anonymous]:thmDecl _private.Init.Data.Array.Extract.0.Array.extract_append._proof_1_1: lean4lean took 1458\n[anonymous]:thmDecl _private.Init.Data.Array.Extract.0.Array.extract_append._proof_1_4: lean4lean took 1068\n[anonymous]:thmDecl Lakeport.Web.Wire2.Reply2.Structural.metadata_roundtrip: lean4lean took 1648\n[anonymous]:thmDecl Lakeport.Web.Wire2.Reply2.Structural.op_tag: lean4lean took 3940\nchecked 15228 declarations\n"
+  },
+  "after_audit_py_rerun": {
+    "receipt": "tools/proof-audit/evidence/checker-limits-20261125/packages/lakeport-web.json",
+    "receipt_sha256": "95125e39ade03bdee734e3619e6b51cbfd5746f442fa76335619cc071d1c8105",
+    "kernels_passed": 5,
+    "kernels_total": 6,
+    "kernels": {
+      "leanchecker": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "wall_s": 47.872,
+        "peak_rss_mb": 511.0,
+        "killed_reason": null
+      },
+      "leanchecker-paranoid": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "wall_s": 69.266,
+        "peak_rss_mb": 517.5,
+        "killed_reason": null
+      },
+      "lean4lean": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "wall_s": 94.368,
+        "peak_rss_mb": 425.6,
+        "killed_reason": null
+      },
+      "nanoda_bin": {
+        "ok": false,
+        "status": "checker_limit_stack_overflow",
+        "rc": -6,
+        "wall_s": 33.663,
+        "peak_rss_mb": 998.1,
+        "killed_reason": null
+      },
+      "con-leche": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "wall_s": 94.807,
+        "peak_rss_mb": 527.3,
+        "killed_reason": null
+      },
+      "con-ron": {
+        "ok": true,
+        "status": "pass",
+        "rc": 0,
+        "wall_s": 78.186,
+        "peak_rss_mb": 732.9,
+        "killed_reason": null
+      }
+    }
+  }
+}

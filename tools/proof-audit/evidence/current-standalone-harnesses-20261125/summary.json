@@ -1,0 +1,41 @@
+{
+  "selected": 126,
+  "completed_rows": 126,
+  "complete": true,
+  "ok": false,
+  "plan_only": false,
+  "jobs": 3,
+  "resumed": true,
+  "status_counts": {
+    "pass": 120,
+    "compile_failed": 6
+  },
+  "scope": "Lean elaboration, not native main or six-kernel replay",
+  "resources": {
+    "mem_available_gib": 46.55097579956055,
+    "disk_free_gib": 93.06812286376953,
+    "cgroup_headroom_gib": 25.69686508178711,
+    "cgroup_effective_headroom_gib": 39.217369079589844,
+    "cgroup_anon_gib": 4.3125152587890625,
+    "cgroup_oom_kill": 11,
+    "cgroup_oom_kill_by_path": {
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-acp-ba2f5729.scope": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice": 0,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service": 11,
+      "/sys/fs/cgroup/user.slice/user-1000.slice": 11,
+      "/sys/fs/cgroup/user.slice": 11
+    },
+    "cgroup_finite_limits": [
+      {
+        "path": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice",
+        "headroom_bytes": 27591798784,
+        "inactive_file_bytes": 14517530624,
+        "anon_bytes": 4630528000
+      }
+    ],
+    "cgroup_membership": "/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/app-t3code-agents.slice/app-t3code-agents-21192dc5d59b.slice/t3code-acp-ba2f5729.scope"
+  }
+}
