@@ -632,6 +632,140 @@ class AppleArchiveVerifierTests(unittest.TestCase):
         self.assertNotEqual(res_shm.returncode, 0)
         self.assertIn("/dev/shm", res_shm.stderr)
 
+    def test_expected_fw_archive_raw_cross_host_offline_replay_and_symlink_immunity(self) -> None:
+        import contextlib
+        import io
+
+        exe = self.tmp / "AppleAppKitHybridConformance"
+        exe.write_bytes(make_macho64_bytes(filetype=av.MH_EXECUTE, platform_id=av.PLATFORM_MACOS))
+        syms_text = "\n".join(
+            f"0000000100001000 T {s}"
+            for s in (av.REQUIRED_BASE_SYMBOLS + av.REQUIRED_INDEXED_RENDERER_SYMBOLS)
+        )
+        syms_file = self.tmp / "symbols.txt"
+        syms_file.write_text(syms_text + "\n")
+        disasm_file = self.tmp / "disasm.txt"
+        disasm_file.write_text(
+            "_lakeport_step:\n"
+            "  0000000100001000\tjmp\t_l_LakeportStyle_StyledApp_step___redArg\n"
+            "_l_Lakeport_Host_Renderer_emitPresented___redArg:\n"
+            "  0000000100002000\tcallq\t_l_Lakeport_Host_Renderer_Complete_emit\n"
+            "_l_Lakeport_Host_Renderer_Complete_emit:\n"
+            "  0000000100003000\tcallq\t_l_Lakeport_Host_Renderer_Complete_emitFastCore\n"
+            "  0000000100003010\tcallq\t_l_Lakeport_Host_Renderer_placeFast\n"
+            "_l_Lakeport_Host_Renderer_Complete_emitFastCore:\n"
+            "  0000000100004000\tcallq\t_l_Lakeport_Host_Renderer_indexForest\n"
+            "  0000000100004010\tcallq\t_l_Lakeport_Host_Renderer_trimCheckedIndexed\n"
+            "  0000000100004020\tcallq\t_l_Lakeport_Host_Renderer_updatePropsIndexed\n"
+            "  0000000100004030\tcallq\t_l_Lakeport_Host_Renderer_Complete_setKeptCheckedRev\n"
+        )
+
+        # 1. Cross-host offline CLI replay with exact raw macOS path
+        remote_raw = "/Users/russell/lakeport-tasks/apple-current221-ssh-20261125/fw-macos-221/fw-macos-221.a"
+        remote_map = self.tmp / "remote.map"
+        remote_map.write_text(
+            "# Object files:\n"
+            f"[  1] {remote_raw}(LakeportHost.Renderer.CompleteDiff.o)\n"
+            "# Symbols:\n"
+            + "\n".join(f"0x1000 0x10 [  1] {s}" for s in av.REQUIRED_INDEXED_RENDERER_SYMBOLS)
+            + "\n"
+        )
+        json_out = self.tmp / "offline-proof.json"
+        stdout_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            rc = av.main([
+                "verify-linked-binary",
+                "--binary", str(exe),
+                "--platform", "macos",
+                "--label", "appkit",
+                "--link-map", str(remote_map),
+                "--expected-fw-archive-raw", remote_raw,
+                "--symbols-file", str(syms_file),
+                "--disasm-file", str(disasm_file),
+                "--json-out", str(json_out),
+            ])
+        self.assertEqual(rc, 0)
+        proof = json.loads(json_out.read_text())
+        self.assertEqual(proof["expected_fw_archive"], remote_raw)
+        self.assertEqual(proof["expected_fw_archive_match_mode"], "raw")
+        self.assertTrue(proof["callchain"]["verified"])
+
+        # 2. Local symlink aliasing must NOT cause a false pass in raw mode
+        real_dir = self.tmp / "real_dir"
+        real_dir.mkdir()
+        real_fw = real_dir / "fw-macos-221.a"
+        real_fw.write_bytes(b"placeholder")
+        alias_dir = self.tmp / "alias_dir"
+        alias_dir.symlink_to(real_dir)
+        alias_fw = alias_dir / "fw-macos-221.a"
+        local_map = self.tmp / "local.map"
+        local_map.write_text(
+            "# Object files:\n"
+            f"[  1] {real_fw.resolve()}(LakeportHost.Renderer.CompleteDiff.o)\n"
+            "# Symbols:\n"
+            + "\n".join(f"0x1000 0x10 [  1] {s}" for s in av.REQUIRED_INDEXED_RENDERER_SYMBOLS)
+            + "\n"
+        )
+        # Same-host resolved mode accepts symlinked local path
+        same_host = av.verify_linked_binary(
+            binary_path=exe,
+            platform="macos",
+            label="appkit",
+            link_map_path=local_map,
+            expected_fw_archive=alias_fw,
+            symbols_text=syms_text,
+        )
+        self.assertEqual(same_host["expected_fw_archive_match_mode"], "resolved")
+        # Raw mode refuses aliased path because literal ld64 map path differs
+        with self.assertRaises(av.VerificationError):
+            av.verify_linked_binary(
+                binary_path=exe,
+                platform="macos",
+                label="appkit",
+                link_map_path=local_map,
+                expected_fw_archive_raw=str(alias_fw),
+                symbols_text=syms_text,
+            )
+
+        # 3. Non-canonical, relative, root, or ambiguous raw archive inputs are refused
+        for bad_raw in (
+            "",
+            "/",
+            "fw-macos-221.a",
+            "./fw-macos-221.a",
+            "/Users/russell/../other/fw-macos-221.a",
+            "/Users/russell/./fw-macos-221.a",
+            "/Users/russell//fw-macos-221.a",
+            "/Users/russell/fw-macos-221.a/",
+        ):
+            with self.subTest(bad_raw=bad_raw), self.assertRaises(av.VerificationError):
+                av.verify_linked_binary(
+                    binary_path=exe,
+                    platform="macos",
+                    label="appkit",
+                    link_map_path=remote_map,
+                    expected_fw_archive_raw=bad_raw,
+                    symbols_text=syms_text,
+                )
+        with self.assertRaises(av.VerificationError):
+            av.verify_linked_binary(
+                binary_path=exe,
+                platform="macos",
+                label="appkit",
+                link_map_path=remote_map,
+                symbols_text=syms_text,
+            )
+        with self.assertRaises(av.VerificationError):
+            av.verify_linked_binary(
+                binary_path=exe,
+                platform="macos",
+                label="appkit",
+                link_map_path=remote_map,
+                expected_fw_archive=real_fw,
+                expected_fw_archive_raw=remote_raw,
+                symbols_text=syms_text,
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
