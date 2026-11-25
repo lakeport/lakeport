@@ -703,7 +703,6 @@ theorem admitSplitPlan_sound_disjoint (plan : SplitPlanSpec) (f : Nat)
   have h2 := and_eq_true_right h1
   have hdisj := and_eq_true_left h2
   have hf := listAll_mem hdisj hdef
-  dsimp at hf
   cases hmem : natListMem f plan.initReachable with
   | false => rfl
   | true =>
@@ -759,7 +758,6 @@ theorem admitSplitPlan_sound_placeholder_safe (plan : SplitPlanSpec) (f : Nat)
       | true =>
         have heq : f = y := beq_iff_eq.mp hfy
         rw [heq]
-        dsimp at hy
         cases hiy : natListMem y plan.initReachable with
         | false => rfl
         | true =>

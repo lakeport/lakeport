@@ -43,7 +43,10 @@ export function admitSplitManifest(value, base) {
     deferred.placeholder_namespace === 'lakeport_placeholders' &&
     deferred.import_namespace === 'lakeport_primary' && deferred.export_prefix === 'lp_split_' &&
     Number.isSafeInteger(deferred.placeholder_count) && deferred.placeholder_count > 0 &&
-    deferred.placeholder_count <= 65536 && deferred.split_function_count === deferred.placeholder_count &&
+    deferred.placeholder_count <= 65536 &&
+    Number.isSafeInteger(deferred.split_function_count) &&
+    deferred.split_function_count >= deferred.placeholder_count &&
+    deferred.split_function_count <= 65536 &&
     SHA.test(deferred.placeholder_map_sha256), 'invalid secondary partition contract');
   const core = chunk(value.core_chunk, base), secondary = chunk(deferred, base);
   const mapUrl = assetUrl(deferred.placeholder_map, base);
