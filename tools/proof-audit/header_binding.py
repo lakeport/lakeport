@@ -1,7 +1,9 @@
-"""Pure admission for planned official-header/compiled-import metadata.
+"""Pure JSON/metadata admission for official-header and compiled-import bindings.
 
-No Lean parser is implemented here. Integration with a compiled reporter remains
-in the separate uncompiled preparation patch until its acceptance wave.
+No Lean parser is implemented in Python. `audit.py` invokes the compiled Lean
+4.35.0 `inspect_module --headers` (`Lean.Parser.parseHeader`) and declaration
+inspector (`ModuleData.isModule` / `ModuleData.imports`) and passes their output
+through these fail-closed admission checks.
 """
 from __future__ import annotations
 

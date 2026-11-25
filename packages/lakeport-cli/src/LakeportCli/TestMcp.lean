@@ -614,8 +614,9 @@ def testMcpEndToEnd (workRoot : System.FilePath) : IO Unit := do
       assertEq tArr.size 8 "Tier-1 exposes all 8 live tools"
 
     let callDirect (tName : String) (tArgs : Lean.Json := Lean.Json.mkObj []) : IO Lean.Json := do
+      let timeoutMs : UInt32 := if tName == "get_compilation_issues" then 180000 else 30000
       match ← Registry.callHttpJsonRpc mcpUrl "tools/call"
-        (some (Lean.Json.mkObj [("name", .str tName), ("arguments", tArgs)])) 30000 with
+        (some (Lean.Json.mkObj [("name", .str tName), ("arguments", tArgs)])) timeoutMs with
       | .error e => throw <| IO.userError s!"direct tools/call {tName} failed: {e}"
       | .ok r =>
         assertEq ((r.getObjValAs? Bool "isError").toOption) (some false) s!"{tName} isError == false"

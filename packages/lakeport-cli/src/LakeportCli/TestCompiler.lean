@@ -1668,6 +1668,7 @@ private def testPluginWebStaging (workRoot : System.FilePath) : IO Unit := do
   assertCond rejected "web staging must not publish symlink targets"
 
 private def testTransportsMediaPluginsNodeSuite : IO Unit := do
+  let _ ← Toolchain.ensureInputs
   let testFile := Toolchain.cliDir / "tests/transports_media_plugins.test.mjs"
   let res ← IO.Process.output {
     cmd := "bash"
@@ -1680,6 +1681,7 @@ private def testTransportsMediaPluginsNodeSuite : IO Unit := do
 /-! ## 4. HMR Replay, Host Effects, and Current Runtime Boundary Tests -/
 
 private def testHmrAndEffectsNodeSuite : IO Unit := do
+  let _ ← Toolchain.ensureInputs
   let hmrTest := Toolchain.cliDir / "tests/hmr_effects.test.mjs"
   assertCond (← hmrTest.pathExists) s!"missing {hmrTest}"
   let envVars ← Toolchain.buildEnv
@@ -1697,6 +1699,7 @@ pre-hydration edit replay, zero-JS static-only pages, SVG namespace rendering an
 Real-Wasm cases build a current task-local Workspace SPA distribution unless
 LAKEPORT_SSG_REAL_DIST explicitly selects one. Build failure is never skipped. -/
 private def testSsgSvgReleaseNodeSuite : IO Unit := do
+  let _ ← Toolchain.ensureInputs
   let ssgTest := Toolchain.cliDir / "tests/ssg_svg_release.test.mjs"
   assertCond (← ssgTest.pathExists) s!"missing {ssgTest}"
   let mut envVars ← Toolchain.buildEnv
@@ -2088,7 +2091,7 @@ private def testSchedulerBudgetSettlingAndLocks (workRoot : System.FilePath) : I
       failFlock.toString "/usr/bin/timeout" (pure ())
     pure false
   catch e =>
-    pure (containsSub e.toString "could not acquire compile locks")
+    pure (containsSub e.toString "compile locks busy or holder failed")
   assertCond flockFailedCleanly "withCompileLocksUsing returns clean error when flock helper fails"
 
   -- 6. `Build.matchRuntimeClosureSdkModules`: source + .olean + archive + transitive dependency validation.

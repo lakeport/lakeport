@@ -116,13 +116,22 @@ without modifying the borrow source.
 
 Legacy metadata is a cache miss, not automatically upgraded by hashing old
 objects. Use a new writable cache and evidence directory for the next compiled
-wave; retain historical caches read-only. Ten synthetic cache groups and the
-existing command/resource groups pass (25 tests total) without invoking Lean or
-acquiring shared locks (`python3 -B -m unittest discover -s tools/proof-audit -p 'test_*.py'`).
-Actual Lean split-module cold/warm/rebuild acceptance remains pending. See the
-[cache review](../../docs/implementation/proof-audit-companion-cache-admission.md)
-and the [independent review](../../docs/implementation/python-evidence-cache-independent-review.md).
-The separate header-scanner/source-closure finding remains open.
+wave; retain historical caches read-only. All 61 proof-audit Python unit tests
+(`python3 -B -m unittest discover -s tools/proof-audit -p 'test_*.py'`) pass
+without invoking Lean or acquiring shared locks. Official-header source binding
+(`inspect_module --headers` via `Lean.Parser.parseHeader`, compiled
+`ModuleData.isModule`/`ModuleData.imports` comparison, split-module cold/warm/rebuild,
+stale-cache invalidation, and ambient missing-import refusal) is applied in
+`inspect_module.lean`, `audit.py`, and `header_binding.py`, and compiled-verified
+under pinned Lean `4.35.0` (834 repository library modules bound with 0 diffs vs
+`inventory.py`, 8/8 differential valid cases catching approximate-scanner bugs,
+4/4 malformed/ambiguous header refusals, and compiled E2E stale-cache/mismatch
+refusals). `inventory.py` intentionally keeps its zero-compiler line scanner for
+fast static pre-check statistics, which `audit.py._bind_official_headers()`
+unconditionally replaces before any build key or compilation runs. See the
+[cache review](../../docs/implementation/proof-audit-companion-cache-admission.md),
+the [independent review](../../docs/implementation/python-evidence-cache-independent-review.md),
+and the [official-header repair record](../../docs/implementation/proof-audit-official-header-repair-preparation.md).
 
 ### Indexed renderer replay selector
 
@@ -137,11 +146,11 @@ an export subject mismatch fail closed. `--kernels none` explicitly skips
 independent replay; it does not establish a six-kernel result.
 
 Use a fresh inventory/cache/evidence directory for changed sources and the
-current module-cache schema. The official-header source-binding repair remains
-an unapplied compiled-wave requirement; the Python selector does not close that
-separate admission finding. Existing historical receipts are not refreshed by
-adding a command selector. C/Wasm code generation, the tail-recursion stress
-harness, benchmarks and host conformance remain separate runtime gates.
+current module-cache schema. Official-header source binding is applied and
+compiled-verified in `audit.py` / `inspect_module.lean`; existing historical
+receipts are not refreshed by adding a command selector. C/Wasm code generation,
+the tail-recursion stress harness, benchmarks and host conformance remain
+separate runtime gates.
 
 ### Initializer semantics replay selector
 

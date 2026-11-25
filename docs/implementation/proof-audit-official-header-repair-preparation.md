@@ -1,8 +1,18 @@
-# Official header source-binding repair preparation
+# Official header source-binding repair preparation and compiled verification
+
+> **Current status (applied & compiled-verified):** The reconciled official-header
+> source-binding patch was applied to `tools/proof-audit/inspect_module.lean`,
+> `tools/proof-audit/audit.py`, `tools/proof-audit/header_binding.py`, and
+> `tools/proof-audit/test_header_binding.py` in commit `058e6ae0`, and completed
+> compiled Lean `4.35.0` verification on 25 November 2026 (see the
+> [Compiled verification record](#compiled-verification-record) below). The
+> original pre-application preparation notes are retained verbatim below for
+> provenance.
 
 This prepares the [header-scanner finding](proof-audit-header-source-binding-review.md)
-for a later compiler wave. The live auditor still uses its existing scanner;
-no Lean integration patch is applied or committed here.
+for a later compiler wave. *(Historical note: at the time of preparation, the
+live auditor still used its existing scanner and no Lean integration patch was
+committed yet.)*
 
 The separate disk-backed patch is
 `/home/ubuntu/.cache/lakeport/tasks/polish-orchestration-ixh7p28u/proof-header-repair-prep/official-header-source-binding.patch`,
@@ -71,3 +81,47 @@ tests exercise graph replacement, missing-row refusal and source-mutation
 refusal without launching an inspector or acquiring real locks. The full parent
 Python suites pass 30 proof-audit groups and 10 renderer-runner groups. These
 results do not compile the new Lean reporter or close any logical/runtime gate.
+
+## Compiled verification record
+
+Applied in `058e6ae0` and compiled-verified under pinned Lean `4.35.0`
+(`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, `bin/lean` SHA-256
+`bf8d54e4714cc4b03d3f6bb34c83b7202b87e49c8bfcbff6895c085bb90ceb38`) on 25
+November 2026 under canonical nonblocking locks (`pure-compile.lock` ->
+`lean-build.lock`) and disk-backed scratch
+`/home/ubuntu/.cache/lakeport/tasks/wave1-subagent-d/proof-header-verify/`:
+
+- **Python unit suite (`tools/proof-audit/`):** 61/61 tests PASS
+  (`python3 -B -m unittest discover -s tools/proof-audit -p 'test_*.py' -v`).
+- **Native inspector build:** `tools/proof-audit/inspect_module.lean`
+  (`4f62ca17f5f1831f02068947e235f34846d5d6bb393e62502928ef2bd678f032`) compiled
+  and linked to `inspect_module`
+  (`cc6134635c7a288e2ada7e962702b854e4c3fec1dabac663d46361fcce9b5942`), bound by
+  `inspect_module.meta.json`.
+- **Repo-wide `--headers` binding:** All 834 inventoried library modules bound
+  in bounded chunks of 80 (1 split module, 0 diffs vs `inventory.py`'s
+  zero-compiler pre-check scanner). `inventory.py` intentionally keeps its
+  zero-compiler line scanner for fast static pre-check statistics, while
+  `audit.py._bind_official_headers()` unconditionally replaces those fields with
+  compiled official headers before any cache key or compilation runs.
+- **Real repository module compile + inspect:** `LakeportCli.Build.LeanScheduler`
+  compiled (35.393s cold / 0.0s warm cache) and inspected (`270` theorems,
+  `is_split_module: false`, compiled `ModuleData.imports` admitted via
+  `admit_inspected_modules`).
+- **Compiled header differential:** 8/8 valid cases passed (catching all 5
+  approximate-scanner bugs: newline after `import`, newline after `public`,
+  guillemet `«DepA»`, inline `import DepA def fake := 1`, Unicode `Sub.Dep_α`);
+  4/4 invalid/ambiguous cases refused (malformed `import\n`, quoted dot `«A.B»`,
+  quoted slash `«A/B»`, quoted backslash `«A\B»`), plus invalid `public meta import all`
+  syntax rejected by `Lean.Parser.parseHeader`.
+- **Compiled E2E stale-cache, split-module & refusal checks:** Cold/warm build
+  and dependency-edit cache invalidation passed for both non-split newline-import
+  (`ConsumerNewline` -> `DepA`) and split-module (`SplitUser` -> `SplitDep`, all
+  5 companion artifacts `ir`, `ir.sig`, `olean`, `olean.private`, `olean.server`).
+  An ambient unindexed `Ambient.olean` placed in `olean_dir` was refused
+  (`Unaccounted header dependency: BadImporter imports Ambient`). Post-compile
+  `admit_inspected_modules` refused both repository-import mismatch and
+  `is_split_module` flag mismatch via `HeaderBindingError`.
+- **Verification receipt:**
+  `/home/ubuntu/.cache/lakeport/tasks/wave1-subagent-d/proof-header-verify/verification-receipt.json`,
+  SHA-256 `1d30eb98236e95b96116aa9d8dbab7a4d7864f92224bc66eb240532545d27c2d`.
