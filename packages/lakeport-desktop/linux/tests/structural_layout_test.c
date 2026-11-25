@@ -82,6 +82,8 @@ int main(int argc,char **argv) {
     if(measurer){hidden_and_contents(measurer);if(argc>1)actual_pseudo_binary(measurer,argv[1]);lp_measurer_destroy(measurer);}
 #ifdef _WIN32
     CoUninitialize();
+#else
+    lp_native_text_shutdown();
 #endif
     printf("1..%d\n",checks);return failures?1:0;
 }

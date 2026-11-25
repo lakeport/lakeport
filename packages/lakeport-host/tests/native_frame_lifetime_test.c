@@ -305,6 +305,9 @@ int main(int argc,char **argv){
   float dx=0,dy=0;lp_styled_doc_sticky_offset(n,&dx,&dy);assert(f->sticky_dx==dx&&f->sticky_dy==dy);
   assert(f->has_placeholder_typography==(n->placeholder_style!=NULL));
  }
+ /* Fault-injection checks below intentionally resubmit identical requests to verify
+  * callback/clone/allocation failure preservation on full builds. */
+ lp_native_engine_set_fast_path(engine,false);
  unsigned build_calls=a.calls;LpNativeFrame *same=slot;
  LpNativePaintFacts before=slot->doc.root->paint_facts;
  a.fail_call=a.calls+build_calls;

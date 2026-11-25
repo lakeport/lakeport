@@ -56,12 +56,14 @@ static LpNativeStatus pango_metrics(void *, const LpNativeFontRequest *, LpNativ
 static LpNativeStatus pango_measure(void *, const LpNativeTextRequest *, LpNativeShapedText *, LpNativeError *);
 static atomic_uint_fast64_t environment_ids=1;
 static atomic_size_t lp_pango_live_providers = 0;
+static atomic_bool lp_fc_initialized = false;
 static atomic_bool lp_fc_finalized = false;
 static pthread_once_t lp_fc_init_once = PTHREAD_ONCE_INIT;
 static bool has_font_ext(const char *);
 
 static void lp_pango_fc_atexit(void) {
     if (atomic_load_explicit(&lp_pango_live_providers, memory_order_acquire) != 0) return;
+    if (!atomic_load_explicit(&lp_fc_initialized, memory_order_acquire)) return;
     if (!atomic_exchange_explicit(&lp_fc_finalized, true, memory_order_acq_rel)) {
         const char *skip = getenv("LP_SKIP_FC_FINI");
         if (!skip || !*skip || strcmp(skip, "0") == 0) {
@@ -72,11 +74,18 @@ static void lp_pango_fc_atexit(void) {
 
 static void lp_pango_fc_init_once(void) {
     (void)FcInit();
+    atomic_store_explicit(&lp_fc_initialized, true, memory_order_release);
     atexit(lp_pango_fc_atexit);
 }
 
 void lp_pango_global_shutdown(void) {
     lp_pango_fc_atexit();
+}
+
+void lp_native_text_shutdown(void) {
+    if (atomic_load_explicit(&lp_pango_live_providers, memory_order_acquire) != 0) return;
+    cairo_debug_reset_static_data();
+    lp_pango_global_shutdown();
 }
 
 static void pango_clear_font_faces(struct PangoProvider *p) {

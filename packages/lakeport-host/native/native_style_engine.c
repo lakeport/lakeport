@@ -8,8 +8,195 @@
 #include <math.h>
 #include <string.h>
 #include <limits.h>
-struct LpNativeEngine { atomic_uint refs; atomic_bool building; LpNativeHostCallbacks callbacks; };
-struct LpNativeStylesheet { atomic_uint refs; LpCssStylesheet sheet; };
+#include <time.h>
+
+static uint64_t lp_now_ns(void) {
+#if defined(CLOCK_MONOTONIC)
+ struct timespec ts;
+ if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+  return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+ }
+ return 0;
+#elif defined(TIME_UTC)
+ struct timespec ts;
+ if (timespec_get(&ts, TIME_UTC) == TIME_UTC) {
+  return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+ }
+ return 0;
+#else
+ return 0;
+#endif
+}
+
+static bool float_bits_eq(float a, float b) {
+ uint32_t ua = 0, ub = 0;
+ memcpy(&ua, &a, sizeof(ua));
+ memcpy(&ub, &b, sizeof(ub));
+ return ua == ub;
+}
+
+static atomic_uint_fast64_t g_lp_sheet_id_seq = 1;
+static atomic_uint_fast64_t g_lp_frame_id_seq = 1;
+
+typedef struct {
+ bool valid;
+ uint64_t frame_id;
+ LpEpoch epoch;
+ uint64_t mirror_revision;
+ uint32_t mirror_generation;
+ size_t mirror_count;
+ size_t mirror_root_count;
+ size_t mirror_router_count;
+ const void *mirror_buckets;
+ const void *mirror_root_ids;
+ const LpNativeStylesheet *sheet;
+ uint64_t sheet_id;
+ LpViewport viewport;
+ uint32_t viewport_media_env;
+ int64_t built_hover_id;
+ int64_t last_hover_id;
+ int64_t active_id;
+ int64_t focus_id;
+ int64_t dragging_id;
+ int64_t drop_over_id;
+ uint8_t root_directionality;
+ int64_t *checked_ids;
+ size_t checked_count;
+ size_t checked_cap;
+ LpScrollState *scrolls;
+ size_t scroll_count;
+ size_t scroll_cap;
+ uint32_t *native_mounts;
+ size_t native_mount_count;
+ size_t native_mount_cap;
+ LpSelectionRange *selections;
+ size_t selection_count;
+ size_t selection_cap;
+ LpNativeMotionPolicy motion_policy;
+ bool reject_unresolved_css;
+ LpNativeFrameReport last_report;
+} LpNativeFrameCache;
+
+static void frame_cache_free(LpNativeFrameCache *c) {
+ if (!c) return;
+ free(c->checked_ids);
+ free(c->scrolls);
+ free(c->native_mounts);
+ free(c->selections);
+ memset(c, 0, sizeof(*c));
+}
+
+struct LpNativeEngine {
+ atomic_uint refs;
+ atomic_bool building;
+ LpNativeHostCallbacks callbacks;
+ bool fast_path_enabled;
+ LpNativeFrameStats stats;
+ LpNativeFrameCache cache;
+};
+
+struct LpNativeStylesheet {
+ atomic_uint refs;
+ uint64_t sheet_id;
+ LpCssStylesheet sheet;
+ bool has_hover_rules;
+ bool has_scope_hover;
+ bool has_scroll_state_queries;
+ uint32_t *hover_rule_indices;
+ size_t hover_rule_count;
+};
+
+static bool compound_has_hover(const LpCssCompound *c, unsigned depth) {
+ if (!c) return false;
+ if (depth > 64) return true; /* fail-closed */
+ if ((c->pseudo_flags & LP_PSEUDO_HOVER) != 0u) return true;
+ for (uint8_t pi = 0; pi < c->pred_count; pi++) {
+  const LpCssFuncPred *p = &c->preds[pi];
+  for (uint8_t bi = 0; bi < p->branch_count; bi++) {
+   const LpCssSelectorBranch *br = &p->branches[bi];
+   for (uint8_t ci = 0; ci < br->chain_len; ci++) {
+    if (compound_has_hover(&br->chain[ci], depth + 1)) return true;
+   }
+  }
+ }
+ return false;
+}
+
+static bool branch_list_has_hover(const LpCssSelectorBranch *branches, uint8_t count) {
+ for (uint8_t bi = 0; bi < count; bi++) {
+  for (uint8_t ci = 0; ci < branches[bi].chain_len; ci++) {
+   if (compound_has_hover(&branches[bi].chain[ci], 0)) return true;
+  }
+ }
+ return false;
+}
+
+static bool rule_has_scroll_state_query(const LpCssRule *rule) {
+ if (!rule) return false;
+ for (uint8_t gi = 0; gi < rule->ext_container_count; gi++) {
+  const LpCssContainerGroup *g = &rule->ext_containers[gi];
+  for (uint8_t bi = 0; bi < g->branch_count; bi++) {
+   const LpCssContainerBranch *b = &g->branches[bi];
+   for (uint8_t oi = 0; oi < b->op_count; oi++) {
+    if (b->ops[oi].opcode == LP_CQUERY_OP_SCROLL_STATE) return true;
+   }
+  }
+ }
+ return false;
+}
+
+static void sheet_index_fastpath_metadata(LpNativeStylesheet *ns) {
+ const LpCssStylesheet *s = &ns->sheet;
+ ns->has_hover_rules = false;
+ ns->has_scope_hover = false;
+ ns->has_scroll_state_queries = false;
+ ns->hover_rule_indices = NULL;
+ ns->hover_rule_count = 0;
+ for (uint32_t si = 0; si < s->scope_count; si++) {
+  if (branch_list_has_hover(s->scopes[si].root_branches, s->scopes[si].root_count) ||
+      branch_list_has_hover(s->scopes[si].limit_branches, s->scopes[si].limit_count)) {
+   ns->has_scope_hover = true;
+   ns->has_hover_rules = true;
+   break;
+  }
+ }
+ size_t hover_cnt = 0;
+ for (uint32_t ri = 0; ri < s->rule_count; ri++) {
+  const LpCssRule *r = &s->rules[ri];
+  if (!ns->has_scroll_state_queries && rule_has_scroll_state_query(r)) {
+   ns->has_scroll_state_queries = true;
+  }
+  bool rh = false;
+  for (uint8_t ci = 0; ci < r->chain_len; ci++) {
+   if (compound_has_hover(&r->chain[ci], 0)) { rh = true; break; }
+  }
+  if (rh) hover_cnt++;
+ }
+ if (hover_cnt > 0) {
+  ns->has_hover_rules = true;
+  if (!ns->has_scope_hover) {
+   uint32_t *idx = (uint32_t *)malloc(hover_cnt * sizeof(*idx));
+   if (!idx) {
+    /* Fail-closed: if index allocation fails, force full rebuild on hover changes. */
+    ns->has_scope_hover = true;
+    return;
+   }
+   size_t out_i = 0;
+   for (uint32_t ri = 0; ri < s->rule_count; ri++) {
+    const LpCssRule *r = &s->rules[ri];
+    for (uint8_t ci = 0; ci < r->chain_len; ci++) {
+     if (compound_has_hover(&r->chain[ci], 0)) {
+      idx[out_i++] = ri;
+      break;
+     }
+    }
+   }
+   ns->hover_rule_indices = idx;
+   ns->hover_rule_count = out_i;
+  }
+ }
+}
+
 typedef struct {
  int64_t node_id;
  uint8_t layer_index;
@@ -42,6 +229,7 @@ typedef struct LpActiveViewTransition LpActiveViewTransition;
 static void lp_vt_release(LpActiveViewTransition *vt);
 struct LpNativeFrame {
  atomic_uint refs;
+ uint64_t frame_id;
  LpNativeEngine *engine;
  LpNativeStylesheet *sheet;
  LpViewMirror mirror;
@@ -59,6 +247,14 @@ struct LpNativeFrame {
  LpFrameFlip *flips;size_t flip_count;size_t *flip_buckets;size_t flip_bucket_cap;
  LpActiveViewTransition *vt;
  bool vt_skipped;
+ /* Fast-path structural metadata (computed once at build time). */
+ LpLayoutNode **scroll_nodes;
+ size_t scroll_node_count;
+ LpLayoutNode **sticky_nodes;
+ size_t sticky_node_count;
+ bool node_lists_valid;
+ bool has_scroll_driven_anim;
+ bool has_anchor_positioned_nodes;
 };
 static bool retain_refs(atomic_uint *refs) {
  unsigned int n=atomic_load_explicit(refs,memory_order_relaxed);
@@ -73,25 +269,44 @@ static LpNativeStatus fail(LpNativeError *e,LpNativeStatus s,const char *m){
 LpNativeStatus lp_native_engine_create(const LpNativeHostCallbacks *cb,LpNativeEngine **out,LpNativeError *e){
  if(!out||!cb||!cb->font_metrics||!cb->measure_text|| (!!cb->retain_context != !!cb->release_context))return fail(e,LP_NATIVE_INVALID_INPUT,"invalid callbacks");
  LpNativeEngine *n=calloc(1,sizeof(*n));if(!n)return fail(e,LP_NATIVE_RESOURCE_FAILURE,"engine allocation");
- atomic_init(&n->refs,1);atomic_init(&n->building,false);n->callbacks=*cb;
+ atomic_init(&n->refs,1);atomic_init(&n->building,false);n->callbacks=*cb;n->fast_path_enabled=true;
  if(cb->retain_context&&!cb->retain_context(cb->context)){free(n);return fail(e,LP_NATIVE_RESOURCE_FAILURE,"provider reference exhaustion");}
  LpNativeEngine *old=*out;*out=n;lp_native_engine_release(old);return LP_NATIVE_READY;
 }
 bool lp_native_engine_retain(LpNativeEngine *n){return n&&retain_refs(&n->refs);}
-void lp_native_engine_release(LpNativeEngine *n){if(n&&atomic_fetch_sub(&n->refs,1)==1){if(n->callbacks.release_context)n->callbacks.release_context(n->callbacks.context);free(n);}}
+void lp_native_engine_release(LpNativeEngine *n){if(n&&atomic_fetch_sub(&n->refs,1)==1){frame_cache_free(&n->cache);if(n->callbacks.release_context)n->callbacks.release_context(n->callbacks.context);free(n);}}
+void lp_native_engine_stats(const LpNativeEngine *engine, LpNativeFrameStats *out) {
+ if (!out) return;
+ if (!engine) { *out = (LpNativeFrameStats){0}; return; }
+ *out = engine->stats;
+}
+void lp_native_engine_stats_reset(LpNativeEngine *engine) {
+ if (!engine) return;
+ engine->stats = (LpNativeFrameStats){0};
+}
+void lp_native_engine_set_fast_path(LpNativeEngine *engine, bool enabled) {
+ if (!engine) return;
+ engine->fast_path_enabled = enabled;
+ if (!enabled) engine->cache.valid = false;
+}
+bool lp_native_engine_fast_path_enabled(const LpNativeEngine *engine) {
+ return engine && engine->fast_path_enabled;
+}
 LpNativeStatus lp_native_stylesheet_parse(const uint8_t *b,size_t len,LpNativeStylesheet **out,LpNativeError *e){
  if(!out||(!b&&len))return fail(e,LP_NATIVE_INVALID_INPUT,"invalid stylesheet span");
  LpNativeStylesheet *n=calloc(1,sizeof(*n));if(!n)return fail(e,LP_NATIVE_RESOURCE_FAILURE,"stylesheet allocation");
  char error[192]={0};if(!lpcss_parse(b,len,&n->sheet,error,sizeof(error))){lpcss_stylesheet_free(&n->sheet);free(n);return fail(e,LP_NATIVE_INVALID_INPUT,error);}
+ n->sheet_id=(uint64_t)atomic_fetch_add_explicit(&g_lp_sheet_id_seq,1,memory_order_relaxed);
+ sheet_index_fastpath_metadata(n);
  atomic_init(&n->refs,1);LpNativeStylesheet *old=*out;*out=n;lp_native_stylesheet_release(old);return LP_NATIVE_READY;
 }
 bool lp_native_stylesheet_retain(LpNativeStylesheet *n){return n&&retain_refs(&n->refs);}
-void lp_native_stylesheet_release(LpNativeStylesheet *n){if(n&&atomic_fetch_sub(&n->refs,1)==1){lpcss_stylesheet_free(&n->sheet);free(n);}}
+void lp_native_stylesheet_release(LpNativeStylesheet *n){if(n&&atomic_fetch_sub(&n->refs,1)==1){free(n->hover_rule_indices);lpcss_stylesheet_free(&n->sheet);free(n);}}
 const LpCssStylesheet *lp_native_stylesheet_css(const LpNativeStylesheet *n){return n?&n->sheet:NULL;}
 uint32_t lp_native_stylesheet_font_face_count(const LpNativeStylesheet *n){return n?n->sheet.font_face_count:0u;}
 const LpCssFontFace *lp_native_stylesheet_font_face_at(const LpNativeStylesheet *n,uint32_t idx){return (n&&idx<n->sheet.font_face_count)?&n->sheet.font_faces[idx]:NULL;}
 bool lp_native_frame_retain(LpNativeFrame *n){return n&&retain_refs(&n->refs);}
-void lp_native_frame_release(LpNativeFrame *n){if(n&&atomic_fetch_sub(&n->refs,1)==1){lp_vt_release(n->vt);free(n->animations);free(n->transitions);free(n->size_transitions);free(n->motion_transitions);free(n->flips);free(n->flip_buckets);lp_styled_doc_free(&n->doc);lp_measurer_destroy_callbacks(n->measurer);lp_mirror_free(&n->mirror);lp_native_stylesheet_release(n->sheet);lp_native_engine_release(n->engine);free(n);}}
+void lp_native_frame_release(LpNativeFrame *n){if(n&&atomic_fetch_sub(&n->refs,1)==1){lp_vt_release(n->vt);free(n->scroll_nodes);free(n->sticky_nodes);free(n->animations);free(n->transitions);free(n->size_transitions);free(n->motion_transitions);free(n->flips);free(n->flip_buckets);lp_styled_doc_free(&n->doc);lp_measurer_destroy_callbacks(n->measurer);lp_mirror_free(&n->mirror);lp_native_stylesheet_release(n->sheet);lp_native_engine_release(n->engine);free(n);}}
 /* Check exact canonical spans before clone/projection or any layout C-string
  * consumer. Native-view business properties deliberately stay opaque. */
 static LpNativeStatus check_span(const void *p,size_t len,int64_t id,const char *field,LpNativeError *e){
@@ -511,6 +726,7 @@ static LpNativeStatus prepare_animations(LpNativeFrame *candidate,const LpNative
   }
  }
  if(!time_count&&!scroll_count)return LP_NATIVE_READY;
+ if(scroll_count>0)candidate->has_scroll_driven_anim=true;
  if(time_count){
   if(time_count>SIZE_MAX/sizeof(*candidate->animations))return fail(error,LP_NATIVE_RESOURCE_FAILURE,"animation registry overflow");
   candidate->animations=calloc(time_count,sizeof(*candidate->animations));
@@ -2317,6 +2533,342 @@ static LpNativeStatus prepare_mounts(LpNativeFrame *candidate,const LpNativeFram
  }
  return LP_NATIVE_READY;
 }
+static bool compound_could_match_ignoring_hover(const LpCssCompound *c, const LpStyleQueryNode *qn) {
+ if (!c || !qn) return true;
+ if (c->tag_match == LP_TAG_MATCH_ANY) {
+  if (qn->tag_kind == LP_TAG_KIND_RAW_TEXT || qn->tag_kind == LP_TAG_KIND_DOCUMENT) return false;
+ } else if (c->tag_match == LP_TAG_MATCH_ROOT || c->tag_match == LP_TAG_MATCH_HTML) {
+  if (qn->tag_kind != LP_TAG_KIND_HTML) return false;
+ } else if (c->tag_match == LP_TAG_MATCH_BODY) {
+  if (qn->tag_kind != LP_TAG_KIND_BODY) return false;
+ } else {
+  if (qn->tag_kind != (int)c->tag_match) return false;
+ }
+ if (c->class_count > 0) {
+  if (!qn->record) return false;
+  for (uint8_t ci = 0; ci < c->class_count; ci++) {
+   if (!lp_node_style_has_class(qn->record, c->classes[ci])) return false;
+  }
+ }
+ {
+  uint8_t req_other = (uint8_t)(c->pseudo_flags & (LP_PSEUDO_CLASS_MASK & ~LP_PSEUDO_HOVER));
+  if ((qn->pseudo_flags & req_other) != req_other) return false;
+ }
+ return true;
+}
+
+static bool compound_hover_may_affect_node(const LpCssCompound *c, const LpStyleQueryNode *qn, unsigned depth) {
+ if (!c || !qn) return true;
+ if (depth > 64u) return true; /* fail-closed */
+ if ((c->pseudo_flags & LP_PSEUDO_HOVER) != 0u) {
+  return compound_could_match_ignoring_hover(c, qn);
+ }
+ for (uint8_t pi = 0; pi < c->pred_count; pi++) {
+  const LpCssFuncPred *p = &c->preds[pi];
+  if (p->kind == LP_PRED_HAS) {
+   for (uint8_t bi = 0; bi < p->branch_count; bi++) {
+    const LpCssSelectorBranch *br = &p->branches[bi];
+    for (uint8_t ci = 0; ci < br->chain_len; ci++) {
+     if (compound_has_hover(&br->chain[ci], depth + 1u) &&
+         compound_hover_may_affect_node(&br->chain[ci], qn, depth + 1u)) {
+      return true;
+     }
+    }
+   }
+  } else {
+   for (uint8_t bi = 0; bi < p->branch_count; bi++) {
+    const LpCssSelectorBranch *br = &p->branches[bi];
+    if (br->chain_len == 0) continue;
+    if (compound_has_hover(&br->chain[0], depth + 1u) &&
+        compound_could_match_ignoring_hover(c, qn) &&
+        compound_hover_may_affect_node(&br->chain[0], qn, depth + 1u)) {
+     return true;
+    }
+    for (uint8_t ci = 1; ci < br->chain_len; ci++) {
+     if (compound_has_hover(&br->chain[ci], depth + 1u) &&
+         compound_hover_may_affect_node(&br->chain[ci], qn, depth + 1u)) {
+      return true;
+     }
+    }
+   }
+  }
+ }
+ return false;
+}
+
+static bool hover_collect_ancestors(const LpNativeFrame *frame, int64_t hover_id,
+                                    const LpLayoutNode **out, size_t max_out, size_t *out_count) {
+ *out_count = 0;
+ if (hover_id < 0 || hover_id > (int64_t)UINT32_MAX) return true;
+ const LpLayoutNode *n = lp_styled_doc_find_by_id(&frame->doc, hover_id);
+ if (!n) {
+  if (lp_mirror_get(&frame->mirror, (uint32_t)hover_id) != NULL) return false; /* fail-closed */
+  return true;
+ }
+ size_t cnt = 0;
+ for (const LpLayoutNode *cur = n; cur && cur->id != -1; cur = cur->dom_parent) {
+  if (cnt >= max_out) return false; /* fail-closed */
+  out[cnt++] = cur;
+ }
+ *out_count = cnt;
+ return true;
+}
+
+static bool node_list_contains(const LpLayoutNode *const *list, size_t count, const LpLayoutNode *needle) {
+ for (size_t i = 0; i < count; i++) {
+  if (list[i] == needle) return true;
+ }
+ return false;
+}
+
+static bool hover_change_affects_document(const LpNativeFrame *frame, LpViewport vp,
+                                          int64_t built_hover_id, int64_t new_hover_id) {
+ if (built_hover_id == new_hover_id) return false;
+ const LpNativeStylesheet *ns = frame->sheet;
+ if (!ns) return true;
+ if (!ns->has_hover_rules) return false;
+ if (ns->has_scope_hover) return true; /* fail-closed */
+ const LpLayoutNode *old_anc[256];
+ const LpLayoutNode *new_anc[256];
+ size_t old_cnt = 0, new_cnt = 0;
+ if (!hover_collect_ancestors(frame, built_hover_id, old_anc, 256u, &old_cnt) ||
+     !hover_collect_ancestors(frame, new_hover_id, new_anc, 256u, &new_cnt)) {
+  return true; /* fail-closed */
+ }
+ const LpLayoutNode *delta[512];
+ size_t delta_cnt = 0;
+ for (size_t i = 0; i < old_cnt; i++) {
+  if (!node_list_contains(new_anc, new_cnt, old_anc[i])) {
+   delta[delta_cnt++] = old_anc[i];
+  }
+ }
+ for (size_t i = 0; i < new_cnt; i++) {
+  if (!node_list_contains(old_anc, old_cnt, new_anc[i])) {
+   delta[delta_cnt++] = new_anc[i];
+  }
+ }
+ if (delta_cnt == 0) return false;
+ for (size_t di = 0; di < delta_cnt; di++) {
+  if (!delta[di]->query_node) return true; /* fail-closed */
+ }
+ for (size_t hi = 0; hi < ns->hover_rule_count; hi++) {
+  const LpCssRule *rule = &ns->sheet.rules[ns->hover_rule_indices[hi]];
+  if (!lpcss_media_matches(rule, vp)) continue;
+  for (uint8_t ci = 0; ci < rule->chain_len; ci++) {
+   if (!compound_has_hover(&rule->chain[ci], 0u)) continue;
+   for (size_t di = 0; di < delta_cnt; di++) {
+    if (compound_hover_may_affect_node(&rule->chain[ci], delta[di]->query_node, 0u)) {
+     return true;
+    }
+   }
+  }
+ }
+ return false;
+}
+
+static void frame_index_fastpath_nodes(LpNativeFrame *frame) {
+ size_t sc = 0, st = 0;
+ bool has_anchor = false;
+ for (size_t i = 0; i < frame->doc.node_count; i++) {
+  LpLayoutNode *n = frame->doc.all_nodes[i];
+  if (n->style.anchor_props != NULL) has_anchor = true;
+  if (n->scroll_x || n->scroll_y) sc++;
+  if (n->style.position == LP_POS_STICKY) st++;
+ }
+ frame->has_anchor_positioned_nodes = has_anchor;
+ frame->scroll_nodes = NULL;
+ frame->scroll_node_count = 0;
+ frame->sticky_nodes = NULL;
+ frame->sticky_node_count = 0;
+ frame->node_lists_valid = false;
+ if (sc > 0) {
+  frame->scroll_nodes = (LpLayoutNode **)malloc(sc * sizeof(*frame->scroll_nodes));
+  if (!frame->scroll_nodes) return;
+ }
+ if (st > 0) {
+  frame->sticky_nodes = (LpLayoutNode **)malloc(st * sizeof(*frame->sticky_nodes));
+  if (!frame->sticky_nodes) {
+   free(frame->scroll_nodes);
+   frame->scroll_nodes = NULL;
+   return;
+  }
+ }
+ size_t si = 0, ti = 0;
+ for (size_t i = 0; i < frame->doc.node_count; i++) {
+  LpLayoutNode *n = frame->doc.all_nodes[i];
+  if (n->scroll_x || n->scroll_y) frame->scroll_nodes[si++] = n;
+  if (n->style.position == LP_POS_STICKY) frame->sticky_nodes[ti++] = n;
+ }
+ frame->scroll_node_count = si;
+ frame->sticky_node_count = ti;
+ frame->node_lists_valid = true;
+}
+
+static bool frame_cache_update_scrolls(LpNativeFrameCache *c, const LpScrollState *scrolls, size_t count) {
+ if (count > c->scroll_cap) {
+  if (count > SIZE_MAX / sizeof(*c->scrolls)) return false;
+  LpScrollState *grown = (LpScrollState *)realloc(c->scrolls, count * sizeof(*c->scrolls));
+  if (!grown) return false;
+  c->scrolls = grown;
+  c->scroll_cap = count;
+ }
+ if (count > 0) memcpy(c->scrolls, scrolls, count * sizeof(*c->scrolls));
+ c->scroll_count = count;
+ return true;
+}
+
+static bool frame_cache_scrolls_match(const LpNativeFrameCache *c, const LpScrollState *scrolls, size_t count) {
+ if (c->scroll_count != count) return false;
+ for (size_t i = 0; i < count; i++) {
+  if (c->scrolls[i].node_id != scrolls[i].node_id ||
+      !float_bits_eq(c->scrolls[i].scroll_x, scrolls[i].scroll_x) ||
+      !float_bits_eq(c->scrolls[i].scroll_y, scrolls[i].scroll_y)) {
+   return false;
+  }
+ }
+ return true;
+}
+
+static void frame_cache_store(LpNativeFrameCache *c, const LpNativeFrame *frame,
+                              const LpNativeFrameRequest *r, LpNativeFrameReport rep) {
+ c->valid = false;
+ const LpInteractionState *inter = r->interaction;
+ int64_t hover_id = inter ? inter->hover_id : -1;
+ int64_t active_id = inter ? inter->active_id : -1;
+ int64_t focus_id = inter ? inter->focus_id : -1;
+ int64_t dragging_id = inter ? inter->dragging_id : -1;
+ int64_t drop_over_id = inter ? inter->drop_over_id : -1;
+ uint8_t root_dir = inter ? inter->root_directionality : LP_DIR_INHERIT;
+ size_t checked_count = (inter && inter->checked_ids) ? inter->checked_count : 0;
+ if (inter && inter->checked_count > 0 && !inter->checked_ids) return;
+
+ if (checked_count > c->checked_cap) {
+  if (checked_count > SIZE_MAX / sizeof(*c->checked_ids)) return;
+  int64_t *grown = (int64_t *)realloc(c->checked_ids, checked_count * sizeof(*c->checked_ids));
+  if (!grown) return;
+  c->checked_ids = grown;
+  c->checked_cap = checked_count;
+ }
+ if (checked_count > 0) memcpy(c->checked_ids, inter->checked_ids, checked_count * sizeof(*c->checked_ids));
+ c->checked_count = checked_count;
+
+ if (!frame_cache_update_scrolls(c, r->scrolls, r->scroll_count)) return;
+
+ if (r->native_mount_count > c->native_mount_cap) {
+  if (r->native_mount_count > SIZE_MAX / sizeof(*c->native_mounts)) return;
+  uint32_t *grown = (uint32_t *)realloc(c->native_mounts, r->native_mount_count * sizeof(*c->native_mounts));
+  if (!grown) return;
+  c->native_mounts = grown;
+  c->native_mount_cap = r->native_mount_count;
+ }
+ if (r->native_mount_count > 0) {
+  memcpy(c->native_mounts, r->native_mounts, r->native_mount_count * sizeof(*c->native_mounts));
+ }
+ c->native_mount_count = r->native_mount_count;
+
+ if (r->selection_count > c->selection_cap) {
+  if (r->selection_count > SIZE_MAX / sizeof(*c->selections)) return;
+  LpSelectionRange *grown = (LpSelectionRange *)realloc(c->selections, r->selection_count * sizeof(*c->selections));
+  if (!grown) return;
+  c->selections = grown;
+  c->selection_cap = r->selection_count;
+ }
+ if (r->selection_count > 0) {
+  memcpy(c->selections, r->selections, r->selection_count * sizeof(*c->selections));
+ }
+ c->selection_count = r->selection_count;
+
+ c->frame_id = frame->frame_id;
+ c->epoch = r->host_epoch;
+ c->mirror_revision = r->mirror->revision;
+ c->mirror_generation = r->mirror->generation;
+ c->mirror_count = r->mirror->count;
+ c->mirror_root_count = r->mirror->root_count;
+ c->mirror_router_count = r->mirror->router_count;
+ c->mirror_buckets = r->mirror->buckets;
+ c->mirror_root_ids = r->mirror->root_ids;
+ c->sheet = r->stylesheet;
+ c->sheet_id = r->stylesheet->sheet_id;
+ c->viewport = r->viewport;
+ c->viewport_media_env = lp_viewport_media_environment(r->viewport);
+ c->built_hover_id = hover_id;
+ c->last_hover_id = hover_id;
+ c->active_id = active_id;
+ c->focus_id = focus_id;
+ c->dragging_id = dragging_id;
+ c->drop_over_id = drop_over_id;
+ c->root_directionality = root_dir;
+ c->motion_policy = r->motion_policy;
+ c->reject_unresolved_css = r->reject_unresolved_css;
+ c->last_report = rep;
+ c->valid = true;
+}
+
+static bool frame_cache_matches_core(const LpNativeEngine *engine, const LpNativeFrame *prior,
+                                     const LpNativeFrameRequest *r) {
+ if (!engine->fast_path_enabled || !prior || prior->engine != engine) return false;
+ const LpNativeFrameCache *c = &engine->cache;
+ if (!c->valid || c->frame_id != prior->frame_id) return false;
+ if (prior->animations_running || prior->vt != NULL || prior->vt_skipped ||
+     prior->transition_count > 0 || prior->size_transition_count > 0 ||
+     prior->motion_transition_count > 0) {
+  return false;
+ }
+ if (prior->animation_count > 0 && r->sample_time_ms < prior->sample_ms) return false;
+ if (r->view_transition && r->view_transition->action != LP_VT_REQUEST_NONE) return false;
+ if (r->diagnostics.sink != NULL) return false;
+ if (!lp_epoch_eq(c->epoch, r->host_epoch)) return false;
+ if (c->sheet != r->stylesheet || c->sheet_id != r->stylesheet->sheet_id) return false;
+ if (c->motion_policy != r->motion_policy || c->reject_unresolved_css != r->reject_unresolved_css) return false;
+ if (r->mirror->revision != c->mirror_revision ||
+     r->mirror->generation != c->mirror_generation ||
+     r->mirror->count != c->mirror_count ||
+     r->mirror->root_count != c->mirror_root_count ||
+     r->mirror->router_count != c->mirror_router_count ||
+     r->mirror->buckets != c->mirror_buckets ||
+     r->mirror->root_ids != c->mirror_root_ids) {
+  return false;
+ }
+ if (!float_bits_eq(c->viewport.width_px, r->viewport.width_px) ||
+     !float_bits_eq(c->viewport.height_px, r->viewport.height_px) ||
+     !float_bits_eq(c->viewport.density, r->viewport.density) ||
+     !float_bits_eq(c->viewport.font_scale, r->viewport.font_scale) ||
+     c->viewport.dark != r->viewport.dark ||
+     c->viewport_media_env != lp_viewport_media_environment(r->viewport)) {
+  return false;
+ }
+ const LpInteractionState *inter = r->interaction;
+ int64_t active_id = inter ? inter->active_id : -1;
+ int64_t focus_id = inter ? inter->focus_id : -1;
+ int64_t dragging_id = inter ? inter->dragging_id : -1;
+ int64_t drop_over_id = inter ? inter->drop_over_id : -1;
+ uint8_t root_dir = inter ? inter->root_directionality : LP_DIR_INHERIT;
+ size_t checked_count = inter ? inter->checked_count : 0;
+ if (active_id != c->active_id || focus_id != c->focus_id ||
+     dragging_id != c->dragging_id || drop_over_id != c->drop_over_id ||
+     root_dir != c->root_directionality || checked_count != c->checked_count) {
+  return false;
+ }
+ if (checked_count > 0) {
+  if (!inter->checked_ids) return false;
+  if (memcmp(c->checked_ids, inter->checked_ids, checked_count * sizeof(*c->checked_ids)) != 0) return false;
+ }
+ if (r->native_mount_count != c->native_mount_count) return false;
+ if (r->native_mount_count > 0 &&
+     memcmp(c->native_mounts, r->native_mounts, r->native_mount_count * sizeof(*c->native_mounts)) != 0) {
+  return false;
+ }
+ if (r->selection_count != c->selection_count) return false;
+ for (size_t i = 0; i < r->selection_count; i++) {
+  if (c->selections[i].node_id != r->selections[i].node_id ||
+      c->selections[i].start != r->selections[i].start ||
+      c->selections[i].end != r->selections[i].end) {
+   return false;
+  }
+ }
+ return true;
+}
+
 LpNativeStatus lp_native_frame_build(LpNativeEngine *engine,const LpNativeFrameRequest *r,LpNativeFrame **out,LpNativeFrameReport *report,LpNativeError *e){
  if(report)*report=(LpNativeFrameReport){0};
  if(!engine||!r||!r->mirror||!r->stylesheet||!out||(r->motion_policy!=LP_NATIVE_MOTION_LIVE&&r->motion_policy!=LP_NATIVE_MOTION_AT_REST)||!isfinite(r->sample_time_ms)||r->sample_time_ms<0 ||
@@ -2339,20 +2891,82 @@ LpNativeStatus lp_native_frame_build(LpNativeEngine *engine,const LpNativeFrameR
   atomic_store_explicit(&engine->building,false,memory_order_release);
   return fail(e,LP_NATIVE_RESOURCE_FAILURE,"build reference exhaustion");
  }
+
+ /* Fail-closed incremental fast paths (no-op, scroll-only, non-matching hover). */
+ {
+  LpNativeFrame *prior = *out;
+  if (frame_cache_matches_core(engine, prior, r)) {
+   int64_t new_hover_id = r->interaction ? r->interaction->hover_id : -1;
+   bool hover_same = (new_hover_id == engine->cache.last_hover_id);
+   bool scrolls_same = frame_cache_scrolls_match(&engine->cache, r->scrolls, r->scroll_count);
+   if (hover_same && scrolls_same) {
+    /* Path 1: Identical state (no-op). */
+    if (report) *report = engine->cache.last_report;
+    if (e) *e = (LpNativeError){.status = LP_NATIVE_READY, .node_id = -1};
+    engine->stats.frames_total++;
+    engine->stats.fast_path_hits++;
+    engine->stats.noop_hits++;
+    return finish_build(engine, LP_NATIVE_READY);
+   }
+   if (hover_same && !scrolls_same) {
+    /* Path 2: Scroll-only in-place update (requires exclusive ownership and no scroll-dependent layout/style). */
+    if (atomic_load_explicit(&prior->refs, memory_order_acquire) == 1u &&
+        !prior->has_scroll_driven_anim &&
+        !prior->has_anchor_positioned_nodes &&
+        !prior->sheet->has_scroll_state_queries &&
+        prior->flip_count == 0) {
+     LpNativeStatus sc_st = lp_styled_doc_update_scrolls_inplace(
+      &prior->doc, r->scrolls, r->scroll_count,
+      prior->scroll_nodes, prior->scroll_node_count,
+      prior->sticky_nodes, prior->sticky_node_count,
+      prior->node_lists_valid);
+     if (sc_st == LP_NATIVE_READY) {
+      if (!frame_cache_update_scrolls(&engine->cache, r->scrolls, r->scroll_count)) {
+       engine->cache.valid = false;
+      }
+      if (report) *report = engine->cache.last_report;
+      if (e) *e = (LpNativeError){.status = LP_NATIVE_READY, .node_id = -1};
+      engine->stats.frames_total++;
+      engine->stats.fast_path_hits++;
+      engine->stats.scroll_only_hits++;
+      return finish_build(engine, LP_NATIVE_READY);
+     }
+     engine->cache.valid = false;
+    }
+   } else if (!hover_same && scrolls_same) {
+    /* Path 3: Hover-only update when no :hover rule can affect any node in Delta(built_hover_id, new_hover_id). */
+    if (!hover_change_affects_document(prior, r->viewport, engine->cache.built_hover_id, new_hover_id)) {
+     engine->cache.last_hover_id = new_hover_id;
+     if (report) *report = engine->cache.last_report;
+     if (e) *e = (LpNativeError){.status = LP_NATIVE_READY, .node_id = -1};
+     engine->stats.frames_total++;
+     engine->stats.fast_path_hits++;
+     engine->stats.hover_state_hits++;
+     return finish_build(engine, LP_NATIVE_READY);
+    }
+   }
+  }
+ }
+
  LpNativeStatus status=preflight(r->mirror,e);if(status)return finish_build(engine,status);
  LpNativeFrame *candidate=calloc(1,sizeof(*candidate));
  if(!candidate)return finish_build(engine,fail(e,LP_NATIVE_RESOURCE_FAILURE,"frame allocation"));
  atomic_init(&candidate->refs,1);
+ candidate->frame_id=(uint64_t)atomic_fetch_add_explicit(&g_lp_frame_id_seq,1,memory_order_relaxed);
  lp_mirror_init(&candidate->mirror);lp_styled_doc_init(&candidate->doc);
  LpActiveViewTransition *pending_vt=NULL;
+ LpNativeFrameReport local_report={0};
  if(!lp_native_engine_retain(engine)){status=fail(e,LP_NATIVE_RESOURCE_FAILURE,"engine reference exhaustion");goto refused;}
  candidate->engine=engine;
  if(!lp_native_stylesheet_retain(r->stylesheet)){status=fail(e,LP_NATIVE_RESOURCE_FAILURE,"stylesheet reference exhaustion");goto refused;}
  candidate->sheet=r->stylesheet;candidate->epoch=r->host_epoch;candidate->sample_ms=r->sample_time_ms;candidate->motion_policy=r->motion_policy;
+ uint64_t t_clone_start=lp_now_ns();
  char clone_error[192]={0};
  if(!lp_mirror_clone(&candidate->mirror,r->mirror,clone_error,sizeof(clone_error))){
   status=fail(e,LP_NATIVE_SNAPSHOT_CLONE_FAILED,clone_error);goto refused;
  }
+ uint64_t t_clone_end=lp_now_ns();
+ uint64_t clone_elapsed=(t_clone_end>=t_clone_start)?(t_clone_end-t_clone_start):0;
  candidate->measurer=lp_measurer_create_callbacks(&engine->callbacks,r->viewport.font_scale);
  if(!candidate->measurer){status=fail(e,LP_NATIVE_RESOURCE_FAILURE,"frame text context allocation");goto refused;}
  candidate->measurer->viewport=r->viewport;
@@ -2389,10 +3003,11 @@ LpNativeStatus lp_native_frame_build(LpNativeEngine *engine,const LpNativeFrameR
   vt_bs.type_count = pending_vt->type_count;
  }
 
+ uint64_t t_sl_start=lp_now_ns();
  status=lp_styled_doc_build_checked_ex(&candidate->doc,&candidate->mirror,&candidate->sheet->sheet,
   candidate->measurer,r->viewport,r->interaction,r->scrolls,r->scroll_count,
   NULL,0,pending_vt?&vt_bs:NULL,
-  &r->diagnostics,r->reject_unresolved_css,report,e);
+  &r->diagnostics,r->reject_unresolved_css,&local_report,e);
  if(status!=LP_NATIVE_READY)goto refused;
 
  /* Duplicate view-transition-name in NEW state skips the transition cleanly (W3C VT L1 §4.3). */
@@ -2404,7 +3019,7 @@ LpNativeStatus lp_native_frame_build(LpNativeEngine *engine,const LpNativeFrameR
   lp_styled_doc_init(&candidate->doc);
   status=lp_styled_doc_build_checked_ex(&candidate->doc,&candidate->mirror,&candidate->sheet->sheet,
    candidate->measurer,r->viewport,r->interaction,r->scrolls,r->scroll_count,
-   NULL,0,NULL,&r->diagnostics,r->reject_unresolved_css,report,e);
+   NULL,0,NULL,&r->diagnostics,r->reject_unresolved_css,&local_report,e);
   if(status!=LP_NATIVE_READY)goto refused;
  }
 
@@ -2439,7 +3054,7 @@ LpNativeStatus lp_native_frame_build(LpNativeEngine *engine,const LpNativeFrameR
  /* Animation samples are prepared against candidate-only nodes before publication.
   * Time-driven animations run in LIVE mode only; scroll-driven animations are deterministic
   * functions of scroll offsets and evaluate in both AT_REST and LIVE modes. */
- status=prepare_animations(candidate,*out,r,report,e);
+ status=prepare_animations(candidate,*out,r,&local_report,e);
  if(status!=LP_NATIVE_READY)goto refused;
  status=prepare_motion_paths(candidate,*out,r,e);
  if(status!=LP_NATIVE_READY)goto refused;
@@ -2473,10 +3088,24 @@ LpNativeStatus lp_native_frame_build(LpNativeEngine *engine,const LpNativeFrameR
   }
  }
  lp_styled_doc_clear_html_vt_types(&candidate->doc);
+ uint64_t t_sl_end=lp_now_ns();
+ uint64_t sl_elapsed=(t_sl_end>=t_sl_start)?(t_sl_end-t_sl_start):0;
+ if(engine->fast_path_enabled) {
+  frame_index_fastpath_nodes(candidate);
+  frame_cache_store(&engine->cache,candidate,r,local_report);
+ } else {
+  engine->cache.valid=false;
+ }
+ engine->stats.frames_total++;
+ engine->stats.full_rebuilds++;
+ engine->stats.clone_ns+=clone_elapsed;
+ engine->stats.style_layout_ns+=sl_elapsed;
+ if(report)*report=local_report;
  LpNativeFrame *old=*out;*out=candidate;lp_native_frame_release(old);
  if(e)*e=(LpNativeError){.status=LP_NATIVE_READY,.node_id=-1};
  return finish_build(engine,LP_NATIVE_READY);
 refused:
+ if(report)*report=local_report;
  lp_vt_release(pending_vt);
  lp_native_frame_release(candidate);return finish_build(engine,status);
 }

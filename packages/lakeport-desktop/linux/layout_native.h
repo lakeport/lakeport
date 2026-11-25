@@ -440,6 +440,18 @@ const LpLayoutNode *lp_scroll_chain_step(const LpStyledDocument *doc,
                                          float dx, float dy,
                                          float *out_nx, float *out_ny);
 
+/* Incremental scroll-only update on an exclusively owned LpStyledDocument.
+ * Copies the scroll snapshot, clamps/snaps scroll_offset_{x,y} using the exact
+ * same rules as compute_scroll_bounds, and refreshes sticky paint_facts. */
+LpNativeStatus lp_styled_doc_update_scrolls_inplace(LpStyledDocument *doc,
+                                                    const LpScrollState *scrolls,
+                                                    size_t scroll_count,
+                                                    LpLayoutNode *const *scroll_nodes,
+                                                    size_t scroll_node_count,
+                                                    LpLayoutNode *const *sticky_nodes,
+                                                    size_t sticky_node_count,
+                                                    bool use_node_lists);
+
 #ifdef __cplusplus
 }
 #endif

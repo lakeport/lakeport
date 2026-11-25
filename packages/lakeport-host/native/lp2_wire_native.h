@@ -525,6 +525,7 @@ typedef struct {
   size_t root_count, root_cap;
   uint32_t *router_ids; /* typed derived index, insertion order; no per-commit node scan */
   size_t router_count, router_cap;
+  uint64_t revision; /* monotonic process-unique structural/content mutation revision */
 } LpViewMirror;
 
 bool lp_mirror_clone(LpViewMirror *out, const LpViewMirror *src, char *err,

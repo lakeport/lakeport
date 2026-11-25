@@ -11,7 +11,8 @@ read -r -a FLAGS <<< "$(pkg-config --cflags --libs pangocairo pangoft2 fontconfi
 "${CC:-cc}" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
  "$L/tests/native_text_extraction_test.c" "$L/text_pango_native.c" "$N/native_text.c" \
  "$L/lpcss_native.c" "$L/lp_native_pure.c" "$L/lp2_wire_native.c" "${FLAGS[@]}" -lm -o "$TASK/build/native_text_test"
-ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS="suppressions=$ROOT/$L/tests/fontconfig_init_lsan.supp" "$TASK/build/native_text_test" > "$TASK/text-current.txt"
+unset LSAN_OPTIONS
+ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$TASK/build/native_text_test" > "$TASK/text-current.txt"
 # Platform-free production units must compile with no pkg-config/SDK flags.
 for src in "$N/native_text.c" "$N/native_style_engine.c" "$L/layout_native.c"; do
  "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -c "$src" -o "$TASK/build/$(basename "$src" .c).o"

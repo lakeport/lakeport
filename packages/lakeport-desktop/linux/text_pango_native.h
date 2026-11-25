@@ -18,6 +18,9 @@ PangoLayout *lp_measurer_pango_layout(LpTextMeasurer *);
 void            lp_measurer_destroy(LpTextMeasurer *tm);
 /* Releases process-global Fontconfig caches once all Lakeport measurers are destroyed. */
 void            lp_pango_global_shutdown(void);
+/* Full Linux text-stack teardown: releases Cairo static caches and Fontconfig global state
+ * once all Lakeport measurers and Cairo surfaces/contexts have been destroyed. Idempotent. */
+void            lp_native_text_shutdown(void);
 /* Chromium-compatible tracking paint offset; does not mutate layout. */
 float lp_measurer_pango_tracking_offset(const LpComputedStyle *);
 /* Engine creation retains this Pango provider independently of the caller.

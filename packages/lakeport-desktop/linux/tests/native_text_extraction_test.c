@@ -29,7 +29,7 @@ int main(int argc,char **argv){
   LpTextMetrics m;lp_measurer_measure(tm,texts[i],&s,j==0?INFINITY:(j==1?32:127.5f),0,&m);
   printf("%zu %d %.9g %.9g %d %.9g %.9g %.9g\n",i,j,m.width,m.height,m.lines,m.half_leading,m.last_line_width,lp_measurer_min_content_width(tm,texts[i],&s));
  }
- if(argc>1 && strcmp(argv[1],"baseline")==0){lp_measurer_destroy(tm);lp_computed_style_free(&s);return 0;}
+ if(argc>1 && strcmp(argv[1],"baseline")==0){lp_measurer_destroy(tm);lp_computed_style_free(&s);lp_native_text_shutdown();return 0;}
 #ifndef LP_TEXT_BASELINE
  /* Dropping the caller's Pango reference cannot invalidate a retained engine
   * measurement context. Use the real Pango provider after that release. */
@@ -50,5 +50,5 @@ int main(int argc,char **argv){
 #else
  lp_measurer_destroy(tm);
 #endif
- lp_computed_style_free(&s);return 0;
+ lp_computed_style_free(&s);lp_native_text_shutdown();return 0;
 }
