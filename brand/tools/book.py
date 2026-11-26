@@ -6,7 +6,7 @@ sys.argv=[sys.argv[0], BRAND]
 import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
     import gen
-from gen import UP, REFL, WD, WB, X0, X1, XR, MY0, MY1, WL, FAV_UP, FAV_REFL, FAV_TAIL, C, FOAM, LOGO_UP, LOGO_LO, LOGO_VB, LM
+from gen import UP, REFL, WD, WB, X0, X1, XR, MY0, MY1, WL, FAV_UP, FAV_REFL, C, FOAM, HVB, LM
 from colors import R, contrast
 OUT=_OUT
 og=base64.b64encode(open(BRAND+'/social/og-default.png','rb').read()).decode()
@@ -14,21 +14,21 @@ icon_svg=open(BRAND+'/icon/app-icon.svg').read().split('<title>Lakeport app icon
 
 def mark(cls_up='mu', cls_r='mr', extra='', filt=''):
     return f'<path class="{cls_up}" d="{UP}"/><g{filt}><path class="{cls_r}" d="{REFL}"/></g>{extra}'
-LOCK_VB=f"{X0} {MY0} {WB[2]-X0:.2f} {MY1-MY0}"
-def logotype(cls='lt'):
-    return f'<svg class="{cls}" viewBox="{LOGO_VB}" role="img" aria-label="Lakeport"><path class="mu" d="{LOGO_UP}"/><path class="mr" d="{LOGO_LO}"/></svg>'
+LOCK_VB=HVB
 def lockup(cls='lk'):
     return f'<svg class="{cls}" viewBox="{LOCK_VB}" role="img" aria-label="Lakeport"><path class="mu" d="{UP}"/><path class="mr" d="{REFL}"/><path class="mu" d="{WD}"/></svg>'
+def logotype(cls='lt'):
+    return lockup(cls)
 
 def swatch_ramp(name, label):
     cells=''.join(f'<button class="rc" style="background:{c};color:{"#fff" if contrast(c,"#ffffff")>contrast(c,"#000000") else "#000"}" data-copy="{c}" aria-label="Copy {name}-{s} {c}"><span>{s}</span><code>{c}</code></button>' for s,c in R[name].items())
     return f'<div class="ramp"><div class="rl"><b>{label}</b><code>--lp-{name}-*</code></div><div class="rcs">{cells}</div></div>'
 
 core=[('Abyss',C['abyss'],'stone-950','Deep water. Hero grounds, dark mode background, code blocks.'),
-      ('Deep',C['deep'],'stone-900','Ink. The standing L, headings and text on light grounds.'),
+      ('Deep',C['deep'],'stone-900','Ink. The sails, headings and text on light grounds.'),
       ('Lake',C['lake'],'lake-600','Brand on light: the reflection, links, primary buttons. 5.3:1 on Mist.'),
       ('Shallows',C['shallows'],'lake-300','Brand on dark: the reflection, links, primary buttons. 10.3:1 on Abyss.'),
-      ('Foam',FOAM,'foam','Text and the standing L on dark grounds. 16.2:1 on Abyss.'),
+      ('Foam',FOAM,'foam','Text and the sails on dark grounds. 16.2:1 on Abyss.'),
       ('Mist',C['paper'],'stone-50','Light ground. Docs pages, light README headers.'),
       ('Beacon',C['beacon'],'beacon-300','The harbour light. One highlight per view: a key phrase, a live cursor, a new badge.')]
 core_html=''.join(f'<button class="core" data-copy="{h}" aria-label="Copy {n} {h}"><span class="chip" style="background:{h}"></span><span class="cn">{n}</span><code>{h}</code><code class="tok">{t}</code><span class="cd">{d}</span></button>' for n,h,t,d in core)
@@ -225,16 +225,16 @@ footer .lk{{height:36px;width:auto}}
 
 <header class="hero">
  <div class="wrap">
-  <nav>{lockup()}<span>Brand standard · v1 · lakeport.dev</span></nav>
+  <nav>{lockup()}<span>Brand standard · v2 · lakeport.dev</span></nav>
   <div class="stage">
    <div>
-    <svg class="bigmark" id="bigmark" viewBox="0 0 64 64" role="img" aria-label="The Lakeport mark: an L standing on a waterline above its rippling reflection">
+    <svg class="bigmark" id="bigmark" viewBox="0 0 64 64" role="img" aria-label="The Lakeport mark: twin geometric sails above a waterline and their tapered lake reflection">
      <defs>
       <filter id="ripple" x="-30%" y="0" width="160%" height="110%" filterUnits="objectBoundingBox"><feTurbulence id="rt" type="fractalNoise" baseFrequency="0.02 0.5" numOctaves="1" seed="5"/><feDisplacementMap id="rd" in="SourceGraphic" scale="1.4" xChannelSelector="R" yChannelSelector="G"/></filter>
       <linearGradient id="hzn" x1="0" x2="1"><stop offset="0" stop-color="{C['shallows']}" stop-opacity="0"/><stop offset=".5" stop-color="{C['shallows']}" stop-opacity=".9"/><stop offset="1" stop-color="{C['shallows']}" stop-opacity="0"/></linearGradient>
       <linearGradient id="rfade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{C['shallows']}"/><stop offset="1" stop-color="{R['lake'][500]}"/></linearGradient>
      </defs>
-     <rect x="0" y="31.85" width="64" height=".3" fill="url(#hzn)"/>
+     <rect x="0" y="{WL-0.15:.2f}" width="64" height=".3" fill="url(#hzn)"/>
      <path d="{UP}" fill="{FOAM}"/>
      <g filter="url(#ripple)"><path d="{REFL}" fill="url(#rfade)"/></g>
     </svg>
@@ -242,8 +242,8 @@ footer .lk{{height:36px;width:auto}}
    </div>
    <div>
     <div class="eyebrow" style="color:{C['shallows']}">The Lakeport mark</div>
-    <h1 style="margin-top:14px">An L on the lake,<br><em>and its reflection.</em></h1>
-    <p>Lean's L stands on the waterline. Below it lies the same shape, rounded by the water and breaking into ripples as it deepens. What you write stands above the line. What was checked lies beneath it.</p>
+    <h1 style="margin-top:14px">Sails on the lake,<br><em>and their reflection.</em></h1>
+    <p>Twin 45° sails stand above the waterline, mirrored into two bold reflection bands beneath it. What you write stands above the line. What was checked lies beneath it.</p>
     <div class="meta"><span>Lean 4</span><span>Wasm</span><span>iOS</span><span>Android</span><span>Desktop</span></div>
    </div>
   </div>
@@ -252,51 +252,52 @@ footer .lk{{height:36px;width:auto}}
 
 <main class="wrap">
 <section style="border-top:0">
- <div class="sh"><div><span class="eyebrow">01 · Mark</span><h2>Built on a <span style="white-space:nowrap">64-unit</span> grid.</h2></div>
-  <p class="lede">The mark lives on a 2.25-unit grid. The L and its reflection each fill a 12-unit square, every stroke is 3.5 units, and one unit of open water runs between them. Free ends are half-circles; where a shape meets the water its left edge is cut square. Only the fading dots under the reflection are free of the grid. Curves are cubic Béziers, so the mark renders on every Lakeport target, native renderers included.</p></div>
+ <div class="sh"><div><span class="eyebrow">01 · Mark</span><h2>Built on a <span style="white-space:nowrap">64-unit</span> canvas.</h2></div>
+  <p class="lede">The Origami Vessel fills an exact 44 × 44 square centered at (32, 32) on a 64-unit canvas. Every diagonal sits at 45°, every negative-space cut is 4 units wide, and every vertex lands on an even integer. Twin right-triangular sails (3:2 ratio) stand above a 4-unit waterline channel and mirror into two tapered reflection bands below.</p></div>
  <div class="cons">
   <figure class="panel" style="margin:0">
-   <svg viewBox="0 0 100 64" role="img" aria-label="Construction grid of the mark with annotations">
-    <g>{''.join(f'<line class="gridl" x1="{X0+i*LM.U:.3f}" y1="{MY0:.3f}" x2="{X0+i*LM.U:.3f}" y2="{MY1:.3f}"/>' for i in range(13))}{''.join(f'<line class="gridl" x1="{X0:.3f}" y1="{MY0+j*LM.U:.3f}" x2="{XR:.3f}" y2="{MY0+j*LM.U:.3f}"/>' for j in range(26))}</g>
+   <svg viewBox="0 0 100 64" role="img" aria-label="Construction geometry of the Origami Vessel mark with annotations">
+    <g>{''.join(f'<line class="gridl" x1="{8+i*4}" y1="4" x2="{8+i*4}" y2="60"/>' for i in range(13))}{''.join(f'<line class="gridl" x1="8" y1="{4+j*4}" x2="56" y2="{4+j*4}"/>' for j in range(15))}</g>
     {mark()}
-    <line class="annl" x1="26.4" y1="14" x2="62" y2="14"/><circle class="annd" cx="26.4" cy="14" r=".6"/><text class="ann" x="63.5" y="14.7">L · 3.5u stem and foot</text>
-    <line class="annl" x1="45.5" y1="32" x2="98" y2="32" stroke-dasharray=".6 .6"/><text class="ann" x="63.5" y="30.6">waterline · 1u of water</text>
-    <line class="annl" x1="45.5" y1="37.06" x2="62" y2="37.06"/><circle class="annd" cx="45.5" cy="37.06" r=".6"/><text class="ann" x="63.5" y="37.76">reflection · half-circle end</text>
-    <line class="annl" x1="26.4" y1="50" x2="62" y2="50"/><circle class="annd" cx="26.4" cy="50" r=".6"/><text class="ann" x="63.5" y="50.7">fading dots · off the grid</text>
+    <line class="annl" x1="42" y1="22" x2="62" y2="22"/><circle class="annd" cx="42" cy="22" r=".6"/><text class="ann" x="63.5" y="22.7">3:2 sails · 45° · 4u mast</text>
+    <line class="annl" x1="54" y1="{WL:.2f}" x2="98" y2="{WL:.2f}" stroke-dasharray=".6 .6"/><text class="ann" x="63.5" y="{WL-1.4:.2f}">waterline · 4u open water</text>
+    <line class="annl" x1="51" y1="41" x2="62" y2="41"/><circle class="annd" cx="51" cy="41" r=".6"/><text class="ann" x="63.5" y="41.7">reflection · 2 bands · 45°</text>
+    <line class="annl" x1="41" y1="51" x2="62" y2="51"/><circle class="annd" cx="41" cy="51" r=".6"/><text class="ann" x="63.5" y="51.7">4u gaps · centered (32, 32)</text>
    </svg>
    <figcaption>Upper path <code>{UP}</code>. The full geometry ships in <code>brand/tokens/lakeport-tokens.json</code>.</figcaption>
   </figure>
   <figure class="panel" style="margin:0">
-   <svg viewBox="0 0 100 64" role="img" aria-label="The mark with its two 27-unit squares outlined">
+   <svg viewBox="0 0 100 64" role="img" aria-label="The mark with its outer bounding frame and waterline outlined">
     <g transform="translate(18 0)">{mark()}
-    <rect class="sqo" x="18.5" y="3.875" width="27" height="27"/><rect class="sqo" x="18.5" y="33.125" width="27" height="27"/>
-    <text class="ann" x="48" y="18">12u × 12u</text><text class="ann" x="48" y="47.2">12u × 12u</text><text class="ann" x="48" y="32.7">1u water</text></g>
+    <rect class="sqo" x="{X0}" y="{MY0}" width="{LM.WIDTH}" height="{LM.SAIL_BASE-MY0}"/>
+    <rect class="sqo" x="{X0}" y="{LM.REFL_TOP}" width="{LM.WIDTH}" height="{MY1-LM.REFL_TOP}"/>
+    <text class="ann" x="57" y="23">44 × 24 sails</text><text class="ann" x="57" y="37">4u water</text><text class="ann" x="57" y="47">44 × 16 reflection</text></g>
    </svg>
-   <figcaption>Two equal squares, one above the water and one below. Every letter of the logotype is drawn in the same square, from the same parts.</figcaption>
+   <figcaption>Exact 44 × 44 square with 10u margin on every side. Above the line is primary ink; below is Lake or Shallows.</figcaption>
   </figure>
  </div>
 </section>
 
 <section>
- <div class="sh"><div><span class="eyebrow">02 · Logo</span><h2>The mark spells its own name.</h2></div>
-  <p class="lede">The logotype carries on from the mark: its L begins <i>Lake</i> and its reflection begins <i>Port</i>. Every letter fills the same 12-unit cell with the same 3.5-unit strokes and square 5-unit counters. The tops of P, o, r and t run along one band at the water, and the bottoms of L, a and e along another. Where space is tight and horizontal, such as a site nav or footer, use the mark beside a Geist SemiBold wordmark instead.</p></div>
+ <div class="sh"><div><span class="eyebrow">02 · Logo</span><h2>Clean mark, unmistakable name.</h2></div>
+  <p class="lede">The primary logo pairs the Origami Vessel mark with an outlined Geist SemiBold wordmark in lowercase. Use the horizontal lockup across site navigation, docs headers, repos and social cards. Where space is square or tight — avatars, app icons, favicons — use the standalone mark.</p></div>
  <div class="locks">
-  <div class="lock l-light span4">{logotype()}<span class="cap">Primary · on Mist</span></div>
+  <div class="lock l-light span4">{lockup('lt')}<span class="cap">Primary · on Mist</span></div>
   <div class="lock l-dark span2"><svg viewBox="0 0 64 64" width="120">{mark()}</svg><span class="cap">Mark · on Abyss</span></div>
-  <div class="lock l-dark span3">{logotype()}<span class="cap">Reverse · on Abyss</span></div>
-  <div class="lock l-lake span2" style="grid-column:span 2">{lockup()}<span class="cap">Horizontal · tight spaces</span></div>
+  <div class="lock l-dark span3">{lockup('lt')}<span class="cap">Reverse · on Abyss</span></div>
+  <div class="lock l-lake span2" style="grid-column:span 2">{lockup()}<span class="cap">Mono · on Lake</span></div>
   <div class="lock l-beacon span1" style="grid-column:span 1"><svg viewBox="0 0 64 64" width="64">{mark()}</svg><span class="cap">Mono</span></div>
  </div>
  <div class="specs">
-  <div class="spec"><h4>Clear space</h4><p>Keep one stroke (3.5 grid units) clear on every side of the mark or logotype. Nothing enters the water below the reflection.</p></div>
-  <div class="spec"><h4>Minimum size</h4><p>Logotype: 56px tall on screen, 14mm in print. Below that, use the horizontal lockup or the mark alone. Below 24px, use the pixel-snapped favicon drawing.</p></div>
-  <div class="spec"><h4>Two tones, fixed order</h4><p>Ink or Foam stands above; Lake or Shallows lies below. Single-colour versions keep the waterline gap and the ripples, so the reflection still reads.</p></div>
+  <div class="spec"><h4>Clear space</h4><p>Keep at least 25% of the mark's height clear on every side of the mark or lockup. Nothing enters the water below the reflection.</p></div>
+  <div class="spec"><h4>Minimum size</h4><p>Horizontal lockup: 28px tall on screen, 8mm in print. Below that, use the standalone mark; below 24px, use the pixel-snapped 16px favicon drawing.</p></div>
+  <div class="spec"><h4>Two tones, fixed order</h4><p>Deep or Foam stands above the waterline; Lake or Shallows lies below. Single-colour versions keep the waterline and mast gaps so the sails and reflection still separate cleanly.</p></div>
  </div>
  <div class="rules">
   <div class="dont"><svg viewBox="0 0 64 64"><g transform="translate(0 64) scale(1 -1)">{mark()}</g></svg><b>Don't</b><p>Flip it. The reflection never rises above the waterline.</p></div>
-  <div class="dont"><svg viewBox="0 0 64 64">{mark('mr','mu')}</svg><b>Don't</b><p>Swap the tones. The standing L is always the stronger colour.</p></div>
-  <div class="dont"><svg viewBox="0 0 64 64"><g transform="translate(32 32) scale(1.35 .75) translate(-32 -32)">{mark()}</g></svg><b>Don't</b><p>Stretch or redraw it. Scale it as a whole.</p></div>
-  <div class="dont"><svg viewBox="0 0 64 64"><path class="mu" d="{UP}"/><g transform="translate(0 8)"><path class="mr" d="{REFL}"/></g></svg><b>Don't</b><p>Drop the reflection away from the line. The two halves always touch the water.</p></div>
+  <div class="dont"><svg viewBox="0 0 64 64">{mark('mr','mu')}</svg><b>Don't</b><p>Swap the tones. The sails are always the stronger primary ink.</p></div>
+  <div class="dont"><svg viewBox="0 0 64 64"><g transform="translate(32 32) scale(1.35 .75) translate(-32 -32)">{mark()}</g></svg><b>Don't</b><p>Stretch or redraw it. Scale it uniformly as a whole.</p></div>
+  <div class="dont"><svg viewBox="0 0 64 64"><path class="mu" d="{UP}"/><g transform="translate(0 8)"><path class="mr" d="{REFL}"/></g></svg><b>Don't</b><p>Drop the reflection away from the line. Keep the 4-unit water gap intact.</p></div>
  </div>
 </section>
 
@@ -380,9 +381,9 @@ footer .lk{{height:36px;width:auto}}
     <svg class="s64" viewBox="0 0 1024 1024" role="img" aria-label="App icon, 64 pixels"><use href="#appicon"/></svg>
     <svg class="s32" viewBox="0 0 1024 1024" role="img" aria-label="App icon, 32 pixels"><use href="#appicon"/></svg></div>
     <div class="cap2">icon/app-icon.svg · horizon glow on the waterline</div></div>
-  <div class="a-tab"><div class="browser"><div class="tabs"><div class="tab"><svg viewBox="0 0 16 16"><path class="mu" d="{FAV_UP}"/><path class="mr" d="{FAV_REFL}"/><path class="mr" opacity=".55" d="{FAV_TAIL}"/></svg>Lakeport · Getting started</div><div class="tab dim">Reservoir</div></div></div>
+  <div class="a-tab"><div class="browser"><div class="tabs"><div class="tab"><svg viewBox="0 0 16 16"><path class="mu" d="{FAV_UP}"/><path class="mr" d="{FAV_REFL}"/></svg>Lakeport · Getting started</div><div class="tab dim">Reservoir</div></div></div>
     <div class="urlbar"><b>lakeport.dev</b>/docs/getting-started</div><div class="cap2">icon/favicon.svg · a separate pixel-snapped drawing that follows the system theme</div></div>
-  <div class="a-gh"><div class="ghmock"><div class="bar">lakeport / lakeport · README.md</div><div class="bd">{logotype()}<p>The Lean 4 app framework. Views, state and business rules with machine-checked guarantees.</p>
+  <div class="a-gh"><div class="ghmock"><div class="bar">lakeport / lakeport · README.md</div><div class="bd">{lockup('lt')}<p>The Lean 4 app framework. Views, state and business rules with machine-checked guarantees.</p>
     <div class="badges"><span class="badge"><span>lean</span><span>4.35</span></span><span class="badge"><span>web</span><span>wasm</span></span><span class="badge"><span>proofs</span><span>kernel-checked</span></span></div></div></div>
     <div class="cap2">logo/lakeport-logo-adaptive.svg follows GitHub's light and dark themes</div></div>
  </div>
@@ -392,16 +393,16 @@ footer .lk{{height:36px;width:auto}}
  <div class="sh"><div><span class="eyebrow">08 · Files</span><h2>Everything is in <code style="font-size:.7em">brand/</code>.</h2></div>
   <p class="lede">All marks are generated from one script, so geometry, colour and outlines cannot drift apart. Change the source, rerun it, commit the output.</p></div>
  <div class="tablewrap"><table class="files"><tbody>
-  <tr><td>logo/</td><td>Mark, Lake / Port logotype (primary), horizontal lockup and Geist wordmark, each in primary, reverse, mono and adaptive SVG. PNG renders in <code>png/</code>.</td></tr>
+  <tr><td>logo/</td><td>Origami Vessel mark, primary horizontal lockup (mark + Geist SemiBold wordmark) and standalone wordmark, each in primary, reverse, mono and adaptive SVG. PNG renders in <code>png/</code>.</td></tr>
   <tr><td>icon/</td><td><code>favicon.svg</code> (adaptive), <code>favicon.ico</code>, 16/32/48 PNG, <code>apple-touch-icon.png</code>, 192/512 and maskable PWA icons, <code>app-icon.svg</code>.</td></tr>
   <tr><td>social/</td><td>Open Graph card, GitHub social preview, organisation avatar.</td></tr>
   <tr><td>tokens/lakeport.css</td><td>@font-face, all ramps, semantic light and dark tokens, evidence colours, type scale, Lean syntax colours.</td></tr>
   <tr><td>tokens/lakeport-tokens.json</td><td>The same values plus mark geometry, for native apps and tools.</td></tr>
   <tr><td>fonts/</td><td>Variable WOFF2 for Geist, Schibsted Grotesk and JetBrains Mono; a math-only JuliaMono subset; licences.</td></tr>
-  <tr><td>tools/</td><td>The generator: the grid geometry (lpmark.py, exact Bézier booleans), OKLCH ramps, wordmark outlining with HarfBuzz, SVG and PNG export.</td></tr>
+  <tr><td>tools/</td><td>The generator: Origami Vessel geometry (lpmark.py), OKLCH ramps, wordmark outlining with HarfBuzz, SVG and PNG export.</td></tr>
  </tbody></table></div>
 </section>
-<footer>{lockup()}<span>Lakeport brand standard, version 1 · November 2026</span></footer>
+<footer>{lockup()}<span>Lakeport brand standard, version 2 · November 2026</span></footer>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
