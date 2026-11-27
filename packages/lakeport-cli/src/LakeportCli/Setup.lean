@@ -202,20 +202,51 @@ def pureIsWs (c : Char) : Bool :=
 def pureIsWsByte (b : UInt8) : Bool :=
   b == 32 || b == 9 || b == 10 || b == 13
 
+private def pureBytesToStr (bs : List UInt8) : String :=
+  if bs.all (· < 128) then
+    String.ofList (bs.map fun b => Char.ofNat b.toNat)
+  else
+    match String.fromUTF8? (ByteArray.mk bs.toArray) with
+    | some s => s
+    | none => ""
+
+def dropRightByte (target : UInt8) (bs : List UInt8) : List UInt8 :=
+  (bs.reverse.dropWhile (· == target)).reverse
+
 def pureTrim (s : String) : String :=
-  let bs := s.toByteArray
-  if bs.size == 0 then s
-  else if !pureIsWsByte (bs.get! 0) && !pureIsWsByte (bs.get! (bs.size - 1)) then s
-  else String.ofList (((s.toList.dropWhile pureIsWs).reverse.dropWhile pureIsWs).reverse)
+  let bs := s.toByteArray.data.toList
+  match bs with
+  | [] => s
+  | b0 :: _ =>
+    if !pureIsWsByte b0 && (match bs.getLast? with | some bl => !pureIsWsByte bl | none => true) then s
+    else if bs.all (· < 128) then
+      pureBytesToStr (((bs.dropWhile pureIsWsByte).reverse.dropWhile pureIsWsByte).reverse)
+    else
+      String.ofList (((s.toList.dropWhile pureIsWs).reverse.dropWhile pureIsWs).reverse)
 
 def pureDrop (s : String) (n : Nat) : String :=
-  String.ofList (s.toList.drop n)
+  if n == 0 then s
+  else
+    let bs := s.toByteArray.data.toList
+    if bs.all (· < 128) then pureBytesToStr (bs.drop n)
+    else String.ofList (s.toList.drop n)
 
 def pureTake (s : String) (n : Nat) : String :=
-  String.ofList (s.toList.take n)
+  let bs := s.toByteArray.data.toList
+  if bs.all (· < 128) then
+    if n >= bs.length then s else pureBytesToStr (bs.take n)
+  else
+    String.ofList (s.toList.take n)
+
+def pureCharLen (s : String) : Nat :=
+  let bs := s.toByteArray.data.toList
+  if bs.all (· < 128) then bs.length else s.toList.length
 
 def pureToLower (s : String) : String :=
-  if s.toByteArray.data.toList.all (fun b => !(b >= 65 && b <= 90)) then s
+  let bs := s.toByteArray.data.toList
+  if bs.all (fun b => !(b >= 65 && b <= 90)) then s
+  else if bs.all (· < 128) then
+    pureBytesToStr (bs.map fun b => if b >= 65 && b <= 90 then b + 32 else b)
   else
     String.ofList (s.toList.map fun c =>
       if c >= 'A' && c <= 'Z' then Char.ofNat (c.toNat + 32) else c)
@@ -242,15 +273,7 @@ def pureStartsWith (s pfx : String) : Bool :=
   listHasPrefixBytes s.toByteArray.data.toList pfx.toByteArray.data.toList
 
 def pureEndsWith (s sfx : String) : Bool :=
-  let hb := s.toByteArray
-  let sb := sfx.toByteArray
-  if sb.size > hb.size then false
-  else bytesMatchAtAux hb sb (hb.size - sb.size) sb.size 0
-
-private def pureBytesToStr (bs : List UInt8) : String :=
-  match String.fromUTF8? (ByteArray.mk bs.toArray) with
-  | some s => s
-  | none => ""
+  listHasPrefixBytes s.toByteArray.data.toList.reverse sfx.toByteArray.data.toList.reverse
 
 private def pureSplitByteAux (sep : UInt8) : List UInt8 → List UInt8 → List String
   | [], cur => [pureBytesToStr cur.reverse]
@@ -293,6 +316,12 @@ def pureStrLt (a b : String) : Bool :=
 
 def pureDropRightWhile (s : String) (p : Char → Bool) : String :=
   String.ofList ((s.toList.reverse.dropWhile p).reverse)
+
+def pureDropRightAsciiByte (s : String) (target : UInt8) : String :=
+  let bs := s.toByteArray.data.toList
+  if bs.getLast? != some target then s
+  else if bs.all (· < 128) then pureBytesToStr (dropRightByte target bs)
+  else pureDropRightWhile s (fun c => c.toNat == target.toNat)
 
 def pureContains [BEq α] (xs : Array α) (x : α) : Bool :=
   xs.toList.any (· == x)
@@ -413,12 +442,17 @@ structure ReleaseBaseSpec where
   normalizedFromLegacy : Bool := false
   deriving Repr, Inhabited, BEq
 
+def hasSchemeSepBytes : List UInt8 → Bool
+  | 58 :: 47 :: 47 :: _ => true
+  | _ :: rest => hasSchemeSepBytes rest
+  | [] => false
+
 def stripTrailingSlashes (s : String) : String :=
-  let trimmed := pureDropRightWhile s (· == '/')
+  let trimmed := pureDropRightAsciiByte s 47
   if trimmed.isEmpty && pureStartsWith s "/" then "/" else trimmed
 
 def containsSchemeSep (s : String) : Bool :=
-  hasSchemeSepChars s.toList
+  hasSchemeSepBytes s.toByteArray.data.toList
 
 /-- Normalize a release base URL or local directory path.
     - Canonical GitHub releases base: `.../releases`
@@ -432,7 +466,7 @@ def normalizeReleaseBaseUrl (rawBase : String) : Except String ReleaseBaseSpec :
     .error "release base URL must not be empty"
   else if hasControlOrWhitespace trimmed then
     .error s!"release base URL contains whitespace or control characters: '{trimmed}'"
-  else if trimmed.toList.any (fun c => c == '?' || c == '#') then
+  else if trimmed.toByteArray.data.toList.any (fun b => b == 63 || b == 35) then
     .error s!"release base URL must not contain query or fragment characters: '{trimmed}'"
   else if pureStartsWith trimmed "file://" then
     let localPart := pureDrop trimmed 7
@@ -444,15 +478,16 @@ def normalizeReleaseBaseUrl (rawBase : String) : Except String ReleaseBaseSpec :
     let schemeLen := if pureStartsWith trimmed "https://" then 8 else 7
     let afterScheme := pureDrop trimmed schemeLen
     let clean := stripTrailingSlashes trimmed
-    if afterScheme.isEmpty || pureStartsWith afterScheme "/" || clean.toList.length <= schemeLen then
+    let cleanLen := pureCharLen clean
+    if afterScheme.isEmpty || pureStartsWith afterScheme "/" || cleanLen <= schemeLen then
       .error s!"release base URL is missing host: '{trimmed}'"
     else if (pureSplitChar afterScheme '/').any (· == "..") then
       .error s!"release base URL must not contain '..' path traversal: '{trimmed}'"
     else if pureEndsWith clean "/releases/download" then
-      let stripped := pureTake clean (clean.toList.length - 9)
+      let stripped := pureTake clean (cleanLen - 9)
       .ok { kind := .githubReleases, normalizedBase := stripped, normalizedFromLegacy := true }
     else if pureEndsWith clean "/releases/latest/download" then
-      let stripped := pureTake clean (clean.toList.length - 16)
+      let stripped := pureTake clean (cleanLen - 16)
       .ok { kind := .githubReleases, normalizedBase := stripped, normalizedFromLegacy := true }
     else if pureEndsWith clean "/releases" then
       .ok { kind := .githubReleases, normalizedBase := clean, normalizedFromLegacy := false }
@@ -472,7 +507,7 @@ structure ReleasePlan where
   deriving Repr, Inhabited, BEq
 
 def versionRawAndTag (ver : String) : String × String :=
-  if pureStartsWith ver "v" && ver.toList.length > 1 then
+  if pureStartsWith ver "v" && pureCharLen ver > 1 then
     (pureDrop ver 1, ver)
   else
     (ver, "v" ++ ver)
@@ -523,7 +558,7 @@ def planRuntimeRelease (contract : RuntimeBundleContract)
           if pureEndsWith b "/releases" then
             pushUnique (pushUnique (pushUnique c0 s!"file://{b}/latest/download/{sumsFile}") s!"file://{b}/latest/{sumsFile}") s!"file://{b}/{sumsFile}"
           else if pureEndsWith b "/releases/download" then
-            let relBase := pureTake b (b.toList.length - 9)
+            let relBase := pureTake b (pureCharLen b - 9)
             pushUnique (pushUnique (pushUnique c0 s!"file://{relBase}/latest/download/{sumsFile}") s!"file://{b}/latest/{sumsFile}") s!"file://{b}/{sumsFile}"
           else
             pushUnique (pushUnique (pushUnique c0 s!"file://{b}/{sumsFile}") s!"file://{b}/latest/download/{sumsFile}") s!"file://{b}/latest/{sumsFile}"
@@ -555,7 +590,7 @@ def planRuntimeRelease (contract : RuntimeBundleContract)
 def isSafeBasename (name : String) : Bool :=
   !name.isEmpty &&
   !hasControlOrWhitespace name &&
-  !name.toList.any (fun c => c == '/' || c == '\\' || c == ':') &&
+  !name.toByteArray.data.toList.any (fun b => b == 47 || b == 92 || b == 58) &&
   name != "." && name != ".."
 
 /-- Strictly parse `SHA256SUMS.txt`. Rejects any malformed line, invalid/zero hash,
@@ -566,7 +601,7 @@ def parseSha256SumsStrict (sumsText : String) : Except String (Array (String × 
   let mut lineNo : Nat := 0
   for rawLine in pureSplitChar sumsText '\n' do
     lineNo := lineNo + 1
-    let noCr := if pureEndsWith rawLine "\r" then pureDropRightWhile rawLine (· == '\r') else rawLine
+    let noCr := pureDropRightAsciiByte rawLine 13
     let line := pureTrim noCr
     if line.isEmpty || pureStartsWith line "#" then
       continue
@@ -607,11 +642,11 @@ def resolveRuntimeChecksumEntry (contract : RuntimeBundleContract)
   let entries ← parseSha256SumsStrict sumsText
   let pfx := contract.assetPrefix
   let sfx := s!"-{target}{contract.assetSuffix}"
-  let pfxLen := pfx.toList.length
-  let sfxLen := sfx.toList.length
+  let pfxLen := pureCharLen pfx
+  let sfxLen := pureCharLen sfx
   let mut matched : Array ResolvedChecksumEntry := #[]
   for (name, hash) in entries.toList do
-    let nameLen := name.toList.length
+    let nameLen := pureCharLen name
     if pureStartsWith name pfx && pureEndsWith name sfx && nameLen > pfxLen + sfxLen then
       let verPart := pureTake (pureDrop name pfxLen) (nameLen - pfxLen - sfxLen)
       match validateVersionToken verPart with
@@ -645,12 +680,20 @@ def lookupExactChecksumEntry (sumsText : String) (assetName : String) : Except S
 /-! ## Pure Tar Entry & Bundle Layout Validation -/
 
 def isSafeRelPath (p : String) : Bool :=
-  let cs := p.toList
-  !cs.isEmpty &&
-  !(cs.any fun c => c.toNat < 32 || c.toNat == 127 || c == '\\') &&
-  !pureStartsWith p "/" &&
-  !(match cs with | _ :: ':' :: _ => true | _ => false) &&
-  (pureSplitChar p '/').all fun seg => !seg.isEmpty && seg != "." && seg != ".."
+  let bs := p.toByteArray.data.toList
+  if bs.all (· < 128) then
+    !bs.isEmpty &&
+    !(bs.any fun b => b < 32 || b == 127 || b == 92) &&
+    bs.head? != some 47 &&
+    !(match bs with | _ :: 58 :: _ => true | _ => false) &&
+    (pureSplitByteAux 47 bs []).all fun seg => !seg.isEmpty && seg != "." && seg != ".."
+  else
+    let cs := p.toList
+    !cs.isEmpty &&
+    !(cs.any fun c => c.toNat < 32 || c.toNat == 127 || c == '\\') &&
+    !pureStartsWith p "/" &&
+    !(match cs with | _ :: ':' :: _ => true | _ => false) &&
+    (pureSplitChar p '/').all fun seg => !seg.isEmpty && seg != "." && seg != ".."
 
 def isAllowedBundleRelPath (contract : RuntimeBundleContract) (rel : String) (isDir : Bool) : Bool :=
   if !isSafeRelPath rel then false
@@ -669,6 +712,10 @@ def isSafeTarModeChars (modeChars : List Char) : Bool :=
   modeChars.length == 9 &&
   modeChars.all fun c => c == '-' || c == 'r' || c == 'w' || c == 'x'
 
+def isSafeTarModeBytes (modeBytes : List UInt8) : Bool :=
+  modeBytes.length == 9 &&
+  modeBytes.all fun b => b == 45 || b == 114 || b == 119 || b == 120
+
 def splitOutputLines (s : String) : Array String :=
   let raw := pureSplitChar s '\n'
   match raw.reverse with
@@ -676,46 +723,69 @@ def splitOutputLines (s : String) : Array String :=
   | _ => raw.toArray
 
 def normalizeTarMemberPath (rawName : String) (isDir : Bool) : Except String (Option String) := do
-  let cs := rawName.toList
-  if cs.isEmpty then
-    throw "empty tar member path rejected"
-  if cs.any fun c => c.toNat < 32 || c.toNat == 127 then
-    throw s!"tar member with control character rejected: '{rawName}'"
-  if cs.contains '\\' then
-    throw s!"tar member with backslash rejected: '{rawName}'"
-  if pureStartsWith rawName "/" then
-    throw s!"unsafe absolute tar member rejected: '{rawName}'"
-  match cs with
-  | _ :: ':' :: _ => throw s!"unsafe drive-prefixed tar member rejected: '{rawName}'"
-  | _ => pure ()
-  if isDir && (rawName == "." || rawName == "./") then
-    return none
-  let withoutDot := if pureStartsWith rawName "./" then pureDrop rawName 2 else rawName
-  if !isDir && pureEndsWith withoutDot "/" then
-    throw s!"regular tar file ends with '/': '{rawName}'"
-  let norm := if isDir && pureEndsWith withoutDot "/" then pureTake withoutDot (withoutDot.toList.length - 1) else withoutDot
-  if !isSafeRelPath norm then
-    throw s!"unsafe path-traversing or malformed tar member rejected: '{rawName}'"
-  return some norm
+  let bs := rawName.toByteArray.data.toList
+  if bs.all (· < 128) then
+    if bs.isEmpty then
+      throw "empty tar member path rejected"
+    if bs.any fun b => b < 32 || b == 127 then
+      throw s!"tar member with control character rejected: '{rawName}'"
+    if bs.contains 92 then
+      throw s!"tar member with backslash rejected: '{rawName}'"
+    if bs.head? == some 47 then
+      throw s!"unsafe absolute tar member rejected: '{rawName}'"
+    match bs with
+    | _ :: 58 :: _ => throw s!"unsafe drive-prefixed tar member rejected: '{rawName}'"
+    | _ => pure ()
+    if isDir && (rawName == "." || rawName == "./") then
+      return none
+    let withoutDot := if pureStartsWith rawName "./" then pureDrop rawName 2 else rawName
+    if !isDir && pureEndsWith withoutDot "/" then
+      throw s!"regular tar file ends with '/': '{rawName}'"
+    let norm := if isDir && pureEndsWith withoutDot "/" then pureTake withoutDot (pureCharLen withoutDot - 1) else withoutDot
+    if !isSafeRelPath norm then
+      throw s!"unsafe path-traversing or malformed tar member rejected: '{rawName}'"
+    return some norm
+  else
+    let cs := rawName.toList
+    if cs.isEmpty then
+      throw "empty tar member path rejected"
+    if cs.any fun c => c.toNat < 32 || c.toNat == 127 then
+      throw s!"tar member with control character rejected: '{rawName}'"
+    if cs.contains '\\' then
+      throw s!"tar member with backslash rejected: '{rawName}'"
+    if pureStartsWith rawName "/" then
+      throw s!"unsafe absolute tar member rejected: '{rawName}'"
+    match cs with
+    | _ :: ':' :: _ => throw s!"unsafe drive-prefixed tar member rejected: '{rawName}'"
+    | _ => pure ()
+    if isDir && (rawName == "." || rawName == "./") then
+      return none
+    let withoutDot := if pureStartsWith rawName "./" then pureDrop rawName 2 else rawName
+    if !isDir && pureEndsWith withoutDot "/" then
+      throw s!"regular tar file ends with '/': '{rawName}'"
+    let norm := if isDir && pureEndsWith withoutDot "/" then pureTake withoutDot (withoutDot.toList.length - 1) else withoutDot
+    if !isSafeRelPath norm then
+      throw s!"unsafe path-traversing or malformed tar member rejected: '{rawName}'"
+    return some norm
 
 /-- Validate a single `(tar -tzf line, tar -tvzf line)` pair.
     Permits ONLY regular files (`-`) and directories (`d`) with non-special permission bits,
     safe normalized relative paths, and paths strictly inside the shared contract layout. -/
 def validateTarEntryPair (contract : RuntimeBundleContract)
     (rawName rawVerbose : String) : Except String (Bool × Option String) :=
-  let cleanVerbose := pureDropRightWhile rawVerbose (· == '\r')
-  let cleanName := pureDropRightWhile rawName (· == '\r')
-  match cleanVerbose.toList with
-  | [] => .error s!"malformed tar verbose entry: '{cleanVerbose}'"
+  let vbs := dropRightByte 13 rawVerbose.toByteArray.data.toList
+  let cleanName := pureDropRightAsciiByte rawName 13
+  match vbs with
+  | [] => .error s!"malformed tar verbose entry: '{rawVerbose}'"
   | ftype :: rest =>
     if rest.length < 9 then
-      .error s!"malformed tar verbose entry: '{cleanVerbose}'"
-    else if ftype != '-' && ftype != 'd' then
-      .error s!"unsafe tar entry type '{ftype}' rejected (only regular files and directories allowed): '{cleanName}'"
-    else if !isSafeTarModeChars (rest.take 9) then
-      .error s!"unsafe tar permission bits rejected (no setuid/setgid/sticky allowed): '{cleanVerbose}'"
+      .error s!"malformed tar verbose entry: '{rawVerbose}'"
+    else if ftype != 45 && ftype != 100 then
+      .error s!"unsafe tar entry type rejected (only regular files and directories allowed): '{cleanName}'"
+    else if !isSafeTarModeBytes (rest.take 9) then
+      .error s!"unsafe tar permission bits rejected (no setuid/setgid/sticky allowed): '{rawVerbose}'"
     else
-      let isDir := ftype == 'd'
+      let isDir := ftype == 100
       match normalizeTarMemberPath cleanName isDir with
       | .error e => .error e
       | .ok none => .ok (true, none)
@@ -974,11 +1044,17 @@ def parseAsciiDecNatAux : List Char → Nat → Option Nat
     if c >= '0' && c <= '9' then parseAsciiDecNatAux cs (acc * 10 + (c.toNat - '0'.toNat))
     else none
 
+def parseAsciiDecNatBytesAux : List UInt8 → Nat → Option Nat
+  | [], acc => some acc
+  | b :: bs, acc =>
+    if b >= 48 && b <= 57 then parseAsciiDecNatBytesAux bs (acc * 10 + (b.toNat - 48))
+    else none
+
 def parseAsciiDecNat (s : String) : Option Nat :=
   let t := pureTrim s
-  match t.toList with
+  match t.toByteArray.data.toList with
   | [] => none
-  | cs => parseAsciiDecNatAux cs 0
+  | bs => parseAsciiDecNatBytesAux bs 0
 
 def classifyNonWasmMemberBytes (bs : ByteArray) (off len : Nat) : String :=
   if len < 8 || off + len > bs.size then
@@ -1073,9 +1149,9 @@ def validateWasmArLoop (bs : ByteArray) :
                     if nlen > sz then .error s!"BSD extended name length {nlen} exceeds member size {sz}"
                     else
                       let nm := (byteSliceToAscii bs dataStart nlen).getD stripped
-                      .ok (pureDropRightWhile nm (· == '\x00'), dataStart + nlen, sz - nlen)
+                      .ok (pureDropRightAsciiByte nm 0, dataStart + nlen, sz - nlen)
                 else
-                  .ok (pureDropRightWhile stripped (· == '/'), dataStart, sz)
+                  .ok (pureDropRightAsciiByte stripped 47, dataStart, sz)
               match resolved with
               | .error e => .error e
               | .ok (memberName, objOff, objLen) =>
@@ -1161,7 +1237,7 @@ def extractConfinedBasename (expectedDirPrefix rawPath : String) : Except String
   if !pureStartsWith rawPath cleanPrefix then
     .error s!"journal path '{rawPath}' escapes expected prefix '{cleanPrefix}'"
   else
-    let rest := pureDrop rawPath cleanPrefix.toList.length
+    let rest := pureDrop rawPath (pureCharLen cleanPrefix)
     if !isSafeBasename rest then
       .error s!"journal path '{rawPath}' does not name a direct safe child under '{cleanPrefix}'"
     else

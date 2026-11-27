@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 #if canImport(UIKit)
 import UIKit
@@ -196,7 +200,11 @@ public final class LakeportPluginRegistry: @unchecked Sendable {
         autolinked = true
         lock.unlock()
 
+        #if canImport(Darwin)
         let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        #else
+        let rtldDefault: UnsafeMutableRawPointer? = nil
+        #endif
         if let sym = dlsym(rtldDefault, "lakeport_autolink_register_plugins") {
             typealias RegisterFn = @convention(c) () -> Void
             let fn = unsafeBitCast(sym, to: RegisterFn.self)

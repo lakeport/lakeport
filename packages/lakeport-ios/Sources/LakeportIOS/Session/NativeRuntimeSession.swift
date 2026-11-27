@@ -1,6 +1,45 @@
 import CLakeportLP2
 import Foundation
 
+fileprivate struct StagedInputDraft: Equatable, Sendable {
+    let oldNodeId: UInt32
+    let key: String
+    let inputType: String
+    let isMultiline: Bool
+    let isPassword: Bool
+    var bytes: [UInt8]
+
+    mutating func scrubIfNeeded() {
+        guard isPassword, !bytes.isEmpty else { return }
+        for idx in bytes.indices { bytes[idx] = 0 }
+    }
+}
+
+fileprivate final class StagedDraftBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [StagedInputDraft]
+
+    init(_ drafts: [StagedInputDraft]) {
+        self.storage = drafts
+    }
+
+    var drafts: [StagedInputDraft] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func scrub() {
+        lock.lock()
+        for idx in storage.indices { storage[idx].scrubIfNeeded() }
+        lock.unlock()
+    }
+
+    deinit {
+        for idx in storage.indices { storage[idx].scrubIfNeeded() }
+    }
+}
+
 /// Platform resources are constructed in prepare. Commit only publishes already
 /// prepared resources; discard retires this presentation's ownership once.
 @MainActor
@@ -14,6 +53,8 @@ public protocol NativePresentationHost: AnyObject, Sendable {
     /// Query physical platform state as well as forwarded semantic captures.
     /// True requires refusal until a host-state migration is available.
     var hasTransientInteraction: Bool { get }
+    /// True while a native platform text control has an active IME marked-text session.
+    var hasActiveInputComposition: Bool { get }
     func prepare(frame: NativeFrame, events: NativeEventSink) throws -> any NativePreparedPresentation
 }
 
@@ -21,6 +62,8 @@ public extension NativePresentationHost {
     /// Resource-only hosts have no physical interaction state. OS adapters
     /// override this for capture, focus, composition and unmigrated drafts.
     var hasTransientInteraction: Bool { false }
+    /// True while a native platform text control has an active IME marked-text session.
+    var hasActiveInputComposition: Bool { false }
 }
 
 /// Interactive UI state preserved across Mach-O HMR generation swaps on iOS & macOS.
@@ -30,32 +73,52 @@ public struct NativeScrollOffset: Equatable, Sendable {
     public init(x: Float, y: Float) { self.x = x; self.y = y }
 }
 
+public struct NativeSelectionSpan: Equatable, Sendable {
+    public let location: Int
+    public let length: Int
+    public init(location: Int, length: Int) { self.location = location; self.length = length }
+}
+
 public struct NativeInteractiveSnapshot: Equatable, Sendable {
     public let focusedNodeKey: String?
     public let focusedNodeId: Int64?
     public let selectionStart: Int?
     public let selectionEnd: Int?
+    public let selectionRangesByKey: [String: NativeSelectionSpan]
+    public let selectionRangesById: [Int64: NativeSelectionSpan]
     public let scrollOffsetsByKey: [String: NativeScrollOffset]
     public let scrollOffsetsById: [Int64: NativeScrollOffset]
     public init(focusedNodeKey: String? = nil, focusedNodeId: Int64? = nil,
                 selectionStart: Int? = nil, selectionEnd: Int? = nil,
+                selectionRangesByKey: [String: NativeSelectionSpan] = [:],
+                selectionRangesById: [Int64: NativeSelectionSpan] = [:],
                 scrollOffsetsByKey: [String: NativeScrollOffset] = [:],
                 scrollOffsetsById: [Int64: NativeScrollOffset] = [:]) {
         self.focusedNodeKey = focusedNodeKey
         self.focusedNodeId = focusedNodeId
         self.selectionStart = selectionStart
         self.selectionEnd = selectionEnd
+        self.selectionRangesByKey = selectionRangesByKey
+        self.selectionRangesById = selectionRangesById
         self.scrollOffsetsByKey = scrollOffsetsByKey
         self.scrollOffsetsById = scrollOffsetsById
     }
 }
 
 /// Optional refinement for platform presenters (UIKit/AppKit) that capture and restore
-/// active focus, text selection/caret offset, and keyed scroll positions across HMR swaps.
+/// active focus, text selection/caret offset, live uncommitted control text, keyed
+/// `<native-view>` mounts, and keyed scroll positions across HMR swaps.
 @MainActor
 public protocol NativeInteractiveStateHost: NativePresentationHost {
     func captureInteractiveState(frame: NativeFrame?) -> NativeInteractiveSnapshot
     func restoreInteractiveState(_ snapshot: NativeInteractiveSnapshot, frame: NativeFrame)
+    func captureLiveControlTexts(frame: NativeFrame?) -> [UInt32: String]
+    func rebindControlsForReplacement(from oldFrame: NativeFrame?, to newFrame: NativeFrame)
+}
+
+public extension NativeInteractiveStateHost {
+    func captureLiveControlTexts(frame: NativeFrame?) -> [UInt32: String] { [:] }
+    func rebindControlsForReplacement(from oldFrame: NativeFrame?, to newFrame: NativeFrame) {}
 }
 
 /// Admission precedes the Lean acknowledgement. Execution follows complete frame
@@ -151,10 +214,16 @@ public final class NativeRuntimeSession {
     public private(set) var isStarted = false
     public private(set) var isClosed = false
     public private(set) var lastDiagnostic: String?
-    public var hasActiveTextComposition: Bool { !compositions.isEmpty }
+    public var hasActiveTextComposition: Bool { !compositions.isEmpty || presenter.hasActiveInputComposition }
     /// Called on the main actor when the last active IME composition commits/ends
     /// so HMR coordinators can automatically flush deferred generation swaps.
     public var onCompositionEnd: (@MainActor @Sendable () -> Void)?
+    /// Platform text controls call this when marked-text IME composition finishes.
+    public func notifyMarkedTextCompositionEnded() {
+        if compositions.isEmpty && !presenter.hasActiveInputComposition {
+            onCompositionEnd?()
+        }
+    }
     /// The platform owns composition, capture and other transient input state.
     /// Until a corresponding host-state migrator exists, replacement refuses it.
     public var transientInteractionActive = false
@@ -210,7 +279,7 @@ public final class NativeRuntimeSession {
                         if input.kind == .compositionStart && self.frame?.node(Int64(serial))?.kind == 3 { self.compositions[serial] = input.sequence }
                         else if input.kind == .compositionEnd && self.compositions[serial] == input.sequence {
                             self.compositions.removeValue(forKey: serial)
-                            if wasComposing && self.compositions.isEmpty {
+                            if wasComposing && self.compositions.isEmpty && !self.presenter.hasActiveInputComposition {
                                 self.onCompositionEnd?()
                             }
                         }
@@ -426,14 +495,135 @@ public final class NativeRuntimeSession {
         old?.discard(); try runtime.close()
     }
 
+    private nonisolated static func scrubDrafts(_ drafts: inout [StagedInputDraft]) {
+        for idx in drafts.indices { drafts[idx].scrubIfNeeded() }
+    }
+
+    private static func cErrorString(_ buffer: [CChar], fallback: String) -> String {
+        let text = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return text.isEmpty ? fallback : text
+    }
+
+    private func collectAndValidateDrafts() throws -> [StagedInputDraft] {
+        var diag = [CChar](repeating: 0, count: 256)
+        let nvOk = diag.withUnsafeMutableBufferPointer { buf in
+            lpam_validate_live_native_views(model.pointer, buf.baseAddress, buf.count)
+        }
+        guard nvOk else {
+            throw Refusal(reason: Self.cErrorString(diag, fallback: "HMR refused: invalid or unkeyed live native-view"))
+        }
+        diag = [CChar](repeating: 0, count: 256)
+        let draftsOk = diag.withUnsafeMutableBufferPointer { buf in
+            lpam_validate_live_input_drafts(model.pointer, buf.baseAddress, buf.count)
+        }
+        guard draftsOk else {
+            throw Refusal(reason: Self.cErrorString(diag, fallback: "HMR refused: invalid or unkeyed input draft"))
+        }
+
+        let liveControlTexts: [UInt32: String] = {
+            let wasBusy = busy; busy = true
+            defer { busy = wasBusy }
+            return (presenter as? any NativeInteractiveStateHost)?.captureLiveControlTexts(frame: frame) ?? [:]
+        }()
+
+        let mirrorDraftCount = lpam_collect_mirror_draft_ids(model.pointer, nil, 0)
+        var candidateIds = Set<UInt32>(liveControlTexts.keys)
+        if mirrorDraftCount > 0 {
+            var mirrorIds = [UInt32](repeating: 0, count: mirrorDraftCount)
+            let got = mirrorIds.withUnsafeMutableBufferPointer { buf in
+                lpam_collect_mirror_draft_ids(model.pointer, buf.baseAddress, buf.count)
+            }
+            for idx in 0..<min(got, mirrorIds.count) {
+                candidateIds.insert(mirrorIds[idx])
+            }
+        }
+        guard !candidateIds.isEmpty else { return [] }
+
+        var drafts: [StagedInputDraft] = []
+        do {
+            for nodeId in candidateIds.sorted() {
+                var keyBuf = [CChar](repeating: 0, count: 512)
+                var typeBuf = [CChar](repeating: 0, count: 64)
+                var errBuf = [CChar](repeating: 0, count: 256)
+                var commPtr: UnsafePointer<UInt8>?
+                var commLen = 0
+                var mirPtr: UnsafePointer<UInt8>?
+                var mirLen = 0
+                var isMultiline = false
+                var isPassword = false
+
+                // If nodeId came only from liveControlTexts, first check if its text actually differs
+                // from the mirror/committed text before requiring a unique key on untouched controls.
+                let inspected = keyBuf.withUnsafeMutableBufferPointer { kPtr in
+                    typeBuf.withUnsafeMutableBufferPointer { tPtr in
+                        errBuf.withUnsafeMutableBufferPointer { ePtr in
+                            lpam_inspect_input_control(
+                                model.pointer, nodeId,
+                                kPtr.baseAddress, kPtr.count,
+                                &commPtr, &commLen,
+                                &mirPtr, &mirLen,
+                                &isMultiline, &isPassword,
+                                tPtr.baseAddress, tPtr.count,
+                                ePtr.baseAddress, ePtr.count
+                            )
+                        }
+                    }
+                }
+
+                if !inspected {
+                    // If a mounted physical control has uncommitted text on an unkeyed/readOnly/disabled node, fail closed;
+                    // if its physical text equals the node's current rawText (no draft), ignore it cleanly.
+                    if let phys = liveControlTexts[nodeId],
+                       let fnode = frame?.node(Int64(nodeId)),
+                       phys == fnode.rawText {
+                        continue
+                    }
+                    throw Refusal(reason: Self.cErrorString(errBuf, fallback: "HMR refused: active input draft requires a valid uniquely keyed text control"))
+                }
+
+                let committedBytes: [UInt8] = (commLen > 0 && commPtr != nil)
+                    ? Array(UnsafeBufferPointer(start: commPtr!, count: commLen))
+                    : []
+                let mirrorBytes: [UInt8] = (mirLen > 0 && mirPtr != nil)
+                    ? Array(UnsafeBufferPointer(start: mirPtr!, count: mirLen))
+                    : []
+                let effectiveBytes: [UInt8]
+                if let phys = liveControlTexts[nodeId] {
+                    effectiveBytes = Array(phys.utf8)
+                } else {
+                    effectiveBytes = mirrorBytes
+                }
+                guard !effectiveBytes.contains(0) else {
+                    throw Refusal(reason: "HMR refused: input draft contains NUL byte")
+                }
+                if effectiveBytes == committedBytes {
+                    continue
+                }
+                let key = String(decoding: keyBuf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                let inputType = String(decoding: typeBuf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                drafts.append(StagedInputDraft(
+                    oldNodeId: nodeId,
+                    key: key,
+                    inputType: inputType,
+                    isMultiline: isMultiline,
+                    isPassword: isPassword,
+                    bytes: effectiveBytes
+                ))
+            }
+            return drafts
+        } catch {
+            Self.scrubDrafts(&drafts)
+            throw error
+        }
+    }
+
     private func quiescent(reconcileEffects: Bool = false) throws {
         try available(); let clock = model.clock
-        let canMigrateDrafts = reconcileEffects && (presenter is any NativeInteractiveStateHost)
         guard isStarted, !emittingCommands, !drainingCompletions,
               (reconcileEffects || (inFlight.isEmpty && deferredCompletions.isEmpty)),
               !clock.request_pending,
               clock.phase == UInt32(LP_PHASE_IDLE.rawValue), clock.readiness == UInt32(LP_READY_ACCEPT_EXTERNAL.rawValue),
-              hostHandoffSupported(allowMigratedDrafts: canMigrateDrafts) else {
+              hostHandoffSupported(allowNativeViews: true, allowMigratedDrafts: true) else {
             throw Refusal(reason: "native replacement needs quiescent effects and a supported host-state handoff")
         }
     }
@@ -443,7 +633,7 @@ public final class NativeRuntimeSession {
         // blocked while reading physical state, then resume queued responses.
         let wasBusy = busy; busy = true
         defer { busy = wasBusy; flushCompletions() }
-        let physical = presenter.hasTransientInteraction
+        let physical = presenter.hasTransientInteraction || presenter.hasActiveInputComposition
         let nativeViewsOk = allowNativeViews || !lpam_has_native_views(model.pointer)
         let draftsOk = allowMigratedDrafts || !lpam_has_input_drafts(model.pointer)
         return !physical && !transientInteractionActive && compositions.isEmpty &&
@@ -458,17 +648,21 @@ public final class NativeRuntimeSession {
         fileprivate let code: UInt64, events: UInt64, styles: Data, epoch: NativeEpoch
         fileprivate let reconcileEffects: Bool
         fileprivate let candidateCommands: [ReleasedCommand]
+        fileprivate let stagedDrafts: StagedDraftBox
         fileprivate var consumed = false
         fileprivate init(owner: NativeRuntimeSession, baseRevision: UInt64, baseToken: UInt32,
                          client: NativeRuntimeClient, model: NativeModelOwner, frame: NativeFrame,
                          presentation: any NativePreparedPresentation, code: UInt64, events: UInt64, styles: Data,
-                         reconcileEffects: Bool, candidateCommands: [ReleasedCommand]) {
+                         reconcileEffects: Bool, candidateCommands: [ReleasedCommand],
+                         stagedDrafts: [StagedInputDraft]) {
             self.owner = owner; baseModel = owner.model; self.baseRevision = baseRevision; self.baseToken = baseToken; baseCode = owner.codeIdentity
             self.client = client; self.model = model; self.frame = frame; self.presentation = presentation
             self.code = code; self.events = events; self.styles = styles; epoch = frame.epoch
             self.reconcileEffects = reconcileEffects; self.candidateCommands = candidateCommands
+            self.stagedDrafts = StagedDraftBox(stagedDrafts)
         }
         deinit {
+            stagedDrafts.scrub()
             if !consumed { let view = presentation, client = client, model = model, parent = owner
                 Task { @MainActor in
                     if let parent { parent.discardCandidate(view, client, model) }
@@ -477,6 +671,7 @@ public final class NativeRuntimeSession {
             }
         }
         public func cancel() {
+            stagedDrafts.scrub()
             if consumed { return }; consumed = true
             if let owner { owner.discardCandidate(presentation, client, model) }
             else { presentation.discard(); try? client.close(); model.close() }
@@ -495,10 +690,24 @@ public final class NativeRuntimeSession {
     /// commands are rebound on the adopted generation after cutover.
     public func prepareReplacement(moduleURL: URL, stylesheet: Data, reconcileEffects: Bool = false) throws -> PreparedReplacement {
         try quiescent(reconcileEffects: reconcileEffects); guard epoch.reload < UInt32.max else { throw Refusal(reason: "native reload epoch exhausted") }
+        var stagedDrafts = try collectAndValidateDrafts()
         busy = true; defer { busy = false; flushCompletions() }
-        let checkpoint = try runtime.checkpoint(), revision = model.clock.revision, token = runtime.token
-        let client = try NativeRuntimeClient(moduleURL: moduleURL, inputCapacity: limits.inputBytes,
-                                            publicCapacity: min(262_144, limits.publicBytes), heldCapacity: min(262_144, limits.heldBytes))
+        let checkpoint: Data
+        do {
+            checkpoint = try runtime.checkpoint()
+        } catch {
+            Self.scrubDrafts(&stagedDrafts)
+            throw error
+        }
+        let revision = model.clock.revision, token = runtime.token
+        let client: NativeRuntimeClient
+        do {
+            client = try NativeRuntimeClient(moduleURL: moduleURL, inputCapacity: limits.inputBytes,
+                                             publicCapacity: min(262_144, limits.publicBytes), heldCapacity: min(262_144, limits.heldBytes))
+        } catch {
+            Self.scrubDrafts(&stagedDrafts)
+            throw error
+        }
         var candidate: NativeModelOwner?
         do {
             try client.initialize(); try client.restore(checkpoint, reload: epoch.reload + 1)
@@ -508,10 +717,70 @@ public final class NativeRuntimeSession {
             }
             guard let pointer else { throw NativeRuntimeClient.Failure(NativeModelOwner.diagnostic(error)) }
             let state = NativeModelOwner(owned: pointer); candidate = state
-            let (next, candidateCommands) = try advance(client, state, candidate: true, allowCandidateCommands: reconcileEffects) {
+            var (_, candidateCommands) = try advance(client, state, candidate: true, allowCandidateCommands: reconcileEffects) {
                 lpam_prepare_initialize(state.pointer)
             }
-            guard !lpam_has_native_views(state.pointer) else { throw Refusal(reason: "candidate native views need an explicit handoff") }
+
+            // Stage uncommitted half-typed drafts onto the isolated candidate runtime & mirror.
+            var usedTargetIds = Set<UInt32>()
+            for draft in stagedDrafts {
+                var targetId: UInt32 = 0
+                var errBuf = [CChar](repeating: 0, count: 256)
+                let targetOk = draft.key.withCString { kStr in
+                    draft.inputType.withCString { tStr in
+                        errBuf.withUnsafeMutableBufferPointer { ePtr in
+                            lpam_prepare_draft_target(state.pointer, kStr, draft.isMultiline, tStr, &targetId, ePtr.baseAddress, ePtr.count)
+                        }
+                    }
+                }
+                guard targetOk else {
+                    throw Refusal(reason: Self.cErrorString(errBuf, fallback: "HMR input draft handoff refused"))
+                }
+                guard usedTargetIds.insert(targetId).inserted else {
+                    throw Refusal(reason: "HMR input draft handoff refused: duplicate candidate target")
+                }
+                let (_, draftCommands) = try advance(client, state, candidate: true, allowCandidateCommands: reconcileEffects) {
+                    draft.bytes.withUnsafeBufferPointer { buf in
+                        lpam_prepare_input(state.pointer, targetId, buf.baseAddress, buf.count)
+                    }
+                }
+                candidateCommands += draftCommands
+
+                errBuf = [CChar](repeating: 0, count: 256)
+                let verified = draft.key.withCString { kStr in
+                    draft.inputType.withCString { tStr in
+                        draft.bytes.withUnsafeBufferPointer { bPtr in
+                            errBuf.withUnsafeMutableBufferPointer { ePtr in
+                                lpam_verify_draft_applied(
+                                    state.pointer, kStr,
+                                    bPtr.baseAddress, bPtr.count,
+                                    draft.isMultiline, tStr,
+                                    ePtr.baseAddress, ePtr.count
+                                )
+                            }
+                        }
+                    }
+                }
+                guard verified else {
+                    throw Refusal(reason: Self.cErrorString(errBuf, fallback: "HMR input draft handoff refused: candidate altered draft"))
+                }
+            }
+
+            // Validate <native-view> compatibility and map native mounts, focus/hover, and scrolls.
+            var nvErr = [CChar](repeating: 0, count: 256)
+            let nvStaged = nvErr.withUnsafeMutableBufferPointer { ePtr in
+                lpam_stage_replacement_state(model.pointer, state.pointer, ePtr.baseAddress, ePtr.count)
+            }
+            guard nvStaged else {
+                throw Refusal(reason: Self.cErrorString(nvErr, fallback: "HMR native-view handoff refused"))
+            }
+
+            var frameErr = LpNativeError()
+            guard lpam_build_frame(state.pointer, sample(), motion.cValue, &frameErr) == LP_NATIVE_READY else {
+                throw NativeRuntimeClient.Failure("native frame refused: \(NativeModelOwner.diagnostic(frameErr))")
+            }
+            let next = try state.frame()
+
             let code = try Self.identity(), events = try Self.identity()
             let staged = try presenter.prepare(frame: next, events: sink(events))
             guard model.clock.revision == revision, runtime.token == token, !isClosed else {
@@ -519,15 +788,28 @@ public final class NativeRuntimeSession {
             }
             return PreparedReplacement(owner: self, baseRevision: revision, baseToken: token, client: client, model: state,
                                        frame: next, presentation: staged, code: code, events: events, styles: stylesheet,
-                                       reconcileEffects: reconcileEffects, candidateCommands: candidateCommands)
-        } catch { try? client.close(); candidate?.close(); throw error }
+                                       reconcileEffects: reconcileEffects, candidateCommands: candidateCommands,
+                                       stagedDrafts: stagedDrafts)
+        } catch {
+            Self.scrubDrafts(&stagedDrafts)
+            try? client.close(); candidate?.close(); throw error
+        }
     }
 
     public func commit(_ prepared: PreparedReplacement) throws {
         try quiescent(reconcileEffects: prepared.reconcileEffects)
         guard !prepared.consumed, prepared.owner === self, prepared.baseModel === model, prepared.baseRevision == model.clock.revision,
               prepared.baseToken == runtime.token, prepared.baseCode == codeIdentity else { throw Refusal(reason: "stale native replacement candidate") }
-        let interactiveState = (presenter as? any NativeInteractiveStateHost)?.captureInteractiveState(frame: frame)
+        var liveDrafts = try collectAndValidateDrafts()
+        defer {
+            Self.scrubDrafts(&liveDrafts)
+            prepared.stagedDrafts.scrub()
+        }
+        guard liveDrafts == prepared.stagedDrafts.drafts else {
+            throw Refusal(reason: "stale native replacement candidate: live input draft changed during staging")
+        }
+        let oldFrame = frame
+        let interactiveState = (presenter as? any NativeInteractiveStateHost)?.captureInteractiveState(frame: oldFrame)
         busy = true; prepared.consumed = true
         let oldClient = runtime, oldModel = model, oldPresentation = presentation
         let oldPorts = Array(ports.values)
@@ -537,10 +819,14 @@ public final class NativeRuntimeSession {
         deferredCompletions.removeAll(); completionBytes = 0
         // Cancel superseded timers/HTTP/WebSocket commands before retiring the old Mach-O dylib.
         for port in oldPorts { commandHost?.cancel(port) }
+        // Rebind live <native-view> and interactive control instances by unique HMR key before publishing.
+        (presenter as? any NativeInteractiveStateHost)?.rebindControlsForReplacement(from: oldFrame, to: prepared.frame)
         prepared.presentation.commit(); oldPresentation?.discard(); try? oldClient.close(); oldModel.close()
         if let interactiveState {
             for node in prepared.frame.allNodes {
                 if let key = node.stableHmrKey, let offset = interactiveState.scrollOffsetsByKey[key] {
+                    _ = lpam_set_scroll(model.pointer, node.id, offset.x, offset.y)
+                } else if let ukey = node.uniqueHmrKey, let offset = interactiveState.scrollOffsetsByKey[ukey] {
                     _ = lpam_set_scroll(model.pointer, node.id, offset.x, offset.y)
                 } else if let offset = interactiveState.scrollOffsetsById[node.id] {
                     _ = lpam_set_scroll(model.pointer, node.id, offset.x, offset.y)
@@ -595,7 +881,7 @@ public final class NativeRuntimeSession {
         let wasBusy = busy; busy = true; view.discard(); busy = wasBusy; flushCompletions()
     }
     private func prepareStyle(stylesheet: Data?, viewport: NativeViewport?) throws -> PreparedStyle {
-        try available(); guard isStarted, hostHandoffSupported(allowNativeViews: true) else {
+        try available(); guard isStarted, hostHandoffSupported(allowNativeViews: true, allowMigratedDrafts: true) else {
             throw Refusal(reason: "native style preparation needs a supported live presentation")
         }
         busy = true; defer { busy = false; flushCompletions() }
@@ -627,7 +913,7 @@ public final class NativeRuntimeSession {
         try available()
         guard !prepared.consumed, prepared.owner === self, prepared.baseModel === model,
               prepared.revision == model.clock.revision, prepared.token == runtime.token, prepared.code == codeIdentity,
-              hostHandoffSupported(allowNativeViews: true) else {
+              hostHandoffSupported(allowNativeViews: true, allowMigratedDrafts: true) else {
             throw Refusal(reason: "stale native style candidate")
         }
         busy = true; defer { busy = false; flushCompletions() }

@@ -18,7 +18,7 @@ import AppKit
 /// CSS scroll-snap, CSS `NSCursor` mapping, `:hover`/`:active`/`:focus` pseudo-classes,
 /// and `NSAccessibility`.
 @MainActor
-public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFieldDelegate, NSTextViewDelegate {
+public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTextFieldDelegate, NSTextViewDelegate {
     public weak var session: NativeRuntimeSession?
     public private(set) var viewport: NativeViewport
     public let viewRegistry: NativeAppleViewRegistry
@@ -49,13 +49,13 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     private var hoveredNodeId: Int64 = -1
     private var activeNodeId: Int64 = -1
     private var focusedNodeId: Int64 = -1
+    private var isRestoringFocus = false
     private var activeCursor: NSCursor = .arrow
     public var onRouterTitleChanged: ((String?) -> Void)?
     private var lastRouterTitle: String?
     private var hasReportedRouterTitle = false
 
-    public var hasTransientInteraction: Bool {
-        if gesture != nil || gestureCoordinator.hasActiveGesture { return true }
+    public var hasActiveInputComposition: Bool {
         for field in textFields.values {
             if let ctrl = field as? LakeportNSTextControl, ctrl.activeComposition { return true }
             if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() { return true }
@@ -64,6 +64,11 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
             if pair.textView.activeComposition || pair.textView.hasMarkedText() { return true }
         }
         return false
+    }
+
+    public var hasTransientInteraction: Bool {
+        if gesture != nil || gestureCoordinator.hasActiveGesture { return true }
+        return hasActiveInputComposition
     }
 
     public override var isFlipped: Bool { true }
@@ -211,6 +216,287 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
         try session.updateViewport(value)
     }
 
+    // MARK: - NativeInteractiveStateHost (HMR Keyed Rebind, Draft & Selection Handoff)
+
+    private static func clampUTF16Range(_ span: NativeSelectionSpan, in text: String) -> NSRange {
+        let ns = text as NSString
+        let total = ns.length
+        var loc = max(0, min(span.location, total))
+        if loc > 0 && loc < total {
+            let cu = ns.character(at: loc)
+            let prev = ns.character(at: loc - 1)
+            if (0xDC00...0xDFFF).contains(cu) && (0xD800...0xDBFF).contains(prev) {
+                loc -= 1
+            }
+        }
+        var end = max(loc, min(span.location + max(0, span.length), total))
+        if end > loc && end < total {
+            let cu = ns.character(at: end)
+            let prev = ns.character(at: end - 1)
+            if (0xDC00...0xDFFF).contains(cu) && (0xD800...0xDBFF).contains(prev) {
+                end -= 1
+            }
+        }
+        return NSRange(location: loc, length: max(0, end - loc))
+    }
+
+    public func captureLiveControlTexts(frame: NativeFrame?) -> [UInt32: String] {
+        var result: [UInt32: String] = [:]
+        for (id, field) in textFields {
+            result[id] = field.stringValue
+        }
+        for (id, pair) in textViewScrolls {
+            result[id] = pair.textView.string
+        }
+        return result
+    }
+
+    public func captureInteractiveState(frame: NativeFrame?) -> NativeInteractiveSnapshot {
+        let currentFrame = frame ?? active?.bitmap.assets.frame
+        var effFocusId = focusedNodeId
+        if let firstResp = window?.firstResponder {
+            for (id, pair) in textViewScrolls where firstResp === pair.textView {
+                effFocusId = Int64(id)
+                break
+            }
+            for (id, field) in textFields {
+                if firstResp === field || (field.currentEditor() != nil && firstResp === field.currentEditor()) {
+                    effFocusId = Int64(id)
+                    break
+                }
+            }
+        }
+        let focusedNode = (effFocusId >= 0) ? currentFrame?.node(effFocusId) : nil
+        let focusedKey = focusedNode?.uniqueHmrKey ?? focusedNode?.stableHmrKey
+
+        var selStart: Int?
+        var selEnd: Int?
+        var selByKey: [String: NativeSelectionSpan] = [:]
+        var selById: [Int64: NativeSelectionSpan] = [:]
+
+        for (id, field) in textFields {
+            if let editor = field.currentEditor() as? NSTextView {
+                let r = editor.selectedRange()
+                let span = NativeSelectionSpan(location: r.location, length: r.length)
+                if let key = currentFrame?.node(Int64(id))?.uniqueHmrKey {
+                    selByKey[key] = span
+                } else {
+                    selById[Int64(id)] = span
+                }
+                if Int64(id) == effFocusId {
+                    selStart = r.location
+                    selEnd = r.location + r.length
+                }
+            }
+        }
+        for (id, pair) in textViewScrolls {
+            let r = pair.textView.selectedRange()
+            let span = NativeSelectionSpan(location: r.location, length: r.length)
+            if let key = currentFrame?.node(Int64(id))?.uniqueHmrKey {
+                selByKey[key] = span
+            } else {
+                selById[Int64(id)] = span
+            }
+            if Int64(id) == effFocusId {
+                selStart = r.location
+                selEnd = r.location + r.length
+            }
+        }
+
+        var scrollsByKey: [String: NativeScrollOffset] = [:]
+        var scrollsById: [Int64: NativeScrollOffset] = [:]
+        if let currentFrame {
+            for node in currentFrame.allNodes where (node.scrollX || node.scrollY) && (node.scrollOffsetX != 0 || node.scrollOffsetY != 0) {
+                let off = NativeScrollOffset(x: node.scrollOffsetX, y: node.scrollOffsetY)
+                if let skey = node.stableHmrKey { scrollsByKey[skey] = off }
+                if let ukey = node.uniqueHmrKey { scrollsByKey[ukey] = off }
+                if node.stableHmrKey == nil && node.uniqueHmrKey == nil {
+                    scrollsById[node.id] = off
+                }
+            }
+        }
+
+        return NativeInteractiveSnapshot(
+            focusedNodeKey: focusedKey,
+            focusedNodeId: effFocusId >= 0 ? effFocusId : nil,
+            selectionStart: selStart,
+            selectionEnd: selEnd,
+            selectionRangesByKey: selByKey,
+            selectionRangesById: selById,
+            scrollOffsetsByKey: scrollsByKey,
+            scrollOffsetsById: scrollsById
+        )
+    }
+
+    public func rebindControlsForReplacement(from oldFrame: NativeFrame?, to newFrame: NativeFrame) {
+        guard let oldFrame else { return }
+        var newNodesByKey: [String: NativeFrameNode] = [:]
+        for n in newFrame.allNodes {
+            if let k = n.uniqueHmrKey { newNodesByKey[k] = n }
+        }
+
+        func mapNodeId(_ oldId: UInt32) -> NativeFrameNode? {
+            guard let oldNode = oldFrame.node(Int64(oldId)) else { return nil }
+            if let key = oldNode.uniqueHmrKey {
+                guard let cand = newNodesByKey[key], cand.kind == oldNode.kind,
+                      cand.id >= 0, cand.id <= Int64(UInt32.max) else { return nil }
+                return cand
+            }
+            return nil
+        }
+
+        // 1. Rebind <native-view> hosts without tearing down or recreating live NSViews.
+        var nextNativeViewHosts: [UInt32: (host: LakeportNSClipHostView, view: NSView, viewType: String)] = [:]
+        var nextMountedNativeIds = Set<UInt32>()
+        for (oldId, entry) in nativeViewHosts {
+            if let cand = mapNodeId(oldId), cand.nativeViewType == entry.viewType,
+               nextNativeViewHosts[UInt32(cand.id)] == nil {
+                let newId = UInt32(cand.id)
+                nextNativeViewHosts[newId] = entry
+                if mountedNativeIds.contains(oldId) {
+                    nextMountedNativeIds.insert(newId)
+                }
+            } else {
+                entry.host.removeFromSuperview()
+            }
+        }
+        nativeViewHosts = nextNativeViewHosts
+        mountedNativeIds = nextMountedNativeIds
+
+        // 2. Rebind AppKit text inputs & error overlays across shifted node IDs.
+        var nextInputHosts: [UInt32: LakeportNSClipHostView] = [:]
+        var nextTextFields: [UInt32: NSTextField] = [:]
+        var nextTextViewScrolls: [UInt32: (scroll: NSScrollView, textView: LakeportNSTextView)] = [:]
+        var nextErrorLabels: [UInt32: (host: LakeportNSClipHostView, label: NSTextField)] = [:]
+
+        for (oldId, host) in inputHosts {
+            guard let oldNode = oldFrame.node(Int64(oldId)),
+                  let cand = mapNodeId(oldId),
+                  cand.isMultiline == oldNode.isMultiline else {
+                host.removeFromSuperview()
+                if let err = errorLabels[oldId] { err.host.removeFromSuperview() }
+                continue
+            }
+            let newId = UInt32(cand.id)
+            guard nextInputHosts[newId] == nil else {
+                host.removeFromSuperview()
+                if let err = errorLabels[oldId] { err.host.removeFromSuperview() }
+                continue
+            }
+            if cand.isMultiline {
+                if let pair = textViewScrolls[oldId] {
+                    pair.textView.nodeId = newId
+                    nextInputHosts[newId] = host
+                    nextTextViewScrolls[newId] = pair
+                } else {
+                    host.removeFromSuperview()
+                }
+            } else if let field = textFields[oldId] {
+                let wantsSecure = (cand.attribute("type")?.lowercased() == "password")
+                if (field is NSSecureTextField) == wantsSecure {
+                    (field as? LakeportNSTextControl)?.nodeId = newId
+                    nextInputHosts[newId] = host
+                    nextTextFields[newId] = field
+                } else {
+                    host.removeFromSuperview()
+                }
+            } else {
+                host.removeFromSuperview()
+            }
+            if nextInputHosts[newId] != nil, let err = errorLabels[oldId] {
+                nextErrorLabels[newId] = err
+            } else if let err = errorLabels[oldId] {
+                err.host.removeFromSuperview()
+            }
+        }
+        for (oldId, err) in errorLabels where inputHosts[oldId] == nil {
+            err.host.removeFromSuperview()
+        }
+        inputHosts = nextInputHosts
+        textFields = nextTextFields
+        textViewScrolls = nextTextViewScrolls
+        errorLabels = nextErrorLabels
+
+        // 3. Rebind button overlays.
+        var nextButtonHosts: [UInt32: LakeportNSClipHostView] = [:]
+        var nextButtons: [UInt32: LakeportNSButton] = [:]
+        for (oldId, host) in buttonHosts {
+            if let cand = mapNodeId(oldId), let btn = buttons[oldId],
+               nextButtonHosts[UInt32(cand.id)] == nil {
+                let newId = UInt32(cand.id)
+                btn.nodeId = newId
+                nextButtonHosts[newId] = host
+                nextButtons[newId] = btn
+            } else {
+                host.removeFromSuperview()
+            }
+        }
+        buttonHosts = nextButtonHosts
+        buttons = nextButtons
+
+        // 4. Remap tracked focus/hover node IDs.
+        if focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max) {
+            focusedNodeId = mapNodeId(UInt32(focusedNodeId))?.id ?? -1
+        }
+        if hoveredNodeId >= 0, hoveredNodeId <= Int64(UInt32.max) {
+            hoveredNodeId = mapNodeId(UInt32(hoveredNodeId))?.id ?? -1
+        }
+        activeNodeId = -1
+    }
+
+    public func restoreInteractiveState(_ snapshot: NativeInteractiveSnapshot, frame: NativeFrame) {
+        var resolvedFocusId: Int64 = -1
+        if let fkey = snapshot.focusedNodeKey {
+            if let match = frame.allNodes.first(where: { $0.uniqueHmrKey == fkey || $0.stableHmrKey == fkey }) {
+                resolvedFocusId = match.id
+            }
+        } else if let fid = snapshot.focusedNodeId, let match = frame.node(fid), match.uniqueHmrKey == nil {
+            resolvedFocusId = match.id
+        }
+
+        // Restore focus first so NSTextField attaches its window field editor before setting selection.
+        if resolvedFocusId >= 0 && resolvedFocusId <= Int64(UInt32.max) {
+            let uid = UInt32(resolvedFocusId)
+            focusedNodeId = resolvedFocusId
+            isRestoringFocus = true
+            defer { isRestoringFocus = false }
+            if let pair = textViewScrolls[uid] {
+                if window != nil && window?.firstResponder !== pair.textView {
+                    window?.makeFirstResponder(pair.textView)
+                }
+            } else if let field = textFields[uid] {
+                let editor = field.currentEditor()
+                if window != nil && window?.firstResponder !== field && (editor == nil || window?.firstResponder !== editor) {
+                    window?.makeFirstResponder(field)
+                }
+            }
+        }
+
+        // Restore UTF-16 selection / caret ranges across all rebound text controls.
+        for node in frame.allNodes where node.kind == LP_LN_INPUT.rawValue && node.id >= 0 && node.id <= Int64(UInt32.max) {
+            let uid = UInt32(node.id)
+            let span: NativeSelectionSpan?
+            if let ukey = node.uniqueHmrKey, let byKey = snapshot.selectionRangesByKey[ukey] {
+                span = byKey
+            } else if let byId = snapshot.selectionRangesById[node.id] {
+                span = byId
+            } else if node.id == resolvedFocusId, let s = snapshot.selectionStart {
+                let e = snapshot.selectionEnd ?? s
+                span = NativeSelectionSpan(location: min(s, e), length: abs(e - s))
+            } else {
+                span = nil
+            }
+            guard let span else { continue }
+            if let pair = textViewScrolls[uid] {
+                let clamped = Self.clampUTF16Range(span, in: pair.textView.string)
+                pair.textView.setSelectedRange(clamped)
+            } else if let field = textFields[uid], let editor = field.currentEditor() as? NSTextView {
+                let clamped = Self.clampUTF16Range(span, in: field.stringValue)
+                editor.setSelectedRange(clamped)
+            }
+        }
+    }
+
     private func publish(_ value: NativeBitmapPresentation) {
         active = value
         viewport = value.bitmap.assets.viewport
@@ -321,9 +607,14 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
                     sv.autohidesScrollers = true
                     let tv = LakeportNSTextView(nodeId: desc.nodeId)
                     tv.delegate = self
-                    let nodeId = desc.nodeId
-                    tv.onFocusChanged = { [weak self] focused in
-                        self?.handleTextViewFocus(nodeId: nodeId, focused: focused)
+                    tv.onFocusChanged = { [weak self, weak tv] focused in
+                        guard let tv else { return }
+                        self?.handleTextViewFocus(nodeId: tv.nodeId, focused: focused)
+                    }
+                    tv.onMarkedTextStateChanged = { [weak self] in
+                        if self?.hasActiveInputComposition == false {
+                            self?.session?.notifyMarkedTextCompositionEnded()
+                        }
                     }
                     sv.documentView = tv
                     host.contentView.addSubview(sv)
@@ -599,7 +890,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     // MARK: - NSTextFieldDelegate & NSTextInputClient IME Handling
 
     public func controlTextDidBeginEditing(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl else { return }
+        guard !isRestoringFocus, let field = obj.object as? NSTextField, let ctrl = field as? LakeportNSTextControl else { return }
         focusedNodeId = Int64(ctrl.nodeId)
         if let active {
             _ = active.events.element(ctrl.nodeId, .focus(true))
@@ -644,6 +935,9 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
                 _ = active.events.input(ctrl.nodeId, current, sequence: seq)
             } else {
                 _ = active.events.input(ctrl.nodeId, current)
+                if !hasActiveInputComposition {
+                    session?.notifyMarkedTextCompositionEnded()
+                }
             }
         }
         ctrl.lastObservedText = current
@@ -680,6 +974,7 @@ public final class NativeAppKitSurface: NSView, NativePresentationHost, NSTextFi
     // MARK: - NSTextViewDelegate (Multiline + IME)
 
     private func handleTextViewFocus(nodeId: UInt32, focused: Bool) {
+        if isRestoringFocus { return }
         if focused {
             focusedNodeId = Int64(nodeId)
         } else if focusedNodeId == Int64(nodeId) {

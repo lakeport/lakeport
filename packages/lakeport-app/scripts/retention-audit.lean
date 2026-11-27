@@ -22,7 +22,21 @@ private def approved : List Name := [
   ``Lakeport.App.ExternalAbort, ``Lakeport.App.TxnRef,
   ``Lakeport.App.Aggregate, ``Lakeport.App.Report, ``Lakeport.App.Disposition,
   ``Lakeport.Prepared, ``Lakeport.App.Proposal, ``Lakeport.App.AcceptedKind,
-  ``ViewApi.View, ``ViewApi.ButtonProps, ``ViewApi.InputProps, ``ViewApi.Identity,
+  ``ViewApi.View, ``ViewApi.ChildAddress, ``ViewApi.Identity,
+  ``ViewApi.ElementProps, ``ViewApi.ElementContent, ``ViewApi.ElementInput,
+  ``ViewApi.ContainerTag, ``ViewApi.TextTag, ``ViewApi.InputMode, ``ViewApi.InputType,
+  ``ViewApi.SelectionDirection, ``ViewApi.SelectionRange, ``ViewApi.CompositionState,
+  ``ViewApi.ImageProps, ``ViewApi.ImageFit, ``ViewApi.ImageLoading, ``ViewApi.ImageDecoding,
+  ``ViewApi.SvgProps, ``ViewApi.SvgKind, ``ViewApi.SvgAttribute,
+  ``ViewApi.NativeViewProps, ``ViewApi.NativeValue, ``ViewApi.NativeArray, ``ViewApi.NativeObject,
+  ``ViewApi.LinkProps, ``ViewApi.LinkTarget, ``ViewApi.SelectProps, ``ViewApi.OptionProps,
+  ``ViewApi.OptGroupProps, ``ViewApi.LabelProps, ``ViewApi.FormProps, ``ViewApi.DialogProps,
+  ``ViewApi.ElementBindings, ``ViewApi.ElementBinding, ``ViewApi.ElementEventKind,
+  ``ViewApi.EventBindingPolicy, ``ViewApi.EventPropagationPolicy, ``ViewApi.EventPhase,
+  ``ViewApi.RouterProps, ``ViewApi.FlipProps, ``ViewApi.AnimationEasing,
+  ``ViewApi.Presentation, ``ViewApi.DragSourceId, ``ViewApi.DropZoneId,
+  ``ViewApi.A11yProps, ``ViewApi.AriaRole, ``ViewApi.AriaTriState, ``ViewApi.AriaLive,
+  ``ViewApi.AriaCurrent, ``ViewApi.FocusCommand, ``ViewApi.NodeRef, ``ViewApi.LifecycleHooks,
   ``ViewApi.KeyedChildren, ``ViewApi.CheckedView, ``Lakeport.App.PreparedView, ``Lakeport.App.SettledCandidate]
 
 /-- Recursion is tooling recursion over an elaborated finite environment graph.

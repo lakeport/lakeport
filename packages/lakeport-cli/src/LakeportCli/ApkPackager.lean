@@ -38,6 +38,7 @@ structure ApkBuildSpec where
   devPublicKey : Option System.FilePath := none
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
+  packageFormat : Option String := none
   deriving Repr, Inhabited
 
 private def ndkSourcePropertiesSha256 : String :=
@@ -834,8 +835,43 @@ def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × 
     throw <| IO.userError s!"Android --distribute release keystore does not exist: {ksPath}; refusing silent fallback to debug.keystore"
   return some (ksPath, keyAlias, storePass, keyPass)
 
+private def commandExistsInPath (tool : String) : IO Bool := do
+  let r ← try IO.Process.output { cmd := "sh", args := #["-c", s!"command -v {tool} >/dev/null 2>&1"] }
+    catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+  pure (r.exitCode == 0)
+
+/-- Fail-closed validator for Android `--package` formats (`apk` vs `aab`).
+    Refuses unverified `.aab` stub emission when `bundletool` or `--distribute` signing credentials are absent. -/
+def validateAndroidPackageFormat (spec : ApkBuildSpec) : IO Unit := do
+  match spec.packageFormat with
+  | none | some "apk" => pure ()
+  | some "aab" =>
+    if spec.distribute then
+      let _ ← validateDistribution spec
+    let jarEnv ← IO.getEnv "LAKEPORT_BUNDLETOOL_JAR"
+    let hasJar ← match jarEnv.map strTrim |>.filter (!·.isEmpty) with
+      | some jp => (System.FilePath.mk jp).pathExists
+      | none => pure false
+    let hasCli ← commandExistsInPath "bundletool"
+    if !hasJar && !hasCli then
+      throw <| IO.userError (
+        "Android --package aab requires Google 'bundletool' " ++
+        "(install 'bundletool' in PATH or set LAKEPORT_BUNDLETOOL_JAR to a verified bundletool.jar); " ++
+        "refusing unverified AAB stub emission.")
+    if !spec.distribute then
+      throw <| IO.userError (
+        "Android --package aab requires verified release signing credentials (--distribute with " ++
+        "LAKEPORT_ANDROID_KEYSTORE / LAKEPORT_ANDROID_KEY_ALIAS / store & key passwords); " ++
+        "refusing unsigned/debug-signed Play App Bundle.")
+    throw <| IO.userError (
+      "Android --package aab proto-resource bundle assembly (aapt2 --proto-format + bundletool build-bundle) " ++
+      "is not yet enabled; refusing unverified AAB output.")
+  | some other =>
+    throw <| IO.userError s!"Android packager does not support --package '{other}' (expected apk|aab)"
+
 /-- Pure Lean Android NDK + `aapt2` + `d8` + `zipalign` + `apksigner` + `ApiCheck` APK packager. -/
 def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
+  validateAndroidPackageFormat spec
   if spec.generatedCDir.isNone then
     throw <| IO.userError "application packaging requires generatedCDir from lakeport build; fixture roots are not application builds"
   let releaseSigning? ← validateDistribution spec

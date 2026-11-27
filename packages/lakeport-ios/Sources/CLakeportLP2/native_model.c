@@ -157,7 +157,11 @@ const uint8_t *lpam_held_command(const LpAppleModel *m,size_t index,size_t *leng
 bool lpam_has_native_views(const LpAppleModel *m){
     if(!on_owner(m))return true;
     const LpViewMirror *mirror=lp_web_host_mirror(m->host);
-    for(size_t i=0;i<mirror->bucket_cap;i++){const LpMirrorNode *n=mirror->buckets[i];if(n&&n->element&&lp_element_attr(n->element,"viewType"))return true;}
+    for(size_t i=0;i<mirror->bucket_cap;i++){
+        const LpMirrorNode *n=mirror->buckets[i];if(!n||!n->element)continue;
+        LpElementContentKind ck=LP_CONTENT_CONTAINER;
+        if((lp_element_props_kind(n->element,&ck)&&ck==LP_CONTENT_NATIVE_VIEW)||lp_element_attr(n->element,"viewType"))return true;
+    }
     return false;
 }
 bool lpam_has_input_drafts(const LpAppleModel *m){
@@ -173,6 +177,355 @@ bool lpam_has_input_drafts(const LpAppleModel *m){
            committed.length!=n->value_len||(committed.length&&memcmp(committed.data,n->value,committed.length)))return true;
     }
     return false;
+}
+static bool ascii_ieq(const char *a,const char *b){
+    if(!a||!b)return a==b;
+    while(*a&&*b){
+        unsigned char ca=(unsigned char)*a++,cb=(unsigned char)*b++;
+        if(ca>='A'&&ca<='Z')ca=(unsigned char)(ca+('a'-'A'));
+        if(cb>='A'&&cb<='Z')cb=(unsigned char)(cb+('a'-'A'));
+        if(ca!=cb)return false;
+    }
+    return *a=='\0'&&*b=='\0';
+}
+static const char *hmr_node_key(const LpMirrorNode *n,size_t *out_len){
+    if(out_len)*out_len=0;
+    if(!n)return NULL;
+    if(n->element){
+        const LpElementValue *lc=lp_element_value_at(lp_element_value_at(n->element,10),2);
+        LpElementString ks={0};
+        if(lp_element_value_string(lp_element_value_at(lc,0),&ks)&&ks.data&&ks.length>0&&!memchr(ks.data,'\0',ks.length)){
+            if(out_len)*out_len=ks.length;
+            return (const char *)ks.data;
+        }
+        const char *attrs[]={"id","data-key","key","name","aria-label"};
+        for(size_t i=0;i<sizeof(attrs)/sizeof(attrs[0]);i++){
+            const char *k=lp_element_attr(n->element,attrs[i]);
+            if((!k||!*k)&&n->style)k=lp_node_style_attr(n->style,attrs[i]);
+            if(k&&*k){if(out_len)*out_len=strlen(k);return k;}
+        }
+    }else if(n->style){
+        const char *attrs[]={"id","data-key","key","name","aria-label"};
+        for(size_t i=0;i<sizeof(attrs)/sizeof(attrs[0]);i++){
+            const char *k=lp_node_style_attr(n->style,attrs[i]);
+            if(k&&*k){if(out_len)*out_len=strlen(k);return k;}
+        }
+    }
+    if(n->label&&n->label_len>0&&!memchr(n->label,'\0',n->label_len)){
+        if(out_len)*out_len=n->label_len;
+        return n->label;
+    }
+    return NULL;
+}
+static bool hmr_key_eq(const char *a,size_t alen,const char *b,size_t blen){
+    return a&&b&&alen>0&&alen==blen&&memcmp(a,b,alen)==0;
+}
+static size_t hmr_count_key(const LpViewMirror *mirror,const char *key,size_t key_len){
+    if(!mirror||!key||!key_len)return 0;
+    size_t count=0;
+    for(size_t i=0;i<mirror->bucket_cap;i++){
+        const LpMirrorNode *n=mirror->buckets[i];if(!n)continue;
+        size_t nlen=0;const char *nk=hmr_node_key(n,&nlen);
+        if(hmr_key_eq(nk,nlen,key,key_len))count++;
+    }
+    return count;
+}
+static const LpMirrorNode *hmr_find_unique_by_key(const LpViewMirror *mirror,const char *key,size_t key_len){
+    if(!mirror||!key||!key_len)return NULL;
+    const LpMirrorNode *hit=NULL;
+    for(size_t i=0;i<mirror->bucket_cap;i++){
+        const LpMirrorNode *n=mirror->buckets[i];if(!n)continue;
+        size_t nlen=0;const char *nk=hmr_node_key(n,&nlen);
+        if(hmr_key_eq(nk,nlen,key,key_len)){
+            if(hit)return NULL;
+            hit=n;
+        }
+    }
+    return hit;
+}
+static int64_t hmr_resolve_node(const LpViewMirror *old_mirror,const LpViewMirror *new_mirror,int64_t old_id){
+    if(old_id<0||!old_mirror||!new_mirror)return -1;
+    const LpMirrorNode *old_node=lp_mirror_get((LpViewMirror *)old_mirror,(uint32_t)old_id);
+    if(!old_node)return -1;
+    size_t klen=0;const char *old_key=hmr_node_key(old_node,&klen);
+    if(old_key&&klen>0){
+        if(hmr_count_key(old_mirror,old_key,klen)!=1)return -1;
+        const LpMirrorNode *cand=hmr_find_unique_by_key(new_mirror,old_key,klen);
+        return (cand&&cand->kind==old_node->kind)?(int64_t)cand->id:-1;
+    }
+    const LpMirrorNode *same_id=lp_mirror_get((LpViewMirror *)new_mirror,(uint32_t)old_id);
+    size_t slen=0;
+    if(same_id&&same_id->kind==old_node->kind&&!hmr_node_key(same_id,&slen))return (int64_t)same_id->id;
+    return -1;
+}
+static bool hmr_is_native_view_node(const LpMirrorNode *mn){
+    if(!mn||!mn->element)return false;
+    LpElementContentKind ck=LP_CONTENT_CONTAINER;
+    return (lp_element_props_kind(mn->element,&ck)&&ck==LP_CONTENT_NATIVE_VIEW)||lp_element_attr(mn->element,"viewType")!=NULL;
+}
+static bool hmr_input_is_text_control(const LpMirrorNode *mn){
+    if(!mn||mn->kind!=LP_NODE_INPUT)return false;
+    const char *t=mn->element?lp_element_attr(mn->element,"type"):NULL;
+    if((!t||!*t)&&mn->style)t=lp_node_style_attr(mn->style,"type");
+    if(t&&*t){
+        const char *non_text[]={"checkbox","radio","range","color","file","hidden","button","submit","reset"};
+        for(size_t i=0;i<sizeof(non_text)/sizeof(non_text[0]);i++){
+            if(ascii_ieq(t,non_text[i]))return false;
+        }
+    }
+    return true;
+}
+static bool hmr_input_is_readonly(const LpMirrorNode *mn){
+    if(!mn)return false;
+    if(mn->element){
+        const LpElementValue *content=lp_element_value_at(mn->element,0);
+        const LpElementValue *extras=lp_element_value_at(content,5);
+        if(extras&&extras->kind==LP_ELEMENT_VECTOR){
+            const LpElementValue *ro=lp_element_value_at(extras,7);
+            if(ro&&ro->kind==LP_ELEMENT_BOOL&&ro->as.boolean)return true;
+        }
+        const char *ra=lp_element_attr(mn->element,"readOnly");
+        if(!ra)ra=lp_element_attr(mn->element,"readonly");
+        if(ra&&!(ascii_ieq(ra,"false")||strcmp(ra,"0")==0))return true;
+    }
+    if(mn->style){
+        const char *ra=lp_node_style_attr(mn->style,"readOnly");
+        if(!ra)ra=lp_node_style_attr(mn->style,"readonly");
+        if(ra&&!(ascii_ieq(ra,"false")||strcmp(ra,"0")==0))return true;
+    }
+    return false;
+}
+static bool hmr_input_is_multiline(const LpMirrorNode *mn){
+    if(!mn)return false;
+    if(mn->element){
+        const LpElementValue *content=lp_element_value_at(mn->element,0);
+        uint32_t mode_tag=0;
+        if(lp_element_value_tag(lp_element_value_at(content,4),&mode_tag))return mode_tag!=0u;
+    }
+    return mn->style&&((mn->style->flags&LP_LPST_FLAG_MULTILINE)!=0||mn->style->tag_kind==LP_TAG_KIND_TEXTAREA);
+}
+static bool hmr_input_is_password(const LpMirrorNode *mn){
+    if(!mn||mn->kind!=LP_NODE_INPUT||hmr_input_is_multiline(mn))return false;
+    const char *t=mn->element?lp_element_attr(mn->element,"type"):NULL;
+    if((!t||!*t)&&mn->style)t=lp_node_style_attr(mn->style,"type");
+    if(t&&ascii_ieq(t,"password"))return true;
+    if(mn->element){
+        const LpElementValue *extras=lp_element_value_at(lp_element_value_at(mn->element,0),5);
+        uint32_t it_tag=0;
+        if(extras&&extras->kind==LP_ELEMENT_VECTOR&&lp_element_value_tag(lp_element_value_at(extras,0),&it_tag)&&it_tag==1u)return true;
+    }
+    return false;
+}
+static const char *hmr_input_type_str(const LpMirrorNode *mn){
+    if(hmr_input_is_multiline(mn))return "textarea";
+    if(hmr_input_is_password(mn))return "password";
+    const char *t=(mn&&mn->element)?lp_element_attr(mn->element,"type"):NULL;
+    if((!t||!*t)&&mn&&mn->style)t=lp_node_style_attr(mn->style,"type");
+    return (t&&*t)?t:"text";
+}
+bool lpam_frame_node_hmr_key(const LpNativeFrame *frame,int64_t node_id,char *key_out,size_t key_cap,bool *out_unique){
+    if(out_unique)*out_unique=false;
+    if(!frame||node_id<0||!key_out||key_cap<2)return false;
+    const LpLayoutNode *ln=lp_native_frame_find(frame,node_id);
+    const LpViewMirror *mirror=lp_native_frame_mirror(frame);
+    if(!ln||!mirror)return false;
+    const LpMirrorNode *mn=lp_mirror_get((LpViewMirror *)mirror,ln->mirror_id);
+    size_t klen=0;const char *key=hmr_node_key(mn,&klen);
+    if(!key||!klen||klen>=key_cap)return false;
+    memcpy(key_out,key,klen);key_out[klen]='\0';
+    if(out_unique)*out_unique=(hmr_count_key(mirror,key,klen)==1);
+    return true;
+}
+bool lpam_validate_live_native_views(const LpAppleModel *m,char *error,size_t cap){
+    if(!on_owner(m))return bad(error,cap,"native-view validation owner refused");
+    const LpViewMirror *mirror=lp_web_host_mirror(m->host);
+    for(size_t i=0;i<mirror->bucket_cap;i++){
+        const LpMirrorNode *mn=mirror->buckets[i];
+        if(!hmr_is_native_view_node(mn))continue;
+        LpElementContentKind ck=LP_CONTENT_CONTAINER;
+        const char *vt=lp_element_attr(mn->element,"viewType");
+        if(!lp_element_props_kind(mn->element,&ck)||ck!=LP_CONTENT_NATIVE_VIEW||!vt||!*vt||!lp_element_native_properties(mn->element)){
+            return bad(error,cap,"HMR refused: invalid live native-view properties");
+        }
+        size_t klen=0;const char *key=hmr_node_key(mn,&klen);
+        if(!key||!klen||hmr_count_key(mirror,key,klen)!=1){
+            return bad(error,cap,"HMR refused: mounted native-view requires a unique key");
+        }
+    }
+    return true;
+}
+bool lpam_stage_replacement_state(const LpAppleModel *old_m,LpAppleModel *cand_m,char *error,size_t cap){
+    if(!on_owner(old_m)||!on_owner(cand_m)||cand_m->building)return bad(error,cap,"replacement staging owner refused");
+    if(!lpam_validate_live_native_views(old_m,error,cap))return false;
+    const LpViewMirror *old_mirror=lp_web_host_mirror(old_m->host);
+    const LpViewMirror *cand_mirror=lp_web_host_mirror(cand_m->host);
+    for(size_t i=0;i<old_mirror->bucket_cap;i++){
+        const LpMirrorNode *old_mn=old_mirror->buckets[i];
+        if(!hmr_is_native_view_node(old_mn))continue;
+        const char *old_vt=lp_element_attr(old_mn->element,"viewType");
+        size_t klen=0;const char *key=hmr_node_key(old_mn,&klen);
+        const LpMirrorNode *cand=hmr_find_unique_by_key(cand_mirror,key,klen);
+        if(!cand||!cand->element)return bad(error,cap,"HMR native-view handoff refused: native-view removed or has duplicate target key");
+        LpElementContentKind ck=LP_CONTENT_CONTAINER;
+        const char *cand_vt=lp_element_attr(cand->element,"viewType");
+        if(!lp_element_props_kind(cand->element,&ck)||ck!=LP_CONTENT_NATIVE_VIEW||!cand_vt||strcmp(old_vt,cand_vt)!=0||!lp_element_native_properties(cand->element)){
+            return bad(error,cap,"HMR native-view handoff refused: native-view changed viewType or kind");
+        }
+    }
+    for(size_t i=0;i<cand_mirror->bucket_cap;i++){
+        const LpMirrorNode *cand=cand_mirror->buckets[i];
+        if(!hmr_is_native_view_node(cand))continue;
+        LpElementContentKind ck=LP_CONTENT_CONTAINER;
+        const char *vt=lp_element_attr(cand->element,"viewType");
+        if(!lp_element_props_kind(cand->element,&ck)||ck!=LP_CONTENT_NATIVE_VIEW||!vt||!*vt||!lp_element_native_properties(cand->element)){
+            return bad(error,cap,"HMR native-view handoff refused: invalid candidate native-view");
+        }
+        size_t klen=0;const char *key=hmr_node_key(cand,&klen);
+        if(!key||!klen||hmr_count_key(cand_mirror,key,klen)!=1){
+            return bad(error,cap,"HMR native-view handoff refused: candidate native-view requires a unique key");
+        }
+    }
+    free(cand_m->native_mounts);cand_m->native_mounts=NULL;cand_m->native_mount_count=0;
+    if(old_m->native_mount_count>0&&old_m->native_mounts){
+        uint32_t *mapped=(uint32_t *)malloc(old_m->native_mount_count*sizeof(uint32_t));
+        if(!mapped)return bad(error,cap,"HMR native-view mount staging allocation failed");
+        size_t mcount=0;
+        for(size_t i=0;i<old_m->native_mount_count;i++){
+            const LpMirrorNode *old_mn=lp_mirror_get((LpViewMirror *)old_mirror,old_m->native_mounts[i]);
+            if(!hmr_is_native_view_node(old_mn))continue;
+            size_t klen=0;const char *key=hmr_node_key(old_mn,&klen);
+            const LpMirrorNode *cand=hmr_find_unique_by_key(cand_mirror,key,klen);
+            if(!cand){free(mapped);return bad(error,cap,"HMR native-view handoff refused: mounted native-view missing in candidate");}
+            bool dup=false;
+            for(size_t j=0;j<mcount;j++){if(mapped[j]==cand->id){dup=true;break;}}
+            if(!dup)mapped[mcount++]=cand->id;
+        }
+        cand_m->native_mounts=mapped;cand_m->native_mount_count=mcount;
+    }
+    cand_m->interaction.focus_id=hmr_resolve_node(old_mirror,cand_mirror,old_m->interaction.focus_id);
+    cand_m->interaction.hover_id=hmr_resolve_node(old_mirror,cand_mirror,old_m->interaction.hover_id);
+    free(cand_m->scrolls);cand_m->scrolls=NULL;cand_m->scroll_count=0;
+    if(old_m->scroll_count>0&&old_m->scrolls){
+        LpScrollState *mapped_scrolls=(LpScrollState *)malloc(old_m->scroll_count*sizeof(*mapped_scrolls));
+        if(!mapped_scrolls)return bad(error,cap,"HMR scroll staging allocation failed");
+        size_t scount=0;
+        for(size_t i=0;i<old_m->scroll_count;i++){
+            int64_t nid=hmr_resolve_node(old_mirror,cand_mirror,old_m->scrolls[i].node_id);
+            if(nid<0)continue;
+            bool dup=false;
+            for(size_t j=0;j<scount;j++){
+                if(mapped_scrolls[j].node_id==nid){
+                    mapped_scrolls[j].scroll_x=old_m->scrolls[i].scroll_x;
+                    mapped_scrolls[j].scroll_y=old_m->scrolls[i].scroll_y;
+                    dup=true;break;
+                }
+            }
+            if(!dup)mapped_scrolls[scount++]=(LpScrollState){.node_id=nid,.scroll_x=old_m->scrolls[i].scroll_x,.scroll_y=old_m->scrolls[i].scroll_y};
+        }
+        cand_m->scrolls=mapped_scrolls;cand_m->scroll_count=scount;
+    }
+    return true;
+}
+static bool hmr_node_has_mirror_draft(const LpMirrorNode *n,LpElementString *committed_out){
+    LpElementContentKind kind=LP_CONTENT_CONTAINER;LpElementString committed={0};
+    if(!n||n->kind!=LP_NODE_INPUT||!n->element||!lp_element_props_kind(n->element,&kind)||kind!=LP_CONTENT_INPUT||
+       !lp_element_value_string(lp_element_value_at(lp_element_value_at(n->element,0),1),&committed))return true;
+    if(committed_out)*committed_out=committed;
+    return committed.length!=n->value_len||(committed.length&&memcmp(committed.data,n->value,committed.length)!=0);
+}
+bool lpam_validate_live_input_drafts(const LpAppleModel *m,char *error,size_t cap){
+    if(!on_owner(m))return bad(error,cap,"input draft validation owner refused");
+    const LpViewMirror *mirror=lp_web_host_mirror(m->host);
+    for(size_t i=0;i<mirror->bucket_cap;i++){
+        const LpMirrorNode *mn=mirror->buckets[i];
+        if(!mn||mn->kind!=LP_NODE_INPUT)continue;
+        LpElementString committed={0};
+        if(!hmr_node_has_mirror_draft(mn,&committed))continue;
+        if(!mn->enabled||hmr_input_is_readonly(mn)||!hmr_input_is_text_control(mn)||(mn->value_len&&(!mn->value||memchr(mn->value,'\0',mn->value_len)))){
+            return bad(error,cap,"HMR refused: unmigrated draft on disabled, readOnly, or non-text input");
+        }
+        size_t klen=0;const char *key=hmr_node_key(mn,&klen);
+        if(!key||!klen||hmr_count_key(mirror,key,klen)!=1){
+            return bad(error,cap,"HMR refused: active input draft requires a unique key");
+        }
+    }
+    return true;
+}
+size_t lpam_collect_mirror_draft_ids(const LpAppleModel *m,uint32_t *out_ids,size_t max_ids){
+    if(!on_owner(m))return 0;
+    const LpViewMirror *mirror=lp_web_host_mirror(m->host);
+    size_t count=0;
+    for(size_t i=0;i<mirror->bucket_cap;i++){
+        const LpMirrorNode *mn=mirror->buckets[i];
+        if(!mn||mn->kind!=LP_NODE_INPUT)continue;
+        if(!hmr_node_has_mirror_draft(mn,NULL))continue;
+        if(out_ids&&count<max_ids)out_ids[count]=mn->id;
+        count++;
+    }
+    return count;
+}
+bool lpam_inspect_input_control(const LpAppleModel *m,uint32_t node_id,
+                                char *key_out,size_t key_cap,
+                                const uint8_t **committed_out,size_t *committed_len,
+                                const uint8_t **mirror_out,size_t *mirror_len,
+                                bool *multiline_out,bool *password_out,
+                                char *type_out,size_t type_cap,
+                                char *error,size_t err_cap){
+    if(!on_owner(m)||!key_out||key_cap<2||!type_out||type_cap<2)return bad(error,err_cap,"invalid input inspection arguments");
+    const LpViewMirror *mirror=lp_web_host_mirror(m->host);
+    const LpMirrorNode *mn=lp_mirror_get((LpViewMirror *)mirror,node_id);
+    LpElementContentKind kind=LP_CONTENT_CONTAINER;LpElementString committed={0};
+    if(!mn||mn->kind!=LP_NODE_INPUT||!mn->element||!lp_element_props_kind(mn->element,&kind)||kind!=LP_CONTENT_INPUT||
+       !lp_element_value_string(lp_element_value_at(lp_element_value_at(mn->element,0),1),&committed)){
+        return bad(error,err_cap,"HMR refused: invalid input node in live mirror");
+    }
+    if(!mn->enabled||hmr_input_is_readonly(mn)||!hmr_input_is_text_control(mn)){
+        return bad(error,err_cap,"HMR refused: unmigrated draft on disabled, readOnly, or non-text input");
+    }
+    size_t klen=0;const char *key=hmr_node_key(mn,&klen);
+    if(!key||!klen||klen>=key_cap||hmr_count_key(mirror,key,klen)!=1){
+        return bad(error,err_cap,"HMR refused: active input draft requires a unique key");
+    }
+    const char *it=hmr_input_type_str(mn);
+    size_t it_len=strlen(it);
+    if(it_len>=type_cap)return bad(error,err_cap,"HMR refused: input type exceeds capacity");
+    memcpy(key_out,key,klen);key_out[klen]='\0';
+    memcpy(type_out,it,it_len+1);
+    if(committed_out)*committed_out=committed.data;
+    if(committed_len)*committed_len=committed.data?committed.length:0;
+    if(mirror_out)*mirror_out=(const uint8_t *)(mn->value?mn->value:"");
+    if(mirror_len)*mirror_len=mn->value?mn->value_len:0;
+    if(multiline_out)*multiline_out=hmr_input_is_multiline(mn);
+    if(password_out)*password_out=hmr_input_is_password(mn);
+    return true;
+}
+bool lpam_prepare_draft_target(const LpAppleModel *cand_m,const char *key,
+                               bool expected_multiline,const char *expected_type,
+                               uint32_t *target_id_out,char *error,size_t err_cap){
+    if(!on_owner(cand_m)||!key||!*key||!expected_type||!target_id_out)return bad(error,err_cap,"invalid candidate draft target arguments");
+    const LpViewMirror *cand_mirror=lp_web_host_mirror(cand_m->host);
+    const LpMirrorNode *cand=hmr_find_unique_by_key(cand_mirror,key,strlen(key));
+    if(!cand)return bad(error,err_cap,"HMR input draft handoff refused: input missing or ambiguous in candidate");
+    if(cand->kind!=LP_NODE_INPUT||!cand->enabled||hmr_input_is_readonly(cand)||!hmr_input_is_text_control(cand)||
+       hmr_input_is_multiline(cand)!=expected_multiline||!ascii_ieq(hmr_input_type_str(cand),expected_type)){
+        return bad(error,err_cap,"HMR input draft handoff refused: input changed kind, type, or editability");
+    }
+    *target_id_out=cand->id;
+    return true;
+}
+bool lpam_verify_draft_applied(const LpAppleModel *cand_m,const char *key,
+                               const uint8_t *expected_bytes,size_t expected_len,
+                               bool expected_multiline,const char *expected_type,
+                               char *error,size_t err_cap){
+    if(!on_owner(cand_m)||!key||!*key||!expected_type||(expected_len&&!expected_bytes))return bad(error,err_cap,"invalid candidate draft verification arguments");
+    const LpViewMirror *cand_mirror=lp_web_host_mirror(cand_m->host);
+    const LpMirrorNode *after=hmr_find_unique_by_key(cand_mirror,key,strlen(key));
+    if(!after||after->kind!=LP_NODE_INPUT||!after->enabled||hmr_input_is_readonly(after)||!hmr_input_is_text_control(after)||
+       hmr_input_is_multiline(after)!=expected_multiline||!ascii_ieq(hmr_input_type_str(after),expected_type)||
+       after->value_len!=expected_len||(expected_len>0&&(!after->value||memcmp(after->value,expected_bytes,expected_len)!=0))){
+        return bad(error,err_cap,"HMR input draft handoff refused: candidate altered or dropped input draft");
+    }
+    return true;
 }
 static LpNativeStatus build(LpAppleModel *m,LpNativeStylesheet *styles,LpViewport viewport,double sample,LpNativeMotionPolicy motion,LpNativeFrame **out,LpNativeError *error){
     if(!on_owner(m)||m->building||!m->clock.accepted){error_set(error,LP_NATIVE_INVALID_INPUT,"native model not ready for frame");return LP_NATIVE_INVALID_INPUT;}

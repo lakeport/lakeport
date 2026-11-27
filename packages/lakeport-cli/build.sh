@@ -89,6 +89,7 @@ MODULES=(
   WasmSplit
   Doctor
   Setup
+  SelfUpdate
   CssParser
   LpCss
   Utilities

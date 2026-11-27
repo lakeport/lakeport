@@ -179,8 +179,15 @@ public struct NativeFrameNode {
         }
         return nil
     }
-    /// Stable cross-HMR-generation identity key (id -> data-key -> key -> name -> aria-label -> label).
+    /// Stable cross-HMR-generation identity key (lifecycle key -> id -> data-key -> key -> name -> aria-label -> label).
     public var stableHmrKey: String? {
+        if let el = element,
+           let lc = lp_element_value_at(lp_element_value_at(el, 10), 2),
+           let keyVal = lp_element_value_at(lc, 0),
+           let k = Self.decodeElementString(keyVal),
+           !k.isEmpty, !k.utf8.contains(0) {
+            return "key:\(k)"
+        }
         for attr in ["id", "data-key", "key", "name", "aria-label"] {
             if let value = attribute(attr), !value.isEmpty {
                 return "\(attr):\(value)"
@@ -193,6 +200,17 @@ public struct NativeFrameNode {
             return "label:\(kind):\(s)"
         }
         return nil
+    }
+    /// Unique canonical HMR key resolved by the shared C11 mirror (`nil` when unkeyed or ambiguous).
+    public var uniqueHmrKey: String? {
+        guard id >= 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: 512)
+        var unique = false
+        let ok = buf.withUnsafeMutableBufferPointer { ptr in
+            lpam_frame_node_hmr_key(frame.pointer, id, ptr.baseAddress, ptr.count, &unique)
+        }
+        guard ok, unique else { return nil }
+        return String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
     /// Canonical ABI5 integer decoder (`LP_ELEMENT_INTEGER`).
     /// Lean `Int` encodes negative numbers as `-mag - 1` (`span.negative == true`,

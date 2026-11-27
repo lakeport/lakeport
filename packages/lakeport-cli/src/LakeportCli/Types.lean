@@ -126,6 +126,11 @@ structure DesktopConfig where
   title : Option String := none
   width : Nat := 1280
   height : Nat := 800
+  version : Option String := none
+  description : Option String := none
+  maintainer : Option String := none
+  icon : Option String := none
+  categories : Option String := none
   deriving Repr, Inhabited, BEq
 
 /-- Declarative native/web plugin manifest (`[lakeport.plugin]` in a plugin package's `lakefile.toml`).
@@ -176,6 +181,7 @@ structure LakeportConfig where
 
 structure Package where
   name : String
+  version : Option String := none
   root : System.FilePath
   srcDir : System.FilePath
   libs : Array String := #[]

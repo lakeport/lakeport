@@ -54,6 +54,27 @@ size_t lpam_held_command_count(const LpAppleModel *);
 const uint8_t *lpam_held_command(const LpAppleModel *,size_t index,size_t *length);
 bool lpam_has_native_views(const LpAppleModel *);
 bool lpam_has_input_drafts(const LpAppleModel *);
+bool lpam_frame_node_hmr_key(const LpNativeFrame *,int64_t node_id,
+                             char *key_out,size_t key_capacity,bool *out_unique);
+bool lpam_validate_live_native_views(const LpAppleModel *,char *error,size_t error_capacity);
+bool lpam_stage_replacement_state(const LpAppleModel *old_model,LpAppleModel *cand_model,
+                                  char *error,size_t error_capacity);
+bool lpam_validate_live_input_drafts(const LpAppleModel *,char *error,size_t error_capacity);
+size_t lpam_collect_mirror_draft_ids(const LpAppleModel *,uint32_t *out_ids,size_t max_ids);
+bool lpam_inspect_input_control(const LpAppleModel *,uint32_t node_id,
+                                char *key_out,size_t key_capacity,
+                                const uint8_t **committed_out,size_t *committed_len,
+                                const uint8_t **mirror_out,size_t *mirror_len,
+                                bool *multiline_out,bool *password_out,
+                                char *type_out,size_t type_capacity,
+                                char *error,size_t error_capacity);
+bool lpam_prepare_draft_target(const LpAppleModel *cand_model,const char *key,
+                               bool expected_multiline,const char *expected_type,
+                               uint32_t *target_id_out,char *error,size_t error_capacity);
+bool lpam_verify_draft_applied(const LpAppleModel *cand_model,const char *key,
+                               const uint8_t *expected_bytes,size_t expected_len,
+                               bool expected_multiline,const char *expected_type,
+                               char *error,size_t error_capacity);
 LpNativeStatus lpam_build_frame(LpAppleModel *,double sample_time_ms,LpNativeMotionPolicy,LpNativeError *);
 /* Each success transfers one retained frame reference to the caller. */
 LpNativeFrame *lpam_acquire_frame(const LpAppleModel *);

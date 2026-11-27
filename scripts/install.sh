@@ -29,6 +29,7 @@ else
   LAKEPORT_INSTALL_DIR="$LAKEPORT_INSTALL_ROOT/bin"
 fi
 LAKEPORT_RELEASE_BASE_URL="${LAKEPORT_RELEASE_BASE_URL:-$DEFAULT_RELEASE_BASE_URL}"
+LAKEPORT_DIRECT_SOURCE=""
 MODIFY_PATH=1
 RUN_SETUP=0
 DRY_RUN=0
@@ -66,8 +67,9 @@ Usage:
 
 Options:
   --version <ver>        Release tag to install (e.g. v1.0.0, default: latest)
-  --dir <path>           Install root directory (default: ~/.lakeport, binaries in <dir>/bin)
+  --dir, --prefix <path> Install root directory (default: ~/.lakeport, binaries in <dir>/bin)
   --base-url <url>       Override release base URL (supports https://, http://, and file://)
+  --source <url-or-file> Override release base URL/directory or direct archive file path/URL
   --no-modify-path       Do not modify shell profile PATH
   --setup                Run `lakeport setup --web` after verified activation
   --setup=<flags>        Run `lakeport setup <flags>` after verified activation
@@ -181,14 +183,14 @@ parse_args() {
         LAKEPORT_VERSION="${1#*=}"
         shift
         ;;
-      --dir)
-        [ $# -ge 2 ] || die_usage "missing value for --dir"
+      --dir|--prefix)
+        [ $# -ge 2 ] || die_usage "missing value for $1"
         LAKEPORT_INSTALL_ROOT="$2"
         LAKEPORT_INSTALL_DIR="$LAKEPORT_INSTALL_ROOT/bin"
         LAKEPORT_INSTALL_DIR_WAS_SET=0
         shift 2
         ;;
-      --dir=*)
+      --dir=*|--prefix=*)
         LAKEPORT_INSTALL_ROOT="${1#*=}"
         LAKEPORT_INSTALL_DIR="$LAKEPORT_INSTALL_ROOT/bin"
         LAKEPORT_INSTALL_DIR_WAS_SET=0
@@ -197,10 +199,64 @@ parse_args() {
       --base-url)
         [ $# -ge 2 ] || die_usage "missing value for --base-url"
         LAKEPORT_RELEASE_BASE_URL="$2"
+        LAKEPORT_DIRECT_SOURCE=""
         shift 2
         ;;
       --base-url=*)
         LAKEPORT_RELEASE_BASE_URL="${1#*=}"
+        LAKEPORT_DIRECT_SOURCE=""
+        shift
+        ;;
+      --source)
+        [ $# -ge 2 ] || die_usage "missing value for --source"
+        case "$2" in
+          *.tar.gz|*.tgz|*.zip)
+            LAKEPORT_DIRECT_SOURCE="$2"
+            ;;
+          file://*)
+            _fsrc="${2#file://}"
+            if [ -f "$_fsrc" ]; then
+              LAKEPORT_DIRECT_SOURCE="$2"
+            else
+              LAKEPORT_RELEASE_BASE_URL="$2"
+              LAKEPORT_DIRECT_SOURCE=""
+            fi
+            ;;
+          *)
+            if [ -f "$2" ]; then
+              LAKEPORT_DIRECT_SOURCE="$2"
+            else
+              LAKEPORT_RELEASE_BASE_URL="$2"
+              LAKEPORT_DIRECT_SOURCE=""
+            fi
+            ;;
+        esac
+        shift 2
+        ;;
+      --source=*)
+        _sval="${1#*=}"
+        case "$_sval" in
+          *.tar.gz|*.tgz|*.zip)
+            LAKEPORT_DIRECT_SOURCE="$_sval"
+            ;;
+          file://*)
+            _fsrc="${_sval#file://}"
+            if [ -f "$_fsrc" ]; then
+              LAKEPORT_DIRECT_SOURCE="$_sval"
+            else
+              LAKEPORT_RELEASE_BASE_URL="$_sval"
+              LAKEPORT_DIRECT_SOURCE=""
+            fi
+            ;;
+          *)
+            if [ -f "$_sval" ]; then
+              LAKEPORT_DIRECT_SOURCE="$_sval"
+            else
+              LAKEPORT_RELEASE_BASE_URL="$_sval"
+              LAKEPORT_DIRECT_SOURCE=""
+            fi
+            ;;
+        esac
         shift
         ;;
       --no-modify-path)
@@ -306,6 +362,33 @@ resolve_release_urls() {
   _target="$1"
   _ver="$2"
   _raw_base="$(strip_trailing_slashes "$3")"
+
+  if [ -n "$LAKEPORT_DIRECT_SOURCE" ]; then
+    ARCHIVE_URL="$LAKEPORT_DIRECT_SOURCE"
+    ARCHIVE_NAME="$(basename "$LAKEPORT_DIRECT_SOURCE")"
+    BASE_URL="$(dirname "$LAKEPORT_DIRECT_SOURCE")"
+    case "$LAKEPORT_DIRECT_SOURCE" in
+      file://*)
+        _dpath="${LAKEPORT_DIRECT_SOURCE#file://}"
+        if [ ! -f "$(dirname "$_dpath")/SHA256SUMS.txt" ] && [ -f "${_dpath}.sha256" ]; then
+          CHECKSUMS_URL="file://${_dpath}.sha256"
+        else
+          CHECKSUMS_URL="${BASE_URL}/SHA256SUMS.txt"
+        fi
+        ;;
+      http://*|https://*)
+        CHECKSUMS_URL="${BASE_URL}/SHA256SUMS.txt"
+        ;;
+      *)
+        if [ ! -f "${BASE_URL}/SHA256SUMS.txt" ] && [ -f "${LAKEPORT_DIRECT_SOURCE}.sha256" ]; then
+          CHECKSUMS_URL="${LAKEPORT_DIRECT_SOURCE}.sha256"
+        else
+          CHECKSUMS_URL="${BASE_URL}/SHA256SUMS.txt"
+        fi
+        ;;
+    esac
+    return 0
+  fi
 
   if [ "$_ver" = "latest" ]; then
     ARCHIVE_NAME="lakeport-${_target}.tar.gz"

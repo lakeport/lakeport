@@ -281,16 +281,6 @@ private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except 
   let archs ← getStrD cfgPath "[lakeport.ios]" obj "archs" dflt.archs
   return { bundleId, title, minIos, archs }
 
-private def parseDesktopConfig (cfgPath : System.FilePath) (j : Lean.Json) :
-    Except CliError DesktopConfig := do
-  let obj ← expectObj cfgPath "[lakeport.desktop]" j
-  let dflt : DesktopConfig := {}
-  let bundleId ← getOptStr cfgPath "[lakeport.desktop]" obj "bundleId"
-  let title ← getOptStr cfgPath "[lakeport.desktop]" obj "title"
-  let width ← getNatRangeD cfgPath "[lakeport.desktop]" obj "width" dflt.width 64 2147483647
-  let height ← getNatRangeD cfgPath "[lakeport.desktop]" obj "height" dflt.height 64 2147483647
-  return { bundleId, title, width, height }
-
 private def validateRelPathField (cfgPath : System.FilePath) (ctx : String) (rel : String) :
     Except CliError String := do
   if rel.isEmpty then
@@ -299,6 +289,24 @@ private def validateRelPathField (cfgPath : System.FilePath) (ctx : String) (rel
       (rel.splitOn "\\").length > 1 || (rel.splitOn ":").length > 1 then
     throw (.projectError s!"{cfgPath}: {ctx} '{rel}' must be a relative path inside the plugin package")
   return rel
+
+private def parseDesktopConfig (cfgPath : System.FilePath) (j : Lean.Json) :
+    Except CliError DesktopConfig := do
+  let obj ← expectObj cfgPath "[lakeport.desktop]" j
+  let dflt : DesktopConfig := {}
+  let bundleId ← getOptStr cfgPath "[lakeport.desktop]" obj "bundleId"
+  let title ← getOptStr cfgPath "[lakeport.desktop]" obj "title"
+  let width ← getNatRangeD cfgPath "[lakeport.desktop]" obj "width" dflt.width 64 2147483647
+  let height ← getNatRangeD cfgPath "[lakeport.desktop]" obj "height" dflt.height 64 2147483647
+  let version ← getOptStr cfgPath "[lakeport.desktop]" obj "version"
+  let description ← getOptStr cfgPath "[lakeport.desktop]" obj "description"
+  let maintainer ← getOptStr cfgPath "[lakeport.desktop]" obj "maintainer"
+  let iconRaw ← getOptStr cfgPath "[lakeport.desktop]" obj "icon"
+  let icon ← match iconRaw with
+    | some p => some <$> validateRelPathField cfgPath "[lakeport.desktop].icon" p
+    | none => pure none
+  let categories ← getOptStr cfgPath "[lakeport.desktop]" obj "categories"
+  return { bundleId, title, width, height, version, description, maintainer, icon, categories }
 
 private def validateRelPathArray (cfgPath : System.FilePath) (ctx : String) (xs : Array String) :
     Except CliError (Array String) := do
@@ -559,8 +567,13 @@ private partial def loadPackageRec (dir : System.FilePath) (forceSdk : Bool)
         if previous.id == pl.id then
           return .error (.projectError s!"duplicate plugin id '{pl.id}' in {previous.pkgRoot / "lakefile.toml"} and {cfgPath}")
 
+  let pkgVersion : Option String := match getOptField? cfgJson "version" with
+    | some (.str v) => let t := strTrim v; if t.isEmpty then none else some t
+    | _ => none
+
   let pkg : Package := {
     name := pkgName
+    version := pkgVersion
     root := absRoot
     srcDir := absSrcDir
     libs := libNames

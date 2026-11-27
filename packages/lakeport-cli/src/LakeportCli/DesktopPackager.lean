@@ -33,6 +33,12 @@ structure DesktopBuildSpec where
   devModule : Bool := false
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
+  version : Option String := none
+  description : Option String := none
+  maintainer : Option String := none
+  iconPath : Option System.FilePath := none
+  categories : Option String := none
+  packageFormat : Option String := none
   deriving Repr, Inhabited
 
 
@@ -692,8 +698,41 @@ def validateMacosDistribution (spec : DesktopBuildSpec) : IO (Option String) := 
       "Use --release without --distribute for local ad-hoc builds.")
   return some identity
 
+/-- Fail-closed validator for macOS `--package` formats (`app` vs `dmg`).
+    Refuses unverified `.dmg` stub emission when Apple `hdiutil` or `--distribute` signing credentials are absent. -/
+def validateMacosPackageFormat (spec : DesktopBuildSpec) : IO Unit := do
+  match spec.packageFormat with
+  | none | some "app" => pure ()
+  | some "dmg" =>
+    if spec.distribute then
+      let _ ← validateMacosDistribution spec
+    let osRes ← try IO.Process.output { cmd := "uname", args := #["-s"] }
+      catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+    let isDarwin := strTrim osRes.stdout == "Darwin"
+    let hasLocalHdiutil ← if isDarwin then do
+      let r ← try IO.Process.output { cmd := "sh", args := #["-c", "command -v hdiutil >/dev/null 2>&1"] }
+        catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+      pure (r.exitCode == 0)
+    else pure false
+    let remoteOpt := (← IO.getEnv "LAKEPORT_APPLE_REMOTE").map strTrim |>.filter (!·.isEmpty)
+    if !hasLocalHdiutil && remoteOpt.isNone then
+      throw <| IO.userError (
+        "macOS --package dmg requires Apple 'hdiutil' on macOS " ++
+        "(local 'hdiutil' not found and LAKEPORT_APPLE_REMOTE is not configured); " ++
+        "refusing unverified DMG stub emission.")
+    if !spec.distribute then
+      throw <| IO.userError (
+        "macOS --package dmg requires verified Developer ID signing credentials (--distribute with " ++
+        "LAKEPORT_MACOS_SIGNING_IDENTITY); refusing unsigned/ad-hoc DMG distribution image.")
+    throw <| IO.userError (
+      "macOS --package dmg notarized disk-image pipeline (hdiutil create + xcrun notarytool + stapler) " ++
+      "is not yet enabled; refusing unverified DMG output.")
+  | some other =>
+    throw <| IO.userError s!"macOS packager does not support --package '{other}' (expected app|dmg)"
+
 /-- Pure Lean macOS `.app` packager targeting the modern ABI5/schema3/NativeFrame/NativeAppKitSurface Apple runtime (zero Python, zero retired lp2i/legacy AppKit). -/
 def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
+  validateMacosPackageFormat spec
   let verifiedIdentity? ← validateMacosDistribution spec
   let effRelease := spec.release || spec.distribute
   if spec.hostEpoch.size != 3 then
@@ -1121,6 +1160,613 @@ def validateLinuxDistribution (spec : DesktopBuildSpec) : IO Unit := do
       "refusing to claim distributionVerified on an unsigned ELF binary. " ++
       "Use --release without --distribute and sign the output artifact externally.")
 
+/-! ## Pure RFC 1321 MD5 + Pure `ar` `.deb` & Portable Linux Tarball/AppDir Packager -/
+
+private def md5S : Array UInt32 := #[
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+]
+
+private def md5K : Array UInt32 := #[
+  0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+  0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+  0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+  0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+  0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+  0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+  0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+  0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
+]
+
+private def rotl32 (x s : UInt32) : UInt32 :=
+  (x <<< s) ||| (x >>> (32 - s))
+
+/-- Self-contained RFC 1321 MD5 digest (32 lowercase hex chars) for Debian `control/md5sums`.
+    Note: Lakeport simultaneously emits FIPS 180-4 SHA-256 (`control/sha256sums`,
+    `/usr/share/doc/<pkg>/SHA256SUMS`, and `.deb.receipt.json`) for cryptographic integrity. -/
+def md5HexBytes (input : ByteArray) : String := Id.run do
+  let origLen := input.size
+  let bitLen : UInt64 := (UInt64.ofNat origLen) * 8
+  let rem := (origLen + 1) % 64
+  let zeroPad := if rem <= 56 then 56 - rem else 120 - rem
+  let mut msg := input.push 0x80
+  for _ in [0:zeroPad] do
+    msg := msg.push 0x00
+  for k in [0:8] do
+    let shift : UInt64 := UInt64.ofNat (k * 8)
+    msg := msg.push (UInt8.ofNat ((bitLen >>> shift) &&& 0xff).toNat)
+
+  let mut a0 : UInt32 := 0x67452301
+  let mut b0 : UInt32 := 0xefcdab89
+  let mut c0 : UInt32 := 0x98badcfe
+  let mut d0 : UInt32 := 0x10325476
+
+  let numBlocks := msg.size / 64
+  for blk in [0:numBlocks] do
+    let base := blk * 64
+    let mut m : Array UInt32 := Array.mkEmpty 16
+    for w in [0:16] do
+      let o := base + w * 4
+      let v : UInt32 :=
+        (UInt32.ofNat (msg.get! o).toNat) |||
+        ((UInt32.ofNat (msg.get! (o + 1)).toNat) <<< 8) |||
+        ((UInt32.ofNat (msg.get! (o + 2)).toNat) <<< 16) |||
+        ((UInt32.ofNat (msg.get! (o + 3)).toNat) <<< 24)
+      m := m.push v
+    let mut a := a0
+    let mut b := b0
+    let mut c := c0
+    let mut d := d0
+    for i in [0:64] do
+      let (f, g) : (UInt32 × Nat) :=
+        if i < 16 then
+          ((b &&& c) ||| ((~~~b) &&& d), i)
+        else if i < 32 then
+          ((d &&& b) ||| ((~~~d) &&& c), (5 * i + 1) % 16)
+        else if i < 48 then
+          (b ^^^ c ^^^ d, (3 * i + 5) % 16)
+        else
+          (c ^^^ (b ||| (~~~d)), (7 * i) % 16)
+      let sum : UInt32 := a + f + md5K[i]! + m[g]!
+      a := d
+      d := c
+      c := b
+      b := b + rotl32 sum md5S[i]!
+    a0 := a0 + a
+    b0 := b0 + b
+    c0 := c0 + c
+    d0 := d0 + d
+
+  let hexChars : Array Char := #['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+  let mut outChars : Array Char := Array.mkEmpty 32
+  for word in #[a0, b0, c0, d0] do
+    for bIdx in [0:4] do
+      let shift : UInt32 := UInt32.ofNat (bIdx * 8)
+      let byte := ((word >>> shift) &&& 0xff).toNat
+      outChars := outChars.push hexChars[byte / 16]!
+      outChars := outChars.push hexChars[byte % 16]!
+  return String.ofList outChars.toList
+
+private def padRightAsciiField (label s : String) (width : Nat) : Except String ByteArray := do
+  let bs := s.toUTF8
+  if bs.size > width then
+    throw s!"ar header field '{label}' exceeds {width} ASCII bytes: '{s}'"
+  if bs.data.toList.any (fun b => b < 0x20 || b > 0x7e) then
+    throw s!"ar header field '{label}' contains non-printable ASCII byte: '{s}'"
+  let mut out := bs
+  for _ in [0:(width - bs.size)] do
+    out := out.push 0x20
+  return out
+
+private def appendDebArMember (acc : ByteArray) (name mtime mode : String) (payload : ByteArray) :
+    Except String ByteArray := do
+  let fName  ← padRightAsciiField "name" name 16
+  let fMtime ← padRightAsciiField "mtime" mtime 12
+  let fUid   ← padRightAsciiField "uid" "0" 6
+  let fGid   ← padRightAsciiField "gid" "0" 6
+  let fMode  ← padRightAsciiField "mode" mode 8
+  let fSize  ← padRightAsciiField "size" (toString payload.size) 10
+  let trailer := ByteArray.mk #[0x60, 0x0A]
+  let hdr := fName ++ fMtime ++ fUid ++ fGid ++ fMode ++ fSize ++ trailer
+  let withBody := acc ++ hdr ++ payload
+  if payload.size % 2 == 1 then
+    return withBody.push 0x0A
+  else
+    return withBody
+
+/-- Construct a deterministic Debian `.deb` v2.0 `ar` archive purely in Lean:
+    1. `debian-binary` (`"2.0\n"`)
+    2. `control.tar.gz`
+    3. `data.tar.gz` -/
+def buildDebArArchive (controlTarGz dataTarGz : ByteArray) (mtimeEpoch : String := "1767225600") :
+    Except String ByteArray := do
+  let magic := "!<arch>\n".toUTF8
+  let debBin := "2.0\n".toUTF8
+  let a1 ← appendDebArMember magic "debian-binary" mtimeEpoch "100644" debBin
+  let a2 ← appendDebArMember a1 "control.tar.gz" mtimeEpoch "100644" controlTarGz
+  let a3 ← appendDebArMember a2 "data.tar.gz" mtimeEpoch "100644" dataTarGz
+  return a3
+
+structure LinuxPackageSpec where
+  appName : String
+  bundleId : String
+  title : String
+  version : String
+  description : String
+  maintainer : Option String := none
+  categories : String := "Utility;"
+  binaryPath : System.FilePath
+  lpcssPath : System.FilePath
+  iconPath : System.FilePath
+  appJsonPath : Option System.FilePath := none
+  fontsDir : Option System.FilePath := none
+  assetsDir : Option System.FilePath := none
+  extraLibs : Array (String × System.FilePath) := #[]
+  outPath : System.FilePath
+  distribute : Bool := false
+  linuxSigner : Option String := none
+  deriving Repr, Inhabited
+
+private def sanitizeDebPackageName (raw : String) : String :=
+  let lower := raw.toLower
+  let mapped := lower.toList.map fun c =>
+    if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '.' || c == '-' then c
+    else if c == '_' then '-'
+    else '-'
+  let trimmed := String.ofList ((mapped.dropWhile (fun c => !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))).reverse.dropWhile (· == '-') |>.reverse)
+  if trimmed.length >= 2 then trimmed else if trimmed.isEmpty then "lakeport-app" else trimmed ++ "-app"
+
+private def isValidDebianVersion (v : String) : Bool :=
+  match v.toList with
+  | [] => false
+  | c0 :: rest =>
+    c0 >= '0' && c0 <= '9' &&
+    rest.all fun c =>
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+      c == '.' || c == '+' || c == '-' || c == '~' || c == ':'
+
+private def hasLineBreakOrControl (s : String) : Bool :=
+  s.toList.any fun c => c.toNat < 32 || c.toNat == 127
+
+private def isValidDesktopBundleId (bid : String) : Bool :=
+  let segs := bid.splitOn "."
+  segs.length >= 2 &&
+  !hasLineBreakOrControl bid &&
+  segs.all fun seg =>
+    !seg.isEmpty && seg.toList.all fun c => c.isAlphanum || c == '-' || c == '_'
+
+/-- Inspect ELF64 header on `binaryPath` and return Debian architecture (`"amd64"` or `"arm64"`). -/
+private def inspectLinuxElfDebArch (binaryPath : System.FilePath) : IO String := do
+  if !(← binaryPath.pathExists) || (← binaryPath.isDir) then
+    throw <| IO.userError s!"Linux package binary does not exist: {binaryPath}"
+  if ← Ffi.isSymlink binaryPath.toString then
+    throw <| IO.userError s!"Linux package binary must be a regular file, not a symlink: {binaryPath}"
+  let bytes ← IO.FS.readBinFile binaryPath
+  if bytes.size < 20 then
+    throw <| IO.userError s!"Linux package binary is too small (< 20 bytes): {binaryPath}"
+  if bytes.get! 0 != 0x7F || bytes.get! 1 != 0x45 || bytes.get! 2 != 0x4C || bytes.get! 3 != 0x46 then
+    throw <| IO.userError s!"Linux package binary is not a valid ELF executable (missing \\x7fELF header): {binaryPath}"
+  if bytes.get! 4 != 0x02 || bytes.get! 5 != 0x01 then
+    throw <| IO.userError s!"Linux package binary must be 64-bit little-endian ELF (ELFCLASS64/ELFDATA2LSB): {binaryPath}"
+  let em := (bytes.get! 18).toNat + ((bytes.get! 19).toNat <<< 8)
+  if em == 0x3E then
+    return "amd64"
+  else if em == 0xB7 then
+    return "arm64"
+  else
+    throw <| IO.userError s!"unsupported ELF e_machine 0x{String.ofList (Nat.toDigits 16 em)} in {binaryPath} (expected x86_64 0x3e or aarch64 0xb7)"
+
+/-- Validate icon existence, extension (`.png` or `.svg`), and format magic bytes. -/
+private def validateLinuxIconFile (iconPath : System.FilePath) : IO String := do
+  if !(← iconPath.pathExists) || (← iconPath.isDir) then
+    throw <| IO.userError s!"Linux package icon file does not exist: {iconPath}"
+  if ← Ffi.isSymlink iconPath.toString then
+    throw <| IO.userError s!"Linux package icon must not be a symlink: {iconPath}"
+  let bytes ← IO.FS.readBinFile iconPath
+  if bytes.size == 0 then
+    throw <| IO.userError s!"Linux package icon file is empty: {iconPath}"
+  let fname := (iconPath.fileName.getD "").toLower
+  if fname.endsWith ".png" then
+    let pngSig : Array UInt8 := #[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    if bytes.size < 8 || (List.range 8).any (fun i => bytes.get! i != pngSig[i]!) then
+      throw <| IO.userError s!"Linux package .png icon has invalid PNG signature: {iconPath}"
+    return "png"
+  else if fname.endsWith ".svg" then
+    let txt := String.fromUTF8! bytes
+    if (txt.splitOn "<svg").length < 2 then
+      throw <| IO.userError s!"Linux package .svg icon does not contain an <svg> root element: {iconPath}"
+    return "svg"
+  else
+    throw <| IO.userError s!"Linux package icon must be a .png or .svg file (got '{iconPath}')"
+
+/-- Fail-closed validation of all required Linux package inputs (binary, `.lpcss`, metadata, icon, signing). -/
+def validateLinuxPackageInputs (ps : LinuxPackageSpec) (requireMaintainer : Bool) : IO (String × String × String) := do
+  if ps.distribute then
+    validateLinuxDistribution {
+      appName := ps.appName, bundleId := ps.bundleId, title := ps.title,
+      lpcss := ps.lpcssPath, generatedCDir := "", rootSymbol := "", outPath := ps.outPath,
+      release := true, distribute := true, linuxSigner := ps.linuxSigner
+    }
+  let debArch ← inspectLinuxElfDebArch ps.binaryPath
+  verifyLpcss ps.lpcssPath
+  let iconKind ← validateLinuxIconFile ps.iconPath
+  let pkgName := sanitizeDebPackageName ps.appName
+  if !isValidDesktopBundleId (strTrim ps.bundleId) then
+    throw <| IO.userError s!"Linux packaging requires a valid reverse-DNS bundleId (got '{ps.bundleId}')"
+  let title := strTrim ps.title
+  if title.isEmpty || hasLineBreakOrControl title then
+    throw <| IO.userError "Linux packaging requires a non-empty single-line application title"
+  let ver := strTrim ps.version
+  if ver.isEmpty || !isValidDebianVersion ver then
+    throw <| IO.userError s!"Linux packaging requires a valid version starting with a digit (e.g. '0.1.0', got '{ps.version}')"
+  let desc := strTrim ps.description
+  if desc.isEmpty || hasLineBreakOrControl desc then
+    throw <| IO.userError "Linux packaging requires a non-empty single-line description ([lakeport.desktop].description)"
+  if requireMaintainer then
+    let maint := strTrim (ps.maintainer.getD "")
+    if maint.isEmpty || hasLineBreakOrControl maint then
+      throw <| IO.userError "Linux .deb packaging requires a non-empty maintainer ([lakeport.desktop].maintainer, e.g. 'Name <email@example.com>')"
+  return (pkgName, debArch, iconKind)
+
+/-- Preflight project metadata & icon before compiling a Linux `--package deb|tarball|appdir` build. -/
+def validateLinuxProjectPackagePreflight (fmt : String) (bundleId title : String)
+    (versionOpt descOpt maintOpt : Option String) (iconOpt : Option System.FilePath)
+    (distribute : Bool) (linuxSigner : Option String) : IO Unit := do
+  if fmt != "deb" && fmt != "tarball" && fmt != "appdir" then
+    throw <| IO.userError s!"Linux packager does not support --package '{fmt}' (expected deb|tarball|appdir)"
+  if distribute then
+    validateLinuxDistribution {
+      appName := "preflight", bundleId := bundleId, title := title,
+      lpcss := "", generatedCDir := "", rootSymbol := "", outPath := "",
+      release := true, distribute := true, linuxSigner := linuxSigner
+    }
+  if !isValidDesktopBundleId (strTrim bundleId) then
+    throw <| IO.userError s!"Linux --package {fmt} requires a valid reverse-DNS bundleId (got '{bundleId}')"
+  let cleanTitle := strTrim title
+  if cleanTitle.isEmpty || hasLineBreakOrControl cleanTitle then
+    throw <| IO.userError s!"Linux --package {fmt} requires a non-empty single-line title"
+  let some verRaw := versionOpt.map strTrim |>.filter (!·.isEmpty)
+    | throw <| IO.userError s!"Linux --package {fmt} requires package version metadata (set top-level version or [lakeport.desktop].version in lakefile.toml)"
+  if !isValidDebianVersion verRaw then
+    throw <| IO.userError s!"Linux --package {fmt} version '{verRaw}' must start with a digit and use valid Debian version characters"
+  let some descRaw := descOpt.map strTrim |>.filter (!·.isEmpty)
+    | throw <| IO.userError s!"Linux --package {fmt} requires non-empty description metadata (set [lakeport.desktop].description or [lakeport.web].description in lakefile.toml)"
+  if hasLineBreakOrControl descRaw then
+    throw <| IO.userError s!"Linux --package {fmt} description must be single-line without control characters"
+  if fmt == "deb" then
+    let some maintRaw := maintOpt.map strTrim |>.filter (!·.isEmpty)
+      | throw <| IO.userError "Linux --package deb requires maintainer metadata (set [lakeport.desktop].maintainer in lakefile.toml)"
+    if hasLineBreakOrControl maintRaw then
+      throw <| IO.userError "Linux --package deb maintainer must not contain control characters or newlines"
+  let some iconFp := iconOpt
+    | throw <| IO.userError s!"Linux --package {fmt} requires an application icon (.png or .svg; set [lakeport.desktop].icon in lakefile.toml)"
+  let _ ← validateLinuxIconFile iconFp
+
+private def renderDesktopEntry (title execCmd iconName categories wmClass : String) : String :=
+  let cats :=
+    let c := strTrim categories
+    if c.isEmpty then "Utility;" else if c.endsWith ";" then c else c ++ ";"
+  String.intercalate "\n" [
+    "[Desktop Entry]",
+    "Version=1.0",
+    "Type=Application",
+    s!"Name={title}",
+    s!"Exec={execCmd}",
+    s!"Icon={iconName}",
+    "Terminal=false",
+    s!"Categories={cats}",
+    s!"StartupWMClass={wmClass}",
+    ""
+  ]
+
+private partial def chmodTreeNormalized (dir : System.FilePath) (execRelPaths : Array String)
+    (rootPrefix : String) (tmpDir : System.FilePath) : IO Unit := do
+  let _ ← runCmdChecked "chmod" #["755", dir.toString] tmpDir
+  for e in (← dir.readDir) do
+    let p := e.path
+    if ← p.isDir then
+      chmodTreeNormalized p execRelPaths rootPrefix tmpDir
+    else
+      let pStr := p.toString
+      let rel := if pStr.startsWith rootPrefix then strDrop pStr rootPrefix.length else e.fileName
+      let mode := if execRelPaths.contains rel then "755" else "644"
+      let _ ← runCmdChecked "chmod" #[mode, pStr] tmpDir
+
+private def packDeterministicTarGz (srcDir outTarGz tmpDir : System.FilePath) (entryArg : String := ".") : IO Unit := do
+  let verRes ← IO.Process.output { cmd := "tar", args := #["--version"] }
+  let isGnu := ((verRes.stdout ++ verRes.stderr).toLower.splitOn "gnu").length > 1
+  let args : Array String :=
+    if isGnu then
+      #[
+        "--sort=name",
+        "--mtime=UTC 2026-01-01",
+        "--owner=0",
+        "--group=0",
+        "--numeric-owner",
+        "-C", srcDir.toString,
+        "-czf", outTarGz.toString,
+        entryArg
+      ]
+    else
+      #["-C", srcDir.toString, "-czf", outTarGz.toString, entryArg]
+  let _ ← runCmdChecked "tar" args tmpDir
+
+private def stageLinuxFhsPayload (stageRoot : System.FilePath) (ps : LinuxPackageSpec)
+    (pkgName iconKind : String) (execCmdForDesktop : String) : IO (Array String) := do
+  let execName := sanitizeExecName ps.appName
+  let appLibRel := s!"usr/lib/{pkgName}"
+  let appLibDir := stageRoot / appLibRel
+  let binDir := stageRoot / "usr/bin"
+  let appsDir := stageRoot / "usr/share/applications"
+  let iconSubdir := if iconKind == "svg" then "usr/share/icons/hicolor/scalable/apps" else "usr/share/icons/hicolor/256x256/apps"
+  let iconDir := stageRoot / iconSubdir
+  let docDir := stageRoot / s!"usr/share/doc/{pkgName}"
+
+  IO.FS.createDirAll appLibDir
+  IO.FS.createDirAll binDir
+  IO.FS.createDirAll appsDir
+  IO.FS.createDirAll iconDir
+  IO.FS.createDirAll docDir
+
+  let installedBinRel := s!"{appLibRel}/{execName}"
+  Toolchain.copyFileVerified ps.binaryPath (stageRoot / installedBinRel)
+  Toolchain.copyFileVerified ps.lpcssPath (appLibDir / "bundle.lpcss")
+  Toolchain.copyFileVerified ps.lpcssPath (appLibDir / s!"{execName}.lpcss")
+
+  if let some appJson := ps.appJsonPath then
+    if ← appJson.pathExists then
+      Toolchain.copyFileVerified appJson (appLibDir / "lakeport-app.json")
+  if !(← (appLibDir / "lakeport-app.json").pathExists) then
+    let defaultCfg := Lean.Json.mkObj [
+      ("schema", .str "lakeport.linux-app/2"),
+      ("name", .str execName),
+      ("title", .str (strTrim ps.title)),
+      ("bundleId", .str (strTrim ps.bundleId)),
+      ("stylesheet", .str "bundle.lpcss")
+    ]
+    Toolchain.saveJson (appLibDir / "lakeport-app.json") defaultCfg
+
+  if let some fDir := ps.fontsDir then
+    if (← fDir.pathExists) && (← fDir.isDir) then
+      for (rel, _) in (← Toolchain.walkTree fDir) do
+        let dst := appLibDir / "fonts" / rel
+        if let some par := dst.parent then IO.FS.createDirAll par
+        Toolchain.copyFileVerified (fDir / rel) dst
+
+  if let some aDir := ps.assetsDir then
+    if (← aDir.pathExists) && (← aDir.isDir) then
+      for (rel, _) in (← Toolchain.walkTree aDir) do
+        let dst := appLibDir / "assets" / rel
+        if let some par := dst.parent then IO.FS.createDirAll par
+        Toolchain.copyFileVerified (aDir / rel) dst
+
+  for (relDest, srcLib) in ps.extraLibs do
+    if ← srcLib.pathExists then
+      let dst := appLibDir / relDest
+      if let some par := dst.parent then IO.FS.createDirAll par
+      Toolchain.copyFileVerified srcLib dst
+
+  let wrapperRel := s!"usr/bin/{pkgName}"
+  let wrapperScript :=
+    "#!/bin/sh\n" ++
+    "set -eu\n" ++
+    "SELF_DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n" ++
+    s!"exec \"$SELF_DIR/../lib/{pkgName}/{execName}\" \"$@\"\n"
+  IO.FS.writeFile (stageRoot / wrapperRel) wrapperScript
+
+  let bid := strTrim ps.bundleId
+  let desktopEntry := renderDesktopEntry (strTrim ps.title) execCmdForDesktop bid ps.categories execName
+  IO.FS.writeFile (appsDir / s!"{bid}.desktop") desktopEntry
+  Toolchain.copyFileVerified ps.iconPath (iconDir / s!"{bid}.{iconKind}")
+
+  -- Emit `/usr/share/doc/<pkgName>/SHA256SUMS` covering all staged payload files
+  let preFiles ← Toolchain.walkTree stageRoot
+  let sortedPre := preFiles.qsort (fun a b => Toolchain.byteLt a.1 b.1)
+  let shaDocLines := sortedPre.map fun (rel, sha) => s!"{sha}  {rel}"
+  IO.FS.writeFile (docDir / "SHA256SUMS") ("\n".intercalate shaDocLines.toList ++ "\n")
+
+  return #[installedBinRel, wrapperRel]
+
+/-- Build a verifiable Debian `.deb` binary package (`ar` + `control.tar.gz` + `data.tar.gz` +
+    RFC 1321 `md5sums` + FIPS 180-4 `sha256sums`), self-verifying with `dpkg-deb --info` and
+    `dpkg-deb --contents` when `dpkg-deb` is available on the host. -/
+def packageLinuxDeb (ps : LinuxPackageSpec) : IO Lean.Json := do
+  let (pkgName, debArch, iconKind) ← validateLinuxPackageInputs ps (requireMaintainer := true)
+  let taskDir ← Toolchain.getTaskDir
+  let pid ← IO.Process.getPID
+  let nowVal ← Ffi.nowMs
+  let workDir := taskDir / s!"linux-deb-{pkgName}-{pid}-{nowVal}"
+  let tmpDir := workDir / "tmp"
+  let dataDir := workDir / "data"
+  let ctrlDir := workDir / "control"
+  IO.FS.createDirAll tmpDir
+  IO.FS.createDirAll dataDir
+  IO.FS.createDirAll ctrlDir
+
+  try
+    let execRels ← stageLinuxFhsPayload dataDir ps pkgName iconKind s!"/usr/bin/{pkgName}"
+    let dataPrefix := dataDir.toString ++ "/"
+    chmodTreeNormalized dataDir execRels dataPrefix tmpDir
+
+    let walked ← Toolchain.walkTree dataDir
+    let sortedWalked := walked.qsort (fun a b => Toolchain.byteLt a.1 b.1)
+    let mut totalBytes : Nat := 0
+    let mut md5Lines : Array String := #[]
+    let mut sha256Lines : Array String := #[]
+    let mut filesJson : Array (String × Lean.Json) := #[]
+    for (rel, sha256) in sortedWalked do
+      let fp := dataDir / rel
+      let rawBytes ← IO.FS.readBinFile fp
+      totalBytes := totalBytes + rawBytes.size
+      let md5 := md5HexBytes rawBytes
+      md5Lines := md5Lines.push s!"{md5}  {rel}"
+      sha256Lines := sha256Lines.push s!"{sha256}  {rel}"
+      filesJson := filesJson.push (rel, Lean.Json.mkObj [
+        ("bytes", .num rawBytes.size),
+        ("sha256", .str sha256),
+        ("md5", .str md5)
+      ])
+
+    let installedSizeKiB := Nat.max 1 ((totalBytes + 1023) / 1024)
+    let maint := strTrim (ps.maintainer.getD "")
+    let controlText := String.intercalate "\n" [
+      s!"Package: {pkgName}",
+      s!"Version: {strTrim ps.version}",
+      "Section: utils",
+      "Priority: optional",
+      s!"Architecture: {debArch}",
+      s!"Installed-Size: {installedSizeKiB}",
+      "Depends: libgtk-4-1, libpango-1.0-0, libcairo2, libfontconfig1",
+      s!"Maintainer: {maint}",
+      s!"Description: {strTrim ps.description}",
+      ""
+    ]
+    IO.FS.writeFile (ctrlDir / "control") controlText
+    IO.FS.writeFile (ctrlDir / "md5sums") ("\n".intercalate md5Lines.toList ++ "\n")
+    IO.FS.writeFile (ctrlDir / "sha256sums") ("\n".intercalate sha256Lines.toList ++ "\n")
+    chmodTreeNormalized ctrlDir #[] (ctrlDir.toString ++ "/") tmpDir
+
+    let controlTarGz := workDir / "control.tar.gz"
+    let dataTarGz := workDir / "data.tar.gz"
+    packDeterministicTarGz ctrlDir controlTarGz tmpDir "."
+    packDeterministicTarGz dataDir dataTarGz tmpDir "."
+
+    let ctrlBytes ← IO.FS.readBinFile controlTarGz
+    let dataBytes ← IO.FS.readBinFile dataTarGz
+    let debBytes ← match buildDebArArchive ctrlBytes dataBytes with
+      | .ok b => pure b
+      | .error e => throw <| IO.userError s!".deb ar assembly failed: {e}"
+
+    if let some par := ps.outPath.parent then
+      IO.FS.createDirAll par
+    IO.FS.writeBinFile ps.outPath debBytes
+
+    -- Verify emitted `.deb` with `dpkg-deb --info` and `dpkg-deb --contents` when installed
+    let hasDpkgDeb ← do
+      let r ← try IO.Process.output { cmd := "sh", args := #["-c", "command -v dpkg-deb >/dev/null 2>&1"] }
+        catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+      pure (r.exitCode == 0)
+    let mut dpkgInfoSummary := ""
+    if hasDpkgDeb then
+      let infoOut ← runCmdChecked "dpkg-deb" #["--info", ps.outPath.toString] tmpDir
+      let contentsOut ← runCmdChecked "dpkg-deb" #["--contents", ps.outPath.toString] tmpDir
+      if !findSubstrBool infoOut s!"Package: {pkgName}" || !findSubstrBool contentsOut s!"./usr/bin/{pkgName}" then
+        throw <| IO.userError s!"dpkg-deb verification failed unexpected control/contents output for {ps.outPath}"
+      dpkgInfoSummary := strTake (strTrim infoOut) 2000
+
+    let debSha ← Ffi.sha256File ps.outPath.toString
+    let ctrlSha ← Ffi.sha256File controlTarGz.toString
+    let dataSha ← Ffi.sha256File dataTarGz.toString
+    let receipt := Lean.Json.mkObj [
+      ("schema", .str "lakeport.linux-deb-receipt/1"),
+      ("format", .str "deb"),
+      ("package", .str pkgName),
+      ("version", .str (strTrim ps.version)),
+      ("architecture", .str debArch),
+      ("bundle_id", .str (strTrim ps.bundleId)),
+      ("title", .str (strTrim ps.title)),
+      ("maintainer", .str maint),
+      ("description", .str (strTrim ps.description)),
+      ("installed_size_kib", .num installedSizeKiB),
+      ("deb_path", .str ps.outPath.toString),
+      ("deb_bytes", .num debBytes.size),
+      ("deb_sha256", .str debSha),
+      ("control_tar_gz_sha256", .str ctrlSha),
+      ("data_tar_gz_sha256", .str dataSha),
+      ("dpkg_deb_verified", .bool hasDpkgDeb),
+      ("dpkg_deb_info", .str dpkgInfoSummary),
+      ("signingStatus", .str "unsigned"),
+      ("distributionVerified", .bool false),
+      ("files", Lean.Json.mkObj filesJson.toList)
+    ]
+    Toolchain.saveJson (System.FilePath.mk (ps.outPath.toString ++ ".receipt.json")) receipt
+    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    return receipt
+  catch e =>
+    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    throw e
+
+/-- Build a portable Linux `AppDir` bundle (and `.tar.gz` archive when `emitTarball = true`)
+    with `AppRun`, desktop entry, icon, `/usr/lib/<pkg>` payload, and `SHA256SUMS`. -/
+def packageLinuxTarball (ps : LinuxPackageSpec) (emitTarball : Bool := true) : IO Lean.Json := do
+  let (pkgName, debArch, iconKind) ← validateLinuxPackageInputs ps (requireMaintainer := false)
+  let taskDir ← Toolchain.getTaskDir
+  let pid ← IO.Process.getPID
+  let nowVal ← Ffi.nowMs
+  let workDir := taskDir / s!"linux-appdir-{pkgName}-{pid}-{nowVal}"
+  let tmpDir := workDir / "tmp"
+  let appDirName := s!"{pkgName}.AppDir"
+  let stageAppDir := workDir / appDirName
+  IO.FS.createDirAll tmpDir
+  IO.FS.createDirAll stageAppDir
+
+  try
+    let bid := strTrim ps.bundleId
+    let execRels ← stageLinuxFhsPayload stageAppDir ps pkgName iconKind pkgName
+    let appRunScript :=
+      "#!/bin/sh\n" ++
+      "set -eu\n" ++
+      "HERE=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n" ++
+      s!"exec \"$HERE/usr/bin/{pkgName}\" \"$@\"\n"
+    IO.FS.writeFile (stageAppDir / "AppRun") appRunScript
+    IO.FS.writeFile (stageAppDir / s!"{bid}.desktop")
+      (renderDesktopEntry (strTrim ps.title) pkgName bid ps.categories (sanitizeExecName ps.appName))
+    Toolchain.copyFileVerified ps.iconPath (stageAppDir / s!"{bid}.{iconKind}")
+
+    let allExecs := execRels.push "AppRun"
+    chmodTreeNormalized stageAppDir allExecs (stageAppDir.toString ++ "/") tmpDir
+
+    let walked ← Toolchain.walkTree stageAppDir
+    let sortedWalked := walked.qsort (fun a b => Toolchain.byteLt a.1 b.1)
+    let mut filesJson : Array (String × Lean.Json) := #[]
+    for (rel, sha256) in sortedWalked do
+      let sz ← (stageAppDir / rel).metadata
+      filesJson := filesJson.push (rel, Lean.Json.mkObj [
+        ("bytes", .num sz.byteSize.toNat),
+        ("sha256", .str sha256)
+      ])
+
+    if let some par := ps.outPath.parent then
+      IO.FS.createDirAll par
+
+    let (artifactKind, outBytes, outSha) ← if emitTarball then do
+      packDeterministicTarGz workDir ps.outPath tmpDir appDirName
+      let b := (← ps.outPath.metadata).byteSize.toNat
+      let s ← Ffi.sha256File ps.outPath.toString
+      pure ("tarball", b, s)
+    else do
+      if ← ps.outPath.pathExists then
+        let _ ← runCmdChecked "rm" #["-rf", ps.outPath.toString] tmpDir
+      let _ ← runCmdChecked "cp" #["-a", stageAppDir.toString, ps.outPath.toString] tmpDir
+      let s ← Ffi.sha256File (ps.outPath / "AppRun").toString
+      pure ("appdir", sortedWalked.size, s)
+
+    let receipt := Lean.Json.mkObj [
+      ("schema", .str "lakeport.linux-tarball-receipt/1"),
+      ("format", .str artifactKind),
+      ("package", .str pkgName),
+      ("version", .str (strTrim ps.version)),
+      ("architecture", .str debArch),
+      ("bundle_id", .str bid),
+      ("title", .str (strTrim ps.title)),
+      ("description", .str (strTrim ps.description)),
+      ("appdir_name", .str appDirName),
+      ("out_path", .str ps.outPath.toString),
+      ("out_bytes", .num outBytes),
+      ("out_sha256", .str outSha),
+      ("signingStatus", .str "unsigned"),
+      ("distributionVerified", .bool false),
+      ("files", Lean.Json.mkObj filesJson.toList)
+    ]
+    Toolchain.saveJson (System.FilePath.mk (ps.outPath.toString ++ ".receipt.json")) receipt
+    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    return receipt
+  catch e =>
+    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    throw e
+
 /-- Compile and link a native Linux x86_64 LP2 desktop executable at `spec.outPath` using the full GTK4 native host. -/
 def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
   validateLinuxDistribution spec
@@ -1452,6 +2098,47 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       let .str hash := value | throw <| IO.userError "invalid Linux source pin"
       if (← Ffi.sha256File path) != hash then
         throw <| IO.userError s!"native SDK changed during Linux build: {path}"
+
+    let mut pkgReceipt : Lean.Json := .null
+    if let some fmt := spec.packageFormat then
+      let debName := sanitizeDebPackageName spec.appName
+      let verStr := spec.version.getD ""
+      let descStr := spec.description.getD ""
+      let some iconFp := spec.iconPath
+        | throw <| IO.userError s!"Linux --package {fmt} requires an application icon (.png or .svg)"
+      let debArch ← inspectLinuxElfDebArch spec.outPath
+      let pkgOutPath : System.FilePath ←
+        match fmt with
+        | "deb" => pure (outDir / s!"{debName}_{strTrim verStr}_{debArch}.deb")
+        | "tarball" => pure (outDir / s!"{debName}_{strTrim verStr}_{debArch}.tar.gz")
+        | "appdir" => pure (outDir / s!"{debName}.AppDir")
+        | other => throw <| IO.userError s!"unsupported Linux --package format '{other}' (expected deb|tarball|appdir)"
+      let bundledPairs := desktopDeps.bundledLibs.map fun (relDest, stagedPath, _) => (relDest, stagedPath)
+      let pSpec : LinuxPackageSpec := {
+        appName := spec.appName
+        bundleId := spec.bundleId
+        title := displayTitle
+        version := verStr
+        description := descStr
+        maintainer := spec.maintainer
+        categories := spec.categories.getD "Utility;"
+        binaryPath := spec.outPath
+        lpcssPath := spec.lpcss
+        iconPath := iconFp
+        appJsonPath := some (outDir / "lakeport-app.json")
+        fontsDir := if fontNames.isEmpty then none else some (outDir / "fonts")
+        assetsDir := if ← (outDir / "assets").isDir then some (outDir / "assets") else none
+        extraLibs := bundledPairs
+        outPath := pkgOutPath
+        distribute := spec.distribute
+        linuxSigner := spec.linuxSigner
+      }
+      pkgReceipt ← match fmt with
+        | "deb" => packageLinuxDeb pSpec
+        | "tarball" => packageLinuxTarball pSpec (emitTarball := true)
+        | "appdir" => packageLinuxTarball pSpec (emitTarball := false)
+        | _ => pure .null
+
     let receipt := Lean.Json.mkObj [
       ("host_source_pins", Lean.Json.mkObj hostSourcePins.toList),
       ("schema", .str "lakeport.linux-desktop-receipt/1"),
@@ -1469,6 +2156,7 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       ("fonts", .arr (fontNames.map Lean.Json.str)),
       ("closure_provenance", closureProvenance),
       ("native_dependencies", .arr desktopDeps.receipts),
+      ("package", pkgReceipt),
       ("release_requested", .bool spec.release),
       ("distribute_requested", .bool spec.distribute),
       ("signingStatus", .str "unsigned"),
@@ -1503,7 +2191,36 @@ def validateWindowsDistribution (spec : DesktopBuildSpec) : IO Unit := do
       "refusing to claim distributionVerified on an unsigned PE executable. " ++
       "Use --release without --distribute and sign the output .exe with signtool/osslsigncode.")
 
+/-- Fail-closed validator for Windows `--package` formats (`exe` vs `msix`).
+    Refuses unverified `.msix` stub emission when Windows SDK `makeappx` or Authenticode signing credentials are absent. -/
+def validateWindowsPackageFormat (spec : DesktopBuildSpec) : IO Unit := do
+  match spec.packageFormat with
+  | none | some "exe" => pure ()
+  | some "msix" =>
+    if spec.distribute then
+      validateWindowsDistribution spec
+    let envMakeappx ← IO.getEnv "LAKEPORT_MAKEAPPX_BIN"
+    let hasEnvBin ← match envMakeappx.map strTrim |>.filter (!·.isEmpty) with
+      | some p => (System.FilePath.mk p).pathExists
+      | none => pure false
+    let hasPathBin ← do
+      let r ← try IO.Process.output { cmd := "sh", args := #["-c", "command -v makeappx >/dev/null 2>&1 || command -v makeappx.exe >/dev/null 2>&1"] }
+        catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+      pure (r.exitCode == 0)
+    if !hasEnvBin && !hasPathBin then
+      throw <| IO.userError (
+        "Windows --package msix requires Windows SDK 'makeappx' " ++
+        "('makeappx.exe' in PATH or LAKEPORT_MAKEAPPX_BIN) plus Authenticode signing credentials; " ++
+        "refusing unverified MSIX stub emission.")
+    validateWindowsDistribution { spec with distribute := true }
+    throw <| IO.userError (
+      "Windows --package msix AppxManifest + signtool packaging is not yet enabled; " ++
+      "refusing unverified MSIX output.")
+  | some other =>
+    throw <| IO.userError s!"Windows packager does not support --package '{other}' (expected exe|msix)"
+
 def packageWindows (spec : DesktopBuildSpec) : IO Lean.Json := do
+  validateWindowsPackageFormat spec
   validateWindowsDistribution spec
   if spec.devModule && spec.release then
     throw <| IO.userError "native development modules cannot be enabled in a release Windows host"

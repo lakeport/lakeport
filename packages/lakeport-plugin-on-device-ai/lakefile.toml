@@ -11,7 +11,7 @@ bundleId = "dev.lakeport.plugin.ondeviceai"
 [lakeport.plugin]
 id = "dev.lakeport.on-device-ai"
 webModule = "native/web/on-device-ai.mjs"
-androidJava = ["native/android/OnDeviceAiPlugin.java"]
+androidJava = ["native/android/MlKitGenAiAdapter.java", "native/android/OnDeviceAiPlugin.java"]
 androidClasses = ["dev.lakeport.plugins.ai.OnDeviceAiPlugin"]
 iosSwift = ["native/apple/OnDeviceAiPlugin.swift"]
 iosRegisterExprs = ["OnDeviceAiPlugin.register()"]

@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #define LP_INTERNAL_SHIM 1
 
 #ifndef LP_ROOT_INIT
@@ -99,9 +102,128 @@ static void codec_destroy(struct RuntimeCodec *);
 lean_object *LP_ROOT_CREATE(lean_object *unit);
 lean_object *LP_ROOT_STEP(lean_object *ctx, lean_object *req, uint32_t publicCap,
                            uint32_t heldCap);
-/* Runtime entry point not declared by lean.h (lean_set_exit_on_panic and
+/* Runtime entry points not declared by lean.h (lean_set_exit_on_panic and
  * lean_io_mark_end_initialization are). */
 void lean_initialize_runtime_module(void);
+#if !defined(__EMSCRIPTEN__)
+void lean_initialize_thread(void);
+void lean_finalize_thread(void);
+
+/* Foreign-thread Lean runtime lifecycle & mimalloc TLS teardown serialization:
+ *  - Every non-Wasm thread entering Lean calls lean_initialize_thread() once (populating
+ *    Lean's TLS small-object heap cache) and lean_finalize_thread() on thread exit.
+ *  - libleanshared is built without ThreadSanitizer instrumentation, so mimalloc's internal
+ *    C++ std::atomic metadata slot handoff between _mi_meta_free (in mi_pthread_done on
+ *    thread exit) and _mi_theap_init (in lean_initialize_thread on a sibling thread) is
+ *    invisible to TSan unless ordered via an instrumented mutex.
+ *  - On glibc/Linux pthreads, __call_tls_dtors (__cxa_thread_atexit_impl) runs immediately
+ *    before __nptl_deallocate_tsd (which runs libleanshared's key-0 mi_pthread_done and then
+ *    lp_lean_tsd_post_dtor), allowing g_lean_thread_lock to bracket both
+ *    lean_finalize_thread() and mi_pthread_done() with zero TSan suppressions. */
+static lp_mutex_t g_lean_thread_lock = LP_MUTEX_INIT;
+#if defined(_WIN32)
+static INIT_ONCE g_lean_fls_once = INIT_ONCE_STATIC_INIT;
+static DWORD g_lean_fls_slot = FLS_OUT_OF_INDEXES;
+static __declspec(thread) int g_tls_lean_ready = 0;
+
+static VOID WINAPI lp_lean_fls_dtor(PVOID val) {
+    if (!val) return;
+    lp_mutex_lock(&g_lean_thread_lock);
+    lean_finalize_thread();
+    lp_mutex_unlock(&g_lean_thread_lock);
+}
+
+static BOOL CALLBACK lp_lean_fls_init_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    g_lean_fls_slot = FlsAlloc(lp_lean_fls_dtor);
+    return TRUE;
+}
+
+static void lp_lean_thread_register_current_locked(int call_init_thread) {
+    if (g_tls_lean_ready) return;
+    InitOnceExecuteOnce(&g_lean_fls_once, lp_lean_fls_init_cb, NULL, NULL);
+    if (call_init_thread) lean_initialize_thread();
+    g_tls_lean_ready = 1;
+    if (g_lean_fls_slot != FLS_OUT_OF_INDEXES) FlsSetValue(g_lean_fls_slot, (PVOID)1);
+}
+
+static inline void lp_lean_thread_ensure(void) {
+    if (g_tls_lean_ready) return;
+    lp_mutex_lock(&g_lean_thread_lock);
+    lp_lean_thread_register_current_locked(1);
+    lp_mutex_unlock(&g_lean_thread_lock);
+}
+#else
+#if defined(__GLIBC__) && defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+extern int __cxa_thread_atexit_impl(void (*dtor)(void *), void *obj, void *dso_symbol);
+extern void *__dso_handle __attribute__((weak));
+#endif
+static pthread_once_t g_lean_tsd_once = PTHREAD_ONCE_INIT;
+static pthread_key_t g_lean_post_key;
+static int g_lean_post_key_ok = 0;
+static _Thread_local int g_tls_lean_ready = 0;
+static _Thread_local int g_tls_holding_thread_lock = 0;
+
+static void lp_lean_tsd_post_dtor(void *val) {
+    (void)val;
+    if (g_tls_holding_thread_lock) {
+        g_tls_holding_thread_lock = 0;
+        lp_mutex_unlock(&g_lean_thread_lock);
+    } else {
+        lp_mutex_lock(&g_lean_thread_lock);
+        lean_finalize_thread();
+        lp_mutex_unlock(&g_lean_thread_lock);
+    }
+}
+
+#if defined(__GLIBC__) && defined(__linux__)
+static void lp_lean_tls_pre_dtor(void *arg) {
+    (void)arg;
+    if (g_lean_post_key_ok && pthread_getspecific(g_lean_post_key) != NULL) {
+        lp_mutex_lock(&g_lean_thread_lock);
+        lean_finalize_thread();
+        if ((pid_t)syscall(SYS_gettid) == getpid()) {
+            pthread_setspecific(g_lean_post_key, NULL);
+            lp_mutex_unlock(&g_lean_thread_lock);
+        } else {
+            g_tls_holding_thread_lock = 1;
+        }
+    }
+}
+#endif
+
+static void lp_lean_tsd_init_once(void) {
+    if (pthread_key_create(&g_lean_post_key, lp_lean_tsd_post_dtor) == 0) {
+        g_lean_post_key_ok = 1;
+    }
+}
+
+static void lp_lean_thread_register_current_locked(int call_init_thread) {
+    if (g_tls_lean_ready) return;
+    pthread_once(&g_lean_tsd_once, lp_lean_tsd_init_once);
+    if (call_init_thread) lean_initialize_thread();
+    g_tls_lean_ready = 1;
+    if (g_lean_post_key_ok) {
+        pthread_setspecific(g_lean_post_key, (void *)1);
+#if defined(__GLIBC__) && defined(__linux__)
+        __cxa_thread_atexit_impl(lp_lean_tls_pre_dtor, NULL, &__dso_handle);
+#endif
+    }
+}
+
+static inline void lp_lean_thread_ensure(void) {
+    if (g_tls_lean_ready) return;
+    lp_mutex_lock(&g_lean_thread_lock);
+    lp_lean_thread_register_current_locked(1);
+    lp_mutex_unlock(&g_lean_thread_lock);
+}
+#endif
+#else
+static inline void lp_lean_thread_register_current_locked(int call_init_thread) { (void)call_init_thread; }
+static inline void lp_lean_thread_ensure(void) {}
+#endif
 
 #define LP_REFUSAL_FRAME_BYTES 56u
 typedef struct Instance {
@@ -138,6 +260,9 @@ static int module_state; /* 0 = uninit, 1 = ready, -1 = failed, 2 = initializing
 
 static void lp_destroy_instance(Instance *s) {
  if (!s) return;
+ if ((s->context != NULL && !lean_is_scalar(s->context)) || s->abandoned_len > 0) {
+  lp_lean_thread_ensure();
+ }
  if (s->context != NULL && !lean_is_scalar(s->context)) {
   lean_dec(s->context);
   s->context = NULL;
@@ -427,7 +552,14 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
     lp_mutex_unlock(&g_module_lock);
 
     if (need_module_init) {
+#if !defined(__EMSCRIPTEN__)
+        lp_mutex_lock(&g_lean_thread_lock);
+#endif
         lean_initialize_runtime_module();
+        lp_lean_thread_register_current_locked(1);
+#if !defined(__EMSCRIPTEN__)
+        lp_mutex_unlock(&g_lean_thread_lock);
+#endif
         lean_set_exit_on_panic(true); /* before the root initializer: no default-value continuation */
         res = LP_ROOT_INIT(1);
         LP_HOOK(LP_SITE_INIT_AFTER_ROOT_INIT);
@@ -466,6 +598,7 @@ LP_EXPORT int32_t lp_init(uint32_t handle) {
         lp_mutex_unlock(&g_module_lock);
     }
 
+    lp_lean_thread_ensure();
     created = LP_ROOT_CREATE(lean_box(0));
     LP_HOOK(LP_SITE_INIT_AFTER_CREATE);
     lp_mutex_lock(&s->lock);
@@ -582,7 +715,10 @@ LP_EXPORT int32_t lp_dispose(uint32_t handle) {
     s->context = NULL;
     lp_mutex_unlock(&s->lock);
 
-    if (ctx != NULL && !lean_is_scalar(ctx)) lean_dec(ctx);
+    if (ctx != NULL && !lean_is_scalar(ctx)) {
+        lp_lean_thread_ensure();
+        lean_dec(ctx);
+    }
     LP_HOOK(LP_SITE_DISPOSE_AFTER_RELEASE);
 
     lp_mutex_lock(&s->lock);
@@ -686,6 +822,7 @@ LP_EXPORT int32_t lp_dispatch(uint32_t handle, uint32_t inputLength, uint32_t pu
     ctx = s->context;
     lp_mutex_unlock(&s->lock);
 
+    lp_lean_thread_ensure();
     req = lean_alloc_sarray(1, (size_t)inputLength, (size_t)inputLength);
     if (inputLength != 0) {
         lp_mutex_lock(&s->lock);
@@ -1073,6 +1210,7 @@ LP_EXPORT int32_t lp_hmr_save(uint32_t handle) {
     lean_object *ctx = s->context;
     lp_mutex_unlock(&s->lock);
 
+    lp_lean_thread_ensure();
     lean_inc(ctx);
     lean_object *bytes = lakeport_checkpoint(ctx);
 
@@ -1119,6 +1257,7 @@ LP_EXPORT int32_t lp_hmr_restore(uint32_t handle, uint32_t length, uint32_t relo
     lp_atomic_store_int(&s->busy, 1);
     lp_mutex_unlock(&s->lock);
 
+    lp_lean_thread_ensure();
     lean_object *bytes = lean_alloc_sarray(1, length, length);
     if (length) {
         lp_mutex_lock(&s->lock);

@@ -5,6 +5,7 @@ import LakeportCli.Types
 import LakeportCli.Toolchain
 import LakeportCli.Doctor
 import LakeportCli.Setup
+import LakeportCli.SelfUpdate
 import LakeportCli.LpCss
 import LakeportCli.CssParser
 import LakeportCli.ApiCheck
@@ -25,15 +26,19 @@ def usageText : String :=
   "Usage:\n" ++
   "  lakeport init <dir> [--template default|tailwind|mobile|blank] [--targets web,android,ios,desktop] [--tailwind|--no-tailwind] [--yes]\n" ++
   "  lakeport setup [--web] [--android] [--ios] [--desktop] [--all] [--check] [--dry-run] [--offline] [--json]\n" ++
+  "  lakeport upgrade [--version <v>] [--prefix <dir>] [--source <url-or-file>] [--dry-run]\n" ++
+  "  lakeport rollback [--prefix <dir>] [--dry-run]\n" ++
   "  lakeport doctor [--target web|android|ios|desktop|all] [--fix] [--json] [--strict]\n" ++
   "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--no-reachability]\n" ++
   "                 [--fail-on-unused] [--include-deps] [--exclude-symbol SYM] [--exclude-module MOD]\n" ++
   "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
-  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
+  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
   "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); local/dev-release optimization (debug/ad-hoc/unsigned unless --distribute)\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
+  "      --package FMT   emit OS package format (linux: deb|tarball|appdir; macos: dmg; ios: ipa; windows: msix; android: aab); fails closed on missing metadata/icon/tools/signing\n" ++
   "      --ssg/--spa     web only: override [lakeport.web].mode (ssg = build-time multi-entry pre-render, zero SSR)\n" ++
   "      --split/--no-split  web only: enable/disable Binaryen wasm-split multi-chunk code splitting\n" ++
+  "  lakeport package <deb|tarball|appdir|dmg|ipa|msix|aab> [--binary FILE] [--lpcss FILE] [--icon FILE] [--name NAME] [--bundle-id ID] [--version VER] [--title TITLE] [--description DESC] [--maintainer MAINT] --out PATH [--distribute]\n" ++
   "  lakeport size <project-dir> [--target web|linux|android|macos|ios|all] [--json] [--top N] [--budget-kb N]\n" ++
   "  lakeport prepare-native <project-dir> --target <android|ios|macos|linux|windows> [--diagnostics-json FILE]\n" ++
   "  lakeport compile-lpcss <in.css> <out.lpcss> [--json <rules.json>]\n" ++
@@ -270,31 +275,34 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
       let ssgNote := if br.ssgRoutes > 0 then s!", ssg {br.ssgRoutes} route(s)" else ""
       IO.println s!"lakeport build web ({profile}): ok -> {br.distDir} (wasm {br.wasmBytes} bytes, gzip {br.wasmGzipBytes} bytes, obj cache {br.objCacheHits} hit/{br.objCacheMisses} miss{ssgNote}, {fmtElapsed t0 t1})"
   | "android" =>
-    let res ← Build.buildAndroid projFp false opts.release (distribute := opts.distribute)
+    let res ← Build.buildAndroid projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let apkP := br.apkPath.getD (br.distDir / s!"{br.app.name}.apk")
       IO.println s!"lakeport build android ({profile}): ok -> {apkP} ({br.apkBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "ios" =>
-    let res ← Build.buildIos projFp opts.installUdid false opts.release (distribute := opts.distribute)
+    let res ← Build.buildIos projFp opts.installUdid false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
       IO.println s!"lakeport build ios ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "macos" =>
-    let res ← Build.buildMacos projFp false opts.release (distribute := opts.distribute)
+    let res ← Build.buildMacos projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
       IO.println s!"lakeport build macos ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "linux" =>
-    let res ← Build.buildLinux projFp false opts.release (distribute := opts.distribute)
+    let res ← Build.buildLinux projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let binP := br.linuxBinPath.getD (br.distDir / br.app.name)
-      IO.println s!"lakeport build linux ({profile}): ok -> {binP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
+      let pkgSuffix := match br.packageArtifactPath with
+        | some p => s!", package={p} ({br.packageArtifactBytes} bytes)"
+        | none => ""
+      IO.println s!"lakeport build linux ({profile}): ok -> {binP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}{pkgSuffix}, {fmtElapsed t0 t1})"
   | "windows" =>
-    let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute)
+    let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let exeP := br.windowsExePath.getD (br.distDir / s!"{br.app.name}.exe")
@@ -794,6 +802,179 @@ private def runDoctorCmd (args : List String) : IO UInt32 := do
     let coreReady := (report.targets.find? (·.target == "core")).map (·.ready) |>.getD false
     return if coreReady then 0 else 1
 
+private def runPackageCmd (args : List String) : IO UInt32 := do
+  match args with
+  | [] | ["--help"] | ["-h"] =>
+    IO.println usageText
+    return 0
+  | fmtRaw :: tail =>
+    let fmt := fmtRaw.toLower
+    if !Build.supportedPackageFormats.contains fmt then
+      IO.eprintln s!"lakeport package: unsupported format '{fmtRaw}' (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
+      return 2
+    let mut binaryOpt : Option String := none
+    let mut lpcssOpt : Option String := none
+    let mut iconOpt : Option String := none
+    let mut appJsonOpt : Option String := none
+    let mut fontsDirOpt : Option String := none
+    let mut assetsDirOpt : Option String := none
+    let mut nameOpt : Option String := none
+    let mut bundleIdOpt : Option String := none
+    let mut verOpt : Option String := none
+    let mut titleOpt : Option String := none
+    let mut descOpt : Option String := none
+    let mut maintOpt : Option String := none
+    let mut catsOpt : Option String := none
+    let mut outOpt : Option String := none
+    let mut distribute := false
+    let mut signIdentityOpt : Option String := none
+    let mut provProfileOpt : Option String := none
+    let mut keystoreOpt : Option String := none
+    let mut keyAliasOpt : Option String := none
+    let mut winCertOpt : Option String := none
+    let mut linuxSignerOpt : Option String := none
+    let mut jsonOut := false
+    let mut rest := tail
+    while !rest.isEmpty do
+      match rest with
+      | "--help" :: _ | "-h" :: _ => IO.println usageText; return 0
+      | "--distribute" :: tl => distribute := true; rest := tl
+      | "--json" :: tl => jsonOut := true; rest := tl
+      | "--binary" :: v :: tl | "--exe" :: v :: tl => binaryOpt := some v; rest := tl
+      | "--lpcss" :: v :: tl => lpcssOpt := some v; rest := tl
+      | "--icon" :: v :: tl => iconOpt := some v; rest := tl
+      | "--app-json" :: v :: tl => appJsonOpt := some v; rest := tl
+      | "--fonts-dir" :: v :: tl => fontsDirOpt := some v; rest := tl
+      | "--assets-dir" :: v :: tl => assetsDirOpt := some v; rest := tl
+      | "--name" :: v :: tl => nameOpt := some v; rest := tl
+      | "--bundle-id" :: v :: tl => bundleIdOpt := some v; rest := tl
+      | "--version" :: v :: tl => verOpt := some v; rest := tl
+      | "--title" :: v :: tl => titleOpt := some v; rest := tl
+      | "--description" :: v :: tl => descOpt := some v; rest := tl
+      | "--maintainer" :: v :: tl => maintOpt := some v; rest := tl
+      | "--categories" :: v :: tl => catsOpt := some v; rest := tl
+      | "--out" :: v :: tl => outOpt := some v; rest := tl
+      | "--signing-identity" :: v :: tl => signIdentityOpt := some v; rest := tl
+      | "--provisioning-profile" :: v :: tl => provProfileOpt := some v; rest := tl
+      | "--keystore" :: v :: tl => keystoreOpt := some v; rest := tl
+      | "--key-alias" :: v :: tl => keyAliasOpt := some v; rest := tl
+      | "--windows-cert" :: v :: tl => winCertOpt := some v; rest := tl
+      | "--linux-signer" :: v :: tl => linuxSignerOpt := some v; rest := tl
+      | hd :: tl =>
+        if hd.startsWith "--out=" then outOpt := some (strDrop hd 6); rest := tl
+        else if hd.startsWith "--binary=" then binaryOpt := some (strDrop hd 9); rest := tl
+        else if hd.startsWith "--lpcss=" then lpcssOpt := some (strDrop hd 8); rest := tl
+        else if hd.startsWith "--icon=" then iconOpt := some (strDrop hd 7); rest := tl
+        else if hd.startsWith "--name=" then nameOpt := some (strDrop hd 7); rest := tl
+        else if hd.startsWith "--bundle-id=" then bundleIdOpt := some (strDrop hd 12); rest := tl
+        else if hd.startsWith "--version=" then verOpt := some (strDrop hd 10); rest := tl
+        else if hd.startsWith "--title=" then titleOpt := some (strDrop hd 8); rest := tl
+        else if hd.startsWith "--description=" then descOpt := some (strDrop hd 14); rest := tl
+        else if hd.startsWith "--maintainer=" then maintOpt := some (strDrop hd 13); rest := tl
+        else
+          IO.eprintln s!"lakeport package: unknown or incomplete option '{hd}'"
+          return 2
+      | [] => break
+
+    try
+      match fmt with
+      | "dmg" =>
+        let envSig ← IO.getEnv "LAKEPORT_MACOS_SIGNING_IDENTITY"
+        DesktopPackager.validateMacosPackageFormat {
+          appName := nameOpt.getD "app", bundleId := bundleIdOpt.getD "dev.lakeport.app",
+          title := titleOpt.getD "App", lpcss := "", generatedCDir := "", rootSymbol := "",
+          outPath := System.FilePath.mk (outOpt.getD "out.dmg"),
+          release := true, distribute := distribute,
+          signingIdentity := signIdentityOpt.orElse (fun _ => envSig),
+          packageFormat := some "dmg"
+        }
+        return 1
+      | "msix" =>
+        let envCert ← IO.getEnv "LAKEPORT_WINDOWS_CERT"
+        DesktopPackager.validateWindowsPackageFormat {
+          appName := nameOpt.getD "app", bundleId := bundleIdOpt.getD "dev.lakeport.app",
+          title := titleOpt.getD "App", lpcss := "", generatedCDir := "", rootSymbol := "",
+          outPath := System.FilePath.mk (outOpt.getD "out.msix"),
+          release := true, distribute := distribute,
+          windowsCertificate := winCertOpt.orElse (fun _ => envCert),
+          packageFormat := some "msix"
+        }
+        return 1
+      | "ipa" =>
+        let envSig ← IO.getEnv "LAKEPORT_IOS_SIGNING_IDENTITY"
+        let envProf ← IO.getEnv "LAKEPORT_IOS_PROVISIONING_PROFILE"
+        IosPackager.validateIosPackageFormat {
+          appName := nameOpt.getD "app", bundleId := bundleIdOpt.getD "dev.lakeport.app",
+          title := titleOpt.getD "App", lpcss := "",
+          outApp := System.FilePath.mk (outOpt.getD "out.ipa"),
+          release := true, distribute := distribute,
+          signingIdentity := signIdentityOpt.orElse (fun _ => envSig),
+          provisioningProfile := (provProfileOpt.orElse (fun _ => envProf)).map System.FilePath.mk,
+          packageFormat := some "ipa"
+        }
+        return 1
+      | "aab" =>
+        let envKs ← IO.getEnv "LAKEPORT_ANDROID_KEYSTORE"
+        let envAlias ← IO.getEnv "LAKEPORT_ANDROID_KEY_ALIAS"
+        let envSp ← IO.getEnv "LAKEPORT_ANDROID_STORE_PASSWORD"
+        let envKp ← IO.getEnv "LAKEPORT_ANDROID_KEY_PASSWORD"
+        ApkPackager.validateAndroidPackageFormat {
+          appName := nameOpt.getD "app", applicationId := bundleIdOpt.getD "dev.lakeport.app",
+          title := titleOpt.getD "App", lpcss := "",
+          outApk := System.FilePath.mk (outOpt.getD "out.aab"),
+          release := true, distribute := distribute,
+          releaseKeystore := (keystoreOpt.orElse (fun _ => envKs)).map System.FilePath.mk,
+          releaseKeyAlias := keyAliasOpt.orElse (fun _ => envAlias),
+          releaseStorePassword := envSp,
+          releaseKeyPassword := envKp,
+          packageFormat := some "aab"
+        }
+        return 1
+      | "deb" | "tarball" | "appdir" =>
+        let some outPath := outOpt | throw <| IO.userError "missing required --out <path>"
+        let some binPath := binaryOpt | throw <| IO.userError "missing required --binary <elf-path>"
+        let some lpcssPath := lpcssOpt | throw <| IO.userError "missing required --lpcss <bundle.lpcss>"
+        let some iconPath := iconOpt | throw <| IO.userError "missing required --icon <icon.png|icon.svg>"
+        let some appName := nameOpt | throw <| IO.userError "missing required --name <app-name>"
+        let some bundleId := bundleIdOpt | throw <| IO.userError "missing required --bundle-id <reverse-dns>"
+        let some ver := verOpt | throw <| IO.userError "missing required --version <version>"
+        let some title := titleOpt | throw <| IO.userError "missing required --title <title>"
+        let some desc := descOpt | throw <| IO.userError "missing required --description <description>"
+        let envLinuxSigner ← IO.getEnv "LAKEPORT_LINUX_SIGNER"
+        let ps : DesktopPackager.LinuxPackageSpec := {
+          appName := appName
+          bundleId := bundleId
+          title := title
+          version := ver
+          description := desc
+          maintainer := maintOpt
+          categories := catsOpt.getD "Utility;"
+          binaryPath := System.FilePath.mk binPath
+          lpcssPath := System.FilePath.mk lpcssPath
+          iconPath := System.FilePath.mk iconPath
+          appJsonPath := appJsonOpt.map System.FilePath.mk
+          fontsDir := fontsDirOpt.map System.FilePath.mk
+          assetsDir := assetsDirOpt.map System.FilePath.mk
+          outPath := System.FilePath.mk outPath
+          distribute := distribute
+          linuxSigner := linuxSignerOpt.orElse (fun _ => envLinuxSigner)
+        }
+        let receipt ← match fmt with
+          | "deb" => DesktopPackager.packageLinuxDeb ps
+          | "tarball" => DesktopPackager.packageLinuxTarball ps (emitTarball := true)
+          | _ => DesktopPackager.packageLinuxTarball ps (emitTarball := false)
+        if jsonOut then
+          IO.println (receipt.pretty 2)
+        else
+          IO.println s!"lakeport package {fmt}: ok -> {outPath}"
+        return 0
+      | _ =>
+        IO.eprintln s!"lakeport package: unsupported format '{fmt}'"
+        return 2
+    catch e =>
+      IO.eprintln s!"lakeport package {fmt}: error: {e}"
+      return 1
+
 def runCli (args : List String) : IO UInt32 := do
   match args with
   | [] | ["--help"] | ["-h"] | ["help"] =>
@@ -807,6 +988,7 @@ def runCli (args : List String) : IO UInt32 := do
     pure 0
   | "check" :: rest => runCheckCmd rest
   | "build" :: rest => runBuildCmd rest
+  | "package" :: rest => runPackageCmd rest
   | "size" :: rest => SizeReport.runSizeCmd rest
   | "prepare-native" :: rest => runPrepareNativeCmd rest
   | "compile-lpcss" :: rest => runCompileLpcssCmd rest
@@ -817,6 +999,8 @@ def runCli (args : List String) : IO UInt32 := do
   | "serve" :: rest => runDevOrServeCmd false rest
   | "doctor" :: rest => runDoctorCmd rest
   | "setup" :: rest => Setup.run rest
+  | "upgrade" :: rest => SelfUpdate.runUpgrade rest
+  | "rollback" :: rest => SelfUpdate.runRollback rest
   | "verify-stage3b" :: rest => runVerifyStage3bCmd rest
   | "init" :: rest => Init.run rest
   | "test" :: rest => runTestCmd rest
