@@ -2556,10 +2556,14 @@ export async function mount(options = {}) {
     if (routed && managesHistory) {
       const initUrl = ssgRoute === null ? browserUrl() : ssgInitialUrl(ssgRoute, rawBrowserUrl());
       if (initUrl && initUrl !== '/' && initUrl !== session.currentUrl()) {
-        await raceAbort(session.ensureRouteReady(initUrl));
-        if (cancelKind || mountController?.signal?.aborted) {
-          cleanupSession(cancelKind === 'superseded' ? 'remount' : cancelKind);
-          return null;
+        if (splitStartup?.loadingMode === 'progressive-deferred' &&
+            splitStartup.routeRequiresDeferred?.(initUrl) &&
+            !splitStartup.isDeferredLoaded?.()) {
+          await raceAbort(session.ensureRouteReady(initUrl));
+          if (cancelKind || mountController?.signal?.aborted) {
+            cleanupSession(cancelKind === 'superseded' ? 'remount' : cancelKind);
+            return null;
+          }
         }
         syncingPop = true;
         try { session.navigate(initUrl); } finally { syncingPop = false; }
