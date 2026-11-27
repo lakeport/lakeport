@@ -19,6 +19,9 @@
 #include <zlib.h>
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -48,6 +51,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -197,6 +201,345 @@ static void lp_sha256_final_hex(lp_sha256_ctx *ctx, char hex_out[65]) {
     hex_out[64] = '\0';
 }
 
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+
+#define LP_SHA256_CACHE_SETS 2048u
+#define LP_SHA256_CACHE_WAYS 4u
+#define LP_SHA256_CACHE_PATH_MAX 512u
+/* 20 ms safety margin above coarse kernel filesystem timestamp ticks (e.g. Linux HZ=250 4 ms tick) */
+#define LP_SHA256_SETTLE_NS 20000000LL
+/* 1.1 s safety margin when filesystem timestamps have zero sub-second part (1s-granularity FS) */
+#define LP_SHA256_SETTLE_COARSE_SEC_NS 1100000000LL
+
+typedef struct {
+    uint64_t dev;
+    uint64_t ino;
+    uint64_t size;
+    uint64_t nlink;
+    uint32_t mode;
+    uint32_t uid;
+    uint32_t gid;
+    int64_t mtime_sec;
+    int64_t mtime_nsec;
+    int64_t ctime_sec;
+    int64_t ctime_nsec;
+} lp_file_stat_sig;
+
+typedef struct {
+    bool valid;
+    uint64_t path_hash;
+    size_t path_len;
+    uint64_t last_use;
+    lp_file_stat_sig sig;
+    char path[LP_SHA256_CACHE_PATH_MAX];
+    char hex[65];
+} lp_sha256_cache_slot;
+
+#ifdef _WIN32
+static SRWLOCK g_sha256_cache_mu = SRWLOCK_INIT;
+static inline void lp_sha256_cache_lock(void) { AcquireSRWLockExclusive(&g_sha256_cache_mu); }
+static inline void lp_sha256_cache_unlock(void) { ReleaseSRWLockExclusive(&g_sha256_cache_mu); }
+#else
+static pthread_mutex_t g_sha256_cache_mu = PTHREAD_MUTEX_INITIALIZER;
+static inline void lp_sha256_cache_lock(void) { pthread_mutex_lock(&g_sha256_cache_mu); }
+static inline void lp_sha256_cache_unlock(void) { pthread_mutex_unlock(&g_sha256_cache_mu); }
+#endif
+
+static lp_sha256_cache_slot g_sha256_cache[LP_SHA256_CACHE_SETS][LP_SHA256_CACHE_WAYS];
+static uint64_t g_sha256_cache_clock = 0;
+static uint64_t g_sha256_cache_hits = 0;
+static uint64_t g_sha256_cache_misses = 0;
+static int g_sha256_cache_disabled = -1;
+
+static uint64_t lp_fnv1a64(const char *s, size_t len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint8_t)s[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static bool lp_stat_sig_eq(const lp_file_stat_sig *a, const lp_file_stat_sig *b) {
+    return a->dev == b->dev &&
+           a->ino == b->ino &&
+           a->size == b->size &&
+           a->nlink == b->nlink &&
+           a->mode == b->mode &&
+           a->uid == b->uid &&
+           a->gid == b->gid &&
+           a->mtime_sec == b->mtime_sec &&
+           a->mtime_nsec == b->mtime_nsec &&
+           a->ctime_sec == b->ctime_sec &&
+           a->ctime_nsec == b->ctime_nsec;
+}
+
+static bool lp_realtime_ns(int64_t *out_ns) {
+#ifdef _WIN32
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t ticks100 = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+    const uint64_t EPOCH_DIFF_100NS = 116444736000000000ULL;
+    if (ticks100 <= EPOCH_DIFF_100NS) return false;
+    uint64_t unix100 = ticks100 - EPOCH_DIFF_100NS;
+    uint64_t sec = unix100 / 10000000ULL;
+    uint64_t nsec = (unix100 % 10000000ULL) * 100ULL;
+    if (sec > 4000000000ULL) return false;
+    *out_ns = (int64_t)sec * 1000000000LL + (int64_t)nsec;
+    return true;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return false;
+    if (ts.tv_sec < 0 || (int64_t)ts.tv_sec > 4000000000LL ||
+        ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L) {
+        return false;
+    }
+    *out_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+    return true;
+#endif
+}
+
+static bool lp_stat_sig_is_settled(const lp_file_stat_sig *sig, int64_t ref_realtime_ns) {
+    if (sig->mtime_sec < 0 || sig->mtime_sec > 4000000000LL ||
+        sig->mtime_nsec < 0 || sig->mtime_nsec >= 1000000000LL ||
+        sig->ctime_sec < 0 || sig->ctime_sec > 4000000000LL ||
+        sig->ctime_nsec < 0 || sig->ctime_nsec >= 1000000000LL) {
+        return false;
+    }
+    int64_t mtime_ns = sig->mtime_sec * 1000000000LL + sig->mtime_nsec;
+    int64_t ctime_ns = sig->ctime_sec * 1000000000LL + sig->ctime_nsec;
+    int64_t margin = (sig->mtime_nsec == 0 && sig->ctime_nsec == 0)
+        ? LP_SHA256_SETTLE_COARSE_SEC_NS
+        : LP_SHA256_SETTLE_NS;
+    if (ref_realtime_ns <= mtime_ns || (ref_realtime_ns - mtime_ns) < margin) return false;
+    if (ref_realtime_ns <= ctime_ns || (ref_realtime_ns - ctime_ns) < margin) return false;
+    return true;
+}
+
+#ifdef _WIN32
+static bool lp_win32_handle_stat_sig(HANDLE h, lp_file_stat_sig *out) {
+    BY_HANDLE_FILE_INFORMATION bhfi;
+    FILE_BASIC_INFO fbi;
+    if (!GetFileInformationByHandle(h, &bhfi)) return false;
+    if (bhfi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) return false;
+    if (!GetFileInformationByHandleEx(h, FileBasicInfo, &fbi, sizeof(fbi))) return false;
+    uint64_t ino = ((uint64_t)bhfi.nFileIndexHigh << 32) | (uint64_t)bhfi.nFileIndexLow;
+    if (ino == 0) return false;
+    const int64_t EPOCH_DIFF_100NS = 116444736000000000LL;
+    if (fbi.LastWriteTime.QuadPart <= EPOCH_DIFF_100NS ||
+        fbi.ChangeTime.QuadPart <= EPOCH_DIFF_100NS) {
+        return false;
+    }
+    int64_t mw = fbi.LastWriteTime.QuadPart - EPOCH_DIFF_100NS;
+    int64_t cw = fbi.ChangeTime.QuadPart - EPOCH_DIFF_100NS;
+    out->dev = (uint64_t)bhfi.dwVolumeSerialNumber;
+    out->ino = ino;
+    out->size = ((uint64_t)bhfi.nFileSizeHigh << 32) | (uint64_t)bhfi.nFileSizeLow;
+    out->nlink = (uint64_t)bhfi.nNumberOfLinks;
+    out->mode = (uint32_t)bhfi.dwFileAttributes;
+    out->uid = 0;
+    out->gid = 0;
+    out->mtime_sec = mw / 10000000LL;
+    out->mtime_nsec = (mw % 10000000LL) * 100LL;
+    out->ctime_sec = cw / 10000000LL;
+    out->ctime_nsec = (cw % 10000000LL) * 100LL;
+    return true;
+}
+#else
+static void lp_posix_fill_stat_sig(const struct stat *st, lp_file_stat_sig *out) {
+    out->dev = (uint64_t)st->st_dev;
+    out->ino = (uint64_t)st->st_ino;
+    out->size = (uint64_t)st->st_size;
+    out->nlink = (uint64_t)st->st_nlink;
+    out->mode = (uint32_t)st->st_mode;
+    out->uid = (uint32_t)st->st_uid;
+    out->gid = (uint32_t)st->st_gid;
+#ifdef __APPLE__
+    out->mtime_sec = (int64_t)st->st_mtimespec.tv_sec;
+    out->mtime_nsec = (int64_t)st->st_mtimespec.tv_nsec;
+    out->ctime_sec = (int64_t)st->st_ctimespec.tv_sec;
+    out->ctime_nsec = (int64_t)st->st_ctimespec.tv_nsec;
+#else
+    out->mtime_sec = (int64_t)st->st_mtim.tv_sec;
+    out->mtime_nsec = (int64_t)st->st_mtim.tv_nsec;
+    out->ctime_sec = (int64_t)st->st_ctim.tv_sec;
+    out->ctime_nsec = (int64_t)st->st_ctim.tv_nsec;
+#endif
+}
+#endif
+
+static bool lp_sha256_cache_is_enabled_locked(void) {
+    if (g_sha256_cache_disabled < 0) {
+        const char *env = getenv("LAKEPORT_DISABLE_SHA256_CACHE");
+        g_sha256_cache_disabled = (env && env[0] != '\0' && strcmp(env, "0") != 0) ? 1 : 0;
+    }
+    return g_sha256_cache_disabled == 0;
+}
+
+static void lp_sha256_cache_invalidate_path(const char *path, size_t path_len) {
+    if (path_len == 0 || path_len >= LP_SHA256_CACHE_PATH_MAX) return;
+    uint64_t h = lp_fnv1a64(path, path_len);
+    size_t set_idx = (size_t)(h & (LP_SHA256_CACHE_SETS - 1u));
+    lp_sha256_cache_lock();
+    for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
+        lp_sha256_cache_slot *slot = &g_sha256_cache[set_idx][w];
+        if (slot->valid && slot->path_hash == h && slot->path_len == path_len &&
+            memcmp(slot->path, path, path_len) == 0) {
+            slot->valid = false;
+        }
+    }
+    lp_sha256_cache_unlock();
+}
+
+static bool lp_sha256_cache_lookup(const char *path, size_t path_len,
+                                   const lp_file_stat_sig *sig, char out_hex[65]) {
+    if (path_len == 0 || path_len >= LP_SHA256_CACHE_PATH_MAX) return false;
+    uint64_t h = lp_fnv1a64(path, path_len);
+    size_t set_idx = (size_t)(h & (LP_SHA256_CACHE_SETS - 1u));
+    lp_sha256_cache_lock();
+    if (!lp_sha256_cache_is_enabled_locked()) {
+        lp_sha256_cache_unlock();
+        return false;
+    }
+    for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
+        lp_sha256_cache_slot *slot = &g_sha256_cache[set_idx][w];
+        if (slot->valid && slot->path_hash == h && slot->path_len == path_len &&
+            memcmp(slot->path, path, path_len) == 0) {
+            if (lp_stat_sig_eq(&slot->sig, sig)) {
+                slot->last_use = ++g_sha256_cache_clock;
+                g_sha256_cache_hits++;
+                memcpy(out_hex, slot->hex, 65);
+                lp_sha256_cache_unlock();
+                return true;
+            }
+            /* Stat metadata changed: immediately evict stale entry. */
+            slot->valid = false;
+            break;
+        }
+    }
+    lp_sha256_cache_unlock();
+    return false;
+}
+
+static void lp_sha256_cache_store(const char *path, size_t path_len,
+                                  const lp_file_stat_sig *sig, const char hex[65]) {
+    if (path_len == 0 || path_len >= LP_SHA256_CACHE_PATH_MAX) return;
+    uint64_t h = lp_fnv1a64(path, path_len);
+    size_t set_idx = (size_t)(h & (LP_SHA256_CACHE_SETS - 1u));
+    lp_sha256_cache_lock();
+    if (!lp_sha256_cache_is_enabled_locked()) {
+        lp_sha256_cache_unlock();
+        return;
+    }
+    lp_sha256_cache_slot *victim = NULL;
+    for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
+        lp_sha256_cache_slot *slot = &g_sha256_cache[set_idx][w];
+        if (slot->valid && slot->path_hash == h && slot->path_len == path_len &&
+            memcmp(slot->path, path, path_len) == 0) {
+            victim = slot;
+            break;
+        }
+    }
+    if (!victim) {
+        for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
+            lp_sha256_cache_slot *slot = &g_sha256_cache[set_idx][w];
+            if (!slot->valid) {
+                victim = slot;
+                break;
+            }
+        }
+    }
+    if (!victim) {
+        victim = &g_sha256_cache[set_idx][0];
+        for (size_t w = 1; w < LP_SHA256_CACHE_WAYS; w++) {
+            if (g_sha256_cache[set_idx][w].last_use < victim->last_use) {
+                victim = &g_sha256_cache[set_idx][w];
+            }
+        }
+    }
+    victim->valid = true;
+    victim->path_hash = h;
+    victim->path_len = path_len;
+    victim->last_use = ++g_sha256_cache_clock;
+    victim->sig = *sig;
+    memcpy(victim->path, path, path_len);
+    victim->path[path_len] = '\0';
+    memcpy(victim->hex, hex, 65);
+    lp_sha256_cache_unlock();
+}
+
+LEAN_EXPORT lean_obj_res lp_sha256_cache_hits(lean_obj_arg world) {
+    (void)world;
+    lp_sha256_cache_lock();
+    uint64_t hits = g_sha256_cache_hits;
+    lp_sha256_cache_unlock();
+    return lean_io_result_mk_ok(lean_box_uint64(hits));
+}
+
+LEAN_EXPORT lean_obj_res lp_sha256_cache_misses(lean_obj_arg world) {
+    (void)world;
+    lp_sha256_cache_lock();
+    uint64_t misses = g_sha256_cache_misses;
+    lp_sha256_cache_unlock();
+    return lean_io_result_mk_ok(lean_box_uint64(misses));
+}
+
+LEAN_EXPORT lean_obj_res lp_sha256_cache_clear(lean_obj_arg world) {
+    (void)world;
+    lp_sha256_cache_lock();
+    memset(g_sha256_cache, 0, sizeof(g_sha256_cache));
+    g_sha256_cache_clock = 0;
+    g_sha256_cache_hits = 0;
+    g_sha256_cache_misses = 0;
+    g_sha256_cache_disabled = -1;
+    lp_sha256_cache_unlock();
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_file_stat_sig_str(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) {
+        return mk_io_err("lp_file_stat_sig_str: embedded NUL in path/control text");
+    }
+    const char *path = lean_string_cstr(path_obj);
+    lp_file_stat_sig sig;
+#ifdef _WIN32
+    HANDLE h = CreateFileA(path, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return lean_io_result_mk_ok(lean_mk_string(""));
+    }
+    bool ok = lp_win32_handle_stat_sig(h, &sig);
+    CloseHandle(h);
+    if (!ok) {
+        return lean_io_result_mk_ok(lean_mk_string(""));
+    }
+#else
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return lean_io_result_mk_ok(lean_mk_string(""));
+    }
+    lp_posix_fill_stat_sig(&st, &sig);
+#endif
+    char buf[256];
+    snprintf(buf, sizeof(buf), "%llu:%llu:%llu:%llu:%u:%u:%u:%lld:%lld:%lld:%lld",
+             (unsigned long long)sig.dev,
+             (unsigned long long)sig.ino,
+             (unsigned long long)sig.size,
+             (unsigned long long)sig.nlink,
+             (unsigned)sig.mode,
+             (unsigned)sig.uid,
+             (unsigned)sig.gid,
+             (long long)sig.mtime_sec,
+             (long long)sig.mtime_nsec,
+             (long long)sig.ctime_sec,
+             (long long)sig.ctime_nsec);
+    return lean_io_result_mk_ok(lean_mk_string(buf));
+}
+
 LEAN_EXPORT lean_obj_res lp_sha256_bytes(b_lean_obj_arg ba) {
     lp_sha256_ctx ctx;
     lp_sha256_init(&ctx);
@@ -212,34 +555,149 @@ LEAN_EXPORT lean_obj_res lp_sha256_file(b_lean_obj_arg path_obj, lean_obj_arg wo
         return mk_io_err("lp_sha256_file: embedded NUL in path/control text");
     }
     const char *path = lean_string_cstr(path_obj);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
+    size_t path_len = lean_string_size(path_obj) > 0 ? (lean_string_size(path_obj) - 1u) : 0u;
+    int64_t ref_ns = 0;
+    bool have_ref_ns = lp_realtime_ns(&ref_ns);
+
+#ifdef _WIN32
+    HANDLE h = CreateFileA(path, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        lp_sha256_cache_invalidate_path(path, path_len);
         return mk_io_err_fmt("sha256File open failed", path);
     }
+    lp_file_stat_sig sig_open;
+    bool can_stat = lp_win32_handle_stat_sig(h, &sig_open);
+    if (can_stat) {
+        char cached_hex[65];
+        if (lp_sha256_cache_lookup(path, path_len, &sig_open, cached_hex)) {
+            CloseHandle(h);
+            return lean_io_result_mk_ok(lean_mk_string_unchecked(cached_hex, 64, 64));
+        }
+    }
+    lp_sha256_cache_lock();
+    g_sha256_cache_misses++;
+    lp_sha256_cache_unlock();
+
     lp_sha256_ctx ctx;
     lp_sha256_init(&ctx);
-    uint8_t *buf = (uint8_t *)malloc(65536);
+    const DWORD BUF_SZ = 131072u;
+    uint8_t *buf = (uint8_t *)malloc(BUF_SZ);
     if (!buf) {
-        fclose(f);
+        CloseHandle(h);
         return mk_io_err("sha256File out of memory");
     }
-    while (1) {
-        size_t n = fread(buf, 1, 65536, f);
-        if (n > 0) lp_sha256_update(&ctx, buf, n);
-        if (n < 65536) {
-            if (ferror(f)) {
-                free(buf);
-                fclose(f);
-                return mk_io_err_fmt("sha256File read failed", path);
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(h, buf, BUF_SZ, &n, NULL)) {
+            free(buf);
+            CloseHandle(h);
+            lp_sha256_cache_invalidate_path(path, path_len);
+            return mk_io_err_fmt("sha256File read failed", path);
+        }
+        if (n == 0) break;
+        lp_sha256_update(&ctx, buf, (size_t)n);
+    }
+    free(buf);
+    char hex[65];
+    lp_sha256_final_hex(&ctx, hex);
+
+    lp_file_stat_sig sig_after;
+    bool after_ok = can_stat && have_ref_ns && lp_win32_handle_stat_sig(h, &sig_after);
+    CloseHandle(h);
+    if (after_ok && lp_stat_sig_eq(&sig_open, &sig_after) && lp_stat_sig_is_settled(&sig_open, ref_ns)) {
+        HANDLE h_check = CreateFileA(path, GENERIC_READ,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h_check != INVALID_HANDLE_VALUE) {
+            lp_file_stat_sig sig_path_after;
+            bool path_ok = lp_win32_handle_stat_sig(h_check, &sig_path_after);
+            CloseHandle(h_check);
+            if (path_ok && lp_stat_sig_eq(&sig_open, &sig_path_after)) {
+                lp_sha256_cache_store(path, path_len, &sig_open, hex);
+            } else {
+                lp_sha256_cache_invalidate_path(path, path_len);
             }
+        } else {
+            lp_sha256_cache_invalidate_path(path, path_len);
+        }
+    } else {
+        lp_sha256_cache_invalidate_path(path, path_len);
+    }
+    return lean_io_result_mk_ok(lean_mk_string_unchecked(hex, 64, 64));
+#else
+    int fd;
+    do {
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        lp_sha256_cache_invalidate_path(path, path_len);
+        return mk_io_err_fmt("sha256File open failed", path);
+    }
+
+    struct stat st_open;
+    bool can_stat = (fstat(fd, &st_open) == 0) && S_ISREG(st_open.st_mode);
+    lp_file_stat_sig sig_open;
+    if (can_stat) {
+        lp_posix_fill_stat_sig(&st_open, &sig_open);
+        char cached_hex[65];
+        if (lp_sha256_cache_lookup(path, path_len, &sig_open, cached_hex)) {
+            close(fd);
+            return lean_io_result_mk_ok(lean_mk_string_unchecked(cached_hex, 64, 64));
+        }
+    }
+
+    lp_sha256_cache_lock();
+    g_sha256_cache_misses++;
+    lp_sha256_cache_unlock();
+
+    lp_sha256_ctx ctx;
+    lp_sha256_init(&ctx);
+    const size_t BUF_SZ = 131072u;
+    uint8_t *buf = (uint8_t *)malloc(BUF_SZ);
+    if (!buf) {
+        close(fd);
+        return mk_io_err("sha256File out of memory");
+    }
+    for (;;) {
+        ssize_t n = read(fd, buf, BUF_SZ);
+        if (n > 0) {
+            lp_sha256_update(&ctx, buf, (size_t)n);
+        } else if (n == 0) {
             break;
+        } else {
+            if (errno == EINTR) continue;
+            free(buf);
+            close(fd);
+            lp_sha256_cache_invalidate_path(path, path_len);
+            return mk_io_err_fmt("sha256File read failed", path);
         }
     }
     free(buf);
-    fclose(f);
     char hex[65];
     lp_sha256_final_hex(&ctx, hex);
+
+    struct stat st_after, st_path_after;
+    bool after_ok = can_stat && have_ref_ns &&
+                    (fstat(fd, &st_after) == 0) && S_ISREG(st_after.st_mode);
+    close(fd);
+    if (after_ok && stat(path, &st_path_after) == 0 && S_ISREG(st_path_after.st_mode)) {
+        lp_file_stat_sig sig_after, sig_path_after;
+        lp_posix_fill_stat_sig(&st_after, &sig_after);
+        lp_posix_fill_stat_sig(&st_path_after, &sig_path_after);
+        if (lp_stat_sig_eq(&sig_open, &sig_after) &&
+            lp_stat_sig_eq(&sig_open, &sig_path_after) &&
+            lp_stat_sig_is_settled(&sig_open, ref_ns)) {
+            lp_sha256_cache_store(path, path_len, &sig_open, hex);
+        } else {
+            lp_sha256_cache_invalidate_path(path, path_len);
+        }
+    } else {
+        lp_sha256_cache_invalidate_path(path, path_len);
+    }
     return lean_io_result_mk_ok(lean_mk_string_unchecked(hex, 64, 64));
+#endif
 }
 
 /* =========================================================================

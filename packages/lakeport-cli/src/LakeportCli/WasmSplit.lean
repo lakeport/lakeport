@@ -46,19 +46,27 @@ structure SplitOptions where
   explicitSplitFuncs : Array String := #[]
   /-- When true, also validates emitted primary + secondary chunks with Node `WebAssembly.compile`. -/
   verifyWithNode : Bool := false
+  /-- Host epoch `[owner, lifetime, reload]` for core-only full `mount()` startup verification. -/
+  hostEpoch : Array Nat := #[42, 1, 1]
   deriving Repr, Inhabited
 
 structure WasmFuncTable where
   numFuncImports : Nat
   numDefinedFuncs : Nat
   exportedFuncIdxs : Std.HashSet Nat
+  coreExportedFuncIdxs : Std.HashSet Nat := {}
   exportedFuncNames : Std.HashMap Nat String := {}
   nameSectionFuncs : Std.HashMap Nat String
   symbolMapFuncs : Std.HashMap Nat String
   hasNameSection : Bool
   startFuncIdx : Option Nat := none
   elemFuncIdxs : Std.HashSet Nat := {}
+  elemSlotFuncs : Std.HashMap Nat Nat := {}
+  dataSlotFuncIdxs : Std.HashSet Nat := {}
+  closureDataSlotFuncIdxs : Std.HashSet Nat := {}
+  globalFuncRefs : Std.HashSet Nat := {}
   directCalls : Std.HashMap Nat (Array Nat) := {}
+  indirectSlotCalls : Std.HashMap Nat (Array Nat) := {}
   callGraphComplete : Bool := false
   deriving Inhabited
 
@@ -88,15 +96,33 @@ private def readUleb128 (bs : ByteArray) (pos0 : Nat) : Nat × Nat := Id.run do
     if shift >= 63 then break
   return (result, pos)
 
-private def skipSleb128 (bs : ByteArray) (pos0 secEnd : Nat) : Nat := Id.run do
+private def readSleb128 (bs : ByteArray) (pos0 secEnd : Nat) : (Int × Nat × Bool) := Id.run do
+  let mut result : Nat := 0
+  let mut shift : Nat := 0
   let mut pos := pos0
   let mut count : Nat := 0
+  let mut lastByte : Nat := 0
+  let mut terminated := false
   while pos < secEnd && count < 10 do
     let b := (bs.get! pos).toNat
     pos := pos + 1
     count := count + 1
-    if (b &&& 0x80) == 0 then break
-  return pos
+    lastByte := b
+    result := result ||| ((b &&& 0x7f) <<< shift)
+    shift := shift + 7
+    if (b &&& 0x80) == 0 then
+      terminated := true
+      break
+  if !terminated then
+    return (0, pos, false)
+  if shift < 64 && (lastByte &&& 0x40) != 0 then
+    let signBit : Int := Int.ofNat (1 <<< shift)
+    return (Int.ofNat result - signBit, pos, true)
+  else
+    return (Int.ofNat result, pos, true)
+
+private def skipSleb128 (bs : ByteArray) (pos0 secEnd : Nat) : Nat :=
+  (readSleb128 bs pos0 secEnd).2.1
 
 private def skipBlockType (bs : ByteArray) (pos0 secEnd : Nat) : Nat :=
   if pos0 >= secEnd then secEnd
@@ -149,8 +175,210 @@ private def parseConstExprRefs (bs : ByteArray) (pos0 secEnd : Nat) : (Array Nat
       return (refs, secEnd, false)
   return (refs, pos, ok)
 
-private def parseElementSection (bs : ByteArray) (secStart secEnd : Nat) : (Std.HashSet Nat × Bool) := Id.run do
+private def parseConstI32Offset (bs : ByteArray) (pos0 secEnd : Nat) : (Option Nat × Array Nat × Nat × Bool) :=
+  if pos0 < secEnd && (bs.get! pos0).toNat == 0x41 then
+    let (val, p1, okSleb) := readSleb128 bs (pos0 + 1) secEnd
+    if okSleb && p1 < secEnd && (bs.get! p1).toNat == 0x0b then
+      (if val >= 0 then some val.toNat else none, #[], p1 + 1, true)
+    else
+      let (refs, pEnd, ok) := parseConstExprRefs bs pos0 secEnd
+      (none, refs, pEnd, ok)
+  else
+    let (refs, pEnd, ok) := parseConstExprRefs bs pos0 secEnd
+    (none, refs, pEnd, ok)
+
+private def parseElemItemFuncOpt (bs : ByteArray) (pos0 secEnd : Nat) : (Option (Option Nat) × Array Nat × Nat × Bool) :=
+  if pos0 < secEnd && (bs.get! pos0).toNat == 0xd2 then
+    let (fIdx, p1) := readUleb128 bs (pos0 + 1)
+    if p1 < secEnd && (bs.get! p1).toNat == 0x0b then
+      (some (some fIdx), #[fIdx], p1 + 1, true)
+    else
+      let (refs, pEnd, ok) := parseConstExprRefs bs pos0 secEnd
+      (none, refs, pEnd, ok)
+  else if pos0 < secEnd && (bs.get! pos0).toNat == 0xd0 then
+    let (_, p1, okSleb) := readSleb128 bs (pos0 + 1) secEnd
+    if okSleb && p1 < secEnd && (bs.get! p1).toNat == 0x0b then
+      (some none, #[], p1 + 1, true)
+    else
+      let (refs, pEnd, ok) := parseConstExprRefs bs pos0 secEnd
+      (none, refs, pEnd, ok)
+  else
+    let (refs, pEnd, ok) := parseConstExprRefs bs pos0 secEnd
+    (none, refs, pEnd, ok)
+
+private def parseElementSection (bs : ByteArray) (secStart secEnd : Nat) :
+    (Std.HashSet Nat × Std.HashMap Nat Nat × Bool) := Id.run do
   let mut elemFuncs : Std.HashSet Nat := {}
+  let mut slotMap : Std.HashMap Nat Nat := {}
+  let (cnt, p0) := readUleb128 bs secStart
+  let mut pos := p0
+  let mut complete := true
+  for _ in [0:cnt] do
+    if pos >= secEnd then
+      complete := false
+      break
+    let (flags, p1) := readUleb128 bs pos
+    pos := p1
+    if flags == 0 then
+      let (offOpt, exprRefs, p2, ok) := parseConstI32Offset bs pos secEnd
+      if !ok then complete := false; break
+      for r in exprRefs do elemFuncs := elemFuncs.insert r
+      if offOpt.isNone then complete := false
+      pos := p2
+      let (n, p3) := readUleb128 bs pos
+      pos := p3
+      for j in [0:n] do
+        if pos >= secEnd then complete := false; break
+        let (fIdx, p4) := readUleb128 bs pos
+        elemFuncs := elemFuncs.insert fIdx
+        if let some baseOff := offOpt then
+          slotMap := slotMap.insert (baseOff + j) fIdx
+        pos := p4
+    else if flags == 1 || flags == 3 then
+      if pos >= secEnd then complete := false; break
+      pos := pos + 1 -- elemkind
+      let (n, p2) := readUleb128 bs pos
+      pos := p2
+      if n > 0 && flags == 1 then complete := false
+      for _ in [0:n] do
+        if pos >= secEnd then complete := false; break
+        let (fIdx, p3) := readUleb128 bs pos
+        elemFuncs := elemFuncs.insert fIdx
+        pos := p3
+    else if flags == 2 then
+      let (tblIdx, p2) := readUleb128 bs pos -- tableidx
+      let (offOpt, exprRefs, p3, ok) := parseConstI32Offset bs p2 secEnd
+      if !ok then complete := false; break
+      for r in exprRefs do elemFuncs := elemFuncs.insert r
+      if tblIdx != 0 || offOpt.isNone then complete := false
+      pos := p3
+      if pos >= secEnd then complete := false; break
+      let elemKind := (bs.get! pos).toNat
+      if elemKind != 0 then complete := false
+      pos := pos + 1 -- elemkind
+      let (n, p4) := readUleb128 bs pos
+      pos := p4
+      for j in [0:n] do
+        if pos >= secEnd then complete := false; break
+        let (fIdx, p5) := readUleb128 bs pos
+        elemFuncs := elemFuncs.insert fIdx
+        if tblIdx == 0 then
+          if let some baseOff := offOpt then
+            slotMap := slotMap.insert (baseOff + j) fIdx
+        pos := p5
+    else if flags == 4 then
+      let (offOpt, exprRefs, p2, ok) := parseConstI32Offset bs pos secEnd
+      if !ok then complete := false; break
+      for r in exprRefs do elemFuncs := elemFuncs.insert r
+      if offOpt.isNone then complete := false
+      pos := p2
+      let (n, p3) := readUleb128 bs pos
+      pos := p3
+      for j in [0:n] do
+        let (itemOpt, itemRefs, p4, ok2) := parseElemItemFuncOpt bs pos secEnd
+        if !ok2 then complete := false; break
+        for r in itemRefs do elemFuncs := elemFuncs.insert r
+        match offOpt, itemOpt with
+        | some baseOff, some (some fIdx) => slotMap := slotMap.insert (baseOff + j) fIdx
+        | some _, some none => pure ()
+        | _, _ => complete := false
+        pos := p4
+    else if flags == 5 || flags == 7 then
+      if pos >= secEnd then complete := false; break
+      pos := pos + 1 -- reftype
+      let (n, p2) := readUleb128 bs pos
+      pos := p2
+      if n > 0 && flags == 5 then complete := false
+      for _ in [0:n] do
+        let (itemRefs, p3, ok2) := parseConstExprRefs bs pos secEnd
+        if !ok2 then complete := false; break
+        for r in itemRefs do elemFuncs := elemFuncs.insert r
+        pos := p3
+    else if flags == 6 then
+      let (tblIdx, p2) := readUleb128 bs pos -- tableidx
+      let (offOpt, exprRefs, p3, ok) := parseConstI32Offset bs p2 secEnd
+      if !ok then complete := false; break
+      for r in exprRefs do elemFuncs := elemFuncs.insert r
+      if tblIdx != 0 || offOpt.isNone then complete := false
+      pos := p3
+      if pos >= secEnd then complete := false; break
+      pos := pos + 1 -- reftype
+      let (n, p4) := readUleb128 bs pos
+      pos := p4
+      for j in [0:n] do
+        let (itemOpt, itemRefs, p5, ok2) := parseElemItemFuncOpt bs pos secEnd
+        if !ok2 then complete := false; break
+        for r in itemRefs do elemFuncs := elemFuncs.insert r
+        match offOpt, itemOpt with
+        | some baseOff, some (some fIdx) =>
+          if tblIdx == 0 then slotMap := slotMap.insert (baseOff + j) fIdx
+        | some _, some none => pure ()
+        | _, _ => complete := false
+        pos := p5
+    else
+      complete := false
+      break
+  return (elemFuncs, slotMap, complete)
+
+private def parseGlobalSection (bs : ByteArray) (secStart secEnd : Nat) :
+    (Array Nat × Std.HashSet Nat × Bool) := Id.run do
+  let mut constInts : Array Nat := #[]
+  let mut funcRefs : Std.HashSet Nat := {}
+  let (cnt, p0) := readUleb128 bs secStart
+  let mut pos := p0
+  let mut complete := true
+  for _ in [0:cnt] do
+    if pos + 2 > secEnd then
+      complete := false
+      break
+    pos := pos + 2 -- valtype + mutability
+    let mut exprOk := false
+    while pos < secEnd do
+      let op := (bs.get! pos).toNat
+      pos := pos + 1
+      if op == 0x0b then
+        exprOk := true
+        break
+      else if op == 0x41 || op == 0x42 then
+        let (val, p1, okSleb) := readSleb128 bs pos secEnd
+        pos := min secEnd p1
+        if !okSleb then complete := false; break
+        if val >= 0 then constInts := constInts.push val.toNat
+      else if op == 0x43 then
+        pos := min secEnd (pos + 4)
+      else if op == 0x44 then
+        pos := min secEnd (pos + 8)
+      else if op == 0x23 then
+        let (_, p1) := readUleb128 bs pos
+        pos := min secEnd p1
+      else if op == 0xd0 then
+        pos := skipSleb128 bs pos secEnd
+      else if op == 0xd2 then
+        let (fIdx, p1) := readUleb128 bs pos
+        funcRefs := funcRefs.insert fIdx
+        pos := min secEnd p1
+      else if op == 0x6a || op == 0x6b || op == 0x6c || op == 0x7c || op == 0x7d || op == 0x7e then
+        pure ()
+      else if op == 0xfd then
+        let (subOp, p1) := readUleb128 bs pos
+        pos := min secEnd p1
+        if subOp == 12 then
+          pos := min secEnd (pos + 16)
+        else
+          complete := false
+          break
+      else
+        complete := false
+        break
+    if !exprOk || !complete then
+      complete := false
+      break
+  return (constInts, funcRefs, complete)
+
+private def parseDataSection (bs : ByteArray) (secStart secEnd : Nat)
+    (elemSlotFuncs : Std.HashMap Nat Nat) : (Std.HashSet Nat × Std.HashSet Nat × Bool) := Id.run do
+  let mut slotFuncs : Std.HashSet Nat := {}
+  let mut closureFuncs : Std.HashSet Nat := {}
   let (cnt, p0) := readUleb128 bs secStart
   let mut pos := p0
   let mut complete := true
@@ -163,93 +391,77 @@ private def parseElementSection (bs : ByteArray) (secStart secEnd : Nat) : (Std.
     if flags == 0 then
       let (exprRefs, p2, ok) := parseConstExprRefs bs pos secEnd
       if !ok then complete := false; break
-      for r in exprRefs do elemFuncs := elemFuncs.insert r
+      for r in exprRefs do
+        slotFuncs := slotFuncs.insert r
+        closureFuncs := closureFuncs.insert r
       pos := p2
-      let (n, p3) := readUleb128 bs pos
-      pos := p3
-      for _ in [0:n] do
-        if pos >= secEnd then complete := false; break
-        let (fIdx, p4) := readUleb128 bs pos
-        elemFuncs := elemFuncs.insert fIdx
-        pos := p4
-    else if flags == 1 || flags == 3 then
-      if pos >= secEnd then complete := false; break
-      pos := pos + 1 -- elemkind
-      let (n, p2) := readUleb128 bs pos
-      pos := p2
-      for _ in [0:n] do
-        if pos >= secEnd then complete := false; break
-        let (fIdx, p3) := readUleb128 bs pos
-        elemFuncs := elemFuncs.insert fIdx
-        pos := p3
+    else if flags == 1 then
+      pure ()
     else if flags == 2 then
-      let (_, p2) := readUleb128 bs pos -- tableidx
+      let (_, p2) := readUleb128 bs pos -- memidx
       let (exprRefs, p3, ok) := parseConstExprRefs bs p2 secEnd
       if !ok then complete := false; break
-      for r in exprRefs do elemFuncs := elemFuncs.insert r
+      for r in exprRefs do
+        slotFuncs := slotFuncs.insert r
+        closureFuncs := closureFuncs.insert r
       pos := p3
-      if pos >= secEnd then complete := false; break
-      pos := pos + 1 -- elemkind
-      let (n, p4) := readUleb128 bs pos
-      pos := p4
-      for _ in [0:n] do
-        if pos >= secEnd then complete := false; break
-        let (fIdx, p5) := readUleb128 bs pos
-        elemFuncs := elemFuncs.insert fIdx
-        pos := p5
-    else if flags == 4 then
-      let (exprRefs, p2, ok) := parseConstExprRefs bs pos secEnd
-      if !ok then complete := false; break
-      for r in exprRefs do elemFuncs := elemFuncs.insert r
-      pos := p2
-      let (n, p3) := readUleb128 bs pos
-      pos := p3
-      for _ in [0:n] do
-        let (itemRefs, p4, ok2) := parseConstExprRefs bs pos secEnd
-        if !ok2 then complete := false; break
-        for r in itemRefs do elemFuncs := elemFuncs.insert r
-        pos := p4
-    else if flags == 5 || flags == 7 then
-      if pos >= secEnd then complete := false; break
-      pos := pos + 1 -- reftype
-      let (n, p2) := readUleb128 bs pos
-      pos := p2
-      for _ in [0:n] do
-        let (itemRefs, p3, ok2) := parseConstExprRefs bs pos secEnd
-        if !ok2 then complete := false; break
-        for r in itemRefs do elemFuncs := elemFuncs.insert r
-        pos := p3
-    else if flags == 6 then
-      let (_, p2) := readUleb128 bs pos -- tableidx
-      let (exprRefs, p3, ok) := parseConstExprRefs bs p2 secEnd
-      if !ok then complete := false; break
-      for r in exprRefs do elemFuncs := elemFuncs.insert r
-      pos := p3
-      if pos >= secEnd then complete := false; break
-      pos := pos + 1 -- reftype
-      let (n, p4) := readUleb128 bs pos
-      pos := p4
-      for _ in [0:n] do
-        let (itemRefs, p5, ok2) := parseConstExprRefs bs pos secEnd
-        if !ok2 then complete := false; break
-        for r in itemRefs do elemFuncs := elemFuncs.insert r
-        pos := p5
     else
       complete := false
       break
-  return (elemFuncs, complete)
+    if pos >= secEnd then
+      complete := false
+      break
+    let (dlen, pData) := readUleb128 bs pos
+    if pData + dlen > secEnd then
+      complete := false
+      break
+    if !elemSlotFuncs.isEmpty && dlen >= 4 then
+      let limit := dlen - 3
+      for off in [0:limit] do
+        let base := pData + off
+        let b0 := (bs.get! base).toNat
+        let b1 := (bs.get! (base + 1)).toNat
+        let b2 := (bs.get! (base + 2)).toNat
+        let b3 := (bs.get! (base + 3)).toNat
+        let w := b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24)
+        if let some fIdx := elemSlotFuncs.get? w then
+          slotFuncs := slotFuncs.insert fIdx
+      if dlen >= 16 then
+        let climit := dlen - 15
+        for off in [0:climit] do
+          let base := pData + off
+          let rc0 := (bs.get! base).toNat
+          let rc1 := (bs.get! (base + 1)).toNat
+          let rc2 := (bs.get! (base + 2)).toNat
+          let rc3 := (bs.get! (base + 3)).toNat
+          let other := (bs.get! (base + 6)).toNat
+          let tag := (bs.get! (base + 7)).toNat
+          if rc0 == 0 && rc1 == 0 && rc2 == 0 && rc3 == 0 && other == 0 && tag == 245 then
+            let csSz := (bs.get! (base + 4)).toNat ||| ((bs.get! (base + 5)).toNat <<< 8)
+            let mFun := (bs.get! (base + 8)).toNat ||| ((bs.get! (base + 9)).toNat <<< 8) |||
+              ((bs.get! (base + 10)).toNat <<< 16) ||| ((bs.get! (base + 11)).toNat <<< 24)
+            let arity := (bs.get! (base + 12)).toNat ||| ((bs.get! (base + 13)).toNat <<< 8)
+            let nfixed := (bs.get! (base + 14)).toNat ||| ((bs.get! (base + 15)).toNat <<< 8)
+            if csSz >= 16 && arity >= 1 && arity <= 64 && nfixed < arity then
+              if let some fIdx := elemSlotFuncs.get? mFun then
+                closureFuncs := closureFuncs.insert fIdx
+    pos := pData + dlen
+  return (slotFuncs, closureFuncs, complete)
 
-private def parseCodeBodyCalls (bs : ByteArray) (bodyStart bodyEnd : Nat) : (Array Nat × Bool) := Id.run do
+private def parseCodeBodyCalls (bs : ByteArray) (bodyStart bodyEnd : Nat)
+    (elemSlotFuncs : Std.HashMap Nat Nat) : (Array Nat × Array Nat × Bool) := Id.run do
   let mut pos := bodyStart
   let (localDeclCnt, p1) := readUleb128 bs pos
   pos := p1
   for _ in [0:localDeclCnt] do
-    if pos >= bodyEnd then return (#[], false)
+    if pos >= bodyEnd then return (#[], #[], false)
     let (_, p2) := readUleb128 bs pos
-    if p2 >= bodyEnd then return (#[], false)
+    if p2 >= bodyEnd then return (#[], #[], false)
     pos := p2 + 1 -- valtype
   let mut calls : Array Nat := #[]
   let mut seen : Std.HashSet Nat := {}
+  let mut indirectCalls : Array Nat := #[]
+  let mut seenIndirect : Std.HashSet Nat := {}
   let mut complete := true
   while pos < bodyEnd do
     let op := (bs.get! pos).toNat
@@ -259,8 +471,14 @@ private def parseCodeBodyCalls (bs : ByteArray) (bodyStart bodyEnd : Nat) : (Arr
       pure ()
     else if op == 0x02 || op == 0x03 || op == 0x04 || op == 0x06 then
       pos := skipBlockType bs pos bodyEnd
+    else if op == 0x26 then
+      -- Dynamic `table.set` can install arbitrary funcrefs; fail closed.
+      let (_, p2) := readUleb128 bs pos
+      pos := min bodyEnd p2
+      complete := false
+      break
     else if op == 0x08 || op == 0x09 || op == 0x0c || op == 0x0d || op == 0x18 || op == 0x19 ||
-        (op >= 0x20 && op <= 0x26) then
+        (op >= 0x20 && op <= 0x25) then
       let (_, p2) := readUleb128 bs pos
       pos := min bodyEnd p2
     else if op == 0xd0 then
@@ -312,7 +530,17 @@ private def parseCodeBodyCalls (bs : ByteArray) (bodyStart bodyEnd : Nat) : (Arr
       let (_, p2) := readUleb128 bs pos
       pos := min bodyEnd p2
     else if op == 0x41 || op == 0x42 then
-      pos := skipSleb128 bs pos bodyEnd
+      let (val, p2, okSleb) := readSleb128 bs pos bodyEnd
+      pos := min bodyEnd p2
+      if !okSleb then
+        complete := false
+        break
+      if val >= 0 then
+        let slot := val.toNat
+        if let some targetIdx := elemSlotFuncs.get? slot then
+          if !seenIndirect.contains targetIdx then
+            seenIndirect := seenIndirect.insert targetIdx
+            indirectCalls := indirectCalls.push targetIdx
     else if op == 0x43 then
       pos := min bodyEnd (pos + 4)
     else if op == 0x44 then
@@ -322,11 +550,15 @@ private def parseCodeBodyCalls (bs : ByteArray) (bodyStart bodyEnd : Nat) : (Arr
       pos := p2
       if subOp <= 7 then
         pure ()
-      else if subOp == 8 || subOp == 10 || subOp == 12 || subOp == 14 then
+      else if subOp == 12 || subOp == 14 || subOp == 15 || subOp == 17 then
+        -- Dynamic `table.init`, `table.copy`, `table.grow`, or `table.fill` fail closed.
+        complete := false
+        break
+      else if subOp == 8 || subOp == 10 then
         let (_, p3) := readUleb128 bs pos
         let (_, p4) := readUleb128 bs p3
         pos := min bodyEnd p4
-      else if subOp == 9 || subOp == 11 || subOp == 13 || (subOp >= 15 && subOp <= 17) then
+      else if subOp == 9 || subOp == 11 || subOp == 13 || subOp == 16 then
         let (_, p3) := readUleb128 bs pos
         pos := min bodyEnd p3
       else
@@ -370,15 +602,17 @@ private def parseCodeBodyCalls (bs : ByteArray) (bodyStart bodyEnd : Nat) : (Arr
     else
       complete := false
       break
-  return (calls, complete)
+  return (calls, indirectCalls, complete)
 
 private def parseCodeSection
-    (bs : ByteArray) (secStart secEnd numFuncImports numDefinedFuncs : Nat) :
-    (Std.HashMap Nat (Array Nat) × Bool) := Id.run do
+    (bs : ByteArray) (secStart secEnd numFuncImports numDefinedFuncs : Nat)
+    (elemSlotFuncs : Std.HashMap Nat Nat) :
+    (Std.HashMap Nat (Array Nat) × Std.HashMap Nat (Array Nat) × Bool) := Id.run do
   let mut callsMap : Std.HashMap Nat (Array Nat) := {}
+  let mut indirectMap : Std.HashMap Nat (Array Nat) := {}
   let (cnt, p0) := readUleb128 bs secStart
   if cnt != numDefinedFuncs then
-    return (callsMap, false)
+    return (callsMap, indirectMap, false)
   let mut pos := p0
   let mut complete := true
   for i in [0:cnt] do
@@ -390,11 +624,12 @@ private def parseCodeSection
     if p1 + bodySize > secEnd then
       complete := false
       break
-    let (calls, bodyOk) := parseCodeBodyCalls bs p1 bodyEnd
+    let (calls, indCalls, bodyOk) := parseCodeBodyCalls bs p1 bodyEnd elemSlotFuncs
     if !bodyOk then complete := false
     callsMap := callsMap.insert (numFuncImports + i) calls
+    indirectMap := indirectMap.insert (numFuncImports + i) indCalls
     pos := bodyEnd
-  return (callsMap, complete)
+  return (callsMap, indirectMap, complete)
 
 private def parseNameSection (bs : ByteArray) (secStart secEnd : Nat) : Std.HashMap Nat String := Id.run do
   let mut m : Std.HashMap Nat String := {}
@@ -436,9 +671,19 @@ private def loadSymbolsFile (symPath? : Option System.FilePath) (wasmPath : Syst
       if !m.isEmpty then break
   pure m
 
+/-- True iff `sym` names an explicit deferred-activation entry point invoked strictly
+    after `chunk-deferred.wasm` has been fetched, SHA-256 verified, and instantiated. -/
+private def isDeferredEntrySymbol (sym : String) : Bool :=
+  let s := if sym.startsWith "_" then strDrop sym 1 else sym
+  s == "lp_activate_deferred" ||
+  s == "lakeport_activate_deferred" ||
+  s.startsWith "lp_deferred_" ||
+  s.startsWith "lakeport_deferred_"
+
 /-- Inspect a `.wasm` binary to extract imported function count, defined function count,
-    exported function indices/names, start function, element-table function references,
-    direct bytecode call graph, custom `name` section entries, and optional `.symbols` map. -/
+    exported function indices/names, start function, element-table function/slot mappings,
+    global/data table-slot escapes, direct + indirect-slot bytecode call graphs, custom `name`
+    section entries, and optional `.symbols` map. -/
 def inspectWasmFuncs (wasmPath : System.FilePath) (extraSymPath : Option System.FilePath := none) :
     IO (Except String WasmFuncTable) := do
   if !(← wasmPath.pathExists) then
@@ -449,13 +694,22 @@ def inspectWasmFuncs (wasmPath : System.FilePath) (extraSymPath : Option System.
   let mut numFuncImports : Nat := 0
   let mut numDefinedFuncs : Nat := 0
   let mut exportedFuncIdxs : Std.HashSet Nat := {}
+  let mut coreExportedFuncIdxs : Std.HashSet Nat := {}
   let mut exportedFuncNames : Std.HashMap Nat String := {}
   let mut nameSectionFuncs : Std.HashMap Nat String := {}
   let mut hasNameSection : Bool := false
   let mut startFuncIdx : Option Nat := none
   let mut elemFuncIdxs : Std.HashSet Nat := {}
+  let mut elemSlotFuncs : Std.HashMap Nat Nat := {}
+  let mut globalConstInts : Array Nat := #[]
+  let mut globalFuncRefs : Std.HashSet Nat := {}
+  let mut dataSlotFuncIdxs : Std.HashSet Nat := {}
+  let mut closureDataSlotFuncIdxs : Std.HashSet Nat := {}
   let mut directCalls : Std.HashMap Nat (Array Nat) := {}
+  let mut indirectSlotCalls : Std.HashMap Nat (Array Nat) := {}
+  let mut globalComplete : Bool := true
   let mut elemComplete : Bool := true
+  let mut dataComplete : Bool := true
   let mut codeComplete : Bool := false
   let mut sawCodeSection : Bool := false
 
@@ -506,6 +760,11 @@ def inspectWasmFuncs (wasmPath : System.FilePath) (extraSymPath : Option System.
     else if secId == 3 then
       let (cnt, _) := readUleb128 bs payloadStart
       numDefinedFuncs := cnt
+    else if secId == 6 then
+      let (gConsts, gRefs, ok) := parseGlobalSection bs payloadStart payloadEnd
+      globalConstInts := globalConstInts ++ gConsts
+      for r in gRefs.toList do globalFuncRefs := globalFuncRefs.insert r
+      if !ok then globalComplete := false
     else if secId == 7 then
       let (cnt, p1) := readUleb128 bs payloadStart
       let mut ep := p1
@@ -517,6 +776,8 @@ def inspectWasmFuncs (wasmPath : System.FilePath) (extraSymPath : Option System.
         let (idx, p3) := readUleb128 bs (p2 + 1)
         if kind == 0 then
           exportedFuncIdxs := exportedFuncIdxs.insert idx
+          if !isDeferredEntrySymbol expName then
+            coreExportedFuncIdxs := coreExportedFuncIdxs.insert idx
           if !exportedFuncNames.contains idx then
             exportedFuncNames := exportedFuncNames.insert idx expName
         ep := p3
@@ -524,23 +785,41 @@ def inspectWasmFuncs (wasmPath : System.FilePath) (extraSymPath : Option System.
       let (sIdx, _) := readUleb128 bs payloadStart
       startFuncIdx := some sIdx
     else if secId == 9 then
-      let (parsedElems, ok) := parseElementSection bs payloadStart payloadEnd
+      let (parsedElems, parsedSlots, ok) := parseElementSection bs payloadStart payloadEnd
       for fIdx in parsedElems.toList do
         elemFuncIdxs := elemFuncIdxs.insert fIdx
+      for (slot, fIdx) in parsedSlots.toList do
+        elemSlotFuncs := elemSlotFuncs.insert slot fIdx
       if !ok then elemComplete := false
     else if secId == 10 then
       sawCodeSection := true
-      let (parsedCalls, ok) := parseCodeSection bs payloadStart payloadEnd numFuncImports numDefinedFuncs
+      let (parsedCalls, parsedIndCalls, ok) :=
+        parseCodeSection bs payloadStart payloadEnd numFuncImports numDefinedFuncs elemSlotFuncs
       directCalls := parsedCalls
+      indirectSlotCalls := parsedIndCalls
       codeComplete := ok
+    else if secId == 11 then
+      let (parsedDataSlots, parsedClosureSlots, ok) := parseDataSection bs payloadStart payloadEnd elemSlotFuncs
+      for fIdx in parsedDataSlots.toList do
+        dataSlotFuncIdxs := dataSlotFuncIdxs.insert fIdx
+      for fIdx in parsedClosureSlots.toList do
+        closureDataSlotFuncIdxs := closureDataSlotFuncIdxs.insert fIdx
+      if !ok then dataComplete := false
     pos := payloadEnd
 
+  for gVal in globalConstInts do
+    if let some fIdx := elemSlotFuncs.get? gVal then
+      dataSlotFuncIdxs := dataSlotFuncIdxs.insert fIdx
+      closureDataSlotFuncIdxs := closureDataSlotFuncIdxs.insert fIdx
+
   let symbolMapFuncs ← loadSymbolsFile extraSymPath wasmPath
-  let callGraphComplete := elemComplete && (numDefinedFuncs == 0 || (sawCodeSection && codeComplete))
+  let callGraphComplete :=
+    globalComplete && elemComplete && dataComplete && (numDefinedFuncs == 0 || (sawCodeSection && codeComplete))
   return .ok {
-    numFuncImports, numDefinedFuncs, exportedFuncIdxs, exportedFuncNames,
+    numFuncImports, numDefinedFuncs, exportedFuncIdxs, coreExportedFuncIdxs, exportedFuncNames,
     nameSectionFuncs, symbolMapFuncs, hasNameSection,
-    startFuncIdx, elemFuncIdxs, directCalls, callGraphComplete
+    startFuncIdx, elemFuncIdxs, elemSlotFuncs, dataSlotFuncIdxs, closureDataSlotFuncIdxs, globalFuncRefs,
+    directCalls, indirectSlotCalls, callGraphComplete
   }
 
 /-- Probe whether Binaryen `wasm-split` is present in the configured Emscripten toolchain. -/
@@ -575,10 +854,30 @@ private def isCoreRuntimeModule (modName : String) : Bool :=
 def leanModuleSymbolPrefix (modName : String) : String :=
   "l_" ++ (modName.replace "." "_") ++ "_"
 
+/-- Match a Wasm symbol against a Lean module (`Foo.Bar`), covering public definitions
+    (`l_Foo_Bar_...`), private helpers (`l___private_Foo_Bar_0__...`), and closed-constant
+    initializers (`_init_l_Foo_Bar_...`, `_init_l___private_Foo_Bar_0__...`). -/
+private def symbolMatchesModule (sym modName : String) : Bool :=
+  let modU := modName.replace "." "_"
+  let pfx := "l_" ++ modU ++ "_"
+  let initPfx := "_init_l_" ++ modU ++ "_"
+  let privPfx := "l___private_" ++ modU ++ "_0__"
+  let initPrivPfx := "_init_l___private_" ++ modU ++ "_0__"
+  let s :=
+    if sym.startsWith "__" then sym
+    else if sym.startsWith "_" && !sym.startsWith "_init_" then strDrop sym 1
+    else sym
+  s.startsWith pfx || s.startsWith initPfx || s.startsWith privPfx || s.startsWith initPrivPfx
+
 private def isProtectedSymbol (sym : String) : Bool :=
   let s := if sym.startsWith "_" then strDrop sym 1 else sym
   s.isEmpty ||
   s.startsWith "lp_" ||
+  s == "lakeport_create" ||
+  s == "lakeport_step" ||
+  s == "lakeport_checkpoint" ||
+  s == "lakeport_restore" ||
+  s == "lakeport_activate_deferred" ||
   s.startsWith "lean_" ||
   s.startsWith "__" ||
   s.startsWith "initialize_" ||
@@ -592,29 +891,132 @@ private def isProtectedSymbol (sym : String) : Bool :=
   s.startsWith "malloc" || s.startsWith "free" ||
   s.startsWith "stackSave" || s.startsWith "stackRestore" || s.startsWith "stackAlloc"
 
-/-- Compute the transitive closure of Wasm function indices reachable during startup/initialization:
-    the optional `start` function, all element-table referenced functions, all exported functions,
-    and all defined protected runtime/initializer symbols, closed over `ft.directCalls`. -/
-def computeInitReachable (ft : WasmFuncTable) : Std.HashSet Nat := Id.run do
+/-- Refine raw integer-scan indirect-table edges using the verified Lean module import DAG
+    when symbol metadata and `moduleOrder` are present:
+    - A known C/SDK/Std runtime function outside `moduleOrder` cannot hold a relocation to an
+      internal symbol (`l_<Mod>_...` / `_init_l_<Mod>_...`) of a project module `Mod`.
+    - A function in project module `M_caller` can hold a relocation to `M_target` only when
+      `M_target` lies in the reflexive-transitive import closure of `M_caller`.
+    - In `.data`, an internal Lean module symbol's table slot is only stored inside a static
+      `lean_closure_object` (`m_tag = 245`) or Wasm `global`, eliminating false string-length
+      collisions on low table slot numbers (`1..255`).
+    When `moduleOrder` is empty (synthetic WAT modules), `ft` is returned unchanged. -/
+private def refineWasmTableByModuleGraph
+    (ft : WasmFuncTable)
+    (moduleOrder : Array String)
+    (moduleDeps : Std.HashMap String (Array String)) : WasmFuncTable := Id.run do
+  if moduleOrder.isEmpty || (ft.symbolMapFuncs.isEmpty && ft.nameSectionFuncs.isEmpty) then
+    return ft
+
+  let mut transDeps : Std.HashMap String (Std.HashSet String) := {}
+  for m in moduleOrder do
+    let mut vis : Std.HashSet String := {}
+    let mut front : Array String := #[m]
+    vis := vis.insert m
+    for _ in [0 : moduleOrder.size + 1] do
+      if front.isEmpty then break
+      let mut nxt : Array String := #[]
+      for cur in front do
+        for dep in moduleDeps.getD cur #[] do
+          if !vis.contains dep then
+            vis := vis.insert dep
+            nxt := nxt.push dep
+      front := nxt
+    transDeps := transDeps.insert m vis
+
+  let ownerMod? (funcIdx : Nat) : Option String := Id.run do
+    let sym := ft.symbolMapFuncs.getD funcIdx (ft.nameSectionFuncs.getD funcIdx "")
+    if sym.isEmpty then return none
+    let mut best : Option String := none
+    for m in moduleOrder do
+      if symbolMatchesModule sym m then
+        match best with
+        | none => best := some m
+        | some prev => if m.length > prev.length then best := some m
+    return best
+
+  let mut refinedIndirect : Std.HashMap Nat (Array Nat) := {}
+  for (caller, callees) in ft.indirectSlotCalls.toList do
+    let callerSym := ft.symbolMapFuncs.getD caller (ft.nameSectionFuncs.getD caller "")
+    let callerMod? := ownerMod? caller
+    let mut kept : Array Nat := #[]
+    for target in callees do
+      let targetSym := ft.symbolMapFuncs.getD target (ft.nameSectionFuncs.getD target "")
+      match ownerMod? target with
+      | none =>
+        if isDeferredEntrySymbol targetSym then
+          if callerSym.isEmpty || isDeferredEntrySymbol callerSym then
+            kept := kept.push target
+        else
+          kept := kept.push target
+      | some targetMod =>
+        let isInternalLean := symbolMatchesModule targetSym targetMod
+        if !isInternalLean || callerSym.isEmpty then
+          kept := kept.push target
+        else
+          match callerMod? with
+          | some callerMod =>
+            if (transDeps.getD callerMod {}).contains targetMod then
+              kept := kept.push target
+          | none => pure ()
+    refinedIndirect := refinedIndirect.insert caller kept
+
+  let mut refinedDataSlots : Std.HashSet Nat := {}
+  for target in ft.dataSlotFuncIdxs.toList do
+    let targetSym := ft.symbolMapFuncs.getD target (ft.nameSectionFuncs.getD target "")
+    match ownerMod? target with
+    | none =>
+      if !isDeferredEntrySymbol targetSym || ft.closureDataSlotFuncIdxs.contains target then
+        refinedDataSlots := refinedDataSlots.insert target
+    | some targetMod =>
+      if !symbolMatchesModule targetSym targetMod || ft.closureDataSlotFuncIdxs.contains target then
+        refinedDataSlots := refinedDataSlots.insert target
+
+  return { ft with indirectSlotCalls := refinedIndirect, dataSlotFuncIdxs := refinedDataSlots }
+
+/-- Seed roots that may execute before `chunk-deferred.wasm` is loaded:
+    the optional `start` function, all non-deferred Wasm exports, all indirect-table
+    functions referenced from linear-memory `data` or `global` sections, and all
+    protected C/Lean runtime & module-initializer symbols (excluding deferred-activation hooks). -/
+def computeInitRoots (ft : WasmFuncTable) : Array Nat := Id.run do
   let totalFuncs := ft.numFuncImports + ft.numDefinedFuncs
-  let mut visited : Std.HashSet Nat := {}
-  let mut frontier : Array Nat := #[]
-  let enqueue (vis : Std.HashSet Nat) (q : Array Nat) (idx : Nat) : (Std.HashSet Nat × Array Nat) :=
-    if vis.contains idx then (vis, q) else (vis.insert idx, q.push idx)
+  let mut seen : Std.HashSet Nat := {}
+  let mut roots : Array Nat := #[]
+  let pushRoot (vis : Std.HashSet Nat) (arr : Array Nat) (idx : Nat) : (Std.HashSet Nat × Array Nat) :=
+    if vis.contains idx then (vis, arr) else (vis.insert idx, arr.push idx)
   if let some sIdx := ft.startFuncIdx then
-    let (v1, q1) := enqueue visited frontier sIdx
-    visited := v1; frontier := q1
-  for idx in ft.elemFuncIdxs.toList do
-    let (v1, q1) := enqueue visited frontier idx
-    visited := v1; frontier := q1
-  for idx in ft.exportedFuncIdxs.toList do
-    let (v1, q1) := enqueue visited frontier idx
-    visited := v1; frontier := q1
+    let (v1, r1) := pushRoot seen roots sIdx
+    seen := v1; roots := r1
+  for idx in ft.coreExportedFuncIdxs.toList do
+    let sym := ft.symbolMapFuncs.getD idx (ft.nameSectionFuncs.getD idx "")
+    if !isDeferredEntrySymbol sym then
+      let (v1, r1) := pushRoot seen roots idx
+      seen := v1; roots := r1
+  for idx in ft.globalFuncRefs.toList do
+    let (v1, r1) := pushRoot seen roots idx
+    seen := v1; roots := r1
+  for idx in ft.dataSlotFuncIdxs.toList do
+    let (v1, r1) := pushRoot seen roots idx
+    seen := v1; roots := r1
   for funcIdx in [ft.numFuncImports : totalFuncs] do
     let sym := ft.symbolMapFuncs.getD funcIdx (ft.nameSectionFuncs.getD funcIdx "")
-    if !sym.isEmpty && isProtectedSymbol sym then
-      let (v1, q1) := enqueue visited frontier funcIdx
-      visited := v1; frontier := q1
+    if !sym.isEmpty && isProtectedSymbol sym && !isDeferredEntrySymbol sym then
+      let (v1, r1) := pushRoot seen roots funcIdx
+      seen := v1; roots := r1
+  return roots
+
+/-- Compute the transitive closure of Wasm function indices reachable during startup and
+    core pre-deferred execution: `computeInitRoots ft` closed over BOTH direct bytecode calls
+    (`ft.directCalls`) AND indirect table-slot materializations (`ft.indirectSlotCalls`). -/
+def computeInitReachable (ft : WasmFuncTable) : Std.HashSet Nat := Id.run do
+  let totalFuncs := ft.numFuncImports + ft.numDefinedFuncs
+  let roots := computeInitRoots ft
+  let mut visited : Std.HashSet Nat := {}
+  let mut frontier : Array Nat := #[]
+  for idx in roots do
+    if !visited.contains idx then
+      visited := visited.insert idx
+      frontier := frontier.push idx
   -- Bounded BFS guarantees totality and termination in at most `totalFuncs + 1` waves.
   for _ in [0 : totalFuncs + 1] do
     if frontier.isEmpty then break
@@ -624,6 +1026,10 @@ def computeInitReachable (ft : WasmFuncTable) : Std.HashSet Nat := Id.run do
         if !visited.contains callee then
           visited := visited.insert callee
           nextFrontier := nextFrontier.push callee
+      for indCallee in ft.indirectSlotCalls.getD caller #[] do
+        if !visited.contains indCallee then
+          visited := visited.insert indCallee
+          nextFrontier := nextFrontier.push indCallee
     frontier := nextFrontier
   return visited
 
@@ -631,9 +1037,11 @@ def computeInitReachable (ft : WasmFuncTable) : Std.HashSet Nat := Id.run do
 structure SplitPlanSpec where
   /-- Total number of functions (imports + defined). -/
   totalFuncs : Nat
-  /-- Whether bytecode call-graph, element-section, and placeholder-target resolution succeeded completely. -/
+  /-- Whether bytecode call-graph, indirect-table, data-section, and placeholder resolution succeeded completely. -/
   callGraphComplete : Bool
-  /-- Function indices reachable during startup/initialization. -/
+  /-- Core startup & pre-deferred entry roots (start, core exports, data/global table slots, initializers). -/
+  initRoots : List Nat := []
+  /-- Function indices reachable during startup/core execution before deferred activation. -/
   initReachable : List Nat
   /-- Function indices selected to move into `chunk-deferred.wasm`. -/
   deferredFuncs : List Nat
@@ -641,6 +1049,8 @@ structure SplitPlanSpec where
   placeholderTargets : List Nat
   /-- Direct call edges `(caller, callee)` extracted from the Wasm code section. -/
   callEdges : List (Nat × Nat)
+  /-- Indirect table-slot escape edges `(caller, callee)` where `caller` materializes `slot` and `elem[slot] = callee`. -/
+  indirectEdges : List (Nat × Nat) := []
   deriving Repr, Inhabited
 
 /-- Kernel-reducible membership check over `List Nat`. -/
@@ -680,17 +1090,32 @@ private theorem listAll_mem {α : Type} {p : α → Bool} :
 
 /-- Fail-closed admission predicate certifying that a split plan is safe for
     true progressive (non-eager) startup where only `core.wasm` boots initially:
-    1. Call-graph, element-section, and placeholder resolution were complete.
+    1. Call-graph, indirect-table, data-section, and placeholder resolution were complete.
     2. At least one function is deferred.
-    3. Every deferred function is disjoint from `initReachable`.
-    4. `initReachable` is closed under every direct call edge `(caller, callee)`.
-    5. Every emitted placeholder target lies inside `deferredFuncs`. -/
+    3. Every startup/core root in `initRoots` belongs to `initReachable`.
+    4. Every deferred function is disjoint from `initReachable`.
+    5. `initReachable` is closed under every direct call edge `(caller, callee)`.
+    6. `initReachable` is closed under every indirect table-slot escape edge `(caller, callee)`.
+    7. Every emitted placeholder target lies inside `deferredFuncs`. -/
 def admitSplitPlan (plan : SplitPlanSpec) : Bool :=
   plan.callGraphComplete &&
   ((!plan.deferredFuncs.isEmpty) &&
+  ((listAll (fun r => natListMem r plan.initReachable) plan.initRoots) &&
   ((listAll (fun f => !natListMem f plan.initReachable) plan.deferredFuncs) &&
   ((listAll (fun edge => (!natListMem edge.1 plan.initReachable) || natListMem edge.2 plan.initReachable) plan.callEdges) &&
-   (listAll (fun f => natListMem f plan.deferredFuncs) plan.placeholderTargets))))
+  ((listAll (fun edge => (!natListMem edge.1 plan.initReachable) || natListMem edge.2 plan.initReachable) plan.indirectEdges) &&
+   (listAll (fun f => natListMem f plan.deferredFuncs) plan.placeholderTargets))))))
+
+/-- Soundness Theorem 0 (Root coverage): Every startup/core entry root belongs to `initReachable`. -/
+theorem admitSplitPlan_sound_roots_covered (plan : SplitPlanSpec) (r : Nat)
+    (hadmit : admitSplitPlan plan = true)
+    (hroot : r ∈ plan.initRoots) :
+    natListMem r plan.initReachable = true := by
+  unfold admitSplitPlan at hadmit
+  have h1 := and_eq_true_right hadmit
+  have h2 := and_eq_true_right h1
+  have hroots := and_eq_true_left h2
+  exact listAll_mem hroots hroot
 
 /-- Soundness Theorem 1 (Disjointness): An admitted progressive split plan never
     places any init-reachable function into the deferred chunk. -/
@@ -701,7 +1126,8 @@ theorem admitSplitPlan_sound_disjoint (plan : SplitPlanSpec) (f : Nat)
   unfold admitSplitPlan at hadmit
   have h1 := and_eq_true_right hadmit
   have h2 := and_eq_true_right h1
-  have hdisj := and_eq_true_left h2
+  have h3 := and_eq_true_right h2
+  have hdisj := and_eq_true_left h3
   have hf := listAll_mem hdisj hdef
   cases hmem : natListMem f plan.initReachable with
   | false => rfl
@@ -720,11 +1146,60 @@ theorem admitSplitPlan_sound_init_closed (plan : SplitPlanSpec) (caller callee :
   have h1 := and_eq_true_right hadmit
   have h2 := and_eq_true_right h1
   have h3 := and_eq_true_right h2
-  have hclosed := and_eq_true_left h3
+  have h4 := and_eq_true_right h3
+  have hclosed := and_eq_true_left h4
   have he := listAll_mem hclosed hedge
   dsimp at he
   rw [hcaller] at he
   exact he
+
+/-- Soundness Theorem 2b (Indirect-slot escape closure): Every indirect table-slot target
+    materialized by an init-reachable function is itself init-reachable. -/
+theorem admitSplitPlan_sound_indirect_closed (plan : SplitPlanSpec) (caller callee : Nat)
+    (hadmit : admitSplitPlan plan = true)
+    (hedge : (caller, callee) ∈ plan.indirectEdges)
+    (hcaller : natListMem caller plan.initReachable = true) :
+    natListMem callee plan.initReachable = true := by
+  unfold admitSplitPlan at hadmit
+  have h1 := and_eq_true_right hadmit
+  have h2 := and_eq_true_right h1
+  have h3 := and_eq_true_right h2
+  have h4 := and_eq_true_right h3
+  have h5 := and_eq_true_right h4
+  have hind := and_eq_true_left h5
+  have he := listAll_mem hind hedge
+  dsimp at he
+  rw [hcaller] at he
+  exact he
+
+/-- Inductive multi-step startup execution reachability from `plan.initRoots` across arbitrary
+    interleavings of direct calls (`callEdges`) and indirect table-slot escapes (`indirectEdges`). -/
+inductive ReachableFromInit (plan : SplitPlanSpec) : Nat → Prop where
+  | root {r : Nat} : r ∈ plan.initRoots → ReachableFromInit plan r
+  | directCall {u v : Nat} : ReachableFromInit plan u → (u, v) ∈ plan.callEdges → ReachableFromInit plan v
+  | indirectCall {u v : Nat} : ReachableFromInit plan u → (u, v) ∈ plan.indirectEdges → ReachableFromInit plan v
+
+/-- Every function reachable in zero or more direct/indirect steps from `initRoots` is in `initReachable`. -/
+theorem admitSplitPlan_sound_reachable_mem (plan : SplitPlanSpec) {f : Nat}
+    (hadmit : admitSplitPlan plan = true)
+    (hreach : ReachableFromInit plan f) :
+    natListMem f plan.initReachable = true := by
+  induction hreach with
+  | root hr => exact admitSplitPlan_sound_roots_covered plan _ hadmit hr
+  | directCall _ hedge ih => exact admitSplitPlan_sound_init_closed plan _ _ hadmit hedge ih
+  | indirectCall _ hedge ih => exact admitSplitPlan_sound_indirect_closed plan _ _ hadmit hedge ih
+
+/-- Soundness Theorem 2c (End-to-end multi-step startup isolation): No function reachable
+    along any direct + indirect-slot path from `initRoots` can ever lie in `deferredFuncs`. -/
+theorem admitSplitPlan_sound_no_deferred_reachable (plan : SplitPlanSpec) (f : Nat)
+    (hadmit : admitSplitPlan plan = true)
+    (hreach : ReachableFromInit plan f)
+    (hdef : f ∈ plan.deferredFuncs) :
+    False := by
+  have hmem := admitSplitPlan_sound_reachable_mem plan hadmit hreach
+  have hnot := admitSplitPlan_sound_disjoint plan f hadmit hdef
+  rw [hmem] at hnot
+  cases hnot
 
 /-- Soundness Theorem 3 (Placeholder safety): Every placeholder slot target in an
     admitted progressive split plan belongs to `deferredFuncs` and is never init-reachable. -/
@@ -736,9 +1211,11 @@ theorem admitSplitPlan_sound_placeholder_safe (plan : SplitPlanSpec) (f : Nat)
   have h1 := and_eq_true_right hadmit
   have h2 := and_eq_true_right h1
   have h3 := and_eq_true_right h2
-  have hphAll := and_eq_true_right h3
+  have h4 := and_eq_true_right h3
+  have h5 := and_eq_true_right h4
+  have hphAll := and_eq_true_right h5
   have hmemDef := listAll_mem hphAll hph
-  have hdisj := and_eq_true_left h2
+  have hdisj := and_eq_true_left h3
   have hNotInit : ∀ {xs : List Nat},
       listAll (fun x => !natListMem x plan.initReachable) xs = true →
       natListMem f xs = true →
@@ -769,19 +1246,23 @@ theorem admitSplitPlan_sound_placeholder_safe (plan : SplitPlanSpec) (f : Nat)
   exact ⟨hmemDef, hNotInit hdisj hmemDef⟩
 
 private def formatBinaryenFuncId (ft : WasmFuncTable) (funcIdx : Nat) : String :=
+  let defIdxStr := toString (funcIdx - ft.numFuncImports)
   if ft.hasNameSection then
     match ft.nameSectionFuncs.get? funcIdx with
-    | some nm => if nm.isEmpty then toString funcIdx else nm
-    | none => toString funcIdx
+    | some nm => if nm.isEmpty then defIdxStr else nm
+    | none => defIdxStr
   else
-    toString funcIdx
+    defIdxStr
 
 private def resolveFuncIdToIdx (ft : WasmFuncTable) (binId : String) : Option Nat := Id.run do
   let t := strTrim binId
   if t.isEmpty then return none
-  if let some idx := t.toNat? then
-    let totalFuncs := ft.numFuncImports + ft.numDefinedFuncs
-    if idx < totalFuncs then return some idx
+  if ft.hasNameSection then
+    for (idx, nm) in ft.nameSectionFuncs.toList do
+      if nm == t then return some idx
+  if let some defIdx := t.toNat? then
+    if defIdx < ft.numDefinedFuncs then
+      return some (ft.numFuncImports + defIdx)
   for (idx, nm) in ft.nameSectionFuncs.toList do
     if nm == t then return some idx
   for (idx, nm) in ft.symbolMapFuncs.toList do
@@ -861,7 +1342,6 @@ def computeDeferredTargets
 
   -- 3. Map deferred modules -> Binaryen `--split-funcs` identifiers using call-graph init-reachability
   let initReachable := computeInitReachable ft
-  let prefixes := deferredMods.map leanModuleSymbolPrefix
   let mut splitIds : Array String := #[]
   let mut seen : Std.HashSet String := {}
   let totalFuncs := ft.numFuncImports + ft.numDefinedFuncs
@@ -877,21 +1357,19 @@ def computeDeferredTargets
     if ft.exportedFuncIdxs.contains funcIdx || initReachable.contains funcIdx then continue
     let sym := ft.symbolMapFuncs.getD funcIdx (ft.nameSectionFuncs.getD funcIdx "")
     if isProtectedSymbol sym then continue
-    let matchesMod := prefixes.any fun pfx =>
-      sym.startsWith pfx || (sym.startsWith "_" && (strDrop sym 1).startsWith pfx)
+    let matchesMod := deferredMods.any fun modName => symbolMatchesModule sym modName
     if matchesMod then
       let (ids1, seen1) := pushFunc splitIds seen funcIdx
       splitIds := ids1; seen := seen1
 
   -- Pass 3b: if deferred modules matched only init-reachable functions, allow eager-joint splitting
   -- (admitSplitPlan will reject progressive mode and emit loading_mode = "verified-eager-joint").
-  if splitIds.isEmpty && !prefixes.isEmpty then
+  if splitIds.isEmpty && !deferredMods.isEmpty then
     for funcIdx in [ft.numFuncImports : totalFuncs] do
       if ft.exportedFuncIdxs.contains funcIdx then continue
       let sym := ft.symbolMapFuncs.getD funcIdx (ft.nameSectionFuncs.getD funcIdx "")
       if isProtectedSymbol sym then continue
-      let matchesMod := prefixes.any fun pfx =>
-        sym.startsWith pfx || (sym.startsWith "_" && (strDrop sym 1).startsWith pfx)
+      let matchesMod := deferredMods.any fun modName => symbolMatchesModule sym modName
       if matchesMod then
         let (ids1, seen1) := pushFunc splitIds seen funcIdx
         splitIds := ids1; seen := seen1
@@ -936,6 +1414,61 @@ private def isValidWasmMagic (p : System.FilePath) : IO Bool := do
   if !(← p.pathExists) then return false
   let bs ← IO.FS.readBinFile p
   return bs.size >= 8 && bs.get! 0 == 0x00 && bs.get! 1 == 0x61 && bs.get! 2 == 0x73 && bs.get! 3 == 0x6d
+
+/-- Empirically execute `core.wasm` through `boot.mjs` `mount()` (`_lp_open` + `_lp_init` +
+    Wire2 `Initialize` frame + initial `/` `StyledView` render) in Node/V8 with trapping
+    `lakeport_placeholders` stubs and ZERO `chunk-deferred.wasm` bytes before certifying
+    `progressive-deferred`. -/
+def verifyCoreOnlyStartupInNode (jsPath corePath : System.FilePath) (hostEpoch : Array Nat := #[42, 1, 1]) :
+    IO (Except String Unit) := do
+  let nodeCmd := ((← IO.getEnv "LAKEPORT_NODE").filter (fun s => !(strTrim s).isEmpty)).getD "node"
+  let bootMjs := Toolchain.webRuntimeDir / "boot.mjs"
+  let ssgMjs := Toolchain.webRuntimeDir / "ssg-prerender.mjs"
+  let ep0 := hostEpoch[0]?.getD 42
+  let ep1 := hostEpoch[1]?.getD 1
+  let ep2 := hostEpoch[2]?.getD 1
+  let script :=
+    "const fs=require('fs'),{pathToFileURL}=require('url');" ++
+    "(async()=>{" ++
+    "const mod=await import(pathToFileURL(process.argv[1]).href);" ++
+    "const create=mod.default||mod.createLakeportRuntime;" ++
+    "const coreBytes=fs.readFileSync(process.argv[2]);" ++
+    "const coreMod=await WebAssembly.compile(coreBytes);" ++
+    "const ph={};" ++
+    "for(const imp of WebAssembly.Module.imports(coreMod)){" ++
+    "if(imp.module==='lakeport_placeholders'&&imp.kind==='function'){" ++
+    "ph[imp.name]=()=>{throw new Error('unpatched_placeholder:'+imp.name);};}}" ++
+    "const bootPath=process.argv[3],ssgPath=process.argv[4];" ++
+    "if(fs.existsSync(bootPath)&&fs.existsSync(ssgPath)){" ++
+    "const {mount,unmount}=await import(pathToFileURL(bootPath).href);" ++
+    "const {loadPage}=await import(pathToFileURL(ssgPath).href);" ++
+    "const doc=loadPage('<html><head></head><body><div id=\"lakeport-root\"></div><div id=\"lakeport-status\"></div></body></html>',{url:'https://app.example/'});" ++
+    "const errs=[];" ++
+    s!"const s=await mount(\{app:'core-smoke',hostEpoch:\{owner:{ep0},lifetime:{ep1},reload:{ep2}},caps:\{publicCap:262144,heldCap:262144},hmr:false,manageHistory:false,wasmFactory:create,document:doc,logError:false,onError:e=>errs.push(e.message||String(e)),instantiateWasm(imports,cb)\{" ++
+    "const merged={...imports,lakeport_placeholders:{...(imports.lakeport_placeholders||{}),...ph}};" ++
+    "WebAssembly.instantiate(coreMod,merged).then(inst=>cb(inst,coreMod)).catch(e=>{console.error(e);process.exit(2);});" ++
+    "return {};}});" ++
+    "if(!s||errs.length>0)throw new Error('core_mount_failed:'+errs.join(';'));" ++
+    "unmount(doc.getElementById('lakeport-root'));" ++
+    "}else{" ++
+    "const rt=await create({instantiateWasm(imports,cb){" ++
+    "const merged={...imports,lakeport_placeholders:{...(imports.lakeport_placeholders||{}),...ph}};" ++
+    "WebAssembly.instantiate(coreMod,merged).then(inst=>cb(inst,coreMod)).catch(e=>{console.error(e);process.exit(2);});" ++
+    "return {};}});" ++
+    "if(typeof rt._lp_open==='function'&&typeof rt._lp_init==='function'){" ++
+    "const id=rt._lp_open(65536,262144,262144);const rc=rt._lp_init(id);" ++
+    "if(typeof rt._lp_dispose==='function')rt._lp_dispose(id);" ++
+    "if(typeof rt._lp_release==='function')rt._lp_release(id);" ++
+    "if(rc<0)throw new Error('core_init_failed:'+rc);}}" ++
+    "console.log('ok');" ++
+    "})().catch(e=>{console.error(e.message||String(e));process.exit(1);});"
+  let r ← try
+      IO.Process.output { cmd := nodeCmd, args := #["-e", script, jsPath.toString, corePath.toString, bootMjs.toString, ssgMjs.toString] }
+    catch e =>
+      return .error s!"node core-only smoke invocation failed: {e}"
+  if r.exitCode != 0 then
+    return .error s!"core-only startup failed without deferred chunk: {strTrim r.stderr}"
+  return .ok ()
 
 /-- Verify that both split Wasm chunks (`core.wasm` and `chunk-deferred.wasm`) pass V8/Node
     `WebAssembly.compile` structural & type validation. -/
@@ -1198,7 +1731,8 @@ def emitHydrationManifest
     match ← inspectWasmFuncs wasmPath extraSymPath with
     | .error err =>
       splitStatus := s!"inspect-failed: {err}"
-    | .ok ft =>
+    | .ok ftRaw =>
+      let ft := refineWasmTableByModuleGraph ftRaw moduleOrder moduleDeps
       let (defMods, splitFuncs) := computeDeferredTargets ft moduleOrder moduleDeps routes splitOpts
       if splitFuncs.isEmpty then
         splitStatus := "no-splittable-deferred-functions"
@@ -1207,6 +1741,7 @@ def emitHydrationManifest
         let defOut := wasmDir / "chunk-deferred.wasm"
         match ← runBinaryenWasmSplit wasmPath coreOut defOut splitFuncs defMods splitOpts.verifyWithNode with
         | .ok sr =>
+          let initRoots := computeInitRoots ft
           let initReachable := computeInitReachable ft
           let totalFuncs := ft.numFuncImports + ft.numDefinedFuncs
           let mut defIdxs : Array Nat := #[]
@@ -1220,15 +1755,32 @@ def emitHydrationManifest
           for (caller, callees) in ft.directCalls.toList do
             for callee in callees do
               callEdges := callEdges.push (caller, callee)
+          let mut indirectEdges : Array (Nat × Nat) := #[]
+          for (caller, callees) in ft.indirectSlotCalls.toList do
+            for callee in callees do
+              indirectEdges := indirectEdges.push (caller, callee)
           let planSpec : SplitPlanSpec := {
             totalFuncs
             callGraphComplete := ft.callGraphComplete && allDefResolved && phOk
+            initRoots := initRoots.toList
             initReachable := initReachable.toList
             deferredFuncs := defIdxs.toList
             placeholderTargets := phTargets
             callEdges := callEdges.toList
+            indirectEdges := indirectEdges.toList
           }
-          let progressiveAdmitted := admitSplitPlan planSpec
+          let staticAdmitted := admitSplitPlan planSpec
+          let hasLpOpen := ft.coreExportedFuncIdxs.toList.any fun idx =>
+            let nm := ft.exportedFuncNames.getD idx ""
+            nm == "lp_open" || nm == "_lp_open"
+          let runtimeCoreOk ←
+            if staticAdmitted && splitOpts.verifyWithNode && hasLpOpen && (← jsPath.pathExists) then
+              match ← verifyCoreOnlyStartupInNode jsPath sr.coreWasmPath splitOpts.hostEpoch with
+              | .ok () => pure true
+              | .error _ => pure false
+            else
+              pure true
+          let progressiveAdmitted := staticAdmitted && runtimeCoreOk
           let loadingMode := if progressiveAdmitted then "progressive-deferred" else "verified-eager-joint"
           let srValidated : SplitExecutionResult := { sr with loadingMode, progressiveAdmitted }
           compressChunkArtifacts srValidated.coreWasmPath release
@@ -1347,7 +1899,11 @@ def emitHydrationManifest
 
   let routeEntries : Array Lean.Json := routes.map fun r =>
     let isDeferredRoute := hasDeferredChunk && !r.staticOnly &&
-      (splitOpts.deferredRoutes.contains r.route || r.route != "/" || splitOpts.splitOverride == some true)
+      (if splitPlanAdmitted then
+         splitOpts.deferredRoutes.contains r.route || r.strategy == "deferred" ||
+         (splitOpts.deferredRoutes.isEmpty && r.route != "/")
+       else
+         splitOpts.deferredRoutes.contains r.route || r.route != "/" || splitOpts.splitOverride == some true)
     let chunksJson : Lean.Json :=
       if r.staticOnly then .arr #[]
       else if isDeferredRoute then .arr #[.str "core", .str "deferred"]

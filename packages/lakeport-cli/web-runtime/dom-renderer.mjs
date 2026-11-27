@@ -165,6 +165,14 @@ class SelectHandoffProjection {
       Boolean(el.selected) === Boolean(expected[i].selected) &&
       String(el.value ?? '') === String(expected[i].value ?? ''));
   }
+  canMigrateSelection(node) {
+    const shadow = this.nodes.get(node.id)?.shadow;
+    if (!shadow) return false;
+    const actual = this.options(node.el), expected = this.options(shadow);
+    return actual.length === expected.length && actual.every((el, i) =>
+      el === this.realByShadow.get(expected[i]) &&
+      String(el.value ?? '') === String(expected[i].value ?? ''));
+  }
 }
 
 export class DomRenderer {
@@ -293,31 +301,48 @@ export class DomRenderer {
   // canonical `setElement` uses `valueWrite = [0]` (preserve) so `node.value`
   // stays at the last renderer-written value even though `el.value` is already
   // committed in Lean state.
+  #nodeHasUnmigratedInputState(node) {
+    if (this.#contentKind(node) === 'input') {
+      const content = node.props?.content;
+      const type = node.tag === 'input' ? content?.inputType ?? 'text' : 'text';
+      if (node.composing || node.el.validity?.badInput === true) return true;
+      if (type === 'checkbox' || type === 'radio') {
+        // The editable state is checkedness, not the submission value. The
+        // absent submission value uses the same default/on policy as #paint.
+        if (Boolean(node.el.checked) !== Boolean(content?.checked) ||
+            (type === 'checkbox' && Boolean(node.el.indeterminate) !== Boolean(content?.indeterminate)) ||
+            String(node.el.value ?? '') !== String(content?.value || 'on')) return true;
+      } else if (type === 'file') {
+        // A filename in Lean state cannot hand off the browser's File objects.
+        if (Number(node.el.files?.length ?? 0) > 0 || String(node.el.value ?? '') !== '') return true;
+      } else {
+        const committed = content?.value ?? node.value ?? '';
+        if (String(node.el.value ?? '') !== String(committed) &&
+            String(node.el.value ?? '') !== this.#sanitizedInputValue(node.el, committed)) {
+          return true;
+        }
+      }
+    } else if (this.#contentKind(node) === 'select' && !this.#selectHandoff.matches(node)) {
+      return true;
+    }
+    return false;
+  }
+
   hasUnmigratedInputState() {
     for (const node of this.nodes.values()) {
-      if (this.#contentKind(node) === 'input') {
-        const content = node.props?.content;
-        const type = node.tag === 'input' ? content?.inputType ?? 'text' : 'text';
-        if (node.composing || node.el.validity?.badInput === true) return true;
-        if (type === 'checkbox' || type === 'radio') {
-          // The editable state is checkedness, not the submission value. The
-          // absent submission value uses the same default/on policy as #paint.
-          if (Boolean(node.el.checked) !== Boolean(content?.checked) ||
-              (type === 'checkbox' && Boolean(node.el.indeterminate) !== Boolean(content?.indeterminate)) ||
-              String(node.el.value ?? '') !== String(content?.value || 'on')) return true;
-        } else if (type === 'file') {
-          // A filename in Lean state cannot hand off the browser's File objects.
-          if (Number(node.el.files?.length ?? 0) > 0 || String(node.el.value ?? '') !== '') return true;
-        } else {
-          const committed = content?.value ?? node.value ?? '';
-          if (String(node.el.value ?? '') !== String(committed) &&
-              String(node.el.value ?? '') !== this.#sanitizedInputValue(node.el, committed)) {
-            return true;
-          }
-        }
-      } else if (this.#contentKind(node) === 'select' && !this.#selectHandoff.matches(node)) {
-        return true;
+      if (this.#nodeHasUnmigratedInputState(node)) return true;
+    }
+    return false;
+  }
+
+  hasUnexpectedUnmigratedInputState(allowedIds = null) {
+    if (!allowedIds || allowedIds.size === 0) return this.hasUnmigratedInputState();
+    for (const node of this.nodes.values()) {
+      if (allowedIds.has(node.id)) {
+        if (node.composing || node.el?.validity?.badInput === true) return true;
+        continue;
       }
+      if (this.#nodeHasUnmigratedInputState(node)) return true;
     }
     return false;
   }
@@ -330,13 +355,338 @@ export class DomRenderer {
   }
 
   #nodeStableKey(node) {
+    if (typeof node?.props?.lifecycle?.key === 'string' && node.props.lifecycle.key.length > 0) {
+      return `lifecycle:${node.props.lifecycle.key}`;
+    }
     const el = node?.el;
     if (!el || typeof el.getAttribute !== 'function') return null;
     for (const attr of ['id', 'data-key', 'name', 'aria-label']) {
       const v = el.getAttribute(attr);
-      if (typeof v === 'string' && v.length > 0) return `${attr}:${v}`;
+      if (typeof v === 'string' && v.length > 0) {
+        if (attr === 'name' && node?.tag === 'input' && (node.props?.content?.inputType ?? 'text') === 'radio') {
+          return `name:${v}:value:${String(node.props?.content?.value || 'on')}`;
+        }
+        return `${attr}:${v}`;
+      }
     }
     return null;
+  }
+
+  #controlSignature(node) {
+    const kind = this.#contentKind(node);
+    if (kind === 'input') {
+      const inputType = node.tag === 'input' ? (node.props?.content?.inputType ?? 'text') : 'textarea';
+      return { kind: 'input', tag: node.tag, inputType, multiple: false };
+    }
+    if (kind === 'select') {
+      return { kind: 'select', tag: 'select', inputType: null, multiple: Boolean(node.props?.content?.multiple) };
+    }
+    return null;
+  }
+
+  #signatureKey(sig) {
+    return `${sig.kind}:${sig.tag}:${sig.inputType ?? ''}:${sig.multiple ? '1' : '0'}`;
+  }
+
+  #readSelection(el) {
+    try {
+      if (typeof el?.selectionStart === 'number' && typeof el?.selectionEnd === 'number') {
+        return {
+          selectionStart: el.selectionStart,
+          selectionEnd: el.selectionEnd,
+          selectionDirection: typeof el.selectionDirection === 'string' ? el.selectionDirection : 'none',
+        };
+      }
+    } catch { /* input types like checkbox/radio/number/email throw on selectionStart */ }
+    return { selectionStart: null, selectionEnd: null, selectionDirection: 'none' };
+  }
+
+  #physicalControlSnapshot(node) {
+    const kind = this.#contentKind(node);
+    const el = node.el;
+    if (kind === 'input') {
+      const type = node.tag === 'input' ? (node.props?.content?.inputType ?? 'text') : 'textarea';
+      return {
+        kind,
+        type,
+        composing: Boolean(node.composing),
+        badInput: Boolean(el?.validity?.badInput),
+        value: String(el?.value ?? ''),
+        checked: Boolean(el?.checked),
+        indeterminate: Boolean(el?.indeterminate),
+        filesLen: Number(el?.files?.length ?? 0),
+      };
+    }
+    if (kind === 'select') {
+      const opts = this.#selectHandoff.options(el);
+      return {
+        kind,
+        composing: false,
+        badInput: false,
+        value: String(el?.value ?? ''),
+        options: opts.map(o => `${Boolean(o.selected) ? '1' : '0'}:${String(o.value ?? '')}`),
+      };
+    }
+    return null;
+  }
+
+  #inspectControlDraft(node) {
+    const kind = this.#contentKind(node);
+    if (kind === 'input') {
+      const content = node.props?.content;
+      const type = node.tag === 'input' ? (content?.inputType ?? 'text') : 'text';
+      if (node.composing) {
+        return { unmigrated: true, migratable: false, reason: 'active IME composition in progress' };
+      }
+      if (node.el?.validity?.badInput === true) {
+        return { unmigrated: true, migratable: false, reason: 'incomplete native badInput state cannot be migrated' };
+      }
+      const signature = this.#controlSignature(node);
+      if (type === 'checkbox' || type === 'radio') {
+        const subChanged = String(node.el.value ?? '') !== String(content?.value || 'on');
+        const indetChanged = type === 'checkbox' && Boolean(node.el.indeterminate) !== Boolean(content?.indeterminate);
+        const checkedChanged = Boolean(node.el.checked) !== Boolean(content?.checked);
+        if (!subChanged && !indetChanged && !checkedChanged) return { unmigrated: false };
+        if (subChanged || indetChanged || !node.enabled) {
+          return { unmigrated: true, migratable: false, reason: 'non-migratable checkbox/radio attribute state' };
+        }
+        return {
+          unmigrated: true,
+          migratable: true,
+          draftKind: 'checkable',
+          checked: Boolean(node.el.checked),
+          signature,
+        };
+      }
+      if (type === 'file') {
+        if (Number(node.el.files?.length ?? 0) > 0 || String(node.el.value ?? '') !== '') {
+          return { unmigrated: true, migratable: false, reason: 'file input selection cannot be migrated' };
+        }
+        return { unmigrated: false };
+      }
+      const committed = content?.value ?? node.value ?? '';
+      const rawValue = String(node.el.value ?? '');
+      if (rawValue === String(committed) || rawValue === this.#sanitizedInputValue(node.el, committed)) {
+        return { unmigrated: false };
+      }
+      if (!node.enabled || Boolean(content?.readOnly)) {
+        return { unmigrated: true, migratable: false, reason: 'disabled or readOnly input has unmigrated state' };
+      }
+      return {
+        unmigrated: true,
+        migratable: true,
+        draftKind: 'text',
+        rawValue,
+        ...this.#readSelection(node.el),
+        signature,
+      };
+    }
+    if (kind === 'select') {
+      if (this.#selectHandoff.matches(node)) return { unmigrated: false };
+      if (!node.enabled || !this.#selectHandoff.canMigrateSelection(node)) {
+        return { unmigrated: true, migratable: false, reason: 'foreign or mutated select options cannot be migrated' };
+      }
+      const opts = this.#selectHandoff.options(node.el);
+      const selectedValues = opts.filter(o => Boolean(o.selected)).map(o => String(o.value ?? ''));
+      return {
+        unmigrated: true,
+        migratable: true,
+        draftKind: 'select',
+        rawValue: String(node.el.value ?? ''),
+        selectedValues,
+        signature: this.#controlSignature(node),
+      };
+    }
+    return { unmigrated: false };
+  }
+
+  /** Snapshot keyed unmigrated drafts prior to HMR candidate activation. */
+  captureUnmigratedDrafts() {
+    const active = this.document?.activeElement ?? null;
+    const keyCounts = new Map();
+    const unkeyedSigCounts = new Map();
+    const controlBaseline = new Map();
+    for (const node of this.nodes.values()) {
+      const sig = this.#controlSignature(node);
+      if (!sig) continue;
+      controlBaseline.set(node.id, this.#physicalControlSnapshot(node));
+      const key = this.#nodeStableKey(node);
+      if (key !== null) {
+        keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+      } else {
+        const sigStr = this.#signatureKey(sig);
+        unkeyedSigCounts.set(sigStr, (unkeyedSigCounts.get(sigStr) ?? 0) + 1);
+      }
+    }
+    const entries = [];
+    for (const node of this.nodes.values()) {
+      const info = this.#inspectControlDraft(node);
+      if (!info.unmigrated) continue;
+      if (!info.migratable) {
+        return { ok: false, reason: info.reason };
+      }
+      const key = this.#nodeStableKey(node);
+      const sigStr = this.#signatureKey(info.signature);
+      if (key !== null) {
+        if ((keyCounts.get(key) ?? 0) !== 1) {
+          return { ok: false, reason: `ambiguous duplicate control key (${key})` };
+        }
+      } else if ((unkeyedSigCounts.get(sigStr) ?? 0) !== 1) {
+        return { ok: false, reason: 'ambiguous unkeyed draft-bearing control' };
+      }
+      const parentNode = (node.parentId !== null && node.parentId !== undefined) ? this.nodes.get(node.parentId) : null;
+      entries.push({
+        nodeId: node.id,
+        key,
+        sigStr,
+        parentTag: parentNode ? parentNode.tag : null,
+        focused: Boolean(active && node.el === active),
+        ...info,
+      });
+    }
+    return { ok: true, entries, controlBaseline };
+  }
+
+  /** Verify no physical control state changed in this renderer since `captureUnmigratedDrafts()`. */
+  matchesDraftSnapshot(snapshot) {
+    if (!snapshot?.ok || this.isComposing()) return false;
+    let controlCount = 0;
+    for (const node of this.nodes.values()) {
+      const sig = this.#controlSignature(node);
+      if (!sig) continue;
+      controlCount++;
+      const prev = snapshot.controlBaseline.get(node.id);
+      if (!prev) return false;
+      const cur = this.#physicalControlSnapshot(node);
+      if (!cur || cur.kind !== prev.kind || cur.composing !== prev.composing || cur.badInput !== prev.badInput ||
+          cur.value !== prev.value) {
+        return false;
+      }
+      if (cur.kind === 'input') {
+        if (cur.type !== prev.type || cur.checked !== prev.checked ||
+            cur.indeterminate !== prev.indeterminate || cur.filesLen !== prev.filesLen) {
+          return false;
+        }
+      } else if (cur.kind === 'select') {
+        if (cur.options.length !== prev.options.length || cur.options.some((v, i) => v !== prev.options[i])) {
+          return false;
+        }
+      }
+    }
+    return controlCount === snapshot.controlBaseline.size;
+  }
+
+  /** Resolve every snapshotted draft uniquely against this candidate renderer, or fail closed. */
+  resolveDraftTargets(snapshot) {
+    if (!snapshot?.ok) return { ok: false, reason: 'invalid draft snapshot' };
+    const byKey = new Map();
+    const keyCounts = new Map();
+    const unkeyedBySig = new Map();
+    for (const node of this.nodes.values()) {
+      const sig = this.#controlSignature(node);
+      if (!sig) continue;
+      const key = this.#nodeStableKey(node);
+      if (key !== null) {
+        keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+        if (!byKey.has(key)) byKey.set(key, node);
+      } else {
+        const sigStr = this.#signatureKey(sig);
+        let list = unkeyedBySig.get(sigStr);
+        if (!list) { list = []; unkeyedBySig.set(sigStr, list); }
+        list.push(node);
+      }
+    }
+    const claimedIds = new Set();
+    const resolved = [];
+    for (const entry of snapshot.entries) {
+      let target = null;
+      if (entry.key !== null) {
+        if ((keyCounts.get(entry.key) ?? 0) !== 1) {
+          return { ok: false, reason: `draft control ${entry.key} missing or ambiguous in candidate generation` };
+        }
+        target = byKey.get(entry.key) ?? null;
+      } else {
+        const candidates = unkeyedBySig.get(entry.sigStr) ?? [];
+        if (candidates.length !== 1) {
+          return { ok: false, reason: 'unkeyed draft control missing or ambiguous in candidate generation' };
+        }
+        const sole = candidates[0];
+        const candParent = (sole.parentId !== null && sole.parentId !== undefined) ? this.nodes.get(sole.parentId) : null;
+        const candParentTag = candParent ? candParent.tag : null;
+        if (sole.id !== entry.nodeId && candParentTag !== entry.parentTag) {
+          return { ok: false, reason: 'unkeyed draft control moved across incompatible containers' };
+        }
+        target = sole;
+      }
+      if (!target || claimedIds.has(target.id)) {
+        return { ok: false, reason: 'draft target could not be uniquely claimed' };
+      }
+      const candSig = this.#controlSignature(target);
+      if (!candSig ||
+          candSig.kind !== entry.signature.kind ||
+          candSig.tag !== entry.signature.tag ||
+          candSig.inputType !== entry.signature.inputType ||
+          candSig.multiple !== entry.signature.multiple) {
+        return { ok: false, reason: 'draft control changed kind or inputType in candidate generation' };
+      }
+      if (!target.enabled) {
+        return { ok: false, reason: 'draft target control is disabled in candidate generation' };
+      }
+      if (candSig.kind === 'input' && Boolean(target.props?.content?.readOnly)) {
+        return { ok: false, reason: 'draft target input became readOnly in candidate generation' };
+      }
+      if (entry.draftKind === 'select') {
+        const opts = this.#selectHandoff.options(target.el);
+        const enabledValues = new Set(opts.filter(o => !o.disabled).map(o => String(o.value ?? '')));
+        for (const v of entry.selectedValues) {
+          if (!enabledValues.has(v)) {
+            return { ok: false, reason: `selected option "${v}" missing or disabled in candidate select` };
+          }
+        }
+      }
+      claimedIds.add(target.id);
+      resolved.push({ entry, targetId: target.id });
+    }
+    return { ok: true, resolved };
+  }
+
+  applySelectDraft(targetId, entry) {
+    const node = this.nodes.get(targetId);
+    if (!node?.el) return false;
+    const opts = this.#selectHandoff.options(node.el);
+    if (entry.signature.multiple) {
+      const want = new Set(entry.selectedValues);
+      for (const o of opts) o.selected = want.has(String(o.value ?? ''));
+    } else {
+      node.el.value = entry.rawValue;
+      for (const o of opts) o.selected = String(o.value ?? '') === entry.rawValue;
+    }
+    return true;
+  }
+
+  verifySelectDraft(targetId, entry) {
+    const node = this.nodes.get(targetId);
+    if (!node?.el) return false;
+    const opts = this.#selectHandoff.options(node.el);
+    const actualSelected = opts.filter(o => Boolean(o.selected)).map(o => String(o.value ?? ''));
+    return actualSelected.length === entry.selectedValues.length &&
+      actualSelected.every((v, i) => v === entry.selectedValues[i]);
+  }
+
+  restoreDraftSelections(resolvedDrafts) {
+    if (!Array.isArray(resolvedDrafts)) return;
+    for (const { entry, targetId } of resolvedDrafts) {
+      if (entry.draftKind !== 'text') continue;
+      const el = this.nodes.get(targetId)?.el;
+      if (!el || typeof entry.selectionStart !== 'number' || typeof entry.selectionEnd !== 'number' ||
+          typeof el.setSelectionRange !== 'function') {
+        continue;
+      }
+      const len = String(el.value ?? '').length;
+      const start = Math.max(0, Math.min(len, entry.selectionStart));
+      const end = Math.max(0, Math.min(len, entry.selectionEnd));
+      try { el.setSelectionRange(start, end, entry.selectionDirection || 'none'); } catch {}
+    }
   }
 
   /** Capture focus, text selection/caret, and keyed scroll container offsets prior to an HMR swap. */
@@ -349,16 +699,7 @@ export class DomRenderer {
       if (!el) continue;
       const key = this.#nodeStableKey(node);
       if (active && el === active) {
-        let selectionStart = null;
-        let selectionEnd = null;
-        let selectionDirection = 'none';
-        try {
-          if (typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
-            selectionStart = el.selectionStart;
-            selectionEnd = el.selectionEnd;
-            selectionDirection = typeof el.selectionDirection === 'string' ? el.selectionDirection : 'none';
-          }
-        } catch { /* input types like checkbox/radio throw on selectionStart */ }
+        const { selectionStart, selectionEnd, selectionDirection } = this.#readSelection(el);
         focus = {
           id: node.id,
           key,
@@ -392,36 +733,48 @@ export class DomRenderer {
   restoreInteractiveState(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return;
     const byKey = new Map();
+    const ambiguousKeys = new Set();
     for (const node of this.nodes.values()) {
       const key = this.#nodeStableKey(node);
-      if (key && !byKey.has(key)) byKey.set(key, node);
+      if (key) {
+        if (byKey.has(key)) ambiguousKeys.add(key);
+        else byKey.set(key, node);
+      }
     }
     const resolve = entry => {
       if (!entry) return null;
-      if (entry.key && byKey.has(entry.key)) {
+      if (entry.key) {
+        if (ambiguousKeys.has(entry.key) || !byKey.has(entry.key)) return null;
         const matched = byKey.get(entry.key);
         if (!entry.tag || String(matched.el?.tagName ?? '').toLowerCase() === entry.tag) return matched;
+        return null;
       }
       const sameId = this.nodes.get(entry.id);
-      if (sameId && (!entry.tag || String(sameId.el?.tagName ?? '').toLowerCase() === entry.tag)) return sameId;
+      if (sameId && !this.#nodeStableKey(sameId) &&
+          (!entry.tag || String(sameId.el?.tagName ?? '').toLowerCase() === entry.tag)) {
+        return sameId;
+      }
       return null;
     };
-    if (Array.isArray(snapshot.scrolls)) {
-      for (const s of snapshot.scrolls) {
-        const target = resolve(s);
-        if (!target?.el) continue;
-        try { target.el.scrollLeft = s.scrollLeft; } catch {}
-        try { target.el.scrollTop = s.scrollTop; } catch {}
+    const applyScrolls = () => {
+      if (Array.isArray(snapshot.scrolls)) {
+        for (const s of snapshot.scrolls) {
+          const target = resolve(s);
+          if (!target?.el) continue;
+          try { target.el.scrollLeft = s.scrollLeft; } catch {}
+          try { target.el.scrollTop = s.scrollTop; } catch {}
+        }
       }
-    }
-    if (snapshot.containerScroll && this.container) {
-      if (snapshot.containerScroll.scrollLeft) {
-        try { this.container.scrollLeft = snapshot.containerScroll.scrollLeft; } catch {}
+      if (snapshot.containerScroll && this.container) {
+        if (snapshot.containerScroll.scrollLeft) {
+          try { this.container.scrollLeft = snapshot.containerScroll.scrollLeft; } catch {}
+        }
+        if (snapshot.containerScroll.scrollTop) {
+          try { this.container.scrollTop = snapshot.containerScroll.scrollTop; } catch {}
+        }
       }
-      if (snapshot.containerScroll.scrollTop) {
-        try { this.container.scrollTop = snapshot.containerScroll.scrollTop; } catch {}
-      }
-    }
+    };
+    applyScrolls();
     if (snapshot.focus) {
       const target = resolve(snapshot.focus);
       const el = target?.el;
@@ -438,6 +791,7 @@ export class DomRenderer {
         }
       }
     }
+    applyScrolls();
   }
 
   node(id) { return this.nodes.get(id) ?? null; }

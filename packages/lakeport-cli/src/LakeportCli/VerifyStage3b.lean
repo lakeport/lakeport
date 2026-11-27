@@ -159,12 +159,25 @@ structure ProdAuditResult where
   provenanceJson : Lean.Json
   summaryJson : Lean.Json
 
+/-- Process-level content-addressed cache of `llvm-nm --defined-only --print-file-name` rows
+    keyed by `(archPath, sha256File archPath)` so repeated Wasm HMR symbol audits in `lakeport dev`
+    skip re-spawning `llvm-nm` on unchanged base `.a` archives and `.o` objects. -/
+private initialize globalArchiveNmCache :
+    IO.Ref (Std.HashMap String (String × Array (String × String))) ← IO.mkRef {}
+
 private def loadArchiveNmRows
     (nmCacheRef : IO.Ref (Std.HashMap String (Array (String × String))))
     (archPath : String) : IO (Array (String × String)) := do
   let cache ← nmCacheRef.get
   if let some rows := cache.get? archPath then
     return rows
+  let archShaBefore? ← try some <$> Ffi.sha256File archPath catch _ => pure none
+  if let some archSha := archShaBefore? then
+    let gCache ← globalArchiveNmCache.get
+    if let some (cachedSha, cachedRows) := gCache.get? archPath then
+      if cachedSha == archSha then
+        nmCacheRef.modify fun m => m.insert archPath cachedRows
+        return cachedRows
   let envVars ← Toolchain.buildEnv
   let res ← IO.Process.output {
     cmd := Toolchain.llvmNmBin.toString
@@ -187,6 +200,17 @@ private def loadArchiveNmRows
         let memName := (System.FilePath.mk memRaw).fileName.getD memRaw
         rows := rows.push (sym, s!"{archName}({memName})")
   nmCacheRef.modify fun m => m.insert archPath rows
+  if let some archSha := archShaBefore? then
+    let archShaAfter? ← try some <$> Ffi.sha256File archPath catch _ => pure none
+    if archShaAfter? == some archSha then
+      globalArchiveNmCache.modify fun m => Id.run do
+        let mut base := m
+        if m.size >= 512 then
+          base := {}
+          for (k, v) in m.toArray do
+            if k.endsWith ".a" then
+              base := base.insert k v
+        return base.insert archPath (archSha, rows)
   pure rows
 
 private def buildProvenanceMap

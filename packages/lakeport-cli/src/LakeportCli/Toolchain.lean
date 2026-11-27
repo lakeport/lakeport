@@ -339,7 +339,7 @@ def webHostExports : Array String := #[
   "lp_web_accept", "lp_web_project", "lp_web_json_ptr", "lp_web_json_len", "lp_web_observe_input", "lp_codec_reset", "lp_codec_code", "lp_codec_term", "lp_codec_handle", "lp_codec_data", "lp_codec_frame", "lp_codec_record", "lp_codec_number", "lp_codec_text", "lp_codec_raw", "lp_codec_decode", "lp_codec_get", "lp_codec_span", "lp_codec_ptr", "lp_codec_len"
 ]
 
-def wasmRuntimeExports : Array String := runtimeExports ++ webHostExports ++ #["lp_hmr_save", "lp_hmr_restore"]
+def wasmRuntimeExports : Array String := runtimeExports ++ webHostExports ++ #["lp_hmr_save", "lp_hmr_restore", "lp_activate_deferred"]
 
 def ldflagsWasm : Array String := #[
   "-O3", "-fwasm-exceptions", "--no-entry", "-sMODULARIZE=1", "-sEXPORT_ES6=1",
@@ -360,7 +360,7 @@ def wasmTargetTriple : String := "wasm32-unknown-emscripten"
     omitting `-flto` on the `em++` driver keeps sysroot `libc.a` as native Wasm objects so prebuilt
     non-LTO `libuv.a` rescanning `ntohs.o` does not fail with `attempt to add bitcode file after LTO`. -/
 def ldflagsWasmRelease (_lto : Bool) : Array String :=
-  ldflagsWasm.map (fun f => if f == "-O3" then "-Oz" else f)
+  (ldflagsWasm.map (fun f => if f == "-O3" then "-Oz" else f)).push "--profiling-funcs"
 
 /-- Post-link `wasm-opt` feature set: Lean C uses wasm EH (`-fwasm-exceptions`); emcc 3.1.44
     output also uses sign-ext and mutable-globals (enabled by default in its emitted modules). -/

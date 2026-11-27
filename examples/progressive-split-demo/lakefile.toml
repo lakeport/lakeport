@@ -1,0 +1,37 @@
+name = "progressive-split-demo"
+version = "0.1.0"
+description = "Progressive Split-Wasm Demo: compiled-Lean core release overview with lazy-loaded cohort analytics"
+keywords = ["lakeport", "example", "wasm-split", "progressive"]
+license = "Apache-2.0"
+defaultTargets = ["ProgressiveSplitDemo"]
+
+[[lean_lib]]
+name = "ProgressiveSplitDemo"
+srcDir = "src"
+roots = ["Entry"]
+
+[lakeport]
+bundleId = "dev.lakeport.progressivesplit"
+entry = "Entry"
+app = "Entry.app"
+css = "app.css"
+outDir = "dist"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Release Readiness & Cohort Analytics"
+description = "Compiled-Lean multi-route WebAssembly application demonstrating progressive deferred chunk loading."
+themeColor = "#0f766e"
+loading = "Loading Release Readiness…"
+failure = "The application could not be started. Please refresh the page to try again."
+caps = { publicCap = 262144, heldCap = 262144 }
+commandAck = { messageId = 1, delayMs = 80 }
+split = true
+deferredModules = ["Domain.Analytics", "Components.AnalyticsStudio"]
+deferredRoutes = ["/analytics"]
+
+[[lakeport.web.routes]]
+route = "/analytics"
+title = "Cohort Analytics Studio | Release Readiness"
+description = "Lazy-loaded compiled-Lean cohort forecasting and retention sensitivity studio."
