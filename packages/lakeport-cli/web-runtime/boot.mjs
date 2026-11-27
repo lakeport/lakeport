@@ -1021,6 +1021,7 @@ export class LakeportSession {
     }
     const deferOnComposition = Boolean(options?.deferOnComposition);
     const reconcileEffects = options?.reconcileEffects === 'cancel-and-rebind' || options?.reconcileEffects === true;
+    const migrateDrafts = Boolean(options?.migrateDrafts);
     if (deferOnComposition && this.renderer?.isComposing?.()) {
       ++this.#hmrAttempt;
       return new Promise(resolve => {
@@ -1072,6 +1073,7 @@ export class LakeportSession {
     }
     candidate.hostEpoch = Object.freeze({...this.hostEpoch, reload});
     let initRes, cut;
+    let draftSnapshot = null;
     try {
       if (this.#disposed || this.terminal) {
         try { disposeClient(candidateClient); } catch { /* ignore */ }
@@ -1101,8 +1103,17 @@ export class LakeportSession {
       if (!reconcileEffects && (this.#inFlightEffects.size || this.#httpControllers.size || this.#pluginSubscriptions.size ||
           this.#webSockets.size || this.effects.pending.length || this.#deferredEffectReplies.length))
         throw new Error('HMR requires quiescent effects; reconcile pending operations before replacement');
-      if (this.renderer?.hasUnmigratedInputState())
-        throw new Error('HMR input state needs a supported handoff; finish the active composition or input first');
+      if (this.renderer?.hasUnmigratedInputState()) {
+        if (!migrateDrafts) {
+          throw new Error('HMR input state needs a supported handoff; finish the active composition or input first');
+        }
+        draftSnapshot = this.renderer.captureUnmigratedDrafts();
+        if (!draftSnapshot.ok) {
+          throw new Error(`HMR input state needs a supported handoff; ${draftSnapshot.reason}`);
+        }
+      } else if (migrateDrafts && this.renderer) {
+        draftSnapshot = this.renderer.captureUnmigratedDrafts();
+      }
       const checkpoint = this.client.checkpoint();
       cut={client:this.client,token:this.client.callToken(),nextSeq:this.session.nextSeq,epoch:this.hostEpoch,renderer:this.renderer};
       initRes = candidate.start(checkpoint);
@@ -1118,17 +1129,84 @@ export class LakeportSession {
     const previousRenderer=cut.renderer;
     const container=previousRenderer?.container;
     let stagedRenderer=null;
+    let resolvedDrafts=null;
+    let stagedAllowedDraftIds=null;
+    const prevInputStillAtCut=()=>draftSnapshot
+      ? Boolean(previousRenderer?.matchesDraftSnapshot(draftSnapshot))
+      : !previousRenderer?.hasUnmigratedInputState();
     const stillAtCut=()=>!this.#disposed&&!this.terminal&&attempt===this.#hmrAttempt&&
       this.client===cut.client&&this.client.callToken()===cut.token&&this.session.nextSeq===cut.nextSeq&&this.hostEpoch===cut.epoch&&
-      this.renderer===previousRenderer&&!previousRenderer?.hasUnmigratedInputState()&&!stagedRenderer?.hasUnmigratedInputState();
+      this.renderer===previousRenderer&&prevInputStillAtCut()&&!stagedRenderer?.hasUnexpectedUnmigratedInputState(stagedAllowedDraftIds);
     try {
-      if(!reconcileEffects && candidate.#stagedCommands.length)
-        throw new Error('HMR candidate effects require explicit reconciliation');
       if(container){
         const staging=this.document.createElement(container.localName??'div');
         stagedRenderer=this.#makeRenderer(staging);
         stagedRenderer.commit(buildMountCommit(candidate.mirror).applied);
       }
+      if (draftSnapshot && draftSnapshot.entries.length > 0) {
+        if (!stagedRenderer) {
+          throw new Error('HMR draft handoff requires an attached DOM container');
+        }
+        const resolution = stagedRenderer.resolveDraftTargets(draftSnapshot);
+        if (!resolution.ok) {
+          throw new Error(`HMR input state handoff refused: ${resolution.reason}`);
+        }
+        resolvedDrafts = resolution.resolved;
+        candidate.renderer = stagedRenderer;
+        try {
+          for (const { entry, targetId } of resolvedDrafts) {
+            if (entry.draftKind === 'checkable') {
+              const targetNode = stagedRenderer.node(targetId);
+              if (!targetNode?.el) throw new Error('HMR draft target disappeared during staging');
+              targetNode.el.checked = entry.checked;
+            }
+          }
+          for (const { entry, targetId } of resolvedDrafts) {
+            const targetNode = stagedRenderer.node(targetId);
+            if (!targetNode?.el) throw new Error('HMR draft target disappeared during staging');
+            if (entry.draftKind === 'text') {
+              targetNode.el.value = entry.rawValue;
+              const r = candidate.input(targetId, entry.rawValue);
+              if (!r || (r.class !== 'installed' && r.class !== 'refused') || candidate.terminal) {
+                throw new Error('HMR candidate rejected migrated text draft');
+              }
+              const afterNode = stagedRenderer.node(targetId);
+              if (!afterNode?.el || String(afterNode.el.value ?? '') !== entry.rawValue) {
+                throw new Error('HMR candidate altered or dropped half-typed draft text');
+              }
+            } else if (entry.draftKind === 'checkable') {
+              const shouldDispatchChange = targetNode.props?.events?.includes('change') &&
+                (entry.signature.inputType !== 'radio' || entry.checked);
+              if (shouldDispatchChange) {
+                const r = candidate.elementEvent(targetId, 'change', String(entry.checked));
+                if (!r || candidate.terminal) {
+                  throw new Error('HMR candidate rejected migrated checkable draft');
+                }
+              }
+              const afterNode = stagedRenderer.node(targetId);
+              if (!afterNode?.el || Boolean(afterNode.el.checked) !== entry.checked) {
+                throw new Error('HMR candidate rejected migrated checkable state');
+              }
+            } else if (entry.draftKind === 'select') {
+              stagedRenderer.applySelectDraft(targetId, entry);
+              if (targetNode.props?.events?.includes('change')) {
+                const r = candidate.elementEvent(targetId, 'change', String(targetNode.el.value ?? ''));
+                if (!r || candidate.terminal) {
+                  throw new Error('HMR candidate rejected migrated select draft');
+                }
+              }
+              if (!stagedRenderer.verifySelectDraft(targetId, entry)) {
+                throw new Error('HMR candidate rejected migrated select state');
+              }
+            }
+          }
+        } finally {
+          candidate.renderer = null;
+        }
+        stagedAllowedDraftIds = new Set(resolvedDrafts.map(d => d.targetId));
+      }
+      if(!reconcileEffects && candidate.#stagedCommands.length)
+        throw new Error('HMR candidate effects require explicit reconciliation');
       // Trusted mount callbacks may reenter the live session. A candidate whose
       // checkpoint cut changed is discarded instead of overwriting newer state.
       if(!stillAtCut())throw new Error('HMR checkpoint cut changed during candidate staging');
@@ -1184,6 +1262,7 @@ export class LakeportSession {
     try { previousRenderer?.dispose(); } catch {}
     try { disposeClient(prevClient); } catch {}
     this.#hmrPublishing=false;
+    try { this.renderer?.restoreDraftSelections?.(resolvedDrafts); } catch {}
     try { this.renderer?.restoreInteractiveState?.(interactiveState); } catch {}
     this.hmrWasmSwaps++;
     this.stats.hmrWasmSwaps = this.hmrWasmSwaps;
@@ -2033,6 +2112,7 @@ export function wireHmrEventSource(session, cfg = {}, options = {}) {
       swapPromise = session.hotSwapWasm(candidate.url, {
         deferOnComposition: true,
         reconcileEffects: 'cancel-and-rebind',
+        migrateDrafts: cfg.migrateDrafts !== false && options.migrateDrafts !== false,
         onDeferred: () => {
           if (activeRun === run) {
             activeRun = null;

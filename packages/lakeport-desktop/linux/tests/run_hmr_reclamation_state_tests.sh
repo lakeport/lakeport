@@ -14,7 +14,7 @@ for mode in plain san; do
   work="$TASK/work/$mode"
   mkdir -p "$work"
   packages/lakeport-cli/bin/lakeport compile-lpcss packages/lakeport-host/tests/fixtures/frame-motion.css "$work/bundle.lpcss"
-  base_flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -Ipackages/lakeport-web/host)
+  base_flags=(-std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -I"$L" -Ipackages/lakeport-web/host)
   if [[ $mode == san ]]; then
     base_flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer)
   fi
