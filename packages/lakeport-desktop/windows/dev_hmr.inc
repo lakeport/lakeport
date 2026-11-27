@@ -1656,13 +1656,16 @@ static void host_dev_unload_active_module(void) {
  }
 }
 
+static bool host_hmr_is_native_view_node(const LpMirrorNode *node){
+ if(!node || !node->element)return false;
+ LpElementContentKind ck=LP_CONTENT_CONTAINER;
+ return (lp_element_props_kind(node->element,&ck) && ck==LP_CONTENT_NATIVE_VIEW) ||
+        lp_element_attr(node->element,"viewType")!=nullptr;
+}
+
 static bool host_has_native_views(const LpViewMirror *mirror){
  for(size_t i=0;i<mirror->bucket_cap;i++){
-  const LpMirrorNode *node=mirror->buckets[i];
-  if(!node || !node->element)continue;
-  LpElementContentKind ck=LP_CONTENT_CONTAINER;
-  if((lp_element_props_kind(node->element,&ck) && ck==LP_CONTENT_NATIVE_VIEW) ||
-     lp_element_attr(node->element,"viewType"))return true;
+  if(host_hmr_is_native_view_node(mirror->buckets[i]))return true;
  }
  return false;
 }
@@ -1670,44 +1673,95 @@ static bool host_has_native_views(const LpViewMirror *mirror){
 static bool host_hmr_copy_node_key(const LpMirrorNode *n, char *buf, size_t cap) {
  if (!n || !buf || cap < 2) return false;
  buf[0] = '\0';
+ if (n->element) {
+  const LpElementValue *lc = lp_element_value_at(lp_element_value_at(n->element, 10), 2);
+  LpElementString ks = {};
+  if (lp_element_value_string(lp_element_value_at(lc, 0), &ks) &&
+      ks.data && ks.length > 0 && !memchr(ks.data, '\0', ks.length) && ks.length < cap) {
+   memcpy(buf, ks.data, ks.length);
+   buf[ks.length] = '\0';
+   return true;
+  }
+ }
  const LpElementValue *a11y = lpw_a11y_for_mirror(n);
  const char *aid = nullptr;
  size_t alen = 0;
- if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen) && alen > 0) {
-  size_t cpy = alen < cap - 1 ? alen : cap - 1;
-  memcpy(buf, aid, cpy);
-  buf[cpy] = '\0';
+ if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen) && alen > 0 &&
+     !memchr(aid, '\0', alen) && alen < cap) {
+  memcpy(buf, aid, alen);
+  buf[alen] = '\0';
   return true;
  }
+ static const char *const kAttrs[] = {"id", "data-key", "key", "name", "aria-label"};
  if (n->element) {
-  const char *k = lp_element_attr(n->element, "id");
-  if (k && *k) { snprintf(buf, cap, "%s", k); return true; }
-  k = lp_element_attr(n->element, "name");
-  if (k && *k) { snprintf(buf, cap, "%s", k); return true; }
-  k = lp_element_attr(n->element, "aria-label");
-  if (k && *k) { snprintf(buf, cap, "%s", k); return true; }
+  for (size_t i = 0; i < sizeof(kAttrs) / sizeof(kAttrs[0]); i++) {
+   const char *k = lp_element_attr(n->element, kAttrs[i]);
+   if ((!k || !*k) && n->style) k = lp_node_style_attr(n->style, kAttrs[i]);
+   if (k && *k && strlen(k) < cap) {
+    snprintf(buf, cap, "%s", k);
+    return true;
+   }
+  }
+ } else if (n->style) {
+  for (size_t i = 0; i < sizeof(kAttrs) / sizeof(kAttrs[0]); i++) {
+   const char *k = lp_node_style_attr(n->style, kAttrs[i]);
+   if (k && *k && strlen(k) < cap) {
+    snprintf(buf, cap, "%s", k);
+    return true;
+   }
+  }
  }
- if (n->label && *n->label) { snprintf(buf, cap, "%s", n->label); return true; }
+ if (n->label && n->label_len > 0 && !memchr(n->label, '\0', n->label_len) && n->label_len < cap) {
+  memcpy(buf, n->label, n->label_len);
+  buf[n->label_len] = '\0';
+  return true;
+ }
  return false;
+}
+
+static size_t host_hmr_count_key(const LpViewMirror *mirror, const char *key) {
+ if (!mirror || !key || !*key) return 0;
+ size_t count = 0;
+ char nk[512] = {};
+ for (size_t i = 0; i < mirror->bucket_cap; i++) {
+  const LpMirrorNode *n = mirror->buckets[i];
+  if (!n) continue;
+  if (host_hmr_copy_node_key(n, nk, sizeof(nk)) && strcmp(nk, key) == 0) count++;
+ }
+ return count;
+}
+
+static const LpMirrorNode *host_hmr_find_unique_by_key(const LpViewMirror *mirror, const char *key) {
+ if (!mirror || !key || !*key) return nullptr;
+ const LpMirrorNode *hit = nullptr;
+ char nk[512] = {};
+ for (size_t i = 0; i < mirror->bucket_cap; i++) {
+  const LpMirrorNode *n = mirror->buckets[i];
+  if (!n) continue;
+  if (host_hmr_copy_node_key(n, nk, sizeof(nk)) && strcmp(nk, key) == 0) {
+   if (hit) return nullptr;
+   hit = n;
+  }
+ }
+ return hit;
 }
 
 static int64_t host_hmr_resolve_node(const LpViewMirror *old_mirror, const LpViewMirror *new_mirror, int64_t old_id) {
  if (old_id < 0 || !old_mirror || !new_mirror) return -1;
- const LpMirrorNode *old_node = lp_mirror_get(old_mirror, (uint32_t)old_id);
+ const LpMirrorNode *old_node = lp_mirror_get((LpViewMirror *)old_mirror, (uint32_t)old_id);
  if (!old_node) return -1;
- char old_key[256] = {};
+ char old_key[512] = {};
  if (host_hmr_copy_node_key(old_node, old_key, sizeof(old_key))) {
-  for (size_t i = 0; i < new_mirror->bucket_cap; i++) {
-   const LpMirrorNode *cand = new_mirror->buckets[i];
-   if (!cand || cand->kind != old_node->kind) continue;
-   char cand_key[256] = {};
-   if (host_hmr_copy_node_key(cand, cand_key, sizeof(cand_key)) && strcmp(cand_key, old_key) == 0) {
-    return (int64_t)cand->id;
-   }
-  }
+  if (host_hmr_count_key(old_mirror, old_key) != 1) return -1;
+  const LpMirrorNode *cand = host_hmr_find_unique_by_key(new_mirror, old_key);
+  return (cand && cand->kind == old_node->kind) ? (int64_t)cand->id : -1;
  }
- const LpMirrorNode *same_id = lp_mirror_get(new_mirror, (uint32_t)old_id);
- if (same_id && same_id->kind == old_node->kind) return (int64_t)same_id->id;
+ const LpMirrorNode *same_id = lp_mirror_get((LpViewMirror *)new_mirror, (uint32_t)old_id);
+ char cand_key[512] = {};
+ if (same_id && same_id->kind == old_node->kind &&
+     !host_hmr_copy_node_key(same_id, cand_key, sizeof(cand_key))) {
+  return (int64_t)same_id->id;
+ }
  return -1;
 }
 
@@ -1717,6 +1771,547 @@ static size_t host_hmr_clamp_utf8_offset(const char *s, size_t offset) {
  if (offset >= len) return len;
  while (offset > 0 && (((unsigned char)s[offset]) & 0xC0u) == 0x80u) offset--;
  return offset;
+}
+
+/* Convert a Win32 EDIT UTF-16 code-unit index (where multiline EDIT stores CRLF)
+ * into a canonical LF-normalized UTF-8 byte offset without splitting surrogate pairs. */
+static size_t host_hmr_edit_wpos_to_utf8_byte(HWND hwnd, bool multiline, DWORD wpos, const char *lf_fallback) {
+ if (!hwnd || !IsWindow(hwnd)) {
+  return lf_fallback ? strlen(lf_fallback) : 0;
+ }
+ int wlen_i = GetWindowTextLengthW(hwnd);
+ if (wlen_i <= 0) return 0;
+ size_t wlen = (size_t)wlen_i;
+ wchar_t *wbuf = (wchar_t *)calloc(wlen + 2u, sizeof(wchar_t));
+ if (!wbuf) return lf_fallback ? strlen(lf_fallback) : 0;
+ int got = GetWindowTextW(hwnd, wbuf, wlen_i + 1);
+ size_t actual_wlen = got > 0 ? (size_t)got : 0;
+ size_t clamped_w = (size_t)wpos < actual_wlen ? (size_t)wpos : actual_wlen;
+ if (clamped_w > 0 && clamped_w < actual_wlen) {
+  if (multiline && wbuf[clamped_w - 1] == L'\r' && wbuf[clamped_w] == L'\n') {
+   clamped_w--;
+  } else if (IS_LOW_SURROGATE(wbuf[clamped_w]) && IS_HIGH_SURROGATE(wbuf[clamped_w - 1])) {
+   clamped_w--;
+  }
+ }
+ if (clamped_w == 0) {
+  free(wbuf);
+  return 0;
+ }
+ size_t crlf_pairs = 0;
+ if (multiline) {
+  for (size_t i = 0; i + 1 < clamped_w; i++) {
+   if (wbuf[i] == L'\r' && wbuf[i + 1] == L'\n') crlf_pairs++;
+  }
+ }
+ int u8_bytes = WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)clamped_w, nullptr, 0, nullptr, nullptr);
+ free(wbuf);
+ if (u8_bytes <= 0) return 0;
+ size_t raw = (size_t)u8_bytes;
+ size_t lf_off = raw >= crlf_pairs ? (raw - crlf_pairs) : 0;
+ return lf_fallback ? host_hmr_clamp_utf8_offset(lf_fallback, lf_off) : lf_off;
+}
+
+/* Inverse mapping: canonical LF-normalized UTF-8 byte offset -> Win32 EDIT UTF-16 code-unit offset. */
+static DWORD host_hmr_utf8_byte_to_edit_wpos(const char *lf_utf8, size_t byte_offset, bool multiline) {
+ if (!lf_utf8 || !*lf_utf8 || byte_offset == 0) return 0;
+ size_t clamped = host_hmr_clamp_utf8_offset(lf_utf8, byte_offset);
+ if (clamped == 0) return 0;
+ char *prefix = (char *)malloc(clamped + 1u);
+ if (!prefix) return 0;
+ memcpy(prefix, lf_utf8, clamped);
+ prefix[clamped] = '\0';
+ char *win_prefix = multiline ? lpw_lf_to_crlf(prefix) : prefix;
+ if (multiline) free(prefix);
+ if (!win_prefix) return 0;
+ int wcount = MultiByteToWideChar(CP_UTF8, 0, win_prefix, -1, nullptr, 0);
+ free(win_prefix);
+ if (wcount <= 1) return 0;
+ return (DWORD)(wcount - 1);
+}
+
+static bool host_hmr_input_is_multiline(const LpMirrorNode *mn) {
+ if (!mn) return false;
+ if (mn->element) {
+  const LpElementValue *content = lp_element_value_at(mn->element, 0);
+  uint32_t mode_tag = 0;
+  if (lp_element_value_tag(lp_element_value_at(content, 4), &mode_tag)) {
+   return mode_tag != 0u;
+  }
+ }
+ return mn->style && ((mn->style->flags & LP_LPST_FLAG_MULTILINE) != 0 ||
+                      mn->style->tag_kind == LP_TAG_KIND_TEXTAREA);
+}
+
+static const char *host_hmr_input_type_str(const LpMirrorNode *mn) {
+ if (host_hmr_input_is_multiline(mn)) return "textarea";
+ if (lpw_input_is_password(mn)) return "password";
+ const char *t = (mn && mn->element) ? lp_element_attr(mn->element, "type") : nullptr;
+ if ((!t || !*t) && mn && mn->style) t = lp_node_style_attr(mn->style, "type");
+ return (t && *t) ? t : "text";
+}
+
+struct HostHmrWinDraft {
+ uint32_t old_id;
+ int64_t  target_id;
+ char    *key;
+ char    *input_type;
+ char    *text;
+ size_t   text_len;
+ size_t   cursor_utf8;
+ size_t   anchor_utf8;
+ bool     multiline;
+ bool     is_password;
+ bool     focused;
+};
+
+struct HostHmrWinEditSlotMap {
+ int64_t old_id;
+ int64_t new_id;
+ bool    has_sel;
+ size_t  anchor_utf8;
+ size_t  cursor_utf8;
+};
+
+static void host_hmr_free_drafts(HostHmrWinDraft *drafts, size_t count) {
+ if (!drafts) return;
+ for (size_t i = 0; i < count; i++) {
+  if (drafts[i].text) {
+   if (drafts[i].is_password && drafts[i].text_len > 0) {
+    SecureZeroMemory(drafts[i].text, drafts[i].text_len);
+   }
+   free(drafts[i].text);
+  }
+  free(drafts[i].key);
+  free(drafts[i].input_type);
+ }
+ free(drafts);
+}
+
+static bool host_hmr_validate_live_native_views(const HostApp *app, char *error, size_t cap) {
+ for (size_t i = 0; i < app->mirror.bucket_cap; i++) {
+  const LpMirrorNode *mn = app->mirror.buckets[i];
+  if (!host_hmr_is_native_view_node(mn)) continue;
+  LpElementContentKind ck = LP_CONTENT_CONTAINER;
+  const char *vt = lp_element_attr(mn->element, "viewType");
+  if (!lp_element_props_kind(mn->element, &ck) || ck != LP_CONTENT_NATIVE_VIEW ||
+      !vt || !*vt || !lp_element_native_properties(mn->element)) {
+   snprintf(error, cap, "HMR refused: invalid live native-view properties");
+   return false;
+  }
+  char key[512] = {};
+  if (!host_hmr_copy_node_key(mn, key, sizeof(key)) || host_hmr_count_key(&app->mirror, key) != 1) {
+   snprintf(error, cap, "HMR refused: mounted native-view requires a unique key");
+   return false;
+  }
+ }
+ for (size_t i = 0; i < app->native_hwnd_count; i++) {
+  const MountedNativeHwnd *slot = &app->native_hwnds[i];
+  const LpMirrorNode *mn = slot->node_id >= 0
+   ? lp_mirror_get((LpViewMirror *)&app->mirror, (uint32_t)slot->node_id)
+   : nullptr;
+  const char *vt = (mn && mn->element) ? lp_element_attr(mn->element, "viewType") : nullptr;
+  char key[512] = {};
+  if (!mn || !vt || !slot->view_type || strcmp(vt, slot->view_type) != 0 ||
+      !host_hmr_copy_node_key(mn, key, sizeof(key)) || host_hmr_count_key(&app->mirror, key) != 1) {
+   snprintf(error, cap, "HMR refused: mounted native-view lost unique keyed identity");
+   return false;
+  }
+ }
+ return true;
+}
+
+static bool host_hmr_stage_native_views(const HostApp *app, const LpViewMirror *next_mirror,
+                                        MountedNativeHwnd **out_staged, char *error, size_t cap) {
+ *out_staged = nullptr;
+ for (size_t i = 0; i < app->mirror.bucket_cap; i++) {
+  const LpMirrorNode *old_mn = app->mirror.buckets[i];
+  if (!host_hmr_is_native_view_node(old_mn)) continue;
+  const char *old_vt = lp_element_attr(old_mn->element, "viewType");
+  char key[512] = {};
+  if (!old_vt || !host_hmr_copy_node_key(old_mn, key, sizeof(key))) {
+   snprintf(error, cap, "HMR native-view handoff refused: missing key");
+   return false;
+  }
+  const LpMirrorNode *cand = host_hmr_find_unique_by_key(next_mirror, key);
+  if (!cand || !cand->element) {
+   snprintf(error, cap, "HMR native-view handoff refused: '%s' removed or ambiguous", key);
+   return false;
+  }
+  LpElementContentKind ck = LP_CONTENT_CONTAINER;
+  const char *cand_vt = lp_element_attr(cand->element, "viewType");
+  if (!lp_element_props_kind(cand->element, &ck) || ck != LP_CONTENT_NATIVE_VIEW ||
+      !cand_vt || strcmp(old_vt, cand_vt) != 0 || !lp_element_native_properties(cand->element)) {
+   snprintf(error, cap, "HMR native-view handoff refused: '%s' changed viewType or kind", key);
+   return false;
+  }
+ }
+ for (size_t i = 0; i < next_mirror->bucket_cap; i++) {
+  const LpMirrorNode *cand = next_mirror->buckets[i];
+  if (!host_hmr_is_native_view_node(cand)) continue;
+  LpElementContentKind ck = LP_CONTENT_CONTAINER;
+  const char *vt = lp_element_attr(cand->element, "viewType");
+  if (!lp_element_props_kind(cand->element, &ck) || ck != LP_CONTENT_NATIVE_VIEW ||
+      !vt || !*vt || !lp_element_native_properties(cand->element)) {
+   snprintf(error, cap, "HMR native-view handoff refused: invalid candidate native-view");
+   return false;
+  }
+  char key[512] = {};
+  if (!host_hmr_copy_node_key(cand, key, sizeof(key)) || host_hmr_count_key(next_mirror, key) != 1) {
+   snprintf(error, cap, "HMR native-view handoff refused: candidate native-view requires a unique key");
+   return false;
+  }
+ }
+ if (app->native_hwnd_count == 0) return true;
+ MountedNativeHwnd *staged = (MountedNativeHwnd *)calloc(app->native_hwnd_count, sizeof(MountedNativeHwnd));
+ if (!staged) {
+  snprintf(error, cap, "HMR native-view staging allocation failed");
+  return false;
+ }
+ for (size_t i = 0; i < app->native_hwnd_count; i++) {
+  const LpMirrorNode *old_mn = lp_mirror_get((LpViewMirror *)&app->mirror, (uint32_t)app->native_hwnds[i].node_id);
+  char key[512] = {};
+  const LpMirrorNode *cand = (old_mn && host_hmr_copy_node_key(old_mn, key, sizeof(key)))
+   ? host_hmr_find_unique_by_key(next_mirror, key)
+   : nullptr;
+  if (!cand) {
+   free(staged);
+   snprintf(error, cap, "HMR native-view handoff refused: '%s' missing in candidate", key);
+   return false;
+  }
+  for (size_t j = 0; j < i; j++) {
+   if (staged[j].node_id == (int64_t)cand->id) {
+    free(staged);
+    snprintf(error, cap, "HMR native-view handoff refused: duplicate target node");
+    return false;
+   }
+  }
+  staged[i] = app->native_hwnds[i];
+  staged[i].node_id = (int64_t)cand->id;
+ }
+ *out_staged = staged;
+ return true;
+}
+
+static bool host_hmr_send_staging_input(HostApp *next, uint32_t serial, const char *text) {
+ if (!next || next->terminal) return false;
+ const char *s = text ? text : "";
+ size_t slen = strlen(s);
+ char err[256] = {};
+ if (!lp_mirror_observe_input(&next->mirror, serial, next->generation,
+                              (const uint8_t *)s, slen, err, sizeof(err))) {
+  return false;
+ }
+ LpByteBuf b;
+ lp_buf_init(&b);
+ bool ok = lp_req2_encode_capture(next->epoch, next->next_seq, next->generation,
+                                  serial, LP_CAPTURE_INPUT, 0u, 0u, s, slen, &b) &&
+           host_dispatch_raw(next, b.data, b.len, false);
+ lp_buf_free(&b);
+ return ok;
+}
+
+static bool host_hmr_capture_drafts(HostApp *app, HostHmrWinDraft **out_drafts,
+                                    size_t *out_count, char *error, size_t cap) {
+ *out_drafts = nullptr;
+ *out_count = 0;
+ HostHmrWinDraft *list = nullptr;
+ size_t count = 0, list_cap = 0;
+
+ for (size_t i = 0; i < app->mirror.bucket_cap; i++) {
+  const LpMirrorNode *mn = app->mirror.buckets[i];
+  if (!mn || mn->kind != LP_NODE_INPUT) continue;
+
+  LpElementString committed = {};
+  if (mn->element) {
+   const LpElementValue *content = lp_element_value_at(mn->element, 0);
+   lp_element_value_string(lp_element_value_at(content, 1), &committed);
+  }
+  const char *comm_ptr = committed.data ? (const char *)committed.data : "";
+  size_t comm_len = committed.data ? committed.length : 0;
+
+  bool multiline = host_hmr_input_is_multiline(mn);
+  bool is_pw = !multiline && lpw_input_is_password(mn);
+  char *owned_win_text = nullptr;
+  const char *live = mn->value ? mn->value : "";
+  size_t cursor_utf8 = 0, anchor_utf8 = 0;
+
+  if (lpw_native_edit_is_mounted(app, (int64_t)mn->id)) {
+   MountedNativeEdit *slot = lpw_native_edit_find(app, (int64_t)mn->id);
+   if (slot && slot->hwnd) {
+    owned_win_text = lpw_read_edit_utf8(slot->hwnd, slot->multiline);
+    live = owned_win_text ? owned_win_text : "";
+    DWORD sel_s = 0, sel_e = 0;
+    SendMessageW(slot->hwnd, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
+    size_t sb = host_hmr_edit_wpos_to_utf8_byte(slot->hwnd, slot->multiline, sel_s, live);
+    size_t eb = host_hmr_edit_wpos_to_utf8_byte(slot->hwnd, slot->multiline, sel_e, live);
+    if (app->edit_cursor_init && app->edit_node_id == (int64_t)mn->id &&
+        app->edit_cursor == sb && app->edit_anchor == eb) {
+     cursor_utf8 = sb;
+     anchor_utf8 = eb;
+    } else {
+     anchor_utf8 = sb;
+     cursor_utf8 = eb;
+    }
+   }
+  } else {
+   if (app->edit_cursor_init && app->edit_node_id == (int64_t)mn->id) {
+    cursor_utf8 = host_hmr_clamp_utf8_offset(live, app->edit_cursor);
+    anchor_utf8 = host_hmr_clamp_utf8_offset(live, app->edit_anchor);
+   } else {
+    cursor_utf8 = anchor_utf8 = strlen(live);
+   }
+  }
+
+  size_t live_len = strlen(live);
+  bool is_draft = (live_len != comm_len) || (live_len > 0 && memcmp(live, comm_ptr, live_len) != 0);
+  if (!is_draft) {
+   if (owned_win_text) {
+    if (is_pw && live_len > 0) SecureZeroMemory(owned_win_text, live_len);
+    free(owned_win_text);
+   }
+   continue;
+  }
+
+  if (!mn->enabled || lpw_input_is_read_only(mn) || !lpw_input_is_text_control(mn)) {
+   if (owned_win_text) {
+    if (is_pw && live_len > 0) SecureZeroMemory(owned_win_text, live_len);
+    free(owned_win_text);
+   }
+   host_hmr_free_drafts(list, count);
+   snprintf(error, cap, "HMR refused: unmigrated draft on disabled, readOnly, or non-text input");
+   return false;
+  }
+  char key[512] = {};
+  if (!host_hmr_copy_node_key(mn, key, sizeof(key)) || host_hmr_count_key(&app->mirror, key) != 1) {
+   if (owned_win_text) {
+    if (is_pw && live_len > 0) SecureZeroMemory(owned_win_text, live_len);
+    free(owned_win_text);
+   }
+   host_hmr_free_drafts(list, count);
+   snprintf(error, cap, "HMR refused: active input draft requires a unique key");
+   return false;
+  }
+
+  if (count == list_cap) {
+   size_t nc = list_cap ? list_cap * 2u : 4u;
+   HostHmrWinDraft *grown = (HostHmrWinDraft *)realloc(list, nc * sizeof(HostHmrWinDraft));
+   if (!grown) {
+    if (owned_win_text) {
+     if (is_pw && live_len > 0) SecureZeroMemory(owned_win_text, live_len);
+     free(owned_win_text);
+    }
+    host_hmr_free_drafts(list, count);
+    snprintf(error, cap, "HMR draft snapshot allocation failed");
+    return false;
+   }
+   list = grown;
+   list_cap = nc;
+  }
+
+  char *key_copy = _strdup(key);
+  char *type_copy = _strdup(host_hmr_input_type_str(mn));
+  char *text_copy = (char *)malloc(live_len + 1u);
+  if (text_copy) {
+   if (live_len > 0) memcpy(text_copy, live, live_len);
+   text_copy[live_len] = '\0';
+  }
+  if (owned_win_text) {
+   if (is_pw && live_len > 0) SecureZeroMemory(owned_win_text, live_len);
+   free(owned_win_text);
+  }
+  if (!key_copy || !type_copy || !text_copy) {
+   if (text_copy && is_pw && live_len > 0) SecureZeroMemory(text_copy, live_len);
+   free(key_copy);
+   free(type_copy);
+   free(text_copy);
+   host_hmr_free_drafts(list, count);
+   snprintf(error, cap, "HMR draft copy allocation failed");
+   return false;
+  }
+
+  HWND cur_focus = (!app->cfg.headless && app->hwnd) ? GetFocus() : nullptr;
+  MountedNativeEdit *mslot = lpw_native_edit_find(app, (int64_t)mn->id);
+  bool is_focused = (app->inter.focus_id == (int64_t)mn->id) ||
+                    (mslot && mslot->hwnd && cur_focus == mslot->hwnd);
+
+  HostHmrWinDraft entry = {};
+  entry.old_id = mn->id;
+  entry.target_id = -1;
+  entry.key = key_copy;
+  entry.input_type = type_copy;
+  entry.text = text_copy;
+  entry.text_len = live_len;
+  entry.cursor_utf8 = host_hmr_clamp_utf8_offset(text_copy, cursor_utf8);
+  entry.anchor_utf8 = host_hmr_clamp_utf8_offset(text_copy, anchor_utf8);
+  entry.multiline = multiline;
+  entry.is_password = is_pw;
+  entry.focused = is_focused;
+  list[count++] = entry;
+ }
+
+ *out_drafts = list;
+ *out_count = count;
+ return true;
+}
+
+static bool host_hmr_stage_drafts(HostApp *next, HostHmrWinDraft *drafts,
+                                  size_t draft_count, char *error, size_t cap) {
+ for (size_t i = 0; i < draft_count; i++) {
+  HostHmrWinDraft *d = &drafts[i];
+  const LpMirrorNode *cand = host_hmr_find_unique_by_key(&next->mirror, d->key);
+  if (!cand) {
+   snprintf(error, cap, "HMR input draft handoff refused: '%s' missing or ambiguous in candidate", d->key);
+   return false;
+  }
+  for (size_t j = 0; j < i; j++) {
+   if (drafts[j].target_id == (int64_t)cand->id) {
+    snprintf(error, cap, "HMR input draft handoff refused: duplicate target for '%s'", d->key);
+    return false;
+   }
+  }
+  if (cand->kind != LP_NODE_INPUT || !cand->enabled || lpw_input_is_read_only(cand) ||
+      !lpw_input_is_text_control(cand) ||
+      host_hmr_input_is_multiline(cand) != d->multiline ||
+      _stricmp(host_hmr_input_type_str(cand), d->input_type) != 0) {
+   snprintf(error, cap, "HMR input draft handoff refused: '%s' changed kind, type, or editability", d->key);
+   return false;
+  }
+
+  uint32_t target_id = cand->id;
+  bool sent = host_hmr_send_staging_input(next, target_id, d->text);
+  if (!sent || next->terminal || next->phase != LP_PHASE_IDLE ||
+      next->readiness != LP_READY_ACCEPT_EXTERNAL) {
+   snprintf(error, cap, "HMR input draft handoff refused: candidate rejected draft for '%s'", d->key);
+   return false;
+  }
+  const LpMirrorNode *after = lp_mirror_get(&next->mirror, target_id);
+  char after_key[512] = {};
+  if (!after || !host_hmr_copy_node_key(after, after_key, sizeof(after_key)) ||
+      strcmp(after_key, d->key) != 0) {
+   after = host_hmr_find_unique_by_key(&next->mirror, d->key);
+  }
+  if (!after || after->kind != LP_NODE_INPUT || !after->enabled || lpw_input_is_read_only(after) ||
+      host_hmr_input_is_multiline(after) != d->multiline ||
+      _stricmp(host_hmr_input_type_str(after), d->input_type) != 0 ||
+      !after->value || after->value_len != d->text_len ||
+      (d->text_len > 0 && memcmp(after->value, d->text, d->text_len) != 0)) {
+   snprintf(error, cap, "HMR input draft handoff refused: candidate altered or dropped draft for '%s'", d->key);
+   return false;
+  }
+  d->target_id = (int64_t)after->id;
+ }
+ return true;
+}
+
+static HostHmrWinEditSlotMap *host_hmr_prepare_edit_slot_map(HostApp *app, const LpViewMirror *next_mirror) {
+ if (!app || app->cfg.headless || !app->hwnd || app->native_edit_count == 0) return nullptr;
+ HostHmrWinEditSlotMap *map = (HostHmrWinEditSlotMap *)calloc(app->native_edit_count, sizeof(HostHmrWinEditSlotMap));
+ if (!map) return nullptr;
+ for (size_t i = 0; i < app->native_edit_count; i++) {
+  MountedNativeEdit *slot = &app->native_edits[i];
+  map[i].old_id = slot->node_id;
+  map[i].new_id = -1;
+  if (slot->hwnd && IsWindow(slot->hwnd)) {
+   char *live = lpw_read_edit_utf8(slot->hwnd, slot->multiline);
+   DWORD sel_s = 0, sel_e = 0;
+   SendMessageW(slot->hwnd, EM_GETSEL, (WPARAM)&sel_s, (LPARAM)&sel_e);
+   map[i].anchor_utf8 = host_hmr_edit_wpos_to_utf8_byte(slot->hwnd, slot->multiline, sel_s, live ? live : "");
+   map[i].cursor_utf8 = host_hmr_edit_wpos_to_utf8_byte(slot->hwnd, slot->multiline, sel_e, live ? live : "");
+   map[i].has_sel = true;
+   if (live) {
+    if (slot->password && *live) SecureZeroMemory(live, strlen(live));
+    free(live);
+   }
+  }
+  int64_t mapped = host_hmr_resolve_node(&app->mirror, next_mirror, slot->node_id);
+  if (mapped >= 0) {
+   const LpMirrorNode *cand = lp_mirror_get((LpViewMirror *)next_mirror, (uint32_t)mapped);
+   bool cand_multi = host_hmr_input_is_multiline(cand);
+   bool cand_pw = !cand_multi && lpw_input_is_password(cand);
+   if (!cand || cand->kind != LP_NODE_INPUT || !lpw_input_is_text_control(cand) ||
+       cand_multi != slot->multiline || cand_pw != slot->password) {
+    mapped = -1;
+   }
+   for (size_t j = 0; mapped >= 0 && j < i; j++) {
+    if (map[j].new_id == mapped) { mapped = -1; break; }
+   }
+  }
+  map[i].new_id = mapped;
+ }
+ return map;
+}
+
+static void host_hmr_rebind_edit_slots(HostApp *app, const HostHmrWinEditSlotMap *map) {
+ if (!app || !map) return;
+ for (size_t i = 0; i < app->native_edit_count; i++) {
+  app->native_edits[i].node_id = map[i].new_id;
+ }
+}
+
+static void host_hmr_restore_win_edit_state(HostApp *app, const HostHmrWinDraft *drafts,
+                                            size_t draft_count, const HostHmrWinEditSlotMap *map) {
+ if (!app || app->cfg.headless || !app->hwnd) return;
+ if (app->inter.focus_id >= 0 && lpw_native_edit_is_mounted(app, app->inter.focus_id)) {
+  lpw_native_edit_focus_node(app, app->inter.focus_id);
+ } else {
+  HWND cur_focus = GetFocus();
+  if (!cur_focus || cur_focus != app->hwnd) SetFocus(app->hwnd);
+ }
+ if (map) {
+  for (size_t i = 0; i < app->native_edit_count; i++) {
+   if (map[i].new_id < 0 || !map[i].has_sel) continue;
+   MountedNativeEdit *slot = lpw_native_edit_find(app, map[i].new_id);
+   if (!slot || !slot->hwnd || !IsWindow(slot->hwnd)) continue;
+   const LpMirrorNode *mn = lp_mirror_get(&app->mirror, (uint32_t)map[i].new_id);
+   const char *val = (mn && mn->value) ? mn->value : "";
+   DWORD ws = host_hmr_utf8_byte_to_edit_wpos(val, map[i].anchor_utf8 < map[i].cursor_utf8 ? map[i].anchor_utf8 : map[i].cursor_utf8, slot->multiline);
+   DWORD we = host_hmr_utf8_byte_to_edit_wpos(val, map[i].anchor_utf8 < map[i].cursor_utf8 ? map[i].cursor_utf8 : map[i].anchor_utf8, slot->multiline);
+   slot->syncing = true;
+   SendMessageW(slot->hwnd, EM_SETSEL, (WPARAM)ws, (LPARAM)we);
+   slot->syncing = false;
+  }
+ }
+ for (size_t i = 0; i < draft_count; i++) {
+  const HostHmrWinDraft *d = &drafts[i];
+  if (d->target_id < 0) continue;
+  MountedNativeEdit *slot = lpw_native_edit_find(app, d->target_id);
+  if (!slot || !slot->hwnd || !IsWindow(slot->hwnd)) continue;
+  const LpMirrorNode *mn = lp_mirror_get(&app->mirror, (uint32_t)d->target_id);
+  const char *val = (mn && mn->value) ? mn->value : d->text;
+  size_t lo = d->anchor_utf8 < d->cursor_utf8 ? d->anchor_utf8 : d->cursor_utf8;
+  size_t hi = d->anchor_utf8 < d->cursor_utf8 ? d->cursor_utf8 : d->anchor_utf8;
+  DWORD ws = host_hmr_utf8_byte_to_edit_wpos(val, lo, slot->multiline);
+  DWORD we = host_hmr_utf8_byte_to_edit_wpos(val, hi, slot->multiline);
+  slot->syncing = true;
+  SendMessageW(slot->hwnd, EM_SETSEL, (WPARAM)ws, (LPARAM)we);
+  slot->syncing = false;
+  if (d->focused) {
+   lpw_native_edit_focus_node(app, d->target_id);
+  }
+ }
+}
+
+static bool host_hmr_has_unmounted_native_views(const HostApp *app) {
+ if (!app || app->cfg.headless || !app->hwnd) return false;
+ for (size_t i = 0; i < app->mirror.bucket_cap; i++) {
+  const LpMirrorNode *m = app->mirror.buckets[i];
+  if (!m || !m->element) continue;
+  const char *type = lp_element_attr(m->element, "viewType");
+  LpwNativeViewInfo info = {};
+  if (!type || !lpw_lookup_native_view(type, &info) || !info.create_hwnd) continue;
+  bool found = false;
+  for (size_t j = 0; j < app->native_hwnd_count; j++) {
+   if (app->native_hwnds[j].node_id == (int64_t)m->id &&
+       app->native_hwnds[j].view_type &&
+       strcmp(app->native_hwnds[j].view_type, type) == 0) {
+    found = true;
+    break;
+   }
+  }
+  if (!found) return true;
+ }
+ return false;
 }
 
 static bool host_hmr_ime_active(const HostApp *app) {
@@ -1759,39 +2354,50 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   HMR_REFUSE("live generation is not idle");
  if(host_hmr_ime_active(app))
   HMR_REFUSE("HMR deferred: active IME composition in progress");
- if(app->native_hwnd_count||host_has_native_views(&app->mirror))
-  HMR_REFUSE("native-view reconciliation required");
+ if(!host_hmr_validate_live_native_views(app,error,cap)){
+  InterlockedExchange(&g_dev_admit_in_progress,0);
+  return false;
+ }
  if(app->epoch.reload==UINT32_MAX)HMR_REFUSE("reload epoch exhausted");
  if(dev_pinned_module_count>=LPW_DEV_MAX_PINNED_GENERATIONS)
   HMR_REFUSE("pinned native module budget exhausted (restart dev host)");
+
+ HostHmrWinDraft *drafts=nullptr;
+ size_t draft_count=0;
+ if(!host_hmr_capture_drafts(app,&drafts,&draft_count,error,cap)){
+  InterlockedExchange(&g_dev_admit_in_progress,0);
+  return false;
+ }
  /* Open, lock (FILE_SHARE_READ only), and fail-closed inspect PE64/TLS/CRT-callback/import/loaded-runtime
   * BEFORE checkpointing (hmr_save), LoadLibraryExW, or effect cancellation. Hold locks across hmr_save and load. */
  LpDevLockedModule locked={};
  if(!lpw_dev_inspect_and_lock_candidate(path,&locked,error,cap)){
+  host_hmr_free_drafts(drafts,draft_count);
   InterlockedExchange(&g_dev_admit_in_progress,0);
   return false;
  }
  uint64_t bytes=((uint64_t)locked.cand_fi.nFileSizeHigh<<32)|locked.cand_fi.nFileSizeLow;
  const LpDevRuntimeApi *old=host_api(app);
  int32_t n=old->hmr_save(app->runtime_handle);
- if(n<0){lpw_dev_release_locked_module(&locked);HMR_REFUSE("live canonical checkpoint refused");}
+ if(n<0){host_hmr_free_drafts(drafts,draft_count);lpw_dev_release_locked_module(&locked);HMR_REFUSE("live canonical checkpoint refused");}
  uint8_t *checkpoint=(uint8_t *)malloc(n?(size_t)n:1);
- if(!checkpoint){lpw_dev_release_locked_module(&locked);HMR_REFUSE("checkpoint allocation refused");}
+ if(!checkpoint){host_hmr_free_drafts(drafts,draft_count);lpw_dev_release_locked_module(&locked);HMR_REFUSE("checkpoint allocation refused");}
  if(n){
   uintptr_t old_in=old->in_buf(app->runtime_handle);
-  if(!old_in){free(checkpoint);lpw_dev_release_locked_module(&locked);HMR_REFUSE("live input buffer unavailable");}
+  if(!old_in){free(checkpoint);host_hmr_free_drafts(drafts,draft_count);lpw_dev_release_locked_module(&locked);HMR_REFUSE("live input buffer unavailable");}
   memcpy(checkpoint,(const void *)old_in,(size_t)n);
  }
  LpDevModule module={};
  bool loaded=lpw_dev_load_locked_module(&locked,&module,error,cap);
  char *loaded_path_copy=loaded&&locked.cand_load_utf8?_strdup(locked.cand_load_utf8):nullptr;
  lpw_dev_release_locked_module(&locked);
- if(!loaded){free(loaded_path_copy);free(checkpoint);InterlockedExchange(&g_dev_admit_in_progress,0);return false;}
+ if(!loaded){free(loaded_path_copy);free(checkpoint);host_hmr_free_drafts(drafts,draft_count);InterlockedExchange(&g_dev_admit_in_progress,0);return false;}
  int staging_slot=(dev_active_slot==0)?1:0;
  if(!lpw_dev_worker_start(staging_slot,module,loaded_path_copy?loaded_path_copy:path)){
   free(loaded_path_copy);
   lp_dev_module_unload(&module);
   free(checkpoint);
+  host_hmr_free_drafts(drafts,draft_count);
   HMR_REFUSE("failed to create candidate worker thread");
  }
  free(loaded_path_copy);
@@ -1823,7 +2429,19 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   }
  }
  if(ready)ready=host_send_initialize(&next)&&!next.terminal&&
-  !host_has_native_views(&next.mirror)&&next.phase==LP_PHASE_IDLE&&next.readiness==LP_READY_ACCEPT_EXTERNAL;
+  next.phase==LP_PHASE_IDLE&&next.readiness==LP_READY_ACCEPT_EXTERNAL;
+ char stage_err[256]={};
+ MountedNativeHwnd *staged_native_hwnds=nullptr;
+ if(ready && draft_count>0){
+  ready=host_hmr_stage_drafts(&next,drafts,draft_count,stage_err,sizeof(stage_err));
+ }
+ if(ready){
+  ready=host_hmr_stage_native_views(app,&next.mirror,&staged_native_hwnds,stage_err,sizeof(stage_err));
+  if(ready){
+   next.native_hwnds=staged_native_hwnds;
+   next.native_hwnd_count=app->native_hwnd_count;
+  }
+ }
  LpScrollState *preserved_scrolls=nullptr;
  size_t preserved_scroll_count=0;
  if(ready){
@@ -1860,18 +2478,33 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   bool staging_faulted=(g_dev_workers[staging_slot]!=nullptr && g_dev_workers[staging_slot]->faulted);
   if(next.runtime_handle && !staging_faulted){cand_api->dispose(next.runtime_handle);cand_api->release(next.runtime_handle);}
   lpw_dev_worker_stop_and_unload(staging_slot);
+  free(staged_native_hwnds);
   free(preserved_scrolls);
+  host_hmr_free_drafts(drafts,draft_count);
   lp_mirror_free(&next.mirror);lp_native_frame_release(next.frame);lp_native_stylesheet_release(next.styles);
   for(size_t i=0;i<next.queued_effect_count;i++)lp_effect_req_free(&next.queued_effects[i]);free(next.queued_effects);
-  snprintf(error,cap,"candidate refused: %.400s",
-           staging_faulted?"staging worker died/timed out":(next.terminal_msg[0]?next.terminal_msg:"migration/init/frame/command admission"));
+  const char *why=staging_faulted?"staging worker died/timed out":(stage_err[0]?stage_err:(next.terminal_msg[0]?next.terminal_msg:"migration/init/frame/command admission"));
+  snprintf(error,cap,"candidate refused: %.400s",why);
   InterlockedExchange(&g_dev_admit_in_progress,0);
   return false;
  }
+ HostHmrWinEditSlotMap *slot_map=host_hmr_prepare_edit_slot_map(app,&next.mirror);
  host_cancel_generation_effects(app);
+ int64_t prev_focus_id=app->inter.focus_id;
  int64_t next_edit_node=app->edit_cursor_init
   ? host_hmr_resolve_node(&app->mirror,&next.mirror,app->edit_node_id)
   : -1;
+ size_t draft_cur_utf8=app->edit_cursor, draft_anc_utf8=app->edit_anchor;
+ bool has_draft_cursor=false;
+ for(size_t i=0;i<draft_count;i++){
+  if(drafts[i].target_id>=0 && (next_edit_node==drafts[i].target_id || drafts[i].focused)){
+   next_edit_node=drafts[i].target_id;
+   draft_cur_utf8=drafts[i].cursor_utf8;
+   draft_anc_utf8=drafts[i].anchor_utf8;
+   has_draft_cursor=true;
+   break;
+  }
+ }
  uint32_t old_handle=app->runtime_handle;LpViewMirror old_mirror=app->mirror;
  LpNativeFrame *old_frame=app->frame;LpNativeStylesheet *old_styles=app->styles;
  LpScrollState *old_scrolls=app->input_scrolls;
@@ -1882,22 +2515,33 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
  app->inter=next.inter;app->input_scrolls=preserved_scrolls;app->input_scroll_count=preserved_scroll_count;
  app->queued_effects=next.queued_effects;app->queued_effect_count=next.queued_effect_count;app->queued_effect_cap=next.queued_effect_cap;
  app->mouse_down=false;app->drag_candidate=false;app->pending_high_surrogate=0;app->smooth_on=false;
- for(size_t i=0;i<app->native_edit_count;i++){
-  int64_t mapped=host_hmr_resolve_node(&old_mirror,&app->mirror,app->native_edits[i].node_id);
-  if(mapped>=0){
-   for(size_t j=0;j<i;j++){
-    if(app->native_edits[j].node_id==mapped){ mapped=-1; break; }
-   }
+ if(staged_native_hwnds){
+  for(size_t i=0;i<app->native_hwnd_count;i++){
+   app->native_hwnds[i].node_id=staged_native_hwnds[i].node_id;
+   app->native_hwnds[i].props_generation=app->generation ^ 1u;
   }
-  app->native_edits[i].node_id=mapped;
+  free(staged_native_hwnds);
+ }
+ if(slot_map){
+  host_hmr_rebind_edit_slots(app,slot_map);
+ } else {
+  for(size_t i=0;i<app->native_edit_count;i++){
+   int64_t mapped=host_hmr_resolve_node(&old_mirror,&app->mirror,app->native_edits[i].node_id);
+   if(mapped>=0){
+    for(size_t j=0;j<i;j++){
+     if(app->native_edits[j].node_id==mapped){ mapped=-1; break; }
+    }
+   }
+   app->native_edits[i].node_id=mapped;
+  }
  }
  if(next_edit_node>=0){
   const LpMirrorNode *edit_mn=lp_mirror_get(&app->mirror,(uint32_t)next_edit_node);
   if(edit_mn&&edit_mn->kind==LP_NODE_INPUT){
    const char *val=edit_mn->value?edit_mn->value:"";
    app->edit_node_id=next_edit_node;
-   app->edit_cursor=host_hmr_clamp_utf8_offset(val,app->edit_cursor);
-   app->edit_anchor=host_hmr_clamp_utf8_offset(val,app->edit_anchor);
+   app->edit_cursor=host_hmr_clamp_utf8_offset(val,has_draft_cursor?draft_cur_utf8:app->edit_cursor);
+   app->edit_anchor=host_hmr_clamp_utf8_offset(val,has_draft_cursor?draft_anc_utf8:app->edit_anchor);
    app->edit_last_len=strlen(val);
    app->edit_cursor_init=true;
   } else {
@@ -1922,14 +2566,19 @@ static bool host_admit_module_styled(HostApp *app,const char *path,LpNativeStyle
   if(!app->terminal)host_relayout(app);
  }
  if(!app->terminal){
-  lpw_reconcile_native_edits(app);
-  if(!app->cfg.headless&&app->inter.focus_id>=0&&lpw_native_edit_is_mounted(app,app->inter.focus_id)){
-   lpw_native_edit_focus_node(app,app->inter.focus_id);
-  } else if(!app->cfg.headless&&app->hwnd){
-   HWND cur_focus=GetFocus();
-   if(!cur_focus || cur_focus!=app->hwnd) SetFocus(app->hwnd);
+  if(host_hmr_has_unmounted_native_views(app)){
+   host_relayout(app);
+  } else {
+   sync_native_hwnds(app);
+   lpw_reconcile_native_edits(app);
+  }
+  host_hmr_restore_win_edit_state(app,drafts,draft_count,slot_map);
+  if(app->inter.focus_id!=prev_focus_id){
+   lpw_uia_notify_focus(app);
   }
  }
+ free(slot_map);
+ host_hmr_free_drafts(drafts,draft_count);
  if(app->hwnd)InvalidateRect(app->hwnd,NULL,FALSE);
  InterlockedExchange(&g_dev_admit_in_progress,0);
  return true;

@@ -222,10 +222,12 @@ static void host_relayout(HostApp *app) {
     }
     app->layout_build_count++;
     app->dirty_flags &= ~(LPW_DIRTY_LAYOUT | LPW_DIRTY_SCROLL);
-    lpw_sync_window_title(app);
-    sync_native_hwnds(app);
-    lpw_reconcile_native_edits(app);
-    lpw_a11y_apply_focus_commands(app);
+    if (!app->dev_staging) {
+        lpw_sync_window_title(app);
+        sync_native_hwnds(app);
+        lpw_reconcile_native_edits(app);
+        lpw_a11y_apply_focus_commands(app);
+    }
 }
 
 static void lpw_sync_window_title(HostApp *app) {

@@ -334,7 +334,7 @@ internal final class LakeportUIClipHostView: UIView {
 
 @MainActor
 internal final class LakeportUITextField: UITextField {
-    let nodeId: UInt32
+    var nodeId: UInt32
     var isSyncing = false
     var compositionSeq: UInt32 = 0
     var activeComposition = false
@@ -362,7 +362,7 @@ internal final class LakeportUITextField: UITextField {
 
 @MainActor
 internal final class LakeportUITextView: UITextView {
-    let nodeId: UInt32
+    var nodeId: UInt32
     var isSyncing = false
     var compositionSeq: UInt32 = 0
     var activeComposition = false
@@ -402,7 +402,7 @@ internal final class LakeportUITextView: UITextView {
 
 @MainActor
 internal final class LakeportUIButton: UIButton {
-    let nodeId: UInt32
+    var nodeId: UInt32
     init(nodeId: UInt32) {
         self.nodeId = nodeId
         super.init(frame: .zero)
@@ -415,7 +415,7 @@ internal final class LakeportUIButton: UIButton {
 
 @MainActor
 internal final class LakeportUIScrollView: UIScrollView {
-    let nodeId: UInt32
+    var nodeId: UInt32
     var isSyncingOffset = false
     var allowsHorizontalScroll = false
     var allowsVerticalScroll = false
@@ -733,7 +733,7 @@ internal final class LakeportNSClipHostView: NSView {
 
 @MainActor
 internal protocol LakeportNSTextControl: AnyObject {
-    var nodeId: UInt32 { get }
+    var nodeId: UInt32 { get set }
     var isSyncing: Bool { get set }
     var compositionSeq: UInt32 { get set }
     var activeComposition: Bool { get set }
@@ -745,7 +745,7 @@ internal protocol LakeportNSTextControl: AnyObject {
 
 @MainActor
 internal final class LakeportNSTextField: NSTextField, LakeportNSTextControl {
-    let nodeId: UInt32
+    var nodeId: UInt32
     var isSyncing = false
     var compositionSeq: UInt32 = 0
     var activeComposition = false
@@ -771,7 +771,7 @@ internal final class LakeportNSTextField: NSTextField, LakeportNSTextControl {
 
 @MainActor
 internal final class LakeportNSSecureTextField: NSSecureTextField, LakeportNSTextControl {
-    let nodeId: UInt32
+    var nodeId: UInt32
     var isSyncing = false
     var compositionSeq: UInt32 = 0
     var activeComposition = false
@@ -797,7 +797,7 @@ internal final class LakeportNSSecureTextField: NSSecureTextField, LakeportNSTex
 
 @MainActor
 internal final class LakeportNSTextView: NSTextView, LakeportNSTextControl {
-    let nodeId: UInt32
+    var nodeId: UInt32
     var isSyncing = false
     var compositionSeq: UInt32 = 0
     var activeComposition = false
@@ -808,6 +808,7 @@ internal final class LakeportNSTextView: NSTextView, LakeportNSTextControl {
     var placeholderStringValue: String = ""
     var placeholderColor: NSColor = .placeholderTextColor
     var onFocusChanged: (@MainActor (Bool) -> Void)?
+    var onMarkedTextStateChanged: (@MainActor () -> Void)?
 
     init(nodeId: UInt32) {
         self.nodeId = nodeId
@@ -842,6 +843,27 @@ internal final class LakeportNSTextView: NSTextView, LakeportNSTextControl {
         return ok
     }
 
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onMarkedTextStateChanged?()
+    }
+
+    override func unmarkText() {
+        let hadMarked = hasMarkedText()
+        super.unmarkText()
+        if hadMarked && !hasMarkedText() {
+            onMarkedTextStateChanged?()
+        }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let hadMarked = hasMarkedText()
+        super.insertText(string, replacementRange: replacementRange)
+        if hadMarked && !hasMarkedText() {
+            onMarkedTextStateChanged?()
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !placeholderStringValue.isEmpty {
@@ -856,7 +878,7 @@ internal final class LakeportNSTextView: NSTextView, LakeportNSTextControl {
 
 @MainActor
 internal final class LakeportNSButton: NSButton {
-    let nodeId: UInt32
+    var nodeId: UInt32
     init(nodeId: UInt32) {
         self.nodeId = nodeId
         super.init(frame: .zero)

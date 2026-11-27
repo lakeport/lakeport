@@ -74,7 +74,7 @@ public final class AppleHmrCoordinator {
             return outcome
         }
 
-        if verified.manifest.kind == .module && session.hasActiveTextComposition {
+        if session.hasActiveTextComposition {
             // Supersede any older deferred staged dylib cleanly on disk.
             if let oldDeferred = deferredArtifact?.stagedModuleURL {
                 Self.removeStagedFile(oldDeferred)

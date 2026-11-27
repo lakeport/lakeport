@@ -5,9 +5,9 @@ import UIKit
 /// Optional native app context. It never serializes URL/token data into Lean or
 /// logs, and does not replace router or push handling. Lifecycle delivery is on
 /// main; owner registration/removal may originate on any native thread.
-public final class LakeportApplicationContext {
+public final class LakeportApplicationContext: @unchecked Sendable {
     public static let shared = LakeportApplicationContext()
-    public enum Kind {
+    public enum Kind: @unchecked Sendable {
         case launchURL(URL)
         case openURL(URL)
         case foreground
@@ -16,10 +16,13 @@ public final class LakeportApplicationContext {
         case sceneDisconnected(String)
         case overflow(Int)
     }
-    public struct Event {
+    public struct Event: @unchecked Sendable {
         public let epoch: UUID
         public let sequence: UInt64
         public let value: Kind
+    }
+    private struct UncheckedHandler: @unchecked Sendable {
+        let invoke: (Event) -> Void
     }
     public let epoch = UUID()
     private var sequence: UInt64 = 0
@@ -43,10 +46,12 @@ public final class LakeportApplicationContext {
     /// Call on main; an absent/inactive/unmounted host means unavailable.
     public func foregroundPresenter(for owner: LakeportOwnerScope) -> UIViewController? {
         precondition(Thread.isMainThread)
-        guard !owner.isClosed, UIApplication.shared.applicationState == .active,
-              let controller = mountedController, let window = controller.viewIfLoaded?.window else { return nil }
-        if let scene = window.windowScene, scene.activationState != .foregroundActive { return nil }
-        return controller
+        return MainActor.assumeIsolated {
+            guard !owner.isClosed, UIApplication.shared.applicationState == .active,
+                  let controller = mountedController, let window = controller.viewIfLoaded?.window else { return nil }
+            if let scene = window.windowScene, scene.activationState != .foregroundActive { return nil }
+            return controller
+        }
     }
     @discardableResult private func publish(_ value: Kind) -> Bool {
         precondition(Thread.isMainThread)
@@ -71,11 +76,20 @@ public final class LakeportApplicationContext {
     }
     public func didBecomeActive() { publish(.foreground) }
     public func didEnterBackground() { publish(.background) }
-    public func sceneConnected(_ scene: UIScene) { publish(.sceneConnected(scene.session.persistentIdentifier)) }
-    public func sceneDisconnected(_ scene: UIScene) { publish(.sceneDisconnected(scene.session.persistentIdentifier)) }
+    public func sceneConnected(_ scene: UIScene) {
+        precondition(Thread.isMainThread)
+        let pid = MainActor.assumeIsolated { scene.session.persistentIdentifier }
+        publish(.sceneConnected(pid))
+    }
+    public func sceneDisconnected(_ scene: UIScene) {
+        precondition(Thread.isMainThread)
+        let pid = MainActor.assumeIsolated { scene.session.persistentIdentifier }
+        publish(.sceneDisconnected(pid))
+    }
     public func sceneOpenURLs(_ contexts: Set<UIOpenURLContext>, launching: Bool = false) {
         precondition(Thread.isMainThread)
-        for context in contexts { receiveURL(context.url, launching: launching) }
+        let urls = MainActor.assumeIsolated { contexts.map(\.url) }
+        for url in urls { receiveURL(url, launching: launching) }
     }
     /// Each observer replays the bounded history, with epoch/sequence identities
     /// for caller deduplication and explicit overflow. No global first-listener wins.
@@ -83,20 +97,21 @@ public final class LakeportApplicationContext {
     /// disposal; this does not invent an owner for existing unscoped pluginInvoke.
     public func observe(owner: LakeportOwnerScope, receive: @escaping (Event) -> Void) -> () -> Void {
         let id = UUID()
+        let boxed = UncheckedHandler(invoke: receive)
         let token = owner.register { [weak self] in
             DispatchQueue.main.async { self?.listeners.removeValue(forKey: id) }
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, token.isActive else { return }
             guard self.listeners.count < 32 else {
-                if token.finish() { receive(Event(epoch: self.epoch, sequence: 0, value: .overflow(1))) }
+                if token.finish() { boxed.invoke(Event(epoch: self.epoch, sequence: 0, value: .overflow(1))) }
                 return
             }
-            self.listeners[id] = Listener(token: token, receive: receive)
+            self.listeners[id] = Listener(token: token, receive: boxed.invoke)
             let pending = self.queued
             let lost = self.dropped
-            if lost > 0 && token.isActive { receive(Event(epoch: self.epoch, sequence: 0, value: .overflow(lost))) }
-            for event in pending where token.isActive { receive(event) }
+            if lost > 0 && token.isActive { boxed.invoke(Event(epoch: self.epoch, sequence: 0, value: .overflow(lost))) }
+            for event in pending where token.isActive { boxed.invoke(event) }
         }
         return { [weak self] in
             token.unregister()

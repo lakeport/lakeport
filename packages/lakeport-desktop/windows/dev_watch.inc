@@ -59,15 +59,24 @@ static void host_dev_emit(HostApp *app,const char *event,uint32_t id,bool ok,con
  puts("]}");fflush(stdout);
 }
 static bool host_admit_stylesheet(HostApp *app,LpNativeStylesheet *styles,char *error,size_t cap){
- if(app->terminal||app->read_frame||app->native_hwnd_count||host_has_native_views(&app->mirror)){snprintf(error,cap,"stylesheet reader/native-view admission refused");return false;}
- HostApp next={};next.cfg=app->cfg;next.epoch=app->epoch;next.engine=app->engine;next.measurer=app->measurer;
+ if(app->terminal||app->read_frame){snprintf(error,cap,"stylesheet reader/terminal admission refused");return false;}
+ if(host_hmr_ime_active(app)){snprintf(error,cap,"HMR deferred: active IME composition in progress");return false;}
+ if(!host_hmr_validate_live_native_views(app,error,cap))return false;
+ HostApp next={};next.dev_staging=true;next.cfg=app->cfg;next.epoch=app->epoch;next.engine=app->engine;next.measurer=app->measurer;
  next.styles=styles;next.mirror=app->mirror;next.vp=app->vp;next.inter=app->inter;next.input_scrolls=app->input_scrolls;next.input_scroll_count=app->input_scroll_count;
+ next.native_hwnds=app->native_hwnds;next.native_hwnd_count=app->native_hwnd_count;
  host_relayout(&next);
  if(next.terminal||!next.frame||!lp_native_stylesheet_retain(styles)){
   lp_native_frame_release(next.frame);snprintf(error,cap,"stylesheet frame refused: %.180s",next.terminal_msg);return false;
  }
  auto *old_frame=app->frame;auto *old_styles=app->styles;app->frame=next.frame;app->styles=styles;
- lp_native_frame_release(old_frame);lp_native_stylesheet_release(old_styles);if(app->hwnd)InvalidateRect(app->hwnd,nullptr,FALSE);return true;
+ lp_native_frame_release(old_frame);lp_native_stylesheet_release(old_styles);
+ if(!app->cfg.headless&&app->hwnd){
+  sync_native_hwnds(app);
+  lpw_reconcile_native_edits(app);
+  InvalidateRect(app->hwnd,nullptr,FALSE);
+ }
+ return true;
 }
 static void host_dev_poll(HostApp *app){
  if(!app->cfg.dev_manifest)return;
