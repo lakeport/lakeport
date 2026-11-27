@@ -783,6 +783,7 @@ export async function renderRoute(factory, config, route, { log = () => {} } = {
       if (initialUrl === null)
         throw new SsgError('router', `${route}: the app reflects no typed router location (no LakeportRouter shell), so only "/" can be pre-rendered`);
       if (route !== initialUrl) {
+        client.activateDeferred?.(1);
         const n = session.navigate(route);
         navigated = true;
         if (n.class !== 'installed' || session.terminal) {

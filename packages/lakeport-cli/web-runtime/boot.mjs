@@ -841,8 +841,34 @@ export class LakeportSession {
   navigate(url) {
     const id = this.config.router?.navigateId ?? NAVIGATE_ID;
     const path = String(url ?? '/');
+    if (!this.splitStartup || this.splitStartup.isDeferredLoaded?.()) {
+      this.client.activateDeferred?.(1);
+    }
     const r = this.send({ type: 'named', messageId: id, bytes: this.messages.encodeNavigate(path) });
     return r;
+  }
+
+  async ensureRouteReady(url) {
+    const path = String(url ?? '/');
+    if (this.splitStartup?.loadingMode === 'progressive-deferred' &&
+        this.splitStartup.routeRequiresDeferred?.(path) &&
+        !this.splitStartup.isDeferredLoaded?.()) {
+      if (this.hydrationScheduler) {
+        await this.hydrationScheduler.ensureDeferredLoaded(`route:${path}`);
+      } else {
+        await this.splitStartup.loadDeferredChunk({ reason: `route:${path}` });
+      }
+    }
+    if (!this.splitStartup || this.splitStartup.isDeferredLoaded?.()) {
+      this.client.activateDeferred?.(1);
+    }
+  }
+
+  async navigateAsync(url) {
+    const path = String(url ?? '/');
+    await this.ensureRouteReady(path);
+    if (this.terminal || this.#disposed) return { class: 'terminal', terminal: this.terminal };
+    return this.navigate(path);
   }
 
   back() {
@@ -1290,8 +1316,18 @@ export class LakeportSession {
     if (navCmd) {
       this.#scheduleTask(() => {
         if (this.terminal || this.#disposed) return;
-        if (navCmd.kind === 'back') this.#safe(() => this.back());
-        else this.#safe(() => this.navigate(navCmd.url));
+        if (navCmd.kind === 'back') {
+          this.#safe(() => this.back());
+        } else if (this.splitStartup?.loadingMode === 'progressive-deferred' &&
+            this.splitStartup.routeRequiresDeferred?.(navCmd.url) &&
+            !this.splitStartup.isDeferredLoaded?.()) {
+          this.navigateAsync(navCmd.url).catch(e => {
+            this.#stop(`deferred:${e?.message ?? e}`);
+            this.#changed();
+          });
+        } else {
+          this.#safe(() => this.navigate(navCmd.url));
+        }
       }, 0);
       return;
     }
@@ -2520,6 +2556,11 @@ export async function mount(options = {}) {
     if (routed && managesHistory) {
       const initUrl = ssgRoute === null ? browserUrl() : ssgInitialUrl(ssgRoute, rawBrowserUrl());
       if (initUrl && initUrl !== '/' && initUrl !== session.currentUrl()) {
+        await raceAbort(session.ensureRouteReady(initUrl));
+        if (cancelKind || mountController?.signal?.aborted) {
+          cleanupSession(cancelKind === 'superseded' ? 'remount' : cancelKind);
+          return null;
+        }
         syncingPop = true;
         try { session.navigate(initUrl); } finally { syncingPop = false; }
       }
@@ -2537,6 +2578,18 @@ export async function mount(options = {}) {
         if (session.terminal) return;
         const nextUrl = browserUrl() || '/';
         lastSyncedUrl = nextUrl;
+        if (splitStartup?.loadingMode === 'progressive-deferred' &&
+            splitStartup.routeRequiresDeferred?.(nextUrl) &&
+            !splitStartup.isDeferredLoaded?.()) {
+          session.ensureRouteReady(nextUrl).then(() => {
+            if (session.terminal || session.disposed) return;
+            syncingPop = true;
+            try { session.navigate(nextUrl); } finally { syncingPop = false; }
+          }, err => {
+            if (!session.terminal && !session.disposed) fail(err);
+          });
+          return;
+        }
         syncingPop = true;
         try { session.navigate(nextUrl); } finally { syncingPop = false; }
       };

@@ -53,6 +53,7 @@ export function admitSplitManifest(value, base) {
   requireThat(new Set([core.url, secondary.url, mapUrl]).size === 3, 'duplicate artifact URL');
   requireThat(Array.isArray(value.routes) && value.routes.length > 0, 'missing routes');
   const routes = new Set();
+  const deferredRoutes = [];
   for (const route of value.routes) {
     requireThat(object(route) && typeof route.route === 'string' && route.route.startsWith('/') &&
       !routes.has(route.route) && typeof route.static_only === 'boolean' && Array.isArray(route.chunks),
@@ -62,9 +63,13 @@ export function admitSplitManifest(value, base) {
       route.chunks.every(x => x === 'core' || x === 'deferred') &&
       (route.static_only ? route.chunks.length === 0 : route.chunks.includes('core')),
     'invalid route chunk references');
+    if (!route.static_only && route.chunks.includes('deferred')) {
+      deferredRoutes.push(route.route);
+    }
   }
   return Object.freeze({core, secondary, mapUrl, mapSha256: deferred.placeholder_map_sha256,
-    placeholderCount: deferred.placeholder_count, loadingMode});
+    placeholderCount: deferred.placeholder_count, loadingMode,
+    deferredRoutes: Object.freeze(deferredRoutes)});
 }
 export function parsePlaceholderMap(text, count) {
   requireThat(typeof text === 'string' && text.endsWith('\n'), 'truncated placeholder map');
@@ -422,12 +427,24 @@ export async function prepareSplitStartup(descriptor, options = {}) {
     requireThat(path === 'app_lp2.wasm', 'undeclared split factory resource');
     return plan.core.url;
   };
+  const normalizeRoutePath = rawUrl => {
+    const raw = String(rawUrl ?? '/').split(/[?#]/, 1)[0] || '/';
+    let p = raw.endsWith('/index.html') ? raw.slice(0, -'index.html'.length) : raw;
+    if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+    return p || '/';
+  };
+  const routeRequiresDeferred = rawUrl => {
+    const p = normalizeRoutePath(rawUrl);
+    return plan.deferredRoutes.some(r => r === '/' ? p === '/' : (p === r || p.startsWith(r + '/')));
+  };
   return Object.freeze({
     factory: imported.default,
     streamingHook,
     locateFile,
     loadingMode: isProgressiveDescriptor ? PROGRESSIVE_MODE : 'verified-eager-split',
     manifestSha256: pin.sha256,
+    deferredRoutes: plan.deferredRoutes,
+    routeRequiresDeferred,
     loadDeferredChunk: streamingHook.loadDeferredChunk,
     isDeferredLoaded: () => streamingHook.deferredLoaded,
   });

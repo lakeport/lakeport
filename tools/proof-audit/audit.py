@@ -82,8 +82,11 @@ REQUIRED_SPLIT_GUARD_SUBJECTS = (
     "LakeportCli.WasmSplit.admitSplitOutcome_auto",
     "LakeportCli.WasmSplit.makeSplitStartupDescriptor_rejects_bad_digest",
     "LakeportCli.WasmSplit.makeSplitStartupDescriptorForMode_rejects_bad_digest",
+    "LakeportCli.WasmSplit.admitSplitPlan_sound_roots_covered",
     "LakeportCli.WasmSplit.admitSplitPlan_sound_disjoint",
     "LakeportCli.WasmSplit.admitSplitPlan_sound_init_closed",
+    "LakeportCli.WasmSplit.admitSplitPlan_sound_indirect_closed",
+    "LakeportCli.WasmSplit.admitSplitPlan_sound_no_deferred_reachable",
     "LakeportCli.WasmSplit.admitSplitPlan_sound_placeholder_safe",
 )
 INITIALIZER_MODULES = (

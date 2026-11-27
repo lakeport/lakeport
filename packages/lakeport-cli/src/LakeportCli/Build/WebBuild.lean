@@ -614,6 +614,52 @@ private def emitStaticWebEdgeFiles (dist : System.FilePath) (webCfg : WebConfig)
       IO.FS.writeFile ignorePath
         "*.gz\n*.br\n/asset-manifest.json\n/bundle.lpcss\n/ssg-manifest.json\n"
 
+/-- Web-only deferred route activation shim. Bridges `LP_ROOT_CREATE` / `LP_ROOT_STEP` without
+    modifying `packages/lakeport-web/host/lakeport_runtime.c` and keeps `lakeport_activate_deferred`
+    out of `lp_dispatch`'s static call/table closure until `lp_activate_deferred` is invoked after
+    verified `chunk-deferred.wasm` instantiation. -/
+private def lpWebDeferredShimC : String :=
+  "#include <stdint.h>\n" ++
+  "#include <lean/lean.h>\n" ++
+  "#ifdef __EMSCRIPTEN__\n" ++
+  "#include <emscripten/emscripten.h>\n" ++
+  "#define LP_WEB_DEFERRED_EXPORT EMSCRIPTEN_KEEPALIVE\n" ++
+  "#else\n" ++
+  "#define LP_WEB_DEFERRED_EXPORT\n" ++
+  "#endif\n\n" ++
+  "lean_object *lakeport_create(lean_object *unit);\n" ++
+  "lean_object *lakeport_step(lean_object *ctx, lean_object *req, uint32_t publicCap, uint32_t heldCap);\n" ++
+  "#if defined(__GNUC__) || defined(__clang__)\n" ++
+  "extern lean_object *lakeport_activate_deferred(lean_object *ctx, uint32_t routeTag) __attribute__((weak));\n" ++
+  "#endif\n\n" ++
+  "static lean_object *(* volatile g_lp_deferred_activator)(lean_object *, uint32_t) = 0;\n" ++
+  "static uint32_t g_lp_deferred_tag = 0;\n\n" ++
+  "lean_object *lp_web_root_create(lean_object *unit);\n" ++
+  "lean_object *lp_web_root_step(lean_object *ctx, lean_object *req, uint32_t publicCap, uint32_t heldCap);\n" ++
+  "int32_t lp_activate_deferred(uint32_t routeTag);\n\n" ++
+  "lean_object *lp_web_root_create(lean_object *unit) {\n" ++
+  "  return lakeport_create(unit);\n" ++
+  "}\n\n" ++
+  "lean_object *lp_web_root_step(lean_object *ctx, lean_object *req, uint32_t publicCap, uint32_t heldCap) {\n" ++
+  "  if (g_lp_deferred_activator != 0) {\n" ++
+  "    lean_object *(*fn)(lean_object *, uint32_t) = g_lp_deferred_activator;\n" ++
+  "    g_lp_deferred_activator = 0;\n" ++
+  "    ctx = fn(ctx, g_lp_deferred_tag);\n" ++
+  "  }\n" ++
+  "  return lakeport_step(ctx, req, publicCap, heldCap);\n" ++
+  "}\n\n" ++
+  "LP_WEB_DEFERRED_EXPORT int32_t lp_activate_deferred(uint32_t routeTag) {\n" ++
+  "#if defined(__GNUC__) || defined(__clang__)\n" ++
+  "  if (lakeport_activate_deferred != 0) {\n" ++
+  "    g_lp_deferred_tag = routeTag;\n" ++
+  "    g_lp_deferred_activator = lakeport_activate_deferred;\n" ++
+  "    return 1;\n" ++
+  "  }\n" ++
+  "#endif\n" ++
+  "  (void)routeTag;\n" ++
+  "  return 0;\n" ++
+  "}\n"
+
 /-- Only compiler-owned split file names are retired between local builds. -/
 private def generatedSplitArtifactName (name : String) : Bool := Id.run do
   let bare := if name.endsWith ".gz" then strTake name (name.length - 3)
@@ -675,12 +721,23 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let strict := (← Toolchain.strictShimFlags).map fun f =>
       if f == "-O3" then (if release then "-Oz" else "-O1") else f
     let hostFlags := strict ++ (if release && lto then #["-flto"] else #[])
-    let shimFl := hostFlags ++ #["-I", Toolchain.hostDir.toString, rootFlag]
+    let shimFl := hostFlags ++ #["-I", Toolchain.hostDir.toString, rootFlag,
+      "-DLP_ROOT_CREATE=lp_web_root_create", "-DLP_ROOT_STEP=lp_web_root_step"]
+    let deferredShimSrc := stNat.buildDir / "w32" / "lp_web_deferred_shim.c"
+    IO.FS.createDirAll (stNat.buildDir / "w32")
+    let writeDeferredShim ←
+      if ← deferredShimSrc.pathExists then
+        pure ((← IO.FS.readFile deferredShimSrc) != lpWebDeferredShimC)
+      else
+        pure true
+    if writeDeferredShim then
+      IO.FS.writeFile deferredShimSrc lpWebDeferredShimC
     let jobs : Array WasmCache.FastObjJob := ((linkMods.map fun name =>
         ({ name, src := stNat.buildDir / "w32" / (name ++ ".w32.c"), flags := fl } : WasmCache.FastObjJob))).push
       { name := "lakeport_runtime", src := Toolchain.shimPath, flags := shimFl }
     let commonHost := Toolchain.repoDir / "packages/lakeport-host/native"
     let jobs := jobs ++ #[
+      { name := "lp_web_deferred_shim", src := deferredShimSrc, flags := fl },
       { name := "canonical_wire", src := Toolchain.repoDir / "packages/lakeport-desktop/linux/lp2_wire_native.c", flags := hostFlags },
       { name := "canonical_web_host", src := commonHost / "web_host.c", flags := hostFlags },
       { name := "canonical_web_codec", src := commonHost / "web_codec.c", flags := hostFlags },
@@ -751,7 +808,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   if release then
     let optOut := wasmDir / "app_lp2.opt.wasm"
     let optArgs := #["-Oz"] ++ Toolchain.wasmOptFeatureFlags ++
-      #["--strip-debug", "--strip-producers", outWasm.toString, "-o", optOut.toString]
+      #[s!"--symbolmap={symMoved}", "--strip-debug", "--strip-producers", outWasm.toString, "-o", optOut.toString]
     let (optCmd, optFull) := Toolchain.lockedArgv Toolchain.wasmOptBin.toString optArgs 1800
     let optEnv ← Toolchain.buildEnv
     let ot0 ← Ffi.nowMs
@@ -964,6 +1021,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     deferredModules := webCfg.deferredModules
     deferredRoutes := webCfg.deferredRoutes
     verifyWithNode := true
+    hostEpoch := lk.hostEpoch
   }
   let (hydrationManifestPath, hydrationManifestJson) ← match ← WasmSplit.emitHydrationManifest dist stNat.app.name mode release linkMods stNat.deps hydRoutes (some symMoved) splitOpts (contentAddressed := true) with
     | .ok result => pure result

@@ -64,9 +64,9 @@ function resolve(module, heapOption) {
     if (typeof f !== 'function') throw new RuntimeError('MissingExport', { export: name, message: `missing export ${name}` });
     fn[name] = f;
   }
-  // Optional extension keeps old ABI-5 modules loadable; absence refuses HMR.
-  for (const name of ['lp_hmr_save','lp_hmr_restore']) {
-    const f = module[`_${name}`] ?? module[name] ?? exportsObj?.[name];
+  // Optional extensions keep old ABI-5 modules loadable; absence refuses HMR / no-ops deferred activation.
+  for (const name of ['lp_hmr_save', 'lp_hmr_restore', 'lp_activate_deferred']) {
+    const f = module[`_${name}`] ?? module[name] ?? exportsObj?.[name] ?? exportsObj?.[`_${name}`];
     if (typeof f === 'function') fn[name] = f;
   }
   let heap = heapOption;
@@ -98,8 +98,8 @@ export function attachRuntime(module, { requireProvisionalCaps = false, expected
   if (expectedPtrBytes !== null && ptrBytes !== expectedPtrBytes) throw new RuntimeError('PtrBytesMismatch', { ptrBytes });
   const handle = fn.lp_open() >>> 0;
   if (!handle) throw new RuntimeError('OpenFailed');
-  const global = new Set(['lp_open','lp_glue_abi','lp_wire_schema','lp_ptr_bytes','lp_min_public_cap']);
-  for (const name of [...FUNCTIONS, 'lp_hmr_save', 'lp_hmr_restore']) if (!global.has(name) && fn[name]) {
+  const global = new Set(['lp_open','lp_glue_abi','lp_wire_schema','lp_ptr_bytes','lp_min_public_cap','lp_activate_deferred']);
+  for (const name of [...FUNCTIONS, 'lp_hmr_save', 'lp_hmr_restore', 'lp_activate_deferred']) if (!global.has(name) && fn[name]) {
     const raw = fn[name]; fn[name] = (...args) => raw(handle, ...args);
   }
   const reserveStatus = fn.lp_reserve(65536, 1048576, 1048576);
@@ -215,6 +215,10 @@ export class RuntimeClient {
     } finally { this.busy = false; }
   }
   release() { return this.fn.lp_release(); }
+  activateDeferred(routeTag = 1) {
+    if (this.fault || typeof this.fn.lp_activate_deferred !== 'function') return 0;
+    return this.fn.lp_activate_deferred(routeTag >>> 0) | 0;
+  }
   lifecycle() {
     const value = this.fn.lp_lifecycle() >>> 0;
     return value;
