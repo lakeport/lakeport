@@ -308,10 +308,18 @@ def _kill_owned_pgid(proc: subprocess.Popen[Any], pgid: int) -> None:
     """Terminate only our own un-reaped child's process group before reaping."""
     # The leader may have exited while descendants remain in our new group.
     # Call only for the group created by this invocation, never an ambient PID.
+    killpg_perm_err: PermissionError | None = None
     try:
         os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError as exc:
+        # On Darwin (XNU killpg1), signaling an owned session-leader process
+        # group whose only remaining members are un-reaped zombies raises EPERM
+        # instead of ESRCH. Reap our leader first, then verify the group is gone.
+        if sys.platform != "darwin":
+            raise
+        killpg_perm_err = exc
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
@@ -320,6 +328,8 @@ def _kill_owned_pgid(proc: subprocess.Popen[Any], pgid: int) -> None:
         except ProcessLookupError:
             pass
         proc.wait()
+    if killpg_perm_err is not None and read_pgid_rss_mib(pgid) > 0:
+        raise killpg_perm_err
 
 
 def run_bounded_child(
@@ -405,6 +415,7 @@ def run_bounded_child(
                 start_new_session=True, cwd=str(cwd) if cwd is not None else None, env=env,
             )
             pgid = proc.pid
+            zero_rss_streak = 0
             while True:
                 rss = read_pgid_rss_mib(pgid)
                 rc = proc.poll()
@@ -419,14 +430,24 @@ def run_bounded_child(
                     else:
                         cleanup_attempted = True  # Group was observed gone.
                     break
-                if rss <= 0:
-                    raise VerificationError("Process-group RSS unavailable while child is running")
                 elapsed = time.monotonic() - t0
+                if elapsed > walltime_sec:
+                    killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
+                    cleanup_owned_group()
+                    break
+                if rss <= 0:
+                    # On Darwin (XNU), a child briefly reports rss=0 in `ps -g`
+                    # during initial posix_spawn page-in or during exit1() VM-map
+                    # teardown milliseconds before wait4(WNOHANG) observes SZOMB.
+                    # Allow a bounded 3-sample grace (~60ms) before failing closed.
+                    zero_rss_streak += 1
+                    if zero_rss_streak > 3:
+                        raise VerificationError("Process-group RSS unavailable while child is running")
+                    time.sleep(min(poll_interval_sec, 0.02))
+                    continue
+                zero_rss_streak = 0
                 if rss > rss_limit_mib:
                     killed_reason = f"Process-group RSS limit exceeded: {rss:.1f} MiB > {rss_limit_mib:.1f} MiB"
-                elif elapsed > walltime_sec:
-                    killed_reason = f"Walltime exceeded: {elapsed:.1f}s > {walltime_sec:.1f}s"
-                if killed_reason:
                     cleanup_owned_group()
                     break
                 time.sleep(poll_interval_sec)

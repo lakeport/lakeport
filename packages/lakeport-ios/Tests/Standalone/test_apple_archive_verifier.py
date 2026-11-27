@@ -435,6 +435,38 @@ class AppleArchiveVerifierTests(unittest.TestCase):
         self.assertIsNotNone(children[0].returncode)
         self.assertNotEqual(children[0].returncode, 0)
 
+    def test_darwin_transient_zero_rss_grace_and_persistent_zero_refusal(self) -> None:
+        from unittest.mock import patch
+
+        # 1. Transient zero RSS during posix_spawn / XNU exit1() VM teardown resolves cleanly
+        samples = iter([0.0, 0.0, 12.5, 0.0])
+        with patch.object(av, "read_pgid_rss_mib", side_effect=lambda _pgid: next(samples, 0.0)):
+            stats = av.run_bounded_child([sys.executable, "-c", "pass"], spool_dir=self.tmp)
+        self.assertEqual(stats["rc"], 0)
+
+        # 2. Persistent zero RSS while child remains alive still fails closed and kills child
+        with patch.object(av, "read_pgid_rss_mib", return_value=0.0):
+            with self.assertRaisesRegex(av.VerificationError, "Process-group RSS unavailable while child is running"):
+                av.run_bounded_child([sys.executable, "-c", "import time; time.sleep(30)"], spool_dir=self.tmp)
+
+        # 3. Darwin zombie session-leader EPERM on killpg reaps zombie cleanly if group is gone,
+        #    but re-raises PermissionError if live RSS remains in the group.
+        dummy = av.subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        with patch.object(av, "sys") as mock_sys, patch.object(
+            av.os, "killpg", side_effect=PermissionError(1, "Operation not permitted")
+        ), patch.object(av, "read_pgid_rss_mib", return_value=0.0):
+            mock_sys.platform = "darwin"
+            av._kill_owned_pgid(dummy, dummy.pid)
+        self.assertEqual(dummy.returncode, 0)
+
+        dummy2 = av.subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        with patch.object(av, "sys") as mock_sys, patch.object(
+            av.os, "killpg", side_effect=PermissionError(1, "Operation not permitted")
+        ), patch.object(av, "read_pgid_rss_mib", return_value=8.0):
+            mock_sys.platform = "darwin"
+            with self.assertRaises(PermissionError):
+                av._kill_owned_pgid(dummy2, dummy2.pid)
+
     def test_exited_leader_with_live_descendant_is_refused_and_cleaned(self) -> None:
         from unittest.mock import patch
         import signal
