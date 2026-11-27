@@ -72,3 +72,38 @@ client-server combinations. Keep all executable trust dependencies visible.
 Harbor Chat's shared package is [here](../examples/lakeport-chat/shared/README.md).
 Its Cloudflare adapter and runtime instructions are
 [here](../examples/lakeport-chat/cloudflare-worker/README.md).
+
+## Web SQLite Wasm 1.0 scope
+
+Bundled Web SQLite Wasm is **out of scope for Lakeport 1.0**. Lakeport refuses to
+ship unverified or opaque third-party Wasm blobs by default, and browser SQLite
+durability, WAL semantics and locking depend on Dedicated Worker + Origin Private
+File System (OPFS) deployment constraints rather than a universal browser runtime
+guarantee.
+
+On Web, [`lakeport-plugin-storage`](../packages/lakeport-plugin-storage/src/LakeportStorage/Sqlite.lean)
+([`storage.mjs`](../packages/lakeport-plugin-storage/native/web/storage.mjs)) fails
+closed when no audited `lakeport.sqlite.wasm-driver/2` provider is explicitly
+registered:
+
+- `sqlite.capabilities.v1` and `sqlite.capabilities.v2` report `available: false`,
+  `backend: "unavailable"`, and `unavailabilityReason: "no_wasm_sqlite_driver"`.
+- `sqlite.open.*`, `sqlite.query.*`, `sqlite.exec.*`, `sqlite.transaction.*` and
+  `sqlite.migrate.*` reject deterministically with typed `UNAVAILABLE` (`4`), and
+  hosts without a registered storage adapter reject with typed
+  `UNSUPPORTED_PLATFORM` (`0`). Zero silent `localStorage`, `IndexedDB`, or
+  in-memory SQLite emulation is permitted.
+
+For Lakeport 1.0 web applications:
+
+1. **Client-local key/value state:** use `LakeportStorage.SecureKV` (`SubtleCrypto`
+   AES-256-GCM + `IndexedDB`, advertising `securityLevel: "webSubtleCryptoIndexedDB"`
+   and `hardwareBacked: false`) or explicit browser KV/Web Storage APIs.
+2. **Relational / transactional SQLite:** run SQLite on the backend or edge worker
+   behind shared, versioned Lean wire contracts.
+3. **Forward-compatible plugin contract:** retain the typed `LakeportStorage.Sqlite`
+   interface and frontend-before-backend capability negotiation (`sqlite.capabilities.v2`
+   checked on startup/reconnect, feature controls hidden or explained when
+   `available == false`, and command paths guarded) so future audited Web SQLite
+   Wasm support or application-supplied drivers can be enabled without breaking
+   installed clients.

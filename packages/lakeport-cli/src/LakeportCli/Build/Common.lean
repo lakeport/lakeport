@@ -110,6 +110,7 @@ structure BuildCliOptions where
   distribute : Bool := false
   modeOpt : Option String := none
   splitOpt : Option Bool := none
+  packageFormat : Option String := none
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -117,6 +118,19 @@ inductive BuildCliParseResult where
   | ok (opts : BuildCliOptions)
   | err (msg : String)
   deriving Repr, Inhabited, BEq
+
+def supportedPackageFormats : Array String := #[
+  "deb", "tarball", "appdir", "dmg", "ipa", "msix", "aab"
+]
+
+def expectedTargetForPackageFormat (fmt : String) : Option String :=
+  match fmt with
+  | "deb" | "tarball" | "appdir" => some "linux"
+  | "dmg" => some "macos"
+  | "ipa" => some "ios"
+  | "msix" => some "windows"
+  | "aab" => some "android"
+  | _ => none
 
 /-- Parse `lakeport build` CLI arguments, enforcing `--distribute` (verified distribution intent, implies `--release`)
     separately from `--release` (local/dev-release optimization). -/
@@ -129,6 +143,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut distribute := false
   let mut modeOpt : Option String := none
   let mut splitOpt : Option Bool := none
+  let mut packageFormat : Option String := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -140,6 +155,11 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     | "--diagnostics-json" :: v :: tl =>
       diagJson := some v
       rest := tl
+    | "--package" :: v :: tl =>
+      packageFormat := some v.toLower
+      rest := tl
+    | ["--package"] =>
+      return .err "lakeport build: missing value for --package (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
     | "--release" :: tl =>
       release := true
       rest := tl
@@ -168,6 +188,9 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--diagnostics-json=" then
         diagJson := some (strDrop hd 19)
         rest := tl
+      else if hd.startsWith "--package=" then
+        packageFormat := some (strDrop hd 10).toLower
+        rest := tl
       else if hd.startsWith "-" then
         return .err s!"lakeport build: unknown option '{hd}'"
       else if targetOpt.isNone then
@@ -190,6 +213,13 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
   if splitOpt.isSome && target != "web" then
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
+  if let some fmt := packageFormat then
+    match expectedTargetForPackageFormat fmt with
+    | none =>
+      return .err s!"lakeport build: unsupported --package format '{fmt}' (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
+    | some wantTarget =>
+      if wantTarget != target then
+        return .err s!"lakeport build: --package {fmt} applies only to target '{wantTarget}' (got '{target}')"
   return .ok {
     target
     projectDir := proj
@@ -199,6 +229,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     distribute
     modeOpt
     splitOpt
+    packageFormat
   }
 
 structure BuildResult where
@@ -229,6 +260,9 @@ structure BuildResult where
   linuxBinPath : Option System.FilePath := none
   windowsExePath : Option System.FilePath := none
   windowsExeBytes : Nat := 0
+  packageFormat : Option String := none
+  packageArtifactPath : Option System.FilePath := none
+  packageArtifactBytes : Nat := 0
   nativeDir : Option System.FilePath := none
   nativeSourcesCount : Nat := 0
   tailwindActive : Bool := false

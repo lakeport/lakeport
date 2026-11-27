@@ -63,6 +63,7 @@ $Modules = @(
   "WasmSplit",
   "Doctor",
   "Setup",
+  "SelfUpdate",
   "CssParser",
   "LpCss",
   "Utilities",

@@ -30,6 +30,7 @@ structure IosBuildSpec where
   provisioningProfile : Option System.FilePath := none
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
+  packageFormat : Option String := none
   deriving Repr, Inhabited
 
 
@@ -677,8 +678,38 @@ def validateDistribution (spec : IosBuildSpec) : IO (Option (String × System.Fi
     throw <| IO.userError s!"iOS --distribute provisioning profile does not exist: {profilePath}; refusing ad-hoc fallback"
   return some (identity, profilePath)
 
+/-- Fail-closed validator for iOS `--package` formats (`app` vs `ipa`).
+    Refuses unverified `.ipa` stub emission when Apple `xcodebuild` or verified iOS signing credentials are absent. -/
+def validateIosPackageFormat (spec : IosBuildSpec) : IO Unit := do
+  match spec.packageFormat with
+  | none | some "app" => pure ()
+  | some "ipa" =>
+    if spec.distribute then
+      let _ ← validateDistribution spec
+    let osRes ← try IO.Process.output { cmd := "uname", args := #["-s"] }
+      catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+    let isDarwin := strTrim osRes.stdout == "Darwin"
+    let hasLocalXcodebuild ← if isDarwin then do
+      let r ← try IO.Process.output { cmd := "sh", args := #["-c", "command -v xcodebuild >/dev/null 2>&1"] }
+        catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+      pure (r.exitCode == 0)
+    else pure false
+    let remoteOpt := (← IO.getEnv "LAKEPORT_APPLE_REMOTE").map strTrim |>.filter (!·.isEmpty)
+    if !hasLocalXcodebuild && remoteOpt.isNone then
+      throw <| IO.userError (
+        "iOS --package ipa requires Apple 'xcodebuild' on macOS " ++
+        "(local 'xcodebuild' not found and LAKEPORT_APPLE_REMOTE is not configured) " ++
+        "plus verified iOS signing credentials; refusing unverified IPA stub emission.")
+    let _ ← validateDistribution { spec with distribute := true }
+    throw <| IO.userError (
+      "iOS --package ipa device archive export via 'xcodebuild -exportArchive' is not yet enabled in the simulator packager; " ++
+      "refusing unverified IPA output.")
+  | some other =>
+    throw <| IO.userError s!"iOS packager does not support --package '{other}' (expected app|ipa)"
+
 /-- Pure Lean iOS Simulator `.app` packager targeting the modern ABI5/schema3/NativeFrame Apple runtime (zero Python, zero retired lp2i/legacy UIKit). -/
 def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
+  validateIosPackageFormat spec
   if spec.generatedCDir.isNone then
     throw <| IO.userError "application packaging requires generatedCDir from lakeport build; fixture roots are not application builds"
   let verifiedSigning? ← validateDistribution spec
