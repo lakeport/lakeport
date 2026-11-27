@@ -2829,6 +2829,132 @@ private def testDistributeIntentSeparation (workRoot : System.FilePath) : IO Uni
     assertEq cfg.distribution.desktop.linuxSigner (some "gpg:KEY") "parsed desktop linuxSigner"
     assertEq cfg.distribution.desktop.windowsCertificate (some "keys/win.pfx") "parsed desktop windowsCertificate"
 
+/-- Verify the stat-validated `Ffi.sha256File` in-process cache, racy-clean settle guard,
+    symlink/rename/same-length-in-place invalidation, and fail-closed `Toolchain.checkPins`
+    tamper detection. -/
+private def testSha256StatCacheAndPinTamper (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "sha256-stat-cache"
+  removeDirIfExists dir
+  IO.FS.createDirAll dir
+
+  let target := dir / "pinned.bin"
+  let contentA := "alpha-0123456789"
+  let contentB := "bravo-9876543210" -- exact same byte length (16 bytes)
+  let contentC := "charl-1122334455" -- exact same byte length (16 bytes)
+  assertEq contentA.toUTF8.size contentB.toUTF8.size "same byte length A vs B"
+  assertEq contentA.toUTF8.size contentC.toUTF8.size "same byte length A vs C"
+
+  IO.FS.writeFile target contentA
+  -- Wait past the 20ms coarse-clock settle guard so `target` becomes eligible for stat-caching.
+  IO.sleep 35
+  Ffi.sha256CacheClear
+  let h0 ← Ffi.sha256CacheHits
+  let m0 ← Ffi.sha256CacheMisses
+  assertEq h0 0 "cache clear resets hits to 0"
+  assertEq m0 0 "cache clear resets misses to 0"
+
+  let sigA ← Ffi.fileStatSig target.toString
+  assertCond (!sigA.isEmpty) "fileStatSig non-empty for existing regular file"
+
+  -- 1. First read computes full SHA-256 (miss = 1, hit = 0) and populates stat-keyed cache.
+  let shaA1 ← Ffi.sha256File target.toString
+  assertEq shaA1 (Ffi.sha256Str contentA) "cold sha256File matches contentA"
+  assertEq (← Ffi.sha256CacheHits) 0 "first read records 0 hits"
+  assertEq (← Ffi.sha256CacheMisses) 1 "first read records 1 miss"
+
+  -- 2. Repeated reads on unchanged file return identical SHA-256 via stat-validated cache hits.
+  let shaA2 ← Ffi.sha256File target.toString
+  let shaA3 ← Ffi.sha256File target.toString
+  assertEq shaA2 shaA1 "cached hit #1 returns identical SHA-256"
+  assertEq shaA3 shaA1 "cached hit #2 returns identical SHA-256"
+  assertEq (← Ffi.sha256CacheHits) 2 "two unchanged reads increment hits to 2"
+  assertEq (← Ffi.sha256CacheMisses) 1 "unchanged reads keep misses at 1"
+
+  -- 3. Toolchain.checkPins succeeds via cache hit on valid pinned file.
+  let validPins := #[(target.toString, shaA1)]
+  let checkedValid ← Toolchain.checkPins validPins "test-pin"
+  assertEq checkedValid validPins "checkPins succeeds on cached unchanged file"
+  assertEq (← Ffi.sha256CacheHits) 3 "checkPins uses stat-validated cache hit"
+
+  -- 4. Modifying file content in-place (even exact same 16-byte length!) IMMEDIATELY invalidates
+  --    cache, returns new SHA-256, and triggers fail-closed checkPins failure on tampering.
+  IO.FS.writeFile target contentB
+  let sigB ← Ffi.fileStatSig target.toString
+  assertCond (sigB != sigA) "in-place modification changes fileStatSig"
+  let tamperDetectedInPlace ← try
+    let _ ← Toolchain.checkPins validPins "test-pin"
+    pure false
+  catch e =>
+    pure (containsSub e.toString "pin mismatch")
+  assertCond tamperDetectedInPlace "checkPins immediately fails closed on same-length in-place tampering"
+  assertEq (← Ffi.sha256CacheHits) 3 "tampered file does NOT hit stale cache"
+  assertEq (← Ffi.sha256CacheMisses) 2 "tampered file triggers immediate re-hash miss"
+  let shaB ← Ffi.sha256File target.toString
+  assertEq shaB (Ffi.sha256Str contentB) "sha256File immediately returns new SHA-256 after same-length edit"
+
+  -- 5. Atomic rename replacement (same 16-byte length, new inode/ctime) IMMEDIATELY invalidates
+  --    cached entry and triggers fail-closed checkPins failure.
+  IO.sleep 35
+  let shaBSettled1 ← Ffi.sha256File target.toString
+  let hitsBeforeSettleCheck ← Ffi.sha256CacheHits
+  let shaBSettled2 ← Ffi.sha256File target.toString
+  assertEq shaBSettled1 shaB "settled B digest"
+  assertEq shaBSettled2 shaB "settled B cached digest"
+  assertEq (← Ffi.sha256CacheHits) (hitsBeforeSettleCheck + 1) "settled B hits cache"
+
+  let tmpReplace := dir / "pinned.bin.tmp"
+  IO.FS.writeFile tmpReplace contentC
+  IO.FS.rename tmpReplace target
+  let sigC ← Ffi.fileStatSig target.toString
+  assertCond (sigC != sigB) "atomic rename replacement changes fileStatSig (inode/ctime)"
+  let tamperDetectedRename ← try
+    let _ ← Toolchain.checkPins #[(target.toString, shaB)] "test-pin"
+    pure false
+  catch e =>
+    pure (containsSub e.toString "pin mismatch")
+  assertCond tamperDetectedRename "checkPins immediately fails closed on atomic-rename replacement"
+  let shaC ← Ffi.sha256File target.toString
+  assertEq shaC (Ffi.sha256Str contentC) "sha256File returns new SHA-256 after atomic rename"
+
+  -- 6. Sub-millisecond rapid same-length in-place overwrites (within coarse kernel timestamp tick)
+  --    never return stale cached SHA-256 digests.
+  let rapidFile := dir / "rapid.bin"
+  for i in [0:50] do
+    let payload := s!"tick-{10000 + i}-xyz" -- constant 14-byte length
+    IO.FS.writeFile rapidFile payload
+    let got ← Ffi.sha256File rapidFile.toString
+    assertEq got (Ffi.sha256Str payload) s!"rapid same-length overwrite #{i} never returns stale digest"
+
+  -- 7. Symlink retargeting immediately invalidates cached digest; deletion invalidates and fails closed.
+  if !System.Platform.isWindows then
+    let symA := dir / "sym_a.bin"
+    let symB := dir / "sym_b.bin"
+    let symLink := dir / "sym_link.bin"
+    IO.FS.writeFile symA "symlink-target-one"
+    IO.FS.writeFile symB "symlink-target-two"
+    IO.sleep 35
+    let r1 ← IO.Process.output { cmd := "ln", args := #["-sf", symA.toString, symLink.toString] }
+    assertEq r1.exitCode 0 "ln -sf symA"
+    let s1 ← Ffi.sha256File symLink.toString
+    let hitsPreSym ← Ffi.sha256CacheHits
+    let s2 ← Ffi.sha256File symLink.toString
+    assertEq s1 (Ffi.sha256Str "symlink-target-one") "symlink target A digest"
+    assertEq s2 s1 "symlink target A cached hit"
+    assertEq (← Ffi.sha256CacheHits) (hitsPreSym + 1) "symlink target A hit incremented"
+    let r2 ← IO.Process.output { cmd := "ln", args := #["-sf", symB.toString, symLink.toString] }
+    assertEq r2.exitCode 0 "ln -sf symB"
+    let s3 ← Ffi.sha256File symLink.toString
+    assertEq s3 (Ffi.sha256Str "symlink-target-two") "retargeted symlink immediately returns target B digest"
+
+  IO.FS.removeFile target
+  assertEq (← Ffi.fileStatSig target.toString) "" "deleted file returns empty fileStatSig"
+  let missingPinDetected ← try
+    let _ ← Toolchain.checkPins #[(target.toString, shaC)] "test-pin"
+    pure false
+  catch e =>
+    pure (containsSub e.toString "missing")
+  assertCond missingPinDetected "checkPins fails closed when pinned file is deleted"
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -2882,6 +3008,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("project.native_packaging_requires_app", testNativePackagingRequiresApp workRoot),
     ("project.plugin_web_staging", testPluginWebStaging workRoot),
     ("build.object_cache_inputs_and_tamper", testObjectCacheInputs workRoot),
+    ("build.sha256_stat_cache_and_pin_tamper", testSha256StatCacheAndPinTamper workRoot),
     ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
     ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),

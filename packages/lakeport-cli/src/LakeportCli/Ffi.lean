@@ -6,9 +6,28 @@ namespace LakeportCli.Ffi
 @[extern "lp_sha256_bytes"]
 opaque sha256Bytes (b : @& ByteArray) : String
 
-/-- Self-contained FIPS 180-4 SHA-256 of a file on disk (64 lowercase hex chars). -/
+/-- Self-contained FIPS 180-4 SHA-256 of a file on disk (64 lowercase hex chars),
+    accelerated by a thread-safe stat-validated in-process cache (`dev`, `ino`, `size`,
+    `nlink`, `mode`, `uid`, `gid`, `mtime_ns`, `ctime_ns` + racy-clean settle guard). -/
 @[extern "lp_sha256_file"]
 opaque sha256File (path : @& String) : IO String
+
+/-- Canonical regular-file stat signature string (`dev:ino:size:nlink:mode:uid:gid:mtime_sec:mtime_nsec:ctime_sec:ctime_nsec`),
+    or `""` if `path` does not exist or is not a regular file. -/
+@[extern "lp_file_stat_sig_str"]
+opaque fileStatSig (path : @& String) : IO String
+
+/-- Number of stat-validated `sha256File` in-process cache hits. -/
+@[extern "lp_sha256_cache_hits"]
+opaque sha256CacheHits : IO UInt64
+
+/-- Number of `sha256File` cache misses (full file SHA-256 computations). -/
+@[extern "lp_sha256_cache_misses"]
+opaque sha256CacheMisses : IO UInt64
+
+/-- Clear the in-process stat-validated `sha256File` cache and reset hit/miss counters. -/
+@[extern "lp_sha256_cache_clear"]
+opaque sha256CacheClear : IO Unit
 
 /-- Convenience SHA-256 of UTF-8 string bytes. -/
 def sha256Str (s : String) : String :=

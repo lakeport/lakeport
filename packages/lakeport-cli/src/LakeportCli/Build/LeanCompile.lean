@@ -64,6 +64,8 @@ private def findReceiptArtifactSha (artifacts : Lean.Json) (exactKey : String)
     (expectedPath : System.FilePath) : IO (Option String) := do
   if let .ok sha := artifacts.getObjValAs? String exactKey then
     return some sha
+  if !(← expectedPath.pathExists) then
+    return none
   let targetReal? ← try some <$> IO.FS.realPath expectedPath catch _ => pure none
   match targetReal?, artifacts with
   | some targetReal, .obj kvs =>
@@ -74,6 +76,54 @@ private def findReceiptArtifactSha (artifacts : Lean.Json) (exactKey : String)
           return some sha
     return none
   | _, _ => return none
+
+private structure ParsedClosureReceipt where
+  receiptPath  : String
+  receiptSha   : String
+  roots        : Array String
+  archivesJson : Option Lean.Json
+  rowMap       : Std.HashMap String Lean.Json
+
+private initialize cachedClosureReceiptRef : IO.Ref (Option ParsedClosureReceipt) ← IO.mkRef none
+
+private def loadParsedClosureReceipt (receiptPath : System.FilePath) : IO (Option ParsedClosureReceipt) := do
+  if !(← receiptPath.pathExists) then
+    return none
+  let pStr := receiptPath.toString
+  let receiptSha ← try Ffi.sha256File pStr catch _ => return none
+  if let some cached ← cachedClosureReceiptRef.get then
+    if cached.receiptPath == pStr && cached.receiptSha == receiptSha then
+      return some cached
+  let raw ← try IO.FS.readFile receiptPath catch _ => return none
+  let receipt ← match Lean.Json.parse raw with
+    | .ok j => pure j
+    | .error _ => return none
+  if (receipt.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
+    return none
+  let runtimeRows := (receipt.getObjValAs? (Array Lean.Json) "modules").toOption.getD #[]
+  if runtimeRows.isEmpty then
+    return none
+  let roots := (receipt.getObjValAs? (Array String) "roots").toOption.getD #[]
+  let mut rowMap : Std.HashMap String Lean.Json := {}
+  for row in runtimeRows do
+    if let some modName := (row.getObjValAs? String "module").toOption then
+      if !modName.isEmpty then
+        rowMap := rowMap.insert modName row
+  if roots.isEmpty || !roots.all rowMap.contains then
+    return none
+  let archivesJson := (receipt.getObjVal? "archives").toOption
+  let parsed : ParsedClosureReceipt := {
+    receiptPath := pStr
+    receiptSha
+    roots
+    archivesJson
+    rowMap
+  }
+  -- Only cache if receipt.json did not change while we were reading/parsing it.
+  let afterSha ← try Ffi.sha256File pStr catch _ => pure ""
+  if afterSha == receiptSha then
+    cachedClosureReceiptRef.set (some parsed)
+  return some parsed
 
 /-- Verify that a module row in `receipt["modules"]` has a matching `.olean` in `oleanBaseSource`,
     that every split-module companion recorded in `row["artifacts"]` (`.olean.private`,
@@ -141,24 +191,8 @@ def matchRuntimeClosureSdkModules
     (modMap : Std.HashMap String Module)
     (sortedNames : Array String) : IO (Array String) := do
   let receiptPath := closureReleaseDir / "receipt.json"
-  if !(← receiptPath.pathExists) then
-    return #[]
-  let receipt ← match Lean.Json.parse (← IO.FS.readFile receiptPath) with
-    | .ok j => pure j
-    | .error _ => return #[]
-  if (receipt.getObjValAs? String "schema").toOption != some "lakeport.current-runtime-closure/1" then
-    return #[]
-  let runtimeRows := (receipt.getObjValAs? (Array Lean.Json) "modules").toOption.getD #[]
-  if runtimeRows.isEmpty then
-    return #[]
-  let roots := (receipt.getObjValAs? (Array String) "roots").toOption.getD #[]
-  let mut rowMap : Std.HashMap String Lean.Json := {}
-  for row in runtimeRows do
-    if let some modName := (row.getObjValAs? String "module").toOption then
-      if !modName.isEmpty then
-        rowMap := rowMap.insert modName row
-  if roots.isEmpty || !roots.all rowMap.contains then
-    return #[]
+  let some parsedReceipt ← loadParsedClosureReceipt receiptPath | return #[]
+  let rowMap := parsedReceipt.rowMap
 
   -- Verify `oleanBaseSource` is bound to `closureReleaseDir / "lib"`.
   let oleanBaseReal? ← try some <$> IO.FS.realPath oleanBaseSource catch _ => pure none
@@ -169,14 +203,14 @@ def matchRuntimeClosureSdkModules
   -- Verify `closureArchive` is bound in `receipt["archives"]` with matching SHA-256.
   if !(← closureArchive.pathExists) then
     return #[]
-  let archiveBound ← match receipt.getObjVal? "archives" with
-    | .ok archivesJson =>
+  let archiveBound ← match parsedReceipt.archivesJson with
+    | some archivesJson =>
       match ← findReceiptArtifactSha archivesJson closureArchive.toString closureArchive with
       | some wantSha =>
         let actualSha ← Ffi.sha256File closureArchive.toString
         pure (ProofAudit.isSha256Hex wantSha && actualSha == wantSha)
       | none => pure false
-    | .error _ => pure false
+    | none => pure false
   if !archiveBound then
     return #[]
 
