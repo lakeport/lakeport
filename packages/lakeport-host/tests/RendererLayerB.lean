@@ -16,29 +16,87 @@ private def swapped : HState :=
 private def errOf (r : Except HostErr HState) : Option HostErr :=
   match r with | .error e => some e | .ok _ => none
 
-example : b5.forest.rootIds = [i0] := by decide
-example : b5.forest.kidsOf i0 = some [i1, i2] := by decide
-example : swapped.forest.kidsOf i0 = some [i2, i1] := by decide
-example : (emit b5 swapped).toOption = some [.place i2 (some i0) 0] := by decide
-example : (emit b5 b5).toOption = some [] := by decide
+private def b4Expected : HState :=
+  ⟨⟨1, 0, 0⟩, 3, 8,
+    .node (i0, .element {}) (.node (i1, .text "one") .nil .nil)
+      (.node (i2, .text "two") .nil .nil)⟩
+
+private def b5Expected : HState :=
+  ⟨⟨1, 0, 0⟩, 3, 8,
+    .node (i0, .element {})
+      (.node (i1, .text "one") .nil (.node (i2, .text "two") .nil .nil)) .nil⟩
+
+private def swappedExpected : HState :=
+  ⟨⟨1, 0, 0⟩, 3, 8,
+    .node (i0, .element {})
+      (.node (i2, .text "two") .nil (.node (i1, .text "one") .nil .nil)) .nil⟩
+
+private theorem b4_eq : b4 = b4Expected := by
+  unfold b4 runOp
+  simp only [HostForest.detach_eq_ref]
+  rfl
+
+private theorem b5_eq : b5 = b5Expected := by
+  unfold b5
+  rw [b4_eq]
+  unfold runOp
+  simp only [HostForest.detach_eq_ref]
+  rfl
+
+private theorem swapped_eq : swapped = swappedExpected := by
+  unfold swapped
+  rw [b5_eq]
+  unfold runOp
+  simp only [HostForest.detach_eq_ref]
+  rfl
+
+example : b5.forest.rootIds = [i0] := by rw [b5_eq]; rfl
+example : b5.forest.kidsOf i0 = some [i1, i2] := by rw [b5_eq]; decide
+example : swapped.forest.kidsOf i0 = some [i2, i1] := by rw [swapped_eq]; decide
+example : (emit b5 swapped).toOption = some [.place i2 (some i0) 0] := by
+  rw [b5_eq, swapped_eq]
+  unfold emit placeFast placeWithFallbackWith validatePlacement runBatch runOp
+  simp only [HostForest.detach_eq_ref]
+  decide
+example : (emit b5 b5).toOption = some [] := by
+  rw [b5_eq]
+  unfold emit placeFast placeWithFallbackWith validatePlacement runBatch
+  decide
 example : (runBatch b5 [.place i2 (some i0) 0]).toOption.map
-    (fun s => s.forest.kidsOf i0) = some (some [i2, i1]) := by decide
+    (fun s => s.forest.kidsOf i0) = some (some [i2, i1]) := by
+  rw [b5_eq]
+  unfold runBatch runOp
+  simp only [HostForest.detach_eq_ref]
+  decide
 example : (runOp b5 (.remove i0)).toOption.map
-    (fun s => (s.forest.ids, s.nextId)) = some ([], 3) := by decide
-example : errOf (runOp b5 (.place i0 (some i1) 0)) = some .cycle := by decide
-example : errOf (runOp b5 (.place i2 (some i1) 0)) = some .wrongKind := by decide
-example : errOf (runOp b5 (.create i0 (.element {}))) = some .duplicateId := by decide
-example : (runBatch b5 [.setText i1 "changed", .setElement i1 {content := .input {value := "bad", field := ()}} (.write "bad")]).toOption = none := by decide
+    (fun s => (s.forest.ids, s.nextId)) = some ([], 3) := by
+  rw [b5_eq]; decide
+example : errOf (runOp b5 (.place i0 (some i1) 0)) = some .cycle := by
+  rw [b5_eq]
+  unfold runOp
+  simp only [HostForest.detach_eq_ref]
+  decide
+example : errOf (runOp b5 (.place i2 (some i1) 0)) = some .wrongKind := by
+  rw [b5_eq]
+  unfold runOp
+  simp only [HostForest.detach_eq_ref]
+  decide
+example : errOf (runOp b5 (.create i0 (.element {}))) = some .duplicateId := by
+  rw [b5_eq]; decide
+example : (runBatch b5 [.setText i1 "changed", .setElement i1 {content := .input {value := "bad", field := ()}} (.write "bad")]).toOption = none := by
+  rw [b5_eq]; decide
 example : propsDiff i0 (.element {content := .input {value := "echo", field := ()}, label := "label", enabled := true})
     (.element {content := .input {value := "echo", field := ()}, label := "label", enabled := true}) = [] := by decide
 example : propsDiff i0 (.element {content := .input {value := "edited", field := ()}, label := "label", enabled := true})
     (.element {content := .input {value := "old", field := ()}, label := "label", enabled := true}) = [.setElement i0 {content := .input {value := "old", field := ()}, label := "label", enabled := true} .preserve] := by decide
 
 /-- A dropped move leaves a distinguishable child order. -/
-example : b5.forest.kidsOf i0 ≠ swapped.forest.kidsOf i0 := by decide
+example : b5.forest.kidsOf i0 ≠ swapped.forest.kidsOf i0 := by
+  rw [b5_eq, swapped_eq]; decide
 /-- Reusing an old id is rejected even after an earlier subtree removal. -/
 example : errOf (runOp ((runOp b5 (.remove i0)).toOption.getD b5)
-    (.create i0 (.element {}))) = some .nonFreshId := by decide
+    (.create i0 (.element {}))) = some .nonFreshId := by
+  rw [b5_eq]; decide
 
 #print axioms Lakeport.Host.Renderer.runBatch_append
 #print axioms Lakeport.Host.Renderer.propsDiff_refl

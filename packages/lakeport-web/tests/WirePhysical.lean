@@ -8,7 +8,7 @@ private def same [DecidableEq α] [DecidableEq ε] : Except ε α → Except ε 
 private def check (b : Bool) (label : String) : IO Unit :=
   unless b do throw (IO.userError label)
 def main : IO Unit := do
-  for reason in [Wire2.RejectX.Reason.base (.refused .legacyUnsupportedEvent), .base (.requestDecode .rawMalformedPayload)] do
+  for reason in [Wire2.RejectX.Reason.base (.refused .unsupportedEvent), .base (.requestDecode .rawMalformedPayload)] do
     match Wire2.RejectX.encode reason with
     | .error e => throw (IO.userError s!"new reason: {repr e}")
     | .ok bytes => check (same (Wire2.RejectX.decode bytes) (.ok reason)) "new reason roundtrip"

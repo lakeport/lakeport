@@ -202,6 +202,58 @@ theorem malformed_duplicate_and_zero_checksums_rejected :
 
 /-! ## 5. Tar Entry & Listing Security Proofs (Universal + Concrete) -/
 
+private theorem toByteArray_toList_ofList (cs : List Char) :
+    (String.ofList cs).toByteArray.data.toList = List.flatMap String.utf8EncodeChar cs := by
+  simp [String.ofList, List.utf8Encode]
+
+private theorem char_toNat_ne_of_ne {c d : Char} (h : c ≠ d) : c.val.toNat ≠ d.val.toNat := by
+  intro heq
+  apply h
+  cases c with | mk cv cp =>
+  cases d with | mk dv dp =>
+  have hv : cv = dv := UInt32.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq heq)
+  subst hv
+  rfl
+
+private theorem uint8_ofNat_toNat_lt {n : Nat} (h : n < 256) : (UInt8.ofNat n).toNat = n := by
+  change n % 256 = n
+  omega
+
+private theorem utf8EncodeChar_cons_head (c : Char)
+    (hNotReg : c ≠ '-') (hNotDir : c ≠ 'd') (hNotCr : c ≠ '\r') :
+    ∃ b0 bs0, String.utf8EncodeChar c = b0 :: bs0 ∧ b0 ≠ 45 ∧ b0 ≠ 100 ∧ b0 ≠ 13 := by
+  unfold String.utf8EncodeChar
+  dsimp only
+  have h1 : c.val.toNat ≠ 45 := char_toNat_ne_of_ne hNotReg
+  have h2 : c.val.toNat ≠ 100 := char_toNat_ne_of_ne hNotDir
+  have h3 : c.val.toNat ≠ 13 := char_toNat_ne_of_ne hNotCr
+  have hb45 : (45 : UInt8).toNat = 45 := rfl
+  have hb100 : (100 : UInt8).toNat = 100 := rfl
+  have hb13 : (13 : UInt8).toNat = 13 := rfl
+  split
+  · refine ⟨UInt8.ofNat c.val.toNat, [], rfl, ?_, ?_, ?_⟩ <;>
+    · intro heq
+      have lhs := uint8_ofNat_toNat_lt (n := c.val.toNat) (by omega)
+      have rhs := congrArg UInt8.toNat heq
+      omega
+  · split
+    · refine ⟨_, _, rfl, ?_, ?_, ?_⟩ <;>
+      · intro heq
+        have lhs := uint8_ofNat_toNat_lt (n := c.val.toNat / 64 % 32 + 192) (by omega)
+        have rhs := congrArg UInt8.toNat heq
+        omega
+    · split
+      · refine ⟨_, _, rfl, ?_, ?_, ?_⟩ <;>
+        · intro heq
+          have lhs := uint8_ofNat_toNat_lt (n := c.val.toNat / 4096 % 16 + 224) (by omega)
+          have rhs := congrArg UInt8.toNat heq
+          omega
+      · refine ⟨_, _, rfl, ?_, ?_, ?_⟩ <;>
+        · intro heq
+          have lhs := uint8_ofNat_toNat_lt (n := c.val.toNat / 262144 % 8 + 240) (by omega)
+          have rhs := congrArg UInt8.toNat heq
+          omega
+
 /-- Universal theorem: ANY tar entry whose verbose type byte is not `'-'` or `'d'`
     (including symlinks `'l'`, hardlinks `'h'`, FIFOs `'p'`, devices `'b'`/`'c'`, sockets `'s'`)
     is rejected regardless of contract or entry path. -/
@@ -209,34 +261,37 @@ theorem tar_non_regular_non_dir_always_rejected
     (c : RuntimeBundleContract) (name : String) (ftype : Char) (rest : List Char)
     (hNotReg : ftype ≠ '-') (hNotDir : ftype ≠ 'd') (hNotCr : ftype ≠ '\r') :
     (validateTarEntryPair c name (String.ofList (ftype :: rest))).isOk = false := by
-  unfold validateTarEntryPair pureDropRightWhile
-  have htail_head : ∀ (ys : List Char),
-      match ((ys ++ [ftype]).dropWhile (· == '\r')).reverse with
+  unfold validateTarEntryPair dropRightByte
+  obtain ⟨b0, bs0, henc, hbReg, hbDir, hbCr⟩ :=
+    utf8EncodeChar_cons_head ftype hNotReg hNotDir hNotCr
+  have htail_head : ∀ (ys : List UInt8),
+      match ((ys ++ [b0]).dropWhile (· == 13)).reverse with
       | [] => False
-      | x :: _ => x = ftype := by
+      | x :: _ => x = b0 := by
     intro ys
     induction ys with
     | nil =>
-      have hneBool : (ftype == '\r') = false := beq_false_of_ne hNotCr
+      have hneBool : (b0 == 13) = false := beq_false_of_ne hbCr
       simp [hneBool]
     | cons y ys ih =>
-      by_cases hy : (y == '\r') = true
+      by_cases hy : (y == 13) = true
       · simp [hy]; exact ih
       · simp [hy]
-  have hrev0 : (ftype :: rest).reverse = rest.reverse ++ [ftype] := by simp
-  have h1 := htail_head rest.reverse
+  rw [toByteArray_toList_ofList, List.flatMap_cons, henc, List.cons_append]
+  let tail := bs0 ++ List.flatMap String.utf8EncodeChar rest
+  have hrev0 : (b0 :: tail).reverse = tail.reverse ++ [b0] := by simp
+  have h1 := htail_head tail.reverse
   rw [← hrev0] at h1
-  simp only [String.toList_ofList]
-  generalize hxs : ((ftype :: rest).reverse.dropWhile (· == '\r')).reverse = xs at h1 ⊢
+  generalize hxs : ((b0 :: tail).reverse.dropWhile (· == 13)).reverse = xs at h1 ⊢
   cases xs with
   | nil => cases h1
   | cons ch cs =>
     subst h1
     by_cases hlt : cs.length < 9
     · simp [hlt, Except.isOk, Except.toBool]
-    · have hcond : (ch != '-' && ch != 'd') = true := by
-        have h1' : (ch != '-') = true := bne_iff_ne.mpr hNotReg
-        have h2' : (ch != 'd') = true := bne_iff_ne.mpr hNotDir
+    · have hcond : (ch != 45 && ch != 100) = true := by
+        have h1' : (ch != 45) = true := bne_iff_ne.mpr hbReg
+        have h2' : (ch != 100) = true := bne_iff_ne.mpr hbDir
         simp [h1', h2']
       simp [hlt, hcond, Except.isOk, Except.toBool]
 
