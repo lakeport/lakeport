@@ -69,7 +69,7 @@ All limits below were verified directly in source:
 | Router named messages | `LakeportRouter.routerLimits` | `2048` B (Lean), `4096` B (`ROUTE_LIMITS` in `messages.mjs`) | `packages/lakeport-router/src/LakeportRouter/Protocol.lean` |
 | WebSocket frames (`legacy-websockets.mjs`) | Text / binary / send buffer | `1048576` B / `786432` B / `262144` B | `packages/lakeport-cli/web-runtime/legacy-websockets.mjs` |
 
-- Note on the 64 KiB (`65536`) figure: `packages/lakeport-effects/README.md` still mentions an older `65536` figure, while the actual compiled `LakeportEffects.effectLimits`, web `EFFECT_LIMITS`, and Android `EFFECT_LIMIT_MAX_BYTES` are all `1048576` (1 MiB). The active `65536` values are `StyledApp.nodeCapacity` and the initial (auto-growing) ABI `input` reservation.
+- Note on the 64 KiB (`65536`) figure: older docs gave `effectLimits` as `65536`; the compiled `LakeportEffects.effectLimits`, web `EFFECT_LIMITS` and Android `EFFECT_LIMIT_MAX_BYTES` are all `1048576` (1 MiB). The `65536` values that do apply are `StyledApp.nodeCapacity` and the initial (auto-growing) ABI `input` reservation.
 - If a single step emits more than 4 commands or more than 512 bytes total under the default `StyledApp.profile`, `Session2.encodeBatch` fails with `.tooMany` / `.totalTooLarge`. Set `profile := expandedProfile` on your `StyledApp` record (and configure `[lakeport.web] caps = { publicCap = ..., heldCap = ... }` in `lakefile.toml` if your rendered frames or held command batches exceed 256 KiB).
 
 ## See also
