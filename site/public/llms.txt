@@ -37,34 +37,34 @@
 
 Each cookbook page is also available offline via `lakeport docs <slug>`.
 
-- [HTTP and JSON requests](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/http-json.md) (`lakeport docs http-json`): Outbound HTTP GET/POST/httpRequest via LakeportEffects and JSON decoding via LakeportJson.
-- [Key-value storage](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/kv-storage.md) (`lakeport docs kv-storage`): Persistent KV read/write/delete with explicit EffectError handling.
-- [Timers, debounce, and backoff](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/timers.md) (`lakeport docs timers`): Delayed wakeups via EffectReq.sleepMs, reqId-based debouncing, and capped exponential backoff.
-- [Durable idempotent outbox](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/outbox.md) (`lakeport docs outbox`): Track sending/delivered/unknownOutcome writes and retry safely with the same clientMsgId.
-- [Effect payload limits and wire codec](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/effect-limits.md) (`lakeport docs effect-limits`): Verified LPDT 1 MiB effectLimits, StyledApp.profile batch caps, and command/named-message codecs.
-- [JSON parsing and codecs](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/json-codec.md) (`lakeport docs json-codec`): Pure-Init RFC 8259 Json, lossless JsonNumber, ToJson/FromJson, and field helpers.
-- [Elements, attributes, and .lp views](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/elements.md) (`lakeport docs elements`): Typed .lp JSX tags, forms, links, dialogs, SVG, KeyedView, and LakeportStyle/LakeportPrimitives builders.
-- [Events and coordinate units](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/events-and-units.md) (`lakeport docs events-and-units`): Dependent ViewApi.ElementEvent payloads and signed milli-pixel (1 px = 1000) coordinate/scroll units.
-- [Keyboard input and focus management](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/keyboard-focus.md) (`lakeport docs keyboard-focus`): ViewApi.KeyData, Modifiers, FocusCommand, FocusState, RovingTabIndex, and FocusScope.
-- [Virtualized lists](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/virtual-lists.md) (`lakeport docs virtual-lists`): Windowed rendering via LakeportStyle.VirtualWindow.virtualSlice and LakeportVirtual.VirtualListState.
-- [Routing and startup effects](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/routing-startup.md) (`lakeport docs routing-startup`): LakeportRouter.UrlCodec, RouterState, decodeRouterNamed?, and current web startup navigate status.
-- [Command batch limits](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/command-limits.md) (`lakeport docs command-limits`): Configuring Lakeport.Web.Session2.Profile and BatchBounds for multi-command steps.
-- [Test IDs and accessibility attributes](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/test-ids-a11y.md) (`lakeport docs test-ids-a11y`): data-testid hooks and typed WAI-ARIA 1.2 attributes (role, tabIndex, aria-*) across targets.
-- [Stylesheets and .lpcss compilation](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/lpcss.md) (`lakeport docs lpcss`): Compiling and inspecting binary .lpcss stylesheets with lakeport compile-lpcss and inspect-lpcss.
-- [Lean 4.35 String cheat sheet](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/lean-string.md) (`lakeport docs lean-string`): Verified Lean 4.35 String, String.Slice, Char, Nat/Int parsing APIs and removed/deprecated names.
-- [Opt-in proofs](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/proofs-opt-in.md) (`lakeport docs proofs-opt-in`): App code compiles and ships without proofs; how to opt in later and why laws erase to 0 bytes.
-- [Tactic recipes and proof troubleshooting](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/tactic-recipes.md) (`lakeport docs tactic-recipes`): Compiled state-machine law proofs and fixes for split, rewrite, simp, omega, heartbeats, and termination.
-- [.lp elaboration errors](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/cookbook/lp-elaboration-errors.md) (`lakeport docs lp-elaboration-errors`): Fixing dotted-identifier, type-mismatch, and attribute diagnostics in .lp views.
+- [HTTP and JSON requests](https://lakeport.dev/cookbook/http-json.md) (`lakeport docs http-json`): Outbound HTTP GET/POST/httpRequest via LakeportEffects and JSON decoding via LakeportJson.
+- [Key-value storage](https://lakeport.dev/cookbook/kv-storage.md) (`lakeport docs kv-storage`): Persistent KV read/write/delete with explicit EffectError handling.
+- [Timers, debounce, and backoff](https://lakeport.dev/cookbook/timers.md) (`lakeport docs timers`): Delayed wakeups via EffectReq.sleepMs, reqId-based debouncing, and capped exponential backoff.
+- [Durable idempotent outbox](https://lakeport.dev/cookbook/outbox.md) (`lakeport docs outbox`): Track sending/delivered/unknownOutcome writes and retry safely with the same clientMsgId.
+- [Effect payload limits and wire codec](https://lakeport.dev/cookbook/effect-limits.md) (`lakeport docs effect-limits`): Verified LPDT 1 MiB effectLimits, StyledApp.profile batch caps, and command/named-message codecs.
+- [JSON parsing and codecs](https://lakeport.dev/cookbook/json-codec.md) (`lakeport docs json-codec`): Pure-Init RFC 8259 Json, lossless JsonNumber, ToJson/FromJson, and field helpers.
+- [Elements, attributes, and .lp views](https://lakeport.dev/cookbook/elements.md) (`lakeport docs elements`): Typed .lp JSX tags, forms, links, dialogs, SVG, KeyedView, and LakeportStyle/LakeportPrimitives builders.
+- [Events and coordinate units](https://lakeport.dev/cookbook/events-and-units.md) (`lakeport docs events-and-units`): Dependent ViewApi.ElementEvent payloads and signed milli-pixel (1 px = 1000) coordinate/scroll units.
+- [Keyboard input and focus management](https://lakeport.dev/cookbook/keyboard-focus.md) (`lakeport docs keyboard-focus`): ViewApi.KeyData, Modifiers, FocusCommand, FocusState, RovingTabIndex, and FocusScope.
+- [Virtualized lists](https://lakeport.dev/cookbook/virtual-lists.md) (`lakeport docs virtual-lists`): Windowed rendering via LakeportStyle.VirtualWindow.virtualSlice and LakeportVirtual.VirtualListState.
+- [Routing and startup effects](https://lakeport.dev/cookbook/routing-startup.md) (`lakeport docs routing-startup`): LakeportRouter.UrlCodec, RouterState, decodeRouterNamed?, and current web startup navigate status.
+- [Command batch limits](https://lakeport.dev/cookbook/command-limits.md) (`lakeport docs command-limits`): Configuring Lakeport.Web.Session2.Profile and BatchBounds for multi-command steps.
+- [Test IDs and accessibility attributes](https://lakeport.dev/cookbook/test-ids-a11y.md) (`lakeport docs test-ids-a11y`): data-testid hooks and typed WAI-ARIA 1.2 attributes (role, tabIndex, aria-*) across targets.
+- [Stylesheets and .lpcss compilation](https://lakeport.dev/cookbook/lpcss.md) (`lakeport docs lpcss`): Compiling and inspecting binary .lpcss stylesheets with lakeport compile-lpcss and inspect-lpcss.
+- [Lean 4.35 String cheat sheet](https://lakeport.dev/cookbook/lean-string.md) (`lakeport docs lean-string`): Verified Lean 4.35 String, String.Slice, Char, Nat/Int parsing APIs and removed/deprecated names.
+- [Opt-in proofs](https://lakeport.dev/cookbook/proofs-opt-in.md) (`lakeport docs proofs-opt-in`): App code compiles and ships without proofs; how to opt in later and why laws erase to 0 bytes.
+- [Tactic recipes and proof troubleshooting](https://lakeport.dev/cookbook/tactic-recipes.md) (`lakeport docs tactic-recipes`): Compiled state-machine law proofs and fixes for split, rewrite, simp, omega, heartbeats, and termination.
+- [.lp elaboration errors](https://lakeport.dev/cookbook/lp-elaboration-errors.md) (`lakeport docs lp-elaboration-errors`): Fixing dotted-identifier, type-mismatch, and attribute diagnostics in .lp views.
 
 ## API Reference
 
 Generated package API references are also indexed offline via `lakeport docs api <Name>`.
 
-- [LakeportEffects](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportEffects.md) (`lakeport docs api LakeportEffects`): Typed host effects (HTTP, KV, timers, WebSockets, plugins), wire codecs, and Outbox.
-- [LakeportJson](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportJson.md) (`lakeport docs api LakeportJson`): RFC 8259 JSON AST, lossless JsonNumber, parser, serializer, and ToJson/FromJson codecs.
-- [LakeportStyle](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportStyle.md) (`lakeport docs api LakeportStyle`): StyledApp, StyledView, Attrs, typed elements, ReactiveStyledApp, and VirtualWindow.
-- [LakeportRouter](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportRouter.md) (`lakeport docs api LakeportRouter`): UrlCodec, LawfulUrlCodec, RouterState, Protocol named messages, and RouterShell UI.
-- [LakeportVirtual](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportVirtual.md) (`lakeport docs api LakeportVirtual`): Fenwick-backed variable-height VirtualListState, VirtualGrid, sticky headers, and scroll anchoring.
-- [LakeportPrimitives](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportPrimitives.md) (`lakeport docs api LakeportPrimitives`): Headless accessible primitives: Slot, PortalStack, DismissableLayer, FocusScope, RovingFocus.
-- [LakeportCore](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportCore.md) (`lakeport docs api LakeportCore`): Core ViewApi element, event, accessibility, presentation, and layout types.
-- [LakeportWeb](https://raw.githubusercontent.com/lakeport/lakeport/main/docs/api/LakeportWeb.md) (`lakeport docs api LakeportWeb`): Entry2 root, Session2.Profile, Wire2 framing, and runtime session protocol.
+- [LakeportEffects](https://lakeport.dev/api/LakeportEffects.md) (`lakeport docs api LakeportEffects`): Typed host effects (HTTP, KV, timers, WebSockets, plugins), wire codecs, and Outbox.
+- [LakeportJson](https://lakeport.dev/api/LakeportJson.md) (`lakeport docs api LakeportJson`): RFC 8259 JSON AST, lossless JsonNumber, parser, serializer, and ToJson/FromJson codecs.
+- [LakeportStyle](https://lakeport.dev/api/LakeportStyle.md) (`lakeport docs api LakeportStyle`): StyledApp, StyledView, Attrs, typed elements, ReactiveStyledApp, and VirtualWindow.
+- [LakeportRouter](https://lakeport.dev/api/LakeportRouter.md) (`lakeport docs api LakeportRouter`): UrlCodec, LawfulUrlCodec, RouterState, Protocol named messages, and RouterShell UI.
+- [LakeportVirtual](https://lakeport.dev/api/LakeportVirtual.md) (`lakeport docs api LakeportVirtual`): Fenwick-backed variable-height VirtualListState, VirtualGrid, sticky headers, and scroll anchoring.
+- [LakeportPrimitives](https://lakeport.dev/api/LakeportPrimitives.md) (`lakeport docs api LakeportPrimitives`): Headless accessible primitives: Slot, PortalStack, DismissableLayer, FocusScope, RovingFocus.
+- [LakeportCore](https://lakeport.dev/api/LakeportCore.md) (`lakeport docs api LakeportCore`): Core ViewApi element, event, accessibility, presentation, and layout types.
+- [LakeportWeb](https://lakeport.dev/api/LakeportWeb.md) (`lakeport docs api LakeportWeb`): Entry2 root, Session2.Profile, Wire2 framing, and runtime session protocol.

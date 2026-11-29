@@ -118,7 +118,9 @@ def main() -> None:
     OUT_FILE.write_text("\n".join(lines), encoding="utf-8")
 
     site_origin = "https://lakeport.dev"
-    github_raw = "https://raw.githubusercontent.com/lakeport/lakeport/main"
+    # The repository is private: publish the Markdown sources as static files under site/public so
+    # llms.txt links resolve on lakeport.dev (served verbatim from public/, no new SSG routes).
+    repo_root = ROOT.parent
     default_desc = (
         "A Lean 4 framework in development with standard CSS, native text controls, "
         "optional Tailwind plugin support, 120Hz native motion, and compiler-checked state proofs "
@@ -180,19 +182,34 @@ def main() -> None:
         "",
         "Each cookbook page is also available offline via `lakeport docs <slug>`.",
         "",
-        *[f"- [{title}]({github_raw}/docs/cookbook/{slug}.md) (`lakeport docs {slug}`): {desc}" for slug, title, desc in cookbook_entries],
+        *[f"- [{title}]({site_origin}/cookbook/{slug}.md) (`lakeport docs {slug}`): {desc}" for slug, title, desc in cookbook_entries],
         "",
         "## API Reference",
         "",
         "Generated package API references are also indexed offline via `lakeport docs api <Name>`.",
         "",
-        *[f"- [{pkg}]({github_raw}/docs/api/{pkg}.md) (`lakeport docs api {pkg}`): {desc}" for pkg, desc in api_packages],
+        *[f"- [{pkg}]({site_origin}/api/{pkg}.md) (`lakeport docs api {pkg}`): {desc}" for pkg, desc in api_packages],
         "",
     ]
+    published = 0
+    for sub in ("cookbook", "api"):
+        src_dir = repo_root / "docs" / sub
+        dst_dir = ROOT / "public" / sub
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        wanted = {f.name for f in src_dir.glob("*.md")} if src_dir.is_dir() else set()
+        for stale in dst_dir.glob("*.md"):
+            if stale.name not in wanted:
+                stale.unlink()
+        for name in sorted(wanted):
+            data = (src_dir / name).read_bytes()
+            dst = dst_dir / name
+            if not dst.exists() or dst.read_bytes() != data:
+                dst.write_bytes(data)
+            published += 1
     llms_path = ROOT / "public" / "llms.txt"
     llms_path.parent.mkdir(parents=True, exist_ok=True)
     llms_path.write_text("\n".join(llms_lines), encoding="utf-8")
-    print(f"Synced {len(entries)} MDX files -> {OUT_FILE} & {llms_path}")
+    print(f"Synced {len(entries)} MDX files -> {OUT_FILE} & {llms_path}; published {published} cookbook/api pages to public/")
 
 
 if __name__ == "__main__":
