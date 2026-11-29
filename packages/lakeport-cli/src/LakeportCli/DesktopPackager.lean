@@ -6,6 +6,7 @@ import LakeportCli.Ffi
 import LakeportCli.Types
 import LakeportCli.Toolchain
 import LakeportCli.NativeOpt
+import LakeportCli.Progress
 
 namespace LakeportCli.DesktopPackager
 
@@ -183,7 +184,9 @@ private def runCmdChecked (cmd : String) (args : Array String) (tmpDir : System.
     ("TMP", some tmpDir.toString),
     ("LC_ALL", some "C")
   ]
-  let res ← IO.Process.output { cmd, args, env := envVars }
+  let toolLabel := (System.FilePath.mk cmd).fileName.getD cmd
+  let phase ← Progress.currentPhaseOr "native"
+  let res ← Progress.runProcessWithHeartbeat phase toolLabel "" { cmd, args, env := envVars }
   if res.exitCode != 0 then
     throw <| IO.userError s!"DesktopPackager command '{cmd}' failed (exit {res.exitCode}):\n{strTake (res.stdout ++ res.stderr) 4000}"
   pure res.stdout

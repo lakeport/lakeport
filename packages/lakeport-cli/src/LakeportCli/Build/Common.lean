@@ -5,6 +5,7 @@ import LakeportCli.Types
 import LakeportCli.Toolchain
 import LakeportCli.Project
 import LakeportCli.Config
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 
 namespace LakeportCli.Build
@@ -111,6 +112,7 @@ structure BuildCliOptions where
   modeOpt : Option String := none
   splitOpt : Option Bool := none
   packageFormat : Option String := none
+  progressMode : Option Progress.ProgressMode := none
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -144,6 +146,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut modeOpt : Option String := none
   let mut splitOpt : Option Bool := none
   let mut packageFormat : Option String := none
+  let mut progressMode : Option Progress.ProgressMode := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -160,6 +163,12 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | ["--package"] =>
       return .err "lakeport build: missing value for --package (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
+    | "--progress" :: v :: tl =>
+      match Progress.parseProgressMode? v with
+      | some m => progressMode := some m; rest := tl
+      | none => return .err s!"lakeport build: invalid --progress '{v}' (expected text|json)"
+    | ["--progress"] =>
+      return .err "lakeport build: missing value for --progress (expected text|json)"
     | "--release" :: tl =>
       release := true
       rest := tl
@@ -191,6 +200,11 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--package=" then
         packageFormat := some (strDrop hd 10).toLower
         rest := tl
+      else if hd.startsWith "--progress=" then
+        let raw := strDrop hd 11
+        match Progress.parseProgressMode? raw with
+        | some m => progressMode := some m; rest := tl
+        | none => return .err s!"lakeport build: invalid --progress '{raw}' (expected text|json)"
       else if hd.startsWith "-" then
         return .err s!"lakeport build: unknown option '{hd}'"
       else if targetOpt.isNone then
@@ -230,6 +244,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     modeOpt
     splitOpt
     packageFormat
+    progressMode
   }
 
 structure BuildResult where
@@ -317,7 +332,7 @@ structure PipelineState where
 
 def logLine (st : PipelineState) (msg : String) : IO Unit := do
   if !st.quiet then
-    IO.println msg
+    Progress.printlnFlushed msg
 
 def pushErr (st : PipelineState) (file : String) (line col : Nat) (msg : String) (code : String := "lakeport") : PipelineState :=
   { st with diags := st.diags.push { file, line, col, message := msg, code, severity := "error" } }
@@ -352,6 +367,7 @@ def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bo
     (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false) :
     IO (Except CliError PipelineState) := do
   let effRelease := release || distribute
+  Progress.configureInactiveQuiet quiet
   match ← Project.loadPackage projectDir with
   | .error e => return .error e
   | .ok app =>

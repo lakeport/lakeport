@@ -11,6 +11,7 @@ import LakeportCli.Project
 import LakeportCli.LpTsx
 import LakeportCli.WasmNatLit
 import LakeportCli.WasmSplit
+import LakeportCli.Progress
 import LakeportCli.Build
 import LakeportCli.VerifyStage3b
 import LakeportCli.TestMcp
@@ -3017,13 +3018,17 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("runtime.native_boundary", testRuntimeBoundary),
     ("runtime.cli_io_boundary", testCliIOBoundary evidenceDir),
     ("mcp.protocol_docs_and_registry_unit", TestMcp.testMcpUnitAndOffline workRoot),
-    ("pipeline.vite_hooks_assets_env_tailwind_unit", TestPipeline.testPipelineUnit workRoot)
+    ("pipeline.vite_hooks_assets_env_tailwind_unit", TestPipeline.testPipelineUnit workRoot),
+    ("progress.ndjson_and_heartbeat_unit", TestPipeline.testProgressUnit)
   ]
   if !unitOnly then
     suite := suite.push ("integration.external_package_and_negatives", testExternalPackageAndNegatives workRoot)
     suite := suite.push ("integration.tailwind_v4_pipeline_and_dev_hmr_e2e", TestPipeline.testTailwindAndDevPipelineE2E workRoot)
     suite := suite.push ("mcp.stdio_gateway_and_live_http_e2e", TestMcp.testMcpEndToEnd workRoot)
 
+  let tSuite0 ← Ffi.nowMs
+  Progress.phaseStart "test" "framework"
+  let jsonProg ← Progress.isJsonMode
   let mut passed : Nat := 0
   let mut failed : Nat := 0
   let mut resultsJson : Array (String × Lean.Json) := #[]
@@ -3037,18 +3042,28 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
       action
       let t1 ← Ffi.nowMs
       let ms := (t1 - t0).toNat
-      IO.println s!"PASS  {name} ({ms} ms)"
+      Progress.printlnFlushed s!"PASS  {name} ({ms} ms)"
       passed := passed + 1
       resultsJson := resultsJson.push (name, Lean.Json.mkObj [("ok", .bool true), ("ms", .num ms)])
     catch e =>
       let t1 ← Ffi.nowMs
       let ms := (t1 - t0).toNat
-      IO.eprintln s!"FAIL  {name} ({ms} ms): {e}"
+      if jsonProg then
+        Progress.emitDiagnostic "test" { file := name, line := 1, col := 1, message := e.toString, code := "test", severity := "error" }
+      else
+        IO.eprintln s!"FAIL  {name} ({ms} ms): {e}"
       failed := failed + 1
       resultsJson := resultsJson.push (name, Lean.Json.mkObj [("ok", .bool false), ("ms", .num ms), ("error", .str e.toString)])
 
   -- Clean temporary test project copies to conserve disk space
   removeDirIfExists workRoot
+
+  let tSuite1 ← Ffi.nowMs
+  let suiteMs := (tSuite1 - tSuite0).toNat
+  let suiteTenths := (suiteMs + 50) / 100
+  let suiteElapsed := s!"{suiteTenths / 10}.{suiteTenths % 10}s"
+  let suiteOk := failed == 0 && passed > 0
+  Progress.phaseEnd "test" suiteOk suiteMs s!"{passed}/{passed + failed} passed, {failed} failed"
 
   let utc ← Ffi.utcIso8601
   let summary := Lean.Json.mkObj [
@@ -3057,14 +3072,20 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("tests_run", .num (passed + failed)),
     ("passed", .num passed),
     ("failures", .num failed),
-    ("ok", .bool (failed == 0 && passed > 0)),
+    ("ok", .bool suiteOk),
     ("results", Lean.Json.mkObj resultsJson.toList)
   ]
-  Toolchain.saveJson (evidenceDir / "test_compiler.json") summary
-  IO.println s!"\nlakeport test: {passed}/{passed + failed} passed, {failed} failed"
+  let reportPath := evidenceDir / "test_compiler.json"
+  Toolchain.saveJson reportPath summary
+  let statusWord := if suiteOk then "ok" else "failed"
+  Progress.printlnFlushed s!"\nlakeport test: {statusWord} ({passed}/{passed + failed} passed, {failed} failed, {suiteElapsed}) -> {reportPath}"
   if passed + failed == 0 then
-    IO.eprintln "NO_TESTS_MATCHED: no verification was executed"
+    if !jsonProg then
+      IO.eprintln "NO_TESTS_MATCHED: no verification was executed"
+    Progress.emitDone false none (some reportPath.toString) (some "test") (some "NO_TESTS_MATCHED")
     return 2
+  Progress.emitDone suiteOk none (some reportPath.toString) (if suiteOk then none else some "test")
+    (if suiteOk then none else some s!"{failed} test(s) failed")
   pure (if failed == 0 then 0 else 1)
 
 end LakeportCli.TestCompiler

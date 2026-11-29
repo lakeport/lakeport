@@ -16,6 +16,7 @@ import LakeportCli.Config
 import LakeportCli.Assets
 import LakeportCli.Tailwind
 import LakeportCli.PluginHooks
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 import LakeportCli.Build.Common
 import LakeportCli.Build.LeanScheduler
@@ -331,6 +332,7 @@ private def stepDiscover (st0 : PipelineState) : IO (Except CliError PipelineSta
 
 private def stepLoadGlobals (st0 : PipelineState) : IO (Except CliError PipelineState) := do
   let t0 ← Ffi.nowMs
+  Progress.phaseStart "css:load"
   let mut st := st0
   let mut sheets : Array Sheet := #[]
   let mut allCssText : String := ""
@@ -467,6 +469,7 @@ private def stepLoadGlobals (st0 : PipelineState) : IO (Except CliError Pipeline
 
 private def stepLower (st0 : PipelineState) : IO (Except CliError PipelineState) := do
   let t0 ← Ffi.nowMs
+  Progress.phaseStart "lower"
   let mut st := st0
   IO.FS.createDirAll st.genDir
   let cacheRef ← IO.mkRef st.cssCache
@@ -581,6 +584,7 @@ private def stepLower (st0 : PipelineState) : IO (Except CliError PipelineState)
 
 private def stepBundle (st0 : PipelineState) : IO (Except CliError PipelineState) := do
   let t0 ← Ffi.nowMs
+  Progress.phaseStart "css:bundle"
   let mut st := st0
   let mut usedList : Array (String × (String × Nat × Nat)) := #[]
   for name in st.moduleNames do
@@ -1331,15 +1335,17 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
       | .ok bs => pure bs
       | .error err => return .error (.toolError err.toMessage)
     for batch in missBatches do
-      let settled ← WasmCache.runBatchSettled batch fun job => do
-        let args :=
-          if job.proofOnly then
-            #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, job.rel]
-          else
-            #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, "-c", job.cfile.toString, job.rel]
-        let logFile := st.buildDir / "logs" / s!"lean-{job.name}.log"
-        let oleanDirs := #[st.oleanDir]
-        Toolchain.runLeanUnlocked args oleanDirs job.root (some logFile)
+      let batchLabel := ", ".intercalate (batch.toList.map (·.name))
+      let settled ← Progress.withWorkHeartbeat "lean" "lean" batchLabel <|
+        WasmCache.runBatchSettled batch fun job => do
+          let args :=
+            if job.proofOnly then
+              #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, job.rel]
+            else
+              #["--json", "--root=" ++ job.root.toString, "-o", job.olean.toString, "-i", job.ilean.toString, "-c", job.cfile.toString, job.rel]
+          let logFile := st.buildDir / "logs" / s!"lean-{job.name}.log"
+          let oleanDirs := #[st.oleanDir]
+          Toolchain.runLeanUnlocked args oleanDirs job.root (some logFile)
 
       -- Inspect all settled workers in deterministic batch order; preserve first/root
       -- failure & diagnostics, clean failed artifacts/stamps, and never launch next batch/wave.
@@ -1659,7 +1665,12 @@ def runCheckPipeline (st0 : PipelineState) : IO (Except CliError PipelineState) 
   let st5 ← match ← stepRootModule st4 with | .ok s => pure s | .error e => return .error e
   let st6 ← match ← stepGraph st5 with | .ok s => pure s | .error e => return .error e
   let tl0 ← Ffi.nowMs
-  let st7 ← match ← stepCompileLean st6 with | .ok s => pure s | .error e => return .error e
+  Progress.phaseStart "lean" s!"{st6.order.size} module(s)" (if st6.order.size > 0 then "measured 10–30 s cold" else "")
+  let st7 ← match ← stepCompileLean st6 with
+    | .ok s => pure s
+    | .error e =>
+      Progress.phaseFailIfOpen "lean"
+      return .error e
   let tl1 ← Ffi.nowMs
   st7.pipeline.recordPhase "lean" (tl1 - tl0).toNat s!"{st7.order.size} module(s)"
   let t1 ← Ffi.nowMs
