@@ -306,6 +306,7 @@ structure PipelineState where
   command : String := "build"
   release : Bool := false
   distribute : Bool := false
+  emitC : Bool := true
   config : Config.ResolvedConfig
   pipeline : Pipeline.PipelineInstance
   dotDir : System.FilePath
@@ -374,7 +375,8 @@ def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Opti
 
 def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bool) (requireEntry : Bool)
     (quiet : Bool := false) (command : String := "build") (release : Bool := false)
-    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false) :
+    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false)
+    (emitC : Bool := true) :
     IO (Except CliError PipelineState) := do
   let effRelease := release || distribute
   Progress.configureInactiveQuiet quiet
@@ -401,6 +403,7 @@ def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bo
       command
       release := effRelease
       distribute
+      emitC
       config := pipeInst.config
       pipeline := pipeInst
       dotDir := dot
