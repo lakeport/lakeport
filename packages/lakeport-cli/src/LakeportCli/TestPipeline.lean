@@ -7,6 +7,7 @@ import LakeportCli.Config
 import LakeportCli.Assets
 import LakeportCli.Tailwind
 import LakeportCli.PluginHooks
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 import LakeportCli.LpCss
 import LakeportCli.Build
@@ -629,5 +630,119 @@ def testTailwindAndDevPipelineE2E (workRoot : System.FilePath) : IO Unit := do
   finally
     IO.FS.writeFile upstreamStopFile "stop\n"
     let _ ← upChild.wait
+
+/-- Unit tests for `LakeportCli.Progress`: NDJSON schema `lakeport.progress/1`,
+    balanced `phase_start`/`phase_end` (including failure auto-close), concurrent
+    heartbeats during a slow subprocess, and human output formatting. -/
+def testProgressUnit : IO Unit := do
+  -- 1. Pure parser & timestamp helpers
+  assertEq (Progress.parseProgressMode? "text") (some .text) "parse text"
+  assertEq (Progress.parseProgressMode? "JSON") (some .json) "parse JSON"
+  assertEq (Progress.parseProgressMode? "") (some .text) "parse empty -> text"
+  assertEq (Progress.parseProgressMode? "xml") none "reject unknown mode"
+  assertEq (Progress.daysFromCivil 1970 1 1) 0 "epoch day 0"
+  assertEq (Progress.daysFromCivil 2026 11 29) 20786 "2026-11-29 days"
+  assertEq (Progress.parseUtcIso8601Ms "2026-11-29T00:00:01.250999+00:00")
+    (20786 * 86400000 + 1250) "parseUtcIso8601Ms exact"
+  assertEq (Progress.formatPhaseStartLine "wasm:link" "release")
+    "▶ wasm:link (release) …" "phase start line"
+  assertEq (Progress.formatHeartbeatLine "wasm:link" 40200 "em++")
+    "… wasm:link 40s (em++ running)" "heartbeat line"
+
+  -- 2. Success flow with real slow subprocess (`sleep 0.45`) and 100ms heartbeat interval
+  let jsonRef ← IO.mkRef (#[] : Array String)
+  let textRef ← IO.mkRef (#[] : Array String)
+  Progress.withSession "build" "web" .json false (some 100) (some jsonRef) (some textRef) do
+    Progress.phaseStart "config"
+    Progress.phaseEnd "config" true 3 "6 plugins"
+    Progress.phaseStart "wasm:link" "release"
+    let out ← Progress.runProcessWithHeartbeat "wasm:link" "sleep" "" {
+      cmd := "/bin/sleep"
+      args := #["0.45"]
+    }
+    assertEq out.exitCode 0 "sleep exited 0"
+    Progress.phaseEnd "wasm:link" true 450 "ok"
+    Progress.emitDone true (some "/tmp/dist/web") (some "/tmp/build-manifest.json")
+
+  let jsonLines ← jsonRef.get
+  let textLines ← textRef.get
+  assertCond (textLines.any (· == "▶ config …")) "stdout has config start"
+  assertCond (textLines.any (· == "▶ wasm:link (release) …")) "stdout has wasm:link start"
+  let hbTextLines := textLines.filter (fun l => l.startsWith "… wasm:link " && containsSub l "(sleep running)")
+  assertCond (hbTextLines.size >= 2) s!"expected >=2 human heartbeat lines, got {hbTextLines.size}: {textLines}"
+
+  let mut starts : Array String := #[]
+  let mut ends : Array String := #[]
+  let mut hbCount : Nat := 0
+  let mut subStartCount : Nat := 0
+  let mut subEndCount : Nat := 0
+  let mut doneCount : Nat := 0
+  let mut prevElapsed : Nat := 0
+  let mut prevTs : Nat := 0
+  for line in jsonLines do
+    let j ← match Lean.Json.parse line with
+      | .ok v => pure v
+      | .error e => throw <| IO.userError s!"invalid NDJSON line: {e}: {line}"
+    assertEq (j.getObjValAs? Nat "v").toOption (some 1) "v=1"
+    assertEq (j.getObjValAs? String "schema").toOption (some Progress.schemaId) "schema id"
+    let ev := (j.getObjValAs? String "event").toOption.getD ""
+    let ph := (j.getObjValAs? String "phase").toOption.getD ""
+    let el := (j.getObjValAs? Nat "elapsed_ms").toOption.getD 0
+    let ts := (j.getObjValAs? Nat "ts_ms").toOption.getD 0
+    assertCond (el >= prevElapsed) "elapsed_ms monotonic"
+    assertCond (ts >= prevTs) "ts_ms monotonic"
+    prevElapsed := el
+    prevTs := ts
+    if ev == "phase_start" then starts := starts.push ph
+    else if ev == "phase_end" then
+      ends := ends.push ph
+      assertEq (j.getObjValAs? Bool "ok").toOption (some true) s!"phase_end ok for {ph}"
+      assertCond (j.getObjValAs? Nat "ms").toOption.isSome s!"phase_end ms for {ph}"
+    else if ev == "heartbeat" then
+      hbCount := hbCount + 1
+      assertEq (j.getObjValAs? String "subprocess").toOption (some "sleep") "heartbeat subprocess"
+      assertEq (j.getObjValAs? String "status").toOption (some "running") "heartbeat status"
+    else if ev == "subprocess_start" then subStartCount := subStartCount + 1
+    else if ev == "subprocess_end" then
+      subEndCount := subEndCount + 1
+      assertEq (j.getObjValAs? Bool "ok").toOption (some true) "subprocess_end ok"
+      assertEq (j.getObjValAs? Nat "exit_code").toOption (some 0) "subprocess_end exit_code"
+    else if ev == "done" then
+      doneCount := doneCount + 1
+      assertEq (j.getObjValAs? Bool "ok").toOption (some true) "done ok"
+      assertEq (j.getObjValAs? String "output_path").toOption (some "/tmp/dist/web") "done output_path"
+      assertEq (j.getObjValAs? String "report_path").toOption (some "/tmp/build-manifest.json") "done report_path"
+  assertEq starts ends "balanced phase_start/phase_end"
+  assertCond (hbCount >= 2) s!"expected >=2 NDJSON heartbeats, got {hbCount}"
+  assertEq subStartCount 1 "subprocess_start count"
+  assertEq subEndCount 1 "subprocess_end count"
+  assertEq doneCount 1 "done count"
+
+  -- 3. Failure flow: unclosed phase auto-closes on emitDone, diagnostics emitted as NDJSON
+  let failJsonRef ← IO.mkRef (#[] : Array String)
+  let failTextRef ← IO.mkRef (#[] : Array String)
+  Progress.withSession "check" "web" .json false (some 100) (some failJsonRef) (some failTextRef) do
+    Progress.phaseStart "lean" "1 module(s)"
+    Progress.emitDiagnostic "lean" { file := "src/App.lean", line := 10, col := 4, message := "type mismatch", code := "lean", severity := "error" }
+    Progress.emitDone false none none (some "lean") (some "lean failed (1 error(s))")
+
+  let failLines ← failJsonRef.get
+  let mut fStarts : Nat := 0
+  let mut fEndsFalse : Nat := 0
+  let mut fDiags : Nat := 0
+  let mut fDoneFalse : Nat := 0
+  for line in failLines do
+    let j ← match Lean.Json.parse line with
+      | .ok v => pure v
+      | .error e => throw <| IO.userError s!"invalid fail NDJSON: {e}: {line}"
+    let ev := (j.getObjValAs? String "event").toOption.getD ""
+    if ev == "phase_start" then fStarts := fStarts + 1
+    else if ev == "phase_end" && (j.getObjValAs? Bool "ok").toOption == some false then fEndsFalse := fEndsFalse + 1
+    else if ev == "diagnostic" then fDiags := fDiags + 1
+    else if ev == "done" && (j.getObjValAs? Bool "ok").toOption == some false then fDoneFalse := fDoneFalse + 1
+  assertEq fStarts 1 "fail phase_start count"
+  assertEq fEndsFalse 1 "unclosed phase auto-closed with ok=false"
+  assertEq fDiags 1 "diagnostic emitted"
+  assertEq fDoneFalse 1 "done ok=false emitted"
 
 end LakeportCli.TestPipeline

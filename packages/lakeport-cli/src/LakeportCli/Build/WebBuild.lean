@@ -8,6 +8,7 @@ import LakeportCli.VerifyStage3b
 import LakeportCli.Config
 import LakeportCli.Assets
 import LakeportCli.PluginHooks
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 import LakeportCli.WasmCache
 import LakeportCli.WasmSplit
@@ -674,7 +675,7 @@ private def generatedSplitArtifactName (name : String) : Bool := Id.run do
 /-- Run `lakeport build web <project>`. -/
 def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePath := none)
     (quiet : Bool := false) (release : Bool := false) (modeOverride : Option String := none)
-    (command : String := "build") (splitOverride : Option Bool := none) :
+    (command : String := "build") (splitOverride : Option Bool := none) (sizeMax : Bool := false) :
     IO (Except CliError BuildResult) := do
   -- Fail fast on invalid common worker budget (`LAKEPORT_JOBS`) before any mutation or Lean work.
   match ← WasmCache.resolveCommonWorkerBudgetEnv with
@@ -711,11 +712,23 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   for archive in #[Toolchain.closureArchive, Toolchain.stdArchive] do
     Toolchain.validateResource archive
 
-  -- Ensure Emscripten sysroot archives are pre-seeded from persistent runtime-cache (eliminates ~8m cold build)
-  let _ ← WasmCache.ensureWarmEmCache
+  -- Ensure Emscripten sysroot archives are pre-seeded from persistent runtime-cache and that their
+  -- sanity record matches this toolchain (otherwise Emscripten erases them and rebuilds the sysroot).
+  let (emCacheOk, emCacheHow, emSanity) ← WasmCache.ensureWarmEmCacheStatus
+  if !emCacheOk then
+    logLine stNat s!"  warning: em-cache not reusable ({emCacheHow}; sanity={emSanity.status}{if emSanity.detail.isEmpty then "" else ": " ++ emSanity.detail}); Emscripten will build sysroot libraries during this build (several minutes, once per install)"
+  let emCacheJson := Lean.Json.mkObj [("reusable", .bool emCacheOk), ("seed", .str emCacheHow), ("sanity", emSanity.toJson)]
 
+  -- Release post-link Binaryen step. Emscripten's link already runs `wasm-opt -Oz` (with names kept by
+  -- `--profiling-funcs`); by default Lakeport only regenerates the symbol map and strips names/producers.
+  -- `--size-max` (and `--distribute`) adds a second full `-Oz` pass: measured 2 258 550 B vs 2 270 980 B
+  -- (gzip 416 631 vs 417 360) for ~10 s on the mobile template (t3-dev, 2026-11-29).
+  let postOptLevel : Array String := if sizeMax then #["-Oz"] else #[]
+  let postLinkDesc := s!"wasm-opt {" ".intercalate (postOptLevel ++ Toolchain.wasmOptFeatureFlags).toList} --strip-debug --strip-producers"
   -- Compile (header-verified L1+L2 content-addressed cache, parallel misses) + tree-shake + link.
-  let compileAndLink (lto : Bool) : IO (Except CliError (WasmCache.FastObjOutcome × Toolchain.RunEmResult × Lean.Json)) := do
+  -- Release links are content-addressed (`WasmCache.linkCacheKey`): a hit restores the post-processed
+  -- wasm/js/symbol map and skips em++ and wasm-opt; every audit below still runs on the restored bytes.
+  let compileAndLink (lto : Bool) : IO (Except CliError (WasmCache.FastObjOutcome × Toolchain.RunEmResult × Lean.Json × Option String × Bool)) := do
     let baseFl ← if release then Toolchain.cflagsWasmRelease lto else WasmCache.cflagsWasmDev
     let fl := baseFl ++ #["-DLEAN_EMSCRIPTEN"]
     let strict := (← Toolchain.strictShimFlags).map fun f =>
@@ -744,7 +757,8 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       { name := "canonical_web_codec_values", src := commonHost / "web_codec_values.c", flags := hostFlags },
       { name := "canonical_web_projection", src := commonHost / "web_projection.c", flags := hostFlags }
     ]
-    let outcome ← match ← WasmCache.compileObjectsFast cacheDir profile jobs none (logLine stNat) with
+    let outcome ← match ← Progress.withWorkHeartbeat "wasm:link" "emcc" s!"{jobs.size} units"
+        (WasmCache.compileObjectsFast cacheDir profile jobs none (logLine stNat)) with
       | .ok o => pure o
       | .error e => return .error e
     let (tsObjs, tsJson, tsInputPins) ← match ← WasmCache.buildWasmInitTreeshake cacheDir profile outcome.objects release (release && lto) with
@@ -761,13 +775,24 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let ld := (if release then Toolchain.ldflagsWasmRelease lto else WasmCache.ldflagsWasmDev)
     let linkArgs := ld ++ #[expArg] ++ (outcome.objects.map (·.toString)) ++ tsObjs ++ (Toolchain.baseLibs.map (·.toString)) ++ #["-o", outJs.toString]
     WasmCache.verifyInputPins tsInputPins
-    let linkRes ← Toolchain.runEm Toolchain.emxxBin linkArgs
+    let linkKey? ← if release then
+        some <$> WasmCache.linkCacheKey linkArgs outJs.toString postLinkDesc
+      else pure none
+    if let some key := linkKey? then
+      let symbolsOut := stNat.buildDir / "link-aux" / "app_lp2.js.symbols"
+      IO.FS.createDirAll (stNat.buildDir / "link-aux")
+      if ← WasmCache.linkCacheRestore profile key wasmDir symbolsOut then
+        let (cmd, fullArgs) := Toolchain.lockedArgv Toolchain.emxxBin.toString linkArgs 3600
+        return .ok (outcome, { exitCode := 0, stdout := "", stderr := "", seconds := 0.0, argv := #[cmd] ++ fullArgs }, tsJson, some key, true)
+    let linkRes ← Progress.withSubprocessHeartbeat "wasm:link" "em++" (if lto then s!"{profile} lto" else profile)
+      (fun r => r.exitCode.toNat) (Toolchain.runEm Toolchain.emxxBin linkArgs)
     WasmCache.verifyInputPins tsInputPins
     if linkRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := "link", line := 1, col := 1, message := "em++ link failed: " ++ summarizeStderr linkRes.stderr 2000 }] "link")
-    return .ok (outcome, linkRes, tsJson)
+    return .ok (outcome, linkRes, tsJson, linkKey?, false)
 
   let tLink0 ← Ffi.nowMs
+  Progress.phaseStart "wasm:link" profile (if release then "measured 25–45 s release link, ~0 s on a link-cache hit" else "measured 2–6 s dev link")
   let mut ltoUsed := release
   let mut ltoReason :=
     if release then
@@ -775,7 +800,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     else
       "debug profile (-O1 fast link, no LTO)"
   let mut ltoFallbackDiag : Option String := none
-  let (objOutcome, linkRes, treeshakeJson) ← match ← compileAndLink release with
+  let (objOutcome, linkRes, treeshakeJson, linkKey?, linkCacheHit) ← match ← compileAndLink release with
     | .ok r => pure r
     | .error e =>
       if !release then
@@ -797,22 +822,25 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   IO.FS.createDirAll auxDir
   let symRaw : System.FilePath := outJs.toString ++ ".symbols"
   let symMoved := auxDir / "app_lp2.js.symbols"
-  if ← symMoved.pathExists then IO.FS.removeFile symMoved
-  IO.FS.rename symRaw symMoved
+  if !linkCacheHit then
+    if ← symMoved.pathExists then IO.FS.removeFile symMoved
+    IO.FS.rename symRaw symMoved
 
   let outWasm := wasmDir / "app_lp2.wasm"
   let linkedWasmBytes ← fileSize outWasm
 
   -- Release: post-link wasm-opt (validated by its own exit status), replacing the linked module
   let mut wasmOptJson : Lean.Json := .null
-  if release then
+  if release && linkCacheHit then
+    wasmOptJson := Lean.Json.mkObj [("cached", .bool true), ("step", .str postLinkDesc), ("bytes_after", .num linkedWasmBytes)]
+  if release && !linkCacheHit then
     let optOut := wasmDir / "app_lp2.opt.wasm"
-    let optArgs := #["-Oz"] ++ Toolchain.wasmOptFeatureFlags ++
+    let optArgs := postOptLevel ++ Toolchain.wasmOptFeatureFlags ++
       #[s!"--symbolmap={symMoved}", "--strip-debug", "--strip-producers", outWasm.toString, "-o", optOut.toString]
     let (optCmd, optFull) := Toolchain.lockedArgv Toolchain.wasmOptBin.toString optArgs 1800
     let optEnv ← Toolchain.buildEnv
     let ot0 ← Ffi.nowMs
-    let optRes ← IO.Process.output { cmd := optCmd, args := optFull, env := optEnv }
+    let optRes ← Progress.runProcessWithHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip") { cmd := optCmd, args := optFull, env := optEnv }
     let ot1 ← Ffi.nowMs
     if optRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := outWasm.toString, line := 1, col := 1, message := s!"wasm-opt failed (exit {optRes.exitCode}): " ++ summarizeStderr optRes.stderr 2000, code := "wasm-opt" }] "wasm-opt")
@@ -822,8 +850,11 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       ("argv", .arr ((#[Toolchain.wasmOptBin.toString] ++ optArgs).map Lean.Json.str)),
       ("bytes_before", .num linkedWasmBytes),
       ("bytes_after", .num (← fileSize outWasm)),
-      ("seconds", jsonFloat (Float.ofNat (ot1 - ot0).toNat / 1000.0))
+      ("seconds", jsonFloat (Float.ofNat (ot1 - ot0).toNat / 1000.0)),
+      ("size_max", .bool sizeMax)
     ]
+    if let some key := linkKey? then
+      WasmCache.linkCacheStore profile key wasmDir symMoved
 
   let wasmBytes ← IO.FS.readBinFile outWasm
   let mjsText ← IO.FS.readFile outJs
@@ -843,7 +874,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
 
   let tLink1 ← Ffi.nowMs
   stNat.pipeline.recordPhase "wasm:link" (tLink1 - tLink0).toNat s!"{wasmBytes.size} B ({profile}, cache {objOutcome.hits}/{objOutcome.hits + objOutcome.misses})"
-  logLine stNat s!"  link app_lp2.wasm {wasmBytes.size} bytes ({profile}, lto={ltoUsed}, cache {objOutcome.hits} hit/{objOutcome.misses} miss) {linkRes.seconds}s"
+  logLine stNat s!"  link app_lp2.wasm {wasmBytes.size} bytes ({profile}, lto={ltoUsed}, cache {objOutcome.hits} hit/{objOutcome.misses} miss{if linkCacheHit then ", linked output cache hit" else ""}) {linkRes.seconds}s"
 
   -- Production + P2-1 symbol audit (in release, normalize Binaryen `byn$<pass>$<sym>` wrappers on an audit copy)
   let symAuditPath ←
@@ -877,6 +908,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
 
   -- Stage `dist/web/` (remove stale top-level routes/manifests/gzips while keeping freshly linked `wasm/`)
   let tStage0 ← Ffi.nowMs
+  Progress.phaseStart "assets+bundle"
   if ← dist.pathExists then
     for e in (← dist.readDir) do
       if e.fileName != "wasm" then
@@ -996,10 +1028,21 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       else if label == "js" then jsBr := br
       else if label == "css" then cssBr := br
       sizePairs := sizePairs.push (s!"{label}BrotliBytes", Lean.Json.num br)
-  for hRelOpt in #[hashedWasmBinRel, hashedWasmJsRel, hashedCssRel] do
+  for (hRelOpt, srcRel) in #[(hashedWasmBinRel, "wasm/app_lp2.wasm"), (hashedWasmJsRel, "wasm/app_lp2.js"), (hashedCssRel, "bundle.css")] do
     if let some hRel := hRelOpt then
-      let _ ← gzipKeep (dist / hRel)
-      let _ ← WasmCache.brotliKeep (dist / hRel) brQuality
+      -- A content-hashed copy has the same bytes as its source: copy the compressed siblings
+      -- instead of compressing again (brotli q11 of the wasm alone is ~7 s).
+      let same ← try pure ((← IO.FS.readBinFile (dist / hRel)) == (← IO.FS.readBinFile (dist / srcRel))) catch _ => pure false
+      let srcGz : System.FilePath := (dist / srcRel).toString ++ ".gz"
+      let srcBr : System.FilePath := (dist / srcRel).toString ++ ".br"
+      if same && (← srcGz.pathExists) then
+        Toolchain.copyFileVerified srcGz ((dist / hRel).toString ++ ".gz")
+      else
+        let _ ← gzipKeep (dist / hRel)
+      if same && (← srcBr.pathExists) then
+        Toolchain.copyFileVerified srcBr ((dist / hRel).toString ++ ".br")
+      else
+        let _ ← WasmCache.brotliKeep (dist / hRel) brQuality
 
   -- Emit the split artifact manifest (`dist/web/hydration-manifest.json`)
   -- and run real Binaryen `wasm-split` when splitting is enabled (`--split` or multi-route deferred config).
@@ -1267,6 +1310,12 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
   repJson := setTop repJson "mode" (.str mode)
   repJson := setTop repJson "lto" (Lean.Json.mkObj [("enabled", .bool ltoUsed), ("reason", .str ltoReason)])
   repJson := setTop repJson "initTreeshake" treeshakeJson
+  repJson := setTop repJson "emCache" emCacheJson
+  let linkKeyJson : Lean.Json := match linkKey? with
+    | some k => .str k
+    | none => .null
+  repJson := setTop repJson "linkCache" (Lean.Json.mkObj [("enabled", .bool linkKey?.isSome),
+    ("hit", .bool linkCacheHit), ("key", linkKeyJson)])
   repJson := setTop repJson "sizes" sizesJson
   repJson := setTop repJson "wasmBytes" (.num wasmBytes.size)
   repJson := setTop repJson "wasmGzipBytes" (.num wasmGz)

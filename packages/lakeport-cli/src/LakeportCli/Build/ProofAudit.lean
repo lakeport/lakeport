@@ -299,13 +299,14 @@ def ModuleAuditRecord.fromJson? (j : Lean.Json) : Except String ModuleAuditRecor
 def auditCompiledModulesInProcess
     (oleanDir : System.FilePath)
     (moduleNames : Array String)
-    (toolchainLibLean : System.FilePath := Toolchain.libLeanDir) :
+    (toolchainLibLean : System.FilePath := Toolchain.libLeanDir)
+    (extraOleanDirs : Array System.FilePath := #[]) :
     IO (Except String (Array ModuleAuditRecord)) := do
   if moduleNames.isEmpty then
     return .ok #[]
   let prevSearchPath ← Lean.searchPathRef.get
   try
-    Lean.searchPathRef.set [oleanDir, toolchainLibLean]
+    Lean.searchPathRef.set ([oleanDir] ++ extraOleanDirs.toList ++ [toolchainLibLean])
     let imports : Array Import := moduleNames.map fun m => { module := m.toName, importAll := true }
     let env0 ← importModules imports {} (loadExts := false)
     let env := env0.setExporting false
@@ -408,9 +409,13 @@ def parseAuditResponseEnvelope
     so the OS reclaims all compacted regions and kernel environment allocations. -/
 def runAuditSubcommand (args : List String) : IO UInt32 := do
   match args with
-  | oleanDir :: tcLib :: modNames =>
+  | oleanDirArg :: tcLib :: modNames =>
     let mods := modNames.toArray
-    match ← auditCompiledModulesInProcess (System.FilePath.mk oleanDir) mods (System.FilePath.mk tcLib) with
+    let parsedDirs := System.SearchPath.parse oleanDirArg
+    let (primaryDir, extraDirs) := match parsedDirs with
+      | [] => (System.FilePath.mk oleanDirArg, #[])
+      | d :: rest => (d, rest.toArray)
+    match ← auditCompiledModulesInProcess primaryDir mods (System.FilePath.mk tcLib) extraDirs with
     | .ok records =>
       IO.println (mkAuditResponseEnvelope mods records).compress
       return 0
@@ -429,7 +434,8 @@ def auditCompiledModulesWithExe
     (oleanDir : System.FilePath)
     (moduleNames : Array String)
     (toolchainLibLean : System.FilePath := Toolchain.libLeanDir)
-    (timeoutSecs : Nat := 180) :
+    (timeoutSecs : Nat := 180)
+    (extraOleanDirs : Array System.FilePath := #[]) :
     IO (Except String (Array ModuleAuditRecord)) := do
   if moduleNames.isEmpty then
     return .ok #[]
@@ -449,16 +455,19 @@ def auditCompiledModulesWithExe
     ("TEMP", tmpDir),
     ("TMP", tmpDir)
   ]
+  let oleanSearchArg :=
+    if extraOleanDirs.isEmpty then oleanDir.toString
+    else System.SearchPath.toString ([oleanDir] ++ extraOleanDirs.toList)
   let timeoutBin : System.FilePath := "/usr/bin/timeout"
   let useTimeout ← try timeoutBin.pathExists catch _ => pure false
   let (cmd, args) :=
     if useTimeout && timeoutSecs > 0 then
       (timeoutBin.toString,
        #["--kill-after=5s", s!"{timeoutSecs}s", exePath.toString,
-         "__proof-audit", oleanDir.toString, toolchainLibLean.toString] ++ moduleNames)
+         "__proof-audit", oleanSearchArg, toolchainLibLean.toString] ++ moduleNames)
     else
       (exePath.toString,
-       #["__proof-audit", oleanDir.toString, toolchainLibLean.toString] ++ moduleNames)
+       #["__proof-audit", oleanSearchArg, toolchainLibLean.toString] ++ moduleNames)
   let res ← try
     IO.Process.output { cmd, args, env := childEnv }
   catch e =>
@@ -479,7 +488,8 @@ def auditCompiledModulesWithExe
 def auditCompiledModules
     (oleanDir : System.FilePath)
     (moduleNames : Array String)
-    (toolchainLibLean : System.FilePath := Toolchain.libLeanDir) :
+    (toolchainLibLean : System.FilePath := Toolchain.libLeanDir)
+    (extraOleanDirs : Array System.FilePath := #[]) :
     IO (Except String (Array ModuleAuditRecord)) := do
   if moduleNames.isEmpty then
     return .ok #[]
@@ -490,8 +500,8 @@ def auditCompiledModules
     return .error s!"proof-admission failed resolving CLI executable path: {e}"
   let isLeanInterpreter := selfExe.fileName == some "lean" || selfExe.fileName == some "lean.exe"
   if forceInProc || isLeanInterpreter then
-    return ← auditCompiledModulesInProcess oleanDir moduleNames toolchainLibLean
-  auditCompiledModulesWithExe selfExe oleanDir moduleNames toolchainLibLean
+    return ← auditCompiledModulesInProcess oleanDir moduleNames toolchainLibLean extraOleanDirs
+  auditCompiledModulesWithExe selfExe oleanDir moduleNames toolchainLibLean 180 extraOleanDirs
 
 /-- Format a concise, deterministic diagnostic message for a failed module audit record. -/
 def formatModuleViolation (rec : ModuleAuditRecord) : String := Id.run do

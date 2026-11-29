@@ -271,10 +271,180 @@ private def seedEmCacheSubset (srcRoot dstRoot : System.FilePath) : IO Bool := d
     let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmpDst.toString] }
     return (r.exitCode == 0) && (← emCacheIsWarm dstRoot)
 
+/-! ### Emscripten `sanity.txt` reconciliation
+
+Emscripten records `<version>|<LLVM_ROOT>|<clang major.minor>` in `$EM_CACHE/sanity.txt` and, when
+the recorded line differs from the one it computes, logs "config changed, clearing cache" and erases
+the whole cache (`tools/shared.py` `check_sanity`). A bundled or seeded em-cache therefore carries the
+*producer machine's* LLVM path, and on any other install the first `emcc` call erased the prebuilt
+sysroot and rebuilt libc/libc++/compiler-rt inside the release link (measured: 268 s of a 299 s
+"link" on t3-dev at load 2–4; ~20 min of the 1245 s benchmark link at load 55–60).
+
+The archives do not depend on the LLVM path. They depend on the compiler and the Emscripten system
+library sources. `reconcileEmCacheSanity` removes a stale `sanity.txt` only when the recorded
+compiler identity matches the local one. Emscripten then regenerates the file itself on its next run.
+No path is guessed. Otherwise the cache is left for Emscripten to clear, and the caller reports an
+explicit rebuild warning:
+* Bundles carrying `lakeport-em-cache.json` (`lakeport.em-cache/1`) are matched on the local
+  `clang` sha256 and the exact Emscripten version. The archive hashes are checked at first use.
+* Legacy bundles without the record are matched on the clang `major.minor` and on the Emscripten
+  version, ignoring a `-git` suffix. The report labels this `legacy-version-match`. -/
+
+/-- Outcome of reconciling `$EM_CACHE/sanity.txt` with the local Emscripten toolchain. -/
+structure EmSanityOutcome where
+  /-- `absent` · `current` · `reconciled` · `foreign` · `unparsable`. -/
+  status : String
+  /-- Which identity check admitted a reconciliation (`provenance-record` · `legacy-version-match`). -/
+  basis : String := ""
+  recorded : String := ""
+  detail : String := ""
+  deriving Inhabited
+
+def EmSanityOutcome.toJson (o : EmSanityOutcome) : Lean.Json :=
+  Lean.Json.mkObj [("status", .str o.status), ("basis", .str o.basis),
+    ("recorded", .str o.recorded), ("detail", .str o.detail)]
+
+/-- `true` when Emscripten will erase this cache on its next run. -/
+def EmSanityOutcome.willClear (o : EmSanityOutcome) : Bool :=
+  o.status == "foreign" || o.status == "unparsable"
+
+/-- Strip quotes, whitespace and a trailing `-git` from an Emscripten version string. -/
+def emVersionBase (v : String) : String :=
+  let t := strTrim ((strTrim v).replace "\"" "")
+  if t.endsWith "-git" then strTake t (t.length - 4) else t
+
+/-- `major.minor` from `clang --version` output (`… clang version 17.0.0 …`), as Emscripten parses it. -/
+def parseClangMajorMinor (out : String) : Option String := Id.run do
+  for line in out.splitOn "\n" do
+    let parts := (line.splitOn " ").filter (· != "")
+    let mut prevVersion := false
+    for w in parts do
+      if prevVersion then
+        let comps := w.splitOn "."
+        match comps with
+        | maj :: mi :: _ =>
+          if !maj.isEmpty && maj.all Char.isDigit && !mi.isEmpty && mi.all Char.isDigit then
+            return some s!"{maj}.{mi}"
+        | _ => pure ()
+      prevVersion := w == "version" || w == "Version"
+  return none
+
+private def localEmscriptenVersion : IO String := do
+  let p := Toolchain.emsdkDir / "upstream/emscripten/emscripten-version.txt"
+  if ← p.pathExists then pure (strTrim ((← IO.FS.readFile p).replace "\"" "")) else pure ""
+
+private def localClangMajorMinor : IO String := do
+  let clang := Toolchain.emsdkDir / "upstream/bin/clang"
+  try
+    let r ← IO.Process.output { cmd := clang.toString, args := #["--version"] }
+    pure ((parseClangMajorMinor r.stdout).getD "")
+  catch _ => pure ""
+
+/-- Pure admission decision for a recorded sanity line, given the local identity. Exposed for tests. -/
+def decideEmSanity (recorded localVersion localRoot localClang : String)
+    (record? : Option (String × String)) (localClangSha : String) : EmSanityOutcome :=
+  match (strTrim recorded).splitOn "|" with
+  | [ver, root, clangVer] =>
+    if ver == localVersion && root == localRoot && clangVer == localClang then
+      { status := "current", recorded }
+    else
+      match record? with
+      | some (recVersion, recClangSha) =>
+        if recClangSha == localClangSha && emVersionBase recVersion == emVersionBase localVersion
+            && clangVer == localClang then
+          { status := "reconciled", basis := "provenance-record", recorded }
+        else
+          { status := "foreign", recorded,
+            detail := s!"provenance record clang {strTake recClangSha 12}/emscripten {recVersion} ≠ local clang {strTake localClangSha 12}/emscripten {localVersion}" }
+      | none =>
+        if !localClang.isEmpty && clangVer == localClang && !localVersion.isEmpty
+            && emVersionBase ver == emVersionBase localVersion then
+          { status := "reconciled", basis := "legacy-version-match", recorded }
+        else
+          { status := "foreign", recorded,
+            detail := s!"recorded emscripten {ver}/clang {clangVer} ≠ local emscripten {localVersion}/clang {localClang}" }
+  | _ => { status := "unparsable", recorded }
+
+-- Regression: the benchmark bundle's line (dev path, `-git` build) against a consumer install.
+#guard parseClangMajorMinor "clang version 17.0.0 (https://github.com/llvm/llvm-project abc)\nTarget: wasm32" == some "17.0"
+#guard parseClangMajorMinor "no version here" == none
+#guard (decideEmSanity "3.1.44-git|/home/dev/emsdk-3.1.44/upstream/bin|17.0" "3.1.44"
+  "/home/consumer/emsdk-3.1.44/upstream/bin" "17.0" none "").status == "reconciled"
+#guard (decideEmSanity "3.1.44-git|/home/dev/emsdk-3.1.44/upstream/bin|17.0" "3.1.44"
+  "/home/consumer/emsdk-3.1.44/upstream/bin" "17.0" none "").basis == "legacy-version-match"
+#guard (decideEmSanity "3.1.44|/a/upstream/bin|17.0" "3.1.44" "/a/upstream/bin" "17.0" none "").status == "current"
+-- A different compiler or Emscripten release must not be admitted: Emscripten clears and rebuilds.
+#guard (decideEmSanity "3.1.50|/a/upstream/bin|18.1" "3.1.44" "/b/upstream/bin" "17.0" none "").status == "foreign"
+#guard (decideEmSanity "3.1.44|/a/upstream/bin|17.0" "3.1.44" "/b/upstream/bin" "17.0"
+  (some ("3.1.44", "aaaa")) "bbbb").status == "foreign"
+#guard (decideEmSanity "3.1.44|/a/upstream/bin|17.0" "3.1.44" "/b/upstream/bin" "17.0"
+  (some ("3.1.44", "aaaa")) "aaaa").basis == "provenance-record"
+#guard (decideEmSanity "garbage" "3.1.44" "/b" "17.0" none "").status == "unparsable"
+
+/-- Read the `lakeport.em-cache/1` provenance record (`emscripten_version`, `clang_sha256`, `archives`). -/
+private def readEmCacheRecord (root : System.FilePath) :
+    IO (Option (String × String × List (String × String))) := do
+  let p := root / "lakeport-em-cache.json"
+  if !(← p.pathExists) then return none
+  match Lean.Json.parse (← IO.FS.readFile p) with
+  | .error _ => return none
+  | .ok j =>
+    if (j.getObjValAs? String "schema").toOption != some "lakeport.em-cache/1" then return none
+    let ver := (j.getObjValAs? String "emscripten_version").toOption.getD ""
+    let sha := (j.getObjValAs? String "clang_sha256").toOption.getD ""
+    let archives : List (String × String) :=
+      match j.getObjVal? "archives" with
+      | .ok (.obj kvs) => kvs.toList.filterMap fun (k, v) =>
+          match v with | .str h => some (k, h) | _ => none
+      | _ => []
+    return some (ver, sha, archives)
+
+/-- Remove a stale `sanity.txt` from `emCache` when the recorded compiler identity matches the local
+    toolchain, so Emscripten regenerates it instead of erasing the prebuilt sysroot. -/
+def reconcileEmCacheSanity (emCache : System.FilePath) : IO EmSanityOutcome := do
+  let sanity := emCache / "sanity.txt"
+  if !(← sanity.pathExists) then
+    -- First use of a fresh cache: Emscripten will accept whatever archives are present, so check
+    -- them against the provenance record (if shipped) and drop mismatches so they are rebuilt.
+    let mut dropped : Array String := #[]
+    if let some (_, _, archives) ← readEmCacheRecord emCache then
+      for (rel, want) in archives do
+        let f := emCache / rel
+        if ← f.pathExists then
+          if (← Ffi.sha256File f.toString) != want then
+            try IO.FS.removeFile f; dropped := dropped.push rel catch _ => pure ()
+    return if dropped.isEmpty then { status := "absent" }
+      else { status := "absent", detail := s!"removed {dropped.size} archive(s) not matching lakeport-em-cache.json: {", ".intercalate dropped.toList}" }
+  let recorded := strTrim (← IO.FS.readFile sanity)
+  let localVersion ← localEmscriptenVersion
+  let localRoot := (Toolchain.emsdkDir / "upstream/bin").toString
+  let localClang ← localClangMajorMinor
+  -- Fast path: nothing to do (avoids hashing clang on every build).
+  if recorded == s!"{localVersion}|{localRoot}|{localClang}" then
+    return { status := "current", recorded }
+  let record? ← readEmCacheRecord emCache
+  let clangPath := Toolchain.emsdkDir / "upstream/bin/clang"
+  let localClangSha ← if record?.isSome && (← clangPath.pathExists) then Ffi.sha256File clangPath.toString else pure ""
+  let mut out := decideEmSanity recorded localVersion localRoot localClang
+    (record?.map fun (v, s, _) => (v, s)) localClangSha
+  if out.status == "reconciled" then
+    -- With a record, the shipped archives must still be the ones it describes.
+    if let some (_, _, archives) := record? then
+      for (rel, want) in archives do
+        let f := emCache / rel
+        if ← f.pathExists then
+          let got ← Ffi.sha256File f.toString
+          if got != want then
+            out := { out with status := "foreign", basis := "", detail := s!"archive {rel} sha256 {strTake got 12} ≠ record {strTake want 12}" }
+            break
+    if out.status == "reconciled" then
+      try IO.FS.removeFile sanity catch _ => pure ()
+  return out
+
 /-- Ensure `taskDir/em-cache` contains prebuilt Emscripten sysroot archives (`libc.a`,
     `libc++-except.a`, `libc++abi-except.a`, etc.), seeding from our persistent content-addressed
     runtime cache or the installed Emscripten SDK cache in <0.3s instead of an 8-minute cold build. -/
-def ensureWarmEmCache : IO (Bool × String) := do
+private def ensureWarmEmCacheLibs : IO (Bool × String) := do
   let (_, _, emCache, _) ← Toolchain.ensureDirs
   if ← emCacheIsWarm emCache then
     return (true, "already-warm")
@@ -304,6 +474,20 @@ def ensureWarmEmCache : IO (Bool × String) := do
     if ok then
       return (true, s!"seeded-from-emsdk:{sdkCache}")
   return (false, "cold-em-cache-unavailable")
+
+/-- Warm the task em-cache and reconcile its `sanity.txt` (see `reconcileEmCacheSanity`). Returns
+    `(usable, description)`. `usable = false` means Emscripten will build sysroot libraries on this
+    run (cold or foreign cache), which callers must report explicitly. -/
+def ensureWarmEmCacheStatus : IO (Bool × String × EmSanityOutcome) := do
+  let (warm, how) ← ensureWarmEmCacheLibs
+  let (_, _, emCache, _) ← Toolchain.ensureDirs
+  let sanity ← try reconcileEmCacheSanity emCache catch e =>
+    pure { status := "unparsable", detail := s!"reconcile failed: {e}" }
+  pure (warm && !sanity.willClear, how, sanity)
+
+def ensureWarmEmCache : IO (Bool × String) := do
+  let (ok, how, sanity) ← ensureWarmEmCacheStatus
+  pure (ok, s!"{how}; sanity={sanity.status}{if sanity.basis.isEmpty then "" else "(" ++ sanity.basis ++ ")"}")
 
 /-- Sync Emscripten's generated `symbol_lists/*.json` back into the shared runtime cache
     after a successful link so future cold `LAKEPORT_TASK_DIR` runs skip the ~30s sysroot
@@ -2948,13 +3132,37 @@ def buildWasmInitTreeshake (cacheDir : System.FilePath) (profile : String) (appO
     (release : Bool) (lto : Bool := false) : IO (Except String (Option TreeshakeOutcome)) :=
   buildWasmInitTreeshakeWith cacheDir profile appObjs release lto
 
+/-- Keep the `keep` most recently modified entries of a cache directory, removing older ones
+    (temporary `.tmp-*` entries younger than an hour are left alone). Best effort. -/
+def pruneCacheDir (dir : System.FilePath) (keep : Nat) : IO Unit := do
+  try
+    let entries ← dir.readDir
+    let mut rows : Array (Nat × System.FilePath) := #[]
+    for e in entries do
+      if e.fileName.startsWith ".tmp-" then continue
+      let md ← e.path.metadata
+      rows := rows.push (md.modified.sec.toNat, e.path)
+    if rows.size <= keep then return
+    let sorted := rows.qsort (fun a b => a.1 > b.1)
+    for (_, path) in sorted.extract keep sorted.size do
+      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", path.toString] }
+  catch _ => pure ()
+
 /-! ## Deterministic Brotli Pre-compression (via built-in Node `node:zlib`) -/
 
-/-- Compress `p` to `<p>.br` using Brotli via Node's built-in `zlib.brotliCompressSync`.
+/-- Content-addressed store of brotli outputs (`runtime-cache/br-q<quality>/<sha256>.br`): release
+    brotli at quality 11 costs ~7 s for a 2.2 MB module, and unchanged files (runtime JS, fonts, the
+    hashed copy of the wasm) are compressed again on every build otherwise. Entries are written
+    atomically, keyed by the uncompressed bytes. Corrupt entries are not detected beyond size. -/
+private def brotliCachePath (quality : Nat) (sha : String) : IO System.FilePath := do
+  let dir := (← runtimeCacheRoot) / s!"br-q{quality}"
+  IO.FS.createDirAll dir
+  pure (dir / s!"{sha}.br")
+
+/-- Compress `p` to `brPath` using Brotli via Node's built-in `zlib.brotliCompressSync`.
     Returns `(rawBytes, brotliBytes)` or `none` if `node` is unavailable. -/
-def brotliKeep (p : System.FilePath) (quality : Nat := 11) : IO (Option (Nat × Nat)) := do
+private def brotliCompressNode (p brPath : System.FilePath) (quality : Nat) : IO (Option (Nat × Nat)) := do
   let nodeCmd := ((← IO.getEnv "LAKEPORT_NODE").filter (fun s => !(strTrim s).isEmpty)).getD "node"
-  let brPath : System.FilePath := p.toString ++ ".br"
   let script := s!"const fs=require('fs'),z=require('zlib');const b=fs.readFileSync(process.argv[1]);const o=z.brotliCompressSync(b,\{params:\{[z.constants.BROTLI_PARAM_QUALITY]:{quality}}});fs.writeFileSync(process.argv[2],o);console.log(b.length+' '+o.length);"
   let r ← try IO.Process.output { cmd := nodeCmd, args := #["-e", script, p.toString, brPath.toString] }
     catch _ => return none
@@ -2966,5 +3174,111 @@ def brotliKeep (p : System.FilePath) (quality : Nat := 11) : IO (Option (Nat × 
     | some raw, some br => return some (raw, br)
     | _, _ => return none
   | _ => return none
+
+/-- Write `<p>.br` (brotli at `quality`) and return `(raw, compressed)` sizes, reusing the
+    content-addressed brotli store when the same bytes were compressed before. -/
+def brotliKeep (p : System.FilePath) (quality : Nat := 11) : IO (Option (Nat × Nat)) := do
+  let brPath : System.FilePath := p.toString ++ ".br"
+  let sha ← try Ffi.sha256File p.toString catch _ => return ← brotliCompressNode p brPath quality
+  let cached ← brotliCachePath quality sha
+  if ← cached.pathExists then
+    try
+      Toolchain.copyFileVerified cached brPath
+      return some ((← p.metadata).byteSize.toNat, (← brPath.metadata).byteSize.toNat)
+    catch _ => pure ()
+  let r ← brotliCompressNode p brPath quality
+  if r.isSome then
+    try
+      let pid ← IO.Process.getPID
+      let tmp := System.FilePath.mk (cached.toString ++ s!".tmp-{pid}")
+      Toolchain.copyFileVerified brPath tmp
+      IO.FS.rename tmp cached
+      if let some dir := cached.parent then pruneCacheDir dir 512
+    catch _ => pure ()
+  return r
+
+/-! ## Linked web artifact cache
+
+`build web` links the same inputs again on a no-op rebuild, and a release link spends ~25–45 s in
+Binaryen. The cache stores the post-processed `app_lp2.wasm`, `app_lp2.js` and the symbol map under
+`runtime-cache/link-web-<profile>/<key>/`. The key is a sha256 over:
+- the link argv, with every input file replaced by its content sha256 and the output path abstracted;
+- the post-link step description;
+- the identity of the Emscripten toolchain: version, LLVM root and the sha256 of clang and wasm-opt;
+- the sysroot archives present in the em-cache.
+
+A hit skips em++ and wasm-opt only. Every post-link audit (exports, symbol and P2-1 audits, size
+report) still runs on the restored bytes. Trust: Emscripten's JS library sources are identified by
+the version file and the emsdk path, not by hashing them; editing an emsdk in place is unsupported. -/
+
+def linkCacheDir (profile : String) : IO System.FilePath := do
+  let dir := (← runtimeCacheRoot) / s!"link-web-{profile}"
+  IO.FS.createDirAll dir
+  pure dir
+
+/-- Content key for a link. `argv` is the em++ argv; `outPath` is its `-o` target (abstracted);
+    `postLink` describes the deterministic post-link step applied before storing. -/
+def linkCacheKey (argv : Array String) (outPath : String) (postLink : String) : IO String := do
+  let mut parts : Array String := #["lakeport.link-cache/1", s!"post:{postLink}"]
+  for a in argv do
+    if a == outPath then
+      parts := parts.push "out:<o>"
+    else
+      let fp := System.FilePath.mk a
+      if !a.startsWith "-" && (← fp.pathExists) && !(← fp.isDir) then
+        let h ← Ffi.sha256File a
+        parts := parts.push s!"file:{h}"
+      else
+        parts := parts.push s!"arg:{a}"
+  let emsdk := Toolchain.emsdkDir
+  parts := parts.push s!"emsdk:{emsdk}"
+  for rel in #["upstream/emscripten/emscripten-version.txt", "upstream/bin/clang", "upstream/bin/wasm-opt",
+      "upstream/bin/wasm-ld"] do
+    let f := emsdk / rel
+    let h ← if ← f.pathExists then Ffi.sha256File f.toString else pure "absent"
+    parts := parts.push s!"{rel}:{h}"
+  let (_, _, emCache, _) ← Toolchain.ensureDirs
+  let libDir := emCache / "sysroot/lib/wasm32-emscripten"
+  for f in essentialEmSysrootFiles do
+    let fp := libDir / f
+    if ← fp.pathExists then
+      let h ← Ffi.sha256File fp.toString
+      parts := parts.push s!"sysroot:{f}:{h}"
+  pure (Ffi.sha256Str ("\n".intercalate parts.toList))
+
+/-- Restore a cached link into `wasmDir` (`app_lp2.wasm`, `app_lp2.js`) and `symbolsOut`.
+    Returns `false` (and leaves no partial outputs it wrote) when the entry is absent or incomplete. -/
+def linkCacheRestore (profile key : String) (wasmDir symbolsOut : System.FilePath) : IO Bool := do
+  let entry := (← linkCacheDir profile) / key
+  let files := #[("app_lp2.wasm", wasmDir / "app_lp2.wasm"), ("app_lp2.js", wasmDir / "app_lp2.js"),
+    ("app_lp2.js.symbols", symbolsOut)]
+  for (name, _) in files do
+    if !(← (entry / name).pathExists) then return false
+  try
+    for (name, dst) in files do
+      Toolchain.copyFileVerified (entry / name) dst
+    return true
+  catch _ =>
+    for (_, dst) in files do
+      try IO.FS.removeFile dst catch _ => pure ()
+    return false
+
+/-- Store a completed link (after post-link processing) under `key`; best effort, atomic per entry. -/
+def linkCacheStore (profile key : String) (wasmDir symbolsPath : System.FilePath) : IO Unit := do
+  try
+    let dir ← linkCacheDir profile
+    let entry := dir / key
+    if ← entry.pathExists then return
+    let pid ← IO.Process.getPID
+    let now ← Ffi.nowMs
+    let tmp := dir / s!".tmp-{key}-{pid}-{now}"
+    IO.FS.createDirAll tmp
+    Toolchain.copyFileVerified (wasmDir / "app_lp2.wasm") (tmp / "app_lp2.wasm")
+    Toolchain.copyFileVerified (wasmDir / "app_lp2.js") (tmp / "app_lp2.js")
+    Toolchain.copyFileVerified symbolsPath (tmp / "app_lp2.js.symbols")
+    try IO.FS.rename tmp entry catch _ =>
+      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmp.toString] }
+    pruneCacheDir dir 16
+  catch _ => pure ()
 
 end LakeportCli.WasmCache
