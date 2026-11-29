@@ -1288,16 +1288,47 @@ static int run_window(HostApp *app) {
  * 5. Bootstrap, scripted actions & entry point
  * ============================================================================================== */
 
-static void execute_cli_actions(HostApp *app, bool flush_timers) {
-    if (app->cfg.initial_url && *app->cfg.initial_url) {
-        LpByteBuf nav;
-        lp_buf_init(&nav);
-        if (lp_codec_encode_navigate(app->cfg.initial_url, &nav)) {
-            host_send_named(app, LP_NAMED_NAVIGATE, nav.data, nav.len);
-            host_process_queued_work(app, flush_timers);
+static char *host_mirror_default_route_url(const LpViewMirror *mirror) {
+    if (!mirror || mirror->router_count == 0) return NULL;
+    const LpMirrorNode *mn = lp_mirror_get(mirror, mirror->router_ids[0]);
+    if (mn && mn->element) {
+        const LpElementValue *router = lp_element_value_at(mn->element, 4);
+        if (router && router->kind != LP_ELEMENT_NONE) {
+            const LpElementValue *url = lp_element_value_at(router, 0);
+            if (url && url->kind == LP_ELEMENT_STRING && url->as.span.ptr && url->as.span.len > 0) {
+                char *copy = (char *)malloc(url->as.span.len + 1);
+                if (!copy) return NULL;
+                memcpy(copy, url->as.span.ptr, url->as.span.len);
+                copy[url->as.span.len] = '\0';
+                return copy;
+            }
         }
-        lp_buf_free(&nav);
     }
+    return _strdup("/");
+}
+
+static void host_deliver_initial_navigate(HostApp *app, bool flush_timers) {
+    if (!app || app->terminal) return;
+    const char *explicit_url = (app->cfg.initial_url && *app->cfg.initial_url) ? app->cfg.initial_url : NULL;
+    char *default_url = NULL;
+    const char *launch_url = explicit_url;
+    if (!launch_url && app->mirror.router_count > 0) {
+        default_url = host_mirror_default_route_url(&app->mirror);
+        launch_url = default_url ? default_url : "/";
+    }
+    if (!launch_url) return;
+    LpByteBuf nav;
+    lp_buf_init(&nav);
+    if (lp_codec_encode_navigate(launch_url, &nav)) {
+        host_send_named(app, LP_NAMED_NAVIGATE, nav.data, nav.len);
+        host_process_queued_work(app, flush_timers);
+    }
+    lp_buf_free(&nav);
+    free(default_url);
+}
+
+static void execute_cli_actions(HostApp *app, bool flush_timers) {
+    host_deliver_initial_navigate(app, flush_timers);
     for (size_t i = 0; i < app->cfg.action_count && !app->terminal; i++) {
         const CliAction *act = &app->cfg.actions[i];
         if (act->kind == ACT_EXPECT_TEXT) {

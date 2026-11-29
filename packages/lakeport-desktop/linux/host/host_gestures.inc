@@ -1160,7 +1160,36 @@ static int64_t host_event_target(HostApp *app, double x, double y, LpElementEven
     return -1;
 }
 
+static int64_t host_root_key_target(HostApp *app, LpElementEventKind kind) {
+    const LpViewMirror *mirror = host_mirror(app);
+    if (!mirror || mirror->root_count == 0 || mirror->count == 0) return -1;
+    uint32_t *queue = (uint32_t *)malloc(mirror->count * sizeof(uint32_t));
+    if (!queue) return -1;
+    size_t head = 0, tail = 0;
+    for (size_t i = 0; i < mirror->root_count && tail < mirror->count; i++) {
+        queue[tail++] = mirror->root_ids[i];
+    }
+    int64_t found = -1;
+    while (head < tail) {
+        uint32_t id = queue[head++];
+        const LpMirrorNode *m = lp_mirror_get(mirror, id);
+        if (!m) continue;
+        if (m->enabled && m->element && lp_element_props_subscribed(m->element, kind)) {
+            found = (int64_t)id;
+            break;
+        }
+        for (size_t c = 0; c < m->child_count && tail < mirror->count; c++) {
+            queue[tail++] = m->children[c];
+        }
+    }
+    free(queue);
+    return found;
+}
+
 static int64_t host_key_target(HostApp *app, LpElementEventKind kind) {
+    if (app->inter.focus_id < 0) {
+        return host_root_key_target(app, kind);
+    }
     const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), app->inter.focus_id);
     for (; n; n = n->parent) {
         if (n->id < 0 || !n->enabled) continue;
@@ -1221,6 +1250,7 @@ static gboolean on_native_event(GtkEventControllerLegacy *controller, GdkEvent *
         }
         if (!key) key = "Unidentified";
         switch (val) {
+            case GDK_KEY_Escape: key = "Escape"; break;
             case GDK_KEY_Return: case GDK_KEY_KP_Enter: key = "Enter"; break;
             case GDK_KEY_BackSpace: key = "Backspace"; break;
             case GDK_KEY_ISO_Left_Tab: key = "Tab"; break;

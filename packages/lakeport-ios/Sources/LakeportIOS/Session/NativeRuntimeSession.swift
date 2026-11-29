@@ -477,6 +477,35 @@ public final class NativeRuntimeSession {
         try runtime.initialize(); isStarted = true
         try perform { lpam_prepare_initialize(model.pointer) }
     }
+    public var currentUrl: String? { frame?.currentUrl }
+
+    public func navigate(_ url: String) throws {
+        guard isStarted else { throw Refusal(reason: "native session not started") }
+        var buf = LpByteBuf()
+        lp_buf_init(&buf)
+        defer { lp_buf_free(&buf) }
+        let encoded = url.withCString { lp_codec_encode_navigate($0, &buf) }
+        guard encoded, let ptr = buf.data else {
+            throw Refusal(reason: "native navigate payload encoding refused")
+        }
+        try sendNamed(UInt32(LP_NAMED_NAVIGATE), bytes: Data(bytes: ptr, count: buf.len))
+    }
+
+    /// Deliver exactly one initial navigate for a fresh routed session (launch URL or default route).
+    /// Never called on HMR replacement / checkpoint restore.
+    public func deliverInitialNavigateIfRouted(launchUrl: String? = nil) throws {
+        if let explicit = launchUrl, !explicit.isEmpty {
+            try navigate(explicit)
+            return
+        }
+        guard let defaultUrl = currentUrl else { return }
+        do {
+            try navigate(defaultUrl.isEmpty ? "/" : defaultUrl)
+        } catch is Refusal where !failed && !isClosed {
+            // App reflects RouterShell metadata without decoding LP_NAMED_NAVIGATE; keep session alive.
+        }
+    }
+
     public func sendNamed(_ message: UInt32, bytes: Data) throws {
         guard isStarted else { throw Refusal(reason: "native session not started") }
         try perform { bytes.withUnsafeBytes { raw in

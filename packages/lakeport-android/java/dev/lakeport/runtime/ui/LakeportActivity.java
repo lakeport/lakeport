@@ -18,10 +18,12 @@ import android.os.Vibrator;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
@@ -227,7 +229,13 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
         frame.addView(renderer.view(), 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         try {
             renderer.hydrate();
-            handleIntent(getIntent());
+            boolean navigated = handleIntent(getIntent());
+            if (!navigated && session != null && session.terminal == null) {
+                String defaultUrl = renderer.currentUrl();
+                if (defaultUrl != null) {
+                    session.navigate(defaultUrl.isEmpty() ? "/" : defaultUrl);
+                }
+            }
         } catch (RuntimeException e) {
             failed("render:" + e);
             return;
@@ -275,18 +283,18 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
         handleIntent(intent);
     }
 
-    private void handleIntent(Intent intent) {
-        if (intent == null || session == null || session.terminal != null) return;
-        if (!Intent.ACTION_VIEW.equals(intent.getAction())) return;
+    private boolean handleIntent(Intent intent) {
+        if (intent == null || session == null || session.terminal != null) return false;
+        if (!Intent.ACTION_VIEW.equals(intent.getAction())) return false;
         Uri u = intent.getData();
-        if (u == null) return;
+        if (u == null) return false;
         if ("lakeport".equalsIgnoreCase(u.getScheme()) && "hmr".equalsIgnoreCase(u.getHost())) {
             String hmrTarget = u.getQueryParameter("url");
             if (hmrTarget != null && !hmrTarget.trim().isEmpty()) {
                 configuredHmrUrl = hmrTarget.trim();
                 startHmr(configuredHmrUrl);
             }
-            return;
+            return false;
         }
         String path = u.getEncodedPath();
         String host = u.getHost();
@@ -302,9 +310,42 @@ public class LakeportActivity extends Activity implements LakeportAndroidRendere
         if (fragment != null) url = url + "#" + fragment;
         try {
             session.navigate(url);
+            return true;
         } catch (RuntimeException e) {
             failed("navigate:" + e);
+            return true;
         }
+    }
+
+    private static boolean isSystemHardwareKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_HOME:
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+            case KeyEvent.KEYCODE_POWER:
+            case KeyEvent.KEYCODE_APP_SWITCH:
+            case KeyEvent.KEYCODE_CAMERA:
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (super.dispatchKeyEvent(event)) return true;
+        if (event == null || renderer == null || session == null || session.terminal != null) return false;
+        int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
+        if (isSystemHardwareKey(event.getKeyCode())) return false;
+        View focused = getCurrentFocus();
+        if (focused instanceof EditText) return false;
+        if (focused instanceof TextView && ((TextView) focused).getKeyListener() != null) return false;
+        return renderer.dispatchFallbackKeyEvent(event);
     }
 
     private void ensureConfiguredHmr() {

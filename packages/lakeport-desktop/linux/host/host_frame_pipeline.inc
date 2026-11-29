@@ -651,6 +651,9 @@ static void on_gtk_activate(GtkApplication *gtk_app, gpointer user_data) {
     gtk_window_set_default_size(GTK_WINDOW(win), app->cfg.width, app->cfg.height);
     host_setup_gtk_surface(app, win);
     gtk_window_present(GTK_WINDOW(win));
+    if (app->inter.focus_id < 0 && app->drawing_area) {
+        gtk_widget_grab_focus(app->drawing_area);
+    }
 #ifdef LP_NATIVE_DEV
     host_dev_watch_start(app);
 #endif

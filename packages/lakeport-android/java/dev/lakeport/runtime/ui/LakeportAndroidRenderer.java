@@ -1775,12 +1775,43 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             if(kind==7||kind==8||kind==9)return null;
         }return null;
     }
-    private void emit(NodeView binding,NativeWire.Event event){
-        if(!binding.live||binding.binding==null)return;
+    private android.view.KeyEvent lastElementKeyEvent;
+    private boolean emit(NodeView binding,NativeWire.Event event){
+        if(!binding.live||binding.binding==null)return false;
         try(NativeDocument captured=(binding.dispatchSource!=null?binding.dispatchSource:binding.binding).deepSnapshot()){
-            if(!current(captured))return;NativeDocument.Element e=eventTarget(captured.element(binding.id),event.kind);
-            if(e==null)return;
+            if(!current(captured))return false;NativeDocument.Element e=eventTarget(captured.element(binding.id),event.kind);
+            if(e==null)return false;
             guarded(()->session.event(e.id,event));
+            return true;
+        }
+    }
+    private NativeDocument.Element rootMostKeyTarget(NativeDocument source,int kind){
+        if(source==null||source.root==null)return null;
+        ArrayDeque<NativeDocument.Element> queue=new ArrayDeque<>();
+        queue.add(source.root);
+        while(!queue.isEmpty()){
+            NativeDocument.Element cur=queue.removeFirst();
+            if(cur==null)continue;
+            if(cur.enabled&&NativeSemantic.allows(cur,kind))return cur;
+            List<NativeDocument.Element> kids=cur.children();
+            if(kids!=null){for(NativeDocument.Element k:kids)if(k!=null)queue.addLast(k);}
+        }
+        return null;
+    }
+    /** Deliver an unhandled Activity hardware key to the root-most subscribed node (BFS). */
+    public boolean dispatchFallbackKeyEvent(android.view.KeyEvent event){
+        if(event==null||event==lastElementKeyEvent||tornDown||session.isRetired()||session.terminal!=null)return false;
+        NativeWire.Event wireEvent=SemanticEvents.buildKeyEvent(event);
+        if(wireEvent==null||doc==null)return false;
+        try(NativeDocument captured=doc.deepSnapshot()){
+            if(!current(captured))return false;
+            NativeDocument.Element target=rootMostKeyTarget(captured,wireEvent.kind);
+            if(target==null)return false;
+            lastElementKeyEvent=event;
+            final LakeportSession.Result[] holder=new LakeportSession.Result[1];
+            guarded(()->{holder[0]=session.event(target.id,wireEvent);});
+            LakeportSession.Result res=holder[0];
+            return res!=null&&res.installed()&&res.message!=null&&res.message.header!=null&&!"noCommit".equals(res.message.header.outcome);
         }
     }
     private void input(NodeView binding,String text){
@@ -1800,7 +1831,11 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     }
     private void wireEvents(View w,NodeView v){
         SemanticEvents events=new SemanticEvents(density,touchSlop,event->emit(v,event));
-        w.setOnKeyListener((x,key,event)->{events.key(event);return false;});
+        w.setOnKeyListener((x,key,event)->{
+            NativeWire.Event wireEvent=SemanticEvents.buildKeyEvent(event);
+            if(wireEvent!=null&&emit(v,wireEvent))lastElementKeyEvent=event;
+            return false;
+        });
         w.setOnGenericMotionListener((x,event)->{if(pointerEnabled(v))events.motion(event);return false;});
         w.setOnTouchListener((x,event)->{
             // Pin the originating frame across all callbacks in this physical sample.
