@@ -87,6 +87,7 @@ The environment is `env -i` with `HOME=<work>/home`, `XDG_CACHE_HOME=<work>/home
 | 40-cli | `bin/lakeport`, `bin/lakeport-init` built with the pinned Lean, module compiles parallelised by import DAG | worker B |
 | 50-closure | `closure/{archives/libComponentEntry2Closure.a,lib/**.olean,c/*.c,receipt.json}` via `tools/build-runtime-closure.py` with a generated config; `android/<abi>/libLakeportFramework_android.a` via `lakeport internal android-framework` (interface 4) | worker B |
 | 60-em-cache | `em-cache/` populated by reference `lakeport build web` (dev and `--release`) of the `mobile` template against an empty `EM_CACHE`, plus `em-cache/lakeport-em-cache.json` (interface 5); no `sanity.txt` | worker B |
+| 65-sdk-cache | `sdk-cache/olean-c-cache-v1/` (schema `lakeport-lean-cache/6` entries for the shipped SDK modules only, produced by `lakeport check --emit-c` of a probe that imports every SDK entrypoint, with a clean `XDG_CACHE_HOME`) + `manifest.json` (`lakeport.sdk-cache-manifest/1`). Contract: WS2 `docs/implementation/check-speed-profile.md` §3 (PR #27). Wired after #27 is merged into the WS1 base. | orchestrator |
 | 70-bundle | `lakeport-runtime-<ver>-<target>.tar.gz` (schema `lakeport.runtime-bundle/3`), `lakeport-<ver>-<target>.tar.gz` (CLI + `share/lakeport/runtime/<runtime tarball>` + `SHA256SUMS.txt` + `release-inputs.lock.json`), `SHA256SUMS.txt`, `release-manifest.json` | worker B |
 | 80-audit | `strace -f -e trace=%file` replay of 50/60/70 (Linux) proving no open under forbidden prefixes, plus `verify-bundle` on the outputs | worker B |
 
@@ -113,6 +114,7 @@ v3 = v2 plus the following. The CLI accepts v2 and v3. Only v3 enables Android/i
 - `sdk/` tracks more dirs: `packages/lakeport-android/{java,c}`, `packages/lakeport-ios/{Sources,AppShell,Package.swift}`, `packages/lakeport-desktop/{linux,macos,windows}` (no `tests/`), and `packages/lakeport-host/native` (already). `repoDir` (`toolchains/repo` → `runtime/sdk`) then resolves for every packager without code changes.
 - `android/<abi>/…` as produced by stages 30 and 50, for `abi ∈ {arm64-v8a, x86_64}`. `armeabi-v7a` and `x86` are explicit `unsupported` cells in this release. `ApkPackager.abiTriple` supports only these two.
 - `em-cache/lakeport-em-cache.json` (interface 5).
+- `sdk-cache/olean-c-cache-v1/` (stage 65, additive; requested by WS2 on 2026-11-29). The CLI looks it up read-only and validates it by artifact sha256 and admission receipt. If it is absent, the CLI compiles the SDK. `allowed_top_level_dirs += "sdk-cache"`.
 - `manifest.json` adds `capabilities += ["android-runtime-v2", "host-sources-v1", "em-cache-record-v1"]` and `android_abis`.
 - Desktop/Apple native closure archives are per host. A darwin bundle adds `apple/<platform-arch>/…` (worker D designs this within the same pattern).
 
