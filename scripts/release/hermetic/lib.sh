@@ -774,7 +774,7 @@ stage_end() {
   fi
 
   "$HERMETIC_PYTHON" -I - "$STAGE_NAME" "$TARGET" "$STAGE_DIR" "$STAGE_OUT" "$status" "$reason" <<'PY'
-import hashlib, json, os, pathlib, subprocess, sys, time
+import hashlib, json, os, pathlib, shutil, subprocess, sys, time
 
 stage_name, target, stage_dir_s, stage_out_s, status, reason = sys.argv[1:7]
 stage_dir = pathlib.Path(stage_dir_s)
@@ -835,6 +835,10 @@ def tool_version(name: str, argv: list[str]) -> str:
             "LANG": "C",
             "LC_ALL": "C",
         }
+        resolved = shutil.which(argv[0], path=env["PATH"])
+        if not resolved:
+            return "absent (FileNotFoundError)"
+        argv = [resolved, *argv[1:]]
     else:
         env = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
     try:
