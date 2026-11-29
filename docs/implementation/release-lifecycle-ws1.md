@@ -161,3 +161,43 @@ Output: `results.json` (`schema: "lakeport.consumer-canary/1"`) with one cell pe
 | linux-arm64 | | blocked: no linux-arm64 host | | | | | |
 
 GitHub Actions on `lakeport/lakeport` has not started a job since 2026-11-25 ("recent account payments have failed or your spending limit needs to be increased"). The CI workflow is written and the canaries are run locally on each host until billing is fixed.
+
+## Addendum: darwin-x64 native bundle contents
+
+Audit of `IosPackager.lean`, `DesktopPackager.lean`, `NativeOpt.lean`, `ApkPackager.lean`, `Toolchain.lean`, `packages/lakeport-ios`, and `packages/lakeport-desktop/macos` for a consumer install on a `darwin-x64` v3 bundle.
+
+### Current state: exists vs. missing
+
+| Target | Host C/Swift sources | Lean runtime (`libleanrt`, `libInit`, `libStd`, `libuv`) | Framework closure | Consumer gaps blocking v3 install |
+|---|---|---|---|---|
+| **iOS Simulator** (`x86_64`, `arm64`) | **Exists in v3**: `runtime-bundle-contract.json:141-149,156` tracks `packages/lakeport-ios/{Sources,AppShell,Package.swift}`, `lakeport-web/host`, `lakeport-host/native`, `lakeport-desktop/linux`. Staged by `IosPackager.lean:745-763`. | **Missing from v3**: `IosPackager.lean:414-438,480,538-547` hardcodes developer dirs `/Users/Shared/lakeport-ios-runtime/<arch>` and `$HOME/lakeport-ios-runtime/<arch>` (`lib{Init,Std,leanrt}_ios.a`, `libuv.a`, `include/`). Cannot reuse `leanTcDir/lib/lean` (macOS Mach-O `LC_BUILD_VERSION`, not `IOSSIMULATOR`). | **Compiled on demand from v3 `closure/c/*.c`**: `IosPackager.lean:811-816` calls `ApkPackager.frameworkSources` (`ApkPackager.lean:430-507`); `NativeOpt.appleFwCacheShellLines` (`NativeOpt.lean:531-563`, called at `IosPackager.lean:519`) compiles with `xcrun --sdk iphonesimulator clang` into `$HOME/.cache/lakeport/apple-fw-cache/`. | 1. No `apple/ios-sim-<arch>/` runtime in bundle. 2. `IosPackager.lean:896-913` unconditionally requires `LAKEPORT_APPLE_REMOTE` (`ssh` + `rsync`) even on local macOS. 3. `Toolchain.lean:662-663,707-708,765-780` hardcodes Linux `/usr/bin/flock` and `/usr/bin/timeout` (absent on stock macOS). |
+| **iOS Device** (`arm64` / `iphoneos`) | **Exists in v3** (same Apple Swift 6 / `CLakeportLP2` sources). | **Missing from v3 & packager**: no `iphoneos` cross-compiled runtime exists; `IosPackager.lean:391-397,472` hardcodes `--sdk iphonesimulator` and `${ARCH}-apple-ios${MIN_IOS}-simulator`. | Same as Simulator (no `iphoneos` prebuilt archive or SDK flag). | 1. Needs `apple/ios-arm64/` built against `xcrun --sdk iphoneos` (`arm64-apple-ios17.0`). 2. `IosPackager.lean:391-472` needs `--sdk iphoneos` target selection. 3. `IosPackager.lean:683-708` explicitly refuses `--package ipa` (`xcodebuild -exportArchive` not yet implemented). |
+| **macOS Desktop** (`x86_64`, `arm64`) | **Exists in v3**: `runtime-bundle-contract.json:147,150` tracks `packages/lakeport-ios/Sources` and `packages/lakeport-desktop/macos` (excluding `tests/`). Staged by `DesktopPackager.lean:769-789`. | **Missing from v3**: `DesktopPackager.lean:453-483,594-605` hardcodes `/Users/Shared/lakeport-macos-runtime/<arch>` and `$HOME/lakeport-macos-runtime/<arch>` (`lib{Init,Std,leanrt}_macos.a`, `libuv.a`). (Standalone `packages/lakeport-desktop/macos/build_macos_app.sh:352-367,480-497` can link a Lean Darwin toolchain's `lib/lean` + `libgmp.a`, whereas `DesktopPackager.lean` expects GMP-free static `macos14.0` archives.) | **Compiled on demand from v3 `closure/c/*.c`**: `DesktopPackager.lean:830-834,547` uses `ApkPackager.frameworkSources` + `NativeOpt.appleFwCacheShellLines` (`NativeOpt.lean:531-563`). | 1. No `apple/macos-<arch>/` runtime in bundle. 2. `DesktopPackager.lean:900-912` unconditionally requires `LAKEPORT_APPLE_REMOTE` (`ssh` + `rsync`) even on local macOS. 3. `DesktopPackager.lean:703-731` refuses `--package dmg`. 4. Same `Toolchain.lean` `flock`/`timeout` blocker. |
+| **Android from `darwin-x64`** (`arm64-v8a`, `x86_64`) | **Exists in v3**: `runtime-bundle-contract.json:145-146` tracks `packages/lakeport-android/{java,c}`. | **Exists in v3**: stage `30-android-runtime` produces `android/<abi>/{libInit_android.a,libleanrt_android.a,libuv.a,libStd_android.a,include/,receipt.json}` (`lakeport.android-runtime/2`), consumed by `ApkPackager.lean:217-365`. `ApkPackager.lean:178-206` resolves `prebuilt/darwin-x86_64` from the lock; `Toolchain.lean:74-85` discovers `~/Library/Android/sdk`. | **Exists in v3** via stage `50-closure` (`android/<abi>/libLakeportFramework_android.a`, verified by `ApkPackager.lean:269-316`). | 1. `Toolchain.lean:662-663,707-708,765-780` `flock`/`timeout` blocker on macOS. 2. `ApkPackager` / `Setup` need `JAVA_HOME` or user-local JDK discovery when macOS has no system JDK. |
+
+Note on framework closure verification: `ApkPackager.frameworkSourcesFrom` (`ApkPackager.lean:450-486`) validates every closure module's `.lean` source hash against `Toolchain.repoDir`. On a consumer install, either `sdk/` must include every `.lean` file in the closure receipt or Apple packagers should consume prebuilt, receipt-bound `libLakeportFramework_<platform>.a` archives (matching `ApkPackager.lean:269-316`). Also note `NativeOpt.appleInitTreeshakeShellLines` (`NativeOpt.lean:568-585`) intentionally retains the full compiled reference (no Mach-O VD-NFIE bridge yet).
+
+### Proposed darwin bundle layout and producing stages
+
+Mirror `android/<abi>/` under a new top-level `apple/` directory (`allowed_top_level_dirs += "apple"`, `manifest.json` capability `"apple-runtime-v1"`, `apple_targets`):
+
+```
+apple/
+  macos-x86_64/       # target x86_64-apple-macos14.0, SDK macosx
+  macos-arm64/        # target arm64-apple-macos14.0, SDK macosx (cross-compilable on darwin-x64 Xcode)
+  ios-sim-x86_64/     # target x86_64-apple-ios17.0-simulator, SDK iphonesimulator
+  ios-sim-arm64/      # target arm64-apple-ios17.0-simulator, SDK iphonesimulator
+  ios-arm64/          # target arm64-apple-ios17.0, SDK iphoneos (device)
+    libInit_<ios|macos>.a
+    libleanrt_<ios|macos>.a
+    libuv.a
+    libStd_<ios|macos>.a
+    libLakeportFramework_<ios|macos>.a   # optional prebuilt from stage 50
+    include/lean/{lean.h,lean_gmp.h,lean_libuv.h,config.h,version.h}
+    include/githash.h
+    receipt.json      # schema "lakeport.apple-runtime/1" (relative paths, target triple, sdk, min_os, sha256 map)
+```
+
+- **Producing stage `35-apple-runtime`** (new; `darwin-*` hosts only, writes `status: "unsupported"` on Linux/Windows): mirrors `30-android-runtime.sh`. Emits Init (653) and Std (494) C once from `10-toolchains/out/lean`, then compiles pristine `lean4-src` (`runtime/`, omitting `openssl.cpp`, GMP-free, mimalloc-free) and `libuv-src` via CMake + `xcrun --sdk <sdk> clang/clang++` and `libtool -static -D` (deterministic Mach-O archives) for each slice, validating `LC_BUILD_VERSION` platform/arch via `vtool`/`lipo` and writing `lakeport.apple-runtime/1`.
+- **Producing stage `50-closure`** (on `darwin-*`): compiles the verified closure C (`closure/c/*.c`) for each `apple/<slice>/` into `libLakeportFramework_<ios|macos>.a` + `lakeport.apple-framework/1` receipt (reusing the `build_apple_framework_archive.py` Mach-O verification invariants).
+- **Phase-2 packager follow-ups** (not implemented in phase 1): (a) local `Darwin` execution path in `IosPackager.lean` and `DesktopPackager.lean` without `LAKEPORT_APPLE_REMOTE`; (b) runtime lookup in `Toolchain.toolchainsDir / "runtime/apple/<slice>"` with `lakeport.apple-runtime/1` hash verification; (c) `--sdk iphoneos` device mode in `IosPackager.lean`; (d) portable lock/timeout implementation in `Toolchain.lean` without requiring Linux `/usr/bin/flock` and `/usr/bin/timeout`.

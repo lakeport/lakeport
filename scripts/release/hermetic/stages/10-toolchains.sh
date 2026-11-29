@@ -50,8 +50,18 @@ case "$TARGET" in
     mv "$STAGE_DIR/tmp/lean-unpack"/*/* "$STAGE_OUT/lean/"
     ;;
   *)
-    run_clean /usr/bin/tar --zstd -xf "$LEAN_ARC" -C "$STAGE_OUT/lean" --strip-components="$LEAN_STRIP" \
-      --exclude='*.ilean' --exclude='*/src/lean/Lean' --exclude='*/src/lean/lake'
+    if [[ "${HERMETIC_TAR_IS_GNU:-0}" == "1" ]] && [[ -x /usr/bin/zstd ]]; then
+      run_clean /usr/bin/tar --zstd -xf "$LEAN_ARC" -C "$STAGE_OUT/lean" --strip-components="$LEAN_STRIP" \
+        --exclude='*.ilean' --exclude='*/src/lean/Lean' --exclude='*/src/lean/lake'
+    else
+      if [[ -z "${HERMETIC_ZSTD:-}" || ! -x "$HERMETIC_ZSTD" ]]; then
+        echo "10-toolchains: host zstd binary not found (install user-local zstd under ~/.cache/lakeport/host-prereqs/bin/zstd)" >&2
+        exit 1
+      fi
+      run_clean /bin/bash -euo pipefail -c \
+        '"$1" -dc "$2" | /usr/bin/tar -xf - -C "$3" --strip-components="$4" --exclude="*.ilean" --exclude="*/src/lean/Lean" --exclude="*/src/lean/lake"' \
+        _ "$HERMETIC_ZSTD" "$LEAN_ARC" "$STAGE_OUT/lean" "$LEAN_STRIP"
+    fi
     ;;
 esac
 run_clean "$STAGE_OUT/lean/bin/lean" --version
@@ -92,15 +102,9 @@ if got != want:
 print(f"10-toolchains: verified emsdk clang sha256={got}", flush=True)
 PY
 
-NODE_BIN=""
-for cand in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do
-  if [[ -x "$cand" ]]; then
-    NODE_BIN="$cand"
-    break
-  fi
-done
-if [[ -z "$NODE_BIN" ]]; then
-  echo "10-toolchains: host node binary not found in /usr/bin, /usr/local/bin, /opt/homebrew/bin" >&2
+NODE_BIN="${HERMETIC_NODE:-}"
+if [[ -z "$NODE_BIN" || ! -x "$NODE_BIN" ]]; then
+  echo "10-toolchains: host node binary not found in /usr/bin, /usr/local/bin, /opt/homebrew/bin, ~/.cache/lakeport/host-prereqs/bin, or ~/.local/bin" >&2
   exit 1
 fi
 

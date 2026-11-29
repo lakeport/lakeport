@@ -47,16 +47,21 @@ EM_CACHE_DIR="$STAGE_DIR/tmp/em-cache"
 mkdir -p "$LEAN4_SRC" "$LIBUV_SRC" "$EM_CACHE_DIR"
 
 # Extract only needed Lean 4 runtime/header/template paths from the pinned archive
-run_clean /usr/bin/tar -xzf "$LEAN4_TAR" -C "$LEAN4_SRC" --strip-components=1 --wildcards \
+TAR_WILDCARDS=()
+if [[ "${HERMETIC_TAR_IS_GNU:-0}" == "1" ]]; then
+  TAR_WILDCARDS=(--wildcards)
+fi
+run_clean /usr/bin/tar -xzf "$LEAN4_TAR" -C "$LEAN4_SRC" --strip-components=1 \
+  ${TAR_WILDCARDS[@]+"${TAR_WILDCARDS[@]}"} \
   '*/src/runtime/*' '*/src/include/*' '*/src/util/*' \
   '*/src/config.h.in' '*/src/version.h.in' '*/src/githash.h.in'
 
 run_clean /usr/bin/tar -xzf "$LIBUV_TAR" -C "$LIBUV_SRC" --strip-components=1
 
-# Apply verified patches (non-interactive, fail-closed)
-run_clean /usr/bin/patch -d "$LEAN4_SRC" -p1 --batch --forward -i "$PATCH_DIR/lean4-v4.35.0-emscripten-get-group-stub.patch"
-run_clean /usr/bin/patch -d "$LEAN4_SRC" -p1 --batch --forward -i "$PATCH_DIR/lean4-v4.35.0-wasm32-list-nil.patch"
-run_clean /usr/bin/patch -d "$LIBUV_SRC" -p1 --batch --forward -i "$PATCH_DIR/libuv-v1.48.0-emscripten.patch"
+# Apply verified patches (non-interactive, fail-closed; -t -N works on both GNU and Apple BSD patch)
+run_clean /usr/bin/patch -d "$LEAN4_SRC" -p1 -t -N -i "$PATCH_DIR/lean4-v4.35.0-emscripten-get-group-stub.patch"
+run_clean /usr/bin/patch -d "$LEAN4_SRC" -p1 -t -N -i "$PATCH_DIR/lean4-v4.35.0-wasm32-list-nil.patch"
+run_clean /usr/bin/patch -d "$LIBUV_SRC" -p1 -t -N -i "$PATCH_DIR/libuv-v1.48.0-emscripten.patch"
 
 export HERMETIC_PINNED_PATH="$EM_BIN:$EM_LLVM:$TC/bin"
 
@@ -83,11 +88,15 @@ sed -e "s/@GIT_SHA1@/$LEAN_COMMIT/" \
   "$LEAN4_SRC/src/githash.h.in" > "$INC_DIR/githash.h"
 
 # 2. Build libuv.a (threadless wasm32-emscripten)
+if [[ -z "${HERMETIC_CMAKE:-}" || ! -x "$HERMETIC_CMAKE" ]]; then
+  echo "20-webrt: host cmake binary not found" >&2
+  exit 1
+fi
 LIBUV_BLD="$STAGE_DIR/tmp/build-libuv"
 mkdir -p "$LIBUV_BLD"
 with_compile_locks run_clean \
   EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES="$JOBS" \
-  "$EM_BIN/emcmake" /usr/bin/cmake -S "$LIBUV_SRC" -B "$LIBUV_BLD" \
+  "$EM_BIN/emcmake" "$HERMETIC_CMAKE" -S "$LIBUV_SRC" -B "$LIBUV_BLD" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DLIBUV_BUILD_TESTS=OFF \
@@ -96,7 +105,7 @@ with_compile_locks run_clean \
     -DCMAKE_MAKE_PROGRAM=/usr/bin/make
 with_compile_locks run_clean \
   EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES=1 \
-  /usr/bin/cmake --build "$LIBUV_BLD" -j "$JOBS"
+  "$HERMETIC_CMAKE" --build "$LIBUV_BLD" -j "$JOBS"
 cp "$LIBUV_BLD/libuv.a" "$LIBUV_OUT/libuv.a"
 rm -rf "$LIBUV_BLD"
 

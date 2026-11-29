@@ -93,7 +93,7 @@ fi
 hermetic_init "$WORK" "$TARGET"
 
 IFS=',' read -r -a STAGE_LIST <<< "$STAGES"
-for stage in "${STAGE_LIST[@]}"; do
+for stage in ${STAGE_LIST[@]+"${STAGE_LIST[@]}"}; do
   stage="${stage//[[:space:]]/}"
   [[ -z "$stage" ]] && continue
   stage_script="$HERMETIC_ROOT/scripts/release/hermetic/stages/${stage}.sh"
