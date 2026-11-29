@@ -55,8 +55,9 @@ int main(void) {
 EOF
 
 export HERMETIC_PINNED_PATH="$EM_BIN:$EM_LLVM"
+echo "smoke-webrt: linking probe.c against libInit.a, libStd.a, libleanrt.a, libuv.a..." >&2
 with_compile_locks run_clean \
-  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$SMOKE_DIR/em-cache" EM_TMPDIR="$TMPDIR" EMCC_CORES="${JOBS:-4}" \
+  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$SMOKE_DIR/em-cache" EM_TMPDIR="$TMPDIR" EMCC_CORES="${JOBS:-2}" \
   "$EM_BIN/emcc" -O2 -fwasm-exceptions \
     -I"$WEBRT_BUILD/include" \
     "$SMOKE_DIR/probe.c" \
@@ -76,5 +77,6 @@ if [[ -z "$NODE_BIN" ]]; then
   exit 1
 fi
 
+echo "smoke-webrt: running probe.js under $NODE_BIN..." >&2
 run_clean "$NODE_BIN" "$SMOKE_DIR/probe.js"
 rm -rf "$SMOKE_DIR"
