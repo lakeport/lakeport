@@ -115,6 +115,8 @@ v3 = v2 plus the following. The CLI accepts v2 and v3. Only v3 enables Android/i
 - `android/<abi>/…` as produced by stages 30 and 50, for `abi ∈ {arm64-v8a, x86_64}`. `armeabi-v7a` and `x86` are explicit `unsupported` cells in this release. `ApkPackager.abiTriple` supports only these two.
 - `em-cache/lakeport-em-cache.json` (interface 5).
 - `sdk-cache/olean-c-cache-v1/` (stage 65, additive; requested by WS2 on 2026-11-29). The CLI looks it up read-only and validates it by artifact sha256 and admission receipt. If it is absent, the CLI compiles the SDK. `allowed_top_level_dirs += "sdk-cache"`.
+  - Stage 65 keeps an entry only when its `<cacheKey>.admission.json` `module` maps to a `.lean` file under a shipped `sdk/packages/<pkg>/` (`A.B.C` → `<pkgRoot>/A/B/C.lean`), and that bundled file's sha256 equals the entry's `source_sha256`. The probe imports LakeportStyle, LakeportRouter, LakeportEffects, LakeportJson and LakeportXml. A cache hit on darwin and win32 is a canary gate: pins use host-native file names, and this is unverified off Linux.
+- Docs for `lakeport docs` ship through the contract field `sdk_optional_tracked_dirs` (git-tracked; it may be empty on a given base): `docs/api`, `docs/cookbook` (excluding `docs/cookbook/fixtures/`) and `site/content/docs`, at repo-relative paths under `sdk/`.
 - `manifest.json` adds `capabilities += ["android-runtime-v2", "host-sources-v1", "em-cache-record-v1"]` and `android_abis`.
 - Desktop/Apple native closure archives are per host. A darwin bundle adds `apple/<platform-arch>/…` (worker D designs this within the same pattern).
 
