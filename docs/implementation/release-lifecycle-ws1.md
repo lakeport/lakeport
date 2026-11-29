@@ -90,6 +90,20 @@ The environment is `env -i` with `HOME=<work>/home`, `XDG_CACHE_HOME=<work>/home
 | 70-bundle | `lakeport-runtime-<ver>-<target>.tar.gz` (schema `lakeport.runtime-bundle/3`), `lakeport-<ver>-<target>.tar.gz` (CLI + `share/lakeport/runtime/<runtime tarball>` + `SHA256SUMS.txt` + `release-inputs.lock.json`), `SHA256SUMS.txt`, `release-manifest.json` | worker B |
 | 80-audit | `strace -f -e trace=%file` replay of 50/60/70 (Linux) proving no open under forbidden prefixes, plus `verify-bundle` on the outputs | worker B |
 
+Shared helper API `scripts/release/hermetic/lib.sh`. Worker A writes it. Stage scripts `source` it and call only these functions:
+
+| Function | Contract |
+|---|---|
+| `hermetic_init <work> <target>` | Exports `WORK`, `TARGET`, `HERMETIC_ROOT` (repo root), `INPUTS`, and the hermetic env (`HOME`, `XDG_CACHE_HOME`, `TMPDIR`, `LANG`, `SOURCE_DATE_EPOCH`); creates dirs; refuses `/dev/shm`. |
+| `lock_get <dotted.path>` | Prints one lock value (e.g. `inputs.emsdk.hosts.linux-x64.url`). Fails on a missing value or `unmeasured`. |
+| `fetch_input <input-id> [host]` | Prints the verified content-addressed cache path. Honors `OFFLINE=1`. |
+| `stage_begin <NN-name>` | Sets `STAGE_DIR` and `STAGE_OUT`. Returns 0 to run, or 10 when an existing passed receipt has an identical input set. |
+| `stage_input <path>…` | Registers input files/dirs (sha256 recorded, relative to `WORK` or `HERMETIC_ROOT`). |
+| `stage_out_of <NN-name>` | Prints another stage's `out/` dir; fails unless that stage's receipt is `passed`. |
+| `run_clean <cmd>…` | Runs under `env -i` with the hermetic env and the pinned `PATH` and appends the command to the receipt. |
+| `with_compile_locks <cmd>…` | Runs while holding `~/.cache/lakeport/locks/pure-compile.lock` then `lean-build.lock` (blocking flock; mkdir lock on macOS/Windows). |
+| `stage_end <passed\|failed\|blocked\|unsupported> [reason]` | Hashes everything under `STAGE_OUT` into `receipt.json`. |
+
 `scripts/release/package-cli.sh --with-runtime-tarball` becomes a thin wrapper over stages 40–70. It refuses a `.lakeport/toolchain.json` input unless `--developer-config` is given. Output made that way is labelled `non-hermetic`.
 
 ## Interface 3: runtime bundle v3
