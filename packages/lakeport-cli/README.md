@@ -3,17 +3,37 @@
 `bin/lakeport` is the standalone **Lean 4.35.0** compiler, multi-target bundler, HMR dev server, and Stage 3b verifier for Lakeport projects (zero Python dependencies). Rebuild from source at any time via `./build.sh`.
 
 ```
-lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--diagnostics-json FILE]
-lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--ssg|--spa] [--install-udid UDID] [--diagnostics-json FILE]
-lakeport prepare-native <project-dir> --target <android|ios|macos|linux|windows> [--diagnostics-json FILE]
+lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--diagnostics-json FILE] [--progress=text|json]
+lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--ssg|--spa] [--install-udid UDID] [--diagnostics-json FILE] [--progress=text|json]
+lakeport prepare-native <project-dir> --target <android|ios|macos|linux|windows> [--diagnostics-json FILE] [--progress=text|json]
 lakeport inspect-lpcss <file.lpcss>
 lakeport dev <project-dir> [--port PORT] [--host HOST] [--no-mcp]
 lakeport mcp [--project <dir>] [--url <http://.../_lakeport/mcp>]
 lakeport serve <dist-dir> [--port PORT] [--host HOST]
 lakeport doctor
 lakeport verify-stage3b [--no-node] [--no-stage3] [--strict]
-lakeport test [-k PATTERN]
+lakeport test [<project-dir> | --framework] [-k PATTERN] [--progress=text|json]
 ```
+
+## Live Progress, Heartbeats & `--progress=json` (`lakeport.progress/1`)
+
+Long-running CLI commands (`build` for all targets, `check`, `prepare-native`, and `test`) stream live progress so humans and coding agents know which phase is active without polling:
+
+- **Phase start lines (`stdout`, flushed immediately):** printed when each phase begins, e.g. `▶ wasm:link (release) …`, alongside the existing `✓` phase summary lines at completion.
+- **Periodic heartbeats (`stdout`, every 10 s by default):** printed while a long subprocess or batch runs (`lean`, `emcc`, `em++`, `wasm-opt`, `tailwindcss`, Android/iOS/desktop packagers, test runners), e.g. `… wasm:link 40s (em++ running)`. Configure the interval in milliseconds via `LAKEPORT_HEARTBEAT_MS` (default `10000`; `0` disables heartbeats; minimum `50`).
+- **Completion line (`stdout`, last line):** every `build`, `check`, `prepare-native`, and `test` invocation ends with a flushed stdout line stating `ok` or `failed`, elapsed time, and the output/project path.
+- **Structured NDJSON stream (`--progress=json` or `LAKEPORT_PROGRESS=json`):** emits one JSON object per line on `stderr` (keeping human text on `stdout` untouched) with schema ID `"lakeport.progress/1"`:
+
+```json
+{"v":1,"schema":"lakeport.progress/1","event":"phase_start","phase":"wasm:link","elapsed_ms":5120,"ts_ms":1795969006120,"detail":"release"}
+{"v":1,"schema":"lakeport.progress/1","event":"subprocess_start","phase":"wasm:link","elapsed_ms":5410,"ts_ms":1795969006410,"subprocess":"em++","detail":"release lto"}
+{"v":1,"schema":"lakeport.progress/1","event":"heartbeat","phase":"wasm:link","elapsed_ms":15410,"ts_ms":1795969016410,"subprocess":"em++","status":"running","phase_elapsed_ms":10290,"subprocess_elapsed_ms":10000,"detail":"release lto"}
+{"v":1,"schema":"lakeport.progress/1","event":"subprocess_end","phase":"wasm:link","elapsed_ms":304726,"ts_ms":1795969305726,"subprocess":"em++","ok":true,"exit_code":0,"ms":299316,"detail":"release lto"}
+{"v":1,"schema":"lakeport.progress/1","event":"phase_end","phase":"wasm:link","elapsed_ms":315120,"ts_ms":1795969316120,"ok":true,"ms":310000,"detail":"2258550 B (release, cache 0/16)"}
+{"v":1,"schema":"lakeport.progress/1","event":"done","phase":"done","elapsed_ms":341900,"ts_ms":1795969342900,"ok":true,"command":"build","target":"web","output_path":"/abs/path/dist/web","report_path":"/abs/path/.lakeport/build/web/build-manifest.json"}
+```
+
+Event types: `phase_start`, `phase_end` (`ok`, `ms`), `heartbeat` (`subprocess`, `status`, `phase_elapsed_ms`, `subprocess_elapsed_ms`), `subprocess_start` (`subprocess`), `subprocess_end` (`subprocess`, `ok`, `exit_code`, `ms`), `diagnostic` (`severity`, `file`, `line`, `col`, `code`, `message`), and `done` (`ok`, `command`, `target`, `output_path`, `report_path`, optional `error`). `phase_start` and `phase_end` are balanced on both success and failure. See `docs/cookbook/build-progress.md` for full details and agent recipes.
 
 ## Windows source build
 

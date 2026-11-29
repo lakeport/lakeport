@@ -9,6 +9,7 @@ import LakeportCli.Config
 import LakeportCli.Assets
 import LakeportCli.Tailwind
 import LakeportCli.PluginHooks
+import LakeportCli.Progress
 
 /-!
 # `LakeportCli.Pipeline` — Vite-Style Build & Dev Lifecycle Orchestrator
@@ -299,7 +300,7 @@ def tailwindV4Plugin : BuildPlugin := {
     let shouldRun := cfg.css.tailwind.enabled == some true || Tailwind.cssUsesTailwind inp.code
     if !shouldRun then
       return .ok none
-    match ← Tailwind.compileTailwind cfg inp.code inp.sourcePath inp.srcDirs inp.buildDir with
+    match ← Progress.withWorkHeartbeat "css:load" "tailwindcss" "" (Tailwind.compileTailwind cfg inp.code inp.sourcePath inp.srcDirs inp.buildDir) with
     | .error e => return .error e
     | .ok res =>
       return .ok (some {
@@ -621,6 +622,7 @@ namespace PipelineInstance
 def create (baseConfig : Config.ResolvedConfig) (extraPlugins : Array BuildPlugin := #[]) :
     IO (Except CliError PipelineInstance) := do
   let t0 ← Ffi.nowMs
+  Progress.phaseStart "config"
   let extPlugins := baseConfig.externalPlugins.map PluginHooks.fromExternalSpec
   let ordered := sortPlugins (builtinPlugins ++ extraPlugins ++ extPlugins) baseConfig.command
 
@@ -629,22 +631,29 @@ def create (baseConfig : Config.ResolvedConfig) (extraPlugins : Array BuildPlugi
     if let some cfgHook := p.config then
       match ← cfgHook curCfg with
       | .ok nextCfg => curCfg := nextCfg
-      | .error e => return .error e
+      | .error e =>
+        let tFail ← Ffi.nowMs
+        Progress.phaseEnd "config" false (tFail - t0).toNat
+        return .error e
 
   for p in ordered do
     if let some resolvedHook := p.configResolved then
       resolvedHook curCfg
 
   let t1 ← Ffi.nowMs
+  let cfgMs := (t1 - t0).toNat
+  let cfgDetail := s!"{ordered.size} plugins, mode={curCfg.mode}, env={curCfg.env.publicVars.size} public"
+  Progress.phaseEnd "config" true cfgMs cfgDetail
   let timingsRef ← IO.mkRef #[{
     phase := "config"
-    durationMs := (t1 - t0).toNat
-    detail := s!"{ordered.size} plugins, mode={curCfg.mode}, env={curCfg.env.publicVars.size} public"
+    durationMs := cfgMs
+    detail := cfgDetail
   }]
   return .ok { config := curCfg, plugins := ordered, timingsRef }
 
-def recordPhase (inst : PipelineInstance) (phase : String) (durationMs : Nat) (detail : String := "") : IO Unit :=
+def recordPhase (inst : PipelineInstance) (phase : String) (durationMs : Nat) (detail : String := "") : IO Unit := do
   inst.timingsRef.modify fun arr => arr.push { phase, durationMs, detail }
+  Progress.phaseEnd phase true durationMs detail
 
 def getTimings (inst : PipelineInstance) : IO (Array PhaseTiming) :=
   inst.timingsRef.get

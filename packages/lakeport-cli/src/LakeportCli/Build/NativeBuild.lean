@@ -10,6 +10,7 @@ import LakeportCli.DesktopPackager
 import LakeportCli.Config
 import LakeportCli.Assets
 import LakeportCli.PluginHooks
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 import LakeportCli.Build.Common
 import LakeportCli.Build.LeanCompile
@@ -71,6 +72,7 @@ def prepareNative (projectDir : System.FilePath) (target : String) (quiet : Bool
 
   -- Stage assets, custom fonts, and public/ across dist/<target> and .lakeport/native/<target>
   let tStage0 ← Ffi.nowMs
+  Progress.phaseStart "native:stage" target
   let assetsRes ← try
       Assets.stageProjectAssets stNat.app.root stNat.config.assets dist target (some nat)
     catch e =>
@@ -342,9 +344,18 @@ def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release
     devPublicKey := devPublicKey
     packageFormat := packageFormat
   }
+  let tPkg0 ← Ffi.nowMs
+  let pkgProfile := if distribute then "distribute" else if effRelease then "release" else "debug"
+  Progress.phaseStart "apk" pkgProfile
   try
-    let receipt ← ApkPackager.packageApk spec
+    let receipt ← Progress.withWorkHeartbeat "apk" "apk-packager" "" (ApkPackager.packageApk spec)
     let apkBytes ← IO.FS.readBinFile outApk
+    let pkgMs := ((← Ffi.nowMs) - tPkg0).toNat
+    let pkgDetail := s!"{apkBytes.size} B"
+    Progress.phaseEnd "apk" true pkgMs pkgDetail
+    let pkgTiming : Pipeline.PhaseTiming := { phase := "apk", durationMs := pkgMs, detail := pkgDetail }
+    if !quiet then
+      Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
     let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-release" else "debug-key")
     return .ok { prep with
       distDir := dist
@@ -354,8 +365,10 @@ def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release
       distribute := distribute
       signingStatus := sigStatus
       distributionVerified := distVerified
+      phaseTimings := prep.phaseTimings.push pkgTiming
     }
   catch e =>
+    Progress.phaseFailIfOpen "apk"
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"APK packager failed: {e}", code := "android" }] "apk")
 
 /-- Run `lakeport build ios <project> [--install-udid UDID]`. -/
@@ -418,8 +431,16 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
     provisioningProfile := profPath
     packageFormat := packageFormat
   }
+  let tPkg0 ← Ffi.nowMs
+  let pkgProfile := if distribute then "distribute" else if effRelease then "release" else "debug"
+  Progress.phaseStart "ios" pkgProfile
   try
-    let receipt ← IosPackager.packageIosSimApp spec
+    let receipt ← Progress.withWorkHeartbeat "ios" "ios-packager" "" (IosPackager.packageIosSimApp spec)
+    let pkgMs := ((← Ffi.nowMs) - tPkg0).toNat
+    Progress.phaseEnd "ios" true pkgMs pkgProfile
+    let pkgTiming : Pipeline.PhaseTiming := { phase := "ios", durationMs := pkgMs, detail := pkgProfile }
+    if !quiet then
+      Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
     let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-codesign" else "ad-hoc")
     return .ok { prep with
       appBundlePath := some outApp
@@ -427,8 +448,10 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
       distribute := distribute
       signingStatus := sigStatus
       distributionVerified := distVerified
+      phaseTimings := prep.phaseTimings.push pkgTiming
     }
   catch e =>
+    Progress.phaseFailIfOpen "ios"
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"iOS packager failed: {e}", code := "ios" }] "ios")
 
 /-- Run `lakeport build macos <project>`. -/
@@ -486,8 +509,16 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
     signingIdentity := sigId
     packageFormat := packageFormat
   }
+  let tPkg0 ← Ffi.nowMs
+  let pkgProfile := if distribute then "distribute" else if effRelease then "release" else "debug"
+  Progress.phaseStart "macos" pkgProfile
   try
-    let receipt ← DesktopPackager.packageMacos spec
+    let receipt ← Progress.withWorkHeartbeat "macos" "macos-packager" "" (DesktopPackager.packageMacos spec)
+    let pkgMs := ((← Ffi.nowMs) - tPkg0).toNat
+    Progress.phaseEnd "macos" true pkgMs pkgProfile
+    let pkgTiming : Pipeline.PhaseTiming := { phase := "macos", durationMs := pkgMs, detail := pkgProfile }
+    if !quiet then
+      Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
     let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-codesign" else "ad-hoc")
     return .ok { prep with
       appBundlePath := some outApp
@@ -495,8 +526,10 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
       distribute := distribute
       signingStatus := sigStatus
       distributionVerified := distVerified
+      phaseTimings := prep.phaseTimings.push pkgTiming
     }
   catch e =>
+    Progress.phaseFailIfOpen "macos"
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"macOS packager failed: {e}", code := "macos" }] "macos")
 
 /-- Run `lakeport build linux <project>`. -/
@@ -579,8 +612,16 @@ def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release :
     categories := lk.desktop.categories
     packageFormat := packageFormat
   }
+  let tPkg0 ← Ffi.nowMs
+  let pkgProfile := if distribute then "distribute" else if effRelease then "release" else "debug"
+  Progress.phaseStart "linux" pkgProfile
   try
-    let receipt ← DesktopPackager.packageLinux spec
+    let receipt ← Progress.withWorkHeartbeat "linux" "linux-packager" "" (DesktopPackager.packageLinux spec)
+    let pkgMs := ((← Ffi.nowMs) - tPkg0).toNat
+    Progress.phaseEnd "linux" true pkgMs pkgProfile
+    let pkgTiming : Pipeline.PhaseTiming := { phase := "linux", durationMs := pkgMs, detail := pkgProfile }
+    if !quiet then
+      Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
     let (sigStatus, distVerified) := receiptSigningInfo receipt "unsigned"
     let pkgInfo : (Option System.FilePath × Nat) :=
       match receipt.getObjVal? "package" with
@@ -601,8 +642,10 @@ def buildLinux (projectDir : System.FilePath) (quiet : Bool := false) (release :
       distribute := distribute
       signingStatus := sigStatus
       distributionVerified := distVerified
+      phaseTimings := prep.phaseTimings.push pkgTiming
     }
   catch e =>
+    Progress.phaseFailIfOpen "linux"
     return .error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"Linux desktop packager failed: {e}", code := "linux" }] "linux")
 
 /-- Candidate Windows cross compilers probed on the build host (reported, never assumed). -/
@@ -688,13 +731,26 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
     devModule := devModule
     packageFormat := packageFormat
   }
-  let receipt ← try DesktopPackager.packageWindows spec
-    catch e => return ← gateFail s!"Windows desktop packager failed: {e}"
+  let tPkg0 ← Ffi.nowMs
+  let pkgProfile := if distribute then "distribute" else if effRelease then "release" else "debug"
+  Progress.phaseStart "windows" pkgProfile
+  let receipt ← try Progress.withWorkHeartbeat "windows" "windows-packager" "" (DesktopPackager.packageWindows spec)
+    catch e =>
+      Progress.phaseFailIfOpen "windows"
+      return ← gateFail s!"Windows desktop packager failed: {e}"
   if !(← outExe.pathExists) then
+    Progress.phaseFailIfOpen "windows"
     return ← gateFail s!"packager returned but {outExe} does not exist"
   let exeBytes ← IO.FS.readBinFile outExe
   if exeBytes.size < 2 || exeBytes.get! 0 != 0x4d || exeBytes.get! 1 != 0x5a then
+    Progress.phaseFailIfOpen "windows"
     return ← gateFail s!"{outExe} is not a PE image (missing MZ header)"
+  let pkgMs := ((← Ffi.nowMs) - tPkg0).toNat
+  let pkgDetail := s!"{exeBytes.size} B"
+  Progress.phaseEnd "windows" true pkgMs pkgDetail
+  let pkgTiming : Pipeline.PhaseTiming := { phase := "windows", durationMs := pkgMs, detail := pkgDetail }
+  if !quiet then
+    Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
   let (sigStatus, distVerified) := receiptSigningInfo receipt "unsigned"
   let rep := setTop (setTop (setTop (setTop (setTop prep.reportJson "windows" receipt)
     "release" (.bool effRelease))
@@ -711,6 +767,7 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
     distribute := distribute
     signingStatus := sigStatus
     distributionVerified := distVerified
+    phaseTimings := prep.phaseTimings.push pkgTiming
   }
 
 end LakeportCli.Build

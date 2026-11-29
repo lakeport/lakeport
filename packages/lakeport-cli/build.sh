@@ -99,6 +99,7 @@ MODULES=(
   Assets
   Tailwind
   PluginHooks
+  Progress
   Pipeline
   LpTsx
   WasmNatLit

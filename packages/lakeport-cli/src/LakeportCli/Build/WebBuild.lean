@@ -8,6 +8,7 @@ import LakeportCli.VerifyStage3b
 import LakeportCli.Config
 import LakeportCli.Assets
 import LakeportCli.PluginHooks
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 import LakeportCli.WasmCache
 import LakeportCli.WasmSplit
@@ -756,7 +757,8 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       { name := "canonical_web_codec_values", src := commonHost / "web_codec_values.c", flags := hostFlags },
       { name := "canonical_web_projection", src := commonHost / "web_projection.c", flags := hostFlags }
     ]
-    let outcome ← match ← WasmCache.compileObjectsFast cacheDir profile jobs none (logLine stNat) with
+    let outcome ← match ← Progress.withWorkHeartbeat "wasm:link" "emcc" s!"{jobs.size} units"
+        (WasmCache.compileObjectsFast cacheDir profile jobs none (logLine stNat)) with
       | .ok o => pure o
       | .error e => return .error e
     let (tsObjs, tsJson, tsInputPins) ← match ← WasmCache.buildWasmInitTreeshake cacheDir profile outcome.objects release (release && lto) with
@@ -782,13 +784,15 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       if ← WasmCache.linkCacheRestore profile key wasmDir symbolsOut then
         let (cmd, fullArgs) := Toolchain.lockedArgv Toolchain.emxxBin.toString linkArgs 3600
         return .ok (outcome, { exitCode := 0, stdout := "", stderr := "", seconds := 0.0, argv := #[cmd] ++ fullArgs }, tsJson, some key, true)
-    let linkRes ← Toolchain.runEm Toolchain.emxxBin linkArgs
+    let linkRes ← Progress.withSubprocessHeartbeat "wasm:link" "em++" (if lto then s!"{profile} lto" else profile)
+      (fun r => r.exitCode.toNat) (Toolchain.runEm Toolchain.emxxBin linkArgs)
     WasmCache.verifyInputPins tsInputPins
     if linkRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := "link", line := 1, col := 1, message := "em++ link failed: " ++ summarizeStderr linkRes.stderr 2000 }] "link")
     return .ok (outcome, linkRes, tsJson, linkKey?, false)
 
   let tLink0 ← Ffi.nowMs
+  Progress.phaseStart "wasm:link" profile (if release then "measured 25–45 s release link, ~0 s on a link-cache hit" else "measured 2–6 s dev link")
   let mut ltoUsed := release
   let mut ltoReason :=
     if release then
@@ -836,7 +840,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let (optCmd, optFull) := Toolchain.lockedArgv Toolchain.wasmOptBin.toString optArgs 1800
     let optEnv ← Toolchain.buildEnv
     let ot0 ← Ffi.nowMs
-    let optRes ← IO.Process.output { cmd := optCmd, args := optFull, env := optEnv }
+    let optRes ← Progress.runProcessWithHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip") { cmd := optCmd, args := optFull, env := optEnv }
     let ot1 ← Ffi.nowMs
     if optRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := outWasm.toString, line := 1, col := 1, message := s!"wasm-opt failed (exit {optRes.exitCode}): " ++ summarizeStderr optRes.stderr 2000, code := "wasm-opt" }] "wasm-opt")
@@ -904,6 +908,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
 
   -- Stage `dist/web/` (remove stale top-level routes/manifests/gzips while keeping freshly linked `wasm/`)
   let tStage0 ← Ffi.nowMs
+  Progress.phaseStart "assets+bundle"
   if ← dist.pathExists then
     for e in (← dist.readDir) do
       if e.fileName != "wasm" then
