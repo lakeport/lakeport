@@ -118,9 +118,18 @@ wasm-opt 114 accepts a single `--skip-pass`.
 
 Through the real em++ link (`-sBINARYEN_EXTRA_PASSES=--skip-pass=inlining-optimizing`), the result is 29.7 s against
 37.5 s and 48.5 s for two baseline runs (load 7–13). Final output 2 237 349 B vs 2 270 980 B, gzip 410 876 vs 417 364,
-brotli 295 550 vs 300 942. Skipping the inliner is faster *and* smaller here. It is **not enabled**: a runtime
-performance comparison in headless Chromium is in progress, and the default changes only if the runtime difference is
-within noise. A newer Binaryen would also have DAE and inlining improvements, but that means re-pinning emsdk 3.1.44,
+brotli 295 550 vs 300 942. Skipping the inliner is faster *and* smaller here.
+
+**Runtime check** ([binaryen-skip-inlining-perf.md](binaryen-skip-inlining-perf.md); `examples/workspace-board`, headless Chromium, 40 counterbalanced pairs, load 8–20, so noisy):
+- em++ link −30.6%, wasm gzip −1.56%;
+- startup flat;
+- steady-state `client.dispatch` +2.8% median (paired mean +4.7% ± 4.4%, t ≈ 2.1, 26/40 pairs slower);
+- Node V8 cross-check: TurboFan flat (−1.4% median), Liftoff +6.7%.
+
+The regression is small but not within noise, so the **default is unchanged**: release builds keep Binaryen's inliner, and
+runtime speed wins over link time for shipped artifacts. Using it as an opt-in, e.g. for preview builds, is a follow-up
+decision. A quiet-machine and Safari/Firefox re-check would be needed before any default change.
+A newer Binaryen would also have DAE and inlining improvements, but that means re-pinning emsdk 3.1.44,
 which changes the toolchain and the release bundle (WS1) and has not been evaluated.
 The em-cache fix leaves the output byte-identical: `app_lp2.wasm` sha256 `3fa52328…` and `app_lp2.js` `1b3e89cc…` before
 and after. During the benchmark, at load 55–60, the same rebuild cost about 20 minutes.
