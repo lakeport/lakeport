@@ -136,3 +136,18 @@ and after. During the benchmark, at load 55–60, the same rebuild cost about 20
 
 Remaining time is outside the link. The per-app Lean compile (`lean` phase, 9–17 s cold) is the check pipeline, owned by
 the WS2b check-speed work. Emscripten's own Binaryen pass takes 25–45 s depending on load.
+
+## With the check-speed work merged (WS2b, `t3/speed-up-check`)
+
+Merged CLI `b7709639`, consumer env, mobile template. WS2b's own profile and before/after tables are in
+[check-speed-profile.md](check-speed-profile.md).
+
+| Command | before (benchmark CLI) | after | load |
+|---|---|---|---|
+| `lakeport check`, cold | 17.8 s | **9.8 s** | 7.5 / 8.0 |
+| `lakeport check`, no-op | — | **0.37 s** | 8.2 |
+| `lakeport check`, one-line `App.lp` edit (all gates) | 8.9 s | **3.6 s** | 7.6 / 8.2 |
+| release build, one-line `App.lp` edit | 56.1 s | **40.2 s** | 7.1 / 9.4 |
+| release build, no-op | 66.6 s | **3.6 s** | 5.0 / 9.1 |
+
+The edited release build is still above the 30 s target (em++ 27 s of the 40 s; see the Binaryen section above).
