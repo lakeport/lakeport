@@ -158,17 +158,23 @@ static bool host_dispatch_raw(HostApp *app, const uint8_t *req_bytes, size_t req
                 memcpy(rbuf, (const void *)(uintptr_t)poff, LP_REJECTX_BYTES);
                 LpRejectX rx;
                 char err[128];
-                if (lp_rejectx_decode(rbuf, LP_REJECTX_BYTES, &rx, err, sizeof(err)) && rx.is_capacity) {
-                    if (rx.need_public > LP_MAX_FRAME_BYTES || rx.need_held > LP_MAX_FRAME_BYTES) return false;
-                    uint32_t next_p = rx.need_public > cur_pub_cap ? rx.need_public : cur_pub_cap;
-                    uint32_t next_h = rx.need_held > cur_held_cap ? rx.need_held : cur_held_cap;
-                    if (next_p > cur_pub_cap || next_h > cur_held_cap) {
-                        if (host_api(app)->reserve(app->runtime_handle,host_api(app)->in_cap(app->runtime_handle),next_p,next_h)!=LP_OK) return false;
-                        cur_pub_cap = next_p;
-                        cur_held_cap = next_h;
-                        app->pub_cap = cur_pub_cap;
-                        app->held_cap = cur_held_cap;
-                        continue;
+                if (lp_rejectx_decode(rbuf, LP_REJECTX_BYTES, &rx, err, sizeof(err))) {
+                    if (rx.is_capacity) {
+                        if (rx.need_public > LP_MAX_FRAME_BYTES || rx.need_held > LP_MAX_FRAME_BYTES) return false;
+                        uint32_t next_p = rx.need_public > cur_pub_cap ? rx.need_public : cur_pub_cap;
+                        uint32_t next_h = rx.need_held > cur_held_cap ? rx.need_held : cur_held_cap;
+                        if (next_p > cur_pub_cap || next_h > cur_held_cap) {
+                            if (host_api(app)->reserve(app->runtime_handle,host_api(app)->in_cap(app->runtime_handle),next_p,next_h)!=LP_OK) return false;
+                            cur_pub_cap = next_p;
+                            cur_held_cap = next_h;
+                            app->pub_cap = cur_pub_cap;
+                            app->held_cap = cur_held_cap;
+                            continue;
+                        }
+                    } else if (rx.kind == 4u || rx.kind == 7u) {
+                        lp_rejectx_describe(&rx, lp_request2_is_drain(req_bytes, req_len),
+                                            app->terminal_msg, sizeof(app->terminal_msg));
+                        fprintf(stderr, "[lakeport-linux] %s\n", app->terminal_msg);
                     }
                 }
             }

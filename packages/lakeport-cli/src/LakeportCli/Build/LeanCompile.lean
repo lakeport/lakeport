@@ -901,11 +901,12 @@ private def mapLeanDiag (st : PipelineState) (m : Module) (msg : Lean.Json) : IO
       | none => (line, col0 + 1, #[])
     else
       (line, col0 + 1, #[])
-  let hint := LpTsx.diagHint data bindings
+  let inlineHint := LpTsx.diagHint data bindings
+  let hintOpt := LpTsx.diagHintText? data bindings
   let lines := data.splitOn "\n"
   let first := lines[0]?.getD ""
   let rest := strDrop data first.length
-  let formatted := first ++ hint ++ (rest.replace "\n" "\n    ")
+  let formatted := first ++ inlineHint ++ (rest.replace "\n" "\n    ")
   return some {
     file := fileDisp
     line := sl
@@ -913,6 +914,7 @@ private def mapLeanDiag (st : PipelineState) (m : Module) (msg : Lean.Json) : IO
     message := formatted
     code := "lean"
     severity := if sev == "error" then "error" else sev
+    hint := hintOpt
   }
 
 private def countInitLeanOrLakeCalls (ctext : String) : Nat := Id.run do
@@ -1376,7 +1378,16 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
             if !jobHadErrDiag then
               let disp ← relDisplay job.mod.source
               let tail := if runRes.output.length > 2000 then strDrop runRes.output (runRes.output.length - 2000) else runRes.output
-              st := pushErr st disp 1 1 s!"lean exited {runRes.exitCode}: {tail}" "lean"
+              let errMsg := s!"lean exited {runRes.exitCode}: {tail}"
+              st := { st with diags := st.diags.push {
+                file := disp
+                line := 1
+                col := 1
+                message := errMsg
+                code := "lean"
+                severity := "error"
+                hint := LpTsx.diagHintText? errMsg #[]
+              } }
             if ← job.sp.pathExists then try IO.FS.removeFile job.sp catch _ => pure ()
             for f in #[job.olean, job.ilean, job.cfile] ++ leanCompanions job.olean true do
               if ← f.pathExists then try IO.FS.removeFile f catch _ => pure ()

@@ -2034,7 +2034,14 @@ export class LakeportSession {
     let decoded;
     try { decoded = {reason: W.rejectReasonFromFields(...this.client.acceptCanonical(r.token).rejectDTO)}; } catch (e) { return this.#invariant('rejectDecode', e); }
     this.stats.refused++;
-    this.lastRefusal = { seq, payload: payload.type, reason: decoded.reason, text: W.describeReject(decoded.reason) };
+    const text = W.describeReject(decoded.reason, { payloadType: payload?.type });
+    this.lastRefusal = { seq, payload: payload.type, reason: decoded.reason, text };
+    if (decoded.reason?.kind === 'commandTooMany' || decoded.reason?.kind === 'commandTotalTooLarge') {
+      if (typeof console !== 'undefined' && typeof console.error === 'function') {
+        console.error(`[lakeport] ${text}`);
+      }
+      try { this._onDevRefusal?.(this.lastRefusal); } catch { /* ignore dev telemetry errors */ }
+    }
     return { class: 'refused', reject: decoded.reason };
   }
 
@@ -2098,6 +2105,14 @@ export function wireHmrEventSource(session, cfg = {}, options = {}) {
       }).catch(() => {});
     } catch { /* ignore dev telemetry errors */ }
   };
+  session._onDevRefusal = ref => {
+    reportClientError({
+      kind: 'refusal',
+      message: ref?.text ?? 'Lakeport runtime refusal',
+      url: globalThis.location?.href ?? undefined,
+    });
+  };
+  session.addCleanup(() => { session._onDevRefusal = null; });
 
   const attachWindowErrorHooks = () => {
     if (listenersAttached || !canReportErrors()) return;

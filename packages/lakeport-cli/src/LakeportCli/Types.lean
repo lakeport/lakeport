@@ -11,15 +11,23 @@ structure Diag where
   message : String
   code : String := "lakeport"
   severity : String := "error"
+  hint : Option String := none
   deriving Repr, Inhabited, BEq, DecidableEq
 
 namespace Diag
 
 def format (d : Diag) : String :=
-  s!"{d.file}:{d.line}:{d.col}: {d.severity}: {d.message}"
+  let base := s!"{d.file}:{d.line}:{d.col}: {d.severity}: {d.message}"
+  match d.hint with
+  | some h =>
+    if h.isEmpty || (d.message.splitOn h).length > 1 then
+      base
+    else
+      s!"{base}\n  hint: {h}"
+  | none => base
 
 def toJson (d : Diag) : Lean.Json :=
-  Lean.Json.mkObj [
+  let base : List (String × Lean.Json) := [
     ("file", .str d.file),
     ("line", .num d.line),
     ("col", .num d.col),
@@ -27,6 +35,10 @@ def toJson (d : Diag) : Lean.Json :=
     ("code", .str d.code),
     ("severity", .str d.severity)
   ]
+  let fields := match d.hint with
+    | some h => if h.isEmpty then base else base ++ [("hint", .str h)]
+    | none => base
+  Lean.Json.mkObj fields
 
 end Diag
 

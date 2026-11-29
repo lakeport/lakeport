@@ -52,12 +52,18 @@ def usageText : String :=
   "  lakeport test --framework [-k PATTERN]\n" ++
   "  lakeport --dump-tsx-schema\n"
 
+private def enrichDiagWithHint (d : Diag) : Diag :=
+  match d.hint with
+  | some _ => d
+  | none => { d with hint := LpTsx.diagHintText? d.message #[] }
+
 private def emitDiags (diags : Array Diag) (jsonOutOpt : Option String) : IO Unit := do
-  for d in diags do
+  let enriched := diags.map enrichDiagWithHint
+  for d in enriched do
     IO.eprintln d.format
   if let some p := jsonOutOpt then
     if !p.isEmpty then
-      let arr := Lean.Json.arr (diags.map Diag.toJson)
+      let arr := Lean.Json.arr (enriched.map Diag.toJson)
       let rendered := arr.pretty 1 ++ "\n"
       if p == "-" then
         IO.print rendered
@@ -96,7 +102,10 @@ private def handleBuildResult (cmd : String) (diagJsonOpt : Option String)
     IO.eprintln s!"lakeport {cmd}: FAILED in {phase} ({errCount} error(s))"
     pure 1
   | .error e =>
-    IO.eprintln s!"lakeport: error: {e}"
+    let msg := toString e
+    IO.eprintln s!"lakeport: error: {msg}"
+    if let some h := LpTsx.diagHintText? msg #[] then
+      IO.eprintln s!"  hint: {h}"
     pure 2
 
 private def runCheckCmd (args : List String) : IO UInt32 := do
