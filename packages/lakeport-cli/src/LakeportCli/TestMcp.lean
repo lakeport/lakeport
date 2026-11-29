@@ -781,4 +781,130 @@ def testMcpEndToEnd (workRoot : System.FilePath) : IO Unit := do
   finally
     shutdownDevChild noMcpChild noMcpReaped noMcpStop
 
+/-! ## 3. Offline `lakeport docs` CLI & Consumer Bundle Layout Suite -/
+
+def testDocsCli (workRoot : System.FilePath) : IO Unit := do
+  let lakeportBin ← IO.appPath
+  assertCond (← lakeportBin.pathExists) s!"missing compiled binary {lakeportBin}"
+
+  -- 3a. Monorepo mode: list topics, chapter read, search, generated API lookup, near-match error
+  let runDocs (args : Array String) (extraEnv : Array (String × Option String) := #[]) : IO IO.Process.Output :=
+    IO.Process.output {
+      cmd := lakeportBin.toString
+      args := #["docs"] ++ args
+      cwd := some Toolchain.repoDir
+      env := extraEnv
+    }
+
+  let listOut ← runDocs #["--json"]
+  assertEq listOut.exitCode 0 s!"lakeport docs --json exit 0: {listOut.stderr}"
+  let listJson ← parseJsonOrFail listOut.stdout "lakeport docs --json"
+  assertEq ((listJson.getObjValAs? String "mode").toOption) (some "list") "docs --json mode == list"
+  assertCond (containsSub listOut.stdout "http-json") "cookbook slug http-json listed"
+  assertCond (containsSub listOut.stdout "events-and-units") "cookbook slug events-and-units listed"
+  assertCond (containsSub listOut.stdout "introduction") "existing chapter introduction listed"
+  assertCond (containsSub listOut.stdout "api/LakeportEffects") "generated API package LakeportEffects listed"
+
+  let chapOut ← runDocs #["introduction"]
+  assertEq chapOut.exitCode 0 s!"lakeport docs introduction exit 0: {chapOut.stderr}"
+  assertCond (containsSub chapOut.stdout "# Introduction") "chapter content printed"
+  assertCond (!(containsSub (strTake chapOut.stdout 20) "order: 1")) "YAML frontmatter stripped from plain text"
+
+  let chapJsonOut ← runDocs #["introduction", "--json"]
+  assertEq chapJsonOut.exitCode 0 "lakeport docs introduction --json exit 0"
+  let chapJson ← parseJsonOrFail chapJsonOut.stdout "lakeport docs introduction --json"
+  assertEq ((chapJson.getObjValAs? String "slug").toOption) (some "introduction") "chapter JSON slug"
+  assertEq ((chapJson.getObjValAs? String "category").toOption) (some "chapter") "chapter JSON category"
+
+  let searchOut ← runDocs #["search", "ScrollData", "milli-pixels"]
+  assertEq searchOut.exitCode 0 s!"lakeport docs search exit 0: {searchOut.stderr}"
+  assertCond (containsSub searchOut.stdout ":") "search output contains file:line"
+
+  let searchJsonOut ← runDocs #["search", "StyledApp", "--json"]
+  assertEq searchJsonOut.exitCode 0 "lakeport docs search --json exit 0"
+  let searchJson ← parseJsonOrFail searchJsonOut.stdout "lakeport docs search --json"
+  assertEq ((searchJson.getObjValAs? String "mode").toOption) (some "search") "search JSON mode"
+  assertCond (((searchJson.getObjValAs? Nat "totalMatches").toOption.getD 0) >= 1) "search StyledApp >= 1 match"
+
+  let apiProfileOut ← runDocs #["api", "StyledApp.profile"]
+  assertEq apiProfileOut.exitCode 0 s!"lakeport docs api StyledApp.profile exit 0: {apiProfileOut.stderr}"
+  assertCond (containsSub apiProfileOut.stdout "LakeportStyle.StyledApp.profile") "suffix match resolves StyledApp.profile"
+  assertCond (containsSub apiProfileOut.stdout "packages/lakeport-style/LakeportStyle/App.lean:") "source file:line present"
+
+  let apiScrollOut ← runDocs #["api", "ScrollData", "--json"]
+  assertEq apiScrollOut.exitCode 0 s!"lakeport docs api ScrollData --json exit 0: {apiScrollOut.stderr}"
+  let apiScrollJson ← parseJsonOrFail apiScrollOut.stdout "lakeport docs api ScrollData --json"
+  assertEq ((apiScrollJson.getObjValAs? String "mode").toOption) (some "api") "api JSON mode"
+  assertCond (containsSub apiScrollOut.stdout "milli-pixel") "ScrollData docs document milli-pixel units"
+
+  let apiBatchOut ← runDocs #["api", "BatchBounds"]
+  assertEq apiBatchOut.exitCode 0 s!"lakeport docs api BatchBounds exit 0: {apiBatchOut.stderr}"
+  assertCond (containsSub apiBatchOut.stdout "maxCount") "BatchBounds includes maxCount field"
+  assertCond (containsSub apiBatchOut.stdout "maxTotalBytes") "BatchBounds includes maxTotalBytes field"
+
+  let missingOut ← runDocs #["http-jsno"]
+  assertEq missingOut.exitCode 1 "missing topic exits 1"
+  assertCond (containsSub missingOut.stderr "http-json") "missing topic suggests near match http-json"
+
+  let missingApiOut ← runDocs #["api", "StyledApp.profle"]
+  assertEq missingApiOut.exitCode 1 "missing API exits 1"
+  assertCond (containsSub missingApiOut.stderr "LakeportStyle.StyledApp.profile") "missing API suggests near match"
+
+  -- 3b. Temp consumer-bundle fixture (`runtime/sdk/docs/{cookbook,api,chapters}` + `manifest.json`)
+  let bundleDir := workRoot / "docs-bundle-fixture"
+  removeDirIfExists bundleDir
+  IO.FS.createDirAll (bundleDir / "cookbook")
+  IO.FS.createDirAll (bundleDir / "api")
+  IO.FS.createDirAll (bundleDir / "chapters")
+  IO.FS.writeFile (bundleDir / "cookbook/http-json.md")
+    "# HTTP and JSON Fixture\n\nUse `EffectReq.httpRequest` with `LakeportJson.decodeJson`.\n"
+  IO.FS.writeFile (bundleDir / "chapters/01-intro-fixture.mdx")
+    "---\ntitle: \"Fixture Intro\"\nsummary: \"Consumer chapter fixture\"\n---\n\n# Fixture Intro\n\nConsumer chapter body.\n"
+  let realIdx ← IO.FS.readFile (Toolchain.repoDir / "docs/api/index.json")
+  IO.FS.writeFile (bundleDir / "api/index.json") realIdx
+  IO.FS.writeFile (bundleDir / "api/LakeportEffects.md")
+    "# LakeportEffects API Reference\n\n## Namespace `LakeportEffects`\n\nFixture API doc.\n"
+  Toolchain.saveJson (bundleDir / "manifest.json") (Lean.Json.mkObj [
+    ("schema", .str "lakeport.docs-bundle/1"),
+    ("version", .str "0.1.0-test")
+  ])
+
+  let bundleEnv : Array (String × Option String) := #[("LAKEPORT_DOCS_DIR", some bundleDir.toString)]
+  let cbOut ← runDocs #["http-json"] bundleEnv
+  assertEq cbOut.exitCode 0 s!"temp cookbook fixture exit 0: {cbOut.stderr}"
+  assertCond (containsSub cbOut.stdout "HTTP and JSON Fixture") "temp cookbook fixture printed"
+
+  let cbSearchOut ← runDocs #["search", "EffectReq.httpRequest", "--json"] bundleEnv
+  assertEq cbSearchOut.exitCode 0 "search inside temp cookbook fixture exit 0"
+  assertCond (containsSub cbSearchOut.stdout "http-json.md") "search indexes docs/cookbook/ fixture"
+
+  let cbChapOut ← runDocs #["intro-fixture"] bundleEnv
+  assertEq cbChapOut.exitCode 0 s!"temp chapter fixture exit 0: {cbChapOut.stderr}"
+  assertCond (containsSub cbChapOut.stdout "Consumer chapter body.") "temp chapter fixture printed"
+
+  let cbListOut ← runDocs #["--json"] bundleEnv
+  assertEq cbListOut.exitCode 0 "bundle list --json exit 0"
+  assertCond (containsSub cbListOut.stdout "lakeport.docs-bundle/1") "bundle manifest schema reported"
+
+  -- 3c. Verify `--help` and `init` point agents to `lakeport docs`
+  let helpOut ← IO.Process.output {
+    cmd := lakeportBin.toString
+    args := #["--help"]
+    cwd := some Toolchain.repoDir
+  }
+  assertEq helpOut.exitCode 0 "lakeport --help exit 0"
+  assertCond (containsSub helpOut.stdout "lakeport docs") "--help mentions lakeport docs"
+
+  let initProj := workRoot / "docs-init-check"
+  removeDirIfExists initProj
+  let initOut ← IO.Process.output {
+    cmd := lakeportBin.toString
+    args := #["init", initProj.toString, "--template", "mobile", "--yes"]
+    cwd := some Toolchain.repoDir
+  }
+  assertEq initOut.exitCode 0 s!"lakeport init exit 0: {initOut.stderr}"
+  assertCond (containsSub initOut.stdout "lakeport docs") "lakeport init output mentions lakeport docs"
+  let initAgents ← IO.FS.readFile (initProj / "AGENTS.md")
+  assertCond (containsSub initAgents "lakeport docs") "template AGENTS.md mentions lakeport docs"
+
 end LakeportCli.TestMcp

@@ -4,18 +4,29 @@ import Init
 The element transport migration will carry these values without a separate style patch stream. -/
 namespace ViewApi
 
+/-- First-order presentation attributes (`className`, CSS custom properties, `data-*` attributes) attached to a node. -/
 structure Presentation where
+  /-- Space-separated CSS class list. -/
   className : String := ""
+  /-- CSS custom properties (`--name`, value) applied to the node. -/
   styleVars : List (String × String) := []
+  /-- HTML `data-*` attributes (`name` without `data-` prefix, value). -/
   dataAttrs : List (String × String) := []
   deriving Repr, DecidableEq, Inhabited
+
+/-- Application-defined drag payload identifier attached to a draggable node. -/
 structure DragSourceId where
-  value : Nat
-  deriving Repr, DecidableEq
-structure DropZoneId where
+  /-- Numeric drag source payload ID delivered in drag-and-drop named messages. -/
   value : Nat
   deriving Repr, DecidableEq
 
+/-- Application-defined drop target identifier attached to a drop-zone node. -/
+structure DropZoneId where
+  /-- Numeric drop zone ID delivered in drag-and-drop named messages. -/
+  value : Nat
+  deriving Repr, DecidableEq
+
+/-- Legacy flat wire tag kind (`0 .. 14`) used by `NodeStyle`. -/
 inductive TagKind where
   | div | span | header | «section» | main | aside | footer | nav
   | h1 | h2 | h3 | p | button | input | textarea
@@ -29,6 +40,7 @@ def code : TagKind → UInt8
   | .footer => 6 | .nav => 7 | .h1 => 8 | .h2 => 9 | .h3 => 10 | .p => 11
   | .button => 12 | .input => 13 | .textarea => 14
 
+/-- Decode a wire tag byte (`0 .. 14`) into a `TagKind`. -/
 def ofCode? (b : UInt8) : Option TagKind :=
   match b.toNat with
   | 0 => some .div | 1 => some .span | 2 => some .header | 3 => some .«section»

@@ -102,11 +102,14 @@ structure JsonNumber where
 
 namespace JsonNumber
 
+/-- Zero JSON number (`0`). -/
 def zero : JsonNumber := { mantissa := 0, exponent := 0 }
 
+/-- Construct an integer `JsonNumber` from a `Nat` (`exponent = 0`). -/
 @[inline] def fromNat (n : Nat) : JsonNumber :=
   { mantissa := Int.ofNat n, exponent := 0 }
 
+/-- Construct an integer `JsonNumber` from an `Int` (`exponent = 0`). -/
 @[inline] def fromInt (i : Int) : JsonNumber :=
   { mantissa := i, exponent := 0 }
 
@@ -121,6 +124,7 @@ def normalizeAux : Int → Nat → JsonNumber
     else
       { mantissa := m, exponent := e + 1 }
 
+/-- Normalize `n` by removing trailing fractional zeros (`1.50` → `1.5`, `0.00` → `0`). -/
 def normalize (n : JsonNumber) : JsonNumber :=
   if n.exponent == 0 then n else normalizeAux n.mantissa n.exponent
 
@@ -517,34 +521,42 @@ def kindName : Json → String
   | .arr _ => "array"
   | .obj _ => "object"
 
+/-- True iff the JSON value is `.null`. -/
 @[inline] def isNull : Json → Bool
   | .null => true
   | _ => false
 
+/-- Extract `Bool` if the value is `.bool`, otherwise `none`. -/
 @[inline] def asBool? : Json → Option Bool
   | .bool b => some b
   | _ => none
 
+/-- Extract `String` if the value is `.str`, otherwise `none`. -/
 @[inline] def asString? : Json → Option String
   | .str s => some s
   | _ => none
 
+/-- Extract `JsonNumber` if the value is `.num`, otherwise `none`. -/
 @[inline] def asNum? : Json → Option JsonNumber
   | .num n => some n
   | _ => none
 
+/-- Extract exact `Int` if the value is an integral `.num`, otherwise `none`. -/
 @[inline] def asInt? : Json → Option Int
   | .num n => n.toInt?
   | _ => none
 
+/-- Extract exact `Nat` if the value is a non-negative integral `.num`, otherwise `none`. -/
 @[inline] def asNat? : Json → Option Nat
   | .num n => n.toNat?
   | _ => none
 
+/-- Extract `Array Json` if the value is `.arr`, otherwise `none`. -/
 @[inline] def asArr? : Json → Option (Array Json)
   | .arr xs => some xs
   | _ => none
 
+/-- Extract object field array `Array (String × Json)` if the value is `.obj`, otherwise `none`. -/
 @[inline] def asObj? : Json → Option (Array (String × Json))
   | .obj fs => some fs
   | _ => none

@@ -217,12 +217,14 @@ structure KeyedReactiveViewState (D Header Item E F : Type)
 
 namespace KeyedReactiveViewState
 
+/-- Unmemoized reference render of header and keyed rows for observational equivalence proofs. -/
 def fullRender {D Header Item E F : Type}
     (projectHeader : D → Header) (projectItems : D → List Item)
     (keyOf : Item → Nat) (renderRow : Item → StyledView E F)
     (composeShell : Header → List (KeyedView E F) → StyledView E F) (d : D) : StyledView E F :=
   composeShell (projectHeader d) ((projectItems d).map fun x => keyed (keyOf x) (renderRow x))
 
+/-- Initialize a `KeyedReactiveViewState` from initial domain state `d`. -/
 def init {D Header Item E F : Type}
     (projectHeader : D → Header) (projectItems : D → List Item)
     (keyOf : Item → Nat) (renderRow : Item → StyledView E F)
@@ -316,6 +318,7 @@ namespace SignalMemoEngine
 
 open Lakeport.App Lakeport.Signals Lakeport.Memo.Bounded Lakeport.AppMemo
 
+/-- Initialize a `SignalMemoEngine` with bounded cache `limits`, runtime `plan`, and initial state `term`. -/
 def init (limits : Limits) {s : Schema} (plan : RuntimePlan s) (term : Term)
     (table : IdentityTable s.declarations) (subscriptions : SubTable) (fuel : Nat) :
     Except ExternalAbort (SignalMemoEngine limits plan) :=
@@ -326,11 +329,13 @@ def init (limits : Limits) {s : Schema} (plan : RuntimePlan s) (term : Term)
     (eng : SignalMemoEngine limits plan) : ViewApi.CheckedView Term Term :=
   eng.state.aggregate.tree
 
+/-- Execute an external transaction `program` against the memoized signal engine. -/
 def stepExternal {limits : Limits} {s : Schema} {plan : RuntimePlan s}
     (eng : SignalMemoEngine limits plan) (accept : Bool) (program : TxnM s Unit) (fuel : Nat) :
     OReport limits plan :=
   ostepExternal limits s plan eng.state accept program fuel
 
+/-- Drain queued reactive reactions up to `fuel` iterations. -/
 def drainQueued {limits : Limits} {s : Schema} {plan : RuntimePlan s}
     (eng : SignalMemoEngine limits plan) (accept : Bool) (fuel : Nat) :
     OReport limits plan :=

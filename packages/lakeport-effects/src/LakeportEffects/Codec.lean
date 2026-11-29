@@ -23,8 +23,11 @@ namespace LakeportEffects
 /-- UTF-8 string `DataCode` alias in `LakeportEffects` scope. -/
 abbrev utf8 : Lakeport.Signals.DataCode := Lakeport.Signals.DataCode.utf8
 
-/-- Explicit LPDT admission for effects. The host transfers an admitted payload
-    in full; exceeding this limit is an encoding error, never a shortened success. -/
+/-- Explicit LPDT `DataCodec.Limits` for effect requests and responses:
+    `maxBytes = 1048576` (1 MiB), `maxDepth = 32`, `maxNatBytes = 16` (matching `EFFECT_LIMITS`
+    in `web-runtime/messages.mjs`). Exceeding this limit returns an encoding error rather than
+    truncating. Outbound commands are also subject to `StyledApp.profile` (`Session2.Profile`)
+    per-step `BatchBounds` (`maxCount` and `maxTotalBytes`). -/
 def effectLimits : Lakeport.DataCodec.Limits := ⟨1048576, 32, 16, by decide⟩
 
 /-- Outbound wire `DataCode`: `(opTag : Nat) × (reqId : Nat) × (arg1 : String) × (arg2 : String)`. -/
