@@ -18,7 +18,11 @@ out.mkdir(parents=True, exist_ok=True); (out/'tmp').mkdir(exist_ok=True)
 os.environ['TMPDIR'] = str(out/'tmp'); os.environ['EMCC_CORES'] = '1'
 tc = P(cfg['leanTcDir'])
 legacy_locks = (P('/dev/shm/lakeport-pure-compile.lock'), P('/tmp/lakeport-lean-build.lock'))
-if all(lock.is_file() for lock in legacy_locks):
+if os.environ.get('LAKEPORT_LOCK_DIR'):
+    lock_dir = P(os.environ['LAKEPORT_LOCK_DIR'])
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    locks = (lock_dir/'pure-compile.lock', lock_dir/'lean-build.lock')
+elif os.environ.get('LAKEPORT_HERMETIC') != '1' and all(lock.is_file() for lock in legacy_locks):
     locks = legacy_locks
 else:
     lock_dir = P(os.environ.get('XDG_CACHE_HOME', str(P.home()/'.cache'))) / 'lakeport/locks'
@@ -113,7 +117,12 @@ if not cache.exists():
     shutil.copytree(cfg['emCacheSource'], cache)
 os.environ['EM_CACHE'] = str(cache)
 em = P(cfg['emsdkDir'])/'upstream/emscripten'
-os.environ['PATH'] = str(P(cfg['emsdkDir'])/'node/16.20.0_64bit/bin')+':'+os.environ['PATH']
+em_cfg = P(cfg['emsdkDir'])/'.emscripten'
+if em_cfg.is_file() and 'EM_CONFIG' not in os.environ:
+    os.environ['EM_CONFIG'] = str(em_cfg)
+node_dir = P(cfg['emsdkDir'])/'node/16.20.0_64bit/bin'
+if node_dir.is_dir():
+    os.environ['PATH'] = str(node_dir)+':'+os.environ['PATH']
 
 for d in ('lib','c','w32','obj','native/obj/plain','archives'): (out/d).mkdir(parents=True,exist_ok=True)
 receipt=out/'receipt.json'
@@ -165,5 +174,7 @@ for archive in (wasm,native):
     if archive.exists(): archive.unlink()
 run([em/'emar','rcsD',wasm,*[out/'obj'/(m+'.o') for m in order]])
 run(['ar','rcsD',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
-receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=dict(path=cfg['closureArchive'],sha256=sha(cfg['closureArchive'])),archives={str(f):sha(f) for f in (wasm,native)},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n')
+old_arch_cfg = cfg.get('closureArchive')
+old_archive = dict(path=old_arch_cfg, sha256=sha(old_arch_cfg)) if old_arch_cfg and P(old_arch_cfg).is_file() else None
+receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=old_archive,archives={str(f):sha(f) for f in (wasm,native)},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n')
 print('ACCEPTED '+str(receipt))

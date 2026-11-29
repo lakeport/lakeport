@@ -21,15 +21,13 @@ permissions:
   id-token: write
 
 env:
-  LEAN_TOOLCHAIN: leanprover/lean4:v4.35.0
-  EMSDK_VERSION: '3.1.44'
-  TAILWIND_VERSION: '4.3.5'
+  SOURCE_DATE_EPOCH: '1767225600'
 
 jobs:
   build-cli:
     name: Build & Package (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -67,26 +65,18 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install pinned Lean 4.35.0 via elan (Unix)
-        if: runner.os != 'Windows'
+      - name: Install Linux host audit/packaging tools
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            sudo apt-get update && sudo apt-get install -y patchelf
-          fi
+          sudo apt-get update
+          sudo apt-get install -y patchelf strace zstd
 
-      - name: Install pinned Lean 4.35.0 via elan (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1 -OutFile elan-init.ps1
-          .\elan-init.ps1 -NoPrompt:$true -NoModifyPath:$true -DefaultToolchain $env:LEAN_TOOLCHAIN
-          & "$env:USERPROFILE/.elan/bin/lean.exe" --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "$env:USERPROFILE\.elan\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Cache content-addressed hermetic release inputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/release-inputs
+          key: lakeport-release-inputs-${{ matrix.target }}-${{ hashFiles('packages/lakeport-cli/release-inputs.lock.json') }}
 
       - name: Stamp npm package versions
         shell: bash
@@ -115,14 +105,31 @@ jobs:
             }
           ' "${{ steps.ver.outputs.version }}"
 
-      - name: Build and package CLI (Unix)
-        if: runner.os != 'Windows'
+      - name: Prepare MinGW headers and static zlib (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/release/windows-cli-deps.ps1 -OutDir (Join-Path $env:RUNNER_TEMP "lakeport-zlib")
+
+      - name: Run hermetic release pipeline (stages 00-80)
+        shell: bash
+        run: |
+          bash scripts/release/hermetic/build-release.sh \
+            --target "${{ matrix.target }}" \
+            --version "v${{ steps.ver.outputs.version }}" \
+            --work "${{ runner.temp }}/work-${{ matrix.target }}" \
+            --out "${{ runner.temp }}/release-${{ matrix.target }}" \
+            --inputs "${{ runner.temp }}/release-inputs"
+
+      - name: Pack npm tarballs from hermetic stage-40 CLI
         shell: bash
         run: |
           bash scripts/release/package-cli.sh \
             --target "${{ matrix.target }}" \
             --version "v${{ steps.ver.outputs.version }}" \
+            --work "${{ runner.temp }}/work-${{ matrix.target }}" \
             --out-dir "${{ runner.temp }}/release-${{ matrix.target }}" \
+            --inputs "${{ runner.temp }}/release-inputs" \
+            --with-runtime-tarball \
             --npm-pack
 
       - name: Smoke test packaged CLI (Unix)
@@ -137,31 +144,10 @@ jobs:
             --base-url "file://${{ runner.temp }}/release-${{ matrix.target }}" \
             --no-modify-path
           "$SMOKE/install/bin/lakeport" --version
-          "$SMOKE/install/bin/lakeport" init "$SMOKE/app" --template default --yes
+          "$SMOKE/install/bin/lakeport" init "$SMOKE/app" --template default --yes --no-setup || \
+            "$SMOKE/install/bin/lakeport" init "$SMOKE/app" --template default --yes
           "$SMOKE/install/bin/lakeport" doctor --json > "$SMOKE/doctor.json"
           "$SMOKE/install/bin/lakeport" setup --web --dry-run --json > "$SMOKE/setup.json"
-
-      - name: Prepare MinGW headers and static zlib (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/release/windows-cli-deps.ps1 -OutDir (Join-Path $env:RUNNER_TEMP "lakeport-zlib")
-
-      - name: Build and package CLI (Windows x64)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $tc = (& lean --print-prefix).Trim()
-          $env:LAKEPORT_LEAN_TC = $tc
-          $outDir = Join-Path $env:RUNNER_TEMP "release-win32-x64"
-          New-Item -ItemType Directory -Path "$outDir" -Force | Out-Null
-          Write-Host "Windows x64 native Lean build using toolchain $tc"
-          pwsh -NoProfile -ExecutionPolicy Bypass -File packages/lakeport-cli/build.ps1
-          bash scripts/release/package-cli.sh `
-            --target win32-x64 `
-            --version "v${{ steps.ver.outputs.version }}" `
-            --out-dir "$outDir" `
-            --skip-build `
-            --npm-pack
 
       - name: Smoke test packaged CLI (Windows x64)
         if: runner.os == 'Windows'
@@ -169,10 +155,11 @@ jobs:
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP "smoke-win32-x64"
           New-Item -ItemType Directory -Path $smoke -Force | Out-Null
-          & packages/lakeport-cli/bin/lakeport.exe --version
-          & packages/lakeport-cli/bin/lakeport.exe init (Join-Path $smoke "app") --template default --yes
-          & packages/lakeport-cli/bin/lakeport.exe doctor --json | Out-File -FilePath (Join-Path $smoke "doctor.json") -Encoding utf8
-          & packages/lakeport-cli/bin/lakeport.exe setup --web --dry-run --json | Out-File -FilePath (Join-Path $smoke "setup.json") -Encoding utf8
+          $cliBin = Join-Path $env:RUNNER_TEMP "work-win32-x64/stages/40-cli/out/bin/lakeport.exe"
+          & $cliBin --version
+          & $cliBin init (Join-Path $smoke "app") --template default --yes
+          & $cliBin doctor --json | Out-File -FilePath (Join-Path $smoke "doctor.json") -Encoding utf8
+          & $cliBin setup --web --dry-run --json | Out-File -FilePath (Join-Path $smoke "setup.json") -Encoding utf8
 
       - name: Upload platform release artifacts
         uses: actions/upload-artifact@v4

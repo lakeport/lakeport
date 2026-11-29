@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Hermetic release pipeline driver (Interface 2).
-# Runs stages 00-fetch, 10-toolchains, 20-webrt, 30-android-runtime (and any
-# additional stages added under scripts/release/hermetic/stages/).
+# Runs stages 00-fetch through 80-audit (or a requested --stages subset).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Preserve real user HOME before lib.sh hermetic_init overrides HOME=$WORK/home
+export LAKEPORT_ORIG_HOME="${LAKEPORT_ORIG_HOME:-${HOME:-}}"
 # shellcheck source=scripts/release/hermetic/lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
@@ -14,7 +15,7 @@ WORK=""
 OUT=""
 INPUTS=""
 OFFLINE=0
-STAGES="00-fetch,10-toolchains,20-webrt,30-android-runtime"
+STAGES="00-fetch,10-toolchains,20-webrt,30-android-runtime,40-cli,50-closure,60-em-cache,70-bundle,80-audit"
 JOBS="${JOBS:-4}"
 
 usage() {
@@ -28,7 +29,7 @@ Options:
   --out <dir>           Output directory (default: <work>/out; never /dev/shm)
   --inputs <dir>        Content-addressed input cache (default: ${XDG_CACHE_HOME:-~/.cache}/lakeport/release-inputs)
   --offline             Refuse network downloads; require verified inputs already in --inputs
-  --stages <csv>        Comma-separated stages to run (default: 00-fetch,10-toolchains,20-webrt,30-android-runtime)
+  --stages <csv>        Comma-separated stages to run (default: 00-fetch..80-audit)
   --jobs <N>            Parallel build jobs (default: 4)
   -h, --help            Show this help
 EOF
@@ -87,10 +88,13 @@ OUT="$(_hermetic_canonicalize "$OUT")"
 _hermetic_assert_not_dev_shm "--out(resolved)" "$OUT"
 
 export OFFLINE JOBS VERSION OUT
+export OUT_DIR="$OUT"
 if [[ -n "$INPUTS" ]]; then
   export INPUTS
 fi
 hermetic_init "$WORK" "$TARGET"
+# Sanitize PATH so developer tool paths (~/Android/Sdk, ~/.elan/bin, etc.) never leak into stage scripts.
+export PATH="/usr/local/bin:/usr/bin:/bin"
 
 IFS=',' read -r -a STAGE_LIST <<< "$STAGES"
 for stage in "${STAGE_LIST[@]}"; do
