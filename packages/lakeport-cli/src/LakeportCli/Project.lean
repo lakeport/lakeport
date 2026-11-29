@@ -260,6 +260,32 @@ def effectiveSsgRoutes (w : WebConfig) : Array String :=
   let base := if w.ssgRoutes.isEmpty then #["/"] else w.ssgRoutes
   w.staticOnlyRoutes.foldl (init := base) fun acc r => if acc.contains r then acc else acc.push r
 
+private def parseAndroidSigningToml (cfgPath : System.FilePath) (ctx : String) (j : Lean.Json) :
+    Except CliError AndroidSigningToml := do
+  let obj ← expectObj cfgPath ctx j
+  let ks1 ← getOptStr cfgPath ctx obj "keystore"
+  let ks2 ← getOptStr cfgPath ctx obj "keystorePath"
+  let al1 ← getOptStr cfgPath ctx obj "keyAlias"
+  let al2 ← getOptStr cfgPath ctx obj "key_alias"
+  let sp1 ← getOptStr cfgPath ctx obj "keystorePasswordEnv"
+  let sp2 ← getOptStr cfgPath ctx obj "storePasswordEnv"
+  let sp3 ← getOptStr cfgPath ctx obj "keystore_password_env"
+  let kp1 ← getOptStr cfgPath ctx obj "keyPasswordEnv"
+  let kp2 ← getOptStr cfgPath ctx obj "key_password_env"
+  return {
+    keystore := ks1.orElse fun _ => ks2
+    keyAlias := al1.orElse fun _ => al2
+    keystorePasswordEnv := sp1.orElse fun _ => sp2.orElse fun _ => sp3
+    keyPasswordEnv := kp1.orElse fun _ => kp2
+  }
+
+private def mergeAndroidSigningToml (primary fallback : AndroidSigningToml) : AndroidSigningToml := {
+  keystore := primary.keystore.orElse fun _ => fallback.keystore
+  keyAlias := primary.keyAlias.orElse fun _ => fallback.keyAlias
+  keystorePasswordEnv := primary.keystorePasswordEnv.orElse fun _ => fallback.keystorePasswordEnv
+  keyPasswordEnv := primary.keyPasswordEnv.orElse fun _ => fallback.keyPasswordEnv
+}
+
 private def parseAndroidConfig (cfgPath : System.FilePath) (j : Lean.Json) :
     Except CliError AndroidConfig := do
   let obj ← expectObj cfgPath "[lakeport.android]" j
@@ -270,7 +296,10 @@ private def parseAndroidConfig (cfgPath : System.FilePath) (j : Lean.Json) :
   let targetSdk ← getNatRangeD cfgPath "[lakeport.android]" obj "targetSdk" dflt.targetSdk 1 2147483647
   let versionCode ← getNatRangeD cfgPath "[lakeport.android]" obj "versionCode" dflt.versionCode 1 2147483647
   let versionName ← getStrD cfgPath "[lakeport.android]" obj "versionName" dflt.versionName
-  return { applicationId, title, minSdk, targetSdk, versionCode, versionName }
+  let signing ← match getOptField? obj "signing" with
+    | some sv => parseAndroidSigningToml cfgPath "[lakeport.android.signing]" sv
+    | none => pure {}
+  return { applicationId, title, minSdk, targetSdk, versionCode, versionName, signing }
 
 private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except CliError IosConfig := do
   let obj ← expectObj cfgPath "[lakeport.ios]" j
@@ -371,8 +400,20 @@ private def parsePluginConfig (cfgPath : System.FilePath) (j : Lean.Json) :
 
 def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
     Except CliError LakeportConfig := do
+  let topAndroidSigning : AndroidSigningToml ← match getOptField? cfgJson "android" with
+    | some aVal =>
+      match aVal with
+      | .obj _ =>
+        match getOptField? aVal "signing" with
+        | some sVal => parseAndroidSigningToml cfgPath "[android.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
   match getOptField? cfgJson "lakeport" with
-  | none => return {}
+  | none =>
+    if topAndroidSigning != {} then
+      return { android := { signing := topAndroidSigning } }
+    return {}
   | some lkVal =>
     let lk ← expectObj cfgPath "[lakeport]" lkVal
     let dflt : LakeportConfig := {}
@@ -401,9 +442,10 @@ def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
     let web ← match getOptField? lk "web" with
       | some v => parseWebConfig cfgPath v
       | none => pure {}
-    let android ← match getOptField? lk "android" with
+    let androidBase ← match getOptField? lk "android" with
       | some v => parseAndroidConfig cfgPath v
       | none => pure {}
+    let android : AndroidConfig := { androidBase with signing := mergeAndroidSigningToml androidBase.signing topAndroidSigning }
     let ios ← match getOptField? lk "ios" with
       | some v => parseIosConfig cfgPath v
       | none => pure {}

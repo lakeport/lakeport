@@ -1,8 +1,11 @@
 import LakeportCli.TestNativeInputs
 import Lean.Data.Json
 import LakeportCli.Ffi
+import LakeportCli.Init
 import LakeportCli.Types
 import LakeportCli.Toolchain
+import LakeportCli.Setup
+import LakeportCli.ApkPackager
 import LakeportCli.CssParser
 import LakeportCli.LpCss
 import LakeportCli.Utilities
@@ -2955,6 +2958,339 @@ private def testSha256StatCacheAndPinTamper (workRoot : System.FilePath) : IO Un
     pure (containsSub e.toString "missing")
   assertCond missingPinDetected "checkPins fails closed when pinned file is deleted"
 
+/-- Verify `release-inputs.lock.json` parsing, `"unmeasured"` refusal, next-to-binary lock & bundle discovery,
+    Android NDK pin generation & mismatch refusal, v2 vs v3 bundle acceptance, relocatable `android-runtime/2`
+    receipts, Android signing flags, and `lakeport init` `lean-toolchain` / `--no-setup`. -/
+private def testManagedCliLifecycle (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "managed-cli-lifecycle"
+  removeDirIfExists dir
+  IO.FS.createDirAll dir
+
+  let shaA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  let shaB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let shaC := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  let shaD := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  let shaE := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  let shaF := "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+
+  -- 1. Lock parsing & `"unmeasured"` refusal
+  let mkLockJson (leanSha emSha clangSha twSha srcPropsSha toolClangSha : String) : String :=
+    "{\n" ++
+    "  \"schema\": \"lakeport.release-inputs/1\",\n" ++
+    "  \"inputs\": {\n" ++
+    "    \"lean-toolchain\": { \"version\": \"4.35.0\", \"commit\": \"eb6cafb7\", \"hosts\": {\n" ++
+    s!"      \"linux-x64\": \{ \"url\": \"https://example.invalid/lean-4.35.0-linux.tar.zst\", \"sha256\": \"{leanSha}\", \"bytes\": 100, \"strip\": 1 }\n" ++
+    "    } },\n" ++
+    "    \"emsdk\": { \"version\": \"3.1.44\", \"releases_hash\": \"b90507fc\", \"hosts\": {\n" ++
+    s!"      \"linux-x64\": \{ \"url\": \"https://example.invalid/wasm-binaries.tbz2\", \"sha256\": \"{emSha}\", \"clang_sha256\": \"{clangSha}\" }\n" ++
+    "    } },\n" ++
+    "    \"android-ndk\": { \"version\": \"28.2.13676358\", \"release\": \"r28c\",\n" ++
+    s!"      \"source_properties_sha256\": \"{srcPropsSha}\",\n" ++
+    "      \"hosts\": {\n" ++
+    s!"        \"linux-x64\": \{ \"url\": \"https://example.invalid/ndk.zip\", \"sha256\": \"{shaE}\", \"prebuilt\": \"linux-x86_64\",\n" ++
+    s!"          \"tools\": \{ \"clang\": \"{toolClangSha}\", \"ld.lld\": \"{shaD}\" } }\n" ++
+    "      }\n" ++
+    "    },\n" ++
+    "    \"android-sdk-packages\": { \"build-tools\": \"35.0.0\", \"platform\": \"android-35\", \"platform-tools\": \"any\" },\n" ++
+    "    \"tailwind\": { \"version\": \"4.3.5\", \"hosts\": {\n" ++
+    s!"      \"linux-x64\": \{ \"url\": \"https://example.invalid/tailwindcss-linux-x64\", \"sha256\": \"{twSha}\" }\n" ++
+    "    } }\n" ++
+    "  }\n" ++
+    "}\n"
+
+  let validLock ← match Toolchain.parseReleaseInputsLock (mkLockJson shaA shaB shaC shaD shaE shaA) with
+    | .ok l => pure l
+    | .error e => throw <| IO.userError s!"valid lock parse failed: {e}"
+  match validLock.resolveLeanHost "linux-x64" with
+  | .ok h => assertEq h.sha256 shaA "lock lean sha256"
+  | .error e => throw <| IO.userError s!"resolveLeanHost failed: {e}"
+  match validLock.resolveEmsdkHost "linux-x64" with
+  | .ok h =>
+    assertEq h.sha256 shaB "lock emsdk sha256"
+    assertEq h.clangSha256 (some shaC) "lock emsdk clang_sha256"
+  | .error e => throw <| IO.userError s!"resolveEmsdkHost failed: {e}"
+  match validLock.resolveTailwindHost "linux-x64" with
+  | .ok h => assertEq h.sha256 shaD "lock tailwind sha256"
+  | .error e => throw <| IO.userError s!"resolveTailwindHost failed: {e}"
+  match validLock.resolveAndroidNdkHost "linux-x64" with
+  | .ok (ver, propsSha, host) =>
+    assertEq ver "28.2.13676358" "lock ndk version"
+    assertEq propsSha shaE "lock ndk source_properties_sha256"
+    assertEq host.prebuilt "linux-x86_64" "lock ndk prebuilt"
+  | .error e => throw <| IO.userError s!"resolveAndroidNdkHost failed: {e}"
+
+  -- Refuse `"unmeasured"` on every input hash
+  let assertUnmeasuredRefused {α : Type} (label : String) (res : Except String α) : IO Unit := do
+    match res with
+    | .ok _ => throw <| IO.userError s!"expected unmeasured refusal for {label}"
+    | .error e => assertCond (containsSub e "unmeasured") s!"{label} error must mention unmeasured, got: {e}"
+
+  let unmLean ← match Toolchain.parseReleaseInputsLock (mkLockJson "unmeasured" shaB shaC shaD shaE shaA) with
+    | .ok l => pure l | .error e => throw <| IO.userError e
+  assertUnmeasuredRefused "lean" (unmLean.resolveLeanHost "linux-x64")
+  let unmEm ← match Toolchain.parseReleaseInputsLock (mkLockJson shaA "unmeasured" shaC shaD shaE shaA) with
+    | .ok l => pure l | .error e => throw <| IO.userError e
+  assertUnmeasuredRefused "emsdk" (unmEm.resolveEmsdkHost "linux-x64")
+  let unmClang ← match Toolchain.parseReleaseInputsLock (mkLockJson shaA shaB "unmeasured" shaD shaE shaA) with
+    | .ok l => pure l | .error e => throw <| IO.userError e
+  assertUnmeasuredRefused "emsdk.clang_sha256" (unmClang.resolveEmsdkHost "linux-x64")
+  let unmTw ← match Toolchain.parseReleaseInputsLock (mkLockJson shaA shaB shaC "unmeasured" shaE shaA) with
+    | .ok l => pure l | .error e => throw <| IO.userError e
+  assertUnmeasuredRefused "tailwind" (unmTw.resolveTailwindHost "linux-x64")
+  let unmProps ← match Toolchain.parseReleaseInputsLock (mkLockJson shaA shaB shaC shaD "unmeasured" shaA) with
+    | .ok l => pure l | .error e => throw <| IO.userError e
+  assertUnmeasuredRefused "ndk.source_properties" (unmProps.resolveAndroidNdkHost "linux-x64")
+  let unmTool ← match Toolchain.parseReleaseInputsLock (mkLockJson shaA shaB shaC shaD shaE "unmeasured") with
+    | .ok l => pure l | .error e => throw <| IO.userError e
+  assertUnmeasuredRefused "ndk.tools.clang" (unmTool.resolveAndroidNdkHost "linux-x64")
+
+  -- 2. Next-to-binary lock and runtime bundle discovery (zero env vars)
+  let prefixDir := dir / "consumer-prefix"
+  let binPath := prefixDir / "bin/lakeport"
+  let shareDir := prefixDir / "share/lakeport"
+  let shareRtDir := shareDir / "runtime"
+  IO.FS.createDirAll (prefixDir / "bin")
+  IO.FS.createDirAll shareRtDir
+  IO.FS.writeFile binPath "fake-cli"
+  IO.FS.writeFile (shareDir / "release-inputs.lock.json") (mkLockJson shaA shaB shaC shaD shaE shaA)
+  let foundLock ← Toolchain.resolveReleaseInputsLockPathUsing none binPath (dir / "no-repo") (dir / "no-cli") (dir / "no-tc")
+  assertEq foundLock (some (shareDir / "release-inputs.lock.json")) "discovers lock next to binary"
+
+  let embeddedContract ← match Setup.loadEmbeddedContract with
+    | .ok c => pure c
+    | .error e => throw <| IO.userError s!"embedded contract error: {e}"
+  assertCond (embeddedContract.supportedSchemas.contains "lakeport.runtime-bundle/2") "contract supports v2"
+  assertCond (embeddedContract.supportedSchemas.contains "lakeport.runtime-bundle/3") "contract supports v3"
+  assertCond (embeddedContract.allowedTopLevelDirs.contains "android") "contract allows android/"
+  assertCond (embeddedContract.v3Capabilities.contains "android-runtime-v2") "contract v3 cap android-runtime-v2"
+  assertCond (embeddedContract.v3Capabilities.contains "host-sources-v1") "contract v3 cap host-sources-v1"
+  assertCond (embeddedContract.v3Capabilities.contains "em-cache-record-v1") "contract v3 cap em-cache-record-v1"
+
+  let tarName := "lakeport-runtime-0.2.0-linux-x64.tar.gz"
+  let tarPath := shareRtDir / tarName
+  IO.FS.writeFile tarPath "synthetic-tar-bytes"
+  let tarSha ← Ffi.sha256File tarPath.toString
+  IO.FS.writeFile (shareRtDir / "SHA256SUMS.txt") s!"{tarSha}  {tarName}\n"
+  match ← Setup.discoverBundledRuntimeForApp binPath embeddedContract "linux-x64" with
+  | .ok (some (foundTar, entry)) =>
+    assertEq foundTar tarPath "discovers bundled runtime tarball next to binary"
+    assertEq entry.assetName tarName "bundled runtime assetName"
+    assertEq entry.resolvedVersion "0.2.0" "bundled runtime resolvedVersion"
+    assertEq entry.sha256 tarSha "bundled runtime sha256"
+  | other => throw <| IO.userError s!"discoverBundledRuntimeForApp unexpected: {reprStr other}"
+
+  -- 3. Android NDK pin generation and mismatch refusal (no TOFU)
+  let fakeNdk := dir / "fake-ndk"
+  let fakeBin := fakeNdk / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+  IO.FS.createDirAll fakeBin
+  IO.FS.writeFile (fakeNdk / "source.properties") "Pkg.Desc = Android NDK\nPkg.Revision = 28.2.13676358\n"
+  IO.FS.writeFile (fakeBin / "clang") "clang-binary-bytes"
+  IO.FS.writeFile (fakeBin / "ld.lld") "lld-binary-bytes"
+  let propsHash ← Ffi.sha256File (fakeNdk / "source.properties").toString
+  let clangHash ← Ffi.sha256File (fakeBin / "clang").toString
+  let lldHash ← Ffi.sha256File (fakeBin / "ld.lld").toString
+  let expectedTools := #[("clang", clangHash), ("ld.lld", lldHash)]
+  match ← Setup.verifyAndroidNdkAgainstLock fakeNdk propsHash "linux-x86_64" expectedTools with
+  | .ok pins =>
+    assertEq pins.size 2 "generated 2 NDK tool pins"
+    assertEq pins[0]! ((fakeBin / "clang").toString, clangHash) "clang pin matches"
+    assertEq pins[1]! ((fakeBin / "ld.lld").toString, lldHash) "ld.lld pin matches"
+  | .error e => throw <| IO.userError s!"verifyAndroidNdkAgainstLock failed unexpectedly: {e}"
+
+  -- Tamper with clang and verify mismatch refusal names the exact file
+  IO.FS.writeFile (fakeBin / "clang") "tampered-clang-bytes"
+  match ← Setup.verifyAndroidNdkAgainstLock fakeNdk propsHash "linux-x86_64" expectedTools with
+  | .ok _ => throw <| IO.userError "verifyAndroidNdkAgainstLock must refuse tampered clang"
+  | .error e =>
+    assertCond (containsSub e (fakeBin / "clang").toString) s!"NDK mismatch error must name file, got: {e}"
+
+  -- 4. v2 vs v3 bundle manifest acceptance
+  let miniContract : Setup.RuntimeBundleContract := {
+    contractSchema := "lakeport.runtime-bundle-contract/1"
+    bundleSchema := "lakeport.runtime-bundle/2"
+    supportedSchemas := #["lakeport.runtime-bundle/2", "lakeport.runtime-bundle/3"]
+    legacySchemas := #["lakeport.runtime-bundle/1"]
+    releaseRepository := "lakeport/lakeport"
+    defaultReleaseBaseUrl := "https://github.com/lakeport/lakeport/releases"
+    assetPrefix := "lakeport-runtime-"
+    assetSuffix := ".tar.gz"
+    checksumsFilename := "SHA256SUMS.txt"
+    supportedTargets := #["linux-x64"]
+    pinLean := "4.35.0"
+    pinLeanToolchain := "leanprover/lean4:v4.35.0"
+    pinEmsdk := "3.1.44"
+    pinTailwind := "4.3.5"
+    capabilities := #["managed-web-sdk-v2", "closure-receipt-relocation"]
+    v3Capabilities := #["android-runtime-v2", "host-sources-v1", "em-cache-record-v1"]
+    supportedAndroidAbis := #["arm64-v8a", "x86_64"]
+    allowedTopLevelDirs := #["archives", "closure", "webrt", "em-cache", "sdk", "android", "sdk-cache"]
+    allowedTopLevelFiles := #["manifest.json"]
+    requiredFiles := #["manifest.json", "archives/libStd.a", "closure/archives/libComponentEntry2Closure.a", "webrt/build/leanrt/libleanrt.a", "webrt/build/init/libInit.a"]
+    requiredArchiveFiles := #["archives/libStd.a", "closure/archives/libComponentEntry2Closure.a", "webrt/build/leanrt/libleanrt.a"]
+    requiredWebrtPins := #[("webrt/build/init/libInit.a", shaD)]
+    requiredClosureRoots := #["LakeportWeb.Entry2.Root"]
+    requiredSdkPackages := #["lakeport-style"]
+    requiredNonEmptyPrefixes := #["closure/lib/"]
+  }
+  let baseFiles : List (String × Lean.Json) := [
+    ("archives/libStd.a", .str shaA),
+    ("closure/archives/libComponentEntry2Closure.a", .str shaB),
+    ("closure/lib/LakeportStyle.olean", .str shaC),
+    ("webrt/build/leanrt/libleanrt.a", .str shaC),
+    ("webrt/build/init/libInit.a", .str shaD)
+  ]
+  let baseDisk : Array (String × String) := #[
+    ("manifest.json", shaA),
+    ("archives/libStd.a", shaA),
+    ("closure/archives/libComponentEntry2Closure.a", shaB),
+    ("closure/lib/LakeportStyle.olean", shaC),
+    ("webrt/build/leanrt/libleanrt.a", shaC),
+    ("webrt/build/init/libInit.a", shaD)
+  ]
+  let pinsJson := Lean.Json.mkObj [
+    ("lean", .str "4.35.0"), ("leanToolchain", .str "leanprover/lean4:v4.35.0"),
+    ("emsdk", .str "3.1.44"), ("tailwind", .str "4.3.5")
+  ]
+  let v2Manifest := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/2"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.1.0"), ("target", .str "linux-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation"]),
+    ("files", Lean.Json.mkObj baseFiles)
+  ]
+  match Setup.validateBundleManifestPure miniContract "linux-x64" v2Manifest baseDisk with
+  | .ok v => assertEq v.schema "lakeport.runtime-bundle/2" "v2 bundle accepted"
+  | .error e => throw <| IO.userError s!"v2 manifest unexpectedly rejected: {e}"
+
+  let v3ExtraFiles : List (String × String) := [
+    ("em-cache/lakeport-em-cache.json", shaE),
+    ("sdk-cache/LakeportStyle.olean", shaF),
+    ("android/arm64-v8a/receipt.json", shaA),
+    ("android/arm64-v8a/libInit_android.a", shaA),
+    ("android/arm64-v8a/libleanrt_android.a", shaB),
+    ("android/arm64-v8a/libuv.a", shaC),
+    ("android/arm64-v8a/libStd_android.a", shaD),
+    ("android/arm64-v8a/libLakeportFramework_android.a", shaE)
+  ]
+  -- Also verify embedded runtime-bundle-contract.json includes sdk-cache, sdk_optional_tracked_dirs, sdk_tracked_excludes
+  let embJson ← match Lean.Json.parse Setup.embeddedRuntimeBundleContractJson with
+    | .ok j => pure j
+    | .error e => throw <| IO.userError s!"embedded runtime-bundle-contract.json parse failed: {e}"
+  let embTopDirs ← match embJson.getObjValAs? (Array String) "allowed_top_level_dirs" with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"allowed_top_level_dirs parse failed: {e}"
+  assertCond (embTopDirs.contains "android" && embTopDirs.contains "sdk-cache")
+    "embedded contract allows android and sdk-cache top-level dirs"
+  let embOptDirs ← match embJson.getObjValAs? (Array String) "sdk_optional_tracked_dirs" with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"sdk_optional_tracked_dirs parse failed: {e}"
+  assertCond (embOptDirs.contains "docs/api" && embOptDirs.contains "docs/cookbook" && embOptDirs.contains "site/content/docs")
+    "embedded contract lists docs/api, docs/cookbook, site/content/docs in sdk_optional_tracked_dirs"
+  let embExcludes ← match embJson.getObjValAs? (Array String) "sdk_tracked_excludes" with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"sdk_tracked_excludes parse failed: {e}"
+  assertCond (embExcludes.contains "docs/cookbook/fixtures/**")
+    "embedded contract excludes docs/cookbook/fixtures/**"
+  let v3FilesJson := Lean.Json.mkObj (baseFiles ++ v3ExtraFiles.map (fun (k, v) => (k, .str v)))
+  let v3Disk := baseDisk ++ v3ExtraFiles.toArray
+  let v3Manifest := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/3"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.2.0"), ("target", .str "linux-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation",
+      .str "android-runtime-v2", .str "host-sources-v1", .str "em-cache-record-v1"]),
+    ("android_abis", .arr #[.str "arm64-v8a"]),
+    ("files", v3FilesJson)
+  ]
+  match Setup.validateBundleManifestPure miniContract "linux-x64" v3Manifest v3Disk with
+  | .ok v =>
+    assertEq v.schema "lakeport.runtime-bundle/3" "v3 bundle accepted"
+    assertEq v.androidAbis #["arm64-v8a"] "v3 android_abis parsed"
+  | .error e => throw <| IO.userError s!"v3 manifest unexpectedly rejected: {e}"
+
+  let v3MissingCap := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/3"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.2.0"), ("target", .str "linux-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation"]),
+    ("android_abis", .arr #[.str "arm64-v8a"]),
+    ("files", v3FilesJson)
+  ]
+  assertCond (!(Setup.validateBundleManifestPure miniContract "linux-x64" v3MissingCap v3Disk).isOk)
+    "v3 bundle missing v3 capabilities rejected"
+
+  -- 5. Relocatable `lakeport.android-runtime/2` receipt & prebuilt framework archive verification
+  let rtV2Root := dir / "android-rt-v2"
+  let abiDir := rtV2Root / "arm64-v8a"
+  IO.FS.createDirAll (abiDir / "include/lean")
+  let mut relHashes : List (String × Lean.Json) := []
+  for (rel, content) in #[
+    ("libInit_android.a", "init"), ("libleanrt_android.a", "leanrt"),
+    ("libuv.a", "uv"), ("libStd_android.a", "std"),
+    ("include/lean/lean.h", "h1"), ("include/lean/config.h", "h2"),
+    ("include/lean/version.h", "h3"), ("include/githash.h", "h4")
+  ] do
+    IO.FS.writeFile (abiDir / rel) content
+    let h ← Ffi.sha256File (abiDir / rel).toString
+    relHashes := relHashes ++ [(rel, .str h)]
+  let fwFile := abiDir / "libLakeportFramework_android.a"
+  IO.FS.writeFile fwFile "framework-archive-bytes"
+  let fwHash ← Ffi.sha256File fwFile.toString
+  Toolchain.saveJson (abiDir / "libLakeportFramework_android.a.receipt.json") (Lean.Json.mkObj [
+    ("schema", .str "lakeport.android-framework/1"),
+    ("abi", .str "arm64-v8a"),
+    ("archive", .str "libLakeportFramework_android.a"),
+    ("archive_sha256", .str fwHash)
+  ])
+  Toolchain.saveJson (abiDir / "receipt.json") (Lean.Json.mkObj [
+    ("schema", .str "lakeport.android-runtime/2"),
+    ("abi", .str "arm64-v8a"),
+    ("files", Lean.Json.mkObj relHashes)
+  ])
+  let (incDirs, baseArchs, closArchs, prebuiltFw?, _, _) ← ApkPackager.loadAndroidRuntimeV2 rtV2Root "arm64-v8a" true
+  assertEq incDirs #[abiDir / "include"] "v2 includeDirs"
+  assertEq baseArchs.size 3 "v2 baseArchives count"
+  assertEq closArchs #[abiDir / "libStd_android.a"] "v2 closureArchives"
+  assertEq prebuiltFw? (some fwFile) "v2 prebuilt framework archive verified"
+
+  -- Tampered framework archive fails closed
+  IO.FS.writeFile fwFile "tampered-framework-bytes"
+  let fwTamperCaught ← try
+    let _ ← ApkPackager.loadAndroidRuntimeV2 rtV2Root "arm64-v8a" true
+    pure false
+  catch e => pure (containsSub e.toString "sha256 mismatch")
+  assertCond fwTamperCaught "loadAndroidRuntimeV2 refuses tampered prebuilt framework archive"
+
+  -- 6. Android signing CLI flags & release enforcement + `init` `lean-toolchain` / `--no-setup`
+  match Build.parseBuildCliArgs ["android", "/tmp/demo", "--release", "--keystore", "rel.jks",
+      "--key-alias", "app", "--keystore-password-env", "KS_PASS", "--key-password-env", "KEY_PASS"] with
+  | .ok o =>
+    assertEq o.keystore (some "rel.jks") "parsed --keystore"
+    assertEq o.keyAlias (some "app") "parsed --key-alias"
+    assertEq o.keystorePasswordEnv (some "KS_PASS") "parsed --keystore-password-env"
+    assertEq o.keyPasswordEnv (some "KEY_PASS") "parsed --key-password-env"
+  | other => throw <| IO.userError s!"parseBuildCliArgs android signing unexpected: {reprStr other}"
+
+  let releaseNoKsRefused ← try
+    let _ ← ApkPackager.validateDistribution {
+      appName := "demo", applicationId := "com.lakeport.demo", title := "Demo",
+      lpcss := "", outApk := dir / "demo.apk", release := true, distribute := false
+    }
+    pure false
+  catch e => pure (containsSub e.toString "--keystore" && containsSub e.toString "debug.keystore")
+  assertCond releaseNoKsRefused "Android --release requires keystore signing credentials"
+
+  match Init.parseArgs ["my-app", "--template", "mobile", "--no-setup", "--yes"] with
+  | .ok opts =>
+    assertEq opts.noSetup true "init --no-setup parsed"
+    let genFiles := Init.generateFiles opts
+    assertCond (genFiles.any fun (p, c) => p == "lean-toolchain" && c == "leanprover/lean4:v4.35.0\n")
+      "init writes lean-toolchain = leanprover/lean4:v4.35.0"
+  | .error e => throw <| IO.userError s!"Init.parseArgs failed: {e}"
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -3011,6 +3347,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("build.sha256_stat_cache_and_pin_tamper", testSha256StatCacheAndPinTamper workRoot),
     ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
     ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
+    ("managed_cli.lock_bundle_ndk_v3_signing", testManagedCliLifecycle workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
     ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),

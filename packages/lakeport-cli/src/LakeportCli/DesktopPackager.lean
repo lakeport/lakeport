@@ -1120,7 +1120,8 @@ def buildValidatedLinuxClosureArchive (closureDir tmpDir : System.FilePath)
   let archiveOut := tmpDir / "libComponentEntry2Closure_linux.a"
   if let some par := archiveOut.parent then IO.FS.createDirAll par
   if ← archiveOut.pathExists then try IO.FS.removeFile archiveOut catch _ => pure ()
-  let _ ← runCmdChecked "ar" (#["rcs", archiveOut.toString] ++ sortedObjs) tmpDir
+  let arBin := ((← Toolchain.resolvePinnedLlvmTool "llvm-ar").map (·.toString)).getD "/usr/bin/ar"
+  let _ ← runCmdChecked arBin (#["rcs", archiveOut.toString] ++ sortedObjs) tmpDir
   let archiveSha ← Ffi.sha256File archiveOut.toString
   let receiptSha ← Ffi.sha256File receiptPath.toString
   let provenance := Lean.Json.mkObj [
@@ -1986,8 +1987,9 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
             ("Init", Toolchain.libLeanDir / "libInit.a"),
             ("leanrt", Toolchain.libLeanDir / "libleanrt.a")
           ]
+          let nmBin := (← Toolchain.resolvePinnedLlvmTool "llvm-nm").getD (System.FilePath.mk "/usr/bin/nm")
           let (tsObjs, tsInputPins) ← match ← NativeOpt.buildNativeInitTreeshakeDetailed
-              s!"linux-{linuxProfile}" (System.FilePath.mk "nm") "/usr/bin/cc" genFlags
+              s!"linux-{linuxProfile}" nmBin "/usr/bin/cc" genFlags
               appObjPaths linuxArchives workDir tmpDir with
             | .ok outcome =>
               match outcome.stubObj with
@@ -2025,7 +2027,8 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
       throw <| IO.userError s!"Linux native host build failed: {strTake nativeHostFailure 6000}"
 
     if spec.release then
-      let _ ← runCmdChecked "strip" #["--strip-all", linkedBinary.toString] tmpDir
+      let stripBin := ((← Toolchain.resolvePinnedLlvmTool "llvm-strip").map (·.toString)).getD "/usr/bin/strip"
+      let _ ← runCmdChecked stripBin #["--strip-all", linkedBinary.toString] tmpDir
     if let some outPar := spec.outPath.parent then
       IO.FS.createDirAll outPar
     Toolchain.copyFileVerified linkedBinary spec.outPath
