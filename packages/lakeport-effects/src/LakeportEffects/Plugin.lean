@@ -33,14 +33,17 @@ instance [Inhabited α] : Inhabited (PluginOutcome α) := ⟨.ok default⟩
 
 namespace PluginOutcome
 
+/-- True iff the plugin call resolved with `.ok _`. -/
 def isOk : PluginOutcome α → Bool
   | .ok _ => true
   | .rejected _ => false
 
+/-- True iff the plugin call was rejected with `PluginErrorCode.unsupportedPlatform`. -/
 def isUnsupportedPlatform : PluginOutcome α → Bool
   | .rejected e => e.code == .unsupportedPlatform
   | .ok _ => false
 
+/-- Map a function over a successful `.ok` plugin result, leaving `.rejected` unchanged. -/
 def map (f : α → β) : PluginOutcome α → PluginOutcome β
   | .ok v => .ok (f v)
   | .rejected e => .rejected e

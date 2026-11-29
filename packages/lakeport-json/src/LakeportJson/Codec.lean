@@ -33,9 +33,11 @@ class LawfulJsonCodec (α : Type u) [ToJson α] [FromJson α] : Prop where
 
 /-! ## Top-Level Conversion & Serialization Helpers -/
 
+/-- Encode `x : α` into a `Json` AST value using `[ToJson α]`. -/
 @[inline] def toJson {α : Type u} [ToJson α] (x : α) : Json :=
   ToJson.toJson x
 
+/-- Decode a `Json` AST value into `α` using `[FromJson α]`. -/
 @[inline] def fromJson {α : Type u} [FromJson α] (j : Json) : Except JsonError α :=
   FromJson.fromJson j
 
@@ -187,9 +189,11 @@ def isOptionEscaped : Json → Bool
       false
   | _ => false
 
+/-- Wrap `j` in `{"$some": j}` only when `isOptionEscaped j` is true, preserving injective `Option` encoding. -/
 def encodeOptionPayload (j : Json) : Json :=
   if isOptionEscaped j then .obj #[("$some", j)] else j
 
+/-- Inverse of `encodeOptionPayload`: returns `none` for `.null` and unwraps `{"$some": v}` if escaped. -/
 def decodeOptionPayload : Json → Option Json
   | .null => none
   | .obj fields =>

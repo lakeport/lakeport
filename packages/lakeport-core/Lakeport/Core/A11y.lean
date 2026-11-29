@@ -19,6 +19,7 @@ inductive AriaRole where
   | log | marquee
   deriving Repr, DecidableEq, Inhabited
 
+/-- Wire numeric code (`0 .. 66`) for `AriaRole`. -/
 def AriaRole.toNat : AriaRole → Nat
   | .banner => 0 | .complementary => 1 | .contentinfo => 2 | .form => 3
   | .main => 4 | .navigation => 5 | .region => 6 | .search => 7
@@ -38,6 +39,7 @@ def AriaRole.toNat : AriaRole → Nat
   | .rowgroup => 60 | .rowheader => 61 | .table => 62 | .term => 63
   | .toolbar => 64 | .log => 65 | .marquee => 66
 
+/-- Decode a wire numeric code (`0 .. 66`) into an `AriaRole`. -/
 def AriaRole.fromNat? : Nat → Option AriaRole
   | 0 => some .banner | 1 => some .complementary | 2 => some .contentinfo | 3 => some .form
   | 4 => some .main | 5 => some .navigation | 6 => some .region | 7 => some .search
@@ -66,6 +68,7 @@ theorem AriaRole.toNat_fromNat? {n : Nat} {r : AriaRole} (h : AriaRole.fromNat? 
   unfold AriaRole.fromNat? at h
   split at h <;> cases h <;> rfl
 
+/-- Format an `AriaRole` as its WAI-ARIA string name (e.g. `"button"`, `"dialog"`). -/
 def AriaRole.toString : AriaRole → String
   | .banner => "banner" | .complementary => "complementary" | .contentinfo => "contentinfo"
   | .form => "form" | .main => "main" | .navigation => "navigation" | .region => "region"
@@ -89,6 +92,7 @@ def AriaRole.toString : AriaRole → String
   | .rowgroup => "rowgroup" | .rowheader => "rowheader" | .table => "table"
   | .term => "term" | .toolbar => "toolbar" | .log => "log" | .marquee => "marquee"
 
+/-- Parse a WAI-ARIA role string into an `AriaRole`. -/
 def AriaRole.fromString? : String → Option AriaRole
   | "banner" => some .banner | "complementary" => some .complementary
   | "contentinfo" => some .contentinfo | "form" => some .form | "main" => some .main
@@ -120,22 +124,27 @@ def AriaRole.fromString? : String → Option AriaRole
     AriaRole.fromString? r.toString = some r := by
   cases r <;> rfl
 
+/-- WAI-ARIA `aria-live` announcement politeness level. -/
 inductive AriaLive where
   | off | polite | assertive
   deriving Repr, DecidableEq, Inhabited
 
+/-- Wire numeric code (`0 = off`, `1 = polite`, `2 = assertive`) for `AriaLive`. -/
 def AriaLive.toNat : AriaLive → Nat
   | .off => 0 | .polite => 1 | .assertive => 2
 
+/-- Decode a wire numeric code into `AriaLive`. -/
 def AriaLive.fromNat? : Nat → Option AriaLive
   | 0 => some .off | 1 => some .polite | 2 => some .assertive | _ => Option.none
 
 @[simp] theorem AriaLive.fromNat?_toNat (v : AriaLive) : AriaLive.fromNat? v.toNat = some v := by
   cases v <;> rfl
 
+/-- Format an `AriaLive` value as `"off"`, `"polite"`, or `"assertive"`. -/
 def AriaLive.toString : AriaLive → String
   | .off => "off" | .polite => "polite" | .assertive => "assertive"
 
+/-- Parse `"off"`, `"polite"`, or `"assertive"` into `AriaLive`. -/
 def AriaLive.fromString? : String → Option AriaLive
   | "off" => some .off | "polite" => some .polite | "assertive" => some .assertive | _ => Option.none
 
@@ -143,14 +152,17 @@ def AriaLive.fromString? : String → Option AriaLive
     AriaLive.fromString? v.toString = some v := by
   cases v <;> rfl
 
+/-- WAI-ARIA `aria-current` indicator for navigation and step indicators. -/
 inductive AriaCurrent where
   | false | true | page | step | location | date | time
   deriving Repr, DecidableEq, Inhabited
 
+/-- Wire numeric code (`0 .. 6`) for `AriaCurrent`. -/
 def AriaCurrent.toNat : AriaCurrent → Nat
   | .false => 0 | .true => 1 | .page => 2 | .step => 3
   | .location => 4 | .date => 5 | .time => 6
 
+/-- Decode a wire numeric code (`0 .. 6`) into `AriaCurrent`. -/
 def AriaCurrent.fromNat? : Nat → Option AriaCurrent
   | 0 => some .false | 1 => some .true | 2 => some .page | 3 => some .step
   | 4 => some .location | 5 => some .date | 6 => some .time | _ => Option.none
@@ -159,10 +171,12 @@ def AriaCurrent.fromNat? : Nat → Option AriaCurrent
     AriaCurrent.fromNat? v.toNat = some v := by
   cases v <;> rfl
 
+/-- Format an `AriaCurrent` value as its ARIA attribute string. -/
 def AriaCurrent.toString : AriaCurrent → String
   | .false => "false" | .true => "true" | .page => "page" | .step => "step"
   | .location => "location" | .date => "date" | .time => "time"
 
+/-- Parse an `aria-current` attribute string into `AriaCurrent`. -/
 def AriaCurrent.fromString? : String → Option AriaCurrent
   | "false" => some .false | "true" => some .true | "page" => some .page
   | "step" => some .step | "location" => some .location | "date" => some .date
@@ -177,13 +191,16 @@ inductive AriaTriState where
   | false | true | mixed
   deriving Repr, DecidableEq, Inhabited
 
+/-- Convert a `Bool` into `AriaTriState.false` or `AriaTriState.true`. -/
 def AriaTriState.ofBool : Bool → AriaTriState
   | Bool.false => .false
   | Bool.true => .true
 
+/-- Wire numeric code (`0 = false`, `1 = true`, `2 = mixed`) for `AriaTriState`. -/
 def AriaTriState.toNat : AriaTriState → Nat
   | .false => 0 | .true => 1 | .mixed => 2
 
+/-- Decode a wire numeric code (`0 .. 2`) into `AriaTriState`. -/
 def AriaTriState.fromNat? : Nat → Option AriaTriState
   | 0 => some .false | 1 => some .true | 2 => some .mixed | _ => Option.none
 
@@ -191,9 +208,11 @@ def AriaTriState.fromNat? : Nat → Option AriaTriState
     AriaTriState.fromNat? v.toNat = some v := by
   cases v <;> rfl
 
+/-- Format an `AriaTriState` value as `"false"`, `"true"`, or `"mixed"`. -/
 def AriaTriState.toString : AriaTriState → String
   | .false => "false" | .true => "true" | .mixed => "mixed"
 
+/-- Parse `"false"`, `"true"`, or `"mixed"` into `AriaTriState`. -/
 def AriaTriState.fromString? : String → Option AriaTriState
   | "false" => some .false | "true" => some .true | "mixed" => some .mixed | _ => Option.none
 
@@ -207,7 +226,9 @@ inductive FocusCommand where
   | blur (targetId : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- Construct a `FocusCommand.focus` targeting the element with `a11y.id = targetId`. -/
 def focus (targetId : String) : FocusCommand := .focus targetId
+/-- Construct a `FocusCommand.blur` targeting the element with `a11y.id = targetId`. -/
 def blur (targetId : String) : FocusCommand := .blur targetId
 
 /-- First-class 6-target accessibility properties encoded directly in Wire2/ABI5. -/
@@ -231,6 +252,7 @@ structure A11yProps where
   focusCommand : Option FocusCommand := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- True iff no accessibility fields are set on `a`. -/
 def A11yProps.isEmpty (a : A11yProps) : Bool :=
   a == ({} : A11yProps)
 
@@ -261,17 +283,24 @@ widget libraries (`lakeport-primitives`: Dialog, Menu, Tabs, Combobox, Popover)
 can implement WCAG-compliant focus rings, focus traps, and roving `tabIndex`
 purely in `.lp` without ad-hoc JS state. -/
 
+/-- Input modality that most recently interacted with focus (`keyboard`, `pointer`, or `programmatic`). -/
 inductive FocusModality where
   | keyboard | pointer | programmatic
   deriving Repr, DecidableEq, Inhabited
 
+/-- Pure focus tracking state for `focus-visible` rings and pending declarative `FocusCommand`s. -/
 structure FocusState where
+  /-- Currently focused element's `a11y.id`, if any. -/
   focusedId : Option String := none
+  /-- True when focus should render a keyboard focus indicator (`data-focus-visible`). -/
   focusVisible : Bool := false
+  /-- Most recent interaction modality. -/
   lastModality : FocusModality := .programmatic
+  /-- Pending declarative focus/blur command to attach to `A11yProps.focusCommand`. -/
   pendingCommand : Option FocusCommand := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- Input events updating `FocusState` via `FocusState.step`. -/
 inductive FocusEvent where
   | onKeyDown
   | onPointerDown
@@ -337,6 +366,7 @@ structure FocusHandle where
   blurCmd : FocusCommand
   deriving Repr, DecidableEq
 
+/-- Derive a `FocusHandle` (`isFocused`, `isFocusVisible`, `tabIndex`, `focusCmd`, `blurCmd`) for `id`. -/
 def useFocus (state : FocusState) (id : String) (disabled : Bool := false) : FocusHandle :=
   let focused := !disabled && state.focusedId == some id
   { id := id
@@ -352,13 +382,19 @@ theorem useFocus_disabled_never_focused (state : FocusState) (id : String) :
 
 /-! ### Focus Trap Helper (for modal Dialog, Popover, Drawer) -/
 
+/-- Pure cyclic Tab/Shift-Tab focus trap state for modals, drawers, and popovers. -/
 structure FocusTrap where
+  /-- Whether the trap is active. -/
   active : Bool := false
+  /-- Ordered list of focusable `a11y.id` targets inside the trap. -/
   itemIds : List String := []
+  /-- Currently active target `a11y.id` inside the trap. -/
   currentId : Option String := none
+  /-- Optional element `a11y.id` to restore focus to on `deactivate`. -/
   restoreFocusId : Option String := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- Activate a `FocusTrap` over `itemIds`, returning the trap and an initial `FocusCommand` for the first item. -/
 def FocusTrap.activate (itemIds : List String) (restoreFocusId : Option String := none) :
     FocusTrap × Option FocusCommand :=
   match itemIds with
@@ -366,6 +402,7 @@ def FocusTrap.activate (itemIds : List String) (restoreFocusId : Option String :
   | first :: _ =>
       ({ active := true, itemIds, currentId := some first, restoreFocusId }, some (.focus first))
 
+/-- Deactivate `trap` and return a `FocusCommand` restoring focus to `restoreFocusId` if configured. -/
 def FocusTrap.deactivate (trap : FocusTrap) : FocusTrap × Option FocusCommand :=
   ({ trap with active := false, currentId := none }, trap.restoreFocusId.map FocusCommand.focus)
 
@@ -373,6 +410,7 @@ private def indexOfStringAux : List String → String → Nat → Option Nat
   | [], _, _ => none
   | x :: xs, target, idx => if x == target then some idx else indexOfStringAux xs target (idx + 1)
 
+/-- Compute the next or previous wrapped index inside an active `FocusTrap`. -/
 def FocusTrap.stepIndex (trap : FocusTrap) (backward : Bool) : Option Nat :=
   if !trap.active || trap.itemIds.isEmpty then
     none
@@ -386,6 +424,7 @@ def FocusTrap.stepIndex (trap : FocusTrap) (backward : Bool) : Option Nat :=
         else
           some ((idx + 1) % n)
 
+/-- Advance `trap` on Tab (`shift = false`) or Shift-Tab (`shift = true`), returning the next `FocusCommand`. -/
 def FocusTrap.handleTab (trap : FocusTrap) (shift : Bool) : FocusTrap × Option FocusCommand :=
   match trap.stepIndex shift with
   | none => (trap, none)
@@ -394,7 +433,9 @@ def FocusTrap.handleTab (trap : FocusTrap) (shift : Bool) : FocusTrap × Option 
       | none => (trap, none)
       | some nextId => ({ trap with currentId := some nextId }, some (.focus nextId))
 
+/-- Move focus forward to the next item in `trap` (wrapping at the end). -/
 def FocusTrap.next (trap : FocusTrap) : FocusTrap × Option FocusCommand := trap.handleTab false
+/-- Move focus backward to the previous item in `trap` (wrapping at the start). -/
 def FocusTrap.prev (trap : FocusTrap) : FocusTrap × Option FocusCommand := trap.handleTab true
 
 theorem FocusTrap.deactivate_restores (trap : FocusTrap) (id : String)
@@ -451,30 +492,40 @@ theorem FocusTrap.stepIndex_lt (trap : FocusTrap) (backward : Bool) (idx : Nat)
 
 /-! ### Roving `tabIndex` Helper (for Tabs, Menu, RadioGroup, Listbox, Toolbar) -/
 
+/-- Pure roving `tabIndex` state for composite widgets (tabs, menus, listboxes, toolbars). -/
 structure RovingTabIndex where
+  /-- Ordered list of focusable item `a11y.id`s in the group. -/
   itemIds : List String := []
+  /-- Currently active index (`tabIndex = 0`; all others receive `tabIndex = -1`). -/
   activeIndex : Nat := 0
+  /-- Whether `moveNext`/`movePrev` wrap around at the ends. -/
   loop : Bool := true
   deriving Repr, DecidableEq, Inhabited
 
+/-- Active index clamped to `0 .. itemIds.length - 1` (or `0` when empty). -/
 def RovingTabIndex.clampedIndex (r : RovingTabIndex) : Nat :=
   if r.itemIds.isEmpty then 0
   else min r.activeIndex (r.itemIds.length - 1)
 
+/-- Return `0` for the active item index and `-1` for all other indices. -/
 def RovingTabIndex.tabIndexFor (r : RovingTabIndex) (index : Nat) : Int :=
   if !r.itemIds.isEmpty && index == r.clampedIndex then 0 else -1
 
+/-- Return `0` for the active item's `a11y.id` and `-1` for all other IDs. -/
 def RovingTabIndex.tabIndexForId (r : RovingTabIndex) (id : String) : Int :=
   match indexOfStringAux r.itemIds id 0 with
   | some idx => r.tabIndexFor idx
   | none => -1
 
+/-- Active item's `a11y.id`, or `none` if `itemIds` is empty. -/
 def RovingTabIndex.activeId (r : RovingTabIndex) : Option String :=
   if r.itemIds.isEmpty then none else r.itemIds[r.clampedIndex]?
 
+/-- Build a `FocusCommand.focus` for the currently active item, if any. -/
 def RovingTabIndex.activeFocusCommand (r : RovingTabIndex) : Option FocusCommand :=
   r.activeId.map FocusCommand.focus
 
+/-- Advance to the next item (wrapping if `loop = true`) and return its `FocusCommand`. -/
 def RovingTabIndex.moveNext (r : RovingTabIndex) : RovingTabIndex × Option FocusCommand :=
   if r.itemIds.isEmpty then (r, none)
   else
@@ -487,6 +538,7 @@ def RovingTabIndex.moveNext (r : RovingTabIndex) : RovingTabIndex × Option Focu
     let r' := { r with activeIndex := next }
     (r', r'.activeFocusCommand)
 
+/-- Move to the previous item (wrapping if `loop = true`) and return its `FocusCommand`. -/
 def RovingTabIndex.movePrev (r : RovingTabIndex) : RovingTabIndex × Option FocusCommand :=
   if r.itemIds.isEmpty then (r, none)
   else
@@ -499,18 +551,21 @@ def RovingTabIndex.movePrev (r : RovingTabIndex) : RovingTabIndex × Option Focu
     let r' := { r with activeIndex := prev }
     (r', r'.activeFocusCommand)
 
+/-- Move to index `0` and return its `FocusCommand`. -/
 def RovingTabIndex.moveFirst (r : RovingTabIndex) : RovingTabIndex × Option FocusCommand :=
   if r.itemIds.isEmpty then (r, none)
   else
     let r' := { r with activeIndex := 0 }
     (r', r'.activeFocusCommand)
 
+/-- Move to the last item (`itemIds.length - 1`) and return its `FocusCommand`. -/
 def RovingTabIndex.moveLast (r : RovingTabIndex) : RovingTabIndex × Option FocusCommand :=
   if r.itemIds.isEmpty then (r, none)
   else
     let r' := { r with activeIndex := r.itemIds.length - 1 }
     (r', r'.activeFocusCommand)
 
+/-- Select a specific item index (clamped to bounds) and return its `FocusCommand`. -/
 def RovingTabIndex.selectIndex (r : RovingTabIndex) (idx : Nat) : RovingTabIndex × Option FocusCommand :=
   if r.itemIds.isEmpty then (r, none)
   else

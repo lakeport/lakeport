@@ -245,6 +245,7 @@ private def blankFiles (pkgName title bundleId : String) (targets : Array String
     "Run `lakeport check .` to compile the app and verify all proofs.\n" ++
     "Run `lakeport build web .` to build compiled Lean Wasm.\n" ++
     "Run `lakeport dev .` for the live HMR development server.\n" ++
+    "Run `lakeport docs` (`lakeport docs <slug>`, `lakeport docs api <Name>`, `lakeport docs search <query>`) for offline docs and API reference.\n" ++
     "Run `lakeport mcp --project .` for the agent MCP server.\n\n" ++
     "App code compiles and ships without proofs; `src/CounterLaws.lean` is included in the `blank` starter to demonstrate proof-gated HMR and can be removed if you do not need laws yet (`lakeport docs proofs-opt-in`).\n" ++
     "State transitions live in `src/Counter.lean`. Any `theorem` placed in `src/` is verified by `lakeport check` (no `sorry`, no axioms) and erased from the runtime bundle.\n"
@@ -485,6 +486,7 @@ private def defaultFiles (pkgName title bundleId : String) (targets : Array Stri
     "- `lakeport check .`: compile `.lp` and `.lean` modules under `src/`\n" ++
     "- `lakeport build web .`: build compiled Lean WebAssembly bundle\n" ++
     "- `lakeport dev .`: run live HMR development server + MCP endpoint\n" ++
+    "- `lakeport docs`: offline cookbook (`lakeport docs <slug>`), chapters, search, and Lean API reference (`lakeport docs api <Name>`)\n" ++
     "- `lakeport doctor`: verify toolchain and target readiness\n\n" ++
     "## Optional proofs\n" ++
     "App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n" ++
@@ -691,7 +693,7 @@ private def shadcnFiles (pkgName title bundleId : String) (targets : Array Strin
   let agentsMd :=
     s!"# {title} (Lakeport Tailwind starter)\n\n" ++
     "Prewired for Tailwind CSS v4 with semantic design tokens (`--background`, `--card`, `--primary`, `--secondary`, `--destructive`, `--border`).\n" ++
-    "Run `lakeport check .`, `lakeport build web .`, or `lakeport dev .`.\n\n" ++
+    "Run `lakeport check .`, `lakeport build web .`, `lakeport dev .`, or `lakeport docs <slug>` / `lakeport docs api <Name>` for offline docs.\n\n" ++
     "## Optional proofs\n" ++
     "App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n" ++
     "Optional starter proofs live in `laws/ThemeLaws.lean` (not compiled by default); copy into `src/ThemeLaws.lean` to enable them.\n"
@@ -883,6 +885,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "Targets: Web, Android, iOS.\n" ++
     "- `lakeport check .`: compile `.lp` and `.lean` modules under `src/`\n" ++
     "- `lakeport build web .` / `lakeport build android .` / `lakeport build ios .`\n" ++
+    "- `lakeport docs` / `lakeport docs <slug>` / `lakeport docs api <Name>`: offline cookbook & API reference\n" ++
     "- `lakeport doctor --target android` / `lakeport setup --android`\n\n" ++
     "## Optional proofs\n" ++
     "App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n" ++
@@ -950,6 +953,7 @@ def run (args : List String) : IO UInt32 := do
     IO.println "  lakeport doctor"
     IO.println "  lakeport check ."
     IO.println "  lakeport dev ."
+    IO.println "  lakeport docs          # offline cookbook (`lakeport docs <slug>`) & API (`lakeport docs api <Name>`)"
     return 0
   catch e =>
     IO.eprintln s!"lakeport init: {e}"

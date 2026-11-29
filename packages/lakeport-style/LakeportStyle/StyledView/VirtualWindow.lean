@@ -20,6 +20,11 @@ reached and none could panic (`Nat` division is total). -/
 
 namespace VirtualWindow
 
+/-- Compute the visible row slice `(startIdx, endIdx, topSpacerPx, bottomSpacerPx)` for a
+    fixed-height virtualized list. All pixel arguments (`rowHeightPx`, `scrollTopPx`,
+    `viewportHeightPx`) and returned spacer heights are in **logical pixels** (`Nat`), NOT
+    milli-pixels: when reading from `ViewApi.ScrollData`, convert `scroll.y` via
+    `(max 0 scroll.y).toNat / 1000`. Returns `(0, total, 0, 0)` when `rowHeightPx = 0`. -/
 def virtualSlice (total rowHeightPx scrollTopPx viewportHeightPx overscan : Nat) : Nat × Nat × Nat × Nat :=
   if rowHeightPx = 0 then (0, total, 0, 0)
   else

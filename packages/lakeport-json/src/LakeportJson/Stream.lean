@@ -57,6 +57,7 @@ def empty : JsonStream :=
 @[inline] def isIdle (s : JsonStream) : Bool :=
   s.frameKind == .none
 
+/-- Adjust a `JsonError` byte offset by adding `baseOffset` from previously consumed stream bytes. -/
 @[inline] def rebaseError (baseOffset : Nat) (e : JsonError) : JsonError :=
   { e with offset := baseOffset + e.offset }
 
@@ -296,6 +297,7 @@ end JsonChunkParser
 
 namespace StreamInternal
 
+/-- Byte range and starting line number of one NDJSON chunk for parallel line parsing. -/
 structure LineChunkSpec where
   startByte : Nat
   stopByte  : Nat

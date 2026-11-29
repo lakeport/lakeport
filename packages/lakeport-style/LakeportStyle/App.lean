@@ -26,13 +26,21 @@ namespace LakeportStyle
 open Lakeport Lakeport.Signals Lakeport.Web Lakeport.Web.Entry2
 open Lakeport.DataCodec (Limits Bytes)
 
+/-- Transition metadata type alias for `StyledApp` (`Producer.AppAdapter.Metadata`). -/
 abbrev Meta := Producer.AppAdapter.Metadata
+/-- Producer refusal type alias (`Producer.Refusal`). -/
 abbrev Refusal := Producer.Refusal
+/-- Command encoding error type alias (`Producer.CommandBytes.EncodeError`). -/
 abbrev CommandError := Producer.CommandBytes.EncodeError
+/-- Inbound named-message decode error type alias (`Session2.App.InboundError`). -/
 abbrev InboundError := Session2.App.InboundError
 
+/-- Top-level styled Lakeport application record wiring domain state `D`, inbound messages `Msg`,
+    element event handlers `E`, text input fields `F`, and outbound commands `C` into Entry2. -/
 structure StyledApp (D Msg E F C : Type) where
+  /-- Construct the initial application state `D`. -/
   initial : Unit → D
+  /-- Pure view projection from state `D` to a checked `StyledView E F`. -/
   view : D → StyledView E F
   /-- A subscribed element event, including its typed host payload. Commands are
       held until the host acknowledges the resulting presentation. -/
@@ -41,16 +49,26 @@ structure StyledApp (D Msg E F C : Type) where
   edit : D → F → String → Option (D × List C)
   /-- Inbound named message (already decoded by `decodeNamed`). -/
   message : D → Msg → D × List C
+  /-- Decode an inbound named message `(messageId, payloadBytes)` into `Msg`. -/
   decodeNamed : Nat → Bytes → Except InboundError Msg
   /-- The assigned delivery identity is available before command encoding. -/
   commandImage : Lakeport.Host.Protocol.CommandId → C → Except CommandError Bytes
+  /-- Monotonic application commit counter derived from state `D`. -/
   appCommit : D → Nat
+  /-- UTF-8 application descriptor string (e.g. `"my-app/1"`). -/
   descriptor : String
+  /-- Host epoch `(owner, lifetime, reload)` expected on wire frames. -/
   hostEpoch : Wire.Request.HostEpoch Nat := ⟨42, 1, 1⟩
+  /-- Maximum view node count admitted in a rendered frame (default `65536`). -/
   nodeCapacity : Nat := 65536
+  /-- Per-step command batch limits (`Session2.Profile`: `input` and `drain` `BatchBounds`).
+      Exceeding `maxCount` rejects with `commandTooMany`; exceeding `maxTotalBytes` rejects with
+      `commandTotalTooLarge`. Override this field when emitting effect payloads or batches larger than the default cap. -/
   profile : Session2.Profile := ⟨⟨4, 512⟩, ⟨4, 512⟩⟩
+  /-- Maximum internal drain iterations per step (default `64`). -/
   fuel : Nat := 64
 
+/-- Runtime Entry2 context type alias for a `StyledApp`. -/
 abbrev Ctx (D Msg E F C : Type) := Entry2.Context D Msg Meta Refusal CommandError InboundError E F C
 
 namespace StyledApp
@@ -63,11 +81,14 @@ abbrev Context (_app : StyledApp D Msg E F C) := Ctx D Msg E F C
 /-- Private handler and field values stay typed inside the checked semantic tree. -/
 def render (d : D) : ViewApi.CheckedView E F := app.view d
 
+/-- Build an accepted `ProducerNeutral.Decision` committing `(nextState, cmds)`. -/
 def accepted (r : D × List C) : ProducerNeutral.Decision D C Meta Refusal :=
   .accepted r.1 r.2 ⟨.external, none⟩ true
 
+/-- Build a no-commit `ProducerNeutral.Decision` indicating an ignored event or edit. -/
 def ignored : ProducerNeutral.Decision D C Meta Refusal := .consumedNoCommit ⟨.rejected, none⟩
 
+/-- Dispatch one `ProducerNeutral.Input` (`event`, `edit`, or `message`) through `app`. -/
 def prepare (s : D) : ProducerNeutral.Input E F Msg → Nat → ProducerNeutral.Decision D C Meta Refusal
   | .event event payload, _ =>
     match app.handleEvent s event payload with
@@ -79,12 +100,14 @@ def prepare (s : D) : ProducerNeutral.Input E F Msg → Nat → ProducerNeutral.
     | none => ignored
   | .message m, _ => accepted (app.message s m)
 
+/-- Construct the `ProducerNeutral.Interface` backing `app.spec`. -/
 def producer : ProducerNeutral.Interface D E F C Msg Meta Refusal where
   view := app.render
   readiness := fun _ => .acceptExternal
   prepare := app.prepare
   drain := fun _ _ => .notConsumed .deferred
 
+/-- Lower `app` into the concrete `Session2.Spec` executed by the Entry2 runtime. -/
 def spec : Session2.Spec D Msg Meta Refusal CommandError InboundError E F C where
   producer := app.producer
   unready := Session2.App.unready
@@ -123,10 +146,13 @@ def limits : Limits := ⟨512, 32, 16, by decide⟩
 /-- Doc 136 §1.2 drag-and-drop message id. -/
 def dragDropId : Nat := 2
 
+/-- LPDT `DataCode` for drag-and-drop named messages (`.prod .nat .nat`). -/
 def dragDropCode : DataCode := .prod .nat .nat
 
+/-- Build a drag-and-drop `Signals.Term` pairing `payload` and `zone`. -/
 def dragDropTerm (payload zone : Nat) : Term := .pair (.nat payload) (.nat zone)
 
+/-- Encode a drag-and-drop payload `(payload, zone)` into LPDT wire bytes (`moduleEpoch = 0`). -/
 def encodeDragDrop (payload zone : Nat) : Except DataCodec.Error Bytes :=
   DataCodec.encodePayload limits ⟨0, dragDropCode, dragDropTerm payload zone⟩
 
@@ -138,8 +164,10 @@ def decodeDragDrop (bytes : Bytes) : Except InboundError (Nat × Nat) := do
   | .prod .nat .nat, .pair (.nat a) (.nat b) => pure (a, b)
   | _, _ => throw (.codec .badTag)
 
+/-- Encode a single `Nat` into LPDT wire bytes (`moduleEpoch = 0`, `Named.limits`). -/
 def encodeNat (n : Nat) : Except DataCodec.Error Bytes := DataCodec.encodePayload limits ⟨0, .nat, .nat n⟩
 
+/-- Decode a single `Nat` from LPDT wire bytes (`moduleEpoch = 0`, `Named.limits`). -/
 def decodeNat (bytes : Bytes) : Except InboundError Nat := do
   let p ← (DataCodec.decodePayload limits bytes).mapError .codec
   if p.moduleEpoch != 0 then throw .wrongModuleEpoch
@@ -185,6 +213,7 @@ namespace ReactiveStyledApp
 
 variable {D S LocalS Msg E F C : Type} [DecidableEq S]
 
+/-- State type of a `ReactiveStyledApp` wrapping domain state `D` and memoized view cache. -/
 abbrev State (app : ReactiveStyledApp D S LocalS Msg E F C) :=
   ReactiveViewState D S LocalS E F app.project app.renderSlice
 
@@ -291,10 +320,12 @@ namespace KeyedReactiveStyledApp
 
 variable {D Header Item Msg E F C : Type} [DecidableEq Header] [DecidableEq Item]
 
+/-- State type of a `KeyedReactiveStyledApp` holding domain state `D`, cached header, and `MemoKeyedList`. -/
 abbrev State (app : KeyedReactiveStyledApp D Header Item Msg E F C) :=
   KeyedReactiveViewState D Header Item E F
     app.projectHeader app.projectItems app.keyOf app.renderRow app.composeShell
 
+/-- Lower a `KeyedReactiveStyledApp` into a standard Entry2 `StyledApp` reusing unchanged keyed rows. -/
 def toStyledApp (app : KeyedReactiveStyledApp D Header Item Msg E F C) :
     StyledApp (app.State) Msg E F C where
   initial := fun u =>
