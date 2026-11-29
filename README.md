@@ -26,10 +26,12 @@ bash packages/lakeport-cli/build.sh
 packages/lakeport-cli/bin/lakeport doctor
 ```
 
-See the [CLI guide](packages/lakeport-cli/README.md) for local toolchain setup and
-build commands. Example projects live in [examples](examples/), including
-[Lakeport Chat](examples/lakeport-chat/) and the
-[CSS conformance gallery](examples/css-conformance-gallery/).
+See the [app lifecycle guide](docs/lifecycle.md) for installation, project
+scaffolding, toolchain setup, multi-target builds, signing, upgrades, and CI
+canaries, or the [CLI guide](packages/lakeport-cli/README.md) for local
+toolchain overrides and build internals. Example projects live in
+[examples](examples/), including [Lakeport Chat](examples/lakeport-chat/) and
+the [CSS conformance gallery](examples/css-conformance-gallery/).
 
 ## Architecture and verification
 

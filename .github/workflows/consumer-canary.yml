@@ -1,0 +1,169 @@
+# Lakeport Consumer Canary Workflow (WS1 Interface 6)
+#
+# NOTE (2026-11-29): GitHub Actions on `lakeport/lakeport` has not started any
+# job since 2026-11-25 due to account billing ("recent account payments have
+# failed or your spending limit needs to be increased"). Until billing is
+# restored, this workflow is validated locally and consumer canaries are run
+# directly on each host (`t3-dev`, `macos-vm`, `windows-dev`).
+
+name: Consumer Canary
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/lakeport-cli/**'
+      - 'scripts/install.sh'
+      - 'scripts/install.ps1'
+      - 'scripts/release/**'
+      - '.github/workflows/consumer-canary.yml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Comma-separated targets to verify (default: full host matrix)'
+        required: false
+        default: 'web,android,ios,macos,linux,windows'
+        type: string
+
+concurrency:
+  group: consumer-canary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    name: Consumer Canary (${{ matrix.target }} on ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-24.04
+            android_emulator: true
+          - target: darwin-arm64
+            os: macos-15
+            android_emulator: false
+          - target: darwin-x64
+            os: macos-13
+            android_emulator: false
+          - target: win32-x64
+            os: windows-2022
+            android_emulator: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache hermetic release inputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lakeport-release-inputs
+          key: ${{ runner.os }}-${{ matrix.target }}-release-inputs-${{ hashFiles('packages/lakeport-cli/release-inputs.lock.json') }}
+
+      - name: Enable KVM for Android emulator (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+
+      - name: Build hermetic release archive
+        id: build_release
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK_DIR="${RUNNER_TEMP:?}/lakeport-hermetic-work-${{ matrix.target }}"
+          OUT_DIR="${RUNNER_TEMP:?}/lakeport-hermetic-out-${{ matrix.target }}"
+          INPUTS_DIR="${RUNNER_TEMP:?}/lakeport-release-inputs"
+          mkdir -p "$WORK_DIR" "$OUT_DIR" "$INPUTS_DIR"
+          bash scripts/release/hermetic/build-release.sh \
+            --target "${{ matrix.target }}" \
+            --version "0.0.0-ci.${{ github.run_number }}" \
+            --work "$WORK_DIR" \
+            --out "$OUT_DIR" \
+            --inputs "$INPUTS_DIR"
+          if [ "${{ matrix.target }}" = "win32-x64" ]; then
+            ARCHIVE="$OUT_DIR/lakeport-0.0.0-ci.${{ github.run_number }}-${{ matrix.target }}.zip"
+          else
+            ARCHIVE="$OUT_DIR/lakeport-0.0.0-ci.${{ github.run_number }}-${{ matrix.target }}.tar.gz"
+          fi
+          echo "cli_archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+
+      - name: Run consumer canary with KVM Android emulator (Linux)
+        if: matrix.android_emulator == true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            EVIDENCE_DIR="${RUNNER_TEMP:?}/lakeport-canary-${{ matrix.target }}"
+            mkdir -p "$EVIDENCE_DIR"
+            ANDROID_SDK_ARG=""
+            if [ -n "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}" ]; then
+              ANDROID_SDK_ARG="--android-sdk ${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+            fi
+            # shellcheck disable=SC2086
+            bash scripts/release/consumer-canary.sh \
+              --cli-archive "${{ steps.build_release.outputs.cli_archive }}" \
+              --evidence "$EVIDENCE_DIR" \
+              --targets "${{ inputs.targets || 'web,android,ios,macos,linux,windows' }}" \
+              $ANDROID_SDK_ARG \
+              --ci
+
+      - name: Run consumer canary (macOS & Windows)
+        if: matrix.android_emulator != true
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE_DIR="${RUNNER_TEMP:?}/lakeport-canary-${{ matrix.target }}"
+          mkdir -p "$EVIDENCE_DIR"
+          ANDROID_SDK_ARG=""
+          if [ -n "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}" ]; then
+            ANDROID_SDK_ARG="--android-sdk ${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          fi
+          # shellcheck disable=SC2086
+          bash scripts/release/consumer-canary.sh \
+            --cli-archive "${{ steps.build_release.outputs.cli_archive }}" \
+            --evidence "$EVIDENCE_DIR" \
+            --targets "${{ inputs.targets || 'web,android,ios,macos,linux,windows' }}" \
+            $ANDROID_SDK_ARG \
+            --ci
+
+      - name: Publish canary summary to step summary
+        if: always()
+        shell: bash
+        run: |
+          SUMMARY_FILE="${RUNNER_TEMP:?}/lakeport-canary-${{ matrix.target }}/results.md"
+          if [ -f "$SUMMARY_FILE" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat "$SUMMARY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload consumer canary evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consumer-canary-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lakeport-canary-${{ matrix.target }}/results.json
+            ${{ runner.temp }}/lakeport-canary-${{ matrix.target }}/results.md
+            ${{ runner.temp }}/lakeport-canary-${{ matrix.target }}/logs/**
+            ${{ runner.temp }}/lakeport-canary-${{ matrix.target }}/artifacts/**
+          if-no-files-found: warn
+          retention-days: 14

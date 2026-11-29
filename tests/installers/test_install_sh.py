@@ -1757,6 +1757,77 @@ class InstallShTestCase(unittest.TestCase):
         self.assertEqual(sha256_file(prefix / "lib" / lib_name), sha256_bytes(v1_lib))
         self.assert_no_orphan_temps(prefix)
 
+    # 22. Local-archive mode (--archive <file> verified against sibling SHA256SUMS.txt + share/ payload)
+    def test_local_archive_flag_and_share_payload(self) -> None:
+        rel_dir = self.root / "local-archive-rel"
+        lock_bytes = b'{"schema":"lakeport.release-inputs/1"}\n'
+        rt_bytes = b"fake-runtime-payload\n"
+        info = write_valid_release(
+            rel_dir,
+            version="0.0.0-canary.1",
+            version_label="0.0.0-canary.1",
+            also_latest_alias=False,
+            extra_entries=[
+                ("share", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("share/lakeport", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("share/lakeport/release-inputs.lock.json", lock_bytes, {"type": tarfile.REGTYPE, "mode": 0o644}),
+                ("share/lakeport/runtime", None, {"type": tarfile.DIRTYPE, "mode": 0o755}),
+                ("share/lakeport/runtime/bundle.bin", rt_bytes, {"type": tarfile.REGTYPE, "mode": 0o644}),
+            ],
+        )
+        archive_path = rel_dir / info["archive_name"]
+
+        # Part A: valid --archive <file> install (with relative path) preserves bin/, lib/, and share/
+        prefix_a = self.root / "archive-prefix-a"
+        rel_archive_arg = f"./local-archive-rel/{info['archive_name']}"
+        ra = self.run_installer(
+            ["--archive", rel_archive_arg, "--dir", str(prefix_a), "--no-modify-path"],
+            cwd=self.root,
+        )
+        self.assertEqual(ra.returncode, 0, f"--archive install failed: {ra.stdout}\n{ra.stderr}")
+        self.assertIn("Installed: lakeport 0.0.0-canary.1", ra.stdout)
+        self.assertEqual(sha256_file(prefix_a / "bin" / "lakeport"), info["cli_sha"])
+        self.assertEqual(sha256_file(prefix_a / "lib" / "libfixture.so"), info["lib_sha"])
+        installed_lock = prefix_a / "current" / "share" / "lakeport" / "release-inputs.lock.json"
+        installed_rt = prefix_a / "current" / "share" / "lakeport" / "runtime" / "bundle.bin"
+        self.assertTrue(installed_lock.is_file(), "share/lakeport/release-inputs.lock.json must be installed")
+        self.assertEqual(sha256_file(installed_lock), sha256_bytes(lock_bytes))
+        self.assertEqual(sha256_file(installed_rt), sha256_bytes(rt_bytes))
+        self.assert_no_orphan_temps(prefix_a)
+
+        # Part B: --archive=<file> form works identically
+        prefix_b = self.root / "archive-prefix-b"
+        rb = self.run_installer([f"--archive={archive_path}", "--dir", str(prefix_b), "--no-modify-path"])
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        self.assertEqual(sha256_file(prefix_b / "bin" / "lakeport"), info["cli_sha"])
+        self.assert_no_orphan_temps(prefix_b)
+
+        # Part C: tampered sibling SHA256SUMS.txt fails closed before creating prefix
+        rel_bad = self.root / "local-archive-bad-sha"
+        info_bad = write_valid_release(rel_bad, version="0.0.0-bad.1", version_label="0.0.0-bad.1", also_latest_alias=False)
+        (rel_bad / "SHA256SUMS.txt").write_text(f"{'f' * 64}  {info_bad['archive_name']}\n", encoding="utf-8")
+        prefix_bad = self.root / "archive-prefix-bad"
+        rc = self.run_installer(["--archive", str(rel_bad / info_bad["archive_name"]), "--dir", str(prefix_bad), "--no-modify-path"])
+        self.assertNotEqual(rc.returncode, 0)
+        self.assertIn("SHA-256 verification FAILED", rc.stderr)
+        self.assertFalse((prefix_bad / "bin" / "lakeport").exists())
+
+        # Part D: missing sibling SHA256SUMS.txt fails closed
+        rel_nosums = self.root / "local-archive-nosums"
+        info_ns = write_valid_release(rel_nosums, version="0.0.0-ns.1", version_label="0.0.0-ns.1", also_latest_alias=False)
+        (rel_nosums / "SHA256SUMS.txt").unlink()
+        prefix_ns = self.root / "archive-prefix-nosums"
+        rd = self.run_installer(["--archive", str(rel_nosums / info_ns["archive_name"]), "--dir", str(prefix_ns), "--no-modify-path"])
+        self.assertNotEqual(rd.returncode, 0)
+        self.assertIn("SHA256SUMS.txt", rd.stderr)
+        self.assertFalse(prefix_ns.exists())
+
+        # Part E: remote URL or missing file rejected by --archive
+        re_url = self.run_installer(["--archive", "https://example.invalid/lakeport.tar.gz", "--dir", str(self.root / "never"), "--no-modify-path"])
+        self.assertEqual(re_url.returncode, 2)
+        re_missing = self.run_installer(["--archive", str(self.root / "does-not-exist.tar.gz"), "--dir", str(self.root / "never"), "--no-modify-path"])
+        self.assertNotEqual(re_missing.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
