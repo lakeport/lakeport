@@ -59,16 +59,22 @@ def usageText : String :=
   "  lakeport test --framework [-k PATTERN] [--progress=text|json]\n" ++
   "  lakeport --dump-tsx-schema\n"
 
+private def enrichDiagWithHint (d : Diag) : Diag :=
+  match d.hint with
+  | some _ => d
+  | none => { d with hint := LpTsx.diagHintText? d.message #[] }
+
 private def emitDiags (diags : Array Diag) (jsonOutOpt : Option String) (phase : String := "build") : IO Unit := do
   let jsonProg ← Progress.isJsonMode
-  for d in diags do
+  let enriched := diags.map enrichDiagWithHint
+  for d in enriched do
     if jsonProg then
       Progress.emitDiagnostic phase d
     else
       IO.eprintln d.format
   if let some p := jsonOutOpt then
     if !p.isEmpty then
-      let arr := Lean.Json.arr (diags.map Diag.toJson)
+      let arr := Lean.Json.arr (enriched.map Diag.toJson)
       let rendered := arr.pretty 1 ++ "\n"
       if p == "-" then
         IO.print rendered
@@ -114,10 +120,14 @@ private def handleBuildResult (cmd : String) (cmdLabel : String) (t0 : UInt64) (
     pure 1
   | .error e =>
     let t1 ← Ffi.nowMs
+    let msg := toString e
+    let hint? := LpTsx.diagHintText? msg #[]
     if jsonProg then
-      Progress.emitDiagnostic cmd { file := cmd, line := 1, col := 1, message := e.toString, code := cmd, severity := "error" }
+      Progress.emitDiagnostic cmd { file := cmd, line := 1, col := 1, message := msg, code := cmd, severity := "error", hint := hint? }
     else
-      IO.eprintln s!"lakeport: error: {e}"
+      IO.eprintln s!"lakeport: error: {msg}"
+      if let some h := hint? then
+        IO.eprintln s!"  hint: {h}"
     Progress.printlnFlushed s!"lakeport {cmdLabel}: failed ({e}, {fmtElapsed t0 t1})"
     Progress.emitDone false none none (some cmd) (some e.toString)
     pure 2

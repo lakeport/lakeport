@@ -2260,7 +2260,161 @@ private def extractUnknownIdent? (msg : String) : Option String := Id.run do
         return some (String.ofList (cs.extract start endTick).toList)
   return none
 
-/-- Return Lakeport actionable hint suffix for Lean compiler error messages (`_map_lean_diag` in `build.py`). -/
+/-- Extract the dotted constructor name (without the leading `.`) from Lean's
+    `Invalid dotted identifier notation: The expected type of `.foo` ...` diagnostic. -/
+private def extractDottedCtor? (msg : String) : Option String := Id.run do
+  let cs := msg.toList.toArray
+  let mut i : Nat := 0
+  while i < cs.size do
+    match findSubstrFrom cs i "`." with
+    | none => break
+    | some pos =>
+      let start := pos + 2
+      match findSubstrFrom cs start "`" with
+      | none => break
+      | some endTick =>
+        let raw := String.ofList (cs.extract start endTick).toList
+        if !raw.isEmpty && raw.toList.all (fun c => c.isAlphanum || c == '_' || c == '.' || c == '\'') then
+          return some raw
+        i := endTick + 1
+  return none
+
+private def isConcreteTypeIdent (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c0 :: rest =>
+    (c0.isAlpha || c0 == '_') &&
+    !s.startsWith "?" &&
+    s != "Type" && s != "Sort" && s != "Prop" && s != "of" && s != "is" && s != "could" &&
+    rest.all (fun c => c.isAlphanum || c == '_' || c == '.' || c == '\'')
+
+/-- Best-effort extraction of a concrete expected type name from a Lean elaboration message
+    (ignoring metavariables like `?m.123` and universe sorts). -/
+private def extractExpectedType? (msg : String) : Option String := Id.run do
+  let cs := msg.toList.toArray
+  for marker in #["expected type\n  ", "expected type `", "to have type\n  ", "to have type `", "expected type is\n  ", "expected type is `"] do
+    if let some pos := findSubstrFrom cs 0 marker then
+      let mut j := pos + marker.toList.length
+      while j < cs.size && (cs[j]! == ' ' || cs[j]! == '\t') do
+        j := j + 1
+      let start := j
+      while j < cs.size && (cs[j]!.isAlphanum || cs[j]! == '_' || cs[j]! == '.' || cs[j]! == '\'' || cs[j]! == '?') do
+        j := j + 1
+      if j > start then
+        let tok := String.ofList (cs.extract start j).toList
+        if isConcreteTypeIdent tok then
+          return some tok
+  return none
+
+/-- One rule in the table-driven diagnostic hint layer for Lean / `.lp` / toolchain errors. -/
+structure DiagHintRule where
+  id : String
+  patterns : Array String
+  build : String → Array CssBinding → Option String
+
+/-- Table-driven hint rules evaluated in priority order. Each rule produces a concise,
+    actionable hint pointing to the matching `lakeport docs <slug>` page (or setup command). -/
+def diagHintTable : Array DiagHintRule := #[
+  {
+    id := "to-children-key"
+    patterns := #["ToChildren (List ", "ToChildren (Array "]
+    build := fun _ _ =>
+      some "a mapped list of elements needs key={…} on each element (KeyedView); unkeyed List/Array (StyledView …) children have no ToChildren instance; see `lakeport docs virtual-lists`."
+  },
+  {
+    id := "css-unknown-ident"
+    patterns := #["Unknown identifier `", "unknown identifier `"]
+    build := fun msg cssBindings =>
+      match extractUnknownIdent? msg with
+      | some ident =>
+        if ident.startsWith "AppCss." then
+          some "unknown CSS class: not defined by the global stylesheet and not a supported utility; see `lakeport docs lpcss`."
+        else if ident.any (· == '.') then
+          let head := (ident.splitOn ".")[0]!
+          match cssBindings.find? (fun b => b.name == head) with
+          | some b => some s!"{ident} is not a class of {b.path}; see `lakeport docs lpcss`."
+          | none => none
+        else
+          none
+      | none => none
+  },
+  {
+    id := "dotted-identifier"
+    patterns := #["Invalid dotted identifier notation", "invalid dotted identifier notation"]
+    build := fun msg _ =>
+      let ctor := (extractDottedCtor? msg).getD "inbox"
+      match extractExpectedType? msg with
+      | some ty =>
+        some s!"Qualify the constructor (`{ty}.{ctor}`) or ascribe the type (`(.{ctor} : {ty})`); see `lakeport docs lp-elaboration-errors`."
+      | none =>
+        some s!"Qualify the constructor (e.g. `Route.{ctor}`) or ascribe the type (e.g. `(.{ctor} : Route)`), replacing `Route` with the expected inductive type; see `lakeport docs lp-elaboration-errors`."
+  },
+  {
+    id := "type-mismatch"
+    patterns := #["Type mismatch", "type mismatch"]
+    build := fun _ _ =>
+      some "Check expected vs. actual type (in `.lp` elements, verify `ClassName`, `KeyedView` with `key={…}`, or add an explicit type annotation); see `lakeport docs lp-elaboration-errors`."
+  },
+  {
+    id := "failed-to-synthesize"
+    patterns := #["failed to synthesize", "Failed to synthesize"]
+    build := fun _ _ =>
+      some "Missing typeclass instance (add `deriving DecidableEq, Repr`, import the instance module, or add `key={…}` for `ToChildren`); see `lakeport docs lp-elaboration-errors`."
+  },
+  {
+    id := "unknown-identifier"
+    patterns := #["Unknown identifier `", "unknown identifier `"]
+    build := fun _ _ =>
+      some "Import the defining module, open its namespace, or qualify the identifier; see `lakeport docs lp-elaboration-errors`."
+  },
+  {
+    id := "heartbeat-timeout"
+    patterns := #["maximum number of heartbeats", "deterministic) timeout"]
+    build := fun _ _ =>
+      some "Elaboration or proof hit the heartbeat limit; factor large `match`/views into helper defs and keep proofs opt-in; see `lakeport docs tactic-recipes` and `lakeport docs proofs-opt-in`."
+  },
+  {
+    id := "termination-failure"
+    patterns := #["fail to show termination for"]
+    build := fun _ _ =>
+      some "Add a `termination_by` measure, recurse structurally, or mark non-proof helpers `partial`; see `lakeport docs tactic-recipes` and `lakeport docs proofs-opt-in`."
+  },
+  {
+    id := "tactic-failure"
+    patterns := #[
+      "Tactic `split` failed",
+      "Tactic `rewrite` failed",
+      "`simp` made no progress",
+      "omega could not prove",
+      "unsolved goals",
+      "Tactic `"
+    ]
+    build := fun _ _ =>
+      some "App code compiles without proofs; keep proofs opt-in or apply the common state-machine tactic patterns; see `lakeport docs tactic-recipes` and `lakeport docs proofs-opt-in`."
+  },
+  {
+    id := "elan-no-default-toolchain"
+    patterns := #["no default toolchain configured", "elan default"]
+    build := fun _ _ =>
+      some "No default Lean/elan toolchain is configured; run `lakeport setup` (or `lakeport doctor --fix`) to configure the managed toolchain; see `lakeport setup --help`."
+  },
+  {
+    id := "object-file-format"
+    patterns := #["Invalid/Unsupported object file format", "Std.o':", "file format not recognized"]
+    build := fun _ _ =>
+      some "Object file target/architecture mismatch (e.g. host `.o` mixed with Wasm/native target); clean `.lakeport/` build caches and run `lakeport doctor` / `lakeport setup`; see `lakeport setup --help`."
+  }
+]
+
+/-- Look up the first matching structured hint text (without `[lakeport: ...]` wrapper) for `msg`. -/
+def diagHintText? (msg : String) (cssBindings : Array CssBinding := #[]) : Option String := Id.run do
+  for rule in diagHintTable do
+    if rule.patterns.any (fun p => containsSubstr msg p) then
+      if let some h := rule.build msg cssBindings then
+        return some h
+  return none
+
+/-- Return Lakeport legacy inline hint suffix for CSS / `ToChildren` Lean compiler error messages. -/
 def diagHint (msg : String) (cssBindings : Array CssBinding := #[]) : String :=
   if containsSubstr msg "ToChildren (List " || containsSubstr msg "ToChildren (Array " then
     " [lakeport: a mapped list of elements needs key={…} on each element (KeyedView); unkeyed List/Array (StyledView …) children have no ToChildren instance]"

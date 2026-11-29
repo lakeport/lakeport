@@ -3188,6 +3188,107 @@ private def testCheckSpeedInvalidationPrebuiltAndWarmProof (workRoot : System.Fi
 
   removeDirIfExists rootDir
 
+private def testElaborationDiagHints : IO Unit := do
+  -- 1. Dotted identifier without known expected type
+  let hDot := LpTsx.diagHintText?
+    "Invalid dotted identifier notation: The expected type of `.inbox` could not be determined"
+  match hDot with
+  | none => throw <| IO.userError "expected hint for dotted identifier"
+  | some h =>
+    assertCond (containsSub h "Route.inbox") s!"dotted hint must suggest Route.inbox: {h}"
+    assertCond (containsSub h "(.inbox : Route)") s!"dotted hint must suggest (.inbox : Route): {h}"
+    assertCond (containsSub h "lakeport docs lp-elaboration-errors") s!"dotted hint must cite slug: {h}"
+
+  -- 2. Dotted identifier WITH known expected type in context
+  let hDotCtx := LpTsx.diagHintText?
+    "Invalid dotted identifier notation: The expected type of `.pending` could not be determined\nexpected type\n  Status"
+  match hDotCtx with
+  | none => throw <| IO.userError "expected hint for dotted identifier with context"
+  | some h =>
+    assertCond (containsSub h "Status.pending") s!"context dotted hint must name Status.pending: {h}"
+    assertCond (containsSub h "(.pending : Status)") s!"context dotted hint must name (.pending : Status): {h}"
+    assertCond (containsSub h "lakeport docs lp-elaboration-errors") s!"context dotted hint must cite slug: {h}"
+
+  -- 3. Dotted identifier with metavariable `?m.42` must not treat `?m.42` as concrete type
+  let hDotMeta := LpTsx.diagHintText?
+    "Invalid dotted identifier notation: The expected type of `.open` could not be determined\nexpected type\n  ?m.42"
+  match hDotMeta with
+  | none => throw <| IO.userError "expected hint for dotted identifier with metavariable"
+  | some h =>
+    assertCond (!(containsSub h "?m.42")) s!"metavariable must not leak into hint: {h}"
+    assertCond (containsSub h "Route.open") s!"fallback example must use .open: {h}"
+
+  -- 4. Type mismatch, failed to synthesize, unknown identifier (non-CSS and CSS), ToChildren
+  for (label, msg, want) in #[
+    ("type-mismatch", "Type mismatch\n  foo\nhas type Nat but is expected to have type String", "lakeport docs lp-elaboration-errors"),
+    ("failed-to-synthesize", "failed to synthesize\n  DecidableEq Route", "lakeport docs lp-elaboration-errors"),
+    ("unknown-ident", "Unknown identifier `conversationView`", "lakeport docs lp-elaboration-errors"),
+    ("css-global", "Unknown identifier `AppCss.missing`", "lakeport docs lpcss"),
+    ("to-children", "failed to synthesize\n  ToChildren (List (StyledView Unit Unit))", "lakeport docs virtual-lists")
+  ] do
+    match LpTsx.diagHintText? msg with
+    | none => throw <| IO.userError s!"expected hint for {label}"
+    | some h =>
+      assertCond (containsSub h want) s!"{label} hint must contain '{want}', got: {h}"
+
+  let cssBinds : Array CssBinding := #[{ name := "CardCss", path := "src/Card.css", line := 1, col := 1 }]
+  match LpTsx.diagHintText? "Unknown identifier `CardCss.bogus`" cssBinds with
+  | none => throw <| IO.userError "expected hint for local CSS binding"
+  | some h =>
+    assertCond (containsSub h "src/Card.css") s!"local CSS hint must name stylesheet: {h}"
+    assertCond (containsSub h "lakeport docs lpcss") s!"local CSS hint must cite lpcss: {h}"
+
+  -- 5. Tactic failures, heartbeat timeout, termination failure -> tactic-recipes + proofs-opt-in
+  for (label, msg) in #[
+    ("split", "Tactic `split` failed: Could not split an `if` or `match` expression in the goal"),
+    ("rewrite", "Tactic `rewrite` failed: Did not find an occurrence of the pattern"),
+    ("simp", "`simp` made no progress"),
+    ("omega", "omega could not prove the goal:"),
+    ("unsolved", "unsolved goals\n⊢ True"),
+    ("heartbeat", "(deterministic) timeout at `isDefEq`, maximum number of heartbeats (200000) has been reached"),
+    ("termination", "fail to show termination for\n  myLoop")
+  ] do
+    match LpTsx.diagHintText? msg with
+    | none => throw <| IO.userError s!"expected hint for {label}"
+    | some h =>
+      assertCond (containsSub h "tactic-recipes") s!"{label} hint must cite tactic-recipes: {h}"
+      assertCond (containsSub h "proofs-opt-in") s!"{label} hint must cite proofs-opt-in: {h}"
+
+  -- 6. Toolchain and object-file format errors -> setup/doctor guidance
+  for (label, msg, want) in #[
+    ("elan", "no default toolchain configured. run `elan default stable` to install & configure the latest Lean 4 stable release.", "lakeport setup"),
+    ("std-obj", "'Std.o': Invalid/Unsupported object file format", "lakeport doctor")
+  ] do
+    match LpTsx.diagHintText? msg with
+    | none => throw <| IO.userError s!"expected hint for {label}"
+    | some h =>
+      assertCond (containsSub h want) s!"{label} hint must contain '{want}', got: {h}"
+
+  -- 7. Unrelated message produces no spurious hint
+  assertEq (LpTsx.diagHintText? "plain informational note with no error pattern") none "no spurious hint"
+
+  -- 8. Human-readable Diag.format and additive Diag.toJson contract
+  let dNoHint : Diag := { file := "src/A.lp", line := 3, col := 5, message := "oops", code := "lean", severity := "error" }
+  assertEq dNoHint.format "src/A.lp:3:5: error: oops" "format without hint"
+  let jNoHint := dNoHint.toJson
+  assertEq (jNoHint.getObjValAs? String "file").toOption (some "src/A.lp") "toJson keeps file"
+  assertCond (jNoHint.getObjVal? "hint").toOption.isNone "toJson omits hint when none"
+
+  let dWithHint : Diag := {
+    file := "src/App.lp", line := 12, col := 4,
+    message := "Invalid dotted identifier notation: The expected type of `.inbox` could not be determined",
+    code := "lean", severity := "error", hint := hDot
+  }
+  assertCond (containsSub dWithHint.format "\n  hint: ") "format includes hint line"
+  assertCond (containsSub dWithHint.format "Route.inbox") "format includes concrete fix"
+  let jWithHint := dWithHint.toJson
+  assertEq (jWithHint.getObjValAs? String "file").toOption (some "src/App.lp") "toJson keeps file with hint"
+  assertEq (jWithHint.getObjValAs? Nat "line").toOption (some 12) "toJson keeps line with hint"
+  assertEq (jWithHint.getObjValAs? Nat "col").toOption (some 4) "toJson keeps col with hint"
+  assertEq (jWithHint.getObjValAs? String "code").toOption (some "lean") "toJson keeps code with hint"
+  assertEq (jWithHint.getObjValAs? String "severity").toOption (some "error") "toJson keeps severity with hint"
+  assertEq (jWithHint.getObjValAs? String "hint").toOption hDot "toJson includes optional hint string"
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -3230,6 +3331,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("utilities.resolve_and_expanded", testUtilitiesResolveAndExpanded),
     ("utilities.order_and_media", testUtilitiesOrderAndMedia),
     ("tsx.lowering_and_source_maps", testTsxLoweringAndSourceMaps),
+    ("tsx.elaboration_diag_hints", testElaborationDiagHints),
     ("tsx.svg_lowering_and_diagnostics", do
       match ← LpTsx.verifySvgFixtures with
       | .ok _ => pure ()

@@ -208,11 +208,17 @@ static bool host_dispatch_raw(HostApp *app, const uint8_t *req_bytes, size_t req
                 LpRejectX rx;
                 char err[128];
                 bool decoded_refusal = lp_rejectx_decode(rbuf, LP_REJECTX_BYTES, &rx, err, sizeof(err));
-                snprintf(app->terminal_msg, sizeof(app->terminal_msg),
-                         "dispatch refused: decoded=%d kind=%u code=%u public=%u held=%u error=%.100s",
-                         decoded_refusal, decoded_refusal ? rx.kind : 0u,
-                         decoded_refusal ? rx.code : 0u, decoded_refusal ? rx.need_public : 0u,
-                         decoded_refusal ? rx.need_held : 0u, decoded_refusal ? "" : err);
+                if (decoded_refusal && (rx.kind == 4u || rx.kind == 7u)) {
+                    lp_rejectx_describe(&rx, lp_request2_is_drain(req_bytes, req_len),
+                                        app->terminal_msg, sizeof(app->terminal_msg));
+                    fprintf(stderr, "[lakeport-windows] %s\n", app->terminal_msg);
+                } else {
+                    snprintf(app->terminal_msg, sizeof(app->terminal_msg),
+                             "dispatch refused: decoded=%d kind=%u code=%u public=%u held=%u error=%.100s",
+                             decoded_refusal, decoded_refusal ? rx.kind : 0u,
+                             decoded_refusal ? rx.code : 0u, decoded_refusal ? rx.need_public : 0u,
+                             decoded_refusal ? rx.need_held : 0u, decoded_refusal ? "" : err);
+                }
                 if (decoded_refusal && rx.is_capacity) {
                     if (rx.need_public > LP_MAX_FRAME_BYTES || rx.need_held > LP_MAX_FRAME_BYTES) return false;
                     uint32_t next_p = rx.need_public > cur_pub_cap ? rx.need_public : cur_pub_cap;

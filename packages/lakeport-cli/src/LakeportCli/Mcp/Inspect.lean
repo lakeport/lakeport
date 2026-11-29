@@ -65,7 +65,7 @@ def enrichDiagJson (projectRoot : System.FilePath) (d : Diag) : IO Lean.Json := 
     else if d.file.endsWith ".css" || d.file.endsWith ".lpcss" then "css"
     else if d.file.endsWith "lakefile.toml" then "lakefile"
     else d.code
-  pure <| Lean.Json.mkObj [
+  let base : List (String × Lean.Json) := [
     ("file", .str d.file),
     ("relFile", .str rel),
     ("absFile", .str absFp.toString),
@@ -76,6 +76,10 @@ def enrichDiagJson (projectRoot : System.FilePath) (d : Diag) : IO Lean.Json := 
     ("origin", .str origin),
     ("message", .str d.message)
   ]
+  let fields := match d.hint with
+    | some h => if h.isEmpty then base else base ++ [("hint", .str h)]
+    | none => base
+  pure <| Lean.Json.mkObj fields
 
 /-! ## Comment & String-Literal Sanitizer (Line/Column Preserving) -/
 
