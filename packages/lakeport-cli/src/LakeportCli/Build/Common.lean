@@ -111,6 +111,8 @@ structure BuildCliOptions where
   modeOpt : Option String := none
   splitOpt : Option Bool := none
   packageFormat : Option String := none
+  /-- Web release: run a second Binaryen `-Oz` pass after Emscripten's (≈0.2–0.5% smaller, ~10 s). -/
+  sizeMax : Bool := false
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -144,6 +146,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut modeOpt : Option String := none
   let mut splitOpt : Option Bool := none
   let mut packageFormat : Option String := none
+  let mut sizeMax := false
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -165,6 +168,10 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | "--distribute" :: tl =>
       distribute := true
+      release := true
+      rest := tl
+    | "--size-max" :: tl =>
+      sizeMax := true
       release := true
       rest := tl
     | "--split" :: tl | "--no-split" :: tl =>
@@ -213,6 +220,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
   if splitOpt.isSome && target != "web" then
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
+  if sizeMax && target != "web" then
+    return .err s!"lakeport build: --size-max applies only to the web target (got '{target}')"
   if let some fmt := packageFormat then
     match expectedTargetForPackageFormat fmt with
     | none =>
@@ -230,6 +239,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     modeOpt
     splitOpt
     packageFormat
+    sizeMax
   }
 
 structure BuildResult where

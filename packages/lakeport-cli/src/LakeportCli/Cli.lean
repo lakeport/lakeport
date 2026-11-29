@@ -32,8 +32,9 @@ def usageText : String :=
   "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--no-reachability]\n" ++
   "                 [--fail-on-unused] [--include-deps] [--exclude-symbol SYM] [--exclude-module MOD]\n" ++
   "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
-  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
-  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); local/dev-release optimization (debug/ad-hoc/unsigned unless --distribute)\n" ++
+  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--size-max] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
+  "      --release       -Oz/LTO/gc-sections (web: Emscripten's Binaryen -Oz + strip); local/dev-release optimization (debug/ad-hoc/unsigned unless --distribute)\n" ++
+  "      --size-max      web only: add a second Binaryen -Oz pass (~0.2–0.5% smaller wasm, ~10 s slower; implied by --distribute)\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
   "      --package FMT   emit OS package format (linux: deb|tarball|appdir; macos: dmg; ios: ipa; windows: msix; android: aab); fails closed on missing metadata/icon/tools/signing\n" ++
   "      --ssg/--spa     web only: override [lakeport.web].mode (ssg = build-time multi-entry pre-render, zero SSR)\n" ++
@@ -270,6 +271,7 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
   match target with
   | "web" =>
     let res ← Build.buildWeb projFp none false opts.release opts.modeOpt (splitOverride := opts.splitOpt)
+      (sizeMax := opts.sizeMax || opts.distribute)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let ssgNote := if br.ssgRoutes > 0 then s!", ssg {br.ssgRoutes} route(s)" else ""
