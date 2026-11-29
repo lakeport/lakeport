@@ -1,0 +1,145 @@
+# WS1: hermetic release pipeline and consumer lifecycle (design and interfaces)
+
+Date: 2026-11-29. Status: design, implementation in progress. Parent plan:
+[agent-lifecycle-parity-plan.md](agent-lifecycle-parity-plan.md) (WS1, learnings L5, L6 and L7).
+Branch: `t3/release-lifecycle-parity`.
+
+This document fixes the interfaces that parallel workers build against. Change it before changing an interface.
+
+## Failures being fixed
+
+| Id | Observed (2026-11-29 canary and benchmark) | Root cause |
+|---|---|---|
+| L5a | `APK packager failed: Configure sha256 manifest entry for …/ndk/28.2…/clang in LAKEPORT_TOOLCHAIN_CONFIG` | `Toolchain.validateResource` requires a `sha256` pin for every NDK tool. Only the developer `.lakeport/toolchain.json` has those pins, and `lakeport setup` never writes them. `ApkPackager` also hard-codes `prebuilt/linux-x86_64`. |
+| L5b | `no Java sources found in …/toolchains/repo/packages/lakeport-android/java` | The runtime bundle's `sdk/` snapshot (`sdk_tracked_dirs`) leaves out `packages/lakeport-android`, `packages/lakeport-ios` and `packages/lakeport-desktop/{macos,windows}`. |
+| L5c | (latent) Android runtime, Android `libStd`, and Android framework closure | `androidRuntimeDir` and `androidClosureDir` exist only in developer task caches (`shared/lakeport-android-runtime`, `tasks/cross-hmr/android-std`). Their receipts bind absolute developer paths. |
+| L6a | Setup needs `LAKEPORT_RUNTIME_TARBALL` | Setup resolves the runtime bundle only from GitHub `latest` (a private repo with no releases) or the environment variable. It never looks next to the installed CLI. |
+| L6b | `elan: no default toolchain configured` | Setup runs the unpinned `elan-init.sh` from elan `master`, and generated projects have no `lean-toolchain`. Any `lean`/`lake` call through the elan proxy then fails. |
+| L6c | Isolation needed `XDG_CACHE_HOME`; LLVM tools on `PATH` | Developer state in `~/.cache/lakeport` leaked into the consumer run. Some step resolved `llvm-*` from `PATH` instead of the pinned emsdk/NDK. |
+| L6d | `'Std.o': Invalid/Unsupported object file format` | A host-format/Wasm-format archive mix-up, seen once. Reproduce it in the canary; don't guess. |
+| L7 | `package-cli.sh --with-runtime-tarball` reads `.lakeport/toolchain.json` → developer task caches, some archived | There is no producer for the inputs. Their build scripts were deleted in 0838d138 (`experiments/web-runtime/scripts/*`, `experiments/android-runtime/*`), so only their hashes survived in receipts. |
+| L1 (shared with WS2) | 1245 s "link" | The bundled `em-cache/sanity.txt` names the build machine's emsdk path. Emscripten clears the cache and rebuilds the sysroot during the link. WS2 owns the CLI reader. WS1 ships the em-cache record (below). |
+
+## Principles
+
+- **Pinned, hashed inputs only.** Every downloaded input is listed in one lock file with a URL and SHA-256. The pipeline never reads `.lakeport/toolchain.json`, `~/.cache/lakeport/tasks/**` (except its own `--work` dir), `~/.cache/lakeport/shared/**`, `~/Android/Sdk`, or any developer emsdk.
+- **Host tools are inventoried, not pinned.** cc, cmake, make, python3, git, curl, tar, zstd, unzip, node and a JDK ≥ 17 are recorded with version strings in each stage receipt as trusted host tools.
+- **One lock, two readers.** The release pipeline and consumer `lakeport setup` read the same lock, so consumers download exactly the toolchains the bundle was built with. Emscripten clang must hash-match the em-cache record.
+- **Explicit gates.** Every stage writes a receipt. A stage that cannot run on a host writes `status: "blocked"` or `"unsupported"` with a reason. It never silently skips.
+- **Disk-backed paths.** Work dirs live under `~/.cache/lakeport/tasks/<task>` with `TMPDIR` inside. Never `/dev/shm`. Compiles flock the existing zero-byte locks in `~/.cache/lakeport/locks/` (`pure-compile.lock` → `lean-build.lock`). Lock identity is unchanged.
+
+## Interface 1: input lock `packages/lakeport-cli/release-inputs.lock.json`
+
+The lock is shipped inside the CLI archive as `share/lakeport/release-inputs.lock.json`.
+
+```jsonc
+{
+  "schema": "lakeport.release-inputs/1",
+  "inputs": {
+    "lean-toolchain": { "version": "4.35.0", "commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+      "hosts": { "linux-x64": { "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst", "sha256": "…", "bytes": 0, "strip": 1 },
+                 "linux-arm64": {…}, "darwin-arm64": {…}, "darwin-x64": {…}, "win32-x64": {…} } },
+    "lean4-src":   { "commit": "eb6cafb7…", "url": "https://github.com/leanprover/lean4/archive/eb6cafb7….tar.gz", "sha256": "…" },
+    "libuv-src":   { "tag": "v1.48.0", "commit": "e9f29cb984231524e3931aa0ae2c5dae1a32884e", "url": "…/archive/<commit>.tar.gz", "sha256": "…" },
+    "emsdk":       { "version": "3.1.44", "releases_hash": "b90507fcf011da61bacfca613569d882f7749552",
+      "hosts": { "linux-x64": { "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/b90507…/wasm-binaries.tbz2",
+                                "sha256": "5ffa2bab560a9cda6db6ee041a635d10e1ef26c8fc63675d682917b8d3d53263", "clang_sha256": "…" }, … } },
+    "android-ndk": { "version": "28.2.13676358", "release": "r28c",
+      "source_properties_sha256": "c00aa236fdb205e9be9edd9e2169763e48aca52735efff4e16f34205d49783b5",
+      "hosts": { "linux-x64": { "url": "https://dl.google.com/android/repository/android-ndk-r28c-linux.zip", "sha256": "…",
+                                "prebuilt": "linux-x86_64",
+                                "tools": { "clang": "…", "ld.lld": "…", "llvm-strip": "…", "llvm-readelf": "…", "llvm-nm": "…",
+                                           "aarch64-linux-android24-clang": "…", "aarch64-linux-android24-clang++": "…",
+                                           "x86_64-linux-android24-clang": "…", "x86_64-linux-android24-clang++": "…" } }, … } },
+    "android-sdk-packages": { "build-tools": "35.0.0", "platform": "android-35", "platform-tools": "any",
+                              "cmdline-tools": { "hosts": { "linux-x64": { "url": "…", "sha256": "…" }, … } } },
+    "tailwind": { "version": "4.3.5", "hosts": { "linux-x64": { "url": "…/tailwindcss-linux-x64", "sha256": "e47695ce…" }, … } }
+  },
+  "patches": {
+    "lean4-v4.35.0-emscripten-get-group-stub.patch": "5657371201aaa112ac2212e8526c466638c5df01e35420058902592c851e363d",
+    "libuv-v1.48.0-emscripten.patch": "3593f52a4af559aef7334b3690517d1382c7b5ff94e7189299d7f2cb6d131c05"
+  }
+}
+```
+
+Every `sha256` is measured from the real download. If an entry is not measured yet, its value is `"unmeasured"`, and both readers refuse it. They never accept it as a wildcard. NDK tool hashes are per host because the prebuilt directory differs (`linux-x86_64`, `darwin-x86_64`, `windows-x86_64`). Patches live in `scripts/release/hermetic/patches/`.
+
+The content-addressed input cache is `--inputs <dir>/sha256/<hex>`. The default is `${XDG_CACHE_HOME:-~/.cache}/lakeport/release-inputs`. A file is admitted only when its hash matches. `--offline` fails rather than fetches.
+
+## Interface 2: pipeline `scripts/release/hermetic/build-release.sh`
+
+```
+scripts/release/hermetic/build-release.sh --target linux-x64 --version <ver> --work <dir> --out <dir>
+    [--inputs <dir>] [--offline] [--stages 00-fetch,…] [--jobs N]
+```
+
+Each stage is `scripts/release/hermetic/stages/NN-name.sh`. It writes `<work>/stages/NN-name/receipt.json`
+(`schema: "lakeport.release-stage/1"`). The receipt holds `status`, `inputs {rel: sha256}`, `outputs {rel: sha256}`, `host_tools {name: version}`, `commands[]`, `started`, `duration_s` and `reason`.
+Outputs are stage-relative so receipts relocate. A rerun skips a stage whose receipt input set is unchanged.
+The environment is `env -i` with `HOME=<work>/home`, `XDG_CACHE_HOME=<work>/home/.cache`, `TMPDIR=<work>/tmp`, `PATH` = pinned tool dirs + `/usr/bin:/bin`, `LANG=C LC_ALL=C`, `SOURCE_DATE_EPOCH=1767225600`.
+
+| Stage | Produces (under `<work>/stages/<stage>/out/`) | Owner |
+|---|---|---|
+| 00-fetch | verified inputs in the input cache | worker A |
+| 10-toolchains | `lean/`, `emsdk/` (wasm-binaries + `.emscripten`), `ndk/`, `android-sdk/` (build-tools 35, platform 35) | worker A |
+| 20-webrt | `webrt/build/{include,init/libInit.a,init/cflags.txt,leanrt/libleanrt.a,leanrt/cxxflags.txt,libuv/libuv.a}` (incl. the `List.nil` `lean_box(0)` correction from `tools/rebuild-web-runtime.py`), `webrt/std/libStd.a` (Wasm Std from `lean -c` on toolchain `src/lean/Std`) | worker A |
+| 30-android-runtime | `android/<abi>/{libInit_android.a,libleanrt_android.a,libuv.a,libStd_android.a,include/lean/*.h,include/githash.h}` + `android/<abi>/receipt.json` (schema `lakeport.android-runtime/2`, relative paths) for `arm64-v8a`, `x86_64` | worker A |
+| 40-cli | `bin/lakeport`, `bin/lakeport-init` built with the pinned Lean, module compiles parallelised by import DAG | worker B |
+| 50-closure | `closure/{archives/libComponentEntry2Closure.a,lib/**.olean,c/*.c,receipt.json}` via `tools/build-runtime-closure.py` with a generated config; `android/<abi>/libLakeportFramework_android.a` via `lakeport internal android-framework` (interface 4) | worker B |
+| 60-em-cache | `em-cache/` populated by reference `lakeport build web` (dev and `--release`) of the `mobile` template against an empty `EM_CACHE`, plus `em-cache/lakeport-em-cache.json` (interface 5); no `sanity.txt` | worker B |
+| 70-bundle | `lakeport-runtime-<ver>-<target>.tar.gz` (schema `lakeport.runtime-bundle/3`), `lakeport-<ver>-<target>.tar.gz` (CLI + `share/lakeport/runtime/<runtime tarball>` + `SHA256SUMS.txt` + `release-inputs.lock.json`), `SHA256SUMS.txt`, `release-manifest.json` | worker B |
+| 80-audit | `strace -f -e trace=%file` replay of 50/60/70 (Linux) proving no open under forbidden prefixes, plus `verify-bundle` on the outputs | worker B |
+
+`scripts/release/package-cli.sh --with-runtime-tarball` becomes a thin wrapper over stages 40–70. It refuses a `.lakeport/toolchain.json` input unless `--developer-config` is given. Output made that way is labelled `non-hermetic`.
+
+## Interface 3: runtime bundle v3
+
+v3 = v2 plus the following. The CLI accepts v2 and v3. Only v3 enables Android/iOS/desktop from a consumer install. A v2 bundle gives an explicit `unsupported: runtime bundle v2 lacks android/` error.
+
+- `sdk/` tracks more dirs: `packages/lakeport-android/{java,c}`, `packages/lakeport-ios/{Sources,AppShell,Package.swift}`, `packages/lakeport-desktop/{linux,macos,windows}` (no `tests/`), and `packages/lakeport-host/native` (already). `repoDir` (`toolchains/repo` → `runtime/sdk`) then resolves for every packager without code changes.
+- `android/<abi>/…` as produced by stages 30 and 50, for `abi ∈ {arm64-v8a, x86_64}`. `armeabi-v7a` and `x86` are explicit `unsupported` cells in this release. `ApkPackager.abiTriple` supports only these two.
+- `em-cache/lakeport-em-cache.json` (interface 5).
+- `manifest.json` adds `capabilities += ["android-runtime-v2", "host-sources-v1", "em-cache-record-v1"]` and `android_abis`.
+- Desktop/Apple native closure archives are per host. A darwin bundle adds `apple/<platform-arch>/…` (worker D designs this within the same pattern).
+
+## Interface 4: CLI managed mode (worker C)
+
+- **Bundle discovery.** `lakeport setup` with no env vars looks for `<dirname(appPath)>/../share/lakeport/runtime/lakeport-runtime-*-<target>.tar.gz` with a sibling `SHA256SUMS.txt`. Only then does it try the network. `LAKEPORT_RUNTIME_TARBALL` stays as an override.
+- **Toolchain downloads come from the lock.** Lean comes from the lock tarball into `toolchains/lean-4.35.0` (no elan bootstrap). emsdk comes from the lock wasm-binaries into `toolchains/emsdk-3.1.44`, with a generated `.emscripten`. Tailwind comes from the lock. elan is optional. `lakeport init` writes `lean-toolchain` = `leanprover/lean4:v4.35.0`.
+- **Android.** Setup locates the SDK: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, then `~/Android/Sdk`, `~/Library/Android/sdk`, `%LOCALAPPDATA%\Android\Sdk`. It verifies NDK `source.properties` and each NDK tool against the lock's per-host hashes. On a match it writes `sha256` pins plus `androidNdkDir`, `androidRuntimeDir=<runtime>/android`, `androidClosureDir=<runtime>/android` into `toolchains/toolchain.json`. On a mismatch it fails and names the file. There is no trust-on-first-use. If NDK 28.2 is missing and `sdkmanager` exists, `setup --android` runs `sdkmanager "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-35"` after printing the plan.
+- **Host-aware NDK.** `ApkPackager` takes `prebuilt/<host>` from the lock. It reads the relocatable `lakeport.android-runtime/2` receipts and links `libLakeportFramework_android.a` when present. It compiles framework C only in developer mode.
+- **`lakeport internal android-framework --abi <abi> --closure <dir> --out <a>`** compiles framework closure C with the exact flags `ApkPackager` uses today and writes a receipt.
+- **`lakeport init`** runs `setup` for the selected targets when doctor would report them missing, unless `--no-setup` is given. It prints each step. The aim is install → `lakeport init app` → `lakeport doctor` green.
+- **No PATH-resolved LLVM.** Every `llvm-*`, `wasm-ld` and `clang` invocation uses the pinned emsdk or NDK path.
+- **Signing parity.** Android: `--keystore`, `--key-alias`, `--keystore-password-env`, `--key-password-env`. A release requires a keystore. Dev builds use a per-project generated debug keystore under `.lakeport/`. iOS/macOS: `--signing-identity`, `--provisioning-profile`, `--team-id`. Windows: `--cert`, `--cert-password-env`. Flag names follow `nsh package` and Expo/EAS (see `docs/lifecycle.md`).
+
+## Interface 5: em-cache record (agreed with the WS2 thread, 2026-11-29)
+
+`runtime/em-cache/lakeport-em-cache.json`:
+`{schema:"lakeport.em-cache/1", emscripten_version, emsdk_releases_hash, clang_sha256, llvm_major_minor, variants:[…], archives:{"sysroot/lib/wasm32-emscripten/libc.a": sha256, …}}`.
+`symbol_lists/` ships. `sanity.txt` does not ship, and the WS2 CLI reader writes the local value after verifying the record. The archive set is exactly what the stage-60 reference builds produced, for the link configurations WS2 makes default.
+
+## Interface 6: consumer canary `scripts/release/consumer-canary.sh` (worker E)
+
+```
+scripts/release/consumer-canary.sh --cli-archive <lakeport-<ver>-<target>.tar.gz> --evidence <dir>
+    [--targets web,android,ios,macos,linux,windows] [--android-sdk <dir>] [--device-cmd '<agent-device …>'] [--ci]
+```
+
+The canary runs as a fresh consumer: `env -i HOME=<evidence>/home PATH=/usr/bin:/bin TMPDIR=<evidence>/tmp`. It sets no `LAKEPORT_*` or `XDG_*` variables. Android SDK discovery uses a `$HOME/Android/Sdk` symlink to `--android-sdk`, matching an existing Android Studio install.
+
+Steps: install (`scripts/install.sh --archive <file>`) → `lakeport init probe --template mobile --yes` → `lakeport doctor` → `lakeport check` → `lakeport build <t> --release` per target → launch a probe and assert the template's test IDs. Web uses headless Chromium. Android uses `--device-cmd` (the agent-device command from T3 `device_open`). Under `--ci` only, adb/uiautomator is used.
+
+Output: `results.json` (`schema: "lakeport.consumer-canary/1"`) with one cell per (host, target, step): `status ∈ {passed, failed, blocked, unsupported}`, `duration_s`, `artifact`, `bytes`, `sha256`, `log`, `reason`.
+
+## Host matrix and current state
+
+| Host | Bundle | Web | Android | iOS | macOS | Linux | Windows |
+|---|---|---|---|---|---|---|---|
+| linux-x64 (t3-dev) | worker A/B | to verify | to verify (native Lean) | unsupported (needs macOS) | unsupported | to verify | unsupported (needs Windows) |
+| darwin-x64 (macos-vm, x86_64, macOS 26.7.2, Xcode 26.6) | worker D | to verify | to verify | to verify (simulator) | to verify | unsupported | unsupported |
+| darwin-arm64 | worker D | blocked: both linked MacBooks unreachable on 2026-11-29 | | | | | |
+| win32-x64 (windows-dev) | worker D | to verify | to verify | unsupported | unsupported | unsupported | to verify |
+| linux-arm64 | | blocked: no linux-arm64 host | | | | | |
+
+GitHub Actions on `lakeport/lakeport` has not started a job since 2026-11-25 ("recent account payments have failed or your spending limit needs to be increased"). The CI workflow is written and the canaries are run locally on each host until billing is fixed.
