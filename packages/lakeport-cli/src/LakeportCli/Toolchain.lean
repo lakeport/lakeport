@@ -30,6 +30,66 @@ initialize lakeportHome : System.FilePath ← do
 
 def toolchainsDir : System.FilePath := lakeportHome / "toolchains"
 
+def releaseInputsCacheDir : System.FilePath := cacheHome / "lakeport/release-inputs"
+
+def detectHostOsKey : IO String := do
+  if let some osEnv ← IO.getEnv "OS" then
+    if (osEnv.toLower.splitOn "windows").length > 1 then
+      return "win32"
+  try
+    let out ← IO.Process.output { cmd := "uname", args := #["-s"] }
+    if out.exitCode == 0 then
+      let lo := (strTrim out.stdout).toLower
+      if (lo.splitOn "darwin").length > 1 then return "darwin"
+      if (lo.splitOn "linux").length > 1 then return "linux"
+      if (lo.splitOn "mingw").length > 1 || (lo.splitOn "msys").length > 1 || (lo.splitOn "cygwin").length > 1 then
+        return "win32"
+      return lo
+  catch _ => pure ()
+  return "linux"
+
+def detectHostArchKey : IO String := do
+  try
+    let out ← IO.Process.output { cmd := "uname", args := #["-m"] }
+    if out.exitCode == 0 then
+      let lo := (strTrim out.stdout).toLower
+      if lo == "x86_64" || lo == "amd64" then return "x64"
+      if lo == "aarch64" || lo == "arm64" then return "arm64"
+      return lo
+  catch _ => pure ()
+  return "x64"
+
+def detectHostPlatformKey : IO String := do
+  let os ← detectHostOsKey
+  let arch ← detectHostArchKey
+  pure s!"{os}-{arch}"
+
+def defaultNdkPrebuiltForPlatform (platformKey : String) : String :=
+  if platformKey.startsWith "darwin" then "darwin-x86_64"
+  else if platformKey.startsWith "win32" || platformKey.startsWith "windows" then "windows-x86_64"
+  else "linux-x86_64"
+
+/-- Android SDK discovery candidates in canonical priority order:
+    ANDROID_HOME, ANDROID_SDK_ROOT, ~/Android/Sdk, ~/Library/Android/sdk, %LOCALAPPDATA%/Android/Sdk. -/
+def discoverAndroidSdkCandidates : IO (Array System.FilePath) := do
+  let mut cands : Array System.FilePath := #[]
+  let pushUnique (arr : Array System.FilePath) (p : System.FilePath) : Array System.FilePath :=
+    if arr.contains p then arr else arr.push p
+  for envKey in #["ANDROID_HOME", "ANDROID_SDK_ROOT"] do
+    if let some v := ((← IO.getEnv envKey).map strTrim).filter (!·.isEmpty) then
+      cands := pushUnique cands (System.FilePath.mk v)
+  cands := pushUnique cands (userHome / "Android/Sdk")
+  cands := pushUnique cands (userHome / "Library/Android/sdk")
+  if let some lad := ((← IO.getEnv "LOCALAPPDATA").map strTrim).filter (!·.isEmpty) then
+    cands := pushUnique cands (System.FilePath.mk lad / "Android/Sdk")
+  return cands
+
+def discoverAndroidSdk : IO (Option System.FilePath) := do
+  for c in ← discoverAndroidSdkCandidates do
+    if ← c.pathExists then
+      return some c
+  return none
+
 initialize repoDir : System.FilePath ← do
   if let some p := ((← IO.getEnv "LAKEPORT_REPO").map strTrim).filter (!·.isEmpty) then
     return System.FilePath.mk p
@@ -92,7 +152,7 @@ initialize leanTcDir : System.FilePath ← do
     return System.FilePath.mk p
   if let .ok p := config.resources.getObjValAs? String "leanTcDir" then return System.FilePath.mk p
   let managedLean := toolchainsDir / "lean-4.35.0"
-  if ← (managedLean / "bin/lean").pathExists then
+  if (← (managedLean / "bin/lean").pathExists) || (← (managedLean / "bin/lean.exe").pathExists) then
     return managedLean
   try
     let r ← IO.Process.output {cmd := "lean", args := #["--print-prefix"]}
@@ -241,18 +301,21 @@ def leancBin : System.FilePath := leanTcDir / "bin/leanc"
 def libLeanDir : System.FilePath := leanTcDir / "lib/lean"
 
 initialize emsdkDir : System.FilePath ← do
-  if let some p ← IO.getEnv "EMSDK" then return System.FilePath.mk p
-  if let some p ← IO.getEnv "LAKEPORT_EMSDK_DIR" then return System.FilePath.mk p
+  if let some p := ((← IO.getEnv "EMSDK").map strTrim).filter (!·.isEmpty) then return System.FilePath.mk p
+  if let some p := ((← IO.getEnv "LAKEPORT_EMSDK_DIR").map strTrim).filter (!·.isEmpty) then return System.FilePath.mk p
   if let .ok p := config.resources.getObjValAs? String "emsdkDir" then return System.FilePath.mk p
-  let r ← IO.Process.output {cmd := "sh", args := #["-c", "command -v emcc"]}
-  if r.exitCode == 0 then
-    let executable ← IO.FS.realPath (System.FilePath.mk r.stdout.trimAscii.toString)
-    return ((executable.parent.getD ".").parent.getD ".").parent.getD "."
+  let managed := toolchainsDir / "emsdk-3.1.44"
+  if (← (managed / "upstream/emscripten/emcc").pathExists) || (← (managed / "upstream/emscripten/emcc.bat").pathExists) then
+    return managed
   return repoDir / ".lakeport/missing-resource-configure/emsdkDir"
 def emccBin : System.FilePath := emsdkDir / "upstream/emscripten/emcc"
 def emxxBin : System.FilePath := emsdkDir / "upstream/emscripten/em++"
 def emarBin : System.FilePath := emsdkDir / "upstream/emscripten/emar"
 def llvmNmBin : System.FilePath := emsdkDir / "upstream/bin/llvm-nm"
+def llvmArBin : System.FilePath := emsdkDir / "upstream/bin/llvm-ar"
+def llvmStripBin : System.FilePath := emsdkDir / "upstream/bin/llvm-strip"
+def llvmReadelfBin : System.FilePath := emsdkDir / "upstream/bin/llvm-readelf"
+def llvmReadobjBin : System.FilePath := emsdkDir / "upstream/bin/llvm-readobj"
 initialize webrtDir : System.FilePath ← configuredPath "webrtDir" "LAKEPORT_WEBRT_DIR"
 
 /-- Versioned closure release; preserve the accepted Stage 3b archive and receipt. -/
@@ -295,14 +358,16 @@ def toolchainPins : Array (String × String) := #[
   ((libLeanDir / "libInit_shared.so").toString, "7831b707e868cee76c353d26649fbd8981b2f4d7e0329af55bbf4fa9e0c69350")
 ]
 
-def webrtPins : Array (String × String) := #[
-  ((webrtDir / "build/init/libInit.a").toString, "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258"),
-  ((webrtDir / "build/leanrt/libleanrt.a").toString,
-    ((resourcePins.find? (fun (p, _) => p == (webrtDir / "build/leanrt/libleanrt.a").toString)).map (·.2)).getD
-      "7e64eb493758454fe14b00fb2681574f24890d3b9c965a8a3995160ca6fb0093"),
-  ((webrtDir / "build/libuv/libuv.a").toString, "4f6dded4f1a9e4ad84bd8a8890da3b2b5ab3e24377315da2c5097dda053f3a00"),
-  ((webrtDir / "build/init/cflags.txt").toString, "d903c08dabbdd7fcb913bbd16c315ab6b121972ad0564ea950220b8956b81094")
-]
+def webrtPins : Array (String × String) :=
+  let pinOr (rel fallback : String) : String × String :=
+    let full := (webrtDir / rel).toString
+    (full, ((resourcePins.find? (fun (p, _) => p == full)).map (·.2)).getD fallback)
+  #[
+    pinOr "build/init/libInit.a" "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258",
+    pinOr "build/leanrt/libleanrt.a" "7e64eb493758454fe14b00fb2681574f24890d3b9c965a8a3995160ca6fb0093",
+    pinOr "build/libuv/libuv.a" "4f6dded4f1a9e4ad84bd8a8890da3b2b5ab3e24377315da2c5097dda053f3a00",
+    pinOr "build/init/cflags.txt" "d903c08dabbdd7fcb913bbd16c315ab6b121972ad0564ea950220b8956b81094"
+  ]
 
 def historicalStage3bPins : Array (String × String) := #[
   ((hostDir / "lp2.h").toString, "6033d2db2af52c9db3ef46d9330ef7f3027194b12791836c0fde5e5fd205aa6d"),
@@ -904,5 +969,366 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
     if cleanName.isEmpty then throw <| IO.userError s!"empty ar member name in {path}"
     if !cleanName.startsWith "__.SYMDEF" then out := out.push (cleanName, body)
   pure out
+
+/-! ## Pinned Release Inputs Lock (`lakeport.release-inputs/1`) -/
+
+def isValidLockSha256 (s : String) : Bool :=
+  let bs := s.toUTF8
+  if bs.size != 64 then false
+  else
+    let allHex := bs.data.all fun b =>
+      (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+    let nonZero := bs.data.any fun b => b != 48
+    allHex && nonZero
+
+/-- Enforce that a lock hash field is a measured 64-hex SHA-256; explicitly refuses `"unmeasured"`. -/
+def requireLockHash (field raw : String) : Except String String :=
+  let trimmed := strTrim raw
+  if trimmed.toLower == "unmeasured" then
+    .error s!"release-inputs.lock.json: {field} is \"unmeasured\" (measured SHA-256 required; refusing unmeasured input)"
+  else if !isValidLockSha256 trimmed then
+    .error s!"release-inputs.lock.json: {field} has invalid SHA-256 '{trimmed}'"
+  else
+    .ok trimmed.toLower
+
+structure LockHostTarball where
+  url : String
+  sha256 : String
+  bytes : Nat := 0
+  strip : Nat := 1
+  deriving Repr, Inhabited, BEq
+
+structure LockEmsdkHost where
+  url : String
+  sha256 : String
+  clangSha256 : Option String := none
+  deriving Repr, Inhabited, BEq
+
+structure LockAndroidNdkHost where
+  url : String := ""
+  sha256 : String := ""
+  prebuilt : String
+  tools : Array (String × String)
+  deriving Repr, Inhabited, BEq
+
+structure LockTailwindHost where
+  url : String
+  sha256 : String
+  deriving Repr, Inhabited, BEq
+
+structure LockLeanToolchain where
+  version : String
+  commit : String := ""
+  hosts : Array (String × LockHostTarball)
+  deriving Repr, Inhabited, BEq
+
+structure LockEmsdk where
+  version : String
+  releasesHash : String := ""
+  hosts : Array (String × LockEmsdkHost)
+  deriving Repr, Inhabited, BEq
+
+structure LockAndroidNdk where
+  version : String
+  release : String := ""
+  sourcePropertiesSha256 : String
+  hosts : Array (String × LockAndroidNdkHost)
+  deriving Repr, Inhabited, BEq
+
+structure LockAndroidSdkPackages where
+  buildTools : String := "35.0.0"
+  platform : String := "android-35"
+  platformTools : String := "any"
+  cmdlineToolsHosts : Array (String × LockHostTarball) := #[]
+  deriving Repr, Inhabited, BEq
+
+structure LockTailwind where
+  version : String
+  hosts : Array (String × LockTailwindHost)
+  deriving Repr, Inhabited, BEq
+
+structure ReleaseInputsLock where
+  schema : String
+  leanToolchain : LockLeanToolchain
+  emsdk : LockEmsdk
+  androidNdk : LockAndroidNdk
+  androidSdkPackages : LockAndroidSdkPackages
+  tailwind : LockTailwind
+  deriving Repr, Inhabited, BEq
+
+private def parseLockHostTarballMap (ctx : String) (obj : Lean.Json) :
+    Except String (Array (String × LockHostTarball)) := do
+  let mut out : Array (String × LockHostTarball) := #[]
+  for (host, val) in jsonObjToArray obj do
+    let url ← match val.getObjValAs? String "url" with
+      | .ok s => pure s
+      | .error e => throw s!"{ctx}.{host}.url: {e}"
+    let sha ← match val.getObjValAs? String "sha256" with
+      | .ok s => pure s
+      | .error e => throw s!"{ctx}.{host}.sha256: {e}"
+    let bytes := (val.getObjValAs? Nat "bytes").toOption.getD 0
+    let strip := (val.getObjValAs? Nat "strip").toOption.getD 1
+    out := out.push (host, { url, sha256 := sha, bytes, strip })
+  pure out
+
+def parseReleaseInputsLock (raw : String) : Except String ReleaseInputsLock := do
+  let j ← Lean.Json.parse raw
+  let schema ← match j.getObjValAs? String "schema" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing string field 'schema'"
+  if schema != "lakeport.release-inputs/1" then
+    throw s!"unsupported release-inputs.lock.json schema '{schema}' (expected 'lakeport.release-inputs/1')"
+  let inputs ← match j.getObjVal? "inputs" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing object field 'inputs'"
+
+  -- lean-toolchain
+  let leanObj ← match inputs.getObjVal? "lean-toolchain" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.lean-toolchain"
+  let leanVer ← match leanObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.lean-toolchain.version"
+  let leanCommit := (leanObj.getObjValAs? String "commit").toOption.getD ""
+  let leanHostsObj ← match leanObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.lean-toolchain.hosts"
+  let leanHosts ← parseLockHostTarballMap "inputs.lean-toolchain.hosts" leanHostsObj
+
+  -- emsdk
+  let emsdkObj ← match inputs.getObjVal? "emsdk" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.emsdk"
+  let emsdkVer ← match emsdkObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.emsdk.version"
+  let emsdkRelHash := (emsdkObj.getObjValAs? String "releases_hash").toOption.getD ""
+  let emsdkHostsObj ← match emsdkObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.emsdk.hosts"
+  let mut emsdkHosts : Array (String × LockEmsdkHost) := #[]
+  for (host, val) in jsonObjToArray emsdkHostsObj do
+    let url ← match val.getObjValAs? String "url" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.emsdk.hosts.{host}.url: {e}"
+    let sha ← match val.getObjValAs? String "sha256" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.emsdk.hosts.{host}.sha256: {e}"
+    let clangSha := (val.getObjValAs? String "clang_sha256").toOption
+    emsdkHosts := emsdkHosts.push (host, { url, sha256 := sha, clangSha256 := clangSha })
+
+  -- android-ndk
+  let ndkObj ← match inputs.getObjVal? "android-ndk" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.android-ndk"
+  let ndkVer ← match ndkObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.android-ndk.version"
+  let ndkRel := (ndkObj.getObjValAs? String "release").toOption.getD ""
+  let ndkSrcPropsSha ← match ndkObj.getObjValAs? String "source_properties_sha256" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.android-ndk.source_properties_sha256"
+  let ndkHostsObj ← match ndkObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.android-ndk.hosts"
+  let mut ndkHosts : Array (String × LockAndroidNdkHost) := #[]
+  for (host, val) in jsonObjToArray ndkHostsObj do
+    let url := (val.getObjValAs? String "url").toOption.getD ""
+    let sha := (val.getObjValAs? String "sha256").toOption.getD ""
+    let prebuilt ← match val.getObjValAs? String "prebuilt" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.android-ndk.hosts.{host}.prebuilt: {e}"
+    let toolsObj ← match val.getObjVal? "tools" with
+      | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+      | _ => throw s!"inputs.android-ndk.hosts.{host} missing object field 'tools'"
+    let mut tools : Array (String × String) := #[]
+    for (tname, tval) in jsonObjToArray toolsObj do
+      match tval.getStr? with
+      | .ok tsha => tools := tools.push (tname, tsha)
+      | .error e => throw s!"inputs.android-ndk.hosts.{host}.tools.{tname}: {e}"
+    ndkHosts := ndkHosts.push (host, { url, sha256 := sha, prebuilt, tools })
+
+  -- android-sdk-packages (optional object with defaults)
+  let sdkPkgs : LockAndroidSdkPackages ← match inputs.getObjVal? "android-sdk-packages" with
+    | .ok obj =>
+      let bt := (obj.getObjValAs? String "build-tools").toOption.getD "35.0.0"
+      let plat := (obj.getObjValAs? String "platform").toOption.getD "android-35"
+      let ptools := (obj.getObjValAs? String "platform-tools").toOption.getD "any"
+      let cmdHosts ← match obj.getObjVal? "cmdline-tools" with
+        | .ok ctObj =>
+          match ctObj.getObjVal? "hosts" with
+          | .ok (.obj kvs) => parseLockHostTarballMap "inputs.android-sdk-packages.cmdline-tools.hosts" (Lean.Json.obj kvs)
+          | _ => pure #[]
+        | .error _ => pure #[]
+      pure { buildTools := bt, platform := plat, platformTools := ptools, cmdlineToolsHosts := cmdHosts }
+    | .error _ => pure {}
+
+  -- tailwind
+  let twObj ← match inputs.getObjVal? "tailwind" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.tailwind"
+  let twVer ← match twObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.tailwind.version"
+  let twHostsObj ← match twObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.tailwind.hosts"
+  let mut twHosts : Array (String × LockTailwindHost) := #[]
+  for (host, val) in jsonObjToArray twHostsObj do
+    let url ← match val.getObjValAs? String "url" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.tailwind.hosts.{host}.url: {e}"
+    let sha ← match val.getObjValAs? String "sha256" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.tailwind.hosts.{host}.sha256: {e}"
+    twHosts := twHosts.push (host, { url, sha256 := sha })
+
+  return {
+    schema
+    leanToolchain := { version := leanVer, commit := leanCommit, hosts := leanHosts }
+    emsdk := { version := emsdkVer, releasesHash := emsdkRelHash, hosts := emsdkHosts }
+    androidNdk := { version := ndkVer, release := ndkRel, sourcePropertiesSha256 := ndkSrcPropsSha, hosts := ndkHosts }
+    androidSdkPackages := sdkPkgs
+    tailwind := { version := twVer, hosts := twHosts }
+  }
+
+def ReleaseInputsLock.resolveLeanHost (lock : ReleaseInputsLock) (host : String) :
+    Except String LockHostTarball := do
+  let some (_, entry) := lock.leanToolchain.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no lean-toolchain entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.lean-toolchain.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"inputs.lean-toolchain.hosts.{host}.sha256" entry.sha256
+  pure { entry with sha256 := sha }
+
+def ReleaseInputsLock.resolveEmsdkHost (lock : ReleaseInputsLock) (host : String) :
+    Except String LockEmsdkHost := do
+  let some (_, entry) := lock.emsdk.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no emsdk entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.emsdk.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"inputs.emsdk.hosts.{host}.sha256" entry.sha256
+  let clangSha? ← match entry.clangSha256 with
+    | some raw => some <$> requireLockHash s!"inputs.emsdk.hosts.{host}.clang_sha256" raw
+    | none => pure none
+  pure { entry with sha256 := sha, clangSha256 := clangSha? }
+
+def ReleaseInputsLock.resolveTailwindHost (lock : ReleaseInputsLock) (host : String) :
+    Except String LockTailwindHost := do
+  let some (_, entry) := lock.tailwind.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no tailwind entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.tailwind.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"inputs.tailwind.hosts.{host}.sha256" entry.sha256
+  pure { entry with sha256 := sha }
+
+def ReleaseInputsLock.resolveAndroidNdkHost (lock : ReleaseInputsLock) (host : String) :
+    Except String (String × String × LockAndroidNdkHost) := do
+  let srcPropsSha ← requireLockHash "inputs.android-ndk.source_properties_sha256" lock.androidNdk.sourcePropertiesSha256
+  let some (_, entry) := lock.androidNdk.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no android-ndk entry for host '{host}'"
+  if (strTrim entry.prebuilt).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.android-ndk.hosts.{host}.prebuilt is empty"
+  if !(strTrim entry.sha256).isEmpty then
+    let _ ← requireLockHash s!"inputs.android-ndk.hosts.{host}.sha256" entry.sha256
+  if entry.tools.isEmpty then
+    throw s!"release-inputs.lock.json: inputs.android-ndk.hosts.{host}.tools must not be empty"
+  let mut verifiedTools : Array (String × String) := #[]
+  for (toolName, rawSha) in entry.tools do
+    let sha ← requireLockHash s!"inputs.android-ndk.hosts.{host}.tools.{toolName}" rawSha
+    verifiedTools := verifiedTools.push (toolName, sha)
+  pure (lock.androidNdk.version, srcPropsSha, { entry with tools := verifiedTools })
+
+/-- Locate `release-inputs.lock.json`: explicit env override, next to the CLI binary
+    (`<appPath>/../share/lakeport/release-inputs.lock.json`), or in the repo (developer mode). -/
+def resolveReleaseInputsLockPathUsing
+    (envLockOpt : Option String)
+    (appPath repoDirPath cliDirPath tcDirPath : System.FilePath) : IO (Option System.FilePath) := do
+  if let some p := envLockOpt.map strTrim |>.filter (!·.isEmpty) then
+    let fp := System.FilePath.mk p
+    if ← fp.pathExists then return some fp
+  let mut cands : Array System.FilePath := #[]
+  let addShareFor (binPath : System.FilePath) (arr : Array System.FilePath) : Array System.FilePath :=
+    match binPath.parent with
+    | some binDir =>
+      match binDir.parent with
+      | some prefixDir =>
+        let p := prefixDir / "share/lakeport/release-inputs.lock.json"
+        if arr.contains p then arr else arr.push p
+      | none => arr
+    | none => arr
+  cands := addShareFor appPath cands
+  if let some realBin ← (try some <$> IO.FS.realPath appPath catch _ => pure none) then
+    cands := addShareFor realBin cands
+  for extra in #[
+    repoDirPath / "packages/lakeport-cli/release-inputs.lock.json",
+    cliDirPath / "release-inputs.lock.json",
+    tcDirPath / "repo/packages/lakeport-cli/release-inputs.lock.json"
+  ] do
+    if !cands.contains extra then
+      cands := cands.push extra
+  for c in cands do
+    if ← c.pathExists then
+      return some c
+  return none
+
+def resolveReleaseInputsLockPath : IO (Option System.FilePath) := do
+  let envOpt ← IO.getEnv "LAKEPORT_RELEASE_INPUTS_LOCK"
+  let appP ← IO.appPath
+  resolveReleaseInputsLockPathUsing envOpt appP repoDir cliDir toolchainsDir
+
+def loadReleaseInputsLock : IO (Except String (System.FilePath × ReleaseInputsLock)) := do
+  match ← resolveReleaseInputsLockPath with
+  | none =>
+    return .error "release-inputs.lock.json not found (checked <appPath>/../share/lakeport/release-inputs.lock.json and packages/lakeport-cli/release-inputs.lock.json)"
+  | some p =>
+    try
+      let raw ← IO.FS.readFile p
+      match parseReleaseInputsLock raw with
+      | .ok lock => return .ok (p, lock)
+      | .error e => return .error s!"{p}: {e}"
+    catch e =>
+      return .error s!"cannot read {p}: {e}"
+
+def loadReleaseInputsLock? : IO (Option (System.FilePath × ReleaseInputsLock)) := do
+  match ← loadReleaseInputsLock with
+  | .ok r => return some r
+  | .error _ => return none
+
+/-- Resolve the NDK prebuilt host directory (`linux-x86_64`, `darwin-x86_64`, `windows-x86_64`)
+    from `release-inputs.lock.json`, falling back to `toolchain.json` or host OS mapping. -/
+def resolveHostNdkPrebuilt (platformKey : String) : IO String := do
+  if let some (_, lock) ← loadReleaseInputsLock? then
+    if let some (_, hostEntry) := lock.androidNdk.hosts.find? (fun (h, _) => h == platformKey) then
+      if !(strTrim hostEntry.prebuilt).isEmpty then
+        return hostEntry.prebuilt
+  if let .ok p := config.resources.getObjValAs? String "androidNdkPrebuilt" then
+    if !(strTrim p).isEmpty then
+      return p
+  return defaultNdkPrebuiltForPlatform platformKey
+
+/-- Resolve a pinned LLVM tool (`llvm-ar`, `llvm-nm`, `llvm-strip`, `llvm-readelf`, `llvm-readobj`, `llvm-size`)
+    strictly from the pinned emsdk or configured Android NDK prebuilt bin directory — never from PATH. -/
+def resolvePinnedLlvmTool (toolName : String) : IO (Option System.FilePath) := do
+  let emCand := emsdkDir / "upstream/bin" / toolName
+  if ← emCand.pathExists then
+    return some emCand
+  let managedEmsdk := toolchainsDir / "emsdk-3.1.44/upstream/bin" / toolName
+  if ← managedEmsdk.pathExists then
+    return some managedEmsdk
+  let ndkDirOpt : Option System.FilePath ← do
+    if let some p := ((← IO.getEnv "LAKEPORT_ANDROID_NDK_DIR").map strTrim).filter (!·.isEmpty) then
+      pure (some (System.FilePath.mk p))
+    else if let .ok p := config.resources.getObjValAs? String "androidNdkDir" then
+      pure (some (System.FilePath.mk p))
+    else
+      pure none
+  if let some ndkDir := ndkDirOpt then
+    let plat ← detectHostPlatformKey
+    let prebuilt ← resolveHostNdkPrebuilt plat
+    let ndkCand := ndkDir / "toolchains/llvm/prebuilt" / prebuilt / "bin" / toolName
+    if ← ndkCand.pathExists then
+      return some ndkCand
+  return none
 
 end LakeportCli.Toolchain

@@ -142,6 +142,8 @@ structure RuntimeBundleContract where
   pinEmsdk : String
   pinTailwind : String
   capabilities : Array String
+  v3Capabilities : Array String := #[]
+  supportedAndroidAbis : Array String := #["arm64-v8a", "x86_64"]
   allowedTopLevelDirs : Array String
   allowedTopLevelFiles : Array String
   requiredFiles : Array String
@@ -158,6 +160,10 @@ def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContr
     obj.getObjValAs? String k
   let getStrArr (obj : Lean.Json) (k : String) : Except String (Array String) :=
     obj.getObjValAs? (Array String) k
+  let getOptStrArr (obj : Lean.Json) (k : String) (dflt : Array String) : Except String (Array String) :=
+    match obj.getObjVal? k with
+    | .ok _ => obj.getObjValAs? (Array String) k
+    | .error _ => .ok dflt
   let pinsObj ← j.getObjVal? "pins"
   let webrtPinsObj ← j.getObjVal? "required_webrt_pins"
   let mut webrtPins : Array (String × String) := #[]
@@ -181,6 +187,8 @@ def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContr
     pinEmsdk := ← getStr pinsObj "emsdk"
     pinTailwind := ← getStr pinsObj "tailwind"
     capabilities := ← getStrArr j "capabilities"
+    v3Capabilities := ← getOptStrArr j "v3_capabilities" #[]
+    supportedAndroidAbis := ← getOptStrArr j "supported_android_abis" #["arm64-v8a", "x86_64"]
     allowedTopLevelDirs := ← getStrArr j "allowed_top_level_dirs"
     allowedTopLevelFiles := ← getStrArr j "allowed_top_level_files"
     requiredFiles := ← getStrArr j "required_files"
@@ -837,6 +845,10 @@ structure ValidatedBundleManifest where
   closureArchiveSha : String
   stdArchiveSha : String
   libleanrtSha : String
+  libInitSha : String := ""
+  libuvSha : String := ""
+  cflagsSha : String := ""
+  androidAbis : Array String := #[]
   deriving Repr, Inhabited, BEq
 
 def lookupPair (xs : Array (String × String)) (k : String) : Option String :=
@@ -899,6 +911,27 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
   for reqCap in contract.capabilities.toList do
     if !pureContains caps reqCap then
       throw s!"runtime bundle missing required capability '{reqCap}'"
+  let isV3 := schema == "lakeport.runtime-bundle/3"
+  if isV3 then
+    for reqCap in contract.v3Capabilities.toList do
+      if !pureContains caps reqCap then
+        throw s!"runtime bundle v3 missing required capability '{reqCap}'"
+  let androidAbis : Array String ←
+    if isV3 then
+      match manifestJson.getObjVal? "android_abis" with
+      | .ok (.arr elems) =>
+        match elems.toList.mapM (·.getStr?) with
+        | .ok abis =>
+          if abis.isEmpty then
+            throw "runtime bundle v3 manifest.json 'android_abis' must not be empty"
+          for abi in abis do
+            if !pureContains contract.supportedAndroidAbis abi then
+              throw s!"runtime bundle v3 declares unsupported Android ABI '{abi}'"
+          pure abis.toArray
+        | .error _ => throw "manifest.json 'android_abis' must be an array of strings"
+      | _ => throw "runtime bundle v3 manifest.json missing string-array field 'android_abis'"
+    else
+      pure #[]
   let filesObj ← match manifestJson.getObjVal? "files" with
     | .ok (.obj kvs) => pure (.obj kvs)
     | _ => throw "manifest.json missing object field 'files'"
@@ -951,13 +984,30 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     else if (pureSortedLookup manifestSorted reqFile).isNone then
       throw s!"runtime bundle missing required file '{reqFile}'"
 
-  -- Verify pinned webrt hashes
-  for (pinRel, pinSha) in contract.requiredWebrtPins.toList do
-    match pureSortedLookup manifestSorted pinRel with
-    | none => throw s!"runtime bundle missing pinned webrt file '{pinRel}'"
-    | some gotSha =>
-      if gotSha != pureToLower pinSha then
-        throw s!"runtime bundle webrt pin mismatch for '{pinRel}': expected {pureToLower pinSha}, got {gotSha}"
+  -- Verify pinned webrt hashes for v2 bundles (v3 hermetic bundles bind freshly rebuilt webrt hashes in files[])
+  if !isV3 then
+    for (pinRel, pinSha) in contract.requiredWebrtPins.toList do
+      match pureSortedLookup manifestSorted pinRel with
+      | none => throw s!"runtime bundle missing pinned webrt file '{pinRel}'"
+      | some gotSha =>
+        if gotSha != pureToLower pinSha then
+          throw s!"runtime bundle webrt pin mismatch for '{pinRel}': expected {pureToLower pinSha}, got {gotSha}"
+
+  -- For v3 bundles, verify Android runtime + framework archives and em-cache record
+  if isV3 then
+    if (pureSortedLookup manifestSorted "em-cache/lakeport-em-cache.json").isNone then
+      throw "runtime bundle v3 missing required file 'em-cache/lakeport-em-cache.json'"
+    for abi in androidAbis.toList do
+      for rel in #[
+        s!"android/{abi}/receipt.json",
+        s!"android/{abi}/libInit_android.a",
+        s!"android/{abi}/libleanrt_android.a",
+        s!"android/{abi}/libuv.a",
+        s!"android/{abi}/libStd_android.a",
+        s!"android/{abi}/libLakeportFramework_android.a"
+      ] do
+        if (pureSortedLookup manifestSorted rel).isNone then
+          throw s!"runtime bundle v3 missing required Android file '{rel}'"
 
   -- Verify non-empty required directory prefixes
   for reqPfx in contract.requiredNonEmptyPrefixes.toList do
@@ -971,6 +1021,9 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     | throw "runtime bundle missing archives/libStd.a"
   let some leanrtSha := pureSortedLookup manifestSorted "webrt/build/leanrt/libleanrt.a"
     | throw "runtime bundle missing webrt/build/leanrt/libleanrt.a"
+  let libInitSha := (pureSortedLookup manifestSorted "webrt/build/init/libInit.a").getD ""
+  let libuvSha := (pureSortedLookup manifestSorted "webrt/build/libuv/libuv.a").getD ""
+  let cflagsSha := (pureSortedLookup manifestSorted "webrt/build/init/cflags.txt").getD ""
 
   return {
     schema := schema
@@ -981,6 +1034,10 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     closureArchiveSha := closureSha
     stdArchiveSha := stdSha
     libleanrtSha := leanrtSha
+    libInitSha := libInitSha
+    libuvSha := libuvSha
+    cflagsSha := cflagsSha
+    androidAbis := androidAbis
   }
 
 /-! ## Pure Toolchain Config Merging (Preserves Operator Fields & Unrelated SHA-256s) -/
@@ -1375,6 +1432,10 @@ structure DiscoveredToolPaths where
   leanTcDir : Option String := none
   emsdkDir : Option String := none
   tailwindBin : Option String := none
+  androidNdkDir : Option String := none
+  androidNdkPrebuilt : Option String := none
+  androidNdkPins : Array (String × String) := #[]
+  androidVerified : Bool := false
   deriving Repr, Inhabited
 
 private def ensureDiskBacked (label : String) (p : System.FilePath) : IO Unit :=
@@ -2129,6 +2190,10 @@ private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.F
   let oleanBasePath := runtimeDir / "closure/lib"
   let emCachePath := runtimeDir / "em-cache"
   let leanrtPath := webrtPath / "build/leanrt/libleanrt.a"
+  let libInitPath := webrtPath / "build/init/libInit.a"
+  let libuvPath := webrtPath / "build/libuv/libuv.a"
+  let cflagsPath := webrtPath / "build/init/cflags.txt"
+  let androidRuntimePath := runtimeDir / "android"
 
   managedFields := managedFields ++ [
     ("closureReleaseDir", .str closureReleasePath.toString),
@@ -2143,11 +2208,30 @@ private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.F
     ("runtimeBundleTarget", .str bundle.target)
   ]
 
-  let managedShas : List (String × String) := [
+  let mut managedShas : List (String × String) := [
     (closureArchivePath.toString, bundle.closureArchiveSha),
     (stdArchivePath.toString, bundle.stdArchiveSha),
     (leanrtPath.toString, bundle.libleanrtSha)
   ]
+  if !bundle.libInitSha.isEmpty then
+    managedShas := managedShas ++ [(libInitPath.toString, bundle.libInitSha)]
+  if !bundle.libuvSha.isEmpty then
+    managedShas := managedShas ++ [(libuvPath.toString, bundle.libuvSha)]
+  if !bundle.cflagsSha.isEmpty then
+    managedShas := managedShas ++ [(cflagsPath.toString, bundle.cflagsSha)]
+
+  if tools.androidVerified || bundle.schema == "lakeport.runtime-bundle/3" then
+    managedFields := managedFields ++ [
+      ("androidRuntimeDir", .str androidRuntimePath.toString),
+      ("androidClosureDir", .str androidRuntimePath.toString)
+    ]
+  if let some ndkDir := tools.androidNdkDir then
+    managedFields := managedFields ++ [("androidNdkDir", .str ndkDir)]
+  if let some ndkPrebuilt := tools.androidNdkPrebuilt then
+    managedFields := managedFields ++ [("androidNdkPrebuilt", .str ndkPrebuilt)]
+  if !tools.androidNdkPins.isEmpty then
+    managedShas := managedShas ++ tools.androidNdkPins.toList
+
   return mergeToolchainConfigJson existing managedFields managedShas
 
 /-- Atomically activate a fully verified staged bundle into `runtime-generations/<gen>`
@@ -2279,12 +2363,238 @@ private def activateStagedRuntimeTransaction
       | .error rbErr =>
         return .error s!"transactional runtime activation failed ({e}) AND rollback failed ({rbErr}); journal preserved at {journalPath}"
 
+/-! ## Content-Addressed Lock Input Fetch, Archive Extraction & Bundled Runtime Discovery -/
+
+private def fetchPinnedLockArtifact (url expectedSha : String) (dst : System.FilePath)
+    (offline : Bool) : IO (Except String (System.FilePath × Bool)) := do
+  let normSha := expectedSha.toLower
+  if !isValidHex64 normSha then
+    return .error s!"refusing invalid or unmeasured SHA-256 '{expectedSha}' for {url}"
+  let cacheDir := Toolchain.releaseInputsCacheDir / "sha256"
+  let cacheFile := cacheDir / normSha
+  ensureDiskBacked "release-inputs cache" cacheDir
+  if ← cacheFile.pathExists then
+    match ← verifyFileSha256 cacheFile normSha with
+    | .ok () => return .ok (cacheFile, true)
+    | .error e =>
+      if offline then
+        return .error s!"cached pinned artifact failed SHA-256 verification ({e})"
+  if offline then
+    if url.startsWith "http://" || url.startsWith "https://" then
+      return .error s!"offline mode: pinned artifact not cached at {cacheFile} (url: {url}, sha256: {normSha})"
+  match ← fetchToFile url dst offline with
+  | .error e => return .error e
+  | .ok _ =>
+    match ← verifyFileSha256 dst normSha with
+    | .error e => return .error e
+    | .ok () =>
+      try
+        IO.FS.createDirAll cacheDir
+        let tag ← uniqueTag
+        let tmpCache := cacheDir / s!".{normSha}.tmp.{tag}"
+        let bytes ← IO.FS.readBinFile dst
+        IO.FS.writeBinFile tmpCache bytes
+        IO.FS.rename tmpCache cacheFile
+      catch _ => pure ()
+      return .ok (dst, false)
+
+private def extractPinnedArchive (archivePath dstDir : System.FilePath) (urlHint : String)
+    (strip : Nat := 1) : IO (Except String Unit) := do
+  IO.FS.createDirAll dstDir
+  let low := urlHint.toLower
+  let stripArgs : Array String := if strip > 0 then #[s!"--strip-components={strip}"] else #[]
+  if low.endsWith ".zip" then
+    let out ← IO.Process.output { cmd := "unzip", args := #["-q", archivePath.toString, "-d", dstDir.toString] }
+    if out.exitCode != 0 then
+      return .error s!"unzip failed ({out.exitCode}): {firstLine out.stderr}"
+    if strip == 1 then
+      let entries ← dstDir.readDir
+      match entries.toList with
+      | [onlyEntry] =>
+        if ← onlyEntry.path.isDir then
+          let inner := onlyEntry.path
+          for child in (← inner.readDir) do
+            IO.FS.rename child.path (dstDir / child.fileName)
+          IO.FS.removeDir inner
+      | _ => pure ()
+    return .ok ()
+  else if low.endsWith ".tar.zst" || low.endsWith ".tzst" then
+    let out ← IO.Process.output {
+      cmd := "tar"
+      args := #["--zstd", "-xf", archivePath.toString, "-C", dstDir.toString] ++ stripArgs
+    }
+    if out.exitCode == 0 then
+      return .ok ()
+    let stripFlag := if strip > 0 then s!" --strip-components={strip}" else ""
+    let pipeOut ← IO.Process.output {
+      cmd := "/bin/sh"
+      args := #["-c", s!"zstd -d -c \"$1\" | tar -xf - -C \"$2\"{stripFlag}", "_", archivePath.toString, dstDir.toString]
+    }
+    if pipeOut.exitCode != 0 then
+      return .error s!"tar/zstd extraction failed: {firstLine out.stderr}; {firstLine pipeOut.stderr}"
+    return .ok ()
+  else if low.endsWith ".tbz2" || low.endsWith ".tar.bz2" then
+    let out ← IO.Process.output {
+      cmd := "tar"
+      args := #["-xjf", archivePath.toString, "-C", dstDir.toString] ++ stripArgs
+    }
+    if out.exitCode != 0 then
+      return .error s!"tar -xjf extraction failed: {firstLine out.stderr}"
+    return .ok ()
+  else if low.endsWith ".tar.xz" || low.endsWith ".txz" then
+    let out ← IO.Process.output {
+      cmd := "tar"
+      args := #["-xJf", archivePath.toString, "-C", dstDir.toString] ++ stripArgs
+    }
+    if out.exitCode != 0 then
+      return .error s!"tar -xJf extraction failed: {firstLine out.stderr}"
+    return .ok ()
+  else
+    let out ← IO.Process.output {
+      cmd := "tar"
+      args := #["-xzf", archivePath.toString, "-C", dstDir.toString] ++ stripArgs
+    }
+    if out.exitCode != 0 then
+      return .error s!"tar -xzf extraction failed: {firstLine out.stderr}"
+    return .ok ()
+
+private def renderEmscriptenConfig (emsdkDst : System.FilePath) (nodeFallback : String) : String :=
+  "import os, shutil\n" ++
+  s!"emsdk_path = os.path.dirname(os.path.abspath(os.getenv('EM_CONFIG', '{emsdkDst}/.emscripten'))).replace('\\\\', '/')\n" ++
+  "LLVM_ROOT = emsdk_path + '/upstream/bin'\n" ++
+  "BINARYEN_ROOT = emsdk_path + '/upstream'\n" ++
+  "EMSCRIPTEN_ROOT = emsdk_path + '/upstream/emscripten'\n" ++
+  s!"NODE_JS = shutil.which('node') or '{nodeFallback}'\n"
+
+/-- Discover a pre-packaged runtime bundle in a local share directory (`<dir>/SHA256SUMS.txt` +
+    versioned `lakeport-runtime-<ver>-<target>.tar.gz`). -/
+def discoverBundledRuntimeInDir (runtimeShareDir : System.FilePath)
+    (contract : RuntimeBundleContract) (target : String) (requestedVersion : String := "latest") :
+    IO (Except String (Option (System.FilePath × ResolvedChecksumEntry))) := do
+  let sumsPath := runtimeShareDir / contract.checksumsFilename
+  if !(← sumsPath.pathExists) then
+    return .ok none
+  let sumsText ← IO.FS.readFile sumsPath
+  match resolveRuntimeChecksumEntry contract sumsText target requestedVersion with
+  | .error e => return .error s!"bundled runtime checksum error in {sumsPath}: {e}"
+  | .ok resolved =>
+    let tarPath := runtimeShareDir / resolved.assetName
+    if !(← tarPath.pathExists) then
+      return .error s!"bundled runtime listed in {sumsPath} is missing on disk: {tarPath}"
+    return .ok (some (tarPath, resolved))
+
+/-- Discover a bundled runtime next to the CLI binary (`<dirname(appPath)>/../share/lakeport/runtime/`). -/
+def discoverBundledRuntimeForApp (appPath : System.FilePath)
+    (contract : RuntimeBundleContract) (target : String) (requestedVersion : String := "latest") :
+    IO (Except String (Option (System.FilePath × ResolvedChecksumEntry))) := do
+  let mut dirs : Array System.FilePath := #[]
+  let addFor (binP : System.FilePath) (acc : Array System.FilePath) : Array System.FilePath :=
+    match binP.parent with
+    | some binDir =>
+      match binDir.parent with
+      | some pfxDir =>
+        let d := pfxDir / "share/lakeport/runtime"
+        if acc.contains d then acc else acc.push d
+      | none => acc
+    | none => acc
+  dirs := addFor appPath dirs
+  if let some realBin ← (try some <$> IO.FS.realPath appPath catch _ => pure none) then
+    dirs := addFor realBin dirs
+  for d in dirs do
+    match ← discoverBundledRuntimeInDir d contract target requestedVersion with
+    | .ok (some found) => return .ok (some found)
+    | .ok none => continue
+    | .error e => return .error e
+  return .ok none
+
+/-- Verify an installed Android NDK against `release-inputs.lock.json` (`source.properties` and every
+    per-host tool hash). Returns verified `(toolFullPath, sha256)` pins on match, or fails naming the
+    exact mismatched/missing file. No trust-on-first-use. -/
+def verifyAndroidNdkAgainstLock (ndkDir : System.FilePath) (expectedSrcPropsSha : String)
+    (prebuilt : String) (expectedTools : Array (String × String)) :
+    IO (Except String (Array (String × String))) := do
+  let propsPath := ndkDir / "source.properties"
+  if !(← propsPath.pathExists) then
+    return .error s!"Android NDK missing source.properties: {propsPath}"
+  let normProps ← match Toolchain.requireLockHash "inputs.android-ndk.source_properties_sha256" expectedSrcPropsSha with
+    | .ok s => pure s
+    | .error e => return .error e
+  let actualProps ← Ffi.sha256File propsPath.toString
+  if actualProps.toLower != normProps then
+    return .error s!"Android NDK pin mismatch for {propsPath}: expected {normProps}, got {actualProps.toLower}"
+  let binDir := ndkDir / "toolchains/llvm/prebuilt" / prebuilt / "bin"
+  if expectedTools.isEmpty then
+    return .error s!"Android NDK lock defines no tool pins for prebuilt '{prebuilt}'"
+  let mut pins : Array (String × String) := #[]
+  for (toolName, rawSha) in expectedTools do
+    let wantSha ← match Toolchain.requireLockHash s!"inputs.android-ndk.tools.{toolName}" rawSha with
+      | .ok s => pure s
+      | .error e => return .error e
+    let toolPath := binDir / toolName
+    if !(← toolPath.pathExists) then
+      return .error s!"Android NDK missing pinned tool: {toolPath}"
+    let actualSha ← Ffi.sha256File toolPath.toString
+    if actualSha.toLower != wantSha then
+      return .error s!"Android NDK tool SHA-256 mismatch for {toolPath}: expected {wantSha}, got {actualSha.toLower}"
+    pins := pins.push (toolPath.toString, wantSha)
+  return .ok pins
+
+private def findSdkManagerBin (sdkDir : System.FilePath) : IO (Option System.FilePath) := do
+  for cand in #[
+    sdkDir / "cmdline-tools/latest/bin/sdkmanager",
+    sdkDir / "cmdline-tools/bin/sdkmanager",
+    sdkDir / "tools/bin/sdkmanager"
+  ] do
+    if ← cand.pathExists then
+      return some cand
+  findInPath "sdkmanager"
+
+private def commitManagedToolchainOverlay (tcDir : System.FilePath) (tools : DiscoveredToolPaths) :
+    IO (Except String System.FilePath) := do
+  ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
+  IO.FS.createDirAll tcDir
+  let prefixLock := tcDir / ".setup-runtime.lock"
+  let compileLocks : Array System.FilePath := Toolchain.locks.map System.FilePath.mk
+  withFlockNonBlocking #[prefixLock] "managed runtime setup lock" do
+    withFlockNonBlocking compileLocks "compile coordination lock" do
+      let cfgPath := tcDir / "toolchain.json"
+      let runtimeDir := tcDir / "runtime"
+      let existing ← readExistingConfigJson cfgPath
+      let mut managedFields : List (String × Lean.Json) := []
+      if let some p := tools.leanTcDir then
+        if (← (System.FilePath.mk p / "bin/lean").pathExists) || (← (System.FilePath.mk p / "bin/lean.exe").pathExists) then
+          managedFields := managedFields ++ [("leanTcDir", .str p)]
+      if let some p := tools.emsdkDir then
+        if (← (System.FilePath.mk p / "upstream/emscripten/emcc").pathExists) || (← (System.FilePath.mk p / "upstream/emscripten/emcc.bat").pathExists) then
+          managedFields := managedFields ++ [("emsdkDir", .str p)]
+      if let some p := tools.tailwindBin then
+        if ← (System.FilePath.mk p).pathExists then
+          managedFields := managedFields ++ [("tailwindBin", .str p)]
+      if tools.androidVerified then
+        managedFields := managedFields ++ [
+          ("androidRuntimeDir", .str (runtimeDir / "android").toString),
+          ("androidClosureDir", .str (runtimeDir / "android").toString)
+        ]
+      if let some ndkDir := tools.androidNdkDir then
+        managedFields := managedFields ++ [("androidNdkDir", .str ndkDir)]
+      if let some ndkPrebuilt := tools.androidNdkPrebuilt then
+        managedFields := managedFields ++ [("androidNdkPrebuilt", .str ndkPrebuilt)]
+      let merged := mergeToolchainConfigJson existing managedFields tools.androidNdkPins.toList
+      let tag ← uniqueTag
+      atomicWriteJsonUnique cfgPath merged tag
+      return .ok cfgPath
+
 /-! ## Component Bootstrap Steps -/
 
 private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupStepResult × Option String) := do
   let tcDir := Toolchain.toolchainsDir
-  let leanPath := Toolchain.leanBin
-  let existingVer ← if ← leanPath.pathExists then runProbe leanPath.toString #["--version"] else pure none
+  let managedDst := tcDir / s!"lean-{pinnedLeanVersion}"
+  let leanExe := if isWindowsPlatform platformKey then "lean.exe" else "lean"
+  let managedLeanBin := managedDst / "bin" / leanExe
+  let hasManagedLean ← managedLeanBin.pathExists
+  let activeLeanBin := if hasManagedLean then managedLeanBin else Toolchain.leanBin
+  let activeLeanRoot := if hasManagedLean then managedDst else Toolchain.leanTcDir
+  let existingVer ← if ← activeLeanBin.pathExists then runProbe activeLeanBin.toString #["--version"] else pure none
   let alreadyPinned := match existingVer with
     | some v => strContains v pinnedLeanVersion
     | none => false
@@ -2295,103 +2605,130 @@ private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupSt
       name := s!"Lean {pinnedLeanVersion} toolchain"
       outcome := .cached
       detail := s!"Pinned Lean {pinnedLeanVersion} active ({existingVer.getD ""})"
-      path := some Toolchain.leanTcDir.toString
-    }, some Toolchain.leanTcDir.toString)
-  let elanHome := tcDir / "elan"
-  let pinFile := tcDir / "lean-toolchain"
-  if isWindowsPlatform platformKey then
-    let winCmd := s!"winget install --id LeanProver.Elan -e && elan toolchain install {pinnedLeanToolchain}"
-    return ({
-      id := "setup.lean"
-      target := "core"
-      name := s!"Lean {pinnedLeanVersion} toolchain"
-      outcome := .osActionRequired
-      detail := s!"Windows host detected ({platformKey}): install elan and {pinnedLeanToolchain} natively, then set LAKEPORT_LEAN_TC or rerun lakeport setup --check"
-      path := some elanHome.toString
-      command := some winCmd
-    }, none)
-  let installCmd :=
-    s!"ELAN_HOME=\"{elanHome}\" curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain {pinnedLeanToolchain} --no-modify-path"
-  if opts.checkOnly || opts.dryRun then
-    return ({
-      id := "setup.lean"
-      target := "core"
-      name := s!"Lean {pinnedLeanVersion} toolchain"
-      outcome := .wouldInstall
-      detail := s!"Would install elan + {pinnedLeanToolchain} into {elanHome} and pin {pinFile}"
-      path := some elanHome.toString
-      command := some installCmd
-    }, none)
-  if opts.offline then
-    return ({
-      id := "setup.lean"
-      target := "core"
-      name := s!"Lean {pinnedLeanVersion} toolchain"
-      outcome := .needsArtifact
-      detail := s!"Offline mode: Lean {pinnedLeanVersion} not found in cache; set LAKEPORT_LEAN_TC or run without --offline"
-      command := some installCmd
-    }, none)
-  try
-    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
-    IO.FS.createDirAll elanHome
-    IO.FS.writeFile pinFile (pinnedLeanToolchain ++ "\n")
-    let elanBinOpt ← findElanBin
-    let elanBin : System.FilePath ← match elanBinOpt with
-      | some p => pure p
-      | none =>
-        let shOut ← IO.Process.output {
-          cmd := "/bin/sh"
-          args := #["-c", s!"curl -fsSL --proto '=https,http' --proto-redir '=https,http' https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain {pinnedLeanToolchain} --no-modify-path"]
-          env := #[("ELAN_HOME", some elanHome.toString)]
-        }
-        if shOut.exitCode != 0 then
-          return ({
-            id := "setup.lean"
-            target := "core"
-            name := s!"Lean {pinnedLeanVersion} toolchain"
-            outcome := .failed
-            detail := s!"elan installation failed: {firstLine shOut.stderr}"
-            command := some installCmd
-          }, none)
-        pure (elanHome / "bin/elan")
-    let tcOut ← IO.Process.output {
-      cmd := elanBin.toString
-      args := #["toolchain", "install", pinnedLeanToolchain]
-      env := #[("ELAN_HOME", some elanHome.toString)]
-    }
-    if tcOut.exitCode != 0 then
+      path := some activeLeanRoot.toString
+    }, some activeLeanRoot.toString)
+
+  let (_, lock) ← match ← Toolchain.loadReleaseInputsLock with
+    | .ok r => pure r
+    | .error e =>
       return ({
         id := "setup.lean"
         target := "core"
         name := s!"Lean {pinnedLeanVersion} toolchain"
         outcome := .failed
-        detail := s!"elan toolchain install failed: {firstLine tcOut.stderr}"
-        command := some s!"ELAN_HOME=\"{elanHome}\" {elanBin} toolchain install {pinnedLeanToolchain}"
+        detail := e
+        path := some managedDst.toString
       }, none)
-    let prefixOut ← IO.Process.output {
-      cmd := elanBin.toString
-      args := #["run", pinnedLeanToolchain, "lean", "--print-prefix"]
-      env := #[("ELAN_HOME", some elanHome.toString)]
-    }
-    let installedPrefix := firstLine prefixOut.stdout
-    let verifiedPrefix? ←
-      if !installedPrefix.isEmpty && (← (System.FilePath.mk installedPrefix / "bin/lean").pathExists) then
-        pure (some installedPrefix)
-      else
-        pure none
+
+  let leanEntry ← match lock.resolveLeanHost platformKey with
+    | .ok entry => pure entry
+    | .error e =>
+      return ({
+        id := "setup.lean"
+        target := "core"
+        name := s!"Lean {pinnedLeanVersion} toolchain"
+        outcome := .failed
+        detail := e
+        path := some managedDst.toString
+      }, none)
+
+  let ver := lock.leanToolchain.version
+  let dst := tcDir / s!"lean-{ver}"
+  let pinFile := tcDir / "lean-toolchain"
+  let installCmd := s!"curl -fsSL \"{leanEntry.url}\" && verify sha256={leanEntry.sha256} && extract -> \"{dst}\""
+  if opts.checkOnly || opts.dryRun then
     return ({
       id := "setup.lean"
       target := "core"
-      name := s!"Lean {pinnedLeanVersion} toolchain"
-      outcome := .installed
-      detail := s!"Installed and pinned {pinnedLeanToolchain}"
-      path := some (verifiedPrefix?.getD elanHome.toString)
-    }, verifiedPrefix?)
+      name := s!"Lean {ver} toolchain"
+      outcome := .wouldInstall
+      detail := s!"Would fetch pinned Lean {ver} tarball from {leanEntry.url} (sha256: {leanEntry.sha256}) into {dst} (no elan)"
+      path := some dst.toString
+      command := some installCmd
+    }, none)
+
+  try
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
+    IO.FS.createDirAll tcDir
+    let tag ← uniqueTag
+    let stageRoot := tcDir / s!".staging-lean-{ver}-{tag}"
+    let archiveDst := stageRoot / "lean-archive"
+    let extractDst := stageRoot / "extracted"
+    IO.FS.createDirAll stageRoot
+    try
+      let (verifiedArchive, _) ← match ← fetchPinnedLockArtifact leanEntry.url leanEntry.sha256 archiveDst opts.offline with
+        | .ok r => pure r
+        | .error e =>
+          return ({
+            id := "setup.lean"
+            target := "core"
+            name := s!"Lean {ver} toolchain"
+            outcome := if opts.offline then .needsArtifact else .failed
+            detail := e
+            path := some dst.toString
+            command := some installCmd
+          }, none)
+      match ← extractPinnedArchive verifiedArchive extractDst leanEntry.url leanEntry.strip with
+      | .error e =>
+        return ({
+          id := "setup.lean"
+          target := "core"
+          name := s!"Lean {ver} toolchain"
+          outcome := .failed
+          detail := s!"failed to extract Lean {ver} tarball: {e}"
+          path := some dst.toString
+          command := some installCmd
+        }, none)
+      | .ok () => pure ()
+      let extractedBin := extractDst / "bin" / leanExe
+      if !(← extractedBin.pathExists) then
+        return ({
+          id := "setup.lean"
+          target := "core"
+          name := s!"Lean {ver} toolchain"
+          outcome := .failed
+          detail := s!"extracted Lean tarball missing {extractedBin}"
+          path := some dst.toString
+        }, none)
+      let verProbe := (← runProbe extractedBin.toString #["--version"]).getD ""
+      if !strContains verProbe ver then
+        return ({
+          id := "setup.lean"
+          target := "core"
+          name := s!"Lean {ver} toolchain"
+          outcome := .failed
+          detail := s!"extracted Lean binary version mismatch: expected {ver}, got '{verProbe}'"
+          path := some dst.toString
+        }, none)
+      let oldBackup := tcDir / s!".lean-prev-{tag}"
+      let hadOld ← dst.pathExists
+      if hadOld then
+        IO.FS.rename dst oldBackup
+      try
+        IO.FS.rename extractDst dst
+        IO.FS.writeFile pinFile s!"leanprover/lean4:v{ver}\n"
+        if hadOld then
+          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
+      catch e =>
+        if hadOld && (← oldBackup.pathExists) && !(← dst.pathExists) then
+          try IO.FS.rename oldBackup dst catch _ => pure ()
+        throw e
+      return ({
+        id := "setup.lean"
+        target := "core"
+        name := s!"Lean {ver} toolchain"
+        outcome := .installed
+        detail := s!"Installed pinned Lean {ver} from lock (sha256: {leanEntry.sha256}, no elan)"
+        path := some dst.toString
+      }, some dst.toString)
+    finally
+      if ← stageRoot.pathExists then
+        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
   catch e =>
     return ({
       id := "setup.lean"
       target := "core"
-      name := s!"Lean {pinnedLeanVersion} toolchain"
+      name := s!"Lean {ver} toolchain"
       outcome := .failed
       detail := s!"{e}"
       command := some installCmd
@@ -2399,10 +2736,11 @@ private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupSt
 
 private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupStepResult × Option String) := do
   let tcDir := Toolchain.toolchainsDir
+  let emccRel := if isWindowsPlatform platformKey then "upstream/emscripten/emcc.bat" else "upstream/emscripten/emcc"
   if let some existing ← findEmsdkDir then
-    let emcc := existing / "upstream/emscripten/emcc"
+    let emcc := existing / emccRel
     let ver := (← runProbe emcc.toString #["--version"]).getD ""
-    if strContains ver pinnedEmsdkVersion && !opts.force then
+    if strContains ver pinnedEmsdkVersion && (← (existing / ".emscripten").pathExists) && !opts.force then
       return ({
         id := "setup.emsdk"
         target := "web"
@@ -2411,85 +2749,142 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
         detail := s!"Pinned emcc {pinnedEmsdkVersion} active ({ver})"
         path := some existing.toString
       }, some existing.toString)
-  let dst := tcDir / s!"emsdk-{pinnedEmsdkVersion}"
-  if isWindowsPlatform platformKey then
-    let winCmd := s!"git clone --depth 1 https://github.com/emscripten-core/emsdk.git \"{dst}\" && \"{dst}\\emsdk.bat\" install {pinnedEmsdkVersion} && \"{dst}\\emsdk.bat\" activate {pinnedEmsdkVersion}"
-    return ({
-      id := "setup.emsdk"
-      target := "web"
-      name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
-      outcome := .osActionRequired
-      detail := s!"Windows host detected ({platformKey}): install and activate EMSDK {pinnedEmsdkVersion} via emsdk.bat, then set LAKEPORT_EMSDK_DIR"
-      path := some dst.toString
-      command := some winCmd
-    }, none)
-  let installCmd :=
-    s!"git clone --depth 1 https://github.com/emscripten-core/emsdk.git \"{dst}\" && \"{dst}/emsdk\" install {pinnedEmsdkVersion} && \"{dst}/emsdk\" activate {pinnedEmsdkVersion}"
+
+  let (_, lock) ← match ← Toolchain.loadReleaseInputsLock with
+    | .ok r => pure r
+    | .error e =>
+      return ({
+        id := "setup.emsdk"
+        target := "web"
+        name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+        outcome := .failed
+        detail := e
+        path := some (tcDir / s!"emsdk-{pinnedEmsdkVersion}").toString
+      }, none)
+
+  let emEntry ← match lock.resolveEmsdkHost platformKey with
+    | .ok entry => pure entry
+    | .error e =>
+      return ({
+        id := "setup.emsdk"
+        target := "web"
+        name := s!"Emscripten SDK ({lock.emsdk.version})"
+        outcome := .failed
+        detail := e
+        path := some (tcDir / s!"emsdk-{lock.emsdk.version}").toString
+      }, none)
+
+  let ver := lock.emsdk.version
+  let dst := tcDir / s!"emsdk-{ver}"
+  let installCmd := s!"curl -fsSL \"{emEntry.url}\" && verify sha256={emEntry.sha256} && extract -> \"{dst}/upstream\" && write \"{dst}/.emscripten\""
   if opts.checkOnly || opts.dryRun then
     return ({
       id := "setup.emsdk"
       target := "web"
-      name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+      name := s!"Emscripten SDK ({ver})"
       outcome := .wouldInstall
-      detail := s!"Would install and activate EMSDK {pinnedEmsdkVersion} into {dst}"
+      detail := s!"Would fetch pinned emsdk {ver} wasm-binaries from {emEntry.url} (sha256: {emEntry.sha256}) into {dst} with generated .emscripten (no git clone)"
       path := some dst.toString
       command := some installCmd
     }, none)
-  if opts.offline then
-    return ({
-      id := "setup.emsdk"
-      target := "web"
-      name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
-      outcome := .needsArtifact
-      detail := s!"Offline mode: EMSDK {pinnedEmsdkVersion} not found; set EMSDK or LAKEPORT_EMSDK_DIR"
-      command := some installCmd
-    }, none)
+
   try
     ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
     IO.FS.createDirAll tcDir
     let tag ← uniqueTag
-    let staging := tcDir / s!".staging-emsdk-{pinnedEmsdkVersion}-{tag}"
+    let stageRoot := tcDir / s!".staging-emsdk-{ver}-{tag}"
+    let archiveDst := stageRoot / "wasm-binaries"
+    let rawExtract := stageRoot / "raw"
+    let stagedEmsdk := stageRoot / "emsdk"
+    IO.FS.createDirAll stagedEmsdk
     try
-      let cloneOut ← IO.Process.output {
-        cmd := "git"
-        args := #["clone", "--depth", "1", "https://github.com/emscripten-core/emsdk.git", staging.toString]
-      }
-      if cloneOut.exitCode != 0 then
+      let (verifiedArchive, _) ← match ← fetchPinnedLockArtifact emEntry.url emEntry.sha256 archiveDst opts.offline with
+        | .ok r => pure r
+        | .error e =>
+          return ({
+            id := "setup.emsdk"
+            target := "web"
+            name := s!"Emscripten SDK ({ver})"
+            outcome := if opts.offline then .needsArtifact else .failed
+            detail := e
+            path := some dst.toString
+            command := some installCmd
+          }, none)
+      match ← extractPinnedArchive verifiedArchive rawExtract emEntry.url 0 with
+      | .error e =>
         return ({
           id := "setup.emsdk"
           target := "web"
-          name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+          name := s!"Emscripten SDK ({ver})"
           outcome := .failed
-          detail := s!"git clone emsdk failed: {firstLine cloneOut.stderr}"
+          detail := s!"failed to extract emsdk wasm-binaries: {e}"
+          path := some dst.toString
           command := some installCmd
         }, none)
-      let emsdkExe := staging / "emsdk"
-      let instOut ← IO.Process.output { cmd := emsdkExe.toString, args := #["install", pinnedEmsdkVersion] }
-      if instOut.exitCode != 0 then
+      | .ok () => pure ()
+
+      -- Normalize extracted archive layout into `<stagedEmsdk>/upstream/{bin,emscripten}`
+      let upstreamDst := stagedEmsdk / "upstream"
+      if (← (rawExtract / "install/emscripten").pathExists) then
+        IO.FS.rename (rawExtract / "install") upstreamDst
+      else if (← (rawExtract / "upstream/emscripten").pathExists) then
+        IO.FS.rename (rawExtract / "upstream") upstreamDst
+      else if (← (rawExtract / "emscripten").pathExists) then
+        IO.FS.rename rawExtract upstreamDst
+      else
         return ({
           id := "setup.emsdk"
           target := "web"
-          name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+          name := s!"Emscripten SDK ({ver})"
           outcome := .failed
-          detail := s!"emsdk install {pinnedEmsdkVersion} failed: {firstLine instOut.stderr}"
-          command := some installCmd
+          detail := s!"extracted wasm-binaries archive has unexpected layout under {rawExtract} (missing emscripten/)"
+          path := some dst.toString
         }, none)
-      let actOut ← IO.Process.output { cmd := emsdkExe.toString, args := #["activate", pinnedEmsdkVersion] }
-      if actOut.exitCode != 0 then
+
+      let emccBin := stagedEmsdk / emccRel
+      if !(← emccBin.pathExists) then
         return ({
           id := "setup.emsdk"
           target := "web"
-          name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+          name := s!"Emscripten SDK ({ver})"
           outcome := .failed
-          detail := s!"emsdk activate {pinnedEmsdkVersion} failed: {firstLine actOut.stderr}"
-          command := some installCmd
+          detail := s!"extracted emsdk missing {emccBin}"
+          path := some dst.toString
         }, none)
+
+      if let some wantClangSha := emEntry.clangSha256 then
+        let clangExe := if isWindowsPlatform platformKey then "clang.exe" else "clang"
+        let clangPath := upstreamDst / "bin" / clangExe
+        if !(← clangPath.pathExists) then
+          return ({
+            id := "setup.emsdk"
+            target := "web"
+            name := s!"Emscripten SDK ({ver})"
+            outcome := .failed
+            detail := s!"extracted emsdk missing pinned clang binary: {clangPath}"
+            path := some dst.toString
+          }, none)
+        match ← verifyFileSha256 clangPath wantClangSha with
+        | .error e =>
+          return ({
+            id := "setup.emsdk"
+            target := "web"
+            name := s!"Emscripten SDK ({ver})"
+            outcome := .failed
+            detail := s!"emsdk clang_sha256 mismatch: {e}"
+            path := some dst.toString
+          }, none)
+        | .ok () => pure ()
+
+      let nodeFallback := (← findInPath "node").map (·.toString) |>.getD "/usr/bin/node"
+      IO.FS.writeFile (stagedEmsdk / ".emscripten") (renderEmscriptenConfig dst nodeFallback)
+
       let oldBackup := tcDir / s!".emsdk-prev-{tag}"
       let hadOld ← dst.pathExists
       if hadOld then
         IO.FS.rename dst oldBackup
       try
-        IO.FS.rename staging dst
+        IO.FS.rename stagedEmsdk dst
         if hadOld then
           let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
       catch e =>
@@ -2499,19 +2894,19 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
       return ({
         id := "setup.emsdk"
         target := "web"
-        name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+        name := s!"Emscripten SDK ({ver})"
         outcome := .installed
-        detail := s!"Installed and activated EMSDK {pinnedEmsdkVersion}"
+        detail := s!"Installed pinned emsdk {ver} wasm-binaries (sha256: {emEntry.sha256}) with generated .emscripten (no git clone)"
         path := some dst.toString
       }, some dst.toString)
     finally
-      if ← staging.pathExists then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", staging.toString] }
+      if ← stageRoot.pathExists then
+        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
   catch e =>
     return ({
       id := "setup.emsdk"
       target := "web"
-      name := s!"Emscripten SDK ({pinnedEmsdkVersion})"
+      name := s!"Emscripten SDK ({ver})"
       outcome := .failed
       detail := s!"{e}"
       command := some installCmd
@@ -2534,76 +2929,113 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
           detail := s!"Tailwind CSS v{pinnedTailwindVersion} CLI already cached"
           path := some existing.toString
         }, some existing.toString)
-  let urlOpt ← match ((← IO.getEnv "LAKEPORT_TAILWIND_URL").map strTrim).filter (!·.isEmpty) with
-    | some u => pure (some u)
-    | none =>
-      match tailwindAssetName platformKey with
-      | some asset => pure (some s!"https://github.com/tailwindlabs/tailwindcss/releases/download/v{pinnedTailwindVersion}/{asset}")
-      | none => pure none
-  let some url := urlOpt | do
-    return ({
-      id := "setup.tailwind"
-      target := "web"
-      name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-      outcome := .osActionRequired
-      detail := s!"No official standalone Tailwind CLI asset mapped for host {platformKey}"
-      command := some "npm install -D @tailwindcss/cli@4.3.5 tailwindcss@4.3.5"
-    }, none)
-  let installCmd :=
-    if isWindowsPlatform platformKey then
-      s!"curl -fsSL \"{url}\" -o \"{dstBin}\""
-    else
-      s!"curl -fsSL \"{url}\" -o \"{dstBin}\" && chmod +x \"{dstBin}\""
-  if opts.checkOnly || opts.dryRun then
-    return ({
-      id := "setup.tailwind"
-      target := "web"
-      name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-      outcome := .wouldInstall
-      detail := s!"Would fetch Tailwind CSS v{pinnedTailwindVersion} from {url} -> {dstBin}"
-      path := some dstBin.toString
-      command := some installCmd
-    }, none)
-  try
-    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
-    IO.FS.createDirAll dstDir
-    let tag ← uniqueTag
-    let tmpBin := dstDir / s!".{exeName}.staging.{tag}"
-    try
-      match ← fetchToFile url tmpBin opts.offline with
+
+  let envUrlOpt := ((← IO.getEnv "LAKEPORT_TAILWIND_URL").map strTrim).filter (!·.isEmpty)
+  let envShaOpt := ((← IO.getEnv "LAKEPORT_TAILWIND_SHA256").map strTrim).filter (!·.isEmpty)
+
+  let (ver, url, expectedSha) ←
+    match envUrlOpt, envShaOpt with
+    | some u, some s =>
+      match Toolchain.requireLockHash "LAKEPORT_TAILWIND_SHA256" s with
+      | .ok validSha => pure (pinnedTailwindVersion, u, validSha)
       | .error e =>
         return ({
           id := "setup.tailwind"
           target := "web"
           name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-          outcome := if opts.offline then .needsArtifact else .failed
+          outcome := .failed
           detail := e
-          command := some installCmd
+          path := some dstBin.toString
         }, none)
-      | .ok _ =>
-        if let some expectedSha := ((← IO.getEnv "LAKEPORT_TAILWIND_SHA256").map strTrim).filter (!·.isEmpty) then
-          match ← verifyFileSha256 tmpBin expectedSha with
-          | .error e =>
-            return ({
-              id := "setup.tailwind"
-              target := "web"
-              name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-              outcome := .failed
-              detail := e
-            }, none)
-          | .ok () => pure ()
-        if !isWindowsPlatform platformKey then
-          let _ ← IO.Process.output { cmd := "chmod", args := #["+x", tmpBin.toString] }
-        IO.FS.rename tmpBin dstBin
-        let sha ← Ffi.sha256File dstBin.toString
+    | _, _ =>
+      let (_, lock) ← match ← Toolchain.loadReleaseInputsLock with
+        | .ok r => pure r
+        | .error e =>
+          return ({
+            id := "setup.tailwind"
+            target := "web"
+            name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
+            outcome := .failed
+            detail := e
+            path := some dstBin.toString
+          }, none)
+      match lock.resolveTailwindHost platformKey with
+      | .error e =>
         return ({
           id := "setup.tailwind"
           target := "web"
-          name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
-          outcome := .installed
-          detail := s!"Installed Tailwind CSS v{pinnedTailwindVersion} CLI (sha256: {sha})"
+          name := s!"Tailwind CSS CLI (v{lock.tailwind.version})"
+          outcome := .failed
+          detail := e
           path := some dstBin.toString
-        }, some dstBin.toString)
+        }, none)
+      | .ok entry =>
+        let effUrl := envUrlOpt.getD entry.url
+        let effSha ← match envShaOpt with
+          | some s =>
+            match Toolchain.requireLockHash "LAKEPORT_TAILWIND_SHA256" s with
+            | .ok vs => pure vs
+            | .error e =>
+              return ({
+                id := "setup.tailwind"
+                target := "web"
+                name := s!"Tailwind CSS CLI (v{lock.tailwind.version})"
+                outcome := .failed
+                detail := e
+                path := some dstBin.toString
+              }, none)
+          | none => pure entry.sha256
+        pure (lock.tailwind.version, effUrl, effSha)
+
+  let finalDir := tcDir / s!"tailwind-{ver}"
+  let finalBin := finalDir / exeName
+  let installCmd :=
+    if isWindowsPlatform platformKey then
+      s!"curl -fsSL \"{url}\" -o \"{finalBin}\" && verify sha256={expectedSha}"
+    else
+      s!"curl -fsSL \"{url}\" -o \"{finalBin}\" && verify sha256={expectedSha} && chmod +x \"{finalBin}\""
+  if opts.checkOnly || opts.dryRun then
+    return ({
+      id := "setup.tailwind"
+      target := "web"
+      name := s!"Tailwind CSS CLI (v{ver})"
+      outcome := .wouldInstall
+      detail := s!"Would fetch pinned Tailwind CSS v{ver} from {url} (sha256: {expectedSha}) -> {finalBin}"
+      path := some finalBin.toString
+      command := some installCmd
+    }, none)
+  try
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
+    IO.FS.createDirAll finalDir
+    let tag ← uniqueTag
+    let tmpBin := finalDir / s!".{exeName}.staging.{tag}"
+    try
+      let (verifiedFile, fromCache) ← match ← fetchPinnedLockArtifact url expectedSha tmpBin opts.offline with
+        | .error e =>
+          return ({
+            id := "setup.tailwind"
+            target := "web"
+            name := s!"Tailwind CSS CLI (v{ver})"
+            outcome := if opts.offline then .needsArtifact else .failed
+            detail := e
+            command := some installCmd
+          }, none)
+        | .ok r => pure r
+      if fromCache then
+        let bytes ← IO.FS.readBinFile verifiedFile
+        IO.FS.writeBinFile tmpBin bytes
+      if !isWindowsPlatform platformKey then
+        let _ ← IO.Process.output { cmd := "chmod", args := #["+x", tmpBin.toString] }
+      IO.FS.rename tmpBin finalBin
+      let sha ← Ffi.sha256File finalBin.toString
+      return ({
+        id := "setup.tailwind"
+        target := "web"
+        name := s!"Tailwind CSS CLI (v{ver})"
+        outcome := .installed
+        detail := s!"Installed Tailwind CSS v{ver} CLI from lock (sha256: {sha})"
+        path := some finalBin.toString
+      }, some finalBin.toString)
     finally
       if ← tmpBin.pathExists then
         let _ ← IO.Process.output { cmd := "rm", args := #["-f", tmpBin.toString] }
@@ -2611,11 +3043,183 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
     return ({
       id := "setup.tailwind"
       target := "web"
-      name := s!"Tailwind CSS CLI (v{pinnedTailwindVersion})"
+      name := s!"Tailwind CSS CLI (v{ver})"
       outcome := .failed
       detail := s!"{e}"
       command := some installCmd
     }, none)
+
+/-! ## Android SDK/NDK Setup & Lock Pin Verification -/
+
+private def setupAndroid (opts : SetupOptions) (platformKey : String) :
+    IO (Array SetupStepResult × Option (String × String × Array (String × String))) := do
+  let mut steps : Array SetupStepResult := #[]
+  let sdkOpt ← Toolchain.discoverAndroidSdk
+  let some sdkDir := sdkOpt | do
+    steps := steps.push {
+      id := "setup.android.sdk"
+      target := "android"
+      name := "Android SDK"
+      outcome := .osActionRequired
+      detail := "Android SDK not found in ANDROID_HOME, ANDROID_SDK_ROOT, ~/Android/Sdk, ~/Library/Android/sdk, or %LOCALAPPDATA%/Android/Sdk"
+      command := some s!"Install Android command-line tools and run: sdkmanager \"ndk;{pinnedAndroidNdk}\" \"build-tools;{pinnedAndroidBuildTools}\" \"platforms;android-{pinnedAndroidTargetSdk}\""
+    }
+    return (steps, none)
+
+  steps := steps.push {
+    id := "setup.android.sdk"
+    target := "android"
+    name := "Android SDK"
+    outcome := .cached
+    detail := "detected"
+    path := some sdkDir.toString
+  }
+
+  let (_, lock) ← match ← Toolchain.loadReleaseInputsLock with
+    | .ok r => pure r
+    | .error e =>
+      steps := steps.push {
+        id := "setup.android.ndk"
+        target := "android"
+        name := s!"Android NDK ({pinnedAndroidNdk})"
+        outcome := .failed
+        detail := e
+      }
+      return (steps, none)
+
+  let (ndkVer, srcPropsSha, ndkHost) ← match lock.resolveAndroidNdkHost platformKey with
+    | .ok r => pure r
+    | .error e =>
+      steps := steps.push {
+        id := "setup.android.ndk"
+        target := "android"
+        name := s!"Android NDK ({lock.androidNdk.version})"
+        outcome := .failed
+        detail := e
+      }
+      return (steps, none)
+
+  let btVer := lock.androidSdkPackages.buildTools
+  let platVer := lock.androidSdkPackages.platform
+  let ndkDir := sdkDir / "ndk" / ndkVer
+  let btDir := sdkDir / "build-tools" / btVer
+  let platDir := sdkDir / "platforms" / platVer
+
+  let mut missingPkgs : Array String := #[]
+  if !(← (ndkDir / "source.properties").pathExists) then
+    missingPkgs := missingPkgs.push s!"ndk;{ndkVer}"
+  let aaptName := if isWindowsPlatform platformKey then "aapt2.exe" else "aapt2"
+  if !(← (btDir / aaptName).pathExists) then
+    missingPkgs := missingPkgs.push s!"build-tools;{btVer}"
+  if !(← (platDir / "android.jar").pathExists) then
+    missingPkgs := missingPkgs.push s!"platforms;{platVer}"
+
+  if !missingPkgs.isEmpty then
+    match ← findSdkManagerBin sdkDir with
+    | none =>
+      let pkgArgs := " ".intercalate (missingPkgs.toList.map fun p => s!"\"{p}\"")
+      steps := steps.push {
+        id := "setup.android.packages"
+        target := "android"
+        name := "Android SDK packages"
+        outcome := .osActionRequired
+        detail := s!"Missing Android SDK packages ({", ".intercalate missingPkgs.toList}) and sdkmanager was not found"
+        path := some sdkDir.toString
+        command := some s!"sdkmanager {pkgArgs}"
+      }
+      return (steps, none)
+    | some sdkMgr =>
+      let pkgArgs := " ".intercalate (missingPkgs.toList.map fun p => s!"\"{p}\"")
+      let planCmd := s!"\"{sdkMgr}\" --sdk_root=\"{sdkDir}\" {pkgArgs}"
+      if opts.checkOnly || opts.dryRun then
+        steps := steps.push {
+          id := "setup.android.packages"
+          target := "android"
+          name := "Android SDK packages"
+          outcome := .wouldInstall
+          detail := s!"Would install Android SDK packages ({", ".intercalate missingPkgs.toList}) via sdkmanager"
+          path := some sdkDir.toString
+          command := some planCmd
+        }
+        return (steps, none)
+      if opts.offline then
+        steps := steps.push {
+          id := "setup.android.packages"
+          target := "android"
+          name := "Android SDK packages"
+          outcome := .needsArtifact
+          detail := s!"Offline mode: missing Android SDK packages ({", ".intercalate missingPkgs.toList})"
+          path := some sdkDir.toString
+          command := some planCmd
+        }
+        return (steps, none)
+      if !opts.jsonOut then
+        IO.println s!"  [PLAN]      Installing Android SDK packages: {planCmd}"
+      let out ← IO.Process.output {
+        cmd := sdkMgr.toString
+        args := #[s!"--sdk_root={sdkDir}"] ++ missingPkgs
+        env := #[("ANDROID_HOME", some sdkDir.toString), ("ANDROID_SDK_ROOT", some sdkDir.toString)]
+      }
+      if out.exitCode != 0 then
+        steps := steps.push {
+          id := "setup.android.packages"
+          target := "android"
+          name := "Android SDK packages"
+          outcome := .failed
+          detail := s!"sdkmanager exited {out.exitCode}: {firstLine (if !(strTrim out.stderr).isEmpty then out.stderr else out.stdout)}"
+          path := some sdkDir.toString
+          command := some planCmd
+        }
+        return (steps, none)
+      steps := steps.push {
+        id := "setup.android.packages"
+        target := "android"
+        name := "Android SDK packages"
+        outcome := .installed
+        detail := s!"Installed {", ".intercalate missingPkgs.toList} via sdkmanager"
+        path := some sdkDir.toString
+      }
+
+  -- Verify NDK source.properties and every per-host tool hash against the lock (no TOFU)
+  match ← verifyAndroidNdkAgainstLock ndkDir srcPropsSha ndkHost.prebuilt ndkHost.tools with
+  | .error e =>
+    steps := steps.push {
+      id := "setup.android.ndk"
+      target := "android"
+      name := s!"Android NDK ({ndkVer})"
+      outcome := .failed
+      detail := e
+      path := some ndkDir.toString
+    }
+    return (steps, none)
+  | .ok verifiedPins =>
+    let btOk ← (btDir / aaptName).pathExists
+    let platOk ← (platDir / "android.jar").pathExists
+    steps := steps.push {
+      id := "setup.android.ndk"
+      target := "android"
+      name := s!"Android NDK ({ndkVer})"
+      outcome := if opts.checkOnly || opts.dryRun then .cached else .cached
+      detail := s!"Verified source.properties + {verifiedPins.size} pinned {ndkHost.prebuilt} NDK tools from lock"
+      path := some ndkDir.toString
+    }
+    steps := steps.push {
+      id := "setup.android.build_tools"
+      target := "android"
+      name := s!"Android Build-Tools ({btVer})"
+      outcome := if btOk then .cached else .osActionRequired
+      detail := if btOk then btVer else s!"missing build-tools/{btVer}"
+      path := if btOk then some btDir.toString else none
+    }
+    steps := steps.push {
+      id := "setup.android.platform"
+      target := "android"
+      name := s!"Android Platform ({platVer})"
+      outcome := if platOk then .cached else .osActionRequired
+      detail := if platOk then platVer else s!"missing platforms/{platVer}"
+      path := if platOk then some platDir.toString else none
+    }
+    return (steps, some (ndkDir.toString, ndkHost.prebuilt, verifiedPins))
 
 /-! ## Prebuilt Runtime Bootstrap Step -/
 
@@ -2675,7 +3279,9 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
 
   let tarballEnv := ((← IO.getEnv "LAKEPORT_RUNTIME_TARBALL").map strTrim).filter (!·.isEmpty)
   let baseUrlEnv := (← IO.getEnv "LAKEPORT_RELEASE_BASE_URL")
+  let hasExplicitBaseUrl := (baseUrlEnv.map strTrim |>.filter (!·.isEmpty)).isSome
   let versionEnv := (← IO.getEnv "LAKEPORT_RELEASE_VERSION")
+  let reqVer := (versionEnv.map strTrim |>.filter (!·.isEmpty)).getD "latest"
 
   -- 1. Cache validity check (NEVER trust bare manifest.json or unverified dev-checkout fallback!)
   let mut existingInvalidNote : Option String := none
@@ -2741,10 +3347,28 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
             path := some Toolchain.closureArchive.toString
           }
 
+  -- 1b. Discover bundled runtime next to the CLI binary (`<appPath>/../share/lakeport/runtime/`) BEFORE network
+  let bundledOpt : Option (System.FilePath × ResolvedChecksumEntry) ←
+    if tarballEnv.isNone && !hasExplicitBaseUrl then
+      let appP ← IO.appPath
+      match ← discoverBundledRuntimeForApp appP contract platformKey reqVer with
+      | .ok found => pure found
+      | .error e =>
+        return {
+          id := "setup.runtime"
+          target := "web"
+          name := "Prebuilt Lakeport runtime cache"
+          outcome := .failed
+          detail := e
+          path := some runtimeDir.toString
+        }
+    else
+      pure none
+
   -- 2. Resolve release plan (validate URL/version inputs BEFORE any disk or network action)
-  let releasePlanOpt : Option ReleasePlan ← match tarballEnv with
-    | some _ => pure none
-    | none =>
+  let releasePlanOpt : Option ReleasePlan ← match tarballEnv, bundledOpt with
+    | some _, _ | _, some _ => pure none
+    | none, none =>
       match planRuntimeRelease contract baseUrlEnv versionEnv platformKey with
       | .ok plan => pure (some plan)
       | .error e =>
@@ -2762,18 +3386,28 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
     let prefixNote := match existingInvalidNote with
       | some n => s!"{n}; "
       | none => ""
-    match tarballEnv, releasePlanOpt with
-    | some explicit, _ =>
+    match tarballEnv, bundledOpt, releasePlanOpt with
+    | some explicit, _, _ =>
       return {
         id := "setup.runtime"
         target := "web"
         name := "Prebuilt Lakeport runtime cache"
         outcome := .wouldInstall
-        detail := s!"{prefixNote}Would verify SHA-256 + {contract.bundleSchema} contract and install runtime bundle from {explicit} -> {runtimeDir}"
+        detail := s!"{prefixNote}Would verify SHA-256 + runtime-bundle contract and install runtime bundle from {explicit} -> {runtimeDir}"
         path := some runtimeDir.toString
         command := some s!"LAKEPORT_RUNTIME_TARBALL=\"{explicit}\" lakeport setup --web"
       }
-    | none, some plan =>
+    | none, some (bundledTar, resolved), _ =>
+      return {
+        id := "setup.runtime"
+        target := "web"
+        name := "Prebuilt Lakeport runtime cache"
+        outcome := .wouldInstall
+        detail := s!"{prefixNote}Would verify SHA-256 ({resolved.sha256}) + runtime-bundle contract and install bundled runtime {bundledTar} -> {runtimeDir}"
+        path := some runtimeDir.toString
+        command := some "lakeport setup --web"
+      }
+    | none, none, some plan =>
       let primarySums := plan.checksumsUrls[0]!
       let legacyNote := if plan.baseSpec.normalizedFromLegacy then " (normalized legacy release base URL)" else ""
       return {
@@ -2781,11 +3415,11 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
         target := "web"
         name := "Prebuilt Lakeport runtime cache"
         outcome := .wouldInstall
-        detail := s!"{prefixNote}Would resolve versioned runtime bundle ({plan.assetHint}) from {primarySums}{legacyNote}, verify SHA-256 + {contract.bundleSchema} contract, and activate in {runtimeDir}"
+        detail := s!"{prefixNote}Would resolve versioned runtime bundle ({plan.assetHint}) from {primarySums}{legacyNote}, verify SHA-256 + runtime-bundle contract, and activate in {runtimeDir}"
         path := some runtimeDir.toString
         command := some s!"LAKEPORT_RELEASE_BASE_URL=\"{plan.baseSpec.normalizedBase}\" LAKEPORT_RELEASE_VERSION=\"{plan.requestedVersion}\" lakeport setup --web"
       }
-    | none, none =>
+    | none, none, none =>
       return {
         id := "setup.runtime"
         target := "web"
@@ -2795,9 +3429,9 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
         path := some runtimeDir.toString
       }
 
-  -- 4. Offline guard for HTTP(S) sources
-  match tarballEnv, releasePlanOpt with
-  | some explicit, _ =>
+  -- 4. Offline guard for HTTP(S) sources (bundled local runtime works offline with zero env vars!)
+  match tarballEnv, bundledOpt, releasePlanOpt with
+  | some explicit, _, _ =>
     if opts.offline && (explicit.startsWith "http://" || explicit.startsWith "https://") then
       return {
         id := "setup.runtime"
@@ -2808,18 +3442,19 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
         path := some runtimeDir.toString
         command := some localFallbackCmd
       }
-  | none, some plan =>
+  | none, some _, _ => pure ()
+  | none, none, some plan =>
     if opts.offline && plan.baseSpec.kind != .localDir then
       return {
         id := "setup.runtime"
         target := "web"
         name := "Prebuilt Lakeport runtime cache"
         outcome := .needsArtifact
-        detail := s!"Offline mode: cannot fetch {plan.checksumsUrls[0]!}; supply a local bundle via LAKEPORT_RUNTIME_TARBALL or file:// LAKEPORT_RELEASE_BASE_URL"
+        detail := s!"Offline mode: cannot fetch {plan.checksumsUrls[0]!}; supply a local bundle next to the CLI binary or via LAKEPORT_RUNTIME_TARBALL"
         path := some runtimeDir.toString
         command := some localFallbackCmd
       }
-  | none, none => pure ()
+  | none, none, none => pure ()
 
   -- 5. Apply path: enforce disk-backed storage, acquire non-blocking prefix lock, recover any crash journal,
   --    fetch & validate in unique staging directory, and atomically activate.
@@ -2842,8 +3477,8 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
       try
         -- Step A: Resolve exact tarball source, assetName, and mandatory expected SHA-256
         let (tarballSrc, assetName, expectedSha, expectedVersionOpt) ←
-          match tarballEnv, releasePlanOpt with
-          | some explicit, _ =>
+          match tarballEnv, bundledOpt, releasePlanOpt with
+          | some explicit, _, _ =>
             if hasControlOrWhitespace explicit || explicit.toList.any (fun c => c == '?' || c == '#') then
               return .error s!"invalid LAKEPORT_RUNTIME_TARBALL '{explicit}'"
             if containsSchemeSep explicit &&
@@ -2864,7 +3499,10 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
                 | .error e => return .error e
             pure (explicit, bn, expectedSha, none)
 
-          | none, some plan =>
+          | none, some (bundledTar, resolved), _ =>
+            pure (bundledTar.toString, resolved.assetName, resolved.sha256, some resolved.resolvedVersion)
+
+          | none, none, some plan =>
             let mut fetchedSums : Option (String × String × String) := none
             let mut lastErr : String := "no checksums URL candidates"
             for candUrl in plan.checksumsUrls do
@@ -2876,7 +3514,7 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
               | .error e =>
                 lastErr := e
             let some (sumsUrl, _effUrl, sumsText) := fetchedSums
-              | return .error s!"release checksums unavailable ({lastErr}); set LAKEPORT_RUNTIME_TARBALL + LAKEPORT_RUNTIME_SHA256 or build locally"
+              | return .error s!"release checksums unavailable ({lastErr}); place runtime bundle in <prefix>/share/lakeport/runtime or set LAKEPORT_RUNTIME_TARBALL + LAKEPORT_RUNTIME_SHA256"
             let resolved ← match resolveRuntimeChecksumEntry contract sumsText platformKey plan.requestedVersion with
               | .ok r => pure r
               | .error e => return .error s!"checksum resolution failed for {sumsUrl}: {e}"
@@ -2890,7 +3528,7 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
             let tarUrl := s!"{sumsDirUrl}/{resolved.assetName}"
             pure (tarUrl, resolved.assetName, resolved.sha256, some resolved.resolvedVersion)
 
-          | none, none =>
+          | none, none, none =>
             return .error "internal error: missing runtime source"
 
         -- Step B: Fetch tarball into unique staging directory & verify outer SHA-256
@@ -2990,6 +3628,22 @@ def runSetup (opts : SetupOptions) : IO UInt32 := do
   steps := steps.push leanStep
   tools := { tools with leanTcDir := leanPathOpt }
 
+  -- Verify Android SDK/NDK against the lock before runtime activation so NDK pins
+  -- land inside the atomic toolchain.json activation transaction.
+  let mut androidSteps : Array SetupStepResult := #[]
+  if opts.targets.contains "android" then
+    let (aSteps, androidInfo?) ← setupAndroid opts platformKey
+    androidSteps := aSteps
+    if let some (ndkDir, ndkPrebuilt, ndkPins) := androidInfo? then
+      tools := {
+        tools with
+        androidNdkDir := some ndkDir
+        androidNdkPrebuilt := some ndkPrebuilt
+        androidNdkPins := ndkPins
+        androidVerified := true
+      }
+
+  let mut runtimeActivated := false
   if opts.targets.contains "web" then
     let (emsdkStep, emsdkPathOpt) ← setupEmsdk opts platformKey
     steps := steps.push emsdkStep
@@ -2999,9 +3653,38 @@ def runSetup (opts : SetupOptions) : IO UInt32 := do
     steps := steps.push twStep
     tools := { tools with tailwindBin := twPathOpt }
 
-    steps := steps.push (← setupPrebuiltRuntime opts platformKey tools)
+    let rtStep ← setupPrebuiltRuntime opts platformKey tools
+    if rtStep.outcome == .installed then
+      runtimeActivated := true
+    steps := steps.push rtStep
 
-  let osTargets := opts.targets.filter (fun t => t == "android" || t == "ios" || t == "desktop")
+  steps := steps ++ androidSteps
+
+  -- If runtime was already cached or `--web` was not selected, atomically persist
+  -- verified Android NDK pins & newly discovered tool paths into `toolchains/toolchain.json`.
+  if !opts.checkOnly && !opts.dryRun && !runtimeActivated &&
+      (tools.androidVerified || leanStep.outcome == .installed) then
+    match ← commitManagedToolchainOverlay Toolchain.toolchainsDir tools with
+    | .ok cfgPath =>
+      if tools.androidVerified then
+        steps := steps.push {
+          id := "setup.android.pins"
+          target := "android"
+          name := "Android NDK toolchain pins"
+          outcome := .installed
+          detail := s!"Wrote {tools.androidNdkPins.size} verified NDK tool sha256 pins + androidNdkDir/androidRuntimeDir/androidClosureDir into {cfgPath}"
+          path := some cfgPath.toString
+        }
+    | .error e =>
+      steps := steps.push {
+        id := "setup.android.pins"
+        target := "android"
+        name := "Android NDK toolchain pins"
+        outcome := .failed
+        detail := s!"failed to update managed toolchain.json: {e}"
+      }
+
+  let osTargets := opts.targets.filter (fun t => t == "ios" || t == "desktop")
   if !osTargets.isEmpty then
     let docRep ← Doctor.runChecks osTargets
     for t in osTargets do

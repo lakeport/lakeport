@@ -111,6 +111,10 @@ structure BuildCliOptions where
   modeOpt : Option String := none
   splitOpt : Option Bool := none
   packageFormat : Option String := none
+  keystore : Option String := none
+  keyAlias : Option String := none
+  keystorePasswordEnv : Option String := none
+  keyPasswordEnv : Option String := none
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -144,6 +148,10 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut modeOpt : Option String := none
   let mut splitOpt : Option Bool := none
   let mut packageFormat : Option String := none
+  let mut keystore : Option String := none
+  let mut keyAlias : Option String := none
+  let mut keystorePasswordEnv : Option String := none
+  let mut keyPasswordEnv : Option String := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -160,6 +168,26 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | ["--package"] =>
       return .err "lakeport build: missing value for --package (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
+    | "--keystore" :: v :: tl =>
+      keystore := some v
+      rest := tl
+    | ["--keystore"] =>
+      return .err "lakeport build: missing value for --keystore"
+    | "--key-alias" :: v :: tl =>
+      keyAlias := some v
+      rest := tl
+    | ["--key-alias"] =>
+      return .err "lakeport build: missing value for --key-alias"
+    | "--keystore-password-env" :: v :: tl =>
+      keystorePasswordEnv := some v
+      rest := tl
+    | ["--keystore-password-env"] =>
+      return .err "lakeport build: missing value for --keystore-password-env"
+    | "--key-password-env" :: v :: tl =>
+      keyPasswordEnv := some v
+      rest := tl
+    | ["--key-password-env"] =>
+      return .err "lakeport build: missing value for --key-password-env"
     | "--release" :: tl =>
       release := true
       rest := tl
@@ -191,6 +219,18 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--package=" then
         packageFormat := some (strDrop hd 10).toLower
         rest := tl
+      else if hd.startsWith "--keystore=" then
+        keystore := some (strDrop hd 11)
+        rest := tl
+      else if hd.startsWith "--key-alias=" then
+        keyAlias := some (strDrop hd 12)
+        rest := tl
+      else if hd.startsWith "--keystore-password-env=" then
+        keystorePasswordEnv := some (strDrop hd 24)
+        rest := tl
+      else if hd.startsWith "--key-password-env=" then
+        keyPasswordEnv := some (strDrop hd 19)
+        rest := tl
       else if hd.startsWith "-" then
         return .err s!"lakeport build: unknown option '{hd}'"
       else if targetOpt.isNone then
@@ -213,6 +253,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
   if splitOpt.isSome && target != "web" then
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
+  if (keystore.isSome || keyAlias.isSome || keystorePasswordEnv.isSome || keyPasswordEnv.isSome) && target != "android" then
+    return .err s!"lakeport build: --keystore/--key-alias/--keystore-password-env/--key-password-env apply only to the android target (got '{target}')"
   if let some fmt := packageFormat then
     match expectedTargetForPackageFormat fmt with
     | none =>
@@ -230,6 +272,10 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     modeOpt
     splitOpt
     packageFormat
+    keystore
+    keyAlias
+    keystorePasswordEnv
+    keyPasswordEnv
   }
 
 structure BuildResult where

@@ -2374,17 +2374,13 @@ def inspectElfObjectSections (objBytes : ByteArray) (scratchTmp cleanHome : Syst
   let fmt ← match validateObjectHeaderBytes (.elfRel none none) (byteArrayPrefixList objBytes 20) with
     | .ok f => pure f
     | .error e => return .error e
-  let candidates : List String := [
-    (Toolchain.emsdkDir / "upstream/bin/llvm-readobj").toString,
-    "/usr/bin/readelf",
-    "/usr/bin/llvm-readobj"
-  ]
   let mut tool? : Option System.FilePath := none
-  for c in candidates do
-    let p := System.FilePath.mk c
-    if ← p.pathExists then
-      tool? := some (← IO.FS.realPath p)
-      break
+  if let some pinned ← Toolchain.resolvePinnedLlvmTool "llvm-readobj" then
+    tool? := some (← IO.FS.realPath pinned)
+  if tool?.isNone then
+    let hostReadelf := System.FilePath.mk "/usr/bin/readelf"
+    if ← hostReadelf.pathExists then
+      tool? := some (← IO.FS.realPath hostReadelf)
   let some toolReal := tool?
     | return .error "no_elf_section_audit_tool_available"
   let toolSha ← Ffi.sha256File toolReal.toString

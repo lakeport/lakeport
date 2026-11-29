@@ -24,7 +24,7 @@ namespace LakeportCli.Cli
 def usageText : String :=
   "Lakeport unified .lp/.css compiler, multi-target bundler, Stage 3b verifier, HMR & MCP server (Lean 4.35)\n\n" ++
   "Usage:\n" ++
-  "  lakeport init <dir> [--template default|tailwind|mobile|blank] [--targets web,android,ios,desktop] [--tailwind|--no-tailwind] [--yes]\n" ++
+  "  lakeport init <dir> [--template default|tailwind|mobile|blank] [--targets web,android,ios,desktop] [--tailwind|--no-tailwind] [--no-setup] [--yes]\n" ++
   "  lakeport setup [--web] [--android] [--ios] [--desktop] [--all] [--check] [--dry-run] [--offline] [--json]\n" ++
   "  lakeport upgrade [--version <v>] [--prefix <dir>] [--source <url-or-file>] [--dry-run]\n" ++
   "  lakeport rollback [--prefix <dir>] [--dry-run]\n" ++
@@ -32,12 +32,15 @@ def usageText : String :=
   "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--no-reachability]\n" ++
   "                 [--fail-on-unused] [--include-deps] [--exclude-symbol SYM] [--exclude-module MOD]\n" ++
   "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
-  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
-  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); local/dev-release optimization (debug/ad-hoc/unsigned unless --distribute)\n" ++
+  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab]\n" ++
+  "                 [--keystore FILE --key-alias ALIAS --keystore-password-env ENV --key-password-env ENV]\n" ++
+  "                 [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
+  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); Android release requires keystore signing flags or [android.signing]\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
   "      --package FMT   emit OS package format (linux: deb|tarball|appdir; macos: dmg; ios: ipa; windows: msix; android: aab); fails closed on missing metadata/icon/tools/signing\n" ++
   "      --ssg/--spa     web only: override [lakeport.web].mode (ssg = build-time multi-entry pre-render, zero SSR)\n" ++
   "      --split/--no-split  web only: enable/disable Binaryen wasm-split multi-chunk code splitting\n" ++
+  "  lakeport internal android-framework --abi <arm64-v8a|x86_64> --closure <dir> --out <file.a> [--android-runtime <dir>] [--ndk <dir>] [--min-sdk N] [--receipt FILE]\n" ++
   "  lakeport package <deb|tarball|appdir|dmg|ipa|msix|aab> [--binary FILE] [--lpcss FILE] [--icon FILE] [--name NAME] [--bundle-id ID] [--version VER] [--title TITLE] [--description DESC] [--maintainer MAINT] --out PATH [--distribute]\n" ++
   "  lakeport size <project-dir> [--target web|linux|android|macos|ios|all] [--json] [--top N] [--budget-kb N]\n" ++
   "  lakeport prepare-native <project-dir> --target <android|ios|macos|linux|windows> [--diagnostics-json FILE]\n" ++
@@ -275,7 +278,10 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
       let ssgNote := if br.ssgRoutes > 0 then s!", ssg {br.ssgRoutes} route(s)" else ""
       IO.println s!"lakeport build web ({profile}): ok -> {br.distDir} (wasm {br.wasmBytes} bytes, gzip {br.wasmGzipBytes} bytes, obj cache {br.objCacheHits} hit/{br.objCacheMisses} miss{ssgNote}, {fmtElapsed t0 t1})"
   | "android" =>
-    let res ← Build.buildAndroid projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+    let res ← Build.buildAndroid projFp false opts.release
+      (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+      (keystoreOpt := opts.keystore) (keyAliasOpt := opts.keyAlias)
+      (keystorePasswordEnvOpt := opts.keystorePasswordEnv) (keyPasswordEnvOpt := opts.keyPasswordEnv)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let apkP := br.apkPath.getD (br.distDir / s!"{br.app.name}.apk")
@@ -831,6 +837,8 @@ private def runPackageCmd (args : List String) : IO UInt32 := do
     let mut provProfileOpt : Option String := none
     let mut keystoreOpt : Option String := none
     let mut keyAliasOpt : Option String := none
+    let mut keystorePassEnvOpt : Option String := none
+    let mut keyPassEnvOpt : Option String := none
     let mut winCertOpt : Option String := none
     let mut linuxSignerOpt : Option String := none
     let mut jsonOut := false
@@ -858,6 +866,8 @@ private def runPackageCmd (args : List String) : IO UInt32 := do
       | "--provisioning-profile" :: v :: tl => provProfileOpt := some v; rest := tl
       | "--keystore" :: v :: tl => keystoreOpt := some v; rest := tl
       | "--key-alias" :: v :: tl => keyAliasOpt := some v; rest := tl
+      | "--keystore-password-env" :: v :: tl => keystorePassEnvOpt := some v; rest := tl
+      | "--key-password-env" :: v :: tl => keyPassEnvOpt := some v; rest := tl
       | "--windows-cert" :: v :: tl => winCertOpt := some v; rest := tl
       | "--linux-signer" :: v :: tl => linuxSignerOpt := some v; rest := tl
       | hd :: tl =>
@@ -916,8 +926,12 @@ private def runPackageCmd (args : List String) : IO UInt32 := do
       | "aab" =>
         let envKs ← IO.getEnv "LAKEPORT_ANDROID_KEYSTORE"
         let envAlias ← IO.getEnv "LAKEPORT_ANDROID_KEY_ALIAS"
-        let envSp ← IO.getEnv "LAKEPORT_ANDROID_STORE_PASSWORD"
-        let envKp ← IO.getEnv "LAKEPORT_ANDROID_KEY_PASSWORD"
+        let envSp ← match keystorePassEnvOpt with
+          | some name => IO.getEnv name
+          | none => IO.getEnv "LAKEPORT_ANDROID_STORE_PASSWORD"
+        let envKp ← match keyPassEnvOpt with
+          | some name => IO.getEnv name
+          | none => IO.getEnv "LAKEPORT_ANDROID_KEY_PASSWORD"
         ApkPackager.validateAndroidPackageFormat {
           appName := nameOpt.getD "app", applicationId := bundleIdOpt.getD "dev.lakeport.app",
           title := titleOpt.getD "App", lpcss := "",
@@ -975,6 +989,103 @@ private def runPackageCmd (args : List String) : IO UInt32 := do
       IO.eprintln s!"lakeport package {fmt}: error: {e}"
       return 1
 
+private def runInitCmd (args : List String) : IO UInt32 :=
+  Init.runWithSetup args fun targets => do
+    let report ← Doctor.runChecks targets
+    let coreNeedsSetup := report.checks.any fun c =>
+      c.target == "core" && (c.status == .missing || c.status == .fail)
+    let mut neededTargets : Array String := #[]
+    for t in targets do
+      let tNeedsSetup := report.checks.any fun c =>
+        c.target == t && (c.status == .missing || c.status == .fail) && c.autoFixable
+      if tNeedsSetup && !neededTargets.contains t then
+        neededTargets := neededTargets.push t
+    if coreNeedsSetup then
+      if targets.contains "web" && !neededTargets.contains "web" then
+        neededTargets := #["web"] ++ neededTargets
+      else if neededTargets.isEmpty then
+        neededTargets := if targets.isEmpty then #["web"] else targets
+    if neededTargets.isEmpty then
+      return 0
+    let listStr := ", ".intercalate neededTargets.toList
+    IO.println ""
+    IO.println s!"Bootstrapping missing Lakeport toolchains ({listStr})..."
+    Setup.runSetup { targets := neededTargets, jsonOut := false }
+
+private def runInternalCmd (args : List String) : IO UInt32 := do
+  match args with
+  | "android-framework" :: rest =>
+    let mut abiOpt : Option String := none
+    let mut closureOpt : Option String := none
+    let mut outOpt : Option String := none
+    let mut rtOpt : Option String := none
+    let mut ndkOpt : Option String := none
+    let mut receiptOpt : Option String := none
+    let mut minSdk : Nat := 24
+    let mut cur := rest
+    while !cur.isEmpty do
+      match cur with
+      | "--help" :: _ | "-h" :: _ =>
+        IO.println "Usage: lakeport internal android-framework --abi <arm64-v8a|x86_64> --closure <dir> --out <file.a> [--android-runtime <dir>] [--ndk <dir>] [--min-sdk N] [--receipt FILE]"
+        return 0
+      | "--abi" :: v :: tl => abiOpt := some v; cur := tl
+      | "--closure" :: v :: tl => closureOpt := some v; cur := tl
+      | "--out" :: v :: tl => outOpt := some v; cur := tl
+      | "--android-runtime" :: v :: tl => rtOpt := some v; cur := tl
+      | "--ndk" :: v :: tl => ndkOpt := some v; cur := tl
+      | "--receipt" :: v :: tl => receiptOpt := some v; cur := tl
+      | "--min-sdk" :: v :: tl =>
+        match v.toNat? with
+        | some n => minSdk := n; cur := tl
+        | none =>
+          IO.eprintln s!"lakeport internal android-framework: invalid --min-sdk '{v}'"
+          return 2
+      | hd :: tl =>
+        if hd.startsWith "--abi=" then abiOpt := some (strDrop hd 6); cur := tl
+        else if hd.startsWith "--closure=" then closureOpt := some (strDrop hd 10); cur := tl
+        else if hd.startsWith "--out=" then outOpt := some (strDrop hd 6); cur := tl
+        else if hd.startsWith "--android-runtime=" then rtOpt := some (strDrop hd 18); cur := tl
+        else if hd.startsWith "--ndk=" then ndkOpt := some (strDrop hd 6); cur := tl
+        else if hd.startsWith "--receipt=" then receiptOpt := some (strDrop hd 10); cur := tl
+        else if hd.startsWith "--min-sdk=" then
+          match (strDrop hd 10).toNat? with
+          | some n => minSdk := n; cur := tl
+          | none =>
+            IO.eprintln s!"lakeport internal android-framework: invalid {hd}"
+            return 2
+        else
+          IO.eprintln s!"lakeport internal android-framework: unknown option '{hd}'"
+          return 2
+      | [] => break
+    let some abi := abiOpt | do
+      IO.eprintln "lakeport internal android-framework: missing required --abi <arm64-v8a|x86_64>"
+      return 2
+    let some closureDir := closureOpt | do
+      IO.eprintln "lakeport internal android-framework: missing required --closure <dir>"
+      return 2
+    let some outPath := outOpt | do
+      IO.eprintln "lakeport internal android-framework: missing required --out <file.a>"
+      return 2
+    try
+      let receipt ← ApkPackager.buildAndroidFrameworkArchive
+        abi
+        (System.FilePath.mk closureDir)
+        (System.FilePath.mk outPath)
+        (rtOpt.map System.FilePath.mk)
+        (ndkOpt.map System.FilePath.mk)
+        minSdk
+        (receiptOpt.map System.FilePath.mk)
+      let sha := (receipt.getObjValAs? String "archive_sha256").toOption.getD ""
+      let cnt := (receipt.getObjValAs? Nat "object_count").toOption.getD 0
+      IO.println s!"lakeport internal android-framework ({abi}): ok -> {outPath} ({cnt} objects, sha256={sha})"
+      return 0
+    catch e =>
+      IO.eprintln s!"lakeport internal android-framework: error: {e}"
+      return 1
+  | _ =>
+    IO.eprintln "Usage: lakeport internal android-framework --abi <arm64-v8a|x86_64> --closure <dir> --out <file.a>"
+    return 2
+
 def runCli (args : List String) : IO UInt32 := do
   match args with
   | [] | ["--help"] | ["-h"] | ["help"] =>
@@ -989,6 +1100,7 @@ def runCli (args : List String) : IO UInt32 := do
   | "check" :: rest => runCheckCmd rest
   | "build" :: rest => runBuildCmd rest
   | "package" :: rest => runPackageCmd rest
+  | "internal" :: rest => runInternalCmd rest
   | "size" :: rest => SizeReport.runSizeCmd rest
   | "prepare-native" :: rest => runPrepareNativeCmd rest
   | "compile-lpcss" :: rest => runCompileLpcssCmd rest
@@ -1002,7 +1114,7 @@ def runCli (args : List String) : IO UInt32 := do
   | "upgrade" :: rest => SelfUpdate.runUpgrade rest
   | "rollback" :: rest => SelfUpdate.runRollback rest
   | "verify-stage3b" :: rest => runVerifyStage3bCmd rest
-  | "init" :: rest => Init.run rest
+  | "init" :: rest => runInitCmd rest
   | "test" :: rest => runTestCmd rest
   | "__proof-audit" :: rest => Build.ProofAudit.runAuditSubcommand rest
   | unknown :: _ =>

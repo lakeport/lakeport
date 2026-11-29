@@ -105,6 +105,13 @@ structure WebConfig where
   deferredRoutes : Array String := #[]
   deriving Repr, Inhabited, BEq
 
+structure AndroidSigningToml where
+  keystore : Option String := none
+  keyAlias : Option String := none
+  keystorePasswordEnv : Option String := none
+  keyPasswordEnv : Option String := none
+  deriving Repr, Inhabited, BEq
+
 structure AndroidConfig where
   applicationId : Option String := none
   title : Option String := none
@@ -112,6 +119,7 @@ structure AndroidConfig where
   targetSdk : Nat := 35
   versionCode : Nat := 1
   versionName : String := "1.0"
+  signing : AndroidSigningToml := {}
   deriving Repr, Inhabited, BEq
 
 structure IosConfig where

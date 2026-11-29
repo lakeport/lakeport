@@ -193,14 +193,8 @@ def findTailwindBin : IO (Option System.FilePath) := do
     if ← c.pathExists then return some c
   findInPath "tailwindcss"
 
-def findAndroidSdk : IO (Option System.FilePath) := do
-  for envKey in #["ANDROID_HOME", "ANDROID_SDK_ROOT"] do
-    if let some p := ((← IO.getEnv envKey).map strTrim).filter (!·.isEmpty) then
-      let fp := System.FilePath.mk p
-      if ← fp.pathExists then return some fp
-  for c in #[Toolchain.userHome / "Android/Sdk", Toolchain.userHome / "Library/Android/sdk"] do
-    if ← c.pathExists then return some c
-  pure none
+def findAndroidSdk : IO (Option System.FilePath) :=
+  Toolchain.discoverAndroidSdk
 
 def findEmsdkDir : IO (Option System.FilePath) := do
   if ← (Toolchain.emsdkDir / "upstream/emscripten/emcc").pathExists then
@@ -224,14 +218,17 @@ private def checkCore (hostOs : String) (configExists : Bool) : IO (Array CheckI
   let mut pinsOk := true
 
   -- 1. Pinned Lean 4.35.0
-  let leanPath := Toolchain.leanBin
+  let managedLeanBin := Toolchain.toolchainsDir / s!"lean-{pinnedLeanVersion}/bin/lean"
+  let leanPath ← if ← Toolchain.leanBin.pathExists then pure Toolchain.leanBin
+    else if ← managedLeanBin.pathExists then pure managedLeanBin
+    else pure Toolchain.leanBin
   let leanExists ← leanPath.pathExists
   let hasTcPin := configExists || ((← IO.getEnv "LAKEPORT_LEAN_TC").isSome)
   if leanExists then
     let verOut ← runProbe leanPath.toString #["--version"]
     let verStr := verOut.getD "unknown"
     let verMatches := strContains verStr pinnedLeanVersion
-    if hasTcPin && hostOs == "linux" then
+    if hasTcPin && hostOs == "linux" && (← detectHostArch) == "x64" && leanPath == Toolchain.leanBin then
       try
         let _ ← Toolchain.checkPins Toolchain.toolchainPins "Lean toolchain"
         items := items.push {
@@ -284,16 +281,16 @@ private def checkCore (hostOs : String) (configExists : Bool) : IO (Array CheckI
       autoFixable := true
     }
 
-  -- 2. elan toolchain manager (informational if pinned Lean is already present)
+  -- 2. elan toolchain manager (optional; Lakeport installs pinned Lean 4.35.0 directly from lock)
   match ← findElanBin with
   | some ep =>
     let ver := (← runProbe ep.toString #["--version"]).getD "installed"
     items := items.push {
       id := "core.elan"
       target := "core"
-      name := "elan toolchain manager"
+      name := "elan toolchain manager (optional)"
       status := .ok
-      expected := "elan (for installing pinned lean-toolchain)"
+      expected := "optional (Lakeport installs pinned Lean 4.35.0 directly)"
       found := ver
       path := some ep.toString
     }
@@ -301,12 +298,10 @@ private def checkCore (hostOs : String) (configExists : Bool) : IO (Array CheckI
     items := items.push {
       id := "core.elan"
       target := "core"
-      name := "elan toolchain manager"
-      status := if leanExists then .ok else .missing
-      expected := "elan (optional when pinned Lean 4.35.0 is cached)"
-      found := if leanExists then "not required (pinned Lean 4.35.0 active)" else "not installed"
-      remediation := if leanExists then none else some "lakeport setup --web"
-      autoFixable := !leanExists
+      name := "elan toolchain manager (optional)"
+      status := .ok
+      expected := "optional (not required when pinned Lean 4.35.0 is managed)"
+      found := if leanExists then "optional (not installed; pinned Lean 4.35.0 active)" else "optional (not installed; Lakeport manages Lean 4.35.0 directly)"
     }
 
   -- 3. Host C compiler
@@ -582,15 +577,29 @@ private def checkAndroid : IO (Array CheckItem) := do
     }
     let ndkDir := sdk / "ndk" / pinnedAndroidNdk
     let ndkOk ← ndkDir.pathExists
+    let platKey ← detectPlatformKey
+    let prebuilt ← Toolchain.resolveHostNdkPrebuilt platKey
+    let clangPinKey := (ndkDir / "toolchains/llvm/prebuilt" / prebuilt / "bin/clang").toString
+    let cfgPath ← Toolchain.resolveToolchainConfigPath
+    let hasNdkPins : Bool ← do
+      if !(← cfgPath.pathExists) then pure false
+      else
+        try
+          let j ← Toolchain.loadJson cfgPath
+          match j.getObjVal? "sha256" with
+          | .ok shaObj => pure (shaObj.getObjValAs? String clangPinKey).isOk
+          | .error _ => pure false
+        catch _ => pure false
     items := items.push {
       id := "android.ndk"
       target := "android"
       name := s!"Android NDK ({pinnedAndroidNdk})"
-      status := if ndkOk then .ok else .missing
-      expected := s!"ndk/{pinnedAndroidNdk}"
-      found := if ndkOk then pinnedAndroidNdk else "not installed"
+      status := if !ndkOk then .missing else if hasNdkPins then .ok else .missing
+      expected := s!"ndk/{pinnedAndroidNdk} (with verified lock sha256 pins in toolchain.json)"
+      found := if !ndkOk then "not installed" else if hasNdkPins then s!"{pinnedAndroidNdk} (pins verified)" else s!"{pinnedAndroidNdk} (missing sha256 pins in toolchain.json)"
       path := if ndkOk then some ndkDir.toString else none
-      remediation := if ndkOk then none else some s!"sdkmanager \"ndk;{pinnedAndroidNdk}\""
+      remediation := if ndkOk && hasNdkPins then none else some "lakeport setup --android"
+      autoFixable := true
     }
     let btDir := sdk / "build-tools" / pinnedAndroidBuildTools
     let aaptOk ← (btDir / "aapt2").pathExists
@@ -628,6 +637,23 @@ private def checkAndroid : IO (Array CheckItem) := do
       path := if adbOk then some adbPath.toString else none
       remediation := if adbOk then none else some "sdkmanager \"platform-tools\""
     }
+    let rtManifest := Toolchain.toolchainsDir / "runtime/manifest.json"
+    if ← rtManifest.pathExists then
+      try
+        let mj ← Toolchain.loadJson rtManifest
+        if (mj.getObjValAs? String "schema").toOption == some "lakeport.runtime-bundle/2" &&
+            !(← (Toolchain.toolchainsDir / "runtime/android").pathExists) then
+          items := items.push {
+            id := "android.runtime_bundle"
+            target := "android"
+            name := "Prebuilt Lakeport Android runtime"
+            status := .warn
+            expected := "lakeport.runtime-bundle/3 with android/<abi>/ archives"
+            found := "unsupported on lakeport.runtime-bundle/2 (lacks android/)"
+            path := some rtManifest.toString
+            remediation := some "Install a lakeport.runtime-bundle/3 bundle via `lakeport setup --web --android`"
+          }
+      catch _ => pure ()
   return items
 
 private def checkIos (hostOs : String) : IO (Array CheckItem) := do
