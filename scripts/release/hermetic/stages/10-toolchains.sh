@@ -46,7 +46,8 @@ mkdir -p "$STAGE_OUT/lean" "$STAGE_OUT/emsdk" "$STAGE_OUT/ndk" \
 LEAN_STRIP="$(lock_get "inputs.lean-toolchain.hosts.$TARGET.strip")"
 case "$TARGET" in
   win32-*)
-    run_clean /usr/bin/unzip -q "$LEAN_ARC" -d "$STAGE_DIR/tmp/lean-unpack" -x '*.ilean'
+    run_clean /usr/bin/unzip -q "$LEAN_ARC" -d "$STAGE_DIR/tmp/lean-unpack" \
+      -x '*.ilean' '*/src/lean/Lean/*' '*/src/lean/lake/*'
     mv "$STAGE_DIR/tmp/lean-unpack"/*/* "$STAGE_OUT/lean/"
     ;;
   *)
@@ -54,14 +55,18 @@ case "$TARGET" in
       --exclude='*.ilean' --exclude='*/src/lean/Lean' --exclude='*/src/lean/lake'
     ;;
 esac
-run_clean "$STAGE_OUT/lean/bin/lean" --version
+run_clean "$STAGE_OUT/lean/bin/lean${HERMETIC_EXE_EXT}" --version
 
 # 2. Extract emsdk 3.1.44 wasm-binaries (skip prebuilt cache/tests/docs and unused binaryen tools)
 case "$TARGET" in
   win32-*)
     run_clean /usr/bin/unzip -q "$EMSDK_ARC" -d "$STAGE_OUT/emsdk" \
       -x 'install/emscripten/test/*' 'install/emscripten/site/*' \
-         'install/emscripten/cache/*' 'install/emscripten/docs/*' 'install/emscripten/media/*'
+         'install/emscripten/cache/*' 'install/emscripten/docs/*' 'install/emscripten/media/*' \
+         'install/bin/llvm-dwp.exe' 'install/bin/wasm-fuzz-*.exe' \
+         'install/bin/wasm-shell.exe' 'install/bin/wasm-reduce.exe' \
+         'install/bin/wasm-merge.exe' 'install/bin/wasm-split.exe' \
+         'install/bin/wasm-ctor-eval.exe' 'install/bin/wasm2js.exe'
     ;;
   *)
     run_clean /usr/bin/tar -xjf "$EMSDK_ARC" -C "$STAGE_OUT/emsdk" \
@@ -82,7 +87,7 @@ mv "$STAGE_OUT/emsdk/install" "$STAGE_OUT/emsdk/upstream"
 
 # Verify emsdk clang sha256 against lock
 WANT_EM_CLANG="$(lock_get "inputs.emsdk.hosts.$TARGET.clang_sha256")"
-run_clean /usr/bin/python3 -I - "$STAGE_OUT/emsdk/upstream/bin/clang" "$WANT_EM_CLANG" <<'PY'
+run_clean "$HERMETIC_PYTHON" -I - "$STAGE_OUT/emsdk/upstream/bin/clang${HERMETIC_EXE_EXT}" "$WANT_EM_CLANG" <<'PY'
 import hashlib, pathlib, sys
 p = pathlib.Path(sys.argv[1]).resolve()
 want = sys.argv[2]
@@ -92,29 +97,35 @@ if got != want:
 print(f"10-toolchains: verified emsdk clang sha256={got}", flush=True)
 PY
 
-NODE_BIN=""
-for cand in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do
-  if [[ -x "$cand" ]]; then
-    NODE_BIN="$cand"
-    break
-  fi
-done
+NODE_BIN="${HERMETIC_NODE:-}"
 if [[ -z "$NODE_BIN" ]]; then
-  echo "10-toolchains: host node binary not found in /usr/bin, /usr/local/bin, /opt/homebrew/bin" >&2
+  for cand in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do
+    if [[ -x "$cand" ]]; then
+      NODE_BIN="$cand"
+      break
+    fi
+  done
+fi
+if [[ -z "$NODE_BIN" ]]; then
+  echo "10-toolchains: host node binary not found" >&2
   exit 1
 fi
 
+EM_LLVM_ROOT="$(_hermetic_to_native_path "$STAGE_OUT/emsdk/upstream/bin")"
+EM_BINARYEN_ROOT="$(_hermetic_to_native_path "$STAGE_OUT/emsdk/upstream")"
+EM_EMSCRIPTEN_ROOT="$(_hermetic_to_native_path "$STAGE_OUT/emsdk/upstream/emscripten")"
+EM_NODE_JS="$(_hermetic_to_native_path "$NODE_BIN")"
 cat > "$STAGE_OUT/emsdk/.emscripten" <<EOF
-LLVM_ROOT = '$STAGE_OUT/emsdk/upstream/bin'
-BINARYEN_ROOT = '$STAGE_OUT/emsdk/upstream'
-EMSCRIPTEN_ROOT = '$STAGE_OUT/emsdk/upstream/emscripten'
-NODE_JS = '$NODE_BIN'
+LLVM_ROOT = '$EM_LLVM_ROOT'
+BINARYEN_ROOT = '$EM_BINARYEN_ROOT'
+EMSCRIPTEN_ROOT = '$EM_EMSCRIPTEN_ROOT'
+NODE_JS = '$EM_NODE_JS'
 EOF
 
 # 3. Extract Android NDK r28c selectively (keep build/cmake, meta, source.properties,
 #    and only the arm64-v8a/x86_64 LLVM toolchain files needed by later stages).
 PREBUILT="$(lock_get "inputs.android-ndk.hosts.$TARGET.prebuilt")"
-run_clean /usr/bin/python3 -I - "$NDK_ARC" "$STAGE_OUT/ndk" "$PREBUILT" <<'PY'
+run_clean "$HERMETIC_PYTHON" -I - "$NDK_ARC" "$STAGE_OUT/ndk" "$PREBUILT" <<'PY'
 import os, pathlib, sys, zipfile
 
 zip_path = pathlib.Path(sys.argv[1])
@@ -167,12 +178,13 @@ def want_entry(rel: str) -> bool:
         name = sub[4:]
         if "/" in name:
             return False
-        if name in SKIP_BIN_NAMES:
+        stem = name[:-4] if name.endswith(".exe") else name
+        if name in SKIP_BIN_NAMES or stem in SKIP_BIN_NAMES:
             return False
         if name.startswith(("armv7a-", "i686-", "riscv64-")):
             return False
         # Keep only API 24 wrappers + core tools (skip other API levels' duplicate wrappers)
-        if "-linux-android" in name and not ("android24-" in name or name.endswith("-android-ld")):
+        if "-linux-android" in name and not ("android24-" in name or name.endswith("-android-ld") or name.endswith("-android-ld.exe")):
             return False
         return True
     if sub.startswith("lib/"):
@@ -239,7 +251,7 @@ print(f"10-toolchains: selectively extracted {extracted} NDK entries ({total_byt
 PY
 
 # Verify NDK source.properties and all 9 pinned tool hashes against lock
-run_clean /usr/bin/python3 -I - "$HERMETIC_LOCK_FILE" "$STAGE_OUT/ndk" "$TARGET" "$PREBUILT" <<'PY'
+run_clean "$HERMETIC_PYTHON" -I - "$HERMETIC_LOCK_FILE" "$STAGE_OUT/ndk" "$TARGET" "$PREBUILT" <<'PY'
 import hashlib, json, pathlib, sys
 
 lock = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -264,18 +276,22 @@ tools_bin = ndk_dir / "toolchains/llvm/prebuilt" / prebuilt / "bin"
 for tool_name, want_sha in ndk_cfg["hosts"][target]["tools"].items():
     if want_sha == "unmeasured":
         raise SystemExit(f"10-toolchains: refusing unmeasured NDK tool hash for {tool_name}")
-    tp = tools_bin / tool_name
+    if target.startswith("win32-"):
+        cands = [tools_bin / f"{tool_name}.exe", tools_bin / f"{tool_name}.cmd", tools_bin / tool_name]
+        tp = next((c for c in cands if c.exists()), cands[0])
+    else:
+        tp = tools_bin / tool_name
     if not tp.exists():
         raise SystemExit(f"10-toolchains: missing extracted NDK tool {tp}")
     got_sha = sha(tp)
     if got_sha != want_sha:
-        raise SystemExit(f"10-toolchains: NDK tool {tool_name} sha256 mismatch: got {got_sha}, want {want_sha}")
+        raise SystemExit(f"10-toolchains: NDK tool {tool_name} ({tp.name}) sha256 mismatch: got {got_sha}, want {want_sha}")
 
 print(f"10-toolchains: verified NDK source.properties + {len(ndk_cfg['hosts'][target]['tools'])} tool hashes", flush=True)
 PY
 
 # 4. Extract Android SDK build-tools 35.0.0 and platform android-35
-run_clean /usr/bin/python3 -I - "$BT_ARC" "$STAGE_OUT/android-sdk/build-tools/35.0.0" <<'PY'
+run_clean "$HERMETIC_PYTHON" -I - "$BT_ARC" "$STAGE_OUT/android-sdk/build-tools/35.0.0" <<'PY'
 import os, pathlib, sys, zipfile
 zp, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 with zipfile.ZipFile(zp) as zf:
@@ -299,7 +315,7 @@ with zipfile.ZipFile(zp) as zf:
             os.chmod(dst, perms if perms else 0o644)
 PY
 
-run_clean /usr/bin/python3 -I - "$PLAT_ARC" "$STAGE_OUT/android-sdk/platforms/android-35" <<'PY'
+run_clean "$HERMETIC_PYTHON" -I - "$PLAT_ARC" "$STAGE_OUT/android-sdk/platforms/android-35" <<'PY'
 import os, pathlib, sys, zipfile
 zp, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 # Extract only files needed for APK compilation/packaging (skip 10k+ javadoc/skin/templates if unneeded? Keep android.jar, data/, framework.aidl, build.prop, source.properties, sdk.properties, core-for-system-modules.jar, uiautomator.jar)
@@ -325,10 +341,20 @@ with zipfile.ZipFile(zp) as zf:
         os.chmod(dst, 0o644)
 PY
 
-test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/aapt2"
-test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/d8"
-test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/zipalign"
-test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/apksigner"
+case "$TARGET" in
+  win32-*)
+    test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/aapt2.exe"
+    test -f "$STAGE_OUT/android-sdk/build-tools/35.0.0/d8.bat"
+    test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/zipalign.exe"
+    test -f "$STAGE_OUT/android-sdk/build-tools/35.0.0/apksigner.bat"
+    ;;
+  *)
+    test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/aapt2"
+    test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/d8"
+    test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/zipalign"
+    test -x "$STAGE_OUT/android-sdk/build-tools/35.0.0/apksigner"
+    ;;
+esac
 test -f "$STAGE_OUT/android-sdk/platforms/android-35/android.jar"
 test -f "$STAGE_OUT/android-sdk/platforms/android-35/data/api-versions.xml"
 

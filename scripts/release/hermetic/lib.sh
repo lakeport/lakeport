@@ -8,8 +8,63 @@ if [[ "${_LAKEPORT_HERMETIC_LIB_LOADED:-0}" == "1" ]]; then
 fi
 _LAKEPORT_HERMETIC_LIB_LOADED=1
 
+# --- Cross-platform (Git Bash / MSYS2 & non-Linux) helpers ---
+_hermetic_is_win32() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+_hermetic_to_native_path() {
+  if _hermetic_is_win32 && command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+_hermetic_to_posix_path() {
+  if _hermetic_is_win32 && command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+_hermetic_detect_python() {
+  if [[ -n "${HERMETIC_PYTHON:-}" ]] && "$HERMETIC_PYTHON" -I -c 'import sys; assert sys.version_info >= (3, 8)' >/dev/null 2>&1; then
+    return 0
+  fi
+  local cand
+  for cand in /usr/bin/python3 "$(command -v python3 2>/dev/null || true)" "$(command -v python 2>/dev/null || true)" \
+              "/c/Program Files/Python313/python.exe" "/c/Program Files/Python312/python.exe" "/c/Program Files/Python311/python.exe"; do
+    [[ -n "$cand" && -x "$cand" ]] || continue
+    if "$cand" -I -c 'import sys; assert sys.version_info >= (3, 8)' >/dev/null 2>&1; then
+      HERMETIC_PYTHON="$cand"
+      export HERMETIC_PYTHON
+      return 0
+    fi
+  done
+  echo "hermetic: python >= 3.8 not found" >&2
+  return 1
+}
+_hermetic_detect_python
+
+_hermetic_append_path_dir() {
+  local cur="$1" dir="$2"
+  [[ -n "$dir" && -d "$dir" ]] || { printf '%s\n' "$cur"; return 0; }
+  case ":$cur:" in
+    *":$dir:"*) printf '%s\n' "$cur" ;;
+    *) printf '%s\n' "${cur:+$cur:}$dir" ;;
+  esac
+}
+# --- End cross-platform helpers ---
+
 _hermetic_canonicalize() {
-  /usr/bin/python3 -I -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$1"
+  local resolved
+  resolved="$("$HERMETIC_PYTHON" -I -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$(_hermetic_to_native_path "$1")")"
+  _hermetic_to_posix_path "$resolved"
 }
 
 _hermetic_assert_not_dev_shm() {
@@ -44,10 +99,50 @@ hermetic_init() {
   HERMETIC_ROOT="$(_hermetic_canonicalize "$lib_dir/../../..")"
   HERMETIC_LOCK_FILE="$HERMETIC_ROOT/packages/lakeport-cli/release-inputs.lock.json"
 
-  # Capture host-scoped paths (shared input cache and compile locks) BEFORE overriding HOME/XDG_CACHE_HOME.
+  # Capture host-scoped paths (shared input cache, compile locks, and host tool dirs) BEFORE overriding HOME/XDG_CACHE_HOME.
   local host_cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
   local raw_inputs="${INPUTS:-$host_cache_home/lakeport/release-inputs}"
   local raw_lock_dir="${LAKEPORT_LOCK_DIR:-${HERMETIC_HOST_LOCK_DIR:-$host_cache_home/lakeport/locks}}"
+
+  # Discover host tool paths once (needed on Windows/Git Bash where tools live outside /usr/bin)
+  HERMETIC_EXE_EXT=""
+  HERMETIC_CURL="${HERMETIC_CURL:-$(if [[ -x /usr/bin/curl ]]; then echo /usr/bin/curl; else command -v curl 2>/dev/null || echo /usr/bin/curl; fi)}"
+  HERMETIC_CMAKE="${HERMETIC_CMAKE:-$(if [[ -x /usr/bin/cmake ]]; then echo /usr/bin/cmake; else command -v cmake 2>/dev/null || true; fi)}"
+  HERMETIC_NINJA="${HERMETIC_NINJA:-$(command -v ninja 2>/dev/null || true)}"
+  HERMETIC_MAKE="${HERMETIC_MAKE:-$(if [[ -x /usr/bin/make ]]; then echo /usr/bin/make; else command -v make 2>/dev/null || true; fi)}"
+  if [[ -z "${HERMETIC_NODE:-}" ]]; then
+    local _ncand
+    for _ncand in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node "$(command -v node 2>/dev/null || true)" "/c/Program Files/nodejs/node.exe"; do
+      if [[ -n "$_ncand" && -x "$_ncand" ]]; then HERMETIC_NODE="$_ncand"; break; fi
+    done
+  fi
+  if _hermetic_is_win32; then
+    HERMETIC_EXE_EXT=".exe"
+    HERMETIC_WIN_SYSTEMROOT="${HERMETIC_WIN_SYSTEMROOT:-${SYSTEMROOT:-C:\\WINDOWS}}"
+    HERMETIC_WIN_WINDIR="${HERMETIC_WIN_WINDIR:-${WINDIR:-C:\\WINDOWS}}"
+    HERMETIC_WIN_COMSPEC="${HERMETIC_WIN_COMSPEC:-${COMSPEC:-C:\\WINDOWS\\system32\\cmd.exe}}"
+    HERMETIC_WIN_OS="${HERMETIC_WIN_OS:-${OS:-Windows_NT}}"
+    HERMETIC_WIN_PATHEXT="${HERMETIC_WIN_PATHEXT:-${PATHEXT:-.COM;.EXE;.BAT;.CMD}}"
+    HERMETIC_WIN_PROC_ARCH="${HERMETIC_WIN_PROC_ARCH:-${PROCESSOR_ARCHITECTURE:-AMD64}}"
+    HERMETIC_WIN_NUM_PROCS="${HERMETIC_WIN_NUM_PROCS:-${NUMBER_OF_PROCESSORS:-2}}"
+    if [[ -z "${HERMETIC_BASE_PATH:-}" ]]; then
+      local _bp="/ucrt64/bin:/usr/bin:/bin"
+      local _tool
+      for _tool in "$HERMETIC_PYTHON" "$HERMETIC_CURL" "$HERMETIC_CMAKE" "$HERMETIC_NINJA" "$HERMETIC_NODE"; do
+        [[ -n "$_tool" ]] && _bp="$(_hermetic_append_path_dir "$_bp" "$(dirname "$_tool")")"
+      done
+      if [[ -x "$host_cache_home/lakeport/host-prereqs/jdk-17/bin/java.exe" ]]; then
+        _bp="$(_hermetic_append_path_dir "$_bp" "$host_cache_home/lakeport/host-prereqs/jdk-17/bin")"
+      fi
+      _bp="$(_hermetic_append_path_dir "$_bp" "/c/WINDOWS/system32")"
+      _bp="$(_hermetic_append_path_dir "$_bp" "/c/WINDOWS")"
+      HERMETIC_BASE_PATH="$_bp"
+    fi
+    HERMETIC_BASE_PATH_WIN="$(cygpath -wp "$HERMETIC_BASE_PATH")"
+  else
+    HERMETIC_BASE_PATH="${HERMETIC_BASE_PATH:-/usr/bin:/bin}"
+    HERMETIC_BASE_PATH_WIN=""
+  fi
 
   _hermetic_assert_not_dev_shm "work" "$raw_work" || return $?
   _hermetic_assert_not_dev_shm "inputs" "$raw_inputs" || return $?
@@ -86,7 +181,11 @@ hermetic_init() {
 
   export WORK TARGET HERMETIC_ROOT HERMETIC_LOCK_FILE INPUTS HERMETIC_HOST_LOCK_DIR \
          HOME XDG_CACHE_HOME TMPDIR LANG LC_ALL SOURCE_DATE_EPOCH \
-         OFFLINE JOBS VERSION OUT HERMETIC_PINNED_PATH
+         OFFLINE JOBS VERSION OUT HERMETIC_PINNED_PATH \
+         HERMETIC_PYTHON HERMETIC_EXE_EXT HERMETIC_CURL HERMETIC_CMAKE HERMETIC_NINJA \
+         HERMETIC_MAKE HERMETIC_NODE HERMETIC_BASE_PATH HERMETIC_BASE_PATH_WIN \
+         HERMETIC_WIN_SYSTEMROOT HERMETIC_WIN_WINDIR HERMETIC_WIN_COMSPEC \
+         HERMETIC_WIN_OS HERMETIC_WIN_PATHEXT HERMETIC_WIN_PROC_ARCH HERMETIC_WIN_NUM_PROCS
 
   _STAGE_PENDING_INPUTS=()
   STAGE_NAME=""
@@ -101,7 +200,7 @@ lock_get() {
   fi
   local dotted="$1"
   local lock_file="${HERMETIC_LOCK_FILE:-$HERMETIC_ROOT/packages/lakeport-cli/release-inputs.lock.json}"
-  /usr/bin/python3 -I - "$lock_file" "$dotted" <<'PY'
+  "$HERMETIC_PYTHON" -I - "$lock_file" "$dotted" <<'PY'
 import json, sys
 
 lock_path, dotted = sys.argv[1], sys.argv[2]
@@ -171,7 +270,7 @@ fetch_input() {
   local lock_file="${HERMETIC_LOCK_FILE:-$HERMETIC_ROOT/packages/lakeport-cli/release-inputs.lock.json}"
 
   local meta
-  meta="$(/usr/bin/python3 -I - "$lock_file" "$input_id" "$host" <<'PY'
+  meta="$("$HERMETIC_PYTHON" -I - "$lock_file" "$input_id" "$host" <<'PY'
 import json, re, sys
 
 lock_path, input_id, host = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -240,7 +339,7 @@ PY
 
   if [[ -f "$cache_path" ]]; then
     local actual_sha actual_bytes
-    actual_sha="$(/usr/bin/python3 -I -c '
+    actual_sha="$("$HERMETIC_PYTHON" -I -c '
 import hashlib, os, sys
 p = sys.argv[1]
 h = hashlib.sha256()
@@ -269,17 +368,26 @@ print(h.hexdigest(), os.path.getsize(p))
 
   local tmp_file
   tmp_file="$(/usr/bin/mktemp "$TMPDIR/fetch-${sha:0:12}.XXXXXX")"
-  if ! /usr/bin/env -i \
-      HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" TMPDIR="$TMPDIR" \
-      PATH="/usr/bin:/bin" LANG="C" LC_ALL="C" \
-      /usr/bin/curl -sSfL --retry 3 --retry-delay 2 -o "$tmp_file" "$url"; then
+  local curl_env=(
+    HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" TMPDIR="$TMPDIR"
+    PATH="${HERMETIC_BASE_PATH:-/usr/bin:/bin}" LANG="C" LC_ALL="C"
+  )
+  if _hermetic_is_win32; then
+    curl_env+=(
+      SYSTEMROOT="$HERMETIC_WIN_SYSTEMROOT" WINDIR="$HERMETIC_WIN_WINDIR"
+      COMSPEC="$HERMETIC_WIN_COMSPEC" OS="$HERMETIC_WIN_OS"
+      TEMP="$(_hermetic_to_native_path "$TMPDIR")" TMP="$(_hermetic_to_native_path "$TMPDIR")"
+    )
+  fi
+  if ! /usr/bin/env -i "${curl_env[@]}" \
+      "${HERMETIC_CURL:-/usr/bin/curl}" -sSfL --retry 3 --retry-delay 2 -o "$tmp_file" "$url"; then
     rm -f "$tmp_file"
     echo "fetch_input: download failed for '$input_id' ($url)" >&2
     return 1
   fi
 
   local dl_check
-  dl_check="$(/usr/bin/python3 -I -c '
+  dl_check="$("$HERMETIC_PYTHON" -I -c '
 import hashlib, os, sys
 p = sys.argv[1]
 h = hashlib.sha256()
@@ -307,7 +415,7 @@ print(h.hexdigest(), os.path.getsize(p))
 }
 
 _stage_hash_paths() {
-  /usr/bin/python3 -I - "$WORK" "$HERMETIC_ROOT" "$INPUTS" "$@" <<'PY'
+  "$HERMETIC_PYTHON" -I - "$WORK" "$HERMETIC_ROOT" "$INPUTS" "$@" <<'PY'
 import hashlib, os, pathlib, sys
 
 work = pathlib.Path(sys.argv[1]).resolve()
@@ -394,7 +502,7 @@ stage_begin() {
   local existing_receipt="$STAGE_DIR/receipt.json"
   if [[ -f "$existing_receipt" ]]; then
     local skip_rc=0
-    /usr/bin/python3 -I - "$existing_receipt" "$WORK" "$HERMETIC_ROOT" "$INPUTS" "$TARGET" "$STAGE_OUT" \
+    "$HERMETIC_PYTHON" -I - "$existing_receipt" "$WORK" "$HERMETIC_ROOT" "$INPUTS" "$TARGET" "$STAGE_OUT" \
         "${#auto_inputs[@]}" "${auto_inputs[@]}" "${_STAGE_PENDING_INPUTS[@]}" <<'PY' || skip_rc=$?
 import hashlib, json, os, pathlib, sys
 
@@ -517,7 +625,7 @@ PY
   mkdir -p "$STAGE_OUT" "$STAGE_DIR/tmp"
   : > "$STAGE_DIR/.inputs.tsv"
   : > "$STAGE_DIR/.commands.jsonl"
-  /usr/bin/python3 -I - <<'PY' > "$STAGE_DIR/.started"
+  "$HERMETIC_PYTHON" -I - <<'PY' > "$STAGE_DIR/.started"
 import time
 print(f"{time.time():.6f} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
 PY
@@ -543,7 +651,7 @@ stage_out_of() {
     return 1
   fi
   local st
-  st="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$rec")"
+  st="$("$HERMETIC_PYTHON" -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$rec")"
   if [[ "$st" != "passed" ]]; then
     echo "stage_out_of: prerequisite stage '$dep' status is '$st' (expected 'passed')" >&2
     return 1
@@ -570,13 +678,30 @@ run_clean() {
     return 2
   fi
 
-  local clean_path="/usr/bin:/bin"
+  local clean_path="${HERMETIC_BASE_PATH:-/usr/bin:/bin}"
   if [[ -n "${HERMETIC_PINNED_PATH:-}" ]]; then
-    clean_path="${HERMETIC_PINNED_PATH}:/usr/bin:/bin"
+    clean_path="${HERMETIC_PINNED_PATH}:${clean_path}"
   fi
 
   if [[ -n "${STAGE_DIR:-}" && -f "$STAGE_DIR/.commands.jsonl" ]]; then
-    /usr/bin/python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$STAGE_DIR/.commands.jsonl"
+    "$HERMETIC_PYTHON" -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$STAGE_DIR/.commands.jsonl"
+  fi
+
+  local win_env=()
+  if _hermetic_is_win32; then
+    local win_tmp
+    win_tmp="$(_hermetic_to_native_path "$TMPDIR")"
+    win_env=(
+      SYSTEMROOT="$HERMETIC_WIN_SYSTEMROOT"
+      WINDIR="$HERMETIC_WIN_WINDIR"
+      COMSPEC="$HERMETIC_WIN_COMSPEC"
+      OS="$HERMETIC_WIN_OS"
+      PATHEXT="$HERMETIC_WIN_PATHEXT"
+      PROCESSOR_ARCHITECTURE="$HERMETIC_WIN_PROC_ARCH"
+      NUMBER_OF_PROCESSORS="$HERMETIC_WIN_NUM_PROCS"
+      TEMP="$win_tmp"
+      TMP="$win_tmp"
+    )
   fi
 
   /usr/bin/env -i \
@@ -587,6 +712,7 @@ run_clean() {
     LANG="C" \
     LC_ALL="C" \
     SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+    "${win_env[@]}" \
     "${extra_env[@]}" \
     "$@"
 }
@@ -617,16 +743,14 @@ with_compile_locks() {
       "$@"
     )
   else
-    local l1="$lock_dir/pure-compile.lockdir"
-    local l2="$lock_dir/lean-build.lockdir"
-    while ! mkdir "$l1" 2>/dev/null; do /bin/sleep 0.2; done
-    trap 'rmdir "$l2" "$l1" 2>/dev/null || true' EXIT
-    while ! mkdir "$l2" 2>/dev/null; do /bin/sleep 0.2; done
-    local rc=0
-    "$@" || rc=$?
-    rmdir "$l2" "$l1" 2>/dev/null || true
-    trap - EXIT
-    return "$rc"
+    (
+      l1="$lock_dir/pure-compile.lockdir"
+      l2="$lock_dir/lean-build.lockdir"
+      while ! mkdir "$l1" 2>/dev/null; do /bin/sleep 0.2; done
+      trap 'rmdir "$l2" "$l1" 2>/dev/null || true' EXIT
+      while ! mkdir "$l2" 2>/dev/null; do /bin/sleep 0.2; done
+      "$@"
+    )
   fi
 }
 
@@ -649,7 +773,7 @@ stage_end() {
     return 2
   fi
 
-  /usr/bin/python3 -I - "$STAGE_NAME" "$TARGET" "$STAGE_DIR" "$STAGE_OUT" "$status" "$reason" <<'PY'
+  "$HERMETIC_PYTHON" -I - "$STAGE_NAME" "$TARGET" "$STAGE_DIR" "$STAGE_OUT" "$status" "$reason" <<'PY'
 import hashlib, json, os, pathlib, subprocess, sys, time
 
 stage_name, target, stage_dir_s, stage_out_s, status, reason = sys.argv[1:7]
@@ -704,7 +828,15 @@ if stage_out.is_dir():
                 outputs_map[rel] = sha_file(fp)
 
 def tool_version(name: str, argv: list[str]) -> str:
-    env = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+    if os.name == "nt":
+        env = {
+            "PATH": os.environ.get("HERMETIC_BASE_PATH_WIN", os.environ.get("PATH", "")),
+            "SYSTEMROOT": os.environ.get("HERMETIC_WIN_SYSTEMROOT", os.environ.get("SYSTEMROOT", r"C:\WINDOWS")),
+            "LANG": "C",
+            "LC_ALL": "C",
+        }
+    else:
+        env = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
     try:
         r = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=5)
         out = (r.stdout or r.stderr or "").strip()
@@ -713,12 +845,14 @@ def tool_version(name: str, argv: list[str]) -> str:
         return f"absent ({type(e).__name__})"
 
 node_bin = next((p for p in ("/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node") if os.path.isfile(p) and os.access(p, os.X_OK)), "node")
+py_bin = sys.executable if os.name == "nt" else "python3"
 
 host_tools = {
     "cc": tool_version("cc", ["cc", "--version"]),
     "cmake": tool_version("cmake", ["cmake", "--version"]),
     "make": tool_version("make", ["make", "--version"]),
-    "python3": tool_version("python3", ["python3", "--version"]),
+    "ninja": tool_version("ninja", ["ninja", "--version"]),
+    "python3": tool_version("python3", [py_bin, "--version"]),
     "git": tool_version("git", ["git", "--version"]),
     "curl": tool_version("curl", ["curl", "--version"]),
     "tar": tool_version("tar", ["tar", "--version"]),

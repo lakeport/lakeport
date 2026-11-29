@@ -440,11 +440,21 @@ if command -v flock >/dev/null 2>&1; then
     exit "$rc"
   fi
 else
-  # Portable non-blocking mkdir-based lock for macOS / systems without flock
-  LOCK_SENTINEL="$LOCK_DIR/lakeport-cli-build.lockdir"
-  cleanup_lock() { rmdir "$LOCK_SENTINEL" 2>/dev/null || true; }
-  if ! mkdir "$LOCK_SENTINEL" 2>/dev/null; then
-    echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_SENTINEL)" >&2
+  # Portable non-blocking mkdir-based locks for macOS / Windows without flock
+  # (aligned with scripts/release/hermetic/lib.sh with_compile_locks).
+  LOCK_PURE_DIR="$LOCK_DIR/pure-compile.lockdir"
+  LOCK_BUILD_DIR="$LOCK_DIR/lean-build.lockdir"
+  cleanup_lock() {
+    rmdir "$LOCK_BUILD_DIR" 2>/dev/null || true
+    rmdir "$LOCK_PURE_DIR" 2>/dev/null || true
+  }
+  if ! mkdir "$LOCK_PURE_DIR" 2>/dev/null; then
+    echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_PURE_DIR)" >&2
+    exit 75
+  fi
+  if ! mkdir "$LOCK_BUILD_DIR" 2>/dev/null; then
+    rmdir "$LOCK_PURE_DIR" 2>/dev/null || true
+    echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_BUILD_DIR)" >&2
     exit 75
   fi
   trap cleanup_lock EXIT

@@ -50,7 +50,7 @@ done
 # Verify checked-in patches against the lockfile
 PATCH_DIR="$HERMETIC_ROOT/scripts/release/hermetic/patches"
 stage_input "$PATCH_DIR"
-/usr/bin/python3 -I - "$HERMETIC_LOCK_FILE" "$PATCH_DIR" <<'PY'
+"$HERMETIC_PYTHON" -I - "$HERMETIC_LOCK_FILE" "$PATCH_DIR" <<'PY'
 import hashlib, json, pathlib, sys
 lock = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 pdir = pathlib.Path(sys.argv[2])
@@ -66,7 +66,7 @@ for name, want in patches.items():
         raise SystemExit(f"00-fetch: patch hash mismatch for {name}: got {got}, want {want}")
 PY
 
-/usr/bin/python3 -I - "$MANIFEST_ROWS" "$STAGE_OUT/fetched-manifest.json" "$TARGET" <<'PY'
+"$HERMETIC_PYTHON" -I - "$MANIFEST_ROWS" "$STAGE_OUT/fetched-manifest.json" "$TARGET" <<'PY'
 import json, pathlib, sys
 rows_p, out_p, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
 entries = {}
