@@ -96,6 +96,11 @@ public final class NativeFrame {
         return (0..<document.pointee.node_count).compactMap { nodes[$0].map { NativeFrameNode(frame: self, node: $0) } }
     }
     public var animationsRunning: Bool { lp_native_frame_animations_running(pointer) }
+    public var currentUrl: String? {
+        guard let document = lp_native_frame_document(pointer),
+              let ptr = document.pointee.current_url else { return nil }
+        return String(cString: ptr)
+    }
     public var currentTitle: String? {
         guard let document = lp_native_frame_document(pointer),
               let ptr = document.pointee.current_title else { return nil }
@@ -154,6 +159,9 @@ public struct NativeFrameNode {
     public var tagKindRawValue: Int32 { node.pointee.style.tag_kind }
     public var backgroundARGB: UInt32 { node.pointee.visual.background_color }
     public var colorARGB: UInt32 { node.pointee.visual.color }
+    public var parent: NativeFrameNode? {
+        node.pointee.parent.map { NativeFrameNode(frame: frame, node: $0) }
+    }
     public var children: [NativeFrameNode] {
         guard let children = node.pointee.host_children else { return [] }
         return (0..<node.pointee.host_child_count).compactMap { index in

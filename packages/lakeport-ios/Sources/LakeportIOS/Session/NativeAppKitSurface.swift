@@ -1167,36 +1167,114 @@ public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTe
         updateDisplayClockActivity()
     }
 
+    private func normalizeKeyName(for event: NSEvent) -> String {
+        if let special = event.specialKey {
+            switch special {
+            case .upArrow: return "ArrowUp"
+            case .downArrow: return "ArrowDown"
+            case .leftArrow: return "ArrowLeft"
+            case .rightArrow: return "ArrowRight"
+            case .home: return "Home"
+            case .end: return "End"
+            case .pageUp: return "PageUp"
+            case .pageDown: return "PageDown"
+            case .delete, .deleteForward: return "Delete"
+            case .backspace: return "Backspace"
+            case .tab, .backTab: return "Tab"
+            case .enter, .carriageReturn, .newline: return "Enter"
+            default: break
+            }
+        }
+        let raw = event.charactersIgnoringModifiers ?? ""
+        switch raw {
+        case "\u{001B}": return "Escape"
+        case "\r", "\n", "\u{0003}": return "Enter"
+        case "\u{007F}", "\u{0008}": return "Backspace"
+        case "\t", "\u{0019}": return "Tab"
+        default: return raw
+        }
+    }
+
+    private func rootMostKeySubscriber(in frame: NativeFrame, eventKind: UInt32) -> NativeFrameNode? {
+        guard let root = frame.root else { return nil }
+        var queue: [NativeFrameNode] = [root]
+        var idx = 0
+        while idx < queue.count {
+            let cur = queue[idx]
+            idx += 1
+            if cur.enabled && cur.subscribes(to: eventKind) {
+                return cur
+            }
+            for child in cur.children {
+                queue.append(child)
+            }
+        }
+        return nil
+    }
+
+    private func resolveKeyTarget(in frame: NativeFrame, eventKind: UInt32) -> NativeFrameNode? {
+        if focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max) {
+            var cur = frame.node(focusedNodeId)
+            while let node = cur {
+                if node.enabled && node.subscribes(to: eventKind) {
+                    return node
+                }
+                cur = node.parent
+            }
+            return nil
+        }
+        return rootMostKeySubscriber(in: frame, eventKind: eventKind)
+    }
+
     public override func keyDown(with event: NSEvent) {
-        guard let active, focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max),
-              let node = active.bitmap.assets.frame.node(focusedNodeId), node.enabled else {
+        guard let active else {
             super.keyDown(with: event)
             return
         }
-        let key = event.charactersIgnoringModifiers ?? ""
+        let frame = active.bitmap.assets.frame
+        let key = normalizeKeyName(for: event)
+        let code = "Hardware\(event.keyCode)"
         let mods = nsModifiers(from: event.modifierFlags)
-        if node.subscribes(to: 5) {
-            _ = active.events.element(UInt32(focusedNodeId), .key(down: true, key: key, code: key, repeatKey: event.isARepeat, modifiers: mods))
+        var delivered = false
+        if let target = resolveKeyTarget(in: frame, eventKind: 5), target.id >= 0, target.id <= Int64(UInt32.max) {
+            delivered = active.events.element(UInt32(target.id), .key(down: true, key: key, code: code, repeatKey: event.isARepeat, modifiers: mods))
         }
-        if (key == " " || key == "\r") && node.kind == LP_LN_BUTTON.rawValue && node.subscribes(to: 0) {
-            _ = active.events.element(UInt32(focusedNodeId), .click)
-        } else if (key == "\r" || key == "\u{0003}") && node.isLink {
-            if node.subscribes(to: 0) {
+        if focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max),
+           let node = frame.node(focusedNodeId), node.enabled {
+            let raw = event.charactersIgnoringModifiers ?? ""
+            if (raw == " " || raw == "\r") && node.kind == LP_LN_BUTTON.rawValue && node.subscribes(to: 0) {
                 _ = active.events.element(UInt32(focusedNodeId), .click)
-            } else if let url = NativeBitmapPointer.safeExternalURL(for: node.attribute("href")) {
-                _ = NativeBitmapPointer.openExternalURL(url)
+                return
+            } else if (raw == "\r" || raw == "\u{0003}") && node.isLink {
+                if node.subscribes(to: 0) {
+                    _ = active.events.element(UInt32(focusedNodeId), .click)
+                    return
+                } else if let url = NativeBitmapPointer.safeExternalURL(for: node.attribute("href")) {
+                    _ = NativeBitmapPointer.openExternalURL(url)
+                    return
+                }
             }
+        }
+        if !delivered {
+            super.keyDown(with: event)
         }
     }
 
     public override func keyUp(with event: NSEvent) {
-        guard let active, focusedNodeId >= 0, focusedNodeId <= Int64(UInt32.max),
-              let node = active.bitmap.assets.frame.node(focusedNodeId), node.enabled, node.subscribes(to: 6) else {
+        guard let active else {
             super.keyUp(with: event)
             return
         }
-        let key = event.charactersIgnoringModifiers ?? ""
-        _ = active.events.element(UInt32(focusedNodeId), .key(down: false, key: key, code: key, repeatKey: false, modifiers: nsModifiers(from: event.modifierFlags)))
+        let frame = active.bitmap.assets.frame
+        guard let target = resolveKeyTarget(in: frame, eventKind: 6), target.id >= 0, target.id <= Int64(UInt32.max) else {
+            super.keyUp(with: event)
+            return
+        }
+        let key = normalizeKeyName(for: event)
+        let code = "Hardware\(event.keyCode)"
+        if !active.events.element(UInt32(target.id), .key(down: false, key: key, code: code, repeatKey: false, modifiers: nsModifiers(from: event.modifierFlags))) {
+            super.keyUp(with: event)
+        }
     }
 
     public override func mouseDown(with event: NSEvent) {

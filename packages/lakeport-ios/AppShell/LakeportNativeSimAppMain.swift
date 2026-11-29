@@ -31,12 +31,23 @@ private func lakeportLoadVerifiedAsset(bundleURL: URL, relativePath: String, exp
 
 @MainActor
 private final class LakeportNativeRootViewController: UIViewController {
+    private let launchUrl: String?
     private var config: NativeAppConfiguration?
     private var textProvider: NativeTextProvider?
     private var surface: NativeUIKitSurface?
     private var session: NativeRuntimeSession?
     private var errorLabel: UILabel?
     private var lastViewport: NativeViewport?
+
+    init(launchUrl: String? = nil) {
+        self.launchUrl = launchUrl
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -161,6 +172,7 @@ private final class LakeportNativeRootViewController: UIViewController {
             self.lastViewport = viewport
 
             try runtimeSession.start()
+            try runtimeSession.deliverInitialNavigateIfRouted(launchUrl: launchUrl)
         } catch {
             showFailure(String(describing: error))
         }
@@ -217,14 +229,29 @@ private final class LakeportNativeRootViewController: UIViewController {
 final class LakeportSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
+    private static func routeString(from url: URL) -> String {
+        let host = url.host ?? ""
+        let rawPath = url.path
+        var out: String
+        if !host.isEmpty {
+            out = "/" + host + rawPath
+        } else {
+            out = rawPath.isEmpty ? "/" : rawPath
+        }
+        if let q = url.query, !q.isEmpty { out += "?" + q }
+        if let f = url.fragment { out += "#" + f }
+        return out
+    }
+
     func scene(
         _ scene: UIScene,
         willConnectTo session: UISceneSession,
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        let launchUrl = connectionOptions.urlContexts.first.map { Self.routeString(from: $0.url) }
         let win = UIWindow(windowScene: windowScene)
-        win.rootViewController = LakeportNativeRootViewController()
+        win.rootViewController = LakeportNativeRootViewController(launchUrl: launchUrl)
         win.makeKeyAndVisible()
         self.window = win
     }

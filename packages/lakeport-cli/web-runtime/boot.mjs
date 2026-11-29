@@ -621,11 +621,13 @@ export class LakeportSession {
     return null;
   }
 
-  #makeRenderer(container) {
+  #makeRenderer(container, { staging = false } = {}) {
     const renderer = new DomRenderer(container, {
       document: this.document ?? container.ownerDocument ?? undefined,
       nativeViews: { get: viewType => this.#resolveNativeView(viewType) },
       ssgMode: Boolean(this.config.ssgOffline || this.config.ssgMode),
+      staging: Boolean(staging),
+      documentKeyPriority: () => (this._managesHistory ? 1 : 0),
       onPress: id => { if(this.renderer===renderer) return this.#safe(() => this.press(id)); },
       onElementEvent: (id, kind, data) => { if(this.renderer===renderer) return this.#safe(() => this.elementEvent(id, kind, data)); },
       onInput: (id, text) => { if(this.renderer === renderer && !this.terminal) return this.#safe(() => this.input(id, text)); },
@@ -1166,7 +1168,7 @@ export class LakeportSession {
     try {
       if(container){
         const staging=this.document.createElement(container.localName??'div');
-        stagedRenderer=this.#makeRenderer(staging);
+        stagedRenderer=this.#makeRenderer(staging, { staging: true });
         stagedRenderer.commit(buildMountCommit(candidate.mirror).applied);
       }
       if (draftSnapshot && draftSnapshot.entries.length > 0) {
@@ -2553,9 +2555,13 @@ export async function mount(options = {}) {
     const managesHistory = routed && cfg.manageHistory !== false &&
       (cfg.manageHistory === true || ![...activeSessions].some(s => s !== session && s._managesHistory));
     session._managesHistory = managesHistory;
-    if (routed && managesHistory) {
-      const initUrl = ssgRoute === null ? browserUrl() : ssgInitialUrl(ssgRoute, rawBrowserUrl());
-      if (initUrl && initUrl !== '/' && initUrl !== session.currentUrl()) {
+    if (routed) {
+      const initUrl = managesHistory
+        ? ((ssgRoute === null ? browserUrl() : ssgInitialUrl(ssgRoute, rawBrowserUrl())) || session.currentUrl() || '/')
+        : ((typeof cfg.initialUrl === 'string' && cfg.initialUrl)
+            ? cfg.initialUrl
+            : (ssgRoute !== null ? normalizeSsgPath(ssgRoute || '/') : (session.currentUrl() || '/')));
+      if (initUrl) {
         if (splitStartup?.loadingMode === 'progressive-deferred' &&
             splitStartup.routeRequiresDeferred?.(initUrl) &&
             !splitStartup.isDeferredLoaded?.()) {

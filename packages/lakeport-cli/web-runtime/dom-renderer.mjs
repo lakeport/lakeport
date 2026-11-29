@@ -26,6 +26,67 @@ const LONG_PRESS_MS = 280;
 const MOVE_SLOP_PX = 10;
 export const DRAG_SLOP_PX = 5;
 
+const activeRenderersByDoc = new WeakMap();
+const handledDocumentKeyEvents = new WeakSet();
+
+function registerDocumentRenderer(doc, renderer) {
+  if (!doc || typeof doc !== 'object') return;
+  let set = activeRenderersByDoc.get(doc);
+  if (!set) {
+    set = new Set();
+    activeRenderersByDoc.set(doc, set);
+  }
+  set.add(renderer);
+}
+
+function unregisterDocumentRenderer(doc, renderer) {
+  const set = doc && typeof doc === 'object' ? activeRenderersByDoc.get(doc) : null;
+  if (!set) return;
+  set.delete(renderer);
+  if (set.size === 0) activeRenderersByDoc.delete(doc);
+}
+
+function isEditableKeyTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const checkEl = el => {
+    if (!el || typeof el !== 'object') return false;
+    if (el.isContentEditable) return true;
+    const ce = el.getAttribute?.('contenteditable');
+    if (ce !== null && ce !== undefined && String(ce).toLowerCase() !== 'false') return true;
+    const tag = String(el.localName ?? el.tagName ?? '').toLowerCase();
+    return tag === 'input' || tag === 'textarea' || tag === 'select';
+  };
+  if (checkEl(target)) return true;
+  for (let cur = target.parentNode; cur && cur.nodeType === 1; cur = cur.parentNode) {
+    if (cur.isContentEditable) return true;
+    const ce = cur.getAttribute?.('contenteditable');
+    if (ce !== null && ce !== undefined && String(ce).toLowerCase() !== 'false') return true;
+  }
+  return false;
+}
+
+function keyEventAccepted(res) {
+  if (res === true) return true;
+  if (res && typeof res === 'object' && 'class' in res) {
+    return res.class === 'installed' && res.message?.header?.outcome !== 'noCommit';
+  }
+  return false;
+}
+
+function keyEventPayload(e) {
+  return {
+    key: String(e.key ?? ''),
+    code: String(e.code ?? ''),
+    repeat: Boolean(e.repeat),
+    modifiers: {
+      shift: Boolean(e.shiftKey),
+      control: Boolean(e.ctrlKey),
+      alt: Boolean(e.altKey),
+      meta: Boolean(e.metaKey),
+    },
+  };
+}
+
 export class NativeViewRegistry {
   #views = new Map();
 
@@ -183,8 +244,11 @@ export class DomRenderer {
   #pendingDialogs = [];
   #pendingSelects = [];
   #suppressMoveFocusEvents = false;
+  #staging = false;
+  #documentKeyPriority = null;
   constructor(container, { document = container?.ownerDocument ?? globalThis.document, onPress = () => {},
-    onInput = () => {}, onDrop = () => {}, onElementEvent = null, onCompositionEnd = null, onWarning = () => {}, nativeViews = null, ssgMode = false } = {}) {
+    onInput = () => {}, onDrop = () => {}, onElementEvent = null, onCompositionEnd = null, onWarning = () => {},
+    nativeViews = null, ssgMode = false, staging = false, documentKeyPriority = null } = {}) {
     if (!container) throw new TypeError('DomRenderer needs a container element');
     this.container = container;
     this.document = document;
@@ -198,6 +262,8 @@ export class DomRenderer {
     this.onWarning = onWarning;
     this.nativeViews = nativeViews;
     this.ssgMode = Boolean(ssgMode);
+    this.#staging = Boolean(staging);
+    this.#documentKeyPriority = typeof documentKeyPriority === 'function' ? documentKeyPriority : null;
     this.nodes = new Map();
     this.byDomId = new Map();
     this.identities = new WeakMap();
@@ -229,6 +295,7 @@ export class DomRenderer {
   }
 
   #unlisten() {
+    unregisterDocumentRenderer(this.document, this);
     for (const [target,type,listener] of this.#rootListeners) target.removeEventListener(type,listener);
     this.#rootListeners.length=0;
   }
@@ -236,7 +303,7 @@ export class DomRenderer {
   /** Bind a privately built tree to its final container before publication.
    * No native view is reconstructed here; its captured ownership moves intact. */
   rebindContainer(container) {
-    this.#unlisten(); this.container=container; this.#listen();
+    this.#unlisten(); this.#staging = false; this.container=container; this.#listen();
   }
 
   dispose() { this.#unlisten(); this.reset(); }
@@ -1652,11 +1719,17 @@ export class DomRenderer {
     }
   }
 
-  #emitElement(n, kind, data) {
-    if (this.nodes.get(n.id) !== n || !n.props.enabled || !n.props.events.includes(kind)) return false;
+  #emitElementResult(n, kind, data) {
+    if (this.nodes.get(n.id) !== n || !n.props.enabled || !n.props.events.includes(kind)) {
+      return { emitted: false, accepted: false };
+    }
     if (typeof this.onElementEvent !== 'function') throw new Error(`typed element event ${kind} has no host transport`);
-    this.onElementEvent(n.id, kind, data);
-    return true;
+    const result = this.onElementEvent(n.id, kind, data);
+    return { emitted: true, accepted: keyEventAccepted(result) };
+  }
+
+  #emitElement(n, kind, data) {
+    return this.#emitElementResult(n, kind, data).emitted;
   }
 
   #wireElement(n) {
@@ -1697,7 +1770,9 @@ export class DomRenderer {
       }
     });
     for (const [dom, kind] of [['keydown', 'keyDown'], ['keyup', 'keyUp']]) el.addEventListener(dom, e => {
-      this.#emitElement(n, kind, { key: String(e.key ?? ''), code: String(e.code ?? ''), repeat: Boolean(e.repeat), modifiers: modifiers(e) });
+      if (e.isComposing || e.defaultPrevented) return;
+      const { emitted } = this.#emitElementResult(n, kind, keyEventPayload(e));
+      if (emitted && e && typeof e === 'object') handledDocumentKeyEvents.add(e);
     });
     el.addEventListener('focus', () => {
       if (this.#suppressMoveFocusEvents) return;
@@ -2381,8 +2456,93 @@ export class DomRenderer {
     this.onDrop(payload, zone);
   }
 
+  #containsEventTarget(e) {
+    const c = this.container;
+    if (!c) return false;
+    const t = e?.target;
+    if (t && (t === c || c.contains?.(t))) return true;
+    if (typeof e?.composedPath === 'function') {
+      try {
+        if (e.composedPath().includes(c)) return true;
+      } catch { /* ignore synthetic events */ }
+    }
+    return false;
+  }
+
+  #rootMostKeySubscriber(kind) {
+    const roots = [];
+    for (const child of Array.from(this.container?.childNodes ?? [])) {
+      const n = this.identities.get(child);
+      if (n && this.nodes.get(n.id) === n && n.parentId === null) roots.push(n);
+    }
+    if (roots.length === 0) {
+      for (const n of this.nodes.values()) {
+        if (n.parentId === null || n.parentId === undefined) roots.push(n);
+      }
+    }
+    const queue = [...roots];
+    const seen = new Set();
+    for (let i = 0; i < queue.length; i++) {
+      const n = queue[i];
+      if (!n || seen.has(n.id)) continue;
+      seen.add(n.id);
+      if (n.kind === 'element' && n.props?.enabled && n.props.events?.includes(kind)) {
+        return n;
+      }
+      for (const cid of n.lpChildren ?? []) {
+        const child = this.nodes.get(cid);
+        if (child && !seen.has(child.id)) queue.push(child);
+      }
+    }
+    return null;
+  }
+
+  #documentKeyPriorityScore() {
+    try {
+      const p = this.#documentKeyPriority ? Number(this.#documentKeyPriority()) : 0;
+      return Number.isFinite(p) ? p : 0;
+    } catch { return 0; }
+  }
+
+  /**
+   * Document-level key fallback when no mounted Lakeport root contains `e.target`.
+   * Deterministic multi-session rule: among active non-staging renderers on the same
+   * document, prefer highest priority (the history-managing primary session, priority 1,
+   * before secondary sessions, priority 0) and break ties by mount order, selecting the
+   * first renderer with an enabled root-most subscriber (BFS from semantic roots).
+   */
+  #handleDocumentKey(kind, e) {
+    if (this.ssgMode || this.#staging) return;
+    if (!e || e.isComposing || e.defaultPrevented || handledDocumentKeyEvents.has(e)) return;
+    if (isEditableKeyTarget(e.target)) return;
+    const set = activeRenderersByDoc.get(this.document);
+    if (!set || !set.has(this)) return;
+    for (const r of set) {
+      if (r.#containsEventTarget(e)) return;
+    }
+    let owner = null;
+    let ownerSubscriber = null;
+    let ownerPriority = -Infinity;
+    for (const r of set) {
+      if (r.ssgMode || r.#staging) continue;
+      const prio = r.#documentKeyPriorityScore();
+      if (prio <= ownerPriority) continue;
+      const sub = r.#rootMostKeySubscriber(kind);
+      if (sub) {
+        owner = r;
+        ownerSubscriber = sub;
+        ownerPriority = prio;
+      }
+    }
+    if (owner !== this || !ownerSubscriber) return;
+    handledDocumentKeyEvents.add(e);
+    const { accepted } = this.#emitElementResult(ownerSubscriber, kind, keyEventPayload(e));
+    if (accepted) e.preventDefault?.();
+  }
+
   #listen() {
     const c = this.container;
+    if (!this.ssgMode && !this.#staging) registerDocumentRenderer(this.document, this);
     const listen=(target,type,listener)=>{
       target.addEventListener(type,listener);this.#rootListeners.push([target,type,listener]);
     };
@@ -2436,6 +2596,10 @@ export class DomRenderer {
       if (!e.metaKey && !e.ctrlKey && !e.altKey) this.#lastModality = 'keyboard';
       if (e.isComposing || e.defaultPrevented) return;
       if (e.key === 'Escape' && (this.drag || this.gesture)) { this.#cancelGesture(); this.#endDrag(); return; }
+      this.#handleDocumentKey('keyDown', e);
+    });
+    listen(this.document,'keyup', e => {
+      this.#handleDocumentKey('keyUp', e);
     });
   }
 
