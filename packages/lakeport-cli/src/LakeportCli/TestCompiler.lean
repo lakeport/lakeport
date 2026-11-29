@@ -12,6 +12,7 @@ import LakeportCli.LpTsx
 import LakeportCli.WasmNatLit
 import LakeportCli.WasmSplit
 import LakeportCli.Build
+import LakeportCli.CheckDaemon
 import LakeportCli.VerifyStage3b
 import LakeportCli.TestMcp
 import LakeportCli.TestPipeline
@@ -2955,6 +2956,237 @@ private def testSha256StatCacheAndPinTamper (workRoot : System.FilePath) : IO Un
     pure (containsSub e.toString "missing")
   assertCond missingPinDetected "checkPins fails closed when pinned file is deleted"
 
+private def testCheckSpeedInvalidationPrebuiltAndWarmProof (workRoot : System.FilePath) : IO Unit := do
+  -- 0. Skipped-gate transparency unit check
+  assertEq (CheckDaemon.computeSkippedGates true true false) #[] "default check skips no gates"
+  assertEq (CheckDaemon.formatSkippedGates #[]) "" "empty skipped gates formats empty"
+  let skFast := CheckDaemon.computeSkippedGates true true true
+  assertCond (skFast.contains "olean-proof-audit" && skFast.contains "reachability")
+    "--fast explicitly lists olean-proof-audit and reachability as skipped"
+  assertCond (containsSub (CheckDaemon.formatSkippedGates skFast) "skipped:")
+    "formatSkippedGates renders skipped: label"
+  let skNoPre := CheckDaemon.computeSkippedGates false false false
+  assertCond (skNoPre.contains "precheck" && skNoPre.contains "reachability")
+    "--no-precheck --no-reachability lists both skipped gates"
+
+  -- 1. Build a 4-module project with Shared -> Consumer -> App and Independent -> App
+  --    (so editing Shared must invalidate Shared, Consumer, App, Root but NOT Independent!)
+  let rootDir := workRoot / "check-speed-test"
+  removeDirIfExists rootDir
+  let proj := rootDir / "app1"
+  IO.FS.createDirAll (proj / "src")
+  IO.FS.writeFile (proj / "lakefile.toml") <|
+    "name = \"chktest\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n" ++
+    "[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\"]\n\n" ++
+    "[lakeport]\nentry = \"App\"\napp = \"App.app\"\ncss = \"src/app.css\"\noutDir = \"dist\"\n"
+  IO.FS.writeFile (proj / "src/app.css") ".card { display: flex; }\n"
+  let nonce ← Ffi.nowMs
+  IO.FS.writeFile (proj / "src/Shared.lean") <|
+    s!"namespace Shared\ndef version : Nat := {nonce}\nend Shared\n"
+  IO.FS.writeFile (proj / "src/Consumer.lean") <|
+    "import Shared\nnamespace Consumer\ndef label : String := \"v\" ++ toString Shared.version\nend Consumer\n"
+  IO.FS.writeFile (proj / "src/Independent.lean") <|
+    "namespace Independent\ndef title : String := \"Static\"\nend Independent\n"
+  IO.FS.writeFile (proj / "src/App.lp") <|
+    "import Consumer\nimport Independent\nimport LakeportStyle.App\nnamespace App\n" ++
+    "open LakeportStyle\nstructure State where\n  commit : Nat := 0\n  deriving DecidableEq, Inhabited\n" ++
+    "def view (_ : State) : StyledView Unit Unit :=\n" ++
+    "  <div class=\"card\"><span>{Independent.title ++ \":\" ++ Consumer.label}</span></div>\n" ++
+    "def app : StyledApp State Empty Unit Unit Empty where\n" ++
+    "  initial := fun _ => {}\n  view := view\n  handleEvent := fun _ _ _ => none\n" ++
+    "  edit := fun _ _ _ => none\n  message := fun _ msg => nomatch msg\n" ++
+    "  decodeNamed := fun _ _ => .error (.codec .badTag)\n  commandImage := fun _ cmd => nomatch cmd\n" ++
+    "  appCommit := fun s => s.commit\n  descriptor := \"chktest/1\"\nend App\n"
+
+  let getCachedFlag (br : Build.BuildResult) (modName : String) : IO Bool := do
+    let leanPhase := match br.reportJson.getObjVal? "phases" with
+      | .ok ps => (ps.getObjVal? "lean").toOption
+      | .error _ => none
+    let row := leanPhase.bind fun lp =>
+      (lp.getObjVal? "modules").toOption.bind fun ms =>
+        (ms.getObjVal? modName).toOption
+    match row.bind fun r => (r.getObjValAs? Bool "cached").toOption with
+    | some b => pure b
+    | none => throw <| IO.userError s!"missing cached flag for module {modName}"
+
+  let getBaseStagedFlag (br : Build.BuildResult) : IO Bool := do
+    let leanPhase := match br.reportJson.getObjVal? "phases" with
+      | .ok ps => (ps.getObjVal? "lean").toOption
+      | .error _ => none
+    pure (leanPhase.bind (fun lp => (lp.getObjValAs? Bool "runtime_base_staged").toOption) |>.getD true)
+
+  -- Cold check (emitC := false)
+  let coldRes ← match ← Build.checkProject proj "web" true true false with
+    | .ok br => pure br
+    | .error e => throw <| IO.userError s!"check-speed cold check failed: {e}"
+  assertEq (← getBaseStagedFlag coldRes) false "normal app skips 191MB oleanBase staging copy"
+
+  -- Warm no-op check: every module must be cached
+  let noopRes ← match ← Build.checkProject proj "web" true true false with
+    | .ok br => pure br
+    | .error e => throw <| IO.userError s!"check-speed noop check failed: {e}"
+  for m in #["Shared", "Consumer", "Independent", "App", "LakeportAppRoot"] do
+    assertEq (← getCachedFlag noopRes m) true s!"noop {m} cached"
+
+  -- Semantic edit to Shared.lean: Shared, Consumer, App, LakeportAppRoot recompile; Independent stays cached!
+  IO.FS.writeFile (proj / "src/Shared.lean") <|
+    s!"namespace Shared\ndef version : Nat := {nonce + 1}\nend Shared\n"
+  let semRes ← match ← Build.checkProject proj "web" true true false with
+    | .ok br => pure br
+    | .error e => throw <| IO.userError s!"check-speed semantic edit failed: {e}"
+  assertEq (← getCachedFlag semRes "Shared") false "edited Shared must recompile"
+  assertEq (← getCachedFlag semRes "Consumer") false "reverse dep Consumer must recompile"
+  assertEq (← getCachedFlag semRes "App") false "transitive reverse dep App must recompile"
+  assertEq (← getCachedFlag semRes "Independent") true "independent module Independent must remain cached"
+
+  -- Trailing comment-only edit to Shared.lean (does not shift DeclarationRanges):
+  -- only Shared recompiles; Consumer/App/Independent stay cached!
+  IO.FS.writeFile (proj / "src/Shared.lean") <|
+    s!"namespace Shared\ndef version : Nat := {nonce + 1}\nend Shared\n-- harmless trailing comment {nonce}\n"
+  let cmtRes ← match ← Build.checkProject proj "web" true true false with
+    | .ok br => pure br
+    | .error e => throw <| IO.userError s!"check-speed comment edit failed: {e}"
+  assertEq (← getCachedFlag cmtRes "Shared") false "comment-edited Shared must recompile"
+  assertEq (← getCachedFlag cmtRes "Consumer") true "Consumer stays cached when Shared.olean is byte-identical"
+  assertEq (← getCachedFlag cmtRes "Independent") true "Independent stays cached on Shared comment edit"
+  assertEq (← getCachedFlag cmtRes "App") true "App stays cached when Shared.olean is byte-identical"
+
+  -- 2. Warm daemon + proof failure test via `lakeport check --daemon` subprocess
+  let selfExe ← IO.appPath
+  if selfExe.fileName != some "lean" && selfExe.fileName != some "lean.exe" then
+    let stopFlag := rootDir / "daemon.stop"
+    let daemonChild ← IO.Process.spawn {
+      cmd := selfExe.toString
+      args := #["check", proj.toString, "--target", "web", "--daemon", "--stop-flag-file", stopFlag.toString]
+      stdin := .null
+      stdout := .null
+      stderr := .null
+    }
+    try
+      -- Wait up to 20s for daemon descriptor file to appear
+      let descPath := CheckDaemon.daemonDescriptorPath (← Project.resolvePath proj) "web"
+      let mut ready := false
+      for _ in [0:100] do
+        if ← descPath.pathExists then
+          ready := true
+          break
+        IO.sleep 200
+      assertCond ready "check daemon published descriptor file"
+
+      -- Clean query via warm daemon
+      let reqOk : CheckDaemon.CheckRequest := {
+        projectDir := proj, target := "web", precheck := true, runReachability := true, emitC := false
+      }
+      let respOk ← match ← CheckDaemon.tryQueryCheckDaemon reqOk with
+        | some r => pure r
+        | none => throw <| IO.userError "tryQueryCheckDaemon returned none for live daemon"
+      assertEq respOk.ok true "warm daemon clean check ok == true"
+      assertEq respOk.exitCode 0 "warm daemon clean check exitCode == 0"
+
+      -- Introduce a proof failure (`sorry`) into App.lp and verify warm mode STILL rejects it!
+      let origApp ← IO.FS.readFile (proj / "src/App.lp")
+      let sorryApp := origApp.replace "end App" "theorem broken_proof : (1 : Nat) = 2 := by sorry\nend App"
+      IO.FS.writeFile (proj / "src/App.lp") sorryApp
+      let respSorry ← match ← CheckDaemon.tryQueryCheckDaemon reqOk with
+        | some r => pure r
+        | none => throw <| IO.userError "tryQueryCheckDaemon returned none on sorry check"
+      assertEq respSorry.ok false "warm daemon must reject sorry proof failure"
+      assertEq respSorry.exitCode 1 "warm daemon sorry failure exitCode == 1"
+      let hasProofDiag := respSorry.diags.any fun d =>
+        d.code == "proof-admission" || containsSub d.message "sorry"
+      assertCond hasProofDiag "warm daemon reports proof-admission/sorry diagnostic"
+
+      -- Even in `--fast` incremental mode, `sorry` MUST still be rejected!
+      let respSorryFast ← match ← CheckDaemon.tryQueryCheckDaemon { reqOk with fastIncremental := true } with
+        | some r => pure r
+        | none => throw <| IO.userError "tryQueryCheckDaemon returned none on fast sorry check"
+      assertEq respSorryFast.ok false "warm daemon --fast must still reject sorry"
+
+      -- Restore clean App.lp and verify warm daemon recovers cleanly
+      IO.FS.writeFile (proj / "src/App.lp") origApp
+      let respRecov ← match ← CheckDaemon.tryQueryCheckDaemon reqOk with
+        | some r => pure r
+        | none => throw <| IO.userError "tryQueryCheckDaemon returned none on recovery check"
+      assertEq respRecov.ok true "warm daemon recovers after fixing proof failure"
+    finally
+      IO.FS.writeFile stopFlag "stop\n"
+      let mut exited := false
+      for _ in [0:40] do
+        if let some _ ← daemonChild.tryWait then
+          exited := true
+          break
+        IO.sleep 100
+      if !exited then
+        try daemonChild.kill catch _ => pure ()
+        let _ ← try daemonChild.wait catch _ => pure 0
+
+    -- 3. Prebuilt SDK olean cache hit + invalidation on source mutation (tested with isolated XDG_CACHE_HOME!)
+    let prebuiltCache := rootDir / "prebuilt-sdk-cache"
+    let isolatedXdg1 := rootDir / "xdg-prewarm"
+    let isolatedXdg2 := rootDir / "xdg-consume"
+    let taskDirStr := (← Toolchain.getTaskDir).toString
+    IO.FS.createDirAll isolatedXdg1
+    IO.FS.createDirAll isolatedXdg2
+    -- Prewarm `proj` into isolatedXdg1's shared cache (with --emit-c)
+    let rPre ← IO.Process.output {
+      cmd := selfExe.toString
+      args := #["check", proj.toString, "--target", "web", "--emit-c", "--no-daemon", "--no-reachability"]
+      env := #[("XDG_CACHE_HOME", some isolatedXdg1.toString), ("LAKEPORT_TASK_DIR", some taskDirStr)]
+    }
+    assertEq rPre.exitCode 0 s!"prebuilt cache prewarm exited 0 (stderr={rPre.stderr})"
+    let prewarmedDir := isolatedXdg1 / "lakeport/shared/olean-c-cache-v1"
+    let cpPre ← IO.Process.output { cmd := "cp", args := #["-a", prewarmedDir.toString, prebuiltCache.toString] }
+    assertEq cpPre.exitCode 0 "copied prewarmed cache to prebuiltCache"
+    -- Remove local `.lakeport` of `proj` so it is 100% cold, then check with `LAKEPORT_PREBUILT_SDK_CACHE_DIR`
+    removeDirIfExists (proj / ".lakeport")
+    let rHit ← IO.Process.output {
+      cmd := selfExe.toString
+      args := #["check", proj.toString, "--target", "web", "--no-daemon", "--no-reachability"]
+      env := #[
+        ("XDG_CACHE_HOME", some isolatedXdg2.toString),
+        ("LAKEPORT_TASK_DIR", some taskDirStr),
+        ("LAKEPORT_PREBUILT_SDK_CACHE_DIR", some prebuiltCache.toString)
+      ]
+    }
+    assertEq rHit.exitCode 0 s!"cold check with prebuilt cache exited 0 (stderr={rHit.stderr})"
+    -- Verify NO `lean ` compile lines ran (100% prebuilt cache hit!)
+    assertCond (!containsSub rHit.stdout "  lean ") s!"expected 0 lean compiles on prebuilt cache hit, got:\n{rHit.stdout}"
+    -- Now tamper with a source file (`Independent.lean`) and verify prebuilt cache is INVALIDATED and recompiled!
+    IO.FS.writeFile (proj / "src/Independent.lean") <|
+      "namespace Independent\ndef title : String := \"Mutated\"\nend Independent\n"
+    let rInv ← IO.Process.output {
+      cmd := selfExe.toString
+      args := #["check", proj.toString, "--target", "web", "--no-daemon", "--no-reachability"]
+      env := #[
+        ("XDG_CACHE_HOME", some isolatedXdg2.toString),
+        ("LAKEPORT_TASK_DIR", some taskDirStr),
+        ("LAKEPORT_PREBUILT_SDK_CACHE_DIR", some prebuiltCache.toString)
+      ]
+    }
+    assertEq rInv.exitCode 0 s!"mutated source check exited 0 (stderr={rInv.stderr})"
+    assertCond (containsSub rInv.stdout "  lean Independent")
+      s!"mutated source must invalidate prebuilt cache and recompile Independent, got:\n{rInv.stdout}"
+    -- Also verify tampering a prebuilt cache `.olean` fails validation and falls back cleanly to compiling!
+    removeDirIfExists (proj / ".lakeport")
+    removeDirIfExists (isolatedXdg2 / "lakeport/shared")
+    for e in (← prebuiltCache.readDir) do
+      if e.fileName.endsWith ".olean" then
+        IO.FS.writeFile e.path "corrupted-olean-bytes"
+    let rCorrupt ← IO.Process.output {
+      cmd := selfExe.toString
+      args := #["check", proj.toString, "--target", "web", "--no-daemon", "--no-reachability"]
+      env := #[
+        ("XDG_CACHE_HOME", some isolatedXdg2.toString),
+        ("LAKEPORT_TASK_DIR", some taskDirStr),
+        ("LAKEPORT_PREBUILT_SDK_CACHE_DIR", some prebuiltCache.toString)
+      ]
+    }
+    assertEq rCorrupt.exitCode 0 s!"corrupted prebuilt cache safely fell back to compile (stderr={rCorrupt.stderr})"
+    assertCond (containsSub rCorrupt.stdout "  lean Shared")
+      s!"corrupted prebuilt cache must be rejected and recompiled from source, got:\n{rCorrupt.stdout}"
+
+  removeDirIfExists rootDir
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -3009,6 +3241,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("project.plugin_web_staging", testPluginWebStaging workRoot),
     ("build.object_cache_inputs_and_tamper", testObjectCacheInputs workRoot),
     ("build.sha256_stat_cache_and_pin_tamper", testSha256StatCacheAndPinTamper workRoot),
+    ("build.check_speed_invalidation_prebuilt_and_warm_proof", testCheckSpeedInvalidationPrebuiltAndWarmProof workRoot),
     ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
     ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),

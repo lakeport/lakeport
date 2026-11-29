@@ -96,6 +96,7 @@ $Modules = @(
   "Build/NativeBuild",
   "Build",
   "Reachability",
+  "CheckDaemon",
   "Mcp/Protocol",
   "Mcp/Registry",
   "Mcp/Inspect",

@@ -13,6 +13,7 @@ import LakeportCli.LpTsx
 import LakeportCli.WasmNatLit
 import LakeportCli.Build
 import LakeportCli.Reachability
+import LakeportCli.CheckDaemon
 import LakeportCli.DevServer
 import LakeportCli.Mcp
 import LakeportCli.VerifyStage3b
@@ -29,9 +30,9 @@ def usageText : String :=
   "  lakeport upgrade [--version <v>] [--prefix <dir>] [--source <url-or-file>] [--dry-run]\n" ++
   "  lakeport rollback [--prefix <dir>] [--dry-run]\n" ++
   "  lakeport doctor [--target web|android|ios|desktop|all] [--fix] [--json] [--strict]\n" ++
-  "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--no-reachability]\n" ++
-  "                 [--fail-on-unused] [--include-deps] [--exclude-symbol SYM] [--exclude-module MOD]\n" ++
-  "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
+  "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--watch] [--daemon] [--no-daemon]\n" ++
+  "                 [--fast] [--emit-c] [--no-precheck] [--no-reachability] [--fail-on-unused] [--include-deps]\n" ++
+  "                 [--exclude-symbol SYM] [--exclude-module MOD] [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
   "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
   "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); local/dev-release optimization (debug/ad-hoc/unsigned unless --distribute)\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
@@ -110,12 +111,36 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
   let mut excludeModules : Array String := #[]
   let mut diagJson : Option String := none
   let mut reachJson : Option String := none
+  let mut watchMode := false
+  let mut daemonMode := false
+  let mut noDaemon := false
+  let mut fastIncremental := false
+  let mut emitC := false
+  let mut stopFlagFile : Option System.FilePath := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
     | "--help" :: _ | "-h" :: _ =>
       IO.println usageText
       return 0
+    | "--watch" :: tl | "-w" :: tl =>
+      watchMode := true
+      rest := tl
+    | "--daemon" :: tl =>
+      daemonMode := true
+      rest := tl
+    | "--no-daemon" :: tl =>
+      noDaemon := true
+      rest := tl
+    | "--fast" :: tl | "--incremental" :: tl =>
+      fastIncremental := true
+      rest := tl
+    | "--emit-c" :: tl =>
+      emitC := true
+      rest := tl
+    | "--stop-flag-file" :: v :: tl =>
+      stopFlagFile := some (System.FilePath.mk v)
+      rest := tl
     | "--no-precheck" :: tl =>
       precheck := false
       rest := tl
@@ -184,6 +209,9 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
         excludeModules := excludeModules.push (strDrop hd 17)
         runReachability := true
         rest := tl
+      else if hd.startsWith "--stop-flag-file=" then
+        stopFlagFile := some (System.FilePath.mk (strDrop hd 17))
+        rest := tl
       else if hd.startsWith "-" then
         IO.eprintln s!"lakeport check: unknown option '{hd}'"
         return 2
@@ -202,14 +230,44 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
     IO.eprintln "lakeport check: missing <project-dir>"
     return 2
   let projFp := System.FilePath.mk proj
-  let t0 ← Ffi.nowMs
+  let req : CheckDaemon.CheckRequest := {
+    projectDir := projFp
+    target
+    precheck
+    runReachability
+    failOnUnused
+    includeDeps
+    excludeSymbols
+    excludeModules
+    emitC
+    fastIncremental
+  }
+  if watchMode || daemonMode then
+    return ← CheckDaemon.runWatchOrDaemon req watchMode stopFlagFile
+
   let quietCheck := reachJson == some "-" || diagJson == some "-"
-  let res ← Build.checkProject projFp target precheck quietCheck
+
+  -- Reuse a live warm check daemon for `(projectRoot, target)` unless `--no-daemon` was specified.
+  if !noDaemon then
+    if let some dResp ← CheckDaemon.tryQueryCheckDaemon req then
+      if !quietCheck then
+        for ln in dResp.lines do
+          IO.println ln
+        (← IO.getStdout).flush
+      if let some rJson := dResp.reachabilityJson then
+        emitJsonFileOrStdout rJson reachJson
+      emitDiags dResp.diags diagJson
+      return dResp.exitCode
+
+  let skipped := CheckDaemon.computeSkippedGates precheck runReachability false
+  let skippedNote := CheckDaemon.formatSkippedGates skipped
+  let t0 ← Ffi.nowMs
+  let res ← Build.checkProject projFp target precheck quietCheck emitC
   match res with
   | .error (.buildFailed diags phase) =>
     emitDiags diags diagJson
     let errCount := (diags.filter (·.severity == "error")).size
-    IO.eprintln s!"lakeport check: FAILED in {phase} ({errCount} error(s))"
+    IO.eprintln s!"lakeport check: FAILED in {phase} ({errCount} error(s){skippedNote})"
     return 1
   | .error e =>
     IO.eprintln s!"lakeport: error: {e}"
@@ -246,10 +304,10 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
     emitDiags allDiags diagJson
     let t1 ← Ffi.nowMs
     if failOnUnused && unusedFound then
-      IO.eprintln s!"lakeport check: FAILED (--fail-on-unused: {br.order.size} modules{reachNote}, {fmtElapsed t0 t1})"
+      IO.eprintln s!"lakeport check: FAILED (--fail-on-unused: {br.order.size} modules{reachNote}, {fmtElapsed t0 t1}{skippedNote})"
       return 1
     if !quietCheck then
-      IO.println s!"lakeport check: ok ({br.order.size} modules{reachNote}, {fmtElapsed t0 t1})"
+      IO.println s!"lakeport check: ok ({br.order.size} modules{reachNote}, {fmtElapsed t0 t1}{skippedNote})"
     return 0
 
 private def runBuildCmd (args : List String) : IO UInt32 := do

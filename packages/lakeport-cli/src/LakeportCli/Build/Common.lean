@@ -281,6 +281,7 @@ structure PipelineState where
   command : String := "build"
   release : Bool := false
   distribute : Bool := false
+  emitC : Bool := true
   config : Config.ResolvedConfig
   pipeline : Pipeline.PipelineInstance
   dotDir : System.FilePath
@@ -318,6 +319,7 @@ structure PipelineState where
 def logLine (st : PipelineState) (msg : String) : IO Unit := do
   if !st.quiet then
     IO.println msg
+    (← IO.getStdout).flush
 
 def pushErr (st : PipelineState) (file : String) (line col : Nat) (msg : String) (code : String := "lakeport") : PipelineState :=
   { st with diags := st.diags.push { file, line, col, message := msg, code, severity := "error" } }
@@ -349,7 +351,8 @@ def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Opti
 
 def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bool) (requireEntry : Bool)
     (quiet : Bool := false) (command : String := "build") (release : Bool := false)
-    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false) :
+    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false)
+    (emitC : Bool := true) :
     IO (Except CliError PipelineState) := do
   let effRelease := release || distribute
   match ← Project.loadPackage projectDir with
@@ -375,6 +378,7 @@ def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bo
       command
       release := effRelease
       distribute
+      emitC
       config := pipeInst.config
       pipeline := pipeInst
       dotDir := dot

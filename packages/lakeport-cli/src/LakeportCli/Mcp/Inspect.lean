@@ -715,7 +715,7 @@ def runCompilationIssues (projectDir : System.FilePath) (target : String := "web
     return .error s!"invalid target '{target}' (expected web|android|ios|macos|linux|windows)"
   let absRoot ← Project.resolvePath projectDir
   let t0 ← Ffi.nowMs
-  let res ← Build.checkProject absRoot target precheck true
+  let res ← Build.checkProject absRoot target precheck true false
   let t1 ← Ffi.nowMs
   let elapsedMs := (t1 - t0).toNat
   match res with
