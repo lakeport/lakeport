@@ -182,13 +182,15 @@ def main() -> None:
         "",
         "Each cookbook page is also available offline via `lakeport docs <slug>`.",
         "",
-        *[f"- [{title}]({site_origin}/cookbook/{slug}.md) (`lakeport docs {slug}`): {desc}" for slug, title, desc in cookbook_entries],
+        *[f"- [{title}]({site_origin}/cookbook/{slug}.md) (`lakeport docs {slug}`): {desc}" for slug, title, desc in cookbook_entries
+          if (repo_root / "docs" / "cookbook" / f"{slug}.md").is_file()],
         "",
         "## API Reference",
         "",
         "Generated package API references are also indexed offline via `lakeport docs api <Name>`.",
         "",
-        *[f"- [{pkg}]({site_origin}/api/{pkg}.md) (`lakeport docs api {pkg}`): {desc}" for pkg, desc in api_packages],
+        *[f"- [{pkg}]({site_origin}/api/{pkg}.md) (`lakeport docs api {pkg}`): {desc}" for pkg, desc in api_packages
+          if (repo_root / "docs" / "api" / f"{pkg}.md").is_file()],
         "",
     ]
     published = 0

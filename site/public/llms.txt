@@ -48,13 +48,11 @@ Each cookbook page is also available offline via `lakeport docs <slug>`.
 - [Keyboard input and focus management](https://lakeport.dev/cookbook/keyboard-focus.md) (`lakeport docs keyboard-focus`): ViewApi.KeyData, Modifiers, FocusCommand, FocusState, RovingTabIndex, and FocusScope.
 - [Virtualized lists](https://lakeport.dev/cookbook/virtual-lists.md) (`lakeport docs virtual-lists`): Windowed rendering via LakeportStyle.VirtualWindow.virtualSlice and LakeportVirtual.VirtualListState.
 - [Routing and startup effects](https://lakeport.dev/cookbook/routing-startup.md) (`lakeport docs routing-startup`): LakeportRouter.UrlCodec, RouterState, decodeRouterNamed?, and current web startup navigate status.
-- [Command batch limits](https://lakeport.dev/cookbook/command-limits.md) (`lakeport docs command-limits`): Configuring Lakeport.Web.Session2.Profile and BatchBounds for multi-command steps.
 - [Test IDs and accessibility attributes](https://lakeport.dev/cookbook/test-ids-a11y.md) (`lakeport docs test-ids-a11y`): data-testid hooks and typed WAI-ARIA 1.2 attributes (role, tabIndex, aria-*) across targets.
 - [Stylesheets and .lpcss compilation](https://lakeport.dev/cookbook/lpcss.md) (`lakeport docs lpcss`): Compiling and inspecting binary .lpcss stylesheets with lakeport compile-lpcss and inspect-lpcss.
 - [Lean 4.35 String cheat sheet](https://lakeport.dev/cookbook/lean-string.md) (`lakeport docs lean-string`): Verified Lean 4.35 String, String.Slice, Char, Nat/Int parsing APIs and removed/deprecated names.
 - [Opt-in proofs](https://lakeport.dev/cookbook/proofs-opt-in.md) (`lakeport docs proofs-opt-in`): App code compiles and ships without proofs; how to opt in later and why laws erase to 0 bytes.
 - [Tactic recipes and proof troubleshooting](https://lakeport.dev/cookbook/tactic-recipes.md) (`lakeport docs tactic-recipes`): Compiled state-machine law proofs and fixes for split, rewrite, simp, omega, heartbeats, and termination.
-- [.lp elaboration errors](https://lakeport.dev/cookbook/lp-elaboration-errors.md) (`lakeport docs lp-elaboration-errors`): Fixing dotted-identifier, type-mismatch, and attribute diagnostics in .lp views.
 
 ## API Reference
 
@@ -64,7 +62,4 @@ Generated package API references are also indexed offline via `lakeport docs api
 - [LakeportJson](https://lakeport.dev/api/LakeportJson.md) (`lakeport docs api LakeportJson`): RFC 8259 JSON AST, lossless JsonNumber, parser, serializer, and ToJson/FromJson codecs.
 - [LakeportStyle](https://lakeport.dev/api/LakeportStyle.md) (`lakeport docs api LakeportStyle`): StyledApp, StyledView, Attrs, typed elements, ReactiveStyledApp, and VirtualWindow.
 - [LakeportRouter](https://lakeport.dev/api/LakeportRouter.md) (`lakeport docs api LakeportRouter`): UrlCodec, LawfulUrlCodec, RouterState, Protocol named messages, and RouterShell UI.
-- [LakeportVirtual](https://lakeport.dev/api/LakeportVirtual.md) (`lakeport docs api LakeportVirtual`): Fenwick-backed variable-height VirtualListState, VirtualGrid, sticky headers, and scroll anchoring.
-- [LakeportPrimitives](https://lakeport.dev/api/LakeportPrimitives.md) (`lakeport docs api LakeportPrimitives`): Headless accessible primitives: Slot, PortalStack, DismissableLayer, FocusScope, RovingFocus.
-- [LakeportCore](https://lakeport.dev/api/LakeportCore.md) (`lakeport docs api LakeportCore`): Core ViewApi element, event, accessibility, presentation, and layout types.
 - [LakeportWeb](https://lakeport.dev/api/LakeportWeb.md) (`lakeport docs api LakeportWeb`): Entry2 root, Session2.Profile, Wire2 framing, and runtime session protocol.
