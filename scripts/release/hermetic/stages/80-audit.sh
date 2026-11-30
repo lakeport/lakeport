@@ -194,7 +194,7 @@ for replay_stage in $REPLAY_STAGES_LIST; do
   echo "80-audit: replaying $replay_stage under strace -f -e trace=%file (streaming analyzer)..." >&2
 
   # Stream strace output directly into Python analyzer via FIFO (zero multi-GB log bloat on disk)
-  python3 -I - "$WORK" "$ORIG_HOME" "$replay_stage" "$STRACE_FIFO" "$SUMMARY_FILE" <<'PY' &
+  python3 -I - "$WORK" "$ORIG_HOME" "$replay_stage" "$STRACE_FIFO" "$SUMMARY_FILE" "$HERMETIC_ROOT" <<'PY' &
 import json, os, pathlib, pwd, re, sys
 
 work_real = os.path.realpath(os.path.abspath(sys.argv[1]))
@@ -202,6 +202,9 @@ orig_home_arg = sys.argv[2]
 stage_name = sys.argv[3]
 fifo_path = pathlib.Path(sys.argv[4])
 summary_path = pathlib.Path(sys.argv[5])
+# The source checkout is a declared pipeline input even when it lives under the tasks
+# prefix (e.g. a clean clone in a task dir). .lakeport/toolchain.json stays forbidden.
+repo_real = os.path.realpath(os.path.abspath(sys.argv[6])) if len(sys.argv) > 6 and sys.argv[6] else ""
 
 homes = set()
 try:
@@ -246,7 +249,7 @@ def check_forbidden(raw_path: str) -> str | None:
         if p.endswith("/.lakeport/toolchain.json"):
             return "forbidden:.lakeport/toolchain.json"
         for tp in tasks_prefixes:
-            if is_under(p, tp) and not is_under(p, work_real):
+            if is_under(p, tp) and not is_under(p, work_real) and not (repo_real and is_under(p, repo_real)):
                 return f"forbidden:tasks-outside-WORK ({tp})"
         for fp in forbidden_prefixes:
             if is_under(p, fp):
