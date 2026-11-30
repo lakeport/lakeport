@@ -26,6 +26,11 @@ DEVICE_CMD=""
 CI_MODE=0
 WEB_BUILD_MODE="release"
 EXPECTED_TEST_IDS="mobile-home-title,mobile-tab-bar,mobile-capability-1"
+# data-testid maps to platform identifiers (web data-testid, Android resource-id
+# "<appId>:id/<testid>", iOS/macOS accessibilityIdentifier, Windows UIA AutomationId).
+# GTK 4.14 exposes no AT-SPI accessible-id, so Linux asserts visible accessible
+# names instead and records linux/testid as unsupported (never a label fallback).
+EXPECTED_LINUX_NAMES="Welcome to Probe|Main tabs|Camera & Media"
 
 HTTP_SERVER_PID=""
 ANY_FAILED=0
@@ -494,13 +499,13 @@ PY
   esac
 
   if [ -n "$DEVICE_CMD" ] && [ "$CI_MODE" -eq 0 ]; then
-    _cmd="$DEVICE_CMD install $_apk && $DEVICE_CMD open dev.lakeport.probe && $DEVICE_CMD snapshot"
+    _cmd="$DEVICE_CMD install $_apk && $DEVICE_CMD open dev.lakeport.probe && $DEVICE_CMD snapshot --json"
     set +e
     {
       eval "$DEVICE_CMD install \"$_apk\""
       eval "$DEVICE_CMD open dev.lakeport.probe"
       sleep 3
-      eval "$DEVICE_CMD snapshot"
+      eval "$DEVICE_CMD snapshot --json"
     } >>"$_log" 2>&1
     _rc=$?
     set -e
@@ -619,13 +624,13 @@ probe_native_host() {
   } >"$_log" 2>&1
 
   if [ "$_t" = "ios" ] && [ -n "$DEVICE_CMD" ]; then
-    _cmd="$DEVICE_CMD install $_art && $DEVICE_CMD open dev.lakeport.probe && $DEVICE_CMD snapshot"
+    _cmd="$DEVICE_CMD install $_art && $DEVICE_CMD open dev.lakeport.probe && $DEVICE_CMD snapshot --json"
     set +e
     {
       eval "$DEVICE_CMD install \"$_art\""
       eval "$DEVICE_CMD open dev.lakeport.probe"
       sleep 3
-      eval "$DEVICE_CMD snapshot"
+      eval "$DEVICE_CMD snapshot --json"
     } >>"$_log" 2>&1
     _rc=$?
     set -e
@@ -656,8 +661,8 @@ PY
   if [ "$_t" = "linux" ] && command -v xvfb-run >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 \
       && [ -x /usr/libexec/at-spi-bus-launcher ] \
       && python3 -c "import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi" >/dev/null 2>&1; then
-    _ids_sp="$(printf '%s' "$EXPECTED_TEST_IDS" | tr ',' ' ')"
-    _cmd="dbus-run-session -- xvfb-run -a (at-spi-bus-launcher; $_art; linux-atspi-probe.py probe $_ids_sp)"
+    record_cell "linux" "testid" "unsupported" "0.000" "AT-SPI accessible-id" "" "$_art" "GTK 4.14 exposes no AT-SPI accessible-id (data-testid unsupported on Linux); probe asserts visible accessible names"
+    _cmd="dbus-run-session -- xvfb-run -a (at-spi-bus-launcher; $_art; linux-atspi-probe.py probe <visible names>)"
     set +e
     # shellcheck disable=SC2086
     timeout 120 dbus-run-session -- xvfb-run -a /bin/bash -c '
@@ -667,14 +672,14 @@ PY
       shift 2
       python3 "$@"; rc=$?
       kill $ap $bl 2>/dev/null; wait 2>/dev/null
-      exit $rc' _ "$_art" "$_log" "$SCRIPT_DIR/linux-atspi-probe.py" probe $_ids_sp >>"$_log" 2>&1
+      exit $rc' _ "$_art" "$_log" "$SCRIPT_DIR/linux-atspi-probe.py" probe "$EXPECTED_LINUX_NAMES" >>"$_log" 2>&1
     _rc=$?
     set -e
     _t1="$(now_ms)"
     _dur="$(elapsed_s "$_t0" "$_t1")"
     _line="$(grep '^matched:' "$_log" | tail -1)"
     if [ "$_rc" -eq 0 ]; then
-      record_cell "linux" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_art" "GTK app launched under Xvfb; AT-SPI matched all test IDs"
+      record_cell "linux" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_art" "GTK app launched under Xvfb; AT-SPI matched all expected visible accessible names"
     else
       record_cell "linux" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "AT-SPI probe: ${_line:-no result (exit $_rc)}"
     fi

@@ -137,7 +137,7 @@ function makeInspectExpression(testIds) {
     const found = {};
     const missing = [];
     for (const id of ids) {
-      const sel = '[data-testid="' + id + '"], #' + CSS.escape(id) + ', [aria-label="' + id + '"]';
+      const sel = '[data-testid="' + id + '"]';
       const el = document.querySelector(sel);
       if (el) {
         found[id] = {

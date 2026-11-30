@@ -794,7 +794,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "  { key := 2, label := \"Settings\", badge := none, active := s.router.root.route == .settings, onPress := .tab .settings }\n" ++
     "]\n\n" ++
     "def capabilityCard (c : NativeCapability) : KeyedView Event Unit :=\n" ++
-    "  <div key={c.id} id={s!\"mobile-capability-{c.id}\"} data-testid={s!\"mobile-capability-{c.id}\"} aria-label={s!\"mobile-capability-{c.id}\"} class=\"mobile-card flex items-center justify-between\">\n" ++
+    "  <div key={c.id} data-testid={s!\"mobile-capability-{c.id}\"} class=\"mobile-card flex items-center justify-between\">\n" ++
     "    <div class=\"flex flex-col gap-1\">\n" ++
     "      <span class=\"font-semibold text-slate-900\">{c.name}</span>\n" ++
     "      <span class=\"text-xs text-slate-500\">{c.plugin}</span>\n" ++
@@ -806,7 +806,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "  | .home =>\n" ++
     "    <section class=\"flex flex-col gap-4\">\n" ++
     "      <div class=\"mobile-card flex flex-col gap-3\">\n" ++
-    s!"        <h2 id=\"mobile-home-title\" data-testid=\"mobile-home-title\" aria-label=\"mobile-home-title\" class=\"text-lg font-bold text-slate-900\">Welcome to {title}</h2>\n" ++
+    s!"        <h2 data-testid=\"mobile-home-title\" class=\"text-lg font-bold text-slate-900\">Welcome to {title}</h2>\n" ++
     "        <p class=\"text-sm text-slate-600\">Safe-area aware mobile shell with verified navigation stack and native plugin bridge scaffold.</p>\n" ++
     "        <button class=\"touch-btn\" onClick={.openDetail 1}>Open Detail Screen</button>\n" ++
     "      </div>\n" ++
@@ -839,7 +839,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "    <main class=\"mobile-shell\">\n" ++
     "      <div class=\"safe-top\">{StackHeader \"" ++ title ++ "\" (routeUrl s.router.activeRoute) s.router.canGoBack \"Back\" .back}</div>\n" ++
     "      <div class=\"mobile-content\">{bodyView s}</div>\n" ++
-    "      <footer id=\"mobile-tab-bar\" data-testid=\"mobile-tab-bar\" role=\"navigation\" aria-label=\"mobile-tab-bar\" class=\"safe-bottom\">{NavTabs (bottomTabs s)}</footer>\n" ++
+    "      <footer data-testid=\"mobile-tab-bar\" role=\"navigation\" aria-label=\"Main tabs\" class=\"safe-bottom\">{NavTabs (bottomTabs s)}</footer>\n" ++
     "    </main>\n" ++
     "  </RouterShell>\n\n" ++
     "def app : StyledApp State Empty Event Unit Empty where\n" ++

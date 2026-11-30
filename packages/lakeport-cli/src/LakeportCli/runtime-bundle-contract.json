@@ -165,18 +165,17 @@
     "packages/lakeport-ios/AppShell",
     "packages/lakeport-desktop/linux",
     "packages/lakeport-desktop/macos",
-    "packages/lakeport-desktop/windows"
+    "packages/lakeport-desktop/windows",
+    "docs/api",
+    "docs/cookbook",
+    "site/content/docs"
   ],
   "sdk_tracked_files": [
     "packages/lakeport-desktop/linux/lp2_wire_native.c",
     "packages/lakeport-desktop/linux/lp2_wire_native.h",
     "packages/lakeport-ios/Package.swift"
   ],
-  "sdk_optional_tracked_dirs": [
-    "docs/api",
-    "docs/cookbook",
-    "site/content/docs"
-  ],
+  "sdk_optional_tracked_dirs": [],
   "sdk_tracked_excludes": [
     "docs/cookbook/fixtures/**",
     "**/test/**",
