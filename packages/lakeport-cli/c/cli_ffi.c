@@ -19,6 +19,11 @@
 #include <zlib.h>
 
 #ifdef _WIN32
+/* <lean/lean.h> includes <stdnoreturn.h> which defines `noreturn` as `_Noreturn`,
+ * breaking Windows SDK `__declspec(noreturn)` in <winnt.h> and <stdlib.h>. */
+#ifdef noreturn
+#undef noreturn
+#endif
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
 #endif
@@ -42,6 +47,8 @@
 #include <time.h>
 #define strncasecmp _strnicmp
 #define strcasecmp _stricmp
+#define strtok_r strtok_s
+#define strdup _strdup
 #else
 #include <arpa/inet.h>
 #include <ctype.h>
