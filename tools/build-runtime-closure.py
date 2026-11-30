@@ -19,7 +19,7 @@ p.add_argument('--out', default=str(_default_cache_home()/'lakeport/tasks/runtim
 p.add_argument('--cli-olean', help='fresh CLI olean directory containing WasmNatLit')
 p.add_argument('--olean-only', action='store_true', help='compile Lean modules for editor use without emitting runtime archives')
 p.add_argument('--root', action='append')
-a = p.parse_args(); repo = P(__file__).resolve().parents[1]; cfg = json.loads(P(a.config).read_text()); out = P(a.out).resolve()
+a = p.parse_args(); repo = P(__file__).resolve().parents[1]; cfg = json.loads(P(a.config).read_text(encoding='utf-8')); out = P(a.out).resolve()
 if out == P('/dev/shm') or P('/dev/shm') in out.parents: raise RuntimeError('runtime closure requires disk-backed task storage')
 out.mkdir(parents=True, exist_ok=True); (out/'tmp').mkdir(exist_ok=True)
 os.environ['TMPDIR'] = str(out/'tmp'); os.environ['EMCC_CORES'] = '1'
@@ -158,7 +158,7 @@ def visit(m):
             upstream_src = tc/'src/lean'/P(*m.split('.')).with_suffix('.lean')
             if not upstream_src.exists(): raise RuntimeError('missing upstream source inventory '+m)
             upstream[_pstr(upstream_src)] = sha(upstream_src)
-            text = upstream_src.read_text()
+            text = upstream_src.read_text(encoding='utf-8')
             # Installed upstream sources are audited as well as their oleans.
             text = re.sub(r'/\-.*?\-/', '', text, flags=re.S)
             for line in text.splitlines():
@@ -169,7 +169,7 @@ def visit(m):
             return
         raise RuntimeError('no actual repository source: '+m)
     if m in visiting: raise RuntimeError('import cycle '+m)
-    visiting.add(m); src = mods[m]; text = src.read_text(); snapshots[m] = sha(src)
+    visiting.add(m); src = mods[m]; text = src.read_text(encoding='utf-8'); snapshots[m] = sha(src)
     # Lean nested comments are removed before recognizing header import commands.
     text = re.sub(r'--[^\n]*', '', text); depth=0; i=0; clean=''
     while i < len(text):
@@ -222,11 +222,11 @@ if node_dir.is_dir():
 for d in ('lib','c','w32','obj','native/obj/plain','archives'): (out/d).mkdir(parents=True,exist_ok=True)
 receipt=out/'receipt.json'
 progress=out/'progress.json'
-previous = json.loads((receipt if receipt.exists() else progress).read_text()) if receipt.exists() or progress.exists() else {}
+previous = json.loads((receipt if receipt.exists() else progress).read_text(encoding='utf-8')) if receipt.exists() or progress.exists() else {}
 previous_rows = {r['module']:r for r in previous.get('modules',[])}
 if receipt.exists(): receipt.unlink()
-runner=out/'Lower.lean'; runner.write_text('import LakeportCli.WasmNatLit\ndef main (args : List String) : IO Unit := do\n  match args with\n  | [i, o] => let _ ← LakeportCli.WasmNatLit.lowerFile i o; pure ()\n  | _ => throw (IO.userError "input output required")\n')
-flags_raw = (P(cfg['webrtDir'])/'build/init/cflags.txt').read_text().replace('/dev/shm/lakeport-web-runtime', _pstr(cfg['webrtDir'])).replace('\\', '/')
+runner=out/'Lower.lean'; runner.write_text('import LakeportCli.WasmNatLit\ndef main (args : List String) : IO Unit := do\n  match args with\n  | [i, o] => let _ ← LakeportCli.WasmNatLit.lowerFile i o; pure ()\n  | _ => throw (IO.userError "input output required")\n', encoding='utf-8')
+flags_raw = (P(cfg['webrtDir'])/'build/init/cflags.txt').read_text(encoding='utf-8').replace('/dev/shm/lakeport-web-runtime', _pstr(cfg['webrtDir'])).replace('\\', '/')
 flags = shlex.split(flags_raw)
 if sys.platform == 'darwin':
     lean_shared = tc/'lib/lean/libleanshared.dylib'
@@ -267,7 +267,7 @@ for m in order:
         run(['cc','-O2','-fPIC','-I'+str(tc/'include'),'-c',c,'-o',native])
     if sha(src)!=snapshots[m]: raise RuntimeError('source changed during build: '+m)
     rows.append(dict(module=m,dependency_sha256=dep_keys[m],source=_pstr(src),source_sha256=snapshots[m],imports=imports[m],artifacts={_pstr(f):sha(f) for f in outputs}))
-    progress.write_text(json.dumps(dict(modules=rows,tools_sha256=tool_hashes),indent=2)+'\n')
+    progress.write_text(json.dumps(dict(modules=rows,tools_sha256=tool_hashes),indent=2)+'\n', encoding='utf-8')
 for f,h in tool_hashes.items():
     if sha(f)!=h: raise RuntimeError('build tool changed: '+f)
 for m,h in snapshots.items():
@@ -293,5 +293,5 @@ if not IS_WIN:
     archives_list.append(native)
 old_arch_cfg = cfg.get('closureArchive')
 old_archive = dict(path=old_arch_cfg, sha256=sha(old_arch_cfg)) if old_arch_cfg and P(old_arch_cfg).is_file() else None
-receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=old_archive,archives={_pstr(f):sha(f) for f in archives_list},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n')
+receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=old_archive,archives={_pstr(f):sha(f) for f in archives_list},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n', encoding='utf-8')
 print('ACCEPTED '+str(receipt))

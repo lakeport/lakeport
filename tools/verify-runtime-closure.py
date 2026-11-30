@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reject changed sources, dependencies or artifact bytes in a closure receipt."""
 import hashlib, json, pathlib, sys
-p=pathlib.Path; r=json.loads(p(sys.argv[1]).read_text())
+p=pathlib.Path; r=json.loads(p(sys.argv[1]).read_text(encoding='utf-8'))
 def check(path,want):
     got=hashlib.sha256(p(path).read_bytes()).hexdigest()
     if got!=want: raise SystemExit('SHA256 mismatch: '+path)
