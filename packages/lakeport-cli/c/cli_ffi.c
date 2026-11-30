@@ -1594,14 +1594,25 @@ LEAN_EXPORT lean_obj_res lp_zip_build_apk(b_lean_obj_arg base_path_obj, b_lean_o
         const char *ename = (const char *)(base_buf + p + 46);
         p += 46u + name_len + extra_len + comm_len;
 
+        /* Normalize any Windows backslash separators emitted by aapt2.exe into ZIP-spec '/' */
+        char *ncopy = (char *)malloc((size_t)name_len + 1);
+        if (!ncopy) goto zip_fail;
+        for (uint16_t j = 0; j < name_len; j++) {
+            ncopy[j] = (ename[j] == '\\') ? '/' : ename[j];
+        }
+        ncopy[name_len] = '\0';
+
         bool overridden = false;
         for (size_t k = 0; k < n_extras; k++) {
-            if (strlen(extras[k].entry_name) == name_len && memcmp(extras[k].entry_name, ename, name_len) == 0) {
+            if (strlen(extras[k].entry_name) == name_len && memcmp(extras[k].entry_name, ncopy, name_len) == 0) {
                 overridden = true;
                 break;
             }
         }
-        if (overridden) continue;
+        if (overridden) {
+            free(ncopy);
+            continue;
+        }
 
         size_t data_off = (size_t)lh_off + 30u + rd16(base_buf + lh_off + 26) + rd16(base_buf + lh_off + 28);
         uint8_t lh[30];
@@ -1617,17 +1628,12 @@ LEAN_EXPORT lean_obj_res lp_zip_build_apk(b_lean_obj_arg base_path_obj, b_lean_o
         wr16(lh + 26, name_len);
         wr16(lh + 28, 0);
 
-        if (cur_off + 30u + name_len + (uint64_t)comp_sz >= UINT32_MAX) goto zip_fail;
+        if (cur_off + 30u + name_len + (uint64_t)comp_sz >= UINT32_MAX) { free(ncopy); goto zip_fail; }
         uint32_t new_lh = (uint32_t)cur_off;
-        if (fwrite(lh, 1, 30, out) != 30) goto zip_fail;
-        if (fwrite(ename, 1, name_len, out) != name_len) goto zip_fail;
-        if (comp_sz > 0) if (fwrite(base_buf + data_off, 1, comp_sz, out) != comp_sz) goto zip_fail;
+        if (fwrite(lh, 1, 30, out) != 30) { free(ncopy); goto zip_fail; }
+        if (fwrite(ncopy, 1, name_len, out) != name_len) { free(ncopy); goto zip_fail; }
+        if (comp_sz > 0) if (fwrite(base_buf + data_off, 1, comp_sz, out) != comp_sz) { free(ncopy); goto zip_fail; }
         cur_off += 30u + name_len + (uint64_t)comp_sz;
-
-        char *ncopy = (char *)malloc((size_t)name_len + 1);
-        if (!ncopy) goto zip_fail;
-        memcpy(ncopy, ename, name_len);
-        ncopy[name_len] = '\0';
         recs[n_recs++] = (zip_cd_rec){
             .name = ncopy, .ver_made = ver_made, .ver_need = ver_need, .gp_flags = gp_flags,
             .method = method, .mod_time = mod_time, .mod_date = mod_date, .crc = crc,
