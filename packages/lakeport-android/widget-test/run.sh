@@ -10,10 +10,11 @@ df -h "$TASK"
 rm -rf "$TASK/source/java" "$TASK/source/test" "$TASK/native-source"
 cp -a "$REPO/packages/lakeport-android/java" "$TASK/source/"
 cp -a "$HERE/src" "$TASK/source/test"
-mkdir -p "$TASK/source/test/dev/lakeport/runtime"
-for name in MirrorFixture PresentationFixture CompleteElementTest; do
+mkdir -p "$TASK/source/test/dev/lakeport/runtime/ui"
+for name in MirrorFixture PresentationFixture CompleteElementTest MirrorNodeTestHelper; do
  cp "$REPO/packages/lakeport-android/test/dev/lakeport/runtime/$name.java" "$TASK/source/test/dev/lakeport/runtime/"
 done
+cp "$REPO/packages/lakeport-android/test/dev/lakeport/runtime/ui/TestIdA11yTest.java" "$TASK/source/test/dev/lakeport/runtime/ui/"
 find "$TASK/source" -type f -print0 | sort -z | xargs -0 sha256sum > "$TASK/java-inputs.sha256"
 if [ ! -x "$TASK/apache-maven-3.9.9/bin/mvn" ]; then
  curl -fsSL https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.tar.gz -o "$TASK/maven.tgz"

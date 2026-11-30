@@ -257,4 +257,87 @@ public final class HmrA11yFixture {
         rec.payload = pair(routerContainerProps(url, canGoBack, title), CompleteElementTest.ctor(5, 0, unit()));
         installRecord(session, rec);
     }
+
+    private static Wire2.Term a11yTerm(Integer roleTag, String ariaLabel) {
+        if (roleTag == null && ariaLabel == null) return none();
+        Wire2.Term[] f = new Wire2.Term[17];
+        java.util.Arrays.fill(f, none());
+        if (roleTag != null) f[1] = some(nat(roleTag));
+        if (ariaLabel != null) f[3] = some(string(ariaLabel));
+        return some(CompleteElementTest.record(f));
+    }
+
+    private static Wire2.Term containerWithTestIdProps(int tag, String cls, String label, String testId, Integer roleTag, String ariaLabel) {
+        Wire2.Term emptySeq = CompleteElementTest.ctor(1, 0, unit());
+        Wire2.Term dataAttrs = (testId == null || testId.isEmpty())
+                ? emptySeq
+                : CompleteElementTest.ctor(1, 1, pair(string("testid"), string(testId)));
+        return CompleteElementTest.ctor(4, 0, CompleteElementTest.record(
+                CompleteElementTest.ctor(3, 0, nat(tag)),
+                string(label == null ? "" : label),
+                bool(true),
+                emptySeq,
+                none(),
+                none(),
+                CompleteElementTest.record(string(cls == null ? "" : cls), emptySeq, dataAttrs),
+                none(),
+                none(),
+                a11yTerm(roleTag, ariaLabel)));
+    }
+
+    private static Wire2.Term textWithTestIdProps(int textTag, String value, String testId, String ariaLabel) {
+        Wire2.Term emptySeq = CompleteElementTest.ctor(1, 0, unit());
+        Wire2.Term dataAttrs = (testId == null || testId.isEmpty())
+                ? emptySeq
+                : CompleteElementTest.ctor(1, 1, pair(string("testid"), string(testId)));
+        return CompleteElementTest.ctor(4, 0, CompleteElementTest.record(
+                CompleteElementTest.ctor(3, 6, pair(nat(textTag), string(value))),
+                string(""),
+                bool(false),
+                emptySeq,
+                none(),
+                none(),
+                CompleteElementTest.record(string(""), emptySeq, dataAttrs),
+                none(),
+                none(),
+                a11yTerm(null, ariaLabel)));
+    }
+
+    /** Creates <main><h2 data-testid="mobile-home-title">Welcome to Probe</h2><div data-testid="mobile-capability-1" class="scroller"><div class="content"/></div><footer data-testid="mobile-tab-bar" role="navigation" aria-label="Main tabs"/></main>. */
+    public static void createTestIdProbeTree(LakeportSession session) {
+        createContainer(session, 1, 4, "", true); // <main>
+
+        Wire2.RawRecord h2 = new Wire2.RawRecord(0x261a, new long[]{2}, new String[0]);
+        h2.payload = containerWithTestIdProps(9, "", "", "mobile-home-title", null, null);
+        installRecord(session, h2);
+        createTextElement(session, 3, "Welcome to Probe");
+
+        Wire2.RawRecord card = new Wire2.RawRecord(0x261a, new long[]{4}, new String[0]);
+        card.payload = containerWithTestIdProps(0, "scroller", "", "mobile-capability-1", null, null);
+        installRecord(session, card);
+        Wire2.RawRecord content = new Wire2.RawRecord(0x261a, new long[]{5}, new String[0]);
+        content.payload = containerWithTestIdProps(0, "content", "", null, null, null);
+        installRecord(session, content);
+
+        Wire2.RawRecord footer = new Wire2.RawRecord(0x261a, new long[]{6}, new String[0]);
+        footer.payload = containerWithTestIdProps(2, "", "Main tabs", "mobile-tab-bar", 5, "Main tabs");
+        installRecord(session, footer);
+
+        Wire2.RawRecord labelledText = new Wire2.RawRecord(0x261a, new long[]{7}, new String[0]);
+        labelledText.payload = textWithTestIdProps(0, "Badge", "badge-text", "Unread badge");
+        installRecord(session, labelledText);
+
+        place(session, 2, 1, 0);
+        place(session, 3, 2, 0);
+        place(session, 4, 1, 1);
+        place(session, 5, 4, 0);
+        place(session, 6, 1, 2);
+        place(session, 7, 1, 3);
+    }
+
+    public static void clearTextAriaLabel(LakeportSession session, long id, String value, String testId) {
+        Wire2.RawRecord rec = new Wire2.RawRecord(0x261b, new long[]{id}, new String[0]);
+        rec.payload = pair(textWithTestIdProps(0, value, testId, null), CompleteElementTest.ctor(5, 0, unit()));
+        installRecord(session, rec);
+    }
 }

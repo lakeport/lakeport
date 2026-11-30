@@ -882,4 +882,104 @@ public class HmrAndA11yWidgetTest {
         assertFalse("finished composing span clears HmrClient.isEditTextComposing", HmrClient.isEditTextComposing(edit));
         ac.destroy();
     }
+
+    @Test
+    public void testIdMapsToResourceIdNeverContentDescAndDeduplicatesScrollWrappers() throws Exception {
+        // Also execute TestIdA11yTest under Robolectric's real AccessibilityNodeInfo implementation.
+        TestIdA11yTest.main(new String[]{"--require-node-info"});
+
+        ActivityController<Activity> ac = Robolectric.buildActivity(Activity.class).setup();
+        String pkg = ac.get().getPackageName();
+        LakeportSession session = new LakeportSession(new Lp2Client(), new Wire2.Epoch(84, 1, 1), (r, d) -> {}, rev -> true);
+        HmrA11yFixture.createTestIdProbeTree(session);
+        LakeportAndroidRenderer r = new LakeportAndroidRenderer(
+                ac.get(), session, css("scroll-visible"),
+                new ViewportContext(320, 480, 1, false),
+                new LakeportAndroidRenderer.Host() {
+                    public void failed(String m) { throw new AssertionError(m); }
+                    public void documentBackground(int argb) {}
+                });
+        try {
+            ac.get().setContentView(r.view());
+            r.hydrate();
+            layout(r.view(), 320, 480);
+
+            // 1. Unlabelled h2 with data-testid="mobile-home-title".
+            View h2View = node(r, 2).outer;
+            assertEquals("mobile-home-title", h2View.getTag(LakeportAndroidRenderer.TAG_TEST_ID));
+            assertNull("unlabelled h2 view contentDescription must be null", h2View.getContentDescription());
+            AccessibilityNodeInfo h2Info = h2View.createAccessibilityNodeInfo();
+            try {
+                assertEquals(pkg + ":id/mobile-home-title", h2Info.getViewIdResourceName());
+                assertNull("h2 testid must not leak to contentDescription", h2Info.getContentDescription());
+            } finally {
+                h2Info.recycle();
+            }
+
+            // 2. Footer with role="navigation", aria-label="Main tabs", data-testid="mobile-tab-bar".
+            View footerView = node(r, 6).outer;
+            assertEquals("mobile-tab-bar", footerView.getTag(LakeportAndroidRenderer.TAG_TEST_ID));
+            assertEquals("Main tabs", String.valueOf(footerView.getContentDescription()));
+            AccessibilityNodeInfo footerInfo = footerView.createAccessibilityNodeInfo();
+            try {
+                assertEquals(pkg + ":id/mobile-tab-bar", footerInfo.getViewIdResourceName());
+                assertEquals("Main tabs", String.valueOf(footerInfo.getContentDescription()));
+                assertNotEquals("mobile-tab-bar", String.valueOf(footerInfo.getContentDescription()));
+            } finally {
+                footerInfo.recycle();
+            }
+
+            // 3. Text node with aria-label + data-testid clears contentDescription when aria-label is removed.
+            View textView = node(r, 7).outer;
+            assertEquals("Unread badge", String.valueOf(textView.getContentDescription()));
+            HmrA11yFixture.clearTextAriaLabel(session, 7, "Badge", "badge-text");
+            r.relayout();
+            assertNull("removed aria-label on text node must clear contentDescription", textView.getContentDescription());
+            AccessibilityNodeInfo textInfo = textView.createAccessibilityNodeInfo();
+            try {
+                assertEquals(pkg + ":id/badge-text", textInfo.getViewIdResourceName());
+                assertNull("text node testid must not leak to contentDescription", textInfo.getContentDescription());
+            } finally {
+                textInfo.recycle();
+            }
+
+            // 4. Scroll wrapper transition moves resource-id to outer ScrollView and clears inner FrameBox.
+            r.updateStylesheet(css("scroll-dual"));
+            layout(r.view(), 320, 480);
+            LakeportAndroidRenderer.NodeView cardNode = node(r, 4);
+            assertNotNull("card wrapped in ScrollView", cardNode.vs);
+            assertSame("outer is ScrollView", cardNode.vs, cardNode.outer);
+            assertEquals("mobile-capability-1", cardNode.outer.getTag(LakeportAndroidRenderer.TAG_TEST_ID));
+            assertNull("inner FrameBox tag cleared", cardNode.box.getTag(LakeportAndroidRenderer.TAG_TEST_ID));
+            assertEquals("inner FrameBox hidden from a11y (children remain accessible)",
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO, cardNode.box.getImportantForAccessibility());
+            AccessibilityNodeInfo outerInfo = cardNode.outer.createAccessibilityNodeInfo();
+            AccessibilityNodeInfo innerInfo = cardNode.box.createAccessibilityNodeInfo();
+            try {
+                assertEquals(pkg + ":id/mobile-capability-1", outerInfo.getViewIdResourceName());
+                assertNull("scroll wrapper contentDescription remains null", outerInfo.getContentDescription());
+                assertNull("inner FrameBox must not duplicate resource-id", innerInfo.getViewIdResourceName());
+            } finally {
+                outerInfo.recycle();
+                innerInfo.recycle();
+            }
+
+            // 5. Unwrapping scroll container restores resource-id on FrameBox without losing delegate.
+            r.updateStylesheet(css("scroll-visible"));
+            layout(r.view(), 320, 480);
+            assertSame("outer returned to FrameBox", cardNode.box, cardNode.outer);
+            assertEquals("mobile-capability-1", cardNode.box.getTag(LakeportAndroidRenderer.TAG_TEST_ID));
+            AccessibilityNodeInfo unwrappedInfo = cardNode.box.createAccessibilityNodeInfo();
+            try {
+                assertEquals(pkg + ":id/mobile-capability-1", unwrappedInfo.getViewIdResourceName());
+                assertNull("unwrapped card contentDescription remains null", unwrappedInfo.getContentDescription());
+            } finally {
+                unwrappedInfo.recycle();
+            }
+        } finally {
+            r.tearDown();
+            session.dispose("test-finished");
+            ac.destroy();
+        }
+    }
 }

@@ -15,13 +15,14 @@ public final class TestIdA11yTest {
         if (!cond) throw new AssertionError("TestIdA11yTest failed: " + msg);
     }
 
-    private static NativeDocument.Semantic makeSemantic(long id, Object[] content, Object[] dataAttrs, Object[] a11y) {
-        ViewMirror.Node node = dev.lakeport.runtime.MirrorNodeTestHelper.create(id, "text");
-        node.value = "Welcome to Probe";
+    private static NativeDocument.Semantic makeSemantic(long id, String type, String label, Object[] content, Object[] dataAttrs, Object[] a11y) {
+        ViewMirror.Node node = dev.lakeport.runtime.MirrorNodeTestHelper.create(id, type);
+        node.label = label;
+        node.value = "text".equals(type) ? "Welcome to Probe" : "";
         node.enabled = true;
         node.element = new Object[]{
             content,
-            "",
+            label,
             Boolean.TRUE,
             new Object[0],
             null,
@@ -32,6 +33,10 @@ public final class TestIdA11yTest {
             a11y
         };
         return new NativeDocument.Semantic(node);
+    }
+
+    private static NativeDocument.Semantic makeSemantic(long id, Object[] content, Object[] dataAttrs, Object[] a11y) {
+        return makeSemantic(id, "text", "", content, dataAttrs, a11y);
     }
 
     @SuppressWarnings("deprecation")
@@ -94,6 +99,36 @@ public final class TestIdA11yTest {
         );
         require(NativeSemantic.testId(emptyTid) == null, "empty testid returns null");
 
+        // 6b. Unlabelled container card with data-testid="mobile-capability-1" and NO aria-label.
+        NativeDocument.Semantic card = makeSemantic(
+            5L,
+            "element",
+            "",
+            new Object[]{0L, 0L},
+            new Object[]{new Object[]{"testid", "mobile-capability-1"}},
+            null
+        );
+        require("mobile-capability-1".equals(NativeSemantic.testId(card)), "card extracts testid");
+        require(NativeSemantic.a11y(card) == null, "unlabelled card has no a11y record");
+
+        // 6c. Footer with role="navigation" (index 5) + aria-label="Main tabs" + data-testid="mobile-tab-bar".
+        Object[] footerA11y = new Object[17];
+        footerA11y[1] = 5L; // AriaRole.navigation
+        footerA11y[3] = "Main tabs";
+        NativeDocument.Semantic footer = makeSemantic(
+            6L,
+            "element",
+            "Main tabs",
+            new Object[]{0L, 2L}, // ContainerTag.footer
+            new Object[]{new Object[]{"testid", "mobile-tab-bar"}},
+            footerA11y
+        );
+        require("mobile-tab-bar".equals(NativeSemantic.testId(footer)), "footer extracts testid");
+        NativeSemantic.A11y parsedFooterA11y = NativeSemantic.a11y(footer);
+        require(parsedFooterA11y != null && "navigation".equals(parsedFooterA11y.role),
+                "footer role=navigation");
+        require("Main tabs".equals(parsedFooterA11y.ariaLabel), "footer aria-label=Main tabs");
+
         // 7. Execute actual LakeportAndroidRenderer.populateA11yInfo when AccessibilityNodeInfo is runnable
         //    (e.g. via JVM test stub or Android instrumentation).
         boolean ranNodeInfo = false;
@@ -119,6 +154,24 @@ public final class TestIdA11yTest {
                 LakeportAndroidRenderer.populateA11yInfo(info3, emptyTid, false, "dev.lakeport.probe");
                 require(info3.getViewIdResourceName() == null,
                         "empty testid leaves viewIdResourceName null");
+
+                AccessibilityNodeInfo infoCard = obtainNodeInfo();
+                LakeportAndroidRenderer.populateA11yInfo(infoCard, card, false, "dev.lakeport.probe");
+                require("dev.lakeport.probe:id/mobile-capability-1".equals(infoCard.getViewIdResourceName()),
+                        "card viewIdResourceName=" + infoCard.getViewIdResourceName());
+                require(infoCard.getContentDescription() == null,
+                        "unlabelled card must have null contentDescription (got " + infoCard.getContentDescription() + ")");
+
+                AccessibilityNodeInfo infoFooter = obtainNodeInfo();
+                LakeportAndroidRenderer.populateA11yInfo(infoFooter, footer, false, "dev.lakeport.probe");
+                require("dev.lakeport.probe:id/mobile-tab-bar".equals(infoFooter.getViewIdResourceName()),
+                        "footer viewIdResourceName=" + infoFooter.getViewIdResourceName());
+                require("Main tabs".equals(String.valueOf(infoFooter.getContentDescription())),
+                        "footer contentDescription must be aria-label 'Main tabs' (got " + infoFooter.getContentDescription() + ")");
+                require(!"mobile-tab-bar".equals(String.valueOf(infoFooter.getContentDescription())),
+                        "footer contentDescription must never equal testid");
+                require(infoFooter.getClassName() == null,
+                        "role=navigation does not coerce footer className to Button (got " + infoFooter.getClassName() + ")");
                 ranNodeInfo = true;
             }
         } catch (RuntimeException stubEx) {

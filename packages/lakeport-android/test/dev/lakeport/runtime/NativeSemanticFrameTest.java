@@ -67,6 +67,47 @@ public final class NativeSemanticFrameTest {
         if(NativeSemantic.safeExternalHref("intent://scan/#Intent;end")!=null)throw new AssertionError("intent: must be rejected");
         if(NativeSemantic.safeExternalHref("/relative/path")!=null)throw new AssertionError("relative route must not launch external intent");
         if(NativeSemantic.safeExternalHref("https://evil.com\nInjected")!=null)throw new AssertionError("control chars must be rejected");
-        System.out.println("NativeSemanticFrameTest PASS: actual canonical SVG duplicate winner, C geometry and live painter projection, typed events, final border colors, independent input label/placeholder, Link semantic props/URI allowlist, and Router currentTitle");
+        // Canonical schema-3 C->JNI->NativeDocument roundtrip for data-testid + footer a11y.
+        Wire2.Term[] footerA11yFields = new Wire2.Term[17];
+        Arrays.fill(footerA11yFields, none());
+        footerA11yFields[1] = some(nat(5)); // AriaRole.navigation
+        footerA11yFields[3] = some(string("Main tabs"));
+        Wire2.Term footerProps = ctor(4, 0, record(
+            ctor(3, 0, nat(2)), // ContainerTag.footer
+            string("Main tabs"),
+            bool(true),
+            seq(),
+            none(),
+            none(),
+            record(string("safe-bottom"), seq(), seq(pair(string("testid"), string("mobile-tab-bar")))),
+            none(),
+            none(),
+            some(record(footerA11yFields))));
+        Wire2.Term cardProps = ctor(4, 0, record(
+            ctor(3, 0, nat(0)), // ContainerTag.div
+            string(""),
+            bool(true),
+            seq(),
+            none(),
+            none(),
+            record(string("mobile-card"), seq(), seq(pair(string("testid"), string("mobile-capability-1")))),
+            none(),
+            none(),
+            none()));
+        try(ViewMirror mirror=new ViewMirror();NativeStyleFrame engine=new NativeStyleFrame(CurrentFrameTest.facts())){
+            mirror.install(frame(0x261a,12,footerProps),false);
+            mirror.install(frame(0x261a,13,cardProps),false);
+            try(NativeStyleFrame.Frame frame=engine.build(mirror,Files.readAllBytes(Path.of(args[0])),CurrentFrameTest.environment(),new long[]{1,2,3},new long[]{-1,-1,-1,-1,-1},new long[0],new float[0],new long[0],null);NativeDocument document=new NativeDocument(frame)){
+                NativeDocument.Element footer=document.element(12);
+                if(!"mobile-tab-bar".equals(NativeSemantic.testId(footer)))throw new AssertionError("footer testId mismatch: "+NativeSemantic.testId(footer));
+                NativeSemantic.A11y fa=NativeSemantic.a11y(footer);
+                if(fa==null||!"navigation".equals(fa.role)||!"Main tabs".equals(fa.ariaLabel))throw new AssertionError("footer a11y mismatch");
+                NativeDocument.Element card=document.element(13);
+                if(!"mobile-capability-1".equals(NativeSemantic.testId(card)))throw new AssertionError("card testId mismatch: "+NativeSemantic.testId(card));
+                if(NativeSemantic.a11y(card)!=null)throw new AssertionError("unlabelled card must not synthesize a11y");
+                if(card.semantic.label!=null&&!card.semantic.label.isEmpty())throw new AssertionError("unlabelled card must not synthesize semantic.label");
+            }
+        }
+        System.out.println("NativeSemanticFrameTest PASS: actual canonical SVG duplicate winner, C geometry and live painter projection, typed events, final border colors, independent input label/placeholder, Link semantic props/URI allowlist, Router currentTitle, and data-testid/a11y C->JNI projection");
     }
 }
