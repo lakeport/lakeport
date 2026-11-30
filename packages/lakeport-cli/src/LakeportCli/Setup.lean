@@ -3221,6 +3221,7 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
         IO.FS.writeBinFile tmpBin bytes
       if !isWindowsPlatform platformKey then
         let _ ← IO.Process.output { cmd := "chmod", args := #["+x", tmpBin.toString] }
+        pure ()
       IO.FS.rename tmpBin finalBin
       let sha ← Ffi.sha256File finalBin.toString
       return ({
