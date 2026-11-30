@@ -302,7 +302,7 @@ def runSsgPrerender (dist : System.FilePath) (routes staticOnly : Array String) 
   let argv := #[script.toString, "--dist-dir", absDist.toString, "--routes", routesJson,
                 "--static-only-routes", staticJson]
   let t0 ← Ffi.nowMs
-  let r ← IO.Process.output { cmd := "/usr/bin/timeout", args := #["900", nodeCmd] ++ argv }
+  let r ← IO.Process.output { cmd := "/usr/bin/timeout", args := #["--kill-after=5", "900", nodeCmd] ++ argv }
   let t1 ← Ffi.nowMs
   if r.exitCode != 0 then
     return ← fail s!"ssg pre-renderer exited {r.exitCode}: {tailStr r.stderr 4000}"
@@ -844,8 +844,11 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let optEnv ← Toolchain.buildEnv
     let ot0 ← Ffi.nowMs
     let optRes ← match ← Toolchain.withCompileLocksExcept (timeoutSec := 2400) (do
-      Progress.runProcessWithHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip")
-        { cmd := "/usr/bin/timeout", args := #["1800", Toolchain.wasmOptBin.toString] ++ optArgs, env := optEnv }
+      Progress.withSubprocessHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip")
+        (fun o => o.exitCode.toNat)
+        (Toolchain.runCancellableProcess "/usr/bin/timeout"
+          (#["--kill-after=5", "1800", Toolchain.wasmOptBin.toString] ++ optArgs)
+          (env := optEnv) (timeoutSec := 1815))
     ) with
     | .ok r => pure r
     | .error e => return .error e

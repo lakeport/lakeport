@@ -1508,8 +1508,20 @@ private def stepCompileLeanLocked (st0 : PipelineState)
 
     -- 2. Launch ready misses up to `workerBudget.workers`, adapting per-job `-j` threads within the budget.
     if !anyFailed && setupError.isNone then
+      if ← Toolchain.isCompileCancelled then
+        firstFailureWasIo := true
+        anyFailed := true
+        if firstIoError.isNone then
+          firstIoError := some "compile cancelled"
+    if !anyFailed && setupError.isNone then
       let curSt ← stRef.get
       while inFlight.size < workerBudget.workers && inFlightThreads < workerBudget.workers && !readyMisses.isEmpty do
+        if ← Toolchain.isCompileCancelled then
+          firstFailureWasIo := true
+          anyFailed := true
+          if firstIoError.isNone then
+            firstIoError := some "compile cancelled"
+          break
         let job := readyMisses[0]!
         readyMisses := readyMisses.extract 1 readyMisses.size
         let availSlots := workerBudget.workers - inFlight.size

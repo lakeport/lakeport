@@ -182,6 +182,9 @@ def runBatchSettled {α β : Type} (batch : Array α) (worker : α → IO β) :
   let mut tasks : Array (α × Task (Except IO.Error β)) := #[]
   let mut spawnErr : Option IO.Error := none
   for item in batch do
+    if ← Toolchain.isCompileCancelled then
+      spawnErr := some (IO.userError "compile cancelled")
+      break
     try
       let t ← IO.asTask (prio := .dedicated) (worker item)
       tasks := tasks.push (item, t)
@@ -3103,11 +3106,10 @@ def buildWasmInitTreeshakeWith
       let stageDep := stageDir / "init_treeshake.d"
       IO.FS.writeFile stageC plan.cSource
       let prefixMapFlag := s!"-ffile-prefix-map={stageDir}={defaultStubPrefixMapDst}"
-      let compileAct : IO IO.Process.Output := IO.Process.output {
-        cmd := emccReal.toString
-        args := cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"]
-        cwd := some stageDir, env := ccEnv, inheritEnv := false
-      }
+      let compileAct : IO IO.Process.Output := Toolchain.runCancellableProcess
+        emccReal.toString
+        (cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"])
+        (cwd := some stageDir) (env := ccEnv) (inheritEnv := false) (timeoutSec := 900)
       let res ← if useCompileLocks then Toolchain.withCompileLocks compileAct else compileAct
       if res.exitCode != 0 then
         return .error s!"init_treeshake compile failed: {tailStr (res.stdout ++ res.stderr) 1500}"

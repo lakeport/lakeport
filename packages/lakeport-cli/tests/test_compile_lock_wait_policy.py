@@ -343,6 +343,104 @@ class RuntimeClosureAndScriptsTests(unittest.TestCase):
         mod.maybe_yield_unlocked(10, yield_every=10, yield_sec=0.1, sleep_fn=sleeps2.append)
         self.assertEqual(sleeps2, [1.0])
 
+    def test_build_runtime_closure_lock_dir_override_and_refusals(self):
+        mod = load_closure_module()
+        private_xdg = self.td / "pipeline-private-xdg"
+        shared_locks = self.td / "canonical-locks"
+        shared_locks.mkdir(parents=True, exist_ok=True)
+
+        # 1. LAKEPORT_LOCK_DIR overrides XDG_CACHE_HOME (including under LAKEPORT_HERMETIC=1),
+        #    keeping exact file names/order and lockdir paths derived from it.
+        env_override = {
+            "XDG_CACHE_HOME": str(private_xdg),
+            "LAKEPORT_LOCK_DIR": str(shared_locks),
+            "LAKEPORT_HERMETIC": "1",
+        }
+        locks = mod.canonical_compile_locks(env_override)
+        self.assertEqual(locks, (shared_locks / "pure-compile.lock", shared_locks / "lean-build.lock"))
+        lockdirs = mod.canonical_compile_lockdirs(locks)
+        self.assertEqual(lockdirs, (shared_locks / "pure-compile.lockdir", shared_locks / "lean-build.lockdir"))
+
+        # Lockdir backend actually locks under LAKEPORT_LOCK_DIR, never XDG_CACHE_HOME
+        with mod.acquire_compile_locks_bounded(locks, wait_sec=2, force_lockdir=True):
+            self.assertTrue((shared_locks / "pure-compile.lockdir/owner").is_file())
+            self.assertTrue((shared_locks / "lean-build.lockdir/owner").is_file())
+            self.assertFalse((private_xdg / "lakeport/locks").exists())
+        self.assertFalse((shared_locks / "pure-compile.lockdir").exists())
+
+        # 2. Without LAKEPORT_LOCK_DIR, even under LAKEPORT_HERMETIC=1, uses XDG_CACHE_HOME — never /dev/shm + /tmp
+        locks_herm = mod.canonical_compile_locks({"XDG_CACHE_HOME": str(private_xdg), "LAKEPORT_HERMETIC": "1"})
+        self.assertEqual(locks_herm, (private_xdg / "lakeport/locks/pure-compile.lock", private_xdg / "lakeport/locks/lean-build.lock"))
+        for lp in locks_herm:
+            self.assertNotIn("/dev/shm", str(lp))
+            self.assertNotIn("lakeport-pure-compile.lock", str(lp))
+            self.assertNotIn("lakeport-lean-build.lock", str(lp))
+        closure_src = CLOSURE_PY.read_text(encoding="utf-8")
+        self.assertNotIn("lakeport-pure-compile.lock", closure_src)
+        self.assertNotIn("lakeport-lean-build.lock", closure_src)
+
+        # 3. Absolute paths only; refuse /dev/shm (lexical, subpath, live symlink, dangling symlink)
+        with self.assertRaisesRegex(ValueError, "absolute"):
+            mod.canonical_compile_locks({"LAKEPORT_LOCK_DIR": "relative/locks"})
+        for bad in ("/dev/shm", "/dev/shm/locks"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "/dev/shm"):
+                mod.canonical_compile_locks({"LAKEPORT_LOCK_DIR": bad})
+            with self.subTest(bad_xdg=bad), self.assertRaisesRegex(ValueError, "/dev/shm"):
+                mod.canonical_compile_locks({"XDG_CACHE_HOME": bad})
+        shm_link = self.td / "shm-link"
+        shm_link.symlink_to("/dev/shm")
+        with self.assertRaisesRegex(ValueError, "/dev/shm"):
+            mod.canonical_compile_locks({"LAKEPORT_LOCK_DIR": str(shm_link)})
+        shm_dangling = self.td / "shm-dangling"
+        shm_dangling.symlink_to("/dev/shm/nonexistent-lakeport-lockdir")
+        with self.assertRaisesRegex(ValueError, "/dev/shm"):
+            mod.canonical_compile_locks({"LAKEPORT_LOCK_DIR": str(shm_dangling)})
+
+        # 4. Real builder subprocess timeout under LAKEPORT_LOCK_DIR + LAKEPORT_HERMETIC=1 exits 75 with blocked:
+        tc_cfg = None
+        for cand in [
+            os.environ.get("LAKEPORT_TOOLCHAIN_CONFIG", ""),
+            str(REPO_ROOT / ".lakeport/toolchain.json"),
+        ]:
+            if cand and Path(cand).is_file():
+                tc_cfg = cand
+                break
+        if tc_cfg is None:
+            r_git = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+            if r_git.returncode == 0 and r_git.stdout.strip():
+                common = Path(r_git.stdout.strip())
+                if not common.is_absolute():
+                    common = (REPO_ROOT / common).resolve()
+                main_cfg = common.parent / ".lakeport/toolchain.json"
+                if main_cfg.is_file():
+                    tc_cfg = str(main_cfg)
+        self.assertIsNotNone(tc_cfg, "could not locate toolchain.json for closure builder timeout test")
+        out_dir = self.td / "closure-out"
+        with (shared_locks / "pure-compile.lock").open("w") as f0:
+            fcntl.flock(f0, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            proc = subprocess.run(
+                [
+                    sys.executable, str(CLOSURE_PY),
+                    "--config", tc_cfg,
+                    "--out", str(out_dir),
+                    "--olean-only",
+                    "--root", "LakeportStyle",
+                ],
+                env={
+                    **os.environ,
+                    "XDG_CACHE_HOME": str(private_xdg),
+                    "LAKEPORT_LOCK_DIR": str(shared_locks),
+                    "LAKEPORT_HERMETIC": "1",
+                    "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0",
+                },
+                capture_output=True, text=True, timeout=30,
+            )
+            fcntl.flock(f0, fcntl.LOCK_UN)
+        self.assertEqual(proc.returncode, 75, f"expected 75, got {proc.returncode}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("blocked: compile lock timeout", proc.stderr)
+        self.assertIn(str(shared_locks / "pure-compile.lock"), proc.stderr)
+        self.assertFalse((private_xdg / "lakeport/locks").exists())
+
     def test_shell_scripts_syntax_and_bounded_wait(self):
         for script in [BUILD_SH, *DESKTOP_TEST_SCRIPTS]:
             with self.subTest(script=str(script.relative_to(REPO_ROOT))):

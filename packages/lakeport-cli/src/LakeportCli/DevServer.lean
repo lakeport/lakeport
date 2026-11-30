@@ -881,6 +881,7 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       mcpState.activeClientsRef.set nSse
     if let some sf := stopFlagFile then
       if ← sf.pathExists then
+        Toolchain.requestCompileLockCancel
         Mcp.DevEndpoint.appendLog mcpState "info" "server" "Stop flag detected; shutting down dev server"
         return "__STOP__"
     try
@@ -1003,12 +1004,18 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       onBound onPoll onHttp
   finally
     Toolchain.requestCompileLockCancel
-    if let some (task, _, _, _) ← pendingRef.get then
-      pendingRef.set none
-      let _ ← IO.wait task
-    if let some session ← nativeRef.get then NativeDev.stop session
-    Mcp.DevEndpoint.cleanupState mcpState
-    Toolchain.clearCompileLockCancel
+    try
+      if let some (task, _, _, _) ← pendingRef.get then
+        pendingRef.set none
+        let _ ← IO.wait task
+    finally
+      try
+        if let some session ← nativeRef.get then NativeDev.stop session
+      catch _ => pure ()
+      try
+        Mcp.DevEndpoint.cleanupState mcpState
+      catch _ => pure ()
+      Toolchain.clearCompileLockCancel
   if let some code ← nativeExitRef.get then
     if code != 0 then throw <| IO.userError s!"resident native host exited ({code})"
 

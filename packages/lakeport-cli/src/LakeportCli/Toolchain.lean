@@ -641,18 +641,62 @@ def preferLockdirBackend : IO Bool := do
 private initialize globalLockCancelRef : IO.Ref Bool ← IO.mkRef false
 private initialize lockTokenCounter : IO.Ref Nat ← IO.mkRef 0
 
-def requestCompileLockCancel : IO Unit :=
+def defaultCancelGraceMs : Nat := 2000
+
+def requestCompileLockCancel : IO Unit := do
   globalLockCancelRef.set true
+  Ffi.compileCancelRequest
 
-def clearCompileLockCancel : IO Unit :=
+def clearCompileLockCancel : IO Unit := do
   globalLockCancelRef.set false
+  Ffi.compileCancelClear
 
-private def isLockWaitCancelled (cancelRef? : Option (IO.Ref Bool)) : IO Bool := do
+def isCompileCancelled (cancelRef? : Option (IO.Ref Bool) := none) (cancelToken : UInt64 := 0) : IO Bool := do
   if ← globalLockCancelRef.get then return true
+  if ← Ffi.compileCancelRequested then return true
   if ← Ffi.devStopRequested then return true
+  if cancelToken != 0 then
+    if ← Ffi.cancelTokenIsCancelled cancelToken then return true
   match cancelRef? with
   | some r => r.get
   | none => return false
+
+/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)` + `PR_SET_PDEATHSIG`).
+    On cancellation (`requestCompileLockCancel`, `devStopRequested`, or `cancelToken`), sends
+    `SIGTERM`, waits up to `graceMs` (default 2000 ms), sends `SIGKILL`, reaps the whole group,
+    and throws `"compile cancelled"`. -/
+def runCancellableProcess (cmd : String) (args : Array String)
+    (cwd : Option System.FilePath := none)
+    (env : Array (String × Option String) := #[])
+    (inheritEnv : Bool := true)
+    (timeoutSec : Nat := 0)
+    (graceMs : Nat := defaultCancelGraceMs)
+    (cancelToken : UInt64 := 0) : IO IO.Process.Output := do
+  if ← isCompileCancelled none cancelToken then
+    throw <| IO.userError "compile cancelled"
+  if System.Platform.isWindows then
+    return ← IO.Process.output { cmd, args, cwd, env, inheritEnv }
+  let envKv : Array String := env.map fun (k, v?) =>
+    match v? with
+    | some v => s!"{k}={v}"
+    | none => k
+  let timeoutMs : UInt32 :=
+    if timeoutSec == 0 then 0
+    else UInt32.ofNat (Nat.min (timeoutSec * 1000) 4000000000)
+  let parts ← Ffi.runCancellablePgroup cmd args ((cwd.map (·.toString)).getD "")
+    envKv (if inheritEnv then 1 else 0) timeoutMs (UInt32.ofNat graceMs) cancelToken
+  if parts.size < 5 then
+    throw <| IO.userError s!"runCancellableProcess: malformed FFI result (size {parts.size})"
+  let exitCode := UInt32.ofNat ((parts[0]!).toNat?.getD 1)
+  let stdout := parts[1]!
+  let stderr := parts[2]!
+  let cancelled := parts[3]! == "1"
+  if cancelled then
+    throw <| IO.userError "compile cancelled"
+  return { exitCode, stdout, stderr }
+
+private def isLockWaitCancelled (cancelRef? : Option (IO.Ref Bool)) : IO Bool :=
+  isCompileCancelled cancelRef?
 
 private def nextLockToken : IO String := do
   let pid ← Ffi.getPid
@@ -819,9 +863,12 @@ private def emitLockWaitSummaryIfLong (waitedMs : UInt64) (holderInfo : String) 
     monotonic deadline, with race-safe stale-owner reclaim, cancellation cleanup, and progress heartbeats. -/
 def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
     (act : IO α) (waitTimeoutSec? : Option Nat := none)
-    (cancelRef? : Option (IO.Ref Bool) := none) : IO α := do
+    (cancelRef? : Option (IO.Ref Bool) := none)
+    (afterAcquireHook? : Option (IO Unit) := none) : IO α := do
   if lockPaths.size != 2 then
     throw <| IO.userError s!"withCompileLockdirsUsing requires exactly 2 lock paths, got {lockPaths.size}"
+  if ← isLockWaitCancelled cancelRef? then
+    throw <| IO.userError "compile lock wait cancelled"
   for lp in lockPaths do
     if (strTrim lp).isEmpty then
       throw <| IO.userError "compiler lock path must be nonempty"
@@ -904,6 +951,15 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
   let releaseBoth : IO Unit := do
     let _ ← try removeLockdirIfTokenMatches ld1 tok1 true catch _ => pure false
     let _ ← try removeLockdirIfTokenMatches ld0 tok0 true catch _ => pure false
+  if let some hook := afterAcquireHook? then
+    try
+      hook
+    catch e =>
+      releaseBoth
+      throw e
+  if ← isLockWaitCancelled cancelRef? then
+    releaseBoth
+    throw <| IO.userError "compile lock wait cancelled"
   try
     let r ← act
     releaseBoth
@@ -1003,7 +1059,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    WAITED_S=$((WAITED_MS / 1000))",
   "    if [ -n \"$HOLDER\" ]; then echo \"waited ${WAITED_S}s for compile locks (holder: $HOLDER)\" >&2; else echo \"waited ${WAITED_S}s for compile locks\" >&2; fi",
   "  fi",
-  "  exec /usr/bin/timeout \"$EXEC_T\" \"$@\"",
+  "  exec /usr/bin/timeout --kill-after=5 \"$EXEC_T\" \"$@\"",
   "else",
   "  case \"$L0\" in *.lock) LD0=\"${L0%.lock}.lockdir\" ;; *) LD0=\"${L0}.lockdir\" ;; esac",
   "  case \"$L1\" in *.lock) LD1=\"${L1%.lock}.lockdir\" ;; *) LD1=\"${L1}.lockdir\" ;; esac",
@@ -1122,7 +1178,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    WAITED_S=$((WAITED_MS / 1000))",
   "    if [ -n \"$HOLDER\" ]; then echo \"waited ${WAITED_S}s for compile locks (holder: $HOLDER)\" >&2; else echo \"waited ${WAITED_S}s for compile locks\" >&2; fi",
   "  fi",
-  "  rc=0; /usr/bin/timeout \"$EXEC_T\" \"$@\" || rc=$?",
+  "  rc=0; /usr/bin/timeout --kill-after=5 \"$EXEC_T\" \"$@\" || rc=$?",
   "  cleanup_lds; trap - EXIT INT TERM",
   "  exit \"$rc\"",
   "fi"
@@ -1150,11 +1206,14 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
     (act : IO α) (timeoutSec : Nat := 7200)
     (waitTimeoutSec? : Option Nat := none)
     (forceLockdir : Bool := false)
-    (cancelRef? : Option (IO.Ref Bool) := none) : IO α := do
+    (cancelRef? : Option (IO.Ref Bool) := none)
+    (afterAcquireHook? : Option (IO Unit) := none) : IO α := do
   if lockPaths.size != 2 then
     throw <| IO.userError s!"withCompileLocksUsing requires exactly 2 lock paths, got {lockPaths.size}"
   if timeoutSec == 0 then
     throw <| IO.userError "compiler lock lifetime must be positive"
+  if ← isLockWaitCancelled cancelRef? then
+    throw <| IO.userError "compile lock wait cancelled"
   for lp in lockPaths do
     if (strTrim lp).isEmpty then
       throw <| IO.userError "compiler lock path must be nonempty"
@@ -1162,7 +1221,7 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
   let preferLd ← preferLockdirBackend
   let hasFlock ← flockBin.pathExists
   if forceLockdir || preferLd || !hasFlock then
-    return ← withCompileLockdirsUsing lockPaths act waitTimeoutSec? cancelRef?
+    return ← withCompileLockdirsUsing lockPaths act waitTimeoutSec? cancelRef? afterAcquireHook?
   let hasTimeout ← timeoutBin.pathExists
   if !hasTimeout then
     throw <| IO.userError s!"compiler coordination requires timeout ({timeoutBin})"
@@ -1239,6 +1298,15 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
 
   let waitedMs := (← Ffi.nowMs) - startMs
   emitLockWaitSummaryIfLong waitedMs (← holderRef.get)
+  if let some hook := afterAcquireHook? then
+    try
+      hook
+    catch e =>
+      releaseHolder
+      throw e
+  if ← isLockWaitCancelled cancelRef? then
+    releaseHolder
+    throw <| IO.userError "compile lock wait cancelled"
   try
     let r ← act
     releaseHolder
@@ -1280,12 +1348,9 @@ def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : Syst
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
   let (res, dt) ← withCompileLocks (timeoutSec := Nat.max 7200 (timeoutSec + 60)) do
     let t0 ← Ffi.nowMs
-    let r ← IO.Process.output {
-      cmd := "/usr/bin/timeout"
-      args := #[toString timeoutSec, leanBin.toString] ++ leanArgs
-      cwd := some cwd
-      env := envVars
-    }
+    let r ← runCancellableProcess "/usr/bin/timeout"
+      (#["--kill-after=5", toString timeoutSec, leanBin.toString] ++ leanArgs)
+      (cwd := some cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
     let t1 ← Ffi.nowMs
     pure (r, Float.ofNat (t1 - t0).toNat / 1000.0)
   let after ← checkPins toolchainPins "toolchain (after)"
@@ -1309,16 +1374,11 @@ def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cw
   let _ ← ensureDirs
   let cmd := "/usr/bin/timeout"
   let jArg := s!"-j{Nat.max 1 threads}"
-  let fullArgs := #[toString timeoutSec, leanBin.toString, jArg] ++ args
+  let fullArgs := #["--kill-after=5", toString timeoutSec, leanBin.toString, jArg] ++ args
   let lp := ":".intercalate (leanPath.map (·.toString)).toList
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
   let t0 ← Ffi.nowMs
-  let res ← IO.Process.output {
-    cmd := cmd
-    args := fullArgs
-    cwd := some cwd
-    env := envVars
-  }
+  let res ← runCancellableProcess cmd fullArgs (cwd := some cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   let combined := res.stdout ++ res.stderr
@@ -1347,12 +1407,9 @@ def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.Fi
   let envVars ← buildEnv
   let (res, dt) ← withCompileLocks (timeoutSec := Nat.max 7200 (timeoutSec + 60)) do
     let t0 ← Ffi.nowMs
-    let r ← IO.Process.output {
-      cmd := "/usr/bin/timeout"
-      args := #[toString timeoutSec, tool.toString] ++ args
-      cwd := cwd
-      env := envVars
-    }
+    let r ← runCancellableProcess "/usr/bin/timeout"
+      (#["--kill-after=5", toString timeoutSec, tool.toString] ++ args)
+      (cwd := cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
     let t1 ← Ffi.nowMs
     pure (r, Float.ofNat (t1 - t0).toNat / 1000.0)
   let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
@@ -1369,12 +1426,9 @@ def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option S
     (timeoutSec : Nat := 3600) : IO RunEmResult := do
   let envVars ← buildEnv
   let t0 ← Ffi.nowMs
-  let res ← IO.Process.output {
-    cmd := "/usr/bin/timeout"
-    args := #[toString timeoutSec, tool.toString] ++ args
-    cwd := cwd
-    env := envVars
-  }
+  let res ← runCancellableProcess "/usr/bin/timeout"
+    (#["--kill-after=5", toString timeoutSec, tool.toString] ++ args)
+    (cwd := cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   pure {

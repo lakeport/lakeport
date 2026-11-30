@@ -2824,6 +2824,181 @@ private def testCompileLockWaitPolicy (workRoot : System.FilePath) : IO Unit := 
     finally
       let _ ← Toolchain.removeLockdirIfTokenMatches ld1 tok1 true
 
+  -- 7. (Review 1a) Stop AFTER locks are acquired while a TERM-ignoring child (+ grandchild)
+  --    and a concurrent runBatchSettled batch are running:
+  --    - locks remain held while child is still alive during grace window;
+  --    - shutdown completes within a small bound (TERM -> 2s grace -> KILL -> reap group);
+  --    - zero descendants survive;
+  --    - another process can immediately take both locks afterward.
+  if hasFlock then
+    let l0 := (dir / "active-cancel-pure-compile.lock").toString
+    let l1 := (dir / "active-cancel-lean-build.lock").toString
+    let readyF := dir / "term-ignore-ready.txt"
+    let marker := s!"lp-term-ignore-marker-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let pyScript :=
+      "import pathlib, signal, subprocess, sys, time\n" ++
+      "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" ++
+      "ready, marker = sys.argv[1], sys.argv[2]\n" ++
+      "grand = subprocess.Popen(['python3', '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)', marker])\n" ++
+      "pathlib.Path(ready).write_text(f'{grand.pid}\\n')\n" ++
+      "time.sleep(60)\n"
+    Toolchain.clearCompileLockCancel
+    try
+      let workTask ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let _ ← WasmCache.runBatchSettled #["w1", "w2"] fun tag => do
+              let rFile := if tag == "w1" then readyF.toString else (dir / "term-ignore-ready-2.txt").toString
+              Toolchain.runCancellableProcess "/usr/bin/timeout"
+                #["--kill-after=5", "900", "python3", "-c", pyScript, rFile, s!"{marker}-{tag}"]
+                (timeoutSec := 915)
+            pure ())
+          60 (waitTimeoutSec? := some 10)
+      -- Wait until locks are acquired AND the TERM-ignoring child+grandchild are active
+      let mut childReady := false
+      for _ in [0:120] do
+        if ← readyF.pathExists then
+          childReady := true
+          break
+        IO.sleep 25
+      assertCond childReady "TERM-ignoring active child started under acquired compile locks"
+      let busyBefore ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      assertCond (busyBefore.exitCode != 0) "lock0 is held while TERM-ignoring child is active"
+
+      let tCancel ← Ffi.nowMs
+      Toolchain.requestCompileLockCancel
+      -- During the 2s grace window (200ms after cancel), TERM-ignoring child is still alive so lock MUST stay held
+      IO.sleep 200
+      let busyDuringGrace ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      assertCond (busyDuringGrace.exitCode != 0) "locks must NOT be released while TERM-ignoring child is still running"
+
+      let joinRes ← IO.wait workTask
+      let cancelMs := ((← Ffi.nowMs) - tCancel).toNat
+      match joinRes with
+      | .ok () => pure () -- runBatchSettled returns settled array with per-worker .error "compile cancelled"
+      | .error e =>
+        assertCond (containsSub e.toString "cancelled") s!"active cancel returned unexpected error: {e}"
+      assertCond (cancelMs < 6000) s!"active TERM-ignoring cancel completed within small bound ({cancelMs}ms)"
+
+      -- Zero descendants survive
+      let survCheck ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", marker]
+      }
+      assertEq (strTrim survCheck.stdout) "" s!"no TERM-ignoring child or grandchild survived cancel: {survCheck.stdout}"
+
+      -- Another process can immediately acquire both locks
+      let afterL0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let afterL1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq afterL0.exitCode 0 "lock0 is free for another process after active-work cancel"
+      assertEq afterL1.exitCode 0 "lock1 is free for another process after active-work cancel"
+
+      -- Verify GNU timeout --kill-after itself bounds a TERM-ignoring child (no cancellation)
+      Toolchain.clearCompileLockCancel
+      let tTo ← Ffi.nowMs
+      let toOut ← Toolchain.runCancellableProcess "/usr/bin/timeout"
+        #["--kill-after=0.4", "0.2", "/bin/sh", "-c", "trap '' TERM; sleep 30"]
+        (timeoutSec := 10)
+      let toMs := ((← Ffi.nowMs) - tTo).toNat
+      assertEq toOut.exitCode 137 s!"timeout --kill-after killed TERM-ignoring child with 137 (got {toOut.exitCode})"
+      assertCond (toMs < 3000) s!"timeout --kill-after bounded TERM-ignoring child ({toMs}ms)"
+    finally
+      Toolchain.clearCompileLockCancel
+
+  -- 8. (Review 1b) Cancel racing a successful acquisition right before `act` runs:
+  --    no work is launched (or it is cleaned up) and both locks are released (flock + lockdir).
+  for useLd in #[false, true] do
+    if !useLd && !hasFlock then continue
+    let tag := if useLd then "lockdir" else "flock"
+    let l0 := (dir / s!"race-cancel-{tag}-pure-compile.lock").toString
+    let l1 := (dir / s!"race-cancel-{tag}-lean-build.lock").toString
+
+    -- 8a. Deterministic post-acquire race: cancel arrives immediately after both locks are acquired, before `act`
+    let cancelRef ← IO.mkRef false
+    let actRanRef ← IO.mkRef false
+    let raceRes : Except IO.Error Unit ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (actRanRef.set true) 60 (waitTimeoutSec? := some 5)
+        (forceLockdir := useLd) (cancelRef? := some cancelRef)
+        (afterAcquireHook? := some (cancelRef.set true))
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    match raceRes with
+    | .ok () => throw <| IO.userError s!"{tag}: cancel racing acquisition unexpectedly ran act"
+    | .error e =>
+      assertCond (containsSub e.toString "cancelled") s!"{tag}: race cancel returned cancel error: {e}"
+    assertCond (!(← actRanRef.get)) s!"{tag}: act was NOT launched when cancel raced acquisition"
+    if useLd then
+      assertCond (!(← (Toolchain.lockdirPathFor l0).pathExists) && !(← (Toolchain.lockdirPathFor l1).pathExists))
+        "lockdir: both lockdirs released after acquisition cancel race"
+    else
+      let f0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let f1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq f0.exitCode 0 "flock: lock0 released after acquisition cancel race"
+      assertEq f1.exitCode 0 "flock: lock1 released after acquisition cancel race"
+      let orphanCheck ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", l0]
+      }
+      assertEq (strTrim orphanCheck.stdout) "" s!"flock: no orphan holder after acquisition cancel race: {orphanCheck.stdout}"
+
+    -- 8b. Pre-cancelled fast path when locks are free: act never runs, locks stay free
+    let preActRan ← IO.mkRef false
+    let preRes : Except IO.Error Unit ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (preActRan.set true) 60 (waitTimeoutSec? := some 5)
+        (forceLockdir := useLd) (cancelRef? := some cancelRef)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    match preRes with
+    | .ok () => throw <| IO.userError s!"{tag}: pre-cancelled call unexpectedly ran act"
+    | .error e =>
+      assertCond (containsSub e.toString "cancelled") s!"{tag}: pre-cancelled returned cancel error: {e}"
+    assertCond (!(← preActRan.get)) s!"{tag}: pre-cancelled call did not launch act"
+
+  -- 8c. Live concurrent holder-release vs cancel race on flock: zero leaks, both locks released
+  if hasFlock then
+    let l0 := (dir / "live-race-pure-compile.lock").toString
+    let l1 := (dir / "live-race-lean-build.lock").toString
+    let marker := s!"lp-live-race-{← Ffi.getPid}-{← Ffi.nowMs}"
+    for delayMs in #[0, 10, 25] do
+      let h0 ← IO.Process.spawn {
+        cmd := "/usr/bin/flock", args := #["-n", l0, "/bin/sh", "-c", "echo READY; read _"]
+        stdin := .piped, stdout := .piped, stderr := .null
+      }
+      let tok ← Ffi.cancelTokenNew
+      try
+        assertEq (strTrim (← h0.stdout.getLine)) "READY" "live race holder ready"
+        let cancelRef ← IO.mkRef false
+        let t ← IO.asTask (prio := .dedicated) do
+          Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+            (do
+              let _ ← Toolchain.runCancellableProcess "/bin/sh"
+                #["-c", "trap '' TERM; exec sleep 30", marker]
+                (graceMs := 300) (cancelToken := tok)
+              pure ())
+            60 (waitTimeoutSec? := some 10) (cancelRef? := some cancelRef)
+        IO.sleep 60
+        -- Release holder and cancel concurrently around the acquisition edge
+        try h0.stdin.putStrLn "release"; h0.stdin.flush catch _ => pure ()
+        if delayMs > 0 then IO.sleep (UInt32.ofNat delayMs)
+        cancelRef.set true
+        Ffi.cancelTokenCancel tok
+        let _ ← IO.wait t
+        let _ ← try h0.wait catch _ => pure 0
+        let f0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+        let f1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+        assertEq f0.exitCode 0 s!"live race (delay {delayMs}ms): lock0 released"
+        assertEq f1.exitCode 0 s!"live race (delay {delayMs}ms): lock1 released"
+        let surv ← IO.Process.output {
+          cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", marker]
+        }
+        assertEq (strTrim surv.stdout) "" s!"live race (delay {delayMs}ms): no surviving descendant"
+      finally
+        Ffi.cancelTokenFree tok
+        try h0.stdin.putStrLn "release"; h0.stdin.flush catch _ => pure ()
+        let _ ← try h0.wait catch _ => pure 0
+
 
 private def testViewTransitionSelectorsAndAtRule : IO Unit := do
   let css :=

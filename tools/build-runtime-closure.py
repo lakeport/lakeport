@@ -14,11 +14,36 @@ DEFAULT_YIELD_EVERY = 10
 DEFAULT_YIELD_SEC = 1.0
 
 
+def _assert_disk_backed_abs_dir(raw, label):
+    p = P(raw)
+    if not p.is_absolute():
+        raise ValueError(f'{label} must be an absolute path: {raw!r}')
+    norm = P(os.path.normpath(str(p)))
+    if norm == P('/dev/shm') or P('/dev/shm') in norm.parents:
+        raise ValueError(f'refusing /dev/shm path for {label}: {raw!r}')
+    resolved = p.resolve()
+    if resolved == P('/dev/shm') or P('/dev/shm') in resolved.parents:
+        raise ValueError(f'refusing /dev/shm path for {label}: {raw!r} -> {resolved}')
+    return norm
+
+
 def canonical_compile_locks(env=None):
     env = os.environ if env is None else env
-    cache_home = P(env.get('XDG_CACHE_HOME') or str(P.home() / '.cache'))
-    lock_dir = cache_home / 'lakeport/locks'
+    override = (env.get('LAKEPORT_LOCK_DIR') or '').strip()
+    if override:
+        lock_dir = _assert_disk_backed_abs_dir(override, 'LAKEPORT_LOCK_DIR')
+    else:
+        cache_home_raw = (env.get('XDG_CACHE_HOME') or '').strip() or str(P.home() / '.cache')
+        cache_home = _assert_disk_backed_abs_dir(cache_home_raw, 'XDG_CACHE_HOME')
+        lock_dir = cache_home / 'lakeport/locks'
     return (lock_dir / 'pure-compile.lock', lock_dir / 'lean-build.lock')
+
+
+def canonical_compile_lockdirs(locks):
+    return tuple(
+        P(str(lp)[:-5] + '.lockdir') if str(lp).endswith('.lock') else P(str(lp) + '.lockdir')
+        for lp in locks
+    )
 
 
 def _lock_wait_sec(override=None):
@@ -216,6 +241,10 @@ def acquire_compile_locks_bounded(locks, wait_sec=None, force_lockdir=False):
 
     Exits/raises CompileLockTimeout (mapped to exit 75) on timeout; reports waits > 10s.
     """
+    for lp in locks:
+        _assert_disk_backed_abs_dir(str(P(lp).parent), 'compile lock directory')
+        _assert_disk_backed_abs_dir(str(lp), 'compile lock path')
+
     wait_s = _lock_wait_sec(wait_sec)
     report_s = _lock_report_sec()
     flock_bin = shutil.which('flock') or ('/usr/bin/flock' if P('/usr/bin/flock').is_file() else None)
@@ -285,10 +314,7 @@ def acquire_compile_locks_bounded(locks, wait_sec=None, force_lockdir=False):
                 pass
             os.close(fd0)
     else:
-        lds = tuple(
-            P(str(lp)[:-5] + '.lockdir') if str(lp).endswith('.lock') else P(str(lp) + '.lockdir')
-            for lp in locks
-        )
+        lds = canonical_compile_lockdirs(locks)
         for ld in lds:
             ld.parent.mkdir(parents=True, exist_ok=True)
         my_start_probe = _proc_start_time(os.getpid())
