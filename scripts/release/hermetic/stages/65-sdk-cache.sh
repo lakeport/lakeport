@@ -141,25 +141,35 @@ def sha(p):
 pkg_dirs = sorted({"/".join(d.split("/")[:2]) for d in contract["sdk_tracked_dirs"] if d.startswith("packages/")})
 tracked = set(subprocess.check_output(["git", "-C", str(repo), "ls-files", "-z", "--", *pkg_dirs]).decode().split("\0"))
 def source_for(module):
-    rel = module.replace(".", "/") + ".lean"
-    hits = [f"{pd}/{rel}" for pd in pkg_dirs if f"{pd}/{rel}" in tracked] + \
-           [f"{pd}/src/{rel}" for pd in pkg_dirs if f"{pd}/src/{rel}" in tracked]
+    # Returns (repo-relative path, kind) for a shipped SDK source, else None.
+    base = module.replace(".", "/")
+    hits = []
+    for ext, kind in ((".lean", "lean"), (".lp", "lp-lowered")):
+        for pd in pkg_dirs:
+            for cand in (f"{pd}/{base}{ext}", f"{pd}/src/{base}{ext}"):
+                if cand in tracked:
+                    hits.append((cand, kind))
     return hits[0] if len(hits) == 1 else None
 entries, dropped = {}, []
 for adm in sorted(src.glob("*.admission.json")):
     key = adm.name[: -len(".admission.json")]
     rec = json.loads(adm.read_text(encoding="utf-8"))
     module, want = rec.get("module"), str(rec.get("source_sha256") or "").lower()
-    rel = source_for(module) if isinstance(module, str) else None
-    if rel is None or sha(repo / rel) != want:
+    hit = source_for(module) if isinstance(module, str) else None
+    # .lean: the admission source_sha256 must equal the shipped file's sha256.
+    # .lp: source_sha256 hashes the *lowered* Lean, so repo bytes are not comparable. Selection
+    # is by shipped module identity, and correctness is enforced by the CLI's cache key, which
+    # binds the consumer's own lowering of the bundled .lp. A mismatched entry is never used.
+    if hit is None or (hit[1] == "lean" and sha(repo / hit[0]) != want):
         dropped.append(module)
         continue
+    rel, kind = hit
     files = {}
     for f in sorted(src.glob(key + ".*")):
         if f.is_file() and not f.is_symlink():
             shutil.copyfile(f, dst / f.name)
             files[f.name] = sha(dst / f.name)
-    entries[key] = {"module": module, "source": rel, "files": files}
+    entries[key] = {"module": module, "source": rel, "source_kind": kind, "files": files}
 if not entries:
     raise SystemExit("no shipped-SDK entries in the produced cache")
 manifest = {"schema": "lakeport.sdk-cache-manifest/1", "cache_schema": "lakeport-lean-cache/6",
