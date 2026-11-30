@@ -703,6 +703,7 @@ public final class NativeUIKitSurface: UIView, NativeInteractiveStateHost, UITex
                 tv.textContentType = uiContentType(for: desc.autocomplete)
                 applyUITextInputTraits(tv, desc: desc)
                 tv.accessibilityLabel = desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text area" : desc.placeholderText)
+                tv.accessibilityIdentifier = desc.testId
                 tv.accessibilityValue = desc.rawText
                 tv.placeholderLabel.text = desc.placeholderText
                 tv.placeholderLabel.font = font
@@ -751,6 +752,7 @@ public final class NativeUIKitSurface: UIView, NativeInteractiveStateHost, UITex
                 field.textContentType = uiContentType(for: desc.autocomplete)
                 applyUITextInputTraits(field, desc: desc)
                 field.accessibilityLabel = desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text field" : desc.placeholderText)
+                field.accessibilityIdentifier = desc.testId
                 if !desc.placeholderText.isEmpty {
                     field.attributedPlaceholder = NSAttributedString(
                         string: desc.placeholderText,
@@ -851,6 +853,7 @@ public final class NativeUIKitSurface: UIView, NativeInteractiveStateHost, UITex
             btn.frame = host.contentView.bounds
             btn.isEnabled = desc.enabled
             btn.accessibilityLabel = desc.label.isEmpty ? "Button" : desc.label
+            btn.accessibilityIdentifier = desc.testId
             btn.accessibilityTraits = desc.enabled ? .button : [.button, .notEnabled]
         }
         for (id, host) in buttonHosts where !liveButtonIds.contains(id) {
@@ -865,6 +868,7 @@ public final class NativeUIKitSurface: UIView, NativeInteractiveStateHost, UITex
             if let existing = nativeViewHosts[desc.nodeId], existing.viewType == desc.viewType {
                 liveNativeIds.insert(desc.nodeId)
                 viewRegistry.updateView(existing.view, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes)
+                if let tid = desc.testId { existing.view.accessibilityIdentifier = tid }
                 existing.host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
                                     opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
                                     enclosingScrollIds: desc.enclosingScrollIds)
@@ -874,6 +878,7 @@ public final class NativeUIKitSurface: UIView, NativeInteractiveStateHost, UITex
                     stale.host.removeFromSuperview()
                 }
                 liveNativeIds.insert(desc.nodeId)
+                if let tid = desc.testId { created.accessibilityIdentifier = tid }
                 let host = LakeportUIClipHostView(frame: desc.clipRect)
                 host.contentView.addSubview(created)
                 controlsLayerHost.addSubview(host)

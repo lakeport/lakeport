@@ -64,8 +64,36 @@ static int64_t lpw_event_target(HostApp *app, float x, float y, LpElementEventKi
     return -1;
 }
 
+static int64_t lpw_root_key_target(HostApp *app, LpElementEventKind kind) {
+    if (!app || !app->frame) return -1;
+    const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
+    if (!m || m->root_count == 0 || m->count == 0) return -1;
+    uint32_t *queue = (uint32_t *)malloc(m->count * sizeof(uint32_t));
+    if (!queue) return -1;
+    size_t head = 0, tail = 0;
+    for (size_t i = 0; i < m->root_count && tail < m->count; i++) {
+        queue[tail++] = m->root_ids[i];
+    }
+    int64_t found = -1;
+    while (head < tail) {
+        uint32_t id = queue[head++];
+        LpMirrorNode *mn = lp_mirror_get((LpViewMirror *)m, id);
+        if (!mn) continue;
+        if (mn->enabled && mn->element && lp_element_props_subscribed(mn->element, kind)) {
+            found = (int64_t)id;
+            break;
+        }
+        for (size_t c = 0; c < mn->child_count && tail < m->count; c++) {
+            queue[tail++] = mn->children[c];
+        }
+    }
+    free(queue);
+    return found;
+}
+
 static int64_t lpw_key_target(HostApp *app, LpElementEventKind kind) {
-    if (!app || !app->frame || app->inter.focus_id < 0) return -1;
+    if (!app || !app->frame) return -1;
+    if (app->inter.focus_id < 0) return lpw_root_key_target(app, kind);
     const LpLayoutNode *n = lp_styled_doc_find_by_id(host_doc(app), app->inter.focus_id);
     const LpViewMirror *m = lp_native_frame_mirror(host_frame(app));
     if (!m) return -1;
@@ -636,6 +664,23 @@ static const char *lpw_vk_key_name(WPARAM vk, char *buf, size_t cap) {
         if (vk >= 'A' && vk <= 'Z' && !shift) c = (char)(c - 'A' + 'a');
         snprintf(buf, cap, "%c", c);
         return buf;
+    }
+    {
+        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        switch (vk) {
+            case VK_OEM_2:      return shift ? "?" : "/";
+            case VK_OEM_1:      return shift ? ":" : ";";
+            case VK_OEM_PLUS:   return shift ? "+" : "=";
+            case VK_OEM_COMMA:  return shift ? "<" : ",";
+            case VK_OEM_MINUS:  return shift ? "_" : "-";
+            case VK_OEM_PERIOD: return shift ? ">" : ".";
+            case VK_OEM_3:      return shift ? "~" : "`";
+            case VK_OEM_4:      return shift ? "{" : "[";
+            case VK_OEM_5:      return shift ? "|" : "\\";
+            case VK_OEM_6:      return shift ? "}" : "]";
+            case VK_OEM_7:      return shift ? "\"" : "'";
+            default: break;
+        }
     }
     return "Unidentified";
 }

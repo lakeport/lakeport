@@ -15,7 +15,8 @@ internal final class NativeUIKitAccessibleElement: UIAccessibilityElement {
         self.node = descriptor.node
         self.events = events
         super.init(accessibilityContainer: container)
-        accessibilityLabel = descriptor.label
+        accessibilityLabel = descriptor.label.isEmpty ? nil : descriptor.label
+        accessibilityIdentifier = descriptor.testId
         accessibilityFrameInContainerSpace = descriptor.rect
         let isInteractiveRole: Bool
         switch descriptor.role {
@@ -33,6 +34,9 @@ internal final class NativeUIKitAccessibleElement: UIAccessibilityElement {
             isInteractiveRole = false
         case .text:
             accessibilityTraits = .staticText
+            isInteractiveRole = false
+        case .container:
+            accessibilityTraits = .none
             isInteractiveRole = false
         }
         if isInteractiveRole && !descriptor.enabled { accessibilityTraits.insert(.notEnabled) }
@@ -115,7 +119,10 @@ internal final class NativeAppKitAccessibleElement: NSAccessibilityElement {
         }
         super.init()
         setAccessibilityParent(parent)
-        setAccessibilityLabel(descriptor.label)
+        if !descriptor.label.isEmpty {
+            setAccessibilityLabel(descriptor.label)
+        }
+        setAccessibilityIdentifier(descriptor.testId)
         let isInteractiveRole: Bool
         switch descriptor.role {
         case .heading:
@@ -133,6 +140,9 @@ internal final class NativeAppKitAccessibleElement: NSAccessibilityElement {
             isInteractiveRole = false
         case .text:
             setAccessibilityRole(.staticText)
+            isInteractiveRole = false
+        case .container:
+            setAccessibilityRole(.group)
             isInteractiveRole = false
         }
         setAccessibilityEnabled(isInteractiveRole ? descriptor.enabled : true)

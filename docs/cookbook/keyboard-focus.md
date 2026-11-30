@@ -118,6 +118,20 @@ end Cookbook.KeyboardFocus
 - `ViewApi.Modifiers` uses guillemets for `«meta»` and `ViewApi.KeyData` uses `«repeat»` because `meta` and `repeat` are Lean keywords.
 - Non-native clickable elements (`<div onClick={...}>`) also synthesize `click` on `Enter` and Space (`' '`) when not IME-composing (`dom-renderer.mjs:1695`).
 
+## Global shortcuts (nothing focused)
+
+App-wide shortcuts such as `/`, `j`, `k`, `Enter` and `Escape` work without focusing anything. Put `onKeyDown`
+(or `onKeyUp`) on your root element.
+
+- **Web:** when a key event's target is outside every mounted Lakeport root (e.g. `document.body`), the runtime
+  delivers it to the root-most node that subscribes to that event. The payload is the usual `ViewApi.KeyData`.
+  - Keys typed into `<input>`, `<textarea>`, `<select>` or `contenteditable` elements outside the app are never
+    redirected.
+  - `isComposing` and `defaultPrevented` are respected.
+  - `preventDefault()` is called only when your handler accepts the event (returns `some`).
+- **Native:** when no control has keyboard focus, Linux, Windows, macOS and Android hardware keys route the same way.
+  iOS hardware keyboards are not routed yet.
+
 ## See also
 
 - `lakeport docs events-and-units` (`ViewApi.ElementEvent`, `ViewApi.KeyData`)

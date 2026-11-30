@@ -371,6 +371,13 @@ typedef struct {
 
 bool lp_rejectx_decode(const uint8_t *bytes, size_t len, LpRejectX *out,
                        char *err, size_t err_cap);
+/* True iff raw Wire2 request bytes carry a single LP_TAG_DRAIN record. */
+bool lp_request2_is_drain(const uint8_t *bytes, size_t len);
+/* Format a human-readable refusal explanation into buf (NUL-terminated).
+ * For commandTooMany (kind 4) and commandTotalTooLarge (kind 7), names the
+ * exact StyledApp.profile.* field, default, override syntax, and docs slug. */
+size_t lp_rejectx_describe(const LpRejectX *rx, bool is_drain, char *buf,
+                           size_t cap);
 
 /* ---- Read-only CSS query projection of complete semantic props
  * ------------------------------ */

@@ -4,11 +4,11 @@
 > Do not edit by hand; update docstrings in the Lean sources and run `bash tools/api-docs/generate.sh`.
 
 **Modules:** `LakeportStyle.App`, `LakeportStyle.Reactive`, `LakeportStyle.Memo`, `LakeportStyle.StyledView.Attrs`, `LakeportStyle.StyledView.Elements`, `LakeportStyle.StyledView.VirtualWindow`, `LakeportStyle.StyledView.KeyDedup`, `LakeportStyle.KeyIndex`, `LakeportStyle.AppLaws`, `LakeportStyle.StyleLaws`, `Lakeport.Core.Element`, `Lakeport.Core.A11y`, `Lakeport.Core.Presentation`
-**Public declarations:** 327 API declarations, 195 theorems/proofs
+**Public declarations:** 332 API declarations, 198 theorems/proofs
 
 ## Namespaces
 
-- `LakeportStyle` (92 API, 16 proofs)
+- `LakeportStyle` (97 API, 19 proofs)
 - `LakeportStyle.Attrs` (5 API, 0 proofs)
 - `LakeportStyle.ClassList` (4 API, 0 proofs)
 - `LakeportStyle.ClassName` (1 API, 0 proofs)
@@ -74,7 +74,7 @@
 ### `LakeportStyle.StyledApp` (structure)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:38`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:176`
 
 ```lean
 structure LakeportStyle.StyledApp : Type → Type → Type → Type → Type → Type
@@ -85,24 +85,24 @@ element event handlers `E`, text input fields `F`, and outbound commands `C` int
 
 **Fields:**
 
-- `initial` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Unit → D` — Construct the initial application state `D`. (`packages/lakeport-style/LakeportStyle/App.lean:42`)
-- `view` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → LakeportStyle.StyledView E F` — Pure view projection from state `D` to a checked `StyledView E F`. (`packages/lakeport-style/LakeportStyle/App.lean:44`)
-- `handleEvent` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)` — A subscribed element event, including its typed host payload. Commands are held until the host acknowledges the resulting presentation. (`packages/lakeport-style/LakeportStyle/App.lean:47`)
-- `edit` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → F → String → Option (D × List C)` — Text edit; `none` ignores the edit (no commit). (`packages/lakeport-style/LakeportStyle/App.lean:49`)
-- `message` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → Msg → D × List C` — Inbound named message (already decoded by `decodeNamed`). (`packages/lakeport-style/LakeportStyle/App.lean:51`)
-- `decodeNamed` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg` — Decode an inbound named message `(messageId, payloadBytes)` into `Msg`. (`packages/lakeport-style/LakeportStyle/App.lean:53`)
-- `commandImage` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Host.Protocol.CommandId → C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes` — The assigned delivery identity is available before command encoding. (`packages/lakeport-style/LakeportStyle/App.lean:55`)
-- `appCommit` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → Nat` — Monotonic application commit counter derived from state `D`. (`packages/lakeport-style/LakeportStyle/App.lean:57`)
-- `descriptor` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → String` — UTF-8 application descriptor string (e.g. `"my-app/1"`). (`packages/lakeport-style/LakeportStyle/App.lean:59`)
-- `hostEpoch` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat` — Host epoch `(owner, lifetime, reload)` expected on wire frames. (`packages/lakeport-style/LakeportStyle/App.lean:61`)
-- `nodeCapacity` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat` — Maximum view node count admitted in a rendered frame (default `65536`). (`packages/lakeport-style/LakeportStyle/App.lean:63`)
-- `profile` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Web.Session2.Profile` — Per-step command batch limits (`Session2.Profile`: `input` and `drain` `BatchBounds`). Exceeding `maxCount` rejects with `commandTooMany`; exceeding `maxTotalBytes` rejects with `commandTotalTooLarge`. Override this field when emitting effect payloads or batches larger than the default cap. (`packages/lakeport-style/LakeportStyle/App.lean:67`)
-- `fuel` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat` — Maximum internal drain iterations per step (default `64`). (`packages/lakeport-style/LakeportStyle/App.lean:69`)
+- `initial` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Unit → D` — Construct the initial application state `D`. (`packages/lakeport-style/LakeportStyle/App.lean:180`)
+- `view` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → LakeportStyle.StyledView E F` — Pure view projection from state `D` to a checked `StyledView E F`. (`packages/lakeport-style/LakeportStyle/App.lean:182`)
+- `handleEvent` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)` — A subscribed element event, including its typed host payload. Commands are held until the host acknowledges the resulting presentation. (`packages/lakeport-style/LakeportStyle/App.lean:185`)
+- `edit` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → F → String → Option (D × List C)` — Text edit; `none` ignores the edit (no commit). (`packages/lakeport-style/LakeportStyle/App.lean:187`)
+- `message` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → Msg → D × List C` — Inbound named message (already decoded by `decodeNamed`). (`packages/lakeport-style/LakeportStyle/App.lean:189`)
+- `decodeNamed` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg` — Decode an inbound named message `(messageId, payloadBytes)` into `Msg`. (`packages/lakeport-style/LakeportStyle/App.lean:191`)
+- `commandImage` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Host.Protocol.CommandId → C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes` — The assigned delivery identity is available before command encoding. (`packages/lakeport-style/LakeportStyle/App.lean:193`)
+- `appCommit` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → Nat` — Monotonic application commit counter derived from state `D`. (`packages/lakeport-style/LakeportStyle/App.lean:195`)
+- `descriptor` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → String` — UTF-8 application descriptor string (e.g. `"my-app/1"`). (`packages/lakeport-style/LakeportStyle/App.lean:197`)
+- `hostEpoch` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat` — Host epoch `(owner, lifetime, reload)` expected on wire frames. (`packages/lakeport-style/LakeportStyle/App.lean:199`)
+- `nodeCapacity` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat` — Maximum view node count admitted in a rendered frame (default `65536`). (`packages/lakeport-style/LakeportStyle/App.lean:201`)
+- `profile` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Web.Session2.Profile` — Per-step command batch limits (`Session2.Profile`: `input` and `drain` `BatchBounds`). Exceeding `maxCount` rejects with `commandTooMany`; exceeding `maxTotalBytes` rejects with `commandTotalTooLarge`. Default `defaultProfile` (64 commands / 128 KiB per step; see its derivation). Override this field for larger batches. (`packages/lakeport-style/LakeportStyle/App.lean:205`)
+- `fuel` : `{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat` — Maximum internal drain iterations per step (default `64`). (`packages/lakeport-style/LakeportStyle/App.lean:207`)
 
 ### `LakeportStyle.ReactiveStyledApp` (structure)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:187`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:325`
 
 ```lean
 structure LakeportStyle.ReactiveStyledApp : Type → (S : Type) → Type → Type → Type → Type → Type → [DecidableEq S] → Type
@@ -120,25 +120,25 @@ kernel-proved observational equivalence (`toStyledApp_render_eq_full`) to full r
 
 **Fields:**
 
-- `initial` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Unit → D` (`packages/lakeport-style/LakeportStyle/App.lean:197`)
-- `project` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → S` (`packages/lakeport-style/LakeportStyle/App.lean:198`)
-- `renderSlice` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → S → LakeportStyle.StyledView E F` (`packages/lakeport-style/LakeportStyle/App.lean:199`)
-- `handleEvent` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:200`)
-- `edit` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → F → String → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:201`)
-- `message` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → Msg → D × List C` (`packages/lakeport-style/LakeportStyle/App.lean:202`)
-- `decodeNamed` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg` (`packages/lakeport-style/LakeportStyle/App.lean:203`)
-- `commandImage` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Host.Protocol.CommandId → C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes` (`packages/lakeport-style/LakeportStyle/App.lean:204`)
-- `appCommit` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:205`)
-- `descriptor` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → String` (`packages/lakeport-style/LakeportStyle/App.lean:206`)
-- `hostEpoch` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat` (`packages/lakeport-style/LakeportStyle/App.lean:207`)
-- `nodeCapacity` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:208`)
-- `profile` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Web.Session2.Profile` (`packages/lakeport-style/LakeportStyle/App.lean:209`)
-- `fuel` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:210`)
+- `initial` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Unit → D` (`packages/lakeport-style/LakeportStyle/App.lean:335`)
+- `project` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → S` (`packages/lakeport-style/LakeportStyle/App.lean:336`)
+- `renderSlice` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → S → LakeportStyle.StyledView E F` (`packages/lakeport-style/LakeportStyle/App.lean:337`)
+- `handleEvent` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:338`)
+- `edit` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → F → String → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:339`)
+- `message` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → Msg → D × List C` (`packages/lakeport-style/LakeportStyle/App.lean:340`)
+- `decodeNamed` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg` (`packages/lakeport-style/LakeportStyle/App.lean:341`)
+- `commandImage` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Host.Protocol.CommandId → C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes` (`packages/lakeport-style/LakeportStyle/App.lean:342`)
+- `appCommit` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:343`)
+- `descriptor` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → String` (`packages/lakeport-style/LakeportStyle/App.lean:344`)
+- `hostEpoch` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat` (`packages/lakeport-style/LakeportStyle/App.lean:345`)
+- `nodeCapacity` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:346`)
+- `profile` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Web.Session2.Profile` (`packages/lakeport-style/LakeportStyle/App.lean:347`)
+- `fuel` : `{D S LocalS Msg E F C : Type} → [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:348`)
 
 ### `LakeportStyle.KeyedReactiveStyledApp` (structure)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:296`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:434`
 
 ```lean
 structure LakeportStyle.KeyedReactiveStyledApp : Type →
@@ -152,23 +152,23 @@ observational equivalence to full re-render.
 
 **Fields:**
 
-- `initial` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Unit → D` (`packages/lakeport-style/LakeportStyle/App.lean:301`)
-- `projectHeader` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Header` (`packages/lakeport-style/LakeportStyle/App.lean:302`)
-- `projectItems` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → List Item` (`packages/lakeport-style/LakeportStyle/App.lean:303`)
-- `keyOf` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Item → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:304`)
-- `renderRow` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Item → LakeportStyle.StyledView E F` (`packages/lakeport-style/LakeportStyle/App.lean:305`)
-- `composeShell` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Header → List (LakeportStyle.KeyedView E F) → LakeportStyle.StyledView E F` (`packages/lakeport-style/LakeportStyle/App.lean:306`)
-- `handleEvent` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:307`)
-- `edit` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → F → String → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:308`)
-- `message` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Msg → D × List C` (`packages/lakeport-style/LakeportStyle/App.lean:309`)
-- `decodeNamed` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg` (`packages/lakeport-style/LakeportStyle/App.lean:310`)
-- `commandImage` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Host.Protocol.CommandId → C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes` (`packages/lakeport-style/LakeportStyle/App.lean:311`)
-- `appCommit` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:312`)
-- `descriptor` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → String` (`packages/lakeport-style/LakeportStyle/App.lean:313`)
-- `hostEpoch` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat` (`packages/lakeport-style/LakeportStyle/App.lean:314`)
-- `nodeCapacity` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:315`)
-- `profile` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Web.Session2.Profile` (`packages/lakeport-style/LakeportStyle/App.lean:316`)
-- `fuel` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:317`)
+- `initial` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Unit → D` (`packages/lakeport-style/LakeportStyle/App.lean:439`)
+- `projectHeader` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Header` (`packages/lakeport-style/LakeportStyle/App.lean:440`)
+- `projectItems` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → List Item` (`packages/lakeport-style/LakeportStyle/App.lean:441`)
+- `keyOf` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Item → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:442`)
+- `renderRow` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Item → LakeportStyle.StyledView E F` (`packages/lakeport-style/LakeportStyle/App.lean:443`)
+- `composeShell` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Header → List (LakeportStyle.KeyedView E F) → LakeportStyle.StyledView E F` (`packages/lakeport-style/LakeportStyle/App.lean:444`)
+- `handleEvent` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:445`)
+- `edit` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → F → String → Option (D × List C)` (`packages/lakeport-style/LakeportStyle/App.lean:446`)
+- `message` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Msg → D × List C` (`packages/lakeport-style/LakeportStyle/App.lean:447`)
+- `decodeNamed` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg` (`packages/lakeport-style/LakeportStyle/App.lean:448`)
+- `commandImage` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Host.Protocol.CommandId → C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes` (`packages/lakeport-style/LakeportStyle/App.lean:449`)
+- `appCommit` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:450`)
+- `descriptor` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → String` (`packages/lakeport-style/LakeportStyle/App.lean:451`)
+- `hostEpoch` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat` (`packages/lakeport-style/LakeportStyle/App.lean:452`)
+- `nodeCapacity` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:453`)
+- `profile` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Web.Session2.Profile` (`packages/lakeport-style/LakeportStyle/App.lean:454`)
+- `fuel` : `{D Header Item Msg E F C : Type} → [inst : DecidableEq Header] → [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat` (`packages/lakeport-style/LakeportStyle/App.lean:455`)
 
 ### `LakeportStyle.MemoCell` (structure)
 
@@ -605,7 +605,7 @@ Inbound named-message decode error type alias (`Session2.App.InboundError`).
 ### `LakeportStyle.Ctx` (abbrev)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:71`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:209`
 
 ```lean
 abbrev LakeportStyle.Ctx : Type → Type → Type → Type → Type → Type
@@ -634,6 +634,90 @@ abbrev LakeportStyle.Child : Type → Type → Type
 ```
 
 One spliced child: its `key=` (if any) and its view.
+
+### `LakeportStyle.defaultPublicCap` (def)
+
+- **Module:** `LakeportStyle.App`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:38`
+
+```lean
+def LakeportStyle.defaultPublicCap : Nat
+```
+
+Default initial host public reply buffer capacity (`[lakeport.web.caps].publicCap`
+and Android/Apple/Linux/Windows initial public cap = 256 KiB).
+
+### `LakeportStyle.defaultHeldCap` (def)
+
+- **Module:** `LakeportStyle.App`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:42`
+
+```lean
+def LakeportStyle.defaultHeldCap : Nat
+```
+
+Default initial host held snapshot buffer capacity (`[lakeport.web.caps].heldCap`
+and Android/Apple/Linux/Windows initial held cap = 256 KiB).
+
+### `LakeportStyle.defaultProfile` (def)
+
+- **Module:** `LakeportStyle.App`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:46`
+
+```lean
+def LakeportStyle.defaultProfile : Lakeport.Web.Session2.Profile
+```
+
+Default per-step command batch profile for `StyledApp`, `ReactiveStyledApp`, and
+`KeyedReactiveStyledApp`: 64 commands and 131,072 bytes (128 KiB) total encoded
+command bytes per `input` or `drain` step.
+
+### Derivation against wire, codec, and host limits
+- **Realistic step workload:** A routed startup or sync step commonly loads KV state,
+  issues several HTTP requests, starts timers/WebSockets, or flushes queued writes
+  (>4 commands), and a single HTTP POST JSON body or KV write easily exceeds 512 bytes.
+  64 commands / 128 KiB covers startup fan-out and full 64 KiB single-effect bodies
+  plus LPDT framing in one step.
+- **Held Snapshot frame (`Wire2.Snapshot.frameSize` vs `defaultHeldCap = 262,144`):**
+  `16` (raw frame header) + `52` (`0x2700` header record) + per command
+  `packedRecordSize 1 len = 20 + 4 * ((len + 3) / 4) ≤ 23 + len`.
+  Worst case: `68 + 23 * 64 + 131,072 = 132,612` bytes ≤ `262,144` bytes
+  (**129,532 bytes / 49.4% headroom**, zero capacity-retry round trips).
+- **Public ACK Reply2 frame (`Wire2.Reply2.Structural.frameSize` vs `defaultPublicCap = 262,144`):**
+  `16` (raw frame header) + `88` (`0x2600` header record) + `76` (plain `0x2630`
+  metadata record) + per released command
+  `packedRecordSize 3 len = 28 + 4 * ((len + 3) / 4) ≤ 31 + len`.
+  Worst case: `180 + 31 * 64 + 131,072 = 133,236` bytes ≤ `262,144` bytes
+  (**128,908 bytes / 49.2% headroom**, zero capacity-retry round trips).
+- **Effect codec (`LakeportEffects.effectLimits`):** `1,048,576` bytes (1 MiB) per
+  single LPDT effect payload; `131,072 ≤ 1,048,576`.
+- **Raw wire frame (`Wire.Raw.maxBytes`):** `2,147,483,647` bytes (`2^31 - 1`).
+- Apps needing larger per-step batches can override `profile` on the app record; if a
+  larger batch exceeds the initial 256 KiB host cap, hosts automatically grow-and-retry
+  on RejectX `capacity` (kind 9), or `[lakeport.web.caps]` can be raised to match.
+
+### `LakeportStyle.maxHeldSnapshotBytes` (def)
+
+- **Module:** `LakeportStyle.App`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:75`
+
+```lean
+def LakeportStyle.maxHeldSnapshotBytes : Lakeport.Producer.CommandBytes.BatchBounds → Nat
+```
+
+Worst-case `Wire2.Snapshot.frameSize` for a command batch admitted by `bounds`.
+
+### `LakeportStyle.maxAckReplyBytes` (def)
+
+- **Module:** `LakeportStyle.App`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:79`
+
+```lean
+def LakeportStyle.maxAckReplyBytes : Lakeport.Producer.CommandBytes.BatchBounds → Nat
+```
+
+Worst-case ACK `Wire2.Reply2.Structural.frameSize` (empty ops + plain metadata +
+released commands) for a command batch admitted by `bounds`.
 
 ### `LakeportStyle.cx` (def)
 
@@ -1410,8 +1494,23 @@ def LakeportStyle.checkedChildren : {E F : Type} → List (ViewApi.Identity × L
 ```
 
 <details>
-<summary>Proofs / Theorems in `LakeportStyle` (16)</summary>
+<summary>Proofs / Theorems in `LakeportStyle` (19)</summary>
 
+- **`LakeportStyle.snapshot_frameSize_le_maxHeldSnapshotBytes`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:100`)
+  ```lean
+  theorem LakeportStyle.snapshot_frameSize_le_maxHeldSnapshotBytes : ∀ (bounds : Lakeport.Producer.CommandBytes.BatchBounds) (msg : Lakeport.Web.Wire2.Snapshot.Message), msg.images.length ≤ bounds.maxCount → Lakeport.Web.Wire2.Snapshot.byteTotal msg.images ≤ bounds.maxTotalBytes → Lakeport.Web.Wire2.Snapshot.frameSize msg ≤ LakeportStyle.maxHeldSnapshotBytes bounds
+  ```
+  Any held command snapshot admitted by `bounds` has `Wire2.Snapshot.frameSize` at most `maxHeldSnapshotBytes bounds`.
+- **`LakeportStyle.ack_reply_frameSize_le_maxAckReplyBytes`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:117`)
+  ```lean
+  theorem LakeportStyle.ack_reply_frameSize_le_maxAckReplyBytes : ∀ (bounds : Lakeport.Producer.CommandBytes.BatchBounds) (msg : Lakeport.Web.Wire2.Reply2.Structural.Message), msg.ops = [] → msg.appInfo = none → (match msg.metadata with | none => True | some m => Lakeport.Web.Wire2.Reply2.Structural.metadataCodeSize m = 0) → msg.presented.length ≤ bounds.maxCount → (List.map (fun p ↦ List.length p.bytes) msg.presented).sum ≤ bounds.maxTotalBytes → Lakeport.Web.Wire2.Reply2.Structural.frameSize msg ≤ LakeportStyle.maxAckReplyBytes bounds
+  ```
+  Any ACK Reply2 message (no view ops, no appInfo, plain metadata) releasing commands admitted by `bounds` has `Wire2.Reply2.Structural.frameSize` at most `maxAckReplyBytes bounds`.
+- **`LakeportStyle.defaultProfile_fits_defaultCaps`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:156`)
+  ```lean
+  theorem LakeportStyle.defaultProfile_fits_defaultCaps : LakeportStyle.maxHeldSnapshotBytes LakeportStyle.defaultProfile.input ≤ LakeportStyle.defaultHeldCap ∧ LakeportStyle.maxHeldSnapshotBytes LakeportStyle.defaultProfile.drain ≤ LakeportStyle.defaultHeldCap ∧ LakeportStyle.maxAckReplyBytes LakeportStyle.defaultProfile.input ≤ LakeportStyle.defaultPublicCap ∧ LakeportStyle.maxAckReplyBytes LakeportStyle.defaultProfile.drain ≤ LakeportStyle.defaultPublicCap ∧ LakeportStyle.defaultProfile.input.maxTotalBytes ≤ 1048576 ∧ LakeportStyle.defaultProfile.drain.maxTotalBytes ≤ 1048576 ∧ LakeportStyle.maxAckReplyBytes LakeportStyle.defaultProfile.input ≤ Lakeport.Web.Wire.Raw.maxBytes
+  ```
+  `defaultProfile` provably fits inside the default 256 KiB host caps (`defaultPublicCap`, `defaultHeldCap`), the 1 MiB effect LPDT limit, and `Wire.Raw.maxBytes` for both `input` and `drain` call classes.
 - **`LakeportStyle.elStatic_eq_el`** (proof, `packages/lakeport-style/LakeportStyle/StyledView/Elements.lean:69`)
   ```lean
   theorem LakeportStyle.elStatic_eq_el : ∀ {E F : Type} (tag : ViewApi.ContainerTag) (attrs : LakeportStyle.Attrs) (slots : List (List (LakeportStyle.Child E F))), LakeportStyle.elStatic tag attrs slots = LakeportStyle.el tag attrs slots
@@ -2071,7 +2170,7 @@ preorder `NodeId` allocations), falling back to `O(N log N)` `build` otherwise.
 ### `LakeportStyle.KeyedReactiveStyledApp.State` (abbrev)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:323`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:461`
 
 ```lean
 abbrev LakeportStyle.KeyedReactiveStyledApp.State : {D Header Item Msg E F C : Type} →
@@ -2085,7 +2184,7 @@ State type of a `KeyedReactiveStyledApp` holding domain state `D`, cached header
 ### `LakeportStyle.KeyedReactiveStyledApp.toStyledApp` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:328`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:466`
 
 ```lean
 def LakeportStyle.KeyedReactiveStyledApp.toStyledApp : {D Header Item Msg E F C : Type} →
@@ -2100,7 +2199,7 @@ Lower a `KeyedReactiveStyledApp` into a standard Entry2 `StyledApp` reusing unch
 <details>
 <summary>Proofs / Theorems in `LakeportStyle.KeyedReactiveStyledApp` (1)</summary>
 
-- **`LakeportStyle.KeyedReactiveStyledApp.toStyledApp_render_eq_full`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:350`)
+- **`LakeportStyle.KeyedReactiveStyledApp.toStyledApp_render_eq_full`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:488`)
   ```lean
   theorem LakeportStyle.KeyedReactiveStyledApp.toStyledApp_render_eq_full : ∀ {D Header Item Msg E F C : Type} [inst : DecidableEq Header] [inst_1 : DecidableEq Item] (app : LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C) (st : app.State), app.toStyledApp.render st = LakeportStyle.KeyedReactiveViewState.fullRender app.projectHeader app.projectItems app.keyOf app.renderRow app.composeShell st.domain
   ```
@@ -2508,7 +2607,7 @@ Refresh a `MemoKeyedList` for `xs`, reusing unchanged `KeyedView` subtrees in `O
 ### `LakeportStyle.Named.limits` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:143`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:281`
 
 ```lean
 def LakeportStyle.Named.limits : Lakeport.DataCodec.Limits
@@ -2519,7 +2618,7 @@ Payload limits ⟨maxBytes, maxDepth, maxNatBytes⟩ (as the accepted Workspace 
 ### `LakeportStyle.Named.dragDropId` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:146`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:284`
 
 ```lean
 def LakeportStyle.Named.dragDropId : Nat
@@ -2530,7 +2629,7 @@ Doc 136 §1.2 drag-and-drop message id.
 ### `LakeportStyle.Named.dragDropCode` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:149`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:287`
 
 ```lean
 def LakeportStyle.Named.dragDropCode : Lakeport.Signals.DataCode
@@ -2541,7 +2640,7 @@ LPDT `DataCode` for drag-and-drop named messages (`.prod .nat .nat`).
 ### `LakeportStyle.Named.dragDropTerm` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:152`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:290`
 
 ```lean
 def LakeportStyle.Named.dragDropTerm : Nat → Nat → Lakeport.Signals.Term
@@ -2552,7 +2651,7 @@ Build a drag-and-drop `Signals.Term` pairing `payload` and `zone`.
 ### `LakeportStyle.Named.encodeDragDrop` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:155`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:293`
 
 ```lean
 def LakeportStyle.Named.encodeDragDrop : Nat → Nat → Except Lakeport.DataCodec.Error Lakeport.DataCodec.Bytes
@@ -2563,7 +2662,7 @@ Encode a drag-and-drop payload `(payload, zone)` into LPDT wire bytes (`moduleEp
 ### `LakeportStyle.Named.decodeDragDrop` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:159`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:297`
 
 ```lean
 def LakeportStyle.Named.decodeDragDrop : Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError (Nat × Nat)
@@ -2574,7 +2673,7 @@ def LakeportStyle.Named.decodeDragDrop : Lakeport.DataCodec.Bytes → Except Lak
 ### `LakeportStyle.Named.encodeNat` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:167`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:305`
 
 ```lean
 def LakeportStyle.Named.encodeNat : Nat → Except Lakeport.DataCodec.Error Lakeport.DataCodec.Bytes
@@ -2585,7 +2684,7 @@ Encode a single `Nat` into LPDT wire bytes (`moduleEpoch = 0`, `Named.limits`).
 ### `LakeportStyle.Named.decodeNat` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:170`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:308`
 
 ```lean
 def LakeportStyle.Named.decodeNat : Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Nat
@@ -2596,7 +2695,7 @@ Decode a single `Nat` from LPDT wire bytes (`moduleEpoch = 0`, `Named.limits`).
 ### `LakeportStyle.Named.natCommandImage` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:178`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:316`
 
 ```lean
 def LakeportStyle.Named.natCommandImage : Lakeport.Signals.Term → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes
@@ -2609,7 +2708,7 @@ Command image for `.nat n` commands (DataCodec payload, module epoch 0).
 ### `LakeportStyle.ReactiveStyledApp.State` (abbrev)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:216`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:354`
 
 ```lean
 abbrev LakeportStyle.ReactiveStyledApp.State : {D S LocalS Msg E F C : Type} →
@@ -2621,7 +2720,7 @@ State type of a `ReactiveStyledApp` wrapping domain state `D` and memoized view 
 ### `LakeportStyle.ReactiveStyledApp.toStyledApp` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:220`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:358`
 
 ```lean
 def LakeportStyle.ReactiveStyledApp.toStyledApp : {D S LocalS Msg E F C : Type} →
@@ -2637,7 +2736,7 @@ views whenever `project d` is unchanged.
 ### `LakeportStyle.ReactiveStyledApp.fullStyledApp` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:243`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:381`
 
 ```lean
 def LakeportStyle.ReactiveStyledApp.fullStyledApp : {D S LocalS Msg E F C : Type} →
@@ -2650,7 +2749,7 @@ Unmemoized reference full-re-render `StyledApp` for observational equivalence pr
 ### `LakeportStyle.ReactiveStyledApp.create` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:259`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:397`
 
 ```lean
 def LakeportStyle.ReactiveStyledApp.create : {D S LocalS Msg E F C : Type} →
@@ -2664,16 +2763,16 @@ Initial Entry2 context for the memoized reactive app.
 <details>
 <summary>Proofs / Theorems in `LakeportStyle.ReactiveStyledApp` (3)</summary>
 
-- **`LakeportStyle.ReactiveStyledApp.toStyledApp_render_eq_full`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:264`)
+- **`LakeportStyle.ReactiveStyledApp.toStyledApp_render_eq_full`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:402`)
   ```lean
   theorem LakeportStyle.ReactiveStyledApp.toStyledApp_render_eq_full : ∀ {D S LocalS Msg E F C : Type} [inst : DecidableEq S] (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) (st : app.State), app.toStyledApp.render st = app.fullStyledApp.render st.domain
   ```
   Observational equivalence: rendering from the memoized `ReactiveStyledApp` is identical (`=`) to full re-render on every reachable state.
-- **`LakeportStyle.ReactiveStyledApp.toStyledApp_init_render_eq_full`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:271`)
+- **`LakeportStyle.ReactiveStyledApp.toStyledApp_init_render_eq_full`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:409`)
   ```lean
   theorem LakeportStyle.ReactiveStyledApp.toStyledApp_init_render_eq_full : ∀ {D S LocalS Msg E F C : Type} [inst : DecidableEq S] (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) (u : Unit), app.toStyledApp.render (app.toStyledApp.initial u) = app.fullStyledApp.render (app.fullStyledApp.initial u)
   ```
-- **`LakeportStyle.ReactiveStyledApp.toStyledApp_handleEvent_hit_reuses_view`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:276`)
+- **`LakeportStyle.ReactiveStyledApp.toStyledApp_handleEvent_hit_reuses_view`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:414`)
   ```lean
   theorem LakeportStyle.ReactiveStyledApp.toStyledApp_handleEvent_hit_reuses_view : ∀ {D S LocalS Msg E F C : Type} [inst : DecidableEq S] (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) (st : app.State) (ev : E) (payload : ViewApi.ElementEvent) (d' : D) (cmds : List C), app.handleEvent st.domain ev payload = some (d', cmds) → app.project d' = app.project st.domain → ∃ st', app.toStyledApp.handleEvent st ev payload = some (st', cmds) ∧ st'.domain = d' ∧ st'.cachedView = st.cachedView ∧ st'.recomputeCount = st.recomputeCount ∧ st'.pendingLifecycle = []
   ```
@@ -2919,7 +3018,7 @@ Safely clear the bounded `VCache` without changing observable behavior.
 ### `LakeportStyle.StyledApp.Context` (abbrev)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:77`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:215`
 
 ```lean
 abbrev LakeportStyle.StyledApp.Context : {D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Type
@@ -2931,7 +3030,7 @@ This type projection adds no runtime application argument to `step`.
 ### `LakeportStyle.StyledApp.render` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:81`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:219`
 
 ```lean
 def LakeportStyle.StyledApp.render : {D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → ViewApi.CheckedView E F
@@ -2942,7 +3041,7 @@ Private handler and field values stay typed inside the checked semantic tree.
 ### `LakeportStyle.StyledApp.accepted` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:84`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:222`
 
 ```lean
 def LakeportStyle.StyledApp.accepted : {D C : Type} →
@@ -2954,7 +3053,7 @@ Build an accepted `ProducerNeutral.Decision` committing `(nextState, cmds)`.
 ### `LakeportStyle.StyledApp.ignored` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:88`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:226`
 
 ```lean
 def LakeportStyle.StyledApp.ignored : {D C : Type} → Lakeport.ProducerNeutral.Decision D C LakeportStyle.Meta LakeportStyle.Refusal
@@ -2965,7 +3064,7 @@ Build a no-commit `ProducerNeutral.Decision` indicating an ignored event or edit
 ### `LakeportStyle.StyledApp.prepare` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:91`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:229`
 
 ```lean
 def LakeportStyle.StyledApp.prepare : {D Msg E F C : Type} →
@@ -2980,7 +3079,7 @@ Dispatch one `ProducerNeutral.Input` (`event`, `edit`, or `message`) through `ap
 ### `LakeportStyle.StyledApp.producer` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:103`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:241`
 
 ```lean
 def LakeportStyle.StyledApp.producer : {D Msg E F C : Type} →
@@ -2993,7 +3092,7 @@ Construct the `ProducerNeutral.Interface` backing `app.spec`.
 ### `LakeportStyle.StyledApp.spec` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:110`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:248`
 
 ```lean
 def LakeportStyle.StyledApp.spec : {D Msg E F C : Type} →
@@ -3007,7 +3106,7 @@ Lower `app` into the concrete `Session2.Spec` executed by the Entry2 runtime.
 ### `LakeportStyle.StyledApp.create` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:124`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:262`
 
 ```lean
 def LakeportStyle.StyledApp.create : {D Msg E F C : Type} →
@@ -3020,7 +3119,7 @@ Initial context for the generated `lakeport_create` export.
 ### `LakeportStyle.StyledApp.step` (def)
 
 - **Module:** `LakeportStyle.App`
-- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:130`
+- **Source:** `packages/lakeport-style/LakeportStyle/App.lean:268`
 
 ```lean
 def LakeportStyle.StyledApp.step : {D Msg E F C : Type} →
@@ -3033,7 +3132,7 @@ One Entry2 admission of the complete semantic frame.
 <details>
 <summary>Proofs / Theorems in `LakeportStyle.StyledApp` (8)</summary>
 
-- **`LakeportStyle.StyledApp.render_tree`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:134`)
+- **`LakeportStyle.StyledApp.render_tree`** (proof, `packages/lakeport-style/LakeportStyle/App.lean:272`)
   ```lean
   theorem LakeportStyle.StyledApp.render_tree : ∀ {D Msg E F C : Type} (app : LakeportStyle.StyledApp D Msg E F C) (d : D), (app.render d).tree = (app.view d).tree
   ```

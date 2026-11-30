@@ -11,7 +11,7 @@ import LakeportDataCodec.Payload
 codecs) and builds the concrete `Session2.Spec` used by the generic Entry2 production root in the
 same shape as the accepted Workspace Board root (`experiments/taskboard-demo-v1`): a direct
 `ProducerNeutral.Interface` over the app state in coordinator mode, accepted presses/edits/messages,
-deferred drains, `Session2.App.unready`, profile `⟨⟨4,512⟩,⟨4,512⟩⟩`, fuel 64.
+deferred drains, `Session2.App.unready`, `defaultProfile` (`⟨⟨64, 131072⟩, ⟨64, 131072⟩⟩`), fuel 64.
 
 `create` / `step` are exported by the generated root as `lakeport_create` /
 `lakeport_step`, behind the per-instance C runtime ABI.
@@ -34,6 +34,144 @@ abbrev Refusal := Producer.Refusal
 abbrev CommandError := Producer.CommandBytes.EncodeError
 /-- Inbound named-message decode error type alias (`Session2.App.InboundError`). -/
 abbrev InboundError := Session2.App.InboundError
+
+/-- Default initial host public reply buffer capacity (`[lakeport.web.caps].publicCap`
+    and Android/Apple/Linux/Windows initial public cap = 256 KiB). -/
+def defaultPublicCap : Nat := 262144
+
+/-- Default initial host held snapshot buffer capacity (`[lakeport.web.caps].heldCap`
+    and Android/Apple/Linux/Windows initial held cap = 256 KiB). -/
+def defaultHeldCap : Nat := 262144
+
+/-- Default per-step command batch profile for `StyledApp`, `ReactiveStyledApp`, and
+    `KeyedReactiveStyledApp`: 64 commands and 131,072 bytes (128 KiB) total encoded
+    command bytes per `input` or `drain` step.
+
+    ### Derivation against wire, codec, and host limits
+    - **Realistic step workload:** A routed startup or sync step commonly loads KV state,
+      issues several HTTP requests, starts timers/WebSockets, or flushes queued writes
+      (>4 commands), and a single HTTP POST JSON body or KV write easily exceeds 512 bytes.
+      64 commands / 128 KiB covers startup fan-out and full 64 KiB single-effect bodies
+      plus LPDT framing in one step.
+    - **Held Snapshot frame (`Wire2.Snapshot.frameSize` vs `defaultHeldCap = 262,144`):**
+      `16` (raw frame header) + `52` (`0x2700` header record) + per command
+      `packedRecordSize 1 len = 20 + 4 * ((len + 3) / 4) ≤ 23 + len`.
+      Worst case: `68 + 23 * 64 + 131,072 = 132,612` bytes ≤ `262,144` bytes
+      (**129,532 bytes / 49.4% headroom**, zero capacity-retry round trips).
+    - **Public ACK Reply2 frame (`Wire2.Reply2.Structural.frameSize` vs `defaultPublicCap = 262,144`):**
+      `16` (raw frame header) + `88` (`0x2600` header record) + `76` (plain `0x2630`
+      metadata record) + per released command
+      `packedRecordSize 3 len = 28 + 4 * ((len + 3) / 4) ≤ 31 + len`.
+      Worst case: `180 + 31 * 64 + 131,072 = 133,236` bytes ≤ `262,144` bytes
+      (**128,908 bytes / 49.2% headroom**, zero capacity-retry round trips).
+    - **Effect codec (`LakeportEffects.effectLimits`):** `1,048,576` bytes (1 MiB) per
+      single LPDT effect payload; `131,072 ≤ 1,048,576`.
+    - **Raw wire frame (`Wire.Raw.maxBytes`):** `2,147,483,647` bytes (`2^31 - 1`).
+    - Apps needing larger per-step batches can override `profile` on the app record; if a
+      larger batch exceeds the initial 256 KiB host cap, hosts automatically grow-and-retry
+      on RejectX `capacity` (kind 9), or `[lakeport.web.caps]` can be raised to match. -/
+def defaultProfile : Session2.Profile := ⟨⟨64, 131072⟩, ⟨64, 131072⟩⟩
+
+/-- Worst-case `Wire2.Snapshot.frameSize` for a command batch admitted by `bounds`. -/
+def maxHeldSnapshotBytes (bounds : Producer.CommandBytes.BatchBounds) : Nat :=
+  68 + 23 * bounds.maxCount + bounds.maxTotalBytes
+
+/-- Worst-case ACK `Wire2.Reply2.Structural.frameSize` (empty ops + plain metadata +
+    released commands) for a command batch admitted by `bounds`. -/
+def maxAckReplyBytes (bounds : Producer.CommandBytes.BatchBounds) : Nat :=
+  180 + 31 * bounds.maxCount + bounds.maxTotalBytes
+
+private theorem packedRecordSize_le (fixed len : Nat) :
+    Wire2.Reply2.Structural.packedRecordSize fixed len ≤ 16 + 4 * fixed + 3 + len := by
+  unfold Wire2.Reply2.Structural.packedRecordSize Wire2.Reply2.Structural.packedWords
+  omega
+
+private theorem sum_packedRecordSize_le (fixed : Nat) (images : List Bytes) :
+    (images.map (fun b => Wire2.Reply2.Structural.packedRecordSize fixed b.length)).sum ≤
+      (16 + 4 * fixed + 3) * images.length + Wire2.Snapshot.byteTotal images := by
+  induction images with
+  | nil => simp [Wire2.Snapshot.byteTotal]
+  | cons b bs ih =>
+    simp only [List.map_cons, List.sum_cons, List.length_cons, Wire2.Snapshot.byteTotal,
+      Nat.mul_succ] at *
+    have h1 := packedRecordSize_le fixed b.length
+    omega
+
+/-- Any held command snapshot admitted by `bounds` has `Wire2.Snapshot.frameSize` at most
+    `maxHeldSnapshotBytes bounds`. -/
+theorem snapshot_frameSize_le_maxHeldSnapshotBytes
+    (bounds : Producer.CommandBytes.BatchBounds) (msg : Wire2.Snapshot.Message)
+    (hCount : msg.images.length ≤ bounds.maxCount)
+    (hTotal : Wire2.Snapshot.byteTotal msg.images ≤ bounds.maxTotalBytes) :
+    Wire2.Snapshot.frameSize msg ≤ maxHeldSnapshotBytes bounds := by
+  have hHdr : Wire.Raw.recordSize (Wire2.Snapshot.headerRecord msg.binding) = 52 := by
+    simp [Wire2.Snapshot.headerRecord, Wire.Raw.recordSize, Wire.Raw.payloadSize]
+  have hSum :
+      (msg.images.map (fun b => Wire2.Reply2.Structural.packedRecordSize 1 b.length)).sum ≤
+        23 * msg.images.length + Wire2.Snapshot.byteTotal msg.images :=
+    sum_packedRecordSize_le 1 msg.images
+  unfold Wire2.Snapshot.frameSize maxHeldSnapshotBytes
+  rw [hHdr]
+  omega
+
+/-- Any ACK Reply2 message (no view ops, no appInfo, plain metadata) releasing commands
+    admitted by `bounds` has `Wire2.Reply2.Structural.frameSize` at most
+    `maxAckReplyBytes bounds`. -/
+theorem ack_reply_frameSize_le_maxAckReplyBytes
+    (bounds : Producer.CommandBytes.BatchBounds) (msg : Wire2.Reply2.Structural.Message)
+    (hOps : msg.ops = [])
+    (hAppInfo : msg.appInfo = none)
+    (hMeta : match msg.metadata with
+      | none => True
+      | some m => Wire2.Reply2.Structural.metadataCodeSize m = 0)
+    (hCount : msg.presented.length ≤ bounds.maxCount)
+    (hTotal : (msg.presented.map (fun p => p.bytes.length)).sum ≤ bounds.maxTotalBytes) :
+    Wire2.Reply2.Structural.frameSize msg ≤ maxAckReplyBytes bounds := by
+  have hHdr : Wire.Raw.recordSize (Wire2.Reply2.Structural.headerRecord msg.header) = 88 := by
+    unfold Wire2.Reply2.Structural.headerRecord Wire.Raw.recordSize Wire.Raw.payloadSize
+    cases msg.header.held <;> cases msg.header.undispatched <;>
+      simp [Wire2.Reply2.Structural.summaryNumbers]
+  have hPres :
+      (msg.presented.map (fun p =>
+        Wire2.Reply2.Structural.packedRecordSize 3 p.bytes.length)).sum ≤
+      31 * msg.presented.length + (msg.presented.map (fun p => p.bytes.length)).sum := by
+    have h := sum_packedRecordSize_le 3 (msg.presented.map (·.bytes))
+    simpa [List.map_map, Function.comp_def, Wire2.Snapshot.byteTotal] using h
+  unfold Wire2.Reply2.Structural.frameSize maxAckReplyBytes
+  rw [hHdr, hOps, hAppInfo]
+  simp only [List.map_nil, List.sum_nil]
+  cases hm : msg.metadata with
+  | none =>
+    dsimp only
+    omega
+  | some m =>
+    simp only [hm] at hMeta
+    have hM : Wire2.Reply2.Structural.packedRecordSize 15
+        (Wire2.Reply2.Structural.metadataCodeSize m) = 76 := by
+      simp [hMeta, Wire2.Reply2.Structural.packedRecordSize, Wire2.Reply2.Structural.packedWords]
+    dsimp only
+    rw [hM]
+    omega
+
+/-- `defaultProfile` provably fits inside the default 256 KiB host caps (`defaultPublicCap`,
+    `defaultHeldCap`), the 1 MiB effect LPDT limit, and `Wire.Raw.maxBytes` for both
+    `input` and `drain` call classes. -/
+theorem defaultProfile_fits_defaultCaps :
+    maxHeldSnapshotBytes defaultProfile.input ≤ defaultHeldCap ∧
+    maxHeldSnapshotBytes defaultProfile.drain ≤ defaultHeldCap ∧
+    maxAckReplyBytes defaultProfile.input ≤ defaultPublicCap ∧
+    maxAckReplyBytes defaultProfile.drain ≤ defaultPublicCap ∧
+    defaultProfile.input.maxTotalBytes ≤ 1048576 ∧
+    defaultProfile.drain.maxTotalBytes ≤ 1048576 ∧
+    maxAckReplyBytes defaultProfile.input ≤ Wire.Raw.maxBytes := by
+  decide
+
+#guard maxHeldSnapshotBytes defaultProfile.input ≤ defaultHeldCap
+#guard maxHeldSnapshotBytes defaultProfile.drain ≤ defaultHeldCap
+#guard maxAckReplyBytes defaultProfile.input ≤ defaultPublicCap
+#guard maxAckReplyBytes defaultProfile.drain ≤ defaultPublicCap
+#guard defaultProfile.input.maxCount == 64
+#guard defaultProfile.input.maxTotalBytes == 131072
 
 /-- Top-level styled Lakeport application record wiring domain state `D`, inbound messages `Msg`,
     element event handlers `E`, text input fields `F`, and outbound commands `C` into Entry2. -/
@@ -63,8 +201,8 @@ structure StyledApp (D Msg E F C : Type) where
   nodeCapacity : Nat := 65536
   /-- Per-step command batch limits (`Session2.Profile`: `input` and `drain` `BatchBounds`).
       Exceeding `maxCount` rejects with `commandTooMany`; exceeding `maxTotalBytes` rejects with
-      `commandTotalTooLarge`. Override this field when emitting effect payloads or batches larger than the default cap. -/
-  profile : Session2.Profile := ⟨⟨4, 512⟩, ⟨4, 512⟩⟩
+      `commandTotalTooLarge`. Default `defaultProfile` (64 commands / 128 KiB per step; see its derivation). Override this field for larger batches. -/
+  profile : Session2.Profile := defaultProfile
   /-- Maximum internal drain iterations per step (default `64`). -/
   fuel : Nat := 64
 
@@ -206,7 +344,7 @@ structure ReactiveStyledApp (D S LocalS Msg E F C : Type) [DecidableEq S] where
   descriptor : String
   hostEpoch : Wire.Request.HostEpoch Nat := ⟨42, 1, 1⟩
   nodeCapacity : Nat := 65536
-  profile : Session2.Profile := ⟨⟨4, 512⟩, ⟨4, 512⟩⟩
+  profile : Session2.Profile := defaultProfile
   fuel : Nat := 64
 
 namespace ReactiveStyledApp
@@ -313,7 +451,7 @@ structure KeyedReactiveStyledApp (D Header Item Msg E F C : Type)
   descriptor : String
   hostEpoch : Wire.Request.HostEpoch Nat := ⟨42, 1, 1⟩
   nodeCapacity : Nat := 65536
-  profile : Session2.Profile := ⟨⟨4, 512⟩, ⟨4, 512⟩⟩
+  profile : Session2.Profile := defaultProfile
   fuel : Nat := 64
 
 namespace KeyedReactiveStyledApp

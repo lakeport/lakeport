@@ -298,7 +298,26 @@ public final class NativeRuntimeSession {
         return count == 0 ? Data() : Data(bytes: pointer!, count: count)
     }
 
+    private static func describeReject(_ reject: LpRejectX, isDrain: Bool) -> String {
+        if reject.kind == 4 && reject.code == 0 {
+            let field = isDrain ? "StyledApp.profile.drain.maxCount" : "StyledApp.profile.input.maxCount"
+            let example = isDrain
+                ? "profile := ⟨⟨64, 131072⟩, ⟨128, 131072⟩⟩"
+                : "profile := ⟨⟨128, 131072⟩, ⟨64, 131072⟩⟩"
+            return "commandTooMany: step emitted more commands than \(field) (default 64). Override `profile` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp record (e.g. `\(example)`); see `lakeport docs command-limits`."
+        }
+        if reject.kind == 7 && reject.code == 0 {
+            let field = isDrain ? "StyledApp.profile.drain.maxTotalBytes" : "StyledApp.profile.input.maxTotalBytes"
+            let example = isDrain
+                ? "profile := ⟨⟨64, 131072⟩, ⟨64, 262144⟩⟩"
+                : "profile := ⟨⟨64, 262144⟩, ⟨64, 131072⟩⟩"
+            return "commandTotalTooLarge: step encoded command bytes exceeded \(field) (default 131072 bytes). Override `profile` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp record (e.g. `\(example)`); see `lakeport docs command-limits`."
+        }
+        return "Lean request refused: \(reject.kind)/\(reject.code)"
+    }
+
     private func exchange(_ client: NativeRuntimeClient, _ state: NativeModelOwner,
+                          isDrain: Bool = false,
                           prepare: () -> Bool) throws -> [ReleasedCommand] {
         guard prepare() else { throw Refusal(reason: "native request preparation refused") }
         var publicCap: UInt32 = min(262_144, limits.publicBytes), heldCap: UInt32 = min(262_144, limits.heldBytes)
@@ -332,7 +351,13 @@ public final class NativeRuntimeSession {
             if packet.status == 1 {
                 var reject = LpRejectX()
                 guard lpam_reject(state.pointer, &reject) else { throw NativeRuntimeClient.Failure("missing native refusal metadata") }
-                if reject.kind != 9 { throw Refusal(reason: "Lean request refused: \(reject.kind)/\(reject.code)") }
+                if reject.kind != 9 {
+                    let message = Self.describeReject(reject, isDrain: isDrain)
+                    if reject.kind == 4 || reject.kind == 7 {
+                        fputs("[lakeport-apple] \(message)\n", stderr)
+                    }
+                    throw Refusal(reason: message)
+                }
                 let nextPublic = max(publicCap, reject.need_public), nextHeld = max(heldCap, reject.need_held)
                 guard nextPublic > publicCap || nextHeld > heldCap, nextPublic <= limits.publicBytes, nextHeld <= limits.heldBytes else {
                     throw Refusal(reason: "native output exceeds the configured budget")
@@ -375,7 +400,7 @@ public final class NativeRuntimeSession {
             if clock.phase == UInt32(LP_PHASE_AWAIT_ACK.rawValue) || clock.phase == UInt32(LP_PHASE_AWAIT_REMOUNT_ACK.rawValue) {
                 released += try exchange(client, state) { lpam_prepare_ack(state.pointer) }
             } else if clock.phase == UInt32(LP_PHASE_IDLE.rawValue) && clock.readiness == UInt32(LP_READY_DRAIN_OBSERVER.rawValue) {
-                released += try exchange(client, state) { lpam_prepare_drain(state.pointer) }
+                released += try exchange(client, state, isDrain: true) { lpam_prepare_drain(state.pointer) }
             } else {
                 guard clock.phase == UInt32(LP_PHASE_IDLE.rawValue), clock.readiness == UInt32(LP_READY_ACCEPT_EXTERNAL.rawValue) else {
                     throw Refusal(reason: "native protocol is not ready for external input")
@@ -477,6 +502,35 @@ public final class NativeRuntimeSession {
         try runtime.initialize(); isStarted = true
         try perform { lpam_prepare_initialize(model.pointer) }
     }
+    public var currentUrl: String? { frame?.currentUrl }
+
+    public func navigate(_ url: String) throws {
+        guard isStarted else { throw Refusal(reason: "native session not started") }
+        var buf = LpByteBuf()
+        lp_buf_init(&buf)
+        defer { lp_buf_free(&buf) }
+        let encoded = url.withCString { lp_codec_encode_navigate($0, &buf) }
+        guard encoded, let ptr = buf.data else {
+            throw Refusal(reason: "native navigate payload encoding refused")
+        }
+        try sendNamed(UInt32(LP_NAMED_NAVIGATE), bytes: Data(bytes: ptr, count: buf.len))
+    }
+
+    /// Deliver exactly one initial navigate for a fresh routed session (launch URL or default route).
+    /// Never called on HMR replacement / checkpoint restore.
+    public func deliverInitialNavigateIfRouted(launchUrl: String? = nil) throws {
+        if let explicit = launchUrl, !explicit.isEmpty {
+            try navigate(explicit)
+            return
+        }
+        guard let defaultUrl = currentUrl else { return }
+        do {
+            try navigate(defaultUrl.isEmpty ? "/" : defaultUrl)
+        } catch is Refusal where !failed && !isClosed {
+            // App reflects RouterShell metadata without decoding LP_NAMED_NAVIGATE; keep session alive.
+        }
+    }
+
     public func sendNamed(_ message: UInt32, bytes: Data) throws {
         guard isStarted else { throw Refusal(reason: "native session not started") }
         try perform { bytes.withUnsafeBytes { raw in

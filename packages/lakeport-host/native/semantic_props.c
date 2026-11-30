@@ -159,6 +159,29 @@ const char *lp_element_attr(const LpElementValue *props, const char *name) {
     if (!strcmp(name, "aria-current"))
       return semantic_choice(lp_element_value_at(a11y, 15), semantic_aria_current, 7);
   }
+  if (strncmp(name, "data-", 5) == 0 && name[5] != '\0') {
+    const char *want = name + 5;
+    size_t want_len = strlen(want);
+    size_t full_len = strlen(name);
+    const LpElementValue *presentation = lp_element_value_at(props, 6);
+    const LpElementValue *data_attrs = lp_element_value_at(presentation, 2);
+    if (data_attrs && data_attrs->kind == LP_ELEMENT_VECTOR) {
+      for (size_t i = data_attrs->as.vector.count; i > 0; --i) {
+        const LpElementValue *pair = lp_element_value_at(data_attrs, i - 1);
+        LpElementString kspan;
+        if (!lp_element_value_string(lp_element_value_at(pair, 0), &kspan))
+          continue;
+        bool match =
+            (kspan.length == want_len &&
+             (!want_len || !memcmp(kspan.data, want, want_len))) ||
+            (kspan.length == full_len &&
+             !memcmp(kspan.data, name, full_len));
+        if (match)
+          return semantic_string(lp_element_value_at(pair, 1));
+      }
+    }
+    return NULL;
+  }
   const LpElementValue *content = semantic_content(props);
   const LpElementValue *record = lp_element_value_at(content, 1);
   if (kind == LP_CONTENT_IMAGE) {

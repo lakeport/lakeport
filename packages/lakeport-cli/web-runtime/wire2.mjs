@@ -226,8 +226,45 @@ export function rejectReasonFromFields(kind, code, a, b) {
   }
 }
 const rjErr = code => new Wire2Error('RejectX', code, `${NS.reject}.Error.${code}`);
+export const DEFAULT_COMMAND_PROFILE = Object.freeze({
+  input: Object.freeze({ maxCount: 64, maxTotalBytes: 131072 }),
+  drain: Object.freeze({ maxCount: 64, maxTotalBytes: 131072 }),
+});
+
+/** Format a self-explanatory message for RejectX command-limit refusals. */
+export function describeCommandLimitReject(kind, context = null) {
+  const callClass = context?.callClass ??
+    (context?.payloadType === 'drain' ? 'drain' : (context?.payloadType ? 'input' : null));
+  if (kind === 'commandTooMany') {
+    const field = callClass === 'drain'
+      ? 'StyledApp.profile.drain.maxCount'
+      : (callClass === 'input'
+        ? 'StyledApp.profile.input.maxCount'
+        : 'StyledApp.profile.input.maxCount (or StyledApp.profile.drain.maxCount for drain calls)');
+    const example = callClass === 'drain'
+      ? 'profile := ⟨⟨64, 131072⟩, ⟨128, 131072⟩⟩'
+      : 'profile := ⟨⟨128, 131072⟩, ⟨64, 131072⟩⟩';
+    return `commandTooMany: step emitted more commands than ${field} (default ${DEFAULT_COMMAND_PROFILE.input.maxCount}). Override \`profile\` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp record (e.g. \`${example}\`); see \`lakeport docs command-limits\`.`;
+  }
+  if (kind === 'commandTotalTooLarge') {
+    const field = callClass === 'drain'
+      ? 'StyledApp.profile.drain.maxTotalBytes'
+      : (callClass === 'input'
+        ? 'StyledApp.profile.input.maxTotalBytes'
+        : 'StyledApp.profile.input.maxTotalBytes (or StyledApp.profile.drain.maxTotalBytes for drain calls)');
+    const example = callClass === 'drain'
+      ? 'profile := ⟨⟨64, 131072⟩, ⟨64, 262144⟩⟩'
+      : 'profile := ⟨⟨64, 262144⟩, ⟨64, 131072⟩⟩';
+    return `commandTotalTooLarge: step encoded command bytes exceeded ${field} (default ${DEFAULT_COMMAND_PROFILE.input.maxTotalBytes} bytes). Override \`profile\` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp record (e.g. \`${example}\`); see \`lakeport docs command-limits\`.`;
+  }
+  return null;
+}
+
 /** RejectX.decode */
-export function describeReject(reason) {
+export function describeReject(reason, context = null) {
+  if (!reason) return 'unknown';
+  const cmdLimit = describeCommandLimitReject(reason.kind, context);
+  if (cmdLimit !== null) return cmdLimit;
   switch (reason.kind) {
     case 'capacity': return `capacity(needPublic ${reason.needPublic}, needHeld ${reason.needHeld})`;
     case 'transport': case 'refused': case 'resource': case 'requestDecode': case 'legacyInbound':

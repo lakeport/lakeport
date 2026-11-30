@@ -38,9 +38,9 @@
    "apiCount":
    365},
   {"totalEntries":
-   1120,
+   1128,
    "proofCount":
-   195,
+   198,
    "name":
    "LakeportStyle",
    "modules":
@@ -60,7 +60,7 @@
    "file":
    "LakeportStyle.md",
    "apiCount":
-   327},
+   332},
   {"totalEntries":
    114,
    "proofCount":
@@ -24436,11 +24436,11 @@
    "docstring":
    "Map a `ContainerTag` to its corresponding atomic `TextTag` when text-only collapsing is supported."},
   {"sourceLine":
-   71,
+   209,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:71",
+   "packages/lakeport-style/LakeportStyle/App.lean:209",
    "signature":
    "Type → Type → Type → Type → Type → Type",
    "shortName":
@@ -26164,11 +26164,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   296,
+   434,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:296",
+   "packages/lakeport-style/LakeportStyle/App.lean:434",
    "signature":
    "Type →\n  (Header Item : Type) →\n    Type → Type → Type → Type → [DecidableEq Header] → [DecidableEq Item] → Type",
    "shortName":
@@ -26188,11 +26188,11 @@
    "docstring":
    "Production two-level keyed-list incremental `StyledApp` backed by `MemoKeyedList`\nso dynamic list updates reuse unchanged rows in `O(1)` lockstep while preserving\nobservational equivalence to full re-render."},
   {"sourceLine":
-   323,
+   461,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:323",
+   "packages/lakeport-style/LakeportStyle/App.lean:461",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Type",
    "shortName":
@@ -26212,11 +26212,11 @@
    "docstring":
    "State type of a `KeyedReactiveStyledApp` holding domain state `D`, cached header, and `MemoKeyedList`."},
   {"sourceLine":
-   312,
+   450,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:312",
+   "packages/lakeport-style/LakeportStyle/App.lean:450",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Nat",
    "shortName":
@@ -26238,11 +26238,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   311,
+   449,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:311",
+   "packages/lakeport-style/LakeportStyle/App.lean:449",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        Lakeport.Host.Protocol.CommandId →\n          C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes",
    "shortName":
@@ -26264,11 +26264,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   306,
+   444,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:306",
+   "packages/lakeport-style/LakeportStyle/App.lean:444",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        Header → List (LakeportStyle.KeyedView E F) → LakeportStyle.StyledView E F",
    "shortName":
@@ -26290,11 +26290,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   310,
+   448,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:310",
+   "packages/lakeport-style/LakeportStyle/App.lean:448",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg",
    "shortName":
@@ -26316,11 +26316,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   313,
+   451,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:313",
+   "packages/lakeport-style/LakeportStyle/App.lean:451",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → String",
    "shortName":
@@ -26342,11 +26342,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   308,
+   446,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:308",
+   "packages/lakeport-style/LakeportStyle/App.lean:446",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        D → F → String → Option (D × List C)",
    "shortName":
@@ -26368,11 +26368,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   317,
+   455,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:317",
+   "packages/lakeport-style/LakeportStyle/App.lean:455",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat",
    "shortName":
@@ -26394,11 +26394,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   307,
+   445,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:307",
+   "packages/lakeport-style/LakeportStyle/App.lean:445",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        D → E → ViewApi.ElementEvent → Option (D × List C)",
    "shortName":
@@ -26420,11 +26420,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   314,
+   452,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:314",
+   "packages/lakeport-style/LakeportStyle/App.lean:452",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        Lakeport.Web.Wire.Request.HostEpoch Nat",
    "shortName":
@@ -26446,11 +26446,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   301,
+   439,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:301",
+   "packages/lakeport-style/LakeportStyle/App.lean:439",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Unit → D",
    "shortName":
@@ -26472,11 +26472,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   304,
+   442,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:304",
+   "packages/lakeport-style/LakeportStyle/App.lean:442",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Item → Nat",
    "shortName":
@@ -26498,11 +26498,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   309,
+   447,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:309",
+   "packages/lakeport-style/LakeportStyle/App.lean:447",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Msg → D × List C",
    "shortName":
@@ -26524,11 +26524,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   315,
+   453,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:315",
+   "packages/lakeport-style/LakeportStyle/App.lean:453",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] → LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Nat",
    "shortName":
@@ -26550,11 +26550,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   316,
+   454,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:316",
+   "packages/lakeport-style/LakeportStyle/App.lean:454",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → Lakeport.Web.Session2.Profile",
    "shortName":
@@ -26576,11 +26576,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   302,
+   440,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:302",
+   "packages/lakeport-style/LakeportStyle/App.lean:440",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → Header",
    "shortName":
@@ -26602,11 +26602,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   303,
+   441,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:303",
+   "packages/lakeport-style/LakeportStyle/App.lean:441",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C → D → List Item",
    "shortName":
@@ -26628,11 +26628,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   305,
+   443,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:305",
+   "packages/lakeport-style/LakeportStyle/App.lean:443",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C →\n        Item → LakeportStyle.StyledView E F",
    "shortName":
@@ -26654,11 +26654,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   328,
+   466,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:328",
+   "packages/lakeport-style/LakeportStyle/App.lean:466",
    "signature":
    "{D Header Item Msg E F C : Type} →\n  [inst : DecidableEq Header] →\n    [inst_1 : DecidableEq Item] →\n      (app : LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C) →\n        LakeportStyle.StyledApp app.State Msg E F C",
    "shortName":
@@ -26678,11 +26678,11 @@
    "docstring":
    "Lower a `KeyedReactiveStyledApp` into a standard Entry2 `StyledApp` reusing unchanged keyed rows."},
   {"sourceLine":
-   350,
+   488,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:350",
+   "packages/lakeport-style/LakeportStyle/App.lean:488",
    "signature":
    "∀ {D Header Item Msg E F C : Type} [inst : DecidableEq Header] [inst_1 : DecidableEq Item]\n  (app : LakeportStyle.KeyedReactiveStyledApp D Header Item Msg E F C) (st : app.State),\n  app.toStyledApp.render st =\n    LakeportStyle.KeyedReactiveViewState.fullRender app.projectHeader app.projectItems app.keyOf\n      app.renderRow app.composeShell st.domain",
    "shortName":
@@ -28218,11 +28218,11 @@
    "docstring":
    "Transition metadata type alias for `StyledApp` (`Producer.AppAdapter.Metadata`)."},
   {"sourceLine":
-   159,
+   297,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:159",
+   "packages/lakeport-style/LakeportStyle/App.lean:297",
    "signature":
    "Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError (Nat × Nat)",
    "shortName":
@@ -28242,11 +28242,11 @@
    "docstring":
    "`(dragPayloadId, dropZoneId)` of a drag-and-drop message body."},
   {"sourceLine":
-   170,
+   308,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:170",
+   "packages/lakeport-style/LakeportStyle/App.lean:308",
    "signature":
    "Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Nat",
    "shortName":
@@ -28266,11 +28266,11 @@
    "docstring":
    "Decode a single `Nat` from LPDT wire bytes (`moduleEpoch = 0`, `Named.limits`)."},
   {"sourceLine":
-   149,
+   287,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:149",
+   "packages/lakeport-style/LakeportStyle/App.lean:287",
    "signature":
    "Lakeport.Signals.DataCode",
    "shortName":
@@ -28290,11 +28290,11 @@
    "docstring":
    "LPDT `DataCode` for drag-and-drop named messages (`.prod .nat .nat`)."},
   {"sourceLine":
-   146,
+   284,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:146",
+   "packages/lakeport-style/LakeportStyle/App.lean:284",
    "signature":
    "Nat",
    "shortName":
@@ -28314,11 +28314,11 @@
    "docstring":
    "Doc 136 §1.2 drag-and-drop message id."},
   {"sourceLine":
-   152,
+   290,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:152",
+   "packages/lakeport-style/LakeportStyle/App.lean:290",
    "signature":
    "Nat → Nat → Lakeport.Signals.Term",
    "shortName":
@@ -28338,11 +28338,11 @@
    "docstring":
    "Build a drag-and-drop `Signals.Term` pairing `payload` and `zone`."},
   {"sourceLine":
-   155,
+   293,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:155",
+   "packages/lakeport-style/LakeportStyle/App.lean:293",
    "signature":
    "Nat → Nat → Except Lakeport.DataCodec.Error Lakeport.DataCodec.Bytes",
    "shortName":
@@ -28362,11 +28362,11 @@
    "docstring":
    "Encode a drag-and-drop payload `(payload, zone)` into LPDT wire bytes (`moduleEpoch = 0`)."},
   {"sourceLine":
-   167,
+   305,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:167",
+   "packages/lakeport-style/LakeportStyle/App.lean:305",
    "signature":
    "Nat → Except Lakeport.DataCodec.Error Lakeport.DataCodec.Bytes",
    "shortName":
@@ -28386,11 +28386,11 @@
    "docstring":
    "Encode a single `Nat` into LPDT wire bytes (`moduleEpoch = 0`, `Named.limits`)."},
   {"sourceLine":
-   143,
+   281,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:143",
+   "packages/lakeport-style/LakeportStyle/App.lean:281",
    "signature":
    "Lakeport.DataCodec.Limits",
    "shortName":
@@ -28410,11 +28410,11 @@
    "docstring":
    "Payload limits ⟨maxBytes, maxDepth, maxNatBytes⟩ (as the accepted Workspace Board root)."},
   {"sourceLine":
-   178,
+   316,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:178",
+   "packages/lakeport-style/LakeportStyle/App.lean:316",
    "signature":
    "Lakeport.Signals.Term → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes",
    "shortName":
@@ -28434,11 +28434,11 @@
    "docstring":
    "Command image for `.nat n` commands (DataCodec payload, module epoch 0)."},
   {"sourceLine":
-   187,
+   325,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:187",
+   "packages/lakeport-style/LakeportStyle/App.lean:325",
    "signature":
    "Type → (S : Type) → Type → Type → Type → Type → Type → [DecidableEq S] → Type",
    "shortName":
@@ -28458,11 +28458,11 @@
    "docstring":
    "Production reactive/memoized `StyledApp` builder.\nInstead of recomputing the full `StyledView` tree on every tick, `ReactiveStyledApp`\nprojects a `DecidableEq` view slice `S`, caches the rendered `StyledView` in a\nkernel-proved `MemoCell` alongside component-local slots (`ComponentStore`),\nlifecycle hook reconciliation (`LifecycleIntent`), synchronous `LayoutChannel`,\nand subtree `ErrorBoundary` states.\n\n`toStyledApp` compiles directly into the standard Entry2 `StyledApp` runtime with\nkernel-proved observational equivalence (`toStyledApp_render_eq_full`) to full re-render."},
   {"sourceLine":
-   216,
+   354,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:216",
+   "packages/lakeport-style/LakeportStyle/App.lean:354",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Type",
    "shortName":
@@ -28482,11 +28482,11 @@
    "docstring":
    "State type of a `ReactiveStyledApp` wrapping domain state `D` and memoized view cache."},
   {"sourceLine":
-   205,
+   343,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:205",
+   "packages/lakeport-style/LakeportStyle/App.lean:343",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → Nat",
    "shortName":
@@ -28508,11 +28508,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   204,
+   342,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:204",
+   "packages/lakeport-style/LakeportStyle/App.lean:342",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C →\n      Lakeport.Host.Protocol.CommandId →\n        C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes",
    "shortName":
@@ -28534,11 +28534,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   259,
+   397,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:259",
+   "packages/lakeport-style/LakeportStyle/App.lean:397",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) →\n      Unit → Except Lakeport.Web.Entry2.InitStage (LakeportStyle.Ctx app.State Msg E F C)",
    "shortName":
@@ -28558,11 +28558,11 @@
    "docstring":
    "Initial Entry2 context for the memoized reactive app."},
   {"sourceLine":
-   203,
+   341,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:203",
+   "packages/lakeport-style/LakeportStyle/App.lean:341",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C →\n      Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg",
    "shortName":
@@ -28584,11 +28584,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   206,
+   344,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:206",
+   "packages/lakeport-style/LakeportStyle/App.lean:344",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → String",
    "shortName":
@@ -28610,11 +28610,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   201,
+   339,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:201",
+   "packages/lakeport-style/LakeportStyle/App.lean:339",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → F → String → Option (D × List C)",
    "shortName":
@@ -28636,11 +28636,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   210,
+   348,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:210",
+   "packages/lakeport-style/LakeportStyle/App.lean:348",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat",
    "shortName":
@@ -28662,11 +28662,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   243,
+   381,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:243",
+   "packages/lakeport-style/LakeportStyle/App.lean:381",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → LakeportStyle.StyledApp D Msg E F C",
    "shortName":
@@ -28686,11 +28686,11 @@
    "docstring":
    "Unmemoized reference full-re-render `StyledApp` for observational equivalence proofs."},
   {"sourceLine":
-   200,
+   338,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:200",
+   "packages/lakeport-style/LakeportStyle/App.lean:338",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C →\n      D → E → ViewApi.ElementEvent → Option (D × List C)",
    "shortName":
@@ -28712,11 +28712,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   207,
+   345,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:207",
+   "packages/lakeport-style/LakeportStyle/App.lean:345",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat",
    "shortName":
@@ -28738,11 +28738,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   197,
+   335,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:197",
+   "packages/lakeport-style/LakeportStyle/App.lean:335",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Unit → D",
    "shortName":
@@ -28764,11 +28764,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   202,
+   340,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:202",
+   "packages/lakeport-style/LakeportStyle/App.lean:340",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → Msg → D × List C",
    "shortName":
@@ -28790,11 +28790,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   208,
+   346,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:208",
+   "packages/lakeport-style/LakeportStyle/App.lean:346",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Nat",
    "shortName":
@@ -28816,11 +28816,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   209,
+   347,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:209",
+   "packages/lakeport-style/LakeportStyle/App.lean:347",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → Lakeport.Web.Session2.Profile",
    "shortName":
@@ -28842,11 +28842,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   198,
+   336,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:198",
+   "packages/lakeport-style/LakeportStyle/App.lean:336",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] → LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → D → S",
    "shortName":
@@ -28868,11 +28868,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   199,
+   337,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:199",
+   "packages/lakeport-style/LakeportStyle/App.lean:337",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C → S → LakeportStyle.StyledView E F",
    "shortName":
@@ -28894,11 +28894,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   220,
+   358,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:220",
+   "packages/lakeport-style/LakeportStyle/App.lean:358",
    "signature":
    "{D S LocalS Msg E F C : Type} →\n  [inst : DecidableEq S] →\n    (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) →\n      LakeportStyle.StyledApp app.State Msg E F C",
    "shortName":
@@ -28918,11 +28918,11 @@
    "docstring":
    "Lower a `ReactiveStyledApp` into a production Entry2 `StyledApp` whose `view`\nis an `O(1)` cached `MemoCell` projection and whose transitions reuse cached\nviews whenever `project d` is unchanged."},
   {"sourceLine":
-   276,
+   414,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:276",
+   "packages/lakeport-style/LakeportStyle/App.lean:414",
    "signature":
    "∀ {D S LocalS Msg E F C : Type} [inst : DecidableEq S]\n  (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) (st : app.State) (ev : E)\n  (payload : ViewApi.ElementEvent) (d' : D) (cmds : List C),\n  app.handleEvent st.domain ev payload = some (d', cmds) →\n    app.project d' = app.project st.domain →\n      ∃ st',\n        app.toStyledApp.handleEvent st ev payload = some (st', cmds) ∧\n          st'.domain = d' ∧\n            st'.cachedView = st.cachedView ∧\n              st'.recomputeCount = st.recomputeCount ∧ st'.pendingLifecycle = []",
    "shortName":
@@ -28942,11 +28942,11 @@
    "docstring":
    "On an event transition whose projected view slice is unchanged, the memoized\n`StyledApp` reuses `st.cachedView` pointer-identically with zero re-renders\nand zero lifecycle churn."},
   {"sourceLine":
-   271,
+   409,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:271",
+   "packages/lakeport-style/LakeportStyle/App.lean:409",
    "signature":
    "∀ {D S LocalS Msg E F C : Type} [inst : DecidableEq S]\n  (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) (u : Unit),\n  app.toStyledApp.render (app.toStyledApp.initial u) =\n    app.fullStyledApp.render (app.fullStyledApp.initial u)",
    "shortName":
@@ -28966,11 +28966,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   264,
+   402,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:264",
+   "packages/lakeport-style/LakeportStyle/App.lean:402",
    "signature":
    "∀ {D S LocalS Msg E F C : Type} [inst : DecidableEq S]\n  (app : LakeportStyle.ReactiveStyledApp D S LocalS Msg E F C) (st : app.State),\n  app.toStyledApp.render st = app.fullStyledApp.render st.domain",
    "shortName":
@@ -29876,11 +29876,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   38,
+   176,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:38",
+   "packages/lakeport-style/LakeportStyle/App.lean:176",
    "signature":
    "Type → Type → Type → Type → Type → Type",
    "shortName":
@@ -29900,11 +29900,11 @@
    "docstring":
    "Top-level styled Lakeport application record wiring domain state `D`, inbound messages `Msg`,\nelement event handlers `E`, text input fields `F`, and outbound commands `C` into Entry2."},
   {"sourceLine":
-   77,
+   215,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:77",
+   "packages/lakeport-style/LakeportStyle/App.lean:215",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Type",
    "shortName":
@@ -29924,11 +29924,11 @@
    "docstring":
    "The application fixes the domain and message types of its runtime context.\nThis type projection adds no runtime application argument to `step`."},
   {"sourceLine":
-   84,
+   222,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:84",
+   "packages/lakeport-style/LakeportStyle/App.lean:222",
    "signature":
    "{D C : Type} →\n  D × List C → Lakeport.ProducerNeutral.Decision D C LakeportStyle.Meta LakeportStyle.Refusal",
    "shortName":
@@ -29948,11 +29948,11 @@
    "docstring":
    "Build an accepted `ProducerNeutral.Decision` committing `(nextState, cmds)`."},
   {"sourceLine":
-   57,
+   195,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:57",
+   "packages/lakeport-style/LakeportStyle/App.lean:195",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → Nat",
    "shortName":
@@ -29974,11 +29974,11 @@
    "docstring":
    "Monotonic application commit counter derived from state `D`."},
   {"sourceLine":
-   55,
+   193,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:55",
+   "packages/lakeport-style/LakeportStyle/App.lean:193",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C →\n    Lakeport.Host.Protocol.CommandId →\n      C → Except LakeportStyle.CommandError Lakeport.DataCodec.Bytes",
    "shortName":
@@ -30000,11 +30000,11 @@
    "docstring":
    "The assigned delivery identity is available before command encoding."},
   {"sourceLine":
-   124,
+   262,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:124",
+   "packages/lakeport-style/LakeportStyle/App.lean:262",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C →\n    Unit → Except Lakeport.Web.Entry2.InitStage (LakeportStyle.Ctx D Msg E F C)",
    "shortName":
@@ -30024,11 +30024,11 @@
    "docstring":
    "Initial context for the generated `lakeport_create` export."},
   {"sourceLine":
-   53,
+   191,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:53",
+   "packages/lakeport-style/LakeportStyle/App.lean:191",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C →\n    Nat → Lakeport.DataCodec.Bytes → Except LakeportStyle.InboundError Msg",
    "shortName":
@@ -30050,11 +30050,11 @@
    "docstring":
    "Decode an inbound named message `(messageId, payloadBytes)` into `Msg`."},
   {"sourceLine":
-   59,
+   197,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:59",
+   "packages/lakeport-style/LakeportStyle/App.lean:197",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → String",
    "shortName":
@@ -30076,11 +30076,11 @@
    "docstring":
    "UTF-8 application descriptor string (e.g. `\"my-app/1\"`)."},
   {"sourceLine":
-   49,
+   187,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:49",
+   "packages/lakeport-style/LakeportStyle/App.lean:187",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → F → String → Option (D × List C)",
    "shortName":
@@ -30102,11 +30102,11 @@
    "docstring":
    "Text edit; `none` ignores the edit (no commit)."},
   {"sourceLine":
-   69,
+   207,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:69",
+   "packages/lakeport-style/LakeportStyle/App.lean:207",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat",
    "shortName":
@@ -30128,11 +30128,11 @@
    "docstring":
    "Maximum internal drain iterations per step (default `64`)."},
   {"sourceLine":
-   47,
+   185,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:47",
+   "packages/lakeport-style/LakeportStyle/App.lean:185",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C → D → E → ViewApi.ElementEvent → Option (D × List C)",
    "shortName":
@@ -30154,11 +30154,11 @@
    "docstring":
    "A subscribed element event, including its typed host payload. Commands are\nheld until the host acknowledges the resulting presentation."},
   {"sourceLine":
-   61,
+   199,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:61",
+   "packages/lakeport-style/LakeportStyle/App.lean:199",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Web.Wire.Request.HostEpoch Nat",
    "shortName":
@@ -30180,11 +30180,11 @@
    "docstring":
    "Host epoch `(owner, lifetime, reload)` expected on wire frames."},
   {"sourceLine":
-   88,
+   226,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:88",
+   "packages/lakeport-style/LakeportStyle/App.lean:226",
    "signature":
    "{D C : Type} → Lakeport.ProducerNeutral.Decision D C LakeportStyle.Meta LakeportStyle.Refusal",
    "shortName":
@@ -30204,11 +30204,11 @@
    "docstring":
    "Build a no-commit `ProducerNeutral.Decision` indicating an ignored event or edit."},
   {"sourceLine":
-   42,
+   180,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:42",
+   "packages/lakeport-style/LakeportStyle/App.lean:180",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Unit → D",
    "shortName":
@@ -30230,11 +30230,11 @@
    "docstring":
    "Construct the initial application state `D`."},
   {"sourceLine":
-   51,
+   189,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:51",
+   "packages/lakeport-style/LakeportStyle/App.lean:189",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → Msg → D × List C",
    "shortName":
@@ -30256,11 +30256,11 @@
    "docstring":
    "Inbound named message (already decoded by `decodeNamed`)."},
   {"sourceLine":
-   63,
+   201,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:63",
+   "packages/lakeport-style/LakeportStyle/App.lean:201",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Nat",
    "shortName":
@@ -30282,11 +30282,11 @@
    "docstring":
    "Maximum view node count admitted in a rendered frame (default `65536`)."},
   {"sourceLine":
-   91,
+   229,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:91",
+   "packages/lakeport-style/LakeportStyle/App.lean:229",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C →\n    D →\n      Lakeport.ProducerNeutral.Input E F Msg →\n        Nat → Lakeport.ProducerNeutral.Decision D C LakeportStyle.Meta LakeportStyle.Refusal",
    "shortName":
@@ -30306,11 +30306,11 @@
    "docstring":
    "Dispatch one `ProducerNeutral.Input` (`event`, `edit`, or `message`) through `app`."},
   {"sourceLine":
-   103,
+   241,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:103",
+   "packages/lakeport-style/LakeportStyle/App.lean:241",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C →\n    Lakeport.ProducerNeutral.Interface D E F C Msg LakeportStyle.Meta LakeportStyle.Refusal",
    "shortName":
@@ -30330,11 +30330,11 @@
    "docstring":
    "Construct the `ProducerNeutral.Interface` backing `app.spec`."},
   {"sourceLine":
-   67,
+   205,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:67",
+   "packages/lakeport-style/LakeportStyle/App.lean:205",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → Lakeport.Web.Session2.Profile",
    "shortName":
@@ -30354,13 +30354,13 @@
    "isProof":
    false,
    "docstring":
-   "Per-step command batch limits (`Session2.Profile`: `input` and `drain` `BatchBounds`).\nExceeding `maxCount` rejects with `commandTooMany`; exceeding `maxTotalBytes` rejects with\n`commandTotalTooLarge`. Override this field when emitting effect payloads or batches larger than the default cap."},
+   "Per-step command batch limits (`Session2.Profile`: `input` and `drain` `BatchBounds`).\nExceeding `maxCount` rejects with `commandTooMany`; exceeding `maxTotalBytes` rejects with\n`commandTotalTooLarge`. Default `defaultProfile` (64 commands / 128 KiB per step; see its derivation). Override this field for larger batches."},
   {"sourceLine":
-   81,
+   219,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:81",
+   "packages/lakeport-style/LakeportStyle/App.lean:219",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → ViewApi.CheckedView E F",
    "shortName":
@@ -30380,11 +30380,11 @@
    "docstring":
    "Private handler and field values stay typed inside the checked semantic tree."},
   {"sourceLine":
-   134,
+   272,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:134",
+   "packages/lakeport-style/LakeportStyle/App.lean:272",
    "signature":
    "∀ {D Msg E F C : Type} (app : LakeportStyle.StyledApp D Msg E F C) (d : D),\n  (app.render d).tree = (app.view d).tree",
    "shortName":
@@ -30404,11 +30404,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   110,
+   248,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:110",
+   "packages/lakeport-style/LakeportStyle/App.lean:248",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.StyledApp D Msg E F C →\n    Lakeport.Web.Session2.Spec D Msg LakeportStyle.Meta LakeportStyle.Refusal\n      LakeportStyle.CommandError LakeportStyle.InboundError E F C",
    "shortName":
@@ -30428,11 +30428,11 @@
    "docstring":
    "Lower `app` into the concrete `Session2.Spec` executed by the Entry2 runtime."},
   {"sourceLine":
-   130,
+   268,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:130",
+   "packages/lakeport-style/LakeportStyle/App.lean:268",
    "signature":
    "{D Msg E F C : Type} →\n  LakeportStyle.Ctx D Msg E F C →\n    ByteArray → UInt32 → UInt32 → Lakeport.Web.Entry2.Stepped (LakeportStyle.Ctx D Msg E F C)",
    "shortName":
@@ -30620,11 +30620,11 @@
    "docstring":
    ""},
   {"sourceLine":
-   44,
+   182,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/App.lean",
    "source":
-   "packages/lakeport-style/LakeportStyle/App.lean:44",
+   "packages/lakeport-style/LakeportStyle/App.lean:182",
    "signature":
    "{D Msg E F C : Type} → LakeportStyle.StyledApp D Msg E F C → D → LakeportStyle.StyledView E F",
    "shortName":
@@ -31584,6 +31584,30 @@
    "docstring":
    "The task statement's form: for `rowHeightPx > 0`, bounds plus conservation."},
   {"sourceLine":
+   117,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:117",
+   "signature":
+   "∀ (bounds : Lakeport.Producer.CommandBytes.BatchBounds)\n  (msg : Lakeport.Web.Wire2.Reply2.Structural.Message),\n  msg.ops = [] →\n    msg.appInfo = none →\n      (match msg.metadata with\n        | none => True\n        | some m => Lakeport.Web.Wire2.Reply2.Structural.metadataCodeSize m = 0) →\n        msg.presented.length ≤ bounds.maxCount →\n          (List.map (fun p ↦ List.length p.bytes) msg.presented).sum ≤ bounds.maxTotalBytes →\n            Lakeport.Web.Wire2.Reply2.Structural.frameSize msg ≤\n              LakeportStyle.maxAckReplyBytes bounds",
+   "shortName":
+   "ack_reply_frameSize_le_maxAckReplyBytes",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.ack_reply_frameSize_le_maxAckReplyBytes",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "theorem",
+   "isProof":
+   true,
+   "docstring":
+   "Any ACK Reply2 message (no view ops, no appInfo, plain metadata) releasing commands\nadmitted by `bounds` has `Wire2.Reply2.Structural.frameSize` at most\n`maxAckReplyBytes bounds`."},
+  {"sourceLine":
    218,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/StyledView/Attrs.lean",
@@ -32160,6 +32184,102 @@
    "docstring":
    ""},
   {"sourceLine":
+   42,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:42",
+   "signature":
+   "Nat",
+   "shortName":
+   "defaultHeldCap",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.defaultHeldCap",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "def",
+   "isProof":
+   false,
+   "docstring":
+   "Default initial host held snapshot buffer capacity (`[lakeport.web.caps].heldCap`\nand Android/Apple/Linux/Windows initial held cap = 256 KiB)."},
+  {"sourceLine":
+   46,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:46",
+   "signature":
+   "Lakeport.Web.Session2.Profile",
+   "shortName":
+   "defaultProfile",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.defaultProfile",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "def",
+   "isProof":
+   false,
+   "docstring":
+   "Default per-step command batch profile for `StyledApp`, `ReactiveStyledApp`, and\n`KeyedReactiveStyledApp`: 64 commands and 131,072 bytes (128 KiB) total encoded\ncommand bytes per `input` or `drain` step.\n\n### Derivation against wire, codec, and host limits\n- **Realistic step workload:** A routed startup or sync step commonly loads KV state,\n  issues several HTTP requests, starts timers/WebSockets, or flushes queued writes\n  (>4 commands), and a single HTTP POST JSON body or KV write easily exceeds 512 bytes.\n  64 commands / 128 KiB covers startup fan-out and full 64 KiB single-effect bodies\n  plus LPDT framing in one step.\n- **Held Snapshot frame (`Wire2.Snapshot.frameSize` vs `defaultHeldCap = 262,144`):**\n  `16` (raw frame header) + `52` (`0x2700` header record) + per command\n  `packedRecordSize 1 len = 20 + 4 * ((len + 3) / 4) ≤ 23 + len`.\n  Worst case: `68 + 23 * 64 + 131,072 = 132,612` bytes ≤ `262,144` bytes\n  (**129,532 bytes / 49.4% headroom**, zero capacity-retry round trips).\n- **Public ACK Reply2 frame (`Wire2.Reply2.Structural.frameSize` vs `defaultPublicCap = 262,144`):**\n  `16` (raw frame header) + `88` (`0x2600` header record) + `76` (plain `0x2630`\n  metadata record) + per released command\n  `packedRecordSize 3 len = 28 + 4 * ((len + 3) / 4) ≤ 31 + len`.\n  Worst case: `180 + 31 * 64 + 131,072 = 133,236` bytes ≤ `262,144` bytes\n  (**128,908 bytes / 49.2% headroom**, zero capacity-retry round trips).\n- **Effect codec (`LakeportEffects.effectLimits`):** `1,048,576` bytes (1 MiB) per\n  single LPDT effect payload; `131,072 ≤ 1,048,576`.\n- **Raw wire frame (`Wire.Raw.maxBytes`):** `2,147,483,647` bytes (`2^31 - 1`).\n- Apps needing larger per-step batches can override `profile` on the app record; if a\n  larger batch exceeds the initial 256 KiB host cap, hosts automatically grow-and-retry\n  on RejectX `capacity` (kind 9), or `[lakeport.web.caps]` can be raised to match."},
+  {"sourceLine":
+   156,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:156",
+   "signature":
+   "LakeportStyle.maxHeldSnapshotBytes LakeportStyle.defaultProfile.input ≤\n    LakeportStyle.defaultHeldCap ∧\n  LakeportStyle.maxHeldSnapshotBytes LakeportStyle.defaultProfile.drain ≤\n      LakeportStyle.defaultHeldCap ∧\n    LakeportStyle.maxAckReplyBytes LakeportStyle.defaultProfile.input ≤\n        LakeportStyle.defaultPublicCap ∧\n      LakeportStyle.maxAckReplyBytes LakeportStyle.defaultProfile.drain ≤\n          LakeportStyle.defaultPublicCap ∧\n        LakeportStyle.defaultProfile.input.maxTotalBytes ≤ 1048576 ∧\n          LakeportStyle.defaultProfile.drain.maxTotalBytes ≤ 1048576 ∧\n            LakeportStyle.maxAckReplyBytes LakeportStyle.defaultProfile.input ≤\n              Lakeport.Web.Wire.Raw.maxBytes",
+   "shortName":
+   "defaultProfile_fits_defaultCaps",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.defaultProfile_fits_defaultCaps",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "theorem",
+   "isProof":
+   true,
+   "docstring":
+   "`defaultProfile` provably fits inside the default 256 KiB host caps (`defaultPublicCap`,\n`defaultHeldCap`), the 1 MiB effect LPDT limit, and `Wire.Raw.maxBytes` for both\n`input` and `drain` call classes."},
+  {"sourceLine":
+   38,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:38",
+   "signature":
+   "Nat",
+   "shortName":
+   "defaultPublicCap",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.defaultPublicCap",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "def",
+   "isProof":
+   false,
+   "docstring":
+   "Default initial host public reply buffer capacity (`[lakeport.web.caps].publicCap`\nand Android/Apple/Linux/Windows initial public cap = 256 KiB)."},
+  {"sourceLine":
    211,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/StyledView/Elements.lean",
@@ -32712,6 +32832,54 @@
    "docstring":
    "Construct an `<a href>` anchor element with typed `LinkProps`, children, and optional event bindings."},
   {"sourceLine":
+   79,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:79",
+   "signature":
+   "Lakeport.Producer.CommandBytes.BatchBounds → Nat",
+   "shortName":
+   "maxAckReplyBytes",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.maxAckReplyBytes",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "def",
+   "isProof":
+   false,
+   "docstring":
+   "Worst-case ACK `Wire2.Reply2.Structural.frameSize` (empty ops + plain metadata +\nreleased commands) for a command batch admitted by `bounds`."},
+  {"sourceLine":
+   75,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:75",
+   "signature":
+   "Lakeport.Producer.CommandBytes.BatchBounds → Nat",
+   "shortName":
+   "maxHeldSnapshotBytes",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.maxHeldSnapshotBytes",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "def",
+   "isProof":
+   false,
+   "docstring":
+   "Worst-case `Wire2.Snapshot.frameSize` for a command batch admitted by `bounds`."},
+  {"sourceLine":
    237,
    "sourceFile":
    "packages/lakeport-style/LakeportStyle/StyledView/Elements.lean",
@@ -33071,6 +33239,30 @@
    false,
    "docstring":
    "Slot identities (see module doc)."},
+  {"sourceLine":
+   100,
+   "sourceFile":
+   "packages/lakeport-style/LakeportStyle/App.lean",
+   "source":
+   "packages/lakeport-style/LakeportStyle/App.lean:100",
+   "signature":
+   "∀ (bounds : Lakeport.Producer.CommandBytes.BatchBounds) (msg : Lakeport.Web.Wire2.Snapshot.Message),\n  msg.images.length ≤ bounds.maxCount →\n    Lakeport.Web.Wire2.Snapshot.byteTotal msg.images ≤ bounds.maxTotalBytes →\n      Lakeport.Web.Wire2.Snapshot.frameSize msg ≤ LakeportStyle.maxHeldSnapshotBytes bounds",
+   "shortName":
+   "snapshot_frameSize_le_maxHeldSnapshotBytes",
+   "package":
+   "LakeportStyle",
+   "namespace":
+   "LakeportStyle",
+   "name":
+   "LakeportStyle.snapshot_frameSize_le_maxHeldSnapshotBytes",
+   "module":
+   "LakeportStyle.App",
+   "kind":
+   "theorem",
+   "isProof":
+   true,
+   "docstring":
+   "Any held command snapshot admitted by `bounds` has `Wire2.Snapshot.frameSize` at most\n`maxHeldSnapshotBytes bounds`."},
   {"sourceLine":
    56,
    "sourceFile":
@@ -51842,4 +52034,4 @@
    "docstring":
    ""}],
  "declarationCount":
- 2088}
+ 2096}

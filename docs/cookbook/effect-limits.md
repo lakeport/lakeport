@@ -10,7 +10,7 @@ Wire effects pass through two distinct limit layers: the LPDT `DataCodec` payloa
 - `LakeportEffects.effectTermTypeId : Nat` (`0x4C504546`)
 - `LakeportEffects.encodeEffectReqBytes`, `decodeEffectReqBytes`, `encodeEffectRespBytes`, `decodeEffectRespBytes`
 - `LakeportEffects.effectCommandImage`, `LakeportEffects.EffectReq.withFallbackCommandImage`, `LakeportEffects.decodeEffectNamed?`
-- `LakeportStyle.StyledApp.profile : Lakeport.Web.Session2.Profile` (default `⟨⟨4, 512⟩, ⟨4, 512⟩⟩`)
+- `LakeportStyle.StyledApp.profile : Lakeport.Web.Session2.Profile` (default `LakeportStyle.defaultProfile = ⟨⟨64, 131072⟩, ⟨64, 131072⟩⟩`: 64 commands / 128 KiB per step; see `lakeport docs command-limits`)
 - `Lakeport.Producer.CommandBytes.BatchBounds` (`maxCount : Nat`, `maxTotalBytes : Nat`)
 - `LakeportStyle.Named.limits : Lakeport.DataCodec.Limits` (`⟨512, 32, 16, by decide⟩`)
 - `LakeportRouter.routerLimits : Lakeport.DataCodec.Limits` (`⟨2048, 32, 16, by decide⟩`)
