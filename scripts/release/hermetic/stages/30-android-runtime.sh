@@ -57,13 +57,14 @@ run_clean /usr/bin/tar -xzf "$LIBUV_TAR" -C "$LIBUV_SRC" --strip-components=1
 
 # 1. Emit Init C (653 modules) and Std C (494 modules) once from pinned Lean toolchain
 export HERMETIC_PINNED_PATH="$TC/bin:$NDK_LLVM"
-with_compile_locks run_clean /usr/bin/python3 -I - "$TC" "$INIT_C_DIR" "$STD_C_DIR" "$JOBS" <<'PY'
-import concurrent.futures, pathlib, subprocess, sys
+with_compile_locks run_clean "$HERMETIC_PYTHON" -I - "$TC" "$INIT_C_DIR" "$STD_C_DIR" "$JOBS" <<'PY'
+import concurrent.futures, os, pathlib, subprocess, sys
 
 tc = pathlib.Path(sys.argv[1])
 init_c_dir = pathlib.Path(sys.argv[2])
 std_c_dir = pathlib.Path(sys.argv[3])
 jobs = int(sys.argv[4])
+lean_exe = tc / ("bin/lean.exe" if os.name == "nt" else "bin/lean")
 lean_src_root = tc / "src/lean"
 
 init_mods = ["Init.lean"] + sorted(
@@ -83,7 +84,7 @@ def emit_one(item):
     rel, out_base = item
     c_out = out_base / pathlib.Path(rel).with_suffix(".c")
     c_out.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([str(tc / "bin/lean"), "-j1", "-c", str(c_out), rel], cwd=str(lean_src_root), capture_output=True, text=True)
+    r = subprocess.run([str(lean_exe), "-j1", "-c", str(c_out), rel], cwd=str(lean_src_root), capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"lean -c failed for {rel}:\n{r.stderr}")
 
@@ -135,9 +136,10 @@ list(TRANSFORM runtime_files PREPEND "${LEAN_SOURCE}/runtime/")
 
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/include/lean")
 file(READ "${LP_TC_VERSION_H}" version_header)
+string(REPLACE "\r\n" "\n" version_header "${version_header}")
 string(REGEX REPLACE "#define LEAN_PLATFORM_TARGET [^\n]*" "#define LEAN_PLATFORM_TARGET \"${ANDROID_ABI}-android24\"" version_header "${version_header}")
-file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/include/lean/version.h" CONTENT "${version_header}")
-file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/include/githash.h" CONTENT "#define LEAN_GITHASH \"${LP_LEAN_COMMIT}\"\n")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/include/lean/version.h" CONTENT "${version_header}" NEWLINE_STYLE LF)
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/include/githash.h" CONTENT "#define LEAN_GITHASH \"${LP_LEAN_COMMIT}\"\n" NEWLINE_STYLE LF)
 
 include_directories("${CMAKE_BINARY_DIR}/include" "${LP_BASE_INC}" "${LEAN_SOURCE}" "${LP_LIBUV_SRC}/include")
 
@@ -160,33 +162,44 @@ if [[ -z "${HERMETIC_CMAKE:-}" || ! -x "$HERMETIC_CMAKE" ]]; then
   echo "30-android-runtime: host cmake binary not found" >&2
   exit 1
 fi
+CMAKE_GEN_ARGS=()
+if [[ -z "${HERMETIC_MAKE:-}" && -n "${HERMETIC_NINJA:-}" ]]; then
+  CMAKE_GEN_ARGS=(-G Ninja "-DCMAKE_MAKE_PROGRAM=$(_hermetic_to_native_path "$HERMETIC_NINJA")")
+else
+  CMAKE_GEN_ARGS=("-DCMAKE_MAKE_PROGRAM=${HERMETIC_MAKE:-/usr/bin/make}")
+fi
+
 for ABI in arm64-v8a x86_64; do
   case "$ABI" in
     arm64-v8a) TRIPLE="aarch64-linux-android24-clang"; WANT_MACHINE="AArch64" ;;
     x86_64)    TRIPLE="x86_64-linux-android24-clang";  WANT_MACHINE="Advanced Micro Devices X86-64" ;;
   esac
+  TRIPLE_BIN="$NDK_LLVM/$TRIPLE"
+  if _hermetic_is_win32; then
+    TRIPLE_BIN="$NDK_LLVM/${TRIPLE}.cmd"
+  fi
 
   BLD="$STAGE_DIR/tmp/build-$ABI"
   OUT_ABI="$STAGE_OUT/android/$ABI"
   mkdir -p "$BLD" "$OUT_ABI/include/lean"
 
-  with_compile_locks run_clean "$HERMETIC_CMAKE" -S "$CMAKE_SRC" -B "$BLD" \
-    -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+  with_compile_locks run_clean "${HERMETIC_CMAKE:-/usr/bin/cmake}" "${CMAKE_GEN_ARGS[@]}" \
+    -S "$(_hermetic_to_native_path "$CMAKE_SRC")" -B "$(_hermetic_to_native_path "$BLD")" \
+    -DCMAKE_TOOLCHAIN_FILE="$(_hermetic_to_native_path "$NDK/build/cmake/android.toolchain.cmake")" \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DANDROID_ABI="$ABI" \
     -DANDROID_PLATFORM=android-24 \
     -DANDROID_STL=c++_static \
     -DANDROID_CPP_FEATURES="rtti exceptions" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_MAKE_PROGRAM=/usr/bin/make \
-    -DLP_LIBUV_SRC="$LIBUV_SRC" \
-    -DLP_LEAN4_SRC="$LEAN4_SRC" \
-    -DLP_BASE_INC="$BASE_INC" \
-    -DLP_INIT_C_DIR="$INIT_C_DIR" \
-    -DLP_TC_VERSION_H="$TC/include/lean/version.h" \
+    -DLP_LIBUV_SRC="$(_hermetic_to_native_path "$LIBUV_SRC")" \
+    -DLP_LEAN4_SRC="$(_hermetic_to_native_path "$LEAN4_SRC")" \
+    -DLP_BASE_INC="$(_hermetic_to_native_path "$BASE_INC")" \
+    -DLP_INIT_C_DIR="$(_hermetic_to_native_path "$INIT_C_DIR")" \
+    -DLP_TC_VERSION_H="$(_hermetic_to_native_path "$TC/include/lean/version.h")" \
     -DLP_LEAN_COMMIT="$LEAN_COMMIT"
 
-  with_compile_locks run_clean "$HERMETIC_CMAKE" --build "$BLD" --parallel "$JOBS"
+  with_compile_locks run_clean "${HERMETIC_CMAKE:-/usr/bin/cmake}" --build "$(_hermetic_to_native_path "$BLD")" --parallel "$JOBS"
 
   cp "$BLD/libInit_android.a" "$OUT_ABI/libInit_android.a"
   cp "$BLD/libleanrt_android.a" "$OUT_ABI/libleanrt_android.a"
@@ -199,8 +212,8 @@ for ABI in arm64-v8a x86_64; do
   # Build libStd_android.a (494 modules) with exact Android NDK flags
   STD_OBJ="$STAGE_DIR/tmp/std-obj-$ABI"
   mkdir -p "$STD_OBJ"
-  with_compile_locks run_clean /usr/bin/python3 -I - \
-    "$NDK_LLVM/$TRIPLE" "$NDK_LLVM/llvm-ar" "$STD_C_DIR" "$STD_OBJ" "$OUT_ABI/include" "$OUT_ABI/libStd_android.a" "$JOBS" <<'PY'
+  with_compile_locks run_clean "$HERMETIC_PYTHON" -I - \
+    "$TRIPLE_BIN" "$NDK_LLVM/llvm-ar${HERMETIC_EXE_EXT}" "$STD_C_DIR" "$STD_OBJ" "$OUT_ABI/include" "$OUT_ABI/libStd_android.a" "$JOBS" <<'PY'
 import concurrent.futures, pathlib, subprocess, sys
 
 clang_bin = sys.argv[1]
@@ -208,7 +221,7 @@ ar_bin = sys.argv[2]
 std_c_dir = pathlib.Path(sys.argv[3])
 obj_dir = pathlib.Path(sys.argv[4])
 inc_dir = pathlib.Path(sys.argv[5])
-out_a = pathlib.Path(sys.argv[6])
+out_a = pathlib.Path(sys.argv[6]).resolve()
 jobs = int(sys.argv[7])
 
 mods = [ln.strip() for ln in (std_c_dir / "modules.txt").read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -230,13 +243,15 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
     objs = list(pool.map(compile_one, mods))
 
 objs_sorted = sorted(objs, key=lambda p: p.name)
-subprocess.run([ar_bin, "rcsD", str(out_a), *[str(o) for o in objs_sorted]], check=True)
+rsp = obj_dir / "objs.rsp"
+rsp.write_text("\n".join(o.name for o in objs_sorted) + "\n", encoding="utf-8")
+subprocess.run([ar_bin, "rcsD", str(out_a), f"@{rsp.name}"], cwd=str(obj_dir), check=True)
 print(f"30-android-runtime: built {out_a.parent.name}/libStd_android.a ({len(objs_sorted)} objects)", flush=True)
 PY
 
   # Verify archive member counts, ELF machine, and write lakeport.android-runtime/2 receipt (relative paths)
-  run_clean /usr/bin/python3 -I - \
-    "$OUT_ABI" "$ABI" "$WANT_MACHINE" "$NDK_LLVM/llvm-ar" "$NDK_LLVM/llvm-readelf" \
+  run_clean "$HERMETIC_PYTHON" -I - \
+    "$OUT_ABI" "$ABI" "$WANT_MACHINE" "$NDK_LLVM/llvm-ar${HERMETIC_EXE_EXT}" "$NDK_LLVM/llvm-readelf${HERMETIC_EXE_EXT}" \
     "$LEAN_COMMIT" "$LIBUV_COMMIT" "$NDK_VER" "$NDK_SP_SHA" <<'PY'
 import hashlib, json, os, pathlib, subprocess, sys
 

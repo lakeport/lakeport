@@ -82,7 +82,7 @@
           "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/win/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.zip",
           "sha256": "8b61f60ef169b1c20207361067c40192c83b96cdbdb2f4cff21dfb20b9ee528d",
           "bytes": 432802666,
-          "clang_sha256": "unmeasured"
+          "clang_sha256": "69dcc6df0fc774039ed9a85c4c76752108f8cc61b2fd5ce504d0683ce2c79d52"
         }
       }
     },
@@ -164,20 +164,20 @@
         },
         "win32-x64": {
           "url": "https://dl.google.com/android/repository/android-ndk-r28c-windows.zip",
-          "sha256": "unmeasured",
+          "sha256": "6bec98ac2354d8a919760889a1a41d020132e5e8cfa1b1fe51610a72c36a466b",
           "sha1": "086bba43ff2f5eb0e387b15c8278bb4e0d89ba1d",
           "bytes": 748118221,
           "prebuilt": "windows-x86_64",
           "tools": {
-            "clang": "unmeasured",
-            "ld.lld": "unmeasured",
-            "llvm-strip": "unmeasured",
-            "llvm-readelf": "unmeasured",
-            "llvm-nm": "unmeasured",
-            "aarch64-linux-android24-clang": "unmeasured",
-            "aarch64-linux-android24-clang++": "unmeasured",
-            "x86_64-linux-android24-clang": "unmeasured",
-            "x86_64-linux-android24-clang++": "unmeasured"
+            "clang": "7d31c6f6fad98987b6c9d21b800afaa8b3e37f052e94aaddc941d42ff2a35579",
+            "ld.lld": "3208134dfd067fb969f8d052db5da2e9e44802e239494e051113d81ce8700e83",
+            "llvm-strip": "2d411db64e0b45508775e9e8fd436fb6e0af814a9dfbf8aea8fc37ce436c435c",
+            "llvm-readelf": "2646e382d8b2559b5c4ae91e9a98e187ed9bd59f23936054d424049ef795ba5e",
+            "llvm-nm": "90236526ebb24c232e59ec573675e32a92190b3346cf3a342c8b0eb5ad0f8203",
+            "aarch64-linux-android24-clang": "4e734f7363c78b7a7be3c102519a07ea46b0ddc76a798c988b81720603cc9faa",
+            "aarch64-linux-android24-clang++": "fa85b277e673a4e382c6ca845d4c6eec93821619445ff7ed4b23bd9b4572a495",
+            "x86_64-linux-android24-clang": "66add0c87e5c8289d20822ff28b737be2188f1e18de59bc40a81630e2439dc45",
+            "x86_64-linux-android24-clang++": "4783ca8723144091fa0903e080b6b94880387aeed4e4320fed488a91d16605f0"
           }
         }
       }
@@ -325,5 +325,18 @@
     "lean4-v4.35.0-emscripten-get-group-stub.patch": "5657371201aaa112ac2212e8526c466638c5df01e35420058902592c851e363d",
     "lean4-v4.35.0-wasm32-list-nil.patch": "ac700487cfb48c2885992207f237279dbb31110231a4178466ed0ade81b0aead",
     "libuv-v1.48.0-emscripten.patch": "3593f52a4af559aef7334b3690517d1382c7b5ff94e7189299d7f2cb6d131c05"
+  },
+  "host-prereqs": {
+    "jdk": {
+      "version": "17.0.21.1+2",
+      "distribution": "Eclipse Temurin",
+      "hosts": {
+        "win32-x64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
+          "sha256": "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87",
+          "bytes": 191150540
+        }
+      }
+    }
   }
 }

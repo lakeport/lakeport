@@ -94,18 +94,31 @@ if [[ -z "${HERMETIC_CMAKE:-}" || ! -x "$HERMETIC_CMAKE" ]]; then
 fi
 LIBUV_BLD="$STAGE_DIR/tmp/build-libuv"
 mkdir -p "$LIBUV_BLD"
+EM_CFG_NATIVE="$(_hermetic_to_native_path "$EMSDK_DIR/.emscripten")"
+EM_CACHE_NATIVE="$(_hermetic_to_native_path "$EM_CACHE_DIR")"
+EM_TMP_NATIVE="$(_hermetic_to_native_path "$TMPDIR")"
+CMAKE_GEN_ARGS=()
+if [[ -z "${HERMETIC_MAKE:-}" && -n "${HERMETIC_NINJA:-}" ]]; then
+  CMAKE_GEN_ARGS=(-G Ninja "-DCMAKE_MAKE_PROGRAM=$(_hermetic_to_native_path "$HERMETIC_NINJA")")
+else
+  CMAKE_GEN_ARGS=("-DCMAKE_MAKE_PROGRAM=${HERMETIC_MAKE:-/usr/bin/make}")
+fi
+EMCMAKE_CMD=("$EM_BIN/emcmake")
+if _hermetic_is_win32; then
+  EMCMAKE_CMD=("$HERMETIC_PYTHON" "$(_hermetic_to_native_path "$EM_BIN/emcmake.py")")
+fi
 with_compile_locks run_clean \
-  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES="$JOBS" \
-  "$EM_BIN/emcmake" "$HERMETIC_CMAKE" -S "$LIBUV_SRC" -B "$LIBUV_BLD" \
+  EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES="$JOBS" \
+  "${EMCMAKE_CMD[@]}" "${HERMETIC_CMAKE:-/usr/bin/cmake}" "${CMAKE_GEN_ARGS[@]}" \
+    -S "$(_hermetic_to_native_path "$LIBUV_SRC")" -B "$(_hermetic_to_native_path "$LIBUV_BLD")" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DLIBUV_BUILD_TESTS=OFF \
     -DLIBUV_BUILD_SHARED=OFF \
-    -DCMAKE_C_FLAGS="-fwasm-exceptions" \
-    -DCMAKE_MAKE_PROGRAM=/usr/bin/make
+    -DCMAKE_C_FLAGS="-fwasm-exceptions"
 with_compile_locks run_clean \
-  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES=1 \
-  "$HERMETIC_CMAKE" --build "$LIBUV_BLD" -j "$JOBS"
+  EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES=1 \
+  "${HERMETIC_CMAKE:-/usr/bin/cmake}" --build "$(_hermetic_to_native_path "$LIBUV_BLD")" -j "$JOBS"
 cp "$LIBUV_BLD/libuv.a" "$LIBUV_OUT/libuv.a"
 rm -rf "$LIBUV_BLD"
 
@@ -116,17 +129,22 @@ printf '%s\n' "$CXXFLAGS" > "$LEANRT_OUT/cxxflags.txt"
 LEANRT_OBJ="$STAGE_DIR/tmp/obj-leanrt"
 mkdir -p "$LEANRT_OBJ"
 with_compile_locks run_clean \
-  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES=1 \
-  /usr/bin/python3 -I - "$LEAN4_SRC/src" "$INC_DIR" "$LIBUV_SRC/include" "$LEANRT_OBJ" "$LEANRT_OUT/libleanrt.a" "$EM_BIN" "$JOBS" <<'PY'
+  EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES=1 \
+  "$HERMETIC_PYTHON" -I - "$LEAN4_SRC/src" "$INC_DIR" "$LIBUV_SRC/include" "$LEANRT_OBJ" "$LEANRT_OUT/libleanrt.a" "$EM_BIN" "$JOBS" <<'PY'
 import concurrent.futures, os, pathlib, re, shlex, subprocess, sys
 
 src_dir = pathlib.Path(sys.argv[1])
 inc_dir = pathlib.Path(sys.argv[2])
 uv_inc = pathlib.Path(sys.argv[3])
 obj_dir = pathlib.Path(sys.argv[4])
-out_a = pathlib.Path(sys.argv[5])
+out_a = pathlib.Path(sys.argv[5]).resolve()
 em_bin = pathlib.Path(sys.argv[6])
 jobs = int(sys.argv[7])
+
+def em_cmd(tool: str) -> list[str]:
+    if os.name == "nt":
+        return [sys.executable, str(em_bin / f"{tool}.py")]
+    return [str(em_bin / tool)]
 
 cmake_txt = (src_dir / "runtime/CMakeLists.txt").read_text(encoding="utf-8")
 m = re.search(r"set\(\s+RUNTIME_OBJS\b([^)]*)\)", cmake_txt)
@@ -141,7 +159,7 @@ incs = [f"-I{inc_dir}", f"-I{src_dir}", f"-I{src_dir / 'include'}", f"-I{uv_inc}
 
 def build_one(rel: str) -> pathlib.Path:
     obj = obj_dir / (rel.replace("/", "_") + ".o")
-    cmd = [str(em_bin / "em++"), *cxxflags, *incs, "-c", str(src_dir / "runtime" / rel), "-o", str(obj)]
+    cmd = [*em_cmd("em++"), *cxxflags, *incs, "-c", str(src_dir / "runtime" / rel), "-o", str(obj)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"em++ failed for {rel}:\n{r.stderr}")
@@ -151,7 +169,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
     objs = list(pool.map(build_one, srcs))
 
 objs_sorted = sorted(objs, key=lambda p: p.name)
-subprocess.run([str(em_bin / "emar"), "rcsD", str(out_a), *[str(o) for o in objs_sorted]], check=True)
+rsp = obj_dir / "objs.rsp"
+rsp.write_text("\n".join(o.name for o in objs_sorted) + "\n", encoding="utf-8")
+subprocess.run([*em_cmd("emar"), "rcsD", str(out_a), f"@{rsp.name}"], cwd=str(obj_dir), check=True)
 print(f"20-webrt: built libleanrt.a ({len(objs_sorted)} objects)", flush=True)
 PY
 rm -rf "$LEANRT_OBJ" "$LEAN4_SRC" "$LIBUV_SRC"
@@ -164,18 +184,24 @@ mkdir -p "$INIT_C_DIR" "$INIT_OBJ_DIR"
 printf '%s\n' '-O3 -DNDEBUG -ffp-contract=off -fdata-sections -ffunction-sections -fvisibility=hidden -fwasm-exceptions -w -I/dev/shm/lakeport-web-runtime/build/include' > "$INIT_OUT/cflags.txt"
 
 with_compile_locks run_clean \
-  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES=1 \
-  /usr/bin/python3 -I - "$TC" "$INIT_C_DIR" "$INIT_OBJ_DIR" "$INC_DIR" "$INIT_OUT/libInit.a" "$EM_BIN" "$JOBS" <<'PY'
-import concurrent.futures, pathlib, subprocess, sys
+  EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES=1 \
+  "$HERMETIC_PYTHON" -I - "$TC" "$INIT_C_DIR" "$INIT_OBJ_DIR" "$INC_DIR" "$INIT_OUT/libInit.a" "$EM_BIN" "$JOBS" <<'PY'
+import concurrent.futures, os, pathlib, subprocess, sys
 
 tc = pathlib.Path(sys.argv[1])
 c_dir = pathlib.Path(sys.argv[2])
 obj_dir = pathlib.Path(sys.argv[3])
 inc_dir = pathlib.Path(sys.argv[4])
-out_a = pathlib.Path(sys.argv[5])
+out_a = pathlib.Path(sys.argv[5]).resolve()
 em_bin = pathlib.Path(sys.argv[6])
 jobs = int(sys.argv[7])
 
+def em_cmd(tool: str) -> list[str]:
+    if os.name == "nt":
+        return [sys.executable, str(em_bin / f"{tool}.py")]
+    return [str(em_bin / tool)]
+
+lean_exe = tc / ("bin/lean.exe" if os.name == "nt" else "bin/lean")
 lean_src_root = tc / "src/lean"
 mods = ["Init.lean"] + sorted(
     p.relative_to(lean_src_root).as_posix() for p in (lean_src_root / "Init").rglob("*.lean")
@@ -192,11 +218,11 @@ cflags = [
 def emit_and_compile(rel: str) -> pathlib.Path:
     c_out = c_dir / pathlib.Path(rel).with_suffix(".c")
     c_out.parent.mkdir(parents=True, exist_ok=True)
-    r1 = subprocess.run([str(tc / "bin/lean"), "-j1", "-c", str(c_out), rel], cwd=str(lean_src_root), capture_output=True, text=True)
+    r1 = subprocess.run([str(lean_exe), "-j1", "-c", str(c_out), rel], cwd=str(lean_src_root), capture_output=True, text=True)
     if r1.returncode != 0:
         raise RuntimeError(f"lean -c failed for {rel}:\n{r1.stderr}")
     obj = obj_dir / (pathlib.Path(rel).with_suffix(".c").as_posix().replace("/", "_") + ".o")
-    r2 = subprocess.run([str(em_bin / "emcc"), *cflags, "-c", str(c_out), "-o", str(obj)], capture_output=True, text=True)
+    r2 = subprocess.run([*em_cmd("emcc"), *cflags, "-c", str(c_out), "-o", str(obj)], capture_output=True, text=True)
     c_out.unlink(missing_ok=True)
     if r2.returncode != 0:
         raise RuntimeError(f"emcc failed for {rel}:\n{r2.stderr}")
@@ -206,7 +232,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
     objs = list(pool.map(emit_and_compile, mods))
 
 objs_sorted = sorted(objs, key=lambda p: p.name)
-subprocess.run([str(em_bin / "emar"), "rcsD", str(out_a), *[str(o) for o in objs_sorted]], check=True)
+rsp = obj_dir / "objs.rsp"
+rsp.write_text("\n".join(o.name for o in objs_sorted) + "\n", encoding="utf-8")
+subprocess.run([*em_cmd("emar"), "rcsD", str(out_a), f"@{rsp.name}"], cwd=str(obj_dir), check=True)
 print(f"20-webrt: built libInit.a ({len(objs_sorted)} objects)", flush=True)
 PY
 rm -rf "$INIT_C_DIR" "$INIT_OBJ_DIR"
@@ -218,20 +246,26 @@ STD_OBJ_DIR="$STAGE_DIR/tmp/obj-std"
 mkdir -p "$STD_C_DIR" "$STD_W32_DIR" "$STD_OBJ_DIR"
 
 with_compile_locks run_clean \
-  EM_CONFIG="$EMSDK_DIR/.emscripten" EM_CACHE="$EM_CACHE_DIR" EM_TMPDIR="$TMPDIR" EMCC_CORES=1 \
-  /usr/bin/python3 -I - "$TC" "$STD_C_DIR" "$STD_W32_DIR" "$STD_OBJ_DIR" "$INC_DIR" "$STD_OUT/libStd.a" "$EM_BIN" "$NATLIT_PY" "$JOBS" <<'PY'
-import concurrent.futures, pathlib, subprocess, sys
+  EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES=1 \
+  "$HERMETIC_PYTHON" -I - "$TC" "$STD_C_DIR" "$STD_W32_DIR" "$STD_OBJ_DIR" "$INC_DIR" "$STD_OUT/libStd.a" "$EM_BIN" "$NATLIT_PY" "$JOBS" <<'PY'
+import concurrent.futures, os, pathlib, subprocess, sys
 
 tc = pathlib.Path(sys.argv[1])
 c_dir = pathlib.Path(sys.argv[2])
 w32_dir = pathlib.Path(sys.argv[3])
 obj_dir = pathlib.Path(sys.argv[4])
 inc_dir = pathlib.Path(sys.argv[5])
-out_a = pathlib.Path(sys.argv[6])
+out_a = pathlib.Path(sys.argv[6]).resolve()
 em_bin = pathlib.Path(sys.argv[7])
 natlit_py = pathlib.Path(sys.argv[8])
 jobs = int(sys.argv[9])
 
+def em_cmd(tool: str) -> list[str]:
+    if os.name == "nt":
+        return [sys.executable, str(em_bin / f"{tool}.py")]
+    return [str(em_bin / tool)]
+
+lean_exe = tc / ("bin/lean.exe" if os.name == "nt" else "bin/lean")
 lean_src_root = tc / "src/lean"
 mods = ["Std.lean"] + sorted(
     p.relative_to(lean_src_root).as_posix() for p in (lean_src_root / "Std").rglob("*.lean")
@@ -242,7 +276,7 @@ if len(mods) != 494:
 def emit_one(rel: str) -> str:
     c_out = c_dir / pathlib.Path(rel).with_suffix(".c")
     c_out.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([str(tc / "bin/lean"), "-j1", "-c", str(c_out), rel], cwd=str(lean_src_root), capture_output=True, text=True)
+    r = subprocess.run([str(lean_exe), "-j1", "-c", str(c_out), rel], cwd=str(lean_src_root), capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"lean -c failed for {rel}:\n{r.stderr}")
     return pathlib.Path(rel).with_suffix(".c").as_posix()
@@ -250,7 +284,7 @@ def emit_one(rel: str) -> str:
 with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
     c_rels = list(pool.map(emit_one, mods))
 
-subprocess.run(["/usr/bin/python3", "-I", str(natlit_py), str(c_dir), str(w32_dir)], check=True)
+subprocess.run([sys.executable, "-I", str(natlit_py), str(c_dir), str(w32_dir)], check=True)
 
 cflags = [
     "-O3", "-DNDEBUG", "-DLEAN_EMSCRIPTEN", "-ffp-contract=off",
@@ -261,7 +295,7 @@ cflags = [
 def compile_one(c_rel: str) -> pathlib.Path:
     stem = c_rel[:-2].replace("/", "_")
     obj = obj_dir / (stem + ".o")
-    r = subprocess.run([str(em_bin / "emcc"), *cflags, "-c", str(w32_dir / c_rel), "-o", str(obj)], capture_output=True, text=True)
+    r = subprocess.run([*em_cmd("emcc"), *cflags, "-c", str(w32_dir / c_rel), "-o", str(obj)], capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"emcc failed for {c_rel}:\n{r.stderr}")
     return obj
@@ -270,25 +304,27 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
     objs = list(pool.map(compile_one, c_rels))
 
 objs_sorted = sorted(objs, key=lambda p: p.name)
-subprocess.run([str(em_bin / "emar"), "rcsD", str(out_a), *[str(o) for o in objs_sorted]], check=True)
+rsp = obj_dir / "objs.rsp"
+rsp.write_text("\n".join(o.name for o in objs_sorted) + "\n", encoding="utf-8")
+subprocess.run([*em_cmd("emar"), "rcsD", str(out_a), f"@{rsp.name}"], cwd=str(obj_dir), check=True)
 print(f"20-webrt: built libStd.a ({len(objs_sorted)} objects)", flush=True)
 PY
 rm -rf "$STD_C_DIR" "$STD_W32_DIR" "$STD_OBJ_DIR" "$EM_CACHE_DIR"
 
 # 6. Verify all 4 Wasm archives contain strictly valid Wasm v1 object members
-/usr/bin/python3 -I - \
-  "$LIBUV_OUT/libuv.a:31" \
-  "$LEANRT_OUT/libleanrt.a:34" \
-  "$INIT_OUT/libInit.a:653" \
-  "$STD_OUT/libStd.a:494" <<'PY'
+"$HERMETIC_PYTHON" -I - \
+  "$(_hermetic_to_native_path "$LIBUV_OUT/libuv.a")" 31 \
+  "$(_hermetic_to_native_path "$LEANRT_OUT/libleanrt.a")" 34 \
+  "$(_hermetic_to_native_path "$INIT_OUT/libInit.a")" 653 \
+  "$(_hermetic_to_native_path "$STD_OUT/libStd.a")" 494 <<'PY'
 import pathlib, sys
 
 WASM_MAGIC = b"\x00asm\x01\x00\x00\x00"
 SPECIAL = {"/", "/SYM64/", "__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED", "//"}
 
-for spec in sys.argv[1:]:
-    path_s, want_s = spec.rsplit(":", 1)
-    want = int(want_s)
+args = sys.argv[1:]
+for idx in range(0, len(args), 2):
+    path_s, want = args[idx], int(args[idx + 1])
     raw = pathlib.Path(path_s).read_bytes()
     if raw[:8] != b"!<arch>\n":
         raise SystemExit(f"20-webrt: {path_s} invalid ar magic")
