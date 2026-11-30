@@ -32,7 +32,9 @@ def checkedPath (root : System.FilePath) (rel : String) : IO System.FilePath := 
     throw <| IO.userError s!"unsafe native input path: {rel}"
   let base ← IO.FS.realPath root
   let path ← IO.FS.realPath (root / rel)
-  if !path.toString.startsWith (base.toString ++ "/") then
+  let baseNorm := Toolchain.normPathForCompare base.toString
+  let basePfx := if baseNorm.endsWith "/" then baseNorm else baseNorm ++ "/"
+  if !(Toolchain.normPathForCompare path.toString).startsWith basePfx then
     throw <| IO.userError s!"native input escapes package: {rel}"
   return path
 

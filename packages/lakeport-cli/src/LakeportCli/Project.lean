@@ -802,7 +802,10 @@ def stageWebPlugins (plugins : Array PluginConfig) (dist : System.FilePath) : IO
       let srcDir := src.parent.getD pl.pkgRoot
       let realDir ← IO.FS.realPath srcDir
       let realRoot ← IO.FS.realPath pl.pkgRoot
-      if realDir != realRoot && !realDir.toString.startsWith (realRoot.toString ++ "/") then
+      let rdCmp := Toolchain.normPathForCompare realDir.toString
+      let rrCmp := Toolchain.normPathForCompare realRoot.toString
+      let rrPfx := if rrCmp.endsWith "/" then rrCmp else rrCmp ++ "/"
+      if rdCmp != rrCmp && !rdCmp.startsWith rrPfx then
         throw <| IO.userError s!"plugin '{pl.id}' webModule directory escapes its package: {srcDir}"
       let safeId := String.ofList (pl.id.toList.map fun c =>
         if c.isAlphanum || c == '-' || c == '_' then c else '_')
@@ -871,16 +874,19 @@ def discoverPackageModules (pkg : Package) (target : String := "web") :
     IO (Except CliError (Array Module)) := do
   let normTarget := normalizeVariantTarget target
   let base := pkg.srcDir
-  let basePrefix := if base.toString.endsWith "/" then base.toString else base.toString ++ "/"
+  let baseNorm := Toolchain.normSlashes base.toString
+  let basePrefix := if baseNorm.endsWith "/" then baseNorm else baseNorm ++ "/"
+  let basePrefixCmp := Toolchain.normPathForCompare basePrefix
   let files ← collectFilesSorted base
   let mut cands : Array ModCandidate := #[]
   for path in files do
-    let pStr := path.toString
+    let pStr := Toolchain.normSlashes path.toString
+    let pCmp := Toolchain.normPathForCompare pStr
     let isLean := pStr.endsWith ".lean"
     let isLp := pStr.endsWith ".lp"
     if !isLean && !isLp then
       continue
-    if !pStr.startsWith basePrefix then
+    if !pCmp.startsWith basePrefixCmp then
       continue
     let relStr := strDrop pStr basePrefix.length
     let relParts := relStr.splitOn "/"
@@ -970,7 +976,9 @@ def discoverModules (pkg : Package) (target : String := "web") :
 /-- Scan `Toolchain.oleanBaseSource` for `*.olean` files and return sorted module names. -/
 partial def baseModules : IO (Array String) := do
   let root := Toolchain.oleanBaseSource
-  let rootPrefix := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
+  let rootNorm := Toolchain.normSlashes root.toString
+  let rootPrefix := if rootNorm.endsWith "/" then rootNorm else rootNorm ++ "/"
+  let rootPrefixCmp := Toolchain.normPathForCompare rootPrefix
   let rec walk (dir : System.FilePath) (acc : Array String) : IO (Array String) := do
     if !(← dir.pathExists) then return acc
     let entries ← dir.readDir
@@ -980,8 +988,8 @@ partial def baseModules : IO (Array String) := do
       if ← p.isDir then
         cur ← walk p cur
       else
-        let pStr := p.toString
-        if pStr.endsWith ".olean" && pStr.startsWith rootPrefix then
+        let pStr := Toolchain.normSlashes p.toString
+        if pStr.endsWith ".olean" && (Toolchain.normPathForCompare pStr).startsWith rootPrefixCmp then
           let rel := strDrop pStr rootPrefix.length
           let stem := strTake rel (rel.length - 6)
           cur := cur.push (stem.replace "/" ".")

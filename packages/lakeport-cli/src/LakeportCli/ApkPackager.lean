@@ -570,17 +570,22 @@ private def prepareRootCSources
       throw <| IO.userError s!"no .c files found under generatedCDir: {genDir}"
 
     let applicationSources := workDir / "application-source"
+    let genNorm := Toolchain.normSlashes genDir.toString
+    let genPfx := if genNorm.endsWith "/" then genNorm else genNorm ++ "/"
+    let genPfxCmp := Toolchain.normPathForCompare genPfx
     let mut copiedC : Array System.FilePath := #[]
     for source in cFiles do
-      let relative := strDrop source.toString (genDir.toString.length + 1)
-      if !source.toString.startsWith (genDir.toString ++ "/") || (relative.splitOn "/").contains ".." then
+      let srcNorm := Toolchain.normSlashes source.toString
+      let relative := strDrop srcNorm genPfx.length
+      if !(Toolchain.normPathForCompare srcNorm).startsWith genPfxCmp || (relative.splitOn "/").contains ".." then
         throw <| IO.userError s!"generated C source escapes generatedCDir: {source}"
       let destination := applicationSources / relative
       Toolchain.copyFileVerified source destination
       copiedC := copiedC.push destination
     for extension in #[".h", ".inc"] do
       for source in (← collectFilesWithExt genDir extension) do
-        let relative := strDrop source.toString (genDir.toString.length + 1)
+        let srcNorm := Toolchain.normSlashes source.toString
+        let relative := strDrop srcNorm genPfx.length
         Toolchain.copyFileVerified source (applicationSources / relative)
     cFiles := copiedC
 

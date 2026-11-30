@@ -35,9 +35,10 @@ private def sdkPackagesRelPath? (repoReal? : Option System.FilePath) (source : S
     Option String :=
   match repoReal? with
   | some rr =>
-    let pref := rr.toString ++ "/"
-    let s := source.toString
-    if s.startsWith pref then
+    let rrNorm := Toolchain.normSlashes rr.toString
+    let pref := if rrNorm.endsWith "/" then rrNorm else rrNorm ++ "/"
+    let s := Toolchain.normSlashes source.toString
+    if (Toolchain.normPathForCompare s).startsWith (Toolchain.normPathForCompare pref) then
       let rel := strDrop s pref.length
       if rel.startsWith "packages/" && (rel.splitOn "..").length == 1 then
         some rel
