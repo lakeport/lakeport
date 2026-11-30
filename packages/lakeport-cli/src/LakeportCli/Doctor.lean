@@ -144,6 +144,21 @@ def findInPath (exe : String) : IO (Option System.FilePath) := do
   | some p => if p.isEmpty then pure none else pure (some (System.FilePath.mk p))
   | none => pure none
 
+/-- Node.js is required by Emscripten (`NODE_JS`). Prefer PATH, then standard install
+    locations, so a narrow PATH still resolves the same node the user installed. -/
+def findNode : IO (Option System.FilePath) := do
+  if let some p ← findInPath "node" then return some p
+  let home := Toolchain.userHome
+  let localAppData := (← IO.getEnv "LOCALAPPDATA").getD ""
+  let candidates : Array System.FilePath := #[
+    "/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node",
+    home / ".local/bin/node", home / ".volta/bin/node",
+    System.FilePath.mk "C:\\Program Files\\nodejs\\node.exe",
+    System.FilePath.mk localAppData / "Programs/nodejs/node.exe"]
+  for c in candidates do
+    if !c.toString.isEmpty && (← c.pathExists) then return some c
+  return none
+
 def detectHostOs : IO String := do
   if let some osEnv ← IO.getEnv "OS" then
     if strContains osEnv.toLower "windows" then
@@ -524,14 +539,14 @@ private def checkWeb (configExists : Bool) : IO (Array CheckItem × Bool) := do
       autoFixable := true
     }
 
-  -- 4. Node.js (optional helper for create-lakeport & web tests)
-  match ← findInPath "node" with
+  -- 4. Node.js (required: Emscripten runs node for every emcc invocation)
+  match ← findNode with
   | some np =>
     let ver := (← runProbe np.toString #["--version"]).getD "installed"
     items := items.push {
       id := "web.node"
       target := "web"
-      name := "Node.js (optional test/scaffolder runtime)"
+      name := "Node.js (required by Emscripten)"
       status := .ok
       expected := "node >= 18"
       found := ver
@@ -541,11 +556,11 @@ private def checkWeb (configExists : Bool) : IO (Array CheckItem × Bool) := do
     items := items.push {
       id := "web.node"
       target := "web"
-      name := "Node.js (optional test/scaffolder runtime)"
-      status := .warn
-      expected := "node >= 18 (optional)"
+      name := "Node.js (required by Emscripten)"
+      status := .missing
+      expected := "node >= 18"
       found := "not installed"
-      remediation := some "Install Node.js 20+ if using npx create-lakeport or JS test harnesses"
+      remediation := some "Install Node.js 18+ (e.g. from nodejs.org) and re-run lakeport doctor"
     }
 
   return (items, pinsOk)

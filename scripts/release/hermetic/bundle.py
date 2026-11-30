@@ -769,6 +769,7 @@ def stage_runtime_bundle(
 
     hist_prefix = hist_arch_key[:-len("/archives/libComponentEntry2Closure.a")]
     hist_lib_pfx = hist_prefix + "/lib/"
+    hist_native_pfx = hist_prefix + "/native/obj/plain/"
 
     roots = list(hist_receipt.get("roots") or [])
     if not roots:
@@ -829,6 +830,16 @@ def stage_runtime_bundle(
                 expected_lib_rels.add(lib_rel)
                 if lib_rel == own_olean:
                     saw_own = True
+            elif ak.startswith(hist_native_pfx) and target.startswith("linux-"):
+                # Linux desktop links host-native closure objects (DesktopPackager
+                # buildValidatedLinuxClosureArchive); ship exactly the receipt-bound .o files.
+                obj_rel = ak[len(hist_native_pfx):]
+                if "/" in obj_rel or not obj_rel.endswith(".o"):
+                    raise SystemExit(f"closure module '{mod_name}' has unsafe native object path '{obj_rel}'")
+                got = copy_regular_tracked(closure_release_dir / "native/obj/plain" / obj_rel,
+                                           f"closure/native/obj/plain/{obj_rel}")
+                if got != str(av).lower():
+                    raise SystemExit(f"closure native object SHA mismatch for '{obj_rel}'")
         if not saw_own:
             raise SystemExit(f"closure module '{mod_name}' missing its own .olean '{own_olean}' in historical receipt")
 

@@ -1764,6 +1764,7 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
 
   -- Validate every module row, verify closure/lib bijection and SDK source coherence
   let histLibPfx := histPrefix ++ "/lib/"
+  let histNativePfx := histPrefix ++ "/native/obj/plain/"
   let mut modNames : Std.HashMap String Bool := {}
   let mut declaredModuleNames : List String := []
   let mut verifiedClosureLib : Std.HashMap String Bool := {}
@@ -1828,6 +1829,22 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
           sawOwnOlean := true
         let activeArtKey := (activeRuntimeDir / "closure/lib" / relLib).toString
         relocatedArts := relocatedArts ++ [(activeArtKey, .str wantArtSha.toLower)]
+      else if ak.startsWith histNativePfx then
+        -- Host-native closure objects (Linux desktop). Relocate only when the bundle ships them.
+        let relObj := strDrop ak histNativePfx.length
+        let bundleObjKey := "closure/native/obj/plain/" ++ relObj
+        match fileMap.get? bundleObjKey with
+        | none => relocatedArts := relocatedArts ++ [(ak, av)]
+        | some actualObjSha =>
+          if !isSafeRelPath relObj || (relObj.splitOn "/").length != 1 then
+            return .error s!"closure module '{modName}' has unsafe native object path '{relObj}'"
+          let some wantObjSha := av.getStr?.toOption
+            | return .error s!"closure module '{modName}' artifact '{ak}' has non-string sha256"
+          if actualObjSha != wantObjSha.toLower then
+            return .error s!"closure native object SHA-256 mismatch for '{bundleObjKey}': expected {wantObjSha.toLower}, got {actualObjSha}"
+          verifiedClosureLib := verifiedClosureLib.insert bundleObjKey true
+          relocatedArts := relocatedArts ++
+            [((activeRuntimeDir / "closure/native/obj/plain" / relObj).toString, .str wantObjSha.toLower)]
       else
         relocatedArts := relocatedArts ++ [(ak, av)]
     if !sawOwnOlean then
@@ -1861,6 +1878,8 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
   for (rel, _) in bundle.files do
     if rel.startsWith "closure/lib/" && !verifiedClosureLib.contains rel then
       return .error s!"runtime bundle contains unattested stray file in closure/lib/: '{rel}'"
+    if rel.startsWith "closure/native/" && !verifiedClosureLib.contains rel then
+      return .error s!"runtime bundle contains unattested stray file in closure/native/: '{rel}'"
 
   if writeDerivedReceipt then
     let mut topFields : List (String × Lean.Json) := []
@@ -2888,7 +2907,16 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
           }, none)
         | .ok () => pure ()
 
-      let nodeFallback := (← findInPath "node").map (·.toString) |>.getD "/usr/bin/node"
+      let some nodePath ← Doctor.findNode
+        | return ({
+            id := "setup.emsdk"
+            target := "web"
+            name := s!"Emscripten SDK ({ver})"
+            outcome := .failed
+            detail := "Node.js 18+ is required by Emscripten but was not found on PATH or in standard locations; install it and re-run lakeport setup"
+            path := some dst.toString
+          }, none)
+      let nodeFallback := nodePath.toString
       IO.FS.writeFile (stagedEmsdk / ".emscripten") (renderEmscriptenConfig dst nodeFallback)
 
       let oldBackup := tcDir / s!".emsdk-prev-{tag}"
