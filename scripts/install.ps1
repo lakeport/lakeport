@@ -24,6 +24,7 @@
 [CmdletBinding()]
 param(
   [string]$Version = $(if ($env:LAKEPORT_VERSION) { $env:LAKEPORT_VERSION } else { "latest" }),
+  [string]$Archive = "",
   [string]$InstallRoot = $(if ($env:LAKEPORT_INSTALL_ROOT) { $env:LAKEPORT_INSTALL_ROOT } else { Join-Path $env:LOCALAPPDATA "lakeport" }),
   [string]$InstallDir = $(if ($env:LAKEPORT_INSTALL_DIR) { $env:LAKEPORT_INSTALL_DIR } else { "" }),
   [string]$ReleaseBaseUrl = $(if ($env:LAKEPORT_RELEASE_BASE_URL) { $env:LAKEPORT_RELEASE_BASE_URL } else { "https://github.com/lakeport/lakeport/releases" }),
@@ -273,11 +274,12 @@ function Expand-VerifiedZip {
       $allowed = (
         $trimmedNorm -eq "bin" -or $trimmedNorm.StartsWith("bin/", [System.StringComparison]::OrdinalIgnoreCase) -or
         $trimmedNorm -eq "lib" -or $trimmedNorm.StartsWith("lib/", [System.StringComparison]::OrdinalIgnoreCase) -or
+        $trimmedNorm -eq "share" -or $trimmedNorm.StartsWith("share/", [System.StringComparison]::OrdinalIgnoreCase) -or
         $trimmedNorm -eq "checksums.json" -or $trimmedNorm -eq "manifest.json" -or
         $trimmedNorm -eq "MANIFEST.sha256" -or $trimmedNorm -eq "LICENSE" -or $trimmedNorm -eq "README.md"
       )
       if (-not $allowed) {
-        throw "Lakeport install: unexpected zip entry outside bin/ and lib/ rejected: $rawName"
+        throw "Lakeport install: unexpected zip entry outside bin/, lib/, and share/ rejected: $rawName"
       }
 
       if (-not $seen.Add($trimmedNorm)) {
@@ -624,6 +626,7 @@ function Restore-InterruptedTransaction {
   $prevPath = Join-Path $Root "previous"
   $binPath = Join-Path $Root "bin"
   $libPath = Join-Path $Root "lib"
+  $sharePath = Join-Path $Root "share"
 
   if ($mode -eq "legacy-migration") {
     $backupBin = [string](Get-JsonProp $j "backupBin")
@@ -641,6 +644,7 @@ function Restore-InterruptedTransaction {
         Move-Item -LiteralPath $backupLib -Destination $libPath -Force
       }
     }
+    if (Test-IsReparseDir $sharePath) { Remove-ReparseDir $sharePath }
     if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
     if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
     if ($genDir -and (Test-Path -LiteralPath $genDir)) {
@@ -653,6 +657,12 @@ function Restore-InterruptedTransaction {
     Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
     Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $prevTarget "bin")
     Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
+    $prevShare = Join-Path $prevTarget "share"
+    if (Test-Path -LiteralPath $prevShare -PathType Container) {
+      Set-JunctionPoint -LinkPath $sharePath -TargetPath $prevShare
+    } elseif (Test-IsReparseDir $sharePath) {
+      Remove-ReparseDir $sharePath
+    }
     Restore-PreviousPointer -PrevPath $prevPath -OldPrevTarget $oldPrevTarget
     $curAfter = Get-ReparseTarget $curPath
     if ($genDir -and ($genDir -ne $prevTarget) -and ($curAfter -ne $genDir) -and (Test-Path -LiteralPath $genDir)) {
@@ -690,6 +700,7 @@ function Restore-InterruptedTransaction {
   } elseif ($mode -eq "fresh") {
     if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
     if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+    if (Test-IsReparseDir $sharePath) { Remove-ReparseDir $sharePath }
     if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
     if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
     if ($genDir -and (Test-Path -LiteralPath $genDir)) {
@@ -792,11 +803,18 @@ if ($Rollback) {
     $curTarget = Get-ReparseTarget (Join-Path $InstallRoot "current")
     $binPath = Join-Path $InstallRoot "bin"
     $libPath = Join-Path $InstallRoot "lib"
+    $sharePath = Join-Path $InstallRoot "share"
 
     Set-JunctionPoint -LinkPath (Join-Path $InstallRoot "current") -TargetPath $prevTarget
     if ((Test-IsReparseDir $binPath) -and (Test-IsReparseDir $libPath)) {
       Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $prevTarget "bin")
       Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
+      $prevShare = Join-Path $prevTarget "share"
+      if (Test-Path -LiteralPath $prevShare -PathType Container) {
+        Set-JunctionPoint -LinkPath $sharePath -TargetPath $prevShare
+      } elseif (Test-IsReparseDir $sharePath) {
+        Remove-ReparseDir $sharePath
+      }
     } elseif ($InstallDir -ne $binPath -or -not (Test-IsReparseDir $binPath)) {
       Copy-Item -LiteralPath $prevExe -Destination (Join-Path $InstallDir "lakeport.exe") -Force
       $dstInit = Join-Path $InstallDir "lakeport-init.exe"
@@ -819,7 +837,24 @@ if ($Rollback) {
 }
 
 $target = Get-LakeportTarget
-$urls = Resolve-ReleaseUrls -Target $target -Ver $Version -RawBase $ReleaseBaseUrl
+$useLocalArchive = -not [string]::IsNullOrWhiteSpace($Archive)
+if ($useLocalArchive) {
+  $Archive = [System.IO.Path]::GetFullPath($Archive)
+  if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) {
+    throw "Lakeport install: local archive not found: $Archive"
+  }
+  $arcDir = Split-Path -Parent $Archive
+  $arcName = Split-Path -Leaf $Archive
+  $sibSums = Join-Path $arcDir "SHA256SUMS.txt"
+  $urls = @{
+    ArchiveName  = $arcName
+    BaseUrl      = $arcDir
+    ArchiveUrl   = $Archive
+    ChecksumsUrl = $(if (Test-Path -LiteralPath $sibSums -PathType Leaf) { $sibSums } else { "" })
+  }
+} else {
+  $urls = Resolve-ReleaseUrls -Target $target -Ver $Version -RawBase $ReleaseBaseUrl
+}
 
 Write-Host "Lakeport Installer (Windows)"
 Write-Host "  Platform:      $target"
@@ -847,15 +882,20 @@ try {
   $archivePath = Join-Path $staging $urls.ArchiveName
 
   Write-Host "Downloading checksums and release archive..."
-  Fetch-Asset -Url $urls.ChecksumsUrl -Destination $checksumsPath
   Fetch-Asset -Url $urls.ArchiveUrl -Destination $archivePath
-
-  $expectedSha = Get-ExpectedSha256 -ChecksumsPath $checksumsPath -ArchiveName $urls.ArchiveName
   $actualSha = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($actualSha -ne $expectedSha) {
-    throw "Lakeport install: SHA-256 verification FAILED for $($urls.ArchiveName)`n  expected: $expectedSha`n  actual:   $actualSha"
+  if (-not [string]::IsNullOrWhiteSpace($urls.ChecksumsUrl)) {
+    Fetch-Asset -Url $urls.ChecksumsUrl -Destination $checksumsPath
+    $expectedSha = Get-ExpectedSha256 -ChecksumsPath $checksumsPath -ArchiveName $urls.ArchiveName
+    if ($actualSha -ne $expectedSha) {
+      throw "Lakeport install: SHA-256 verification FAILED for $($urls.ArchiveName)`n  expected: $expectedSha`n  actual:   $actualSha"
+    }
+    Write-Host "SHA-256 verified (download integrity against release SHA256SUMS.txt; Authenticode/publisher signature not verified): $actualSha"
+  } elseif ($useLocalArchive) {
+    Write-Host "Local archive SHA-256 (no sibling SHA256SUMS.txt): $actualSha"
+  } else {
+    throw "Lakeport install: missing ChecksumsUrl for remote install"
   }
-  Write-Host "SHA-256 verified (download integrity against release SHA256SUMS.txt; Authenticode/publisher signature not verified): $actualSha"
 
   $extractDir = Join-Path $staging "extract"
   Expand-VerifiedZip -ArchivePath $archivePath -ExtractDir $extractDir
@@ -885,6 +925,10 @@ try {
   Get-ChildItem -LiteralPath (Join-Path $extractDir "lib") -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path (Join-Path $stageGen "lib") $_.Name) -Force
   }
+  $srcShare = Join-Path $extractDir "share"
+  if (Test-Path -LiteralPath $srcShare -PathType Container) {
+    Copy-Item -LiteralPath $srcShare -Destination (Join-Path $stageGen "share") -Recurse -Force
+  }
   $cliSha = (Get-FileHash -LiteralPath (Join-Path (Join-Path $stageGen "bin") "lakeport.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
   @{
     version        = $Version
@@ -899,6 +943,9 @@ try {
 
   $binPath = Join-Path $InstallRoot "bin"
   $libPath = Join-Path $InstallRoot "lib"
+  $sharePath = Join-Path $InstallRoot "share"
+  $finalShare = Join-Path $finalGen "share"
+  $hasFinalShare = Test-Path -LiteralPath $finalShare -PathType Container
   $curPath = Join-Path $InstallRoot "current"
   $prevPath = Join-Path $InstallRoot "previous"
   $journalPath = Join-Path $InstallRoot ".tx-journal.json"
@@ -990,6 +1037,11 @@ try {
       Set-JunctionPoint -LinkPath $curPath -TargetPath $finalGen
       Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $finalGen "bin")
       Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $finalGen "lib")
+      if ($hasFinalShare) {
+        Set-JunctionPoint -LinkPath $sharePath -TargetPath $finalShare
+      } elseif (Test-IsReparseDir $sharePath) {
+        Remove-ReparseDir $sharePath
+      }
       if ($prevTarget -and ($prevTarget -ne $finalGen) -and (Test-Path -LiteralPath $prevTarget -PathType Container)) {
         Set-JunctionPoint -LinkPath $prevPath -TargetPath $prevTarget
       }
@@ -1002,6 +1054,12 @@ try {
           Set-JunctionPoint -LinkPath $curPath -TargetPath $prevTarget
           Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $prevTarget "bin")
           Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $prevTarget "lib")
+          $prevShare = Join-Path $prevTarget "share"
+          if (Test-Path -LiteralPath $prevShare -PathType Container) {
+            Set-JunctionPoint -LinkPath $sharePath -TargetPath $prevShare
+          } elseif (Test-IsReparseDir $sharePath) {
+            Remove-ReparseDir $sharePath
+          }
         }
         Restore-PreviousPointer -PrevPath $prevPath -OldPrevTarget $oldPrevTarget
       } catch {
@@ -1027,6 +1085,9 @@ try {
       Set-JunctionPoint -LinkPath $curPath -TargetPath $finalGen
       Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $finalGen "bin")
       Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $finalGen "lib")
+      if ($hasFinalShare) {
+        Set-JunctionPoint -LinkPath $sharePath -TargetPath $finalShare
+      }
       $installedVer = Invoke-SmokeVersion -ExePath (Join-Path $InstallDir "lakeport.exe")
       Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
     } catch {
@@ -1034,6 +1095,7 @@ try {
       try {
         if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
         if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+        if (Test-IsReparseDir $sharePath) { Remove-ReparseDir $sharePath }
         if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
       } catch {
         $rbOk = $false
@@ -1081,6 +1143,9 @@ try {
       Set-JunctionPoint -LinkPath $prevPath -TargetPath $legacySnap
       Set-JunctionPoint -LinkPath $binPath -TargetPath (Join-Path $finalGen "bin")
       Set-JunctionPoint -LinkPath $libPath -TargetPath (Join-Path $finalGen "lib")
+      if ($hasFinalShare) {
+        Set-JunctionPoint -LinkPath $sharePath -TargetPath $finalShare
+      }
       $installedVer = Invoke-SmokeVersion -ExePath (Join-Path $InstallDir "lakeport.exe")
       Remove-Item -LiteralPath $backupBin, $backupLib, $journalPath -Recurse -Force -ErrorAction SilentlyContinue
     } catch {
@@ -1088,6 +1153,7 @@ try {
       try {
         if (Test-IsReparseDir $binPath) { Remove-ReparseDir $binPath }
         if (Test-IsReparseDir $libPath) { Remove-ReparseDir $libPath }
+        if (Test-IsReparseDir $sharePath) { Remove-ReparseDir $sharePath }
         if (Test-IsReparseDir $curPath) { Remove-ReparseDir $curPath }
         if (Test-IsReparseDir $prevPath) { Remove-ReparseDir $prevPath }
         if (Test-Path -LiteralPath $backupBin) { Move-Item -LiteralPath $backupBin -Destination $binPath -Force }

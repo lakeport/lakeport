@@ -745,6 +745,45 @@ PY
     fi
   fi
 
+  # On Windows: verify PE x64 header + required sidecars; UIA AutomationId probe requires interactive display
+  if [ "$_t" = "windows" ]; then
+    _pe_check="$("$PY_BIN" - "$_art" <<'PY'
+import pathlib, struct, sys
+p = pathlib.Path(sys.argv[1])
+data = p.read_bytes()
+if len(data) < 64 or data[:2] != b"MZ":
+    print("ERR:missing MZ header")
+    raise SystemExit(0)
+pe_off = struct.unpack_from("<I", data, 60)[0]
+if pe_off + 6 > len(data) or data[pe_off:pe_off+4] != b"PE\x00\x00":
+    print("ERR:missing PE signature")
+    raise SystemExit(0)
+machine = struct.unpack_from("<H", data, pe_off + 4)[0]
+if machine != 0x8664:
+    print(f"ERR:unexpected PE machine 0x{machine:04x}")
+    raise SystemExit(0)
+parent = p.parent
+missing = [f for f in ("bundle.lpcss", "lakeport-app.json") if not (parent / f).is_file()]
+if missing:
+    print("ERR:missing sidecar(s):" + ",".join(missing))
+    raise SystemExit(0)
+print(f"PE_OK:x64:{len(data)}")
+PY
+)"
+    printf 'Windows PE inspection: %s\n' "$_pe_check" >>"$_log"
+    _t1="$(now_ms)"
+    _dur="$(elapsed_s "$_t0" "$_t1")"
+    case "$_pe_check" in
+      PE_OK:*)
+        record_cell "windows" "probe" "blocked" "$_dur" "pe-inspect $_art" "$_log" "$_art" "PE x64 executable and sidecars verified; interactive UIA AutomationId probe not executed on headless SSH host"
+        ;;
+      *)
+        record_cell "windows" "probe" "failed" "$_dur" "pe-inspect $_art" "$_log" "$_art" "Windows PE verification failed: $_pe_check"
+        ;;
+    esac
+    return 0
+  fi
+
   _t1="$(now_ms)"
   record_cell "$_t" "probe" "blocked" "$(elapsed_s "$_t0" "$_t1")" "artifact-inspect $_art" "$_log" "$_art" "no accessibility driver on this host"
 }
@@ -980,13 +1019,13 @@ INSTALL_OK=0
 _inst_log="$EVIDENCE_LOGS/install.log"
 _t0="$(now_ms)"
 if [ "$HOST_OS" = "win32" ]; then
-  _inst_cmd="powershell.exe scripts/install.ps1 -ReleaseBaseUrl $(dirname "$CLI_ARCHIVE") -InstallRoot $INSTALL_ROOT -NoModifyPath"
-  _arc_dir_win="$(cygpath -w "$(dirname "$CLI_ARCHIVE")")"
+  _inst_cmd="powershell.exe scripts/install.ps1 -Archive $CLI_ARCHIVE -InstallRoot $INSTALL_ROOT -NoModifyPath"
+  _arc_win="$(cygpath -w "$CLI_ARCHIVE")"
   _root_win="$(cygpath -w "$INSTALL_ROOT")"
   _ps1_win="$(cygpath -w "$REPO_ROOT/scripts/install.ps1")"
   set +e
   run_consumer_env "$_inst_log" powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
-    -File "$_ps1_win" -ReleaseBaseUrl "$_arc_dir_win" -InstallRoot "$_root_win" -NoModifyPath
+    -File "$_ps1_win" -Archive "$_arc_win" -InstallRoot "$_root_win" -NoModifyPath
   _rc=$?
   set -e
 else
@@ -1114,8 +1153,8 @@ for _raw_t in "$@"; do
   _build_flag="--release"
   if [ "$_t" = "web" ] && [ "$WEB_BUILD_MODE" = "dev" ]; then
     _build_flag=""
-  elif [ "$_t" = "ios" ] || [ "$_t" = "macos" ]; then
-    # Consumer simulator/dev builds use ad-hoc signing; --release requires signing credentials
+  elif [ "$_t" = "ios" ] || [ "$_t" = "macos" ] || [ "$_t" = "windows" ]; then
+    # Consumer dev builds use ad-hoc/unsigned signing; --release requires signing credentials
     _build_flag=""
   fi
   _sign_args=""
@@ -1125,6 +1164,8 @@ for _raw_t in "$@"; do
     # --keystore-password-env and is never printed or written to results.
     _ks_dir="$EVIDENCE_DIR/signing"; mkdir -p "$_ks_dir"; chmod 700 "$_ks_dir"
     _ks="$_ks_dir/canary-release.jks"
+    _ks_arg="$_ks"
+    [ "$HOST_OS" = "win32" ] && _ks_arg="$(cygpath -w "$_ks")"
     if [ ! -f "$_ks" ]; then
       CANARY_KS_PASS="$("$PY_BIN" -c 'import secrets;print(secrets.token_hex(16))')"
       export CANARY_KS_PASS
@@ -1132,7 +1173,10 @@ for _raw_t in "$@"; do
       for _kcand in \
         "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/Contents/Home/bin/keytool" \
         "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/bin/keytool" \
-        "$REAL_HOME/.cache/lakeport/host-prereqs/bin/keytool"; do
+        "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/bin/keytool.exe" \
+        "$REAL_HOME/.cache/lakeport/host-prereqs/jdk-17/bin/keytool.exe" \
+        "$REAL_HOME/.cache/lakeport/host-prereqs/bin/keytool" \
+        "$REAL_HOME/.cache/lakeport/host-prereqs/bin/keytool.exe"; do
         if [ -x "$_kcand" ]; then
           _keytool="$_kcand"
           break
@@ -1147,14 +1191,17 @@ for _raw_t in "$@"; do
       if [ -z "$_keytool" ] && PATH="$REAL_PATH" command -v keytool >/dev/null 2>&1; then
         _keytool="$(PATH="$REAL_PATH" command -v keytool)"
       fi
+      if [ -z "$_keytool" ] && PATH="$REAL_PATH" command -v keytool.exe >/dev/null 2>&1; then
+        _keytool="$(PATH="$REAL_PATH" command -v keytool.exe)"
+      fi
       if [ -n "$_keytool" ]; then
-        "$_keytool" -genkeypair -noprompt -keystore "$_ks" -storetype PKCS12 -alias canary -keyalg RSA -keysize 2048 \
+        "$_keytool" -genkeypair -noprompt -keystore "$_ks_arg" -storetype PKCS12 -alias canary -keyalg RSA -keysize 2048 \
           -validity 2 -dname "CN=Lakeport Canary" -storepass:env CANARY_KS_PASS -keypass:env CANARY_KS_PASS \
           >"$_ks_dir/keytool.log" 2>&1 || rm -f "$_ks"
       fi
     fi
     if [ -f "$_ks" ]; then
-      _sign_args="--keystore $_ks --key-alias canary --keystore-password-env CANARY_KS_PASS --key-password-env CANARY_KS_PASS"
+      _sign_args="--keystore $_ks_arg --key-alias canary --keystore-password-env CANARY_KS_PASS --key-password-env CANARY_KS_PASS"
     fi
   fi
   if [ -n "$_build_flag" ]; then

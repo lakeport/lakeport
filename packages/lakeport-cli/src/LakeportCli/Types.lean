@@ -136,6 +136,11 @@ structure IosConfig where
   signing : AppleSigningToml := {}
   deriving Repr, Inhabited, BEq
 
+structure WindowsSigningToml where
+  cert : Option String := none
+  certPasswordEnv : Option String := none
+  deriving Repr, Inhabited, BEq
+
 structure DesktopConfig where
   bundleId : Option String := none
   title : Option String := none
@@ -147,6 +152,7 @@ structure DesktopConfig where
   icon : Option String := none
   categories : Option String := none
   signing : AppleSigningToml := {}
+  windowsSigning : WindowsSigningToml := {}
   deriving Repr, Inhabited, BEq
 
 /-- Declarative native/web plugin manifest (`[lakeport.plugin]` in a plugin package's `lakefile.toml`).

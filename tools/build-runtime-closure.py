@@ -33,6 +33,19 @@ def sha(p): return hashlib.sha256(P(p).read_bytes()).hexdigest()
 
 def _pid_alive(pid):
     if pid <= 0: return False
+    if sys.platform == 'win32':
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong(0)
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value == 259
+        finally:
+            k32.CloseHandle(h)
     try:
         os.kill(pid, 0)
         return True
@@ -105,7 +118,13 @@ def run(cmd, **kw):
         finally:
             _release_lockdir(ld0)
 
-# Only direct package sources and src/ are eligible; exclude receipts and caches.
+def _pstr(path):
+    return P(path).as_posix()
+
+IS_WIN = sys.platform == 'win32'
+EXE_EXT = '.exe' if IS_WIN else ''
+BAT_EXT = '.bat' if IS_WIN else ''
+LEAN_BIN = tc / ('bin/lean' + EXE_EXT)
 mods = {}
 for pkg in sorted((repo/'packages').iterdir()):
     if not pkg.is_dir(): continue
@@ -125,13 +144,13 @@ def visit(m):
         if m == 'Init' or m.startswith('Init.') or m == 'Std' or m.startswith('Std.'):
             f = tc/'lib/lean'/P(*m.split('.')).with_suffix('.olean')
             if not f.exists(): raise RuntimeError('missing upstream '+m)
-            if str(f) in upstream: return
-            upstream[str(f)] = sha(f)
+            if _pstr(f) in upstream: return
+            upstream[_pstr(f)] = sha(f)
             for companion in (P(str(f)+'.private'), P(str(f)+'.server'), f.with_suffix('.ir'), f.with_suffix('.ir.sig')):
-                if companion.exists(): upstream[str(companion)] = sha(companion)
+                if companion.exists(): upstream[_pstr(companion)] = sha(companion)
             upstream_src = tc/'src/lean'/P(*m.split('.')).with_suffix('.lean')
             if not upstream_src.exists(): raise RuntimeError('missing upstream source inventory '+m)
-            upstream[str(upstream_src)] = sha(upstream_src)
+            upstream[_pstr(upstream_src)] = sha(upstream_src)
             text = upstream_src.read_text()
             # Installed upstream sources are audited as well as their oleans.
             text = re.sub(r'/\-.*?\-/', '', text, flags=re.S)
@@ -172,7 +191,7 @@ if a.olean_only:
         rel = P(*m.split('.'))
         ole = (lib/rel).with_suffix('.olean')
         ole.parent.mkdir(parents=True, exist_ok=True)
-        run([tc/'bin/lean', '-j1', '--root='+str(src.parents[len(rel.parts)-1]), '-o', ole, src], env=env)
+        run([LEAN_BIN, '-j1', '--root='+str(src.parents[len(rel.parts)-1]), '-o', ole, src], env=env)
     for m, digest in snapshots.items():
         if sha(mods[m]) != digest:
             raise RuntimeError('source changed: '+m)
@@ -191,7 +210,7 @@ if em_cfg.is_file() and 'EM_CONFIG' not in os.environ:
     os.environ['EM_CONFIG'] = str(em_cfg)
 node_dir = P(cfg['emsdkDir'])/'node/16.20.0_64bit/bin'
 if node_dir.is_dir():
-    os.environ['PATH'] = str(node_dir)+':'+os.environ['PATH']
+    os.environ['PATH'] = str(node_dir)+os.pathsep+os.environ['PATH']
 
 for d in ('lib','c','w32','obj','native/obj/plain','archives'): (out/d).mkdir(parents=True,exist_ok=True)
 receipt=out/'receipt.json'
@@ -200,13 +219,25 @@ previous = json.loads((receipt if receipt.exists() else progress).read_text()) i
 previous_rows = {r['module']:r for r in previous.get('modules',[])}
 if receipt.exists(): receipt.unlink()
 runner=out/'Lower.lean'; runner.write_text('import LakeportCli.WasmNatLit\ndef main (args : List String) : IO Unit := do\n  match args with\n  | [i, o] => let _ ← LakeportCli.WasmNatLit.lowerFile i o; pure ()\n  | _ => throw (IO.userError "input output required")\n')
-flags=shlex.split((P(cfg['webrtDir'])/'build/init/cflags.txt').read_text().replace('/dev/shm/lakeport-web-runtime',cfg['webrtDir']))
-lean_shared = tc/'lib/lean/libleanshared.dylib' if sys.platform == 'darwin' else tc/'lib/lean/libleanshared.so'
-tool_inputs = [tc/'bin/lean', lean_shared, em/'emcc', em/'emar', em.parent/'bin/clang', P(shutil.which('cc')), P(a.cli_olean)/'LakeportCli/WasmNatLit.olean', repo/'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
+flags_raw = (P(cfg['webrtDir'])/'build/init/cflags.txt').read_text().replace('/dev/shm/lakeport-web-runtime', _pstr(cfg['webrtDir'])).replace('\\', '/')
+flags = shlex.split(flags_raw)
+if sys.platform == 'darwin':
+    lean_shared = tc/'lib/lean/libleanshared.dylib'
+elif IS_WIN:
+    lean_shared = tc/'bin/libleanshared.dll'
+else:
+    lean_shared = tc/'lib/lean/libleanshared.so'
+emcc_bin = em / ('emcc' + BAT_EXT)
+emar_bin = em / ('emar' + BAT_EXT)
+em_clang = em.parent / ('bin/clang' + EXE_EXT)
+cc_bin = None if IS_WIN else shutil.which('cc')
+tool_inputs = [LEAN_BIN, lean_shared, emcc_bin, emar_bin, em_clang, P(a.cli_olean)/'LakeportCli/WasmNatLit.olean', repo/'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
+if cc_bin:
+    tool_inputs.append(P(cc_bin))
 tool_inputs += [P(cfg['webrtDir'])/'build/init/cflags.txt']
 for include in (tc/'include', P(cfg['webrtDir'])/'build/include'):
     tool_inputs += sorted(f for f in include.rglob('*') if f.is_file())
-tool_hashes = {str(f):sha(f) for f in tool_inputs}
+tool_hashes = {_pstr(f):sha(f) for f in tool_inputs}
 rows=[]
 dep_keys={}
 for m in order:
@@ -215,17 +246,18 @@ for m in order:
     src=mods[m]; rel=P(*m.split('.')); ole=(out/'lib'/rel).with_suffix('.olean'); ole.parent.mkdir(parents=True,exist_ok=True)
     c=out/'c'/(m+'.c'); w=out/'w32'/(m+'.c'); obj=out/'obj'/(m+'.o'); native=out/'native/obj/plain'/(m+'.o')
     companions=(P(str(ole)+'.private'),P(str(ole)+'.server'),ole.with_suffix('.ir'),ole.with_suffix('.ir.sig')) if split_modules[m] else ()
-    outputs=(ole,*companions,c,w,obj,native)
+    outputs=(ole,*companions,c,w,obj) if IS_WIN else (ole,*companions,c,w,obj,native)
     cached=previous_rows.get(m,{})
-    if previous.get('tools_sha256')==tool_hashes and cached.get('dependency_sha256')==dep_keys[m] and set(cached.get('artifacts',{}))==set(map(str,outputs)) and all(P(f).exists() and sha(f)==h for f,h in cached.get('artifacts',{}).items()):
+    if previous.get('tools_sha256')==tool_hashes and cached.get('dependency_sha256')==dep_keys[m] and set(cached.get('artifacts',{}))==set(map(_pstr,outputs)) and all(P(f).exists() and sha(f)==h for f,h in cached.get('artifacts',{}).items()):
         print('verified cache '+m,flush=True); cached['dependency_sha256']=dep_keys[m]; rows.append(cached); continue
     env=dict(os.environ,LEAN_PATH=str(out/'lib'))
-    run([tc/'bin/lean','-j1','--root='+str(src.parents[len(rel.parts)-1]),'-o',ole,'-c',c,src],env=env)
-    run([tc/'bin/lean','--run',runner,c,w],env=dict(os.environ,LEAN_PATH=a.cli_olean))
-    run([em/'emcc',*flags,'-DLEAN_EMSCRIPTEN','-c',w,'-o',obj])
-    run(['cc','-O2','-fPIC','-I'+str(tc/'include'),'-c',c,'-o',native])
+    run([LEAN_BIN,'-j1','--root='+str(src.parents[len(rel.parts)-1]),'-o',ole,'-c',c,src],env=env)
+    run([LEAN_BIN,'--run',runner,c,w],env=dict(os.environ,LEAN_PATH=a.cli_olean))
+    run([emcc_bin,*flags,'-DLEAN_EMSCRIPTEN','-c',w,'-o',obj])
+    if not IS_WIN:
+        run(['cc','-O2','-fPIC','-I'+str(tc/'include'),'-c',c,'-o',native])
     if sha(src)!=snapshots[m]: raise RuntimeError('source changed during build: '+m)
-    rows.append(dict(module=m,dependency_sha256=dep_keys[m],source=str(src),source_sha256=snapshots[m],imports=imports[m],artifacts={str(f):sha(f) for f in outputs}))
+    rows.append(dict(module=m,dependency_sha256=dep_keys[m],source=_pstr(src),source_sha256=snapshots[m],imports=imports[m],artifacts={_pstr(f):sha(f) for f in outputs}))
     progress.write_text(json.dumps(dict(modules=rows,tools_sha256=tool_hashes),indent=2)+'\n')
 for f,h in tool_hashes.items():
     if sha(f)!=h: raise RuntimeError('build tool changed: '+f)
@@ -234,7 +266,7 @@ for m,h in snapshots.items():
 # Remove only obsolete owned module outputs before exposing a new base directory.
 expected = {f for row in rows for f in row['artifacts'] if P(f).is_relative_to(out/'lib')}
 for old in (out/'lib').rglob('*'):
-    if old.is_file() and str(old) not in expected: old.unlink()
+    if old.is_file() and _pstr(old) not in expected: old.unlink()
 for old in sorted((out/'lib').rglob('*'), key=lambda p: len(p.parts), reverse=True):
     if old.is_dir() and not any(old.iterdir()): old.rmdir()
 for old in (out/'native/obj/plain').glob('*.o'):
@@ -242,12 +274,15 @@ for old in (out/'native/obj/plain').glob('*.o'):
 wasm=out/'archives/libComponentEntry2Closure.a'; native=out/'archives/libComponentEntry2Closure_linux.a'
 for archive in (wasm,native):
     if archive.exists(): archive.unlink()
-run([em/'emar','rcsD',wasm,*[out/'obj'/(m+'.o') for m in order]])
-if sys.platform == 'darwin':
-    run(['libtool','-static','-D','-o',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
-else:
-    run(['ar','rcsD',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
+run([emar_bin,'rcsD',wasm,*[out/'obj'/(m+'.o') for m in order]])
+archives_list = [wasm]
+if not IS_WIN:
+    if sys.platform == 'darwin':
+        run(['libtool','-static','-D','-o',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
+    else:
+        run(['ar','rcsD',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
+    archives_list.append(native)
 old_arch_cfg = cfg.get('closureArchive')
 old_archive = dict(path=old_arch_cfg, sha256=sha(old_arch_cfg)) if old_arch_cfg and P(old_arch_cfg).is_file() else None
-receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=old_archive,archives={str(f):sha(f) for f in (wasm,native)},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n')
+receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=old_archive,archives={_pstr(f):sha(f) for f in archives_list},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n')
 print('ACCEPTED '+str(receipt))

@@ -1559,7 +1559,7 @@ def runBinaryenWasmSplit
 
 private def compressChunkArtifacts (p : System.FilePath) (release : Bool) : IO Unit := do
   let brQ : Nat := if release then 11 else 4
-  let _ ← IO.Process.output { cmd := "sh", args := #["-c", "gzip -c -9 \"$1\" > \"$1.gz\"", "_", p.toString] }
+  try Ffi.gzipFile p.toString (p.toString ++ ".gz") catch _ => pure ()
   let _ ← WasmCache.brotliKeep p brQ
 
 private def shouldEnableSplitting (routes : Array RouteHydrationEntry) (opts : SplitOptions) : Bool :=

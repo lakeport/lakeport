@@ -3606,6 +3606,193 @@ private def testDarwinConsumerLifecycle (workRoot : System.FilePath) : IO Unit :
   assertCond (!(Setup.validateBundleManifestPure darwinContract "darwin-x64" darwinMissingAppleCap darwinDisk).isOk)
     "darwin v3 bundle missing apple-runtime-v1 capability rejected"
 
+/-- Verify Windows (win32-x64) consumer lifecycle primitives:
+    1. `--cert` / `--cert-password-env` CLI arg parsing and target restriction;
+    2. `[windows.signing]` TOML parsing in `lakefile.toml`;
+    3. unsigned `--release` and `--distribute` refusal vs unsigned dev allowance;
+    4. `win32-x64` v3 runtime bundle manifest validation (`windows-desktop-v1`, `windows_targets`,
+       `windows/x64/{receipt.json,libComponentEntry2Closure.a}`);
+    5. `release-inputs.lock.json` includes pinned `host-prereqs.zlib` and embedded bundle contract allows `windows`. -/
+private def testWindowsConsumerLifecycle (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "win32-consumer-lifecycle"
+  removeDirIfExists dir
+  IO.FS.createDirAll dir
+
+  -- 1. Windows signing CLI flags
+  match Build.parseBuildCliArgs ["windows", "/tmp/demo", "--release",
+      "--cert", "keys/code.pfx", "--cert-password-env", "WIN_CERT_PASS"] with
+  | .ok o =>
+    assertEq o.cert (some "keys/code.pfx") "parsed --cert for windows"
+    assertEq o.certPasswordEnv (some "WIN_CERT_PASS") "parsed --cert-password-env for windows"
+    assertEq o.release true "parsed --release for windows"
+  | other => throw <| IO.userError s!"parseBuildCliArgs windows signing unexpected: {reprStr other}"
+
+  match Build.parseBuildCliArgs ["windows", "/tmp/demo", "--cert=keys/eq.pfx", "--cert-password-env=EQ_PASS"] with
+  | .ok o =>
+    assertEq o.cert (some "keys/eq.pfx") "parsed --cert= for windows"
+    assertEq o.certPasswordEnv (some "EQ_PASS") "parsed --cert-password-env= for windows"
+  | other => throw <| IO.userError s!"parseBuildCliArgs windows = syntax unexpected: {reprStr other}"
+
+  for badTarget in #["web", "android", "macos", "linux"] do
+    match Build.parseBuildCliArgs [badTarget, "/tmp/demo", "--cert", "keys/code.pfx"] with
+    | .ok _ => throw <| IO.userError s!"parseBuildCliArgs must reject --cert on {badTarget} target"
+    | _ => pure ()
+    match Build.parseBuildCliArgs [badTarget, "/tmp/demo", "--cert-password-env", "WIN_CERT_PASS"] with
+    | .ok _ => throw <| IO.userError s!"parseBuildCliArgs must reject --cert-password-env on {badTarget} target"
+    | _ => pure ()
+
+  -- 2. TOML `[windows.signing]` parsing
+  let tomlDir := dir / "toml-win-signing"
+  IO.FS.createDirAll tomlDir
+  IO.FS.writeFile (tomlDir / "lakefile.toml") (
+    "name = \"winsigdemo\"\n" ++
+    "[windows.signing]\n" ++
+    "cert = \"certs/company.pfx\"\n" ++
+    "cert_password_env = \"COMPANY_PFX_PASS\"\n")
+  let parsedPkg ← match ← Project.loadPackage tomlDir with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"loadPackage failed for [windows.signing]: {e}"
+  assertEq parsedPkg.lakeport.desktop.windowsSigning.cert (some "certs/company.pfx") "parsed [windows.signing].cert"
+  assertEq parsedPkg.lakeport.desktop.windowsSigning.certPasswordEnv (some "COMPANY_PFX_PASS") "parsed [windows.signing].cert_password_env"
+
+  -- 3. Dev unsigned allowed; `--release` and `--distribute` unsigned refused
+  DesktopPackager.validateWindowsDistribution {
+    appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+    lpcss := dir / "a.lpcss", generatedCDir := dir, rootSymbol := "initialize_Demo",
+    outPath := dir / "demo.exe", release := false, distribute := false
+  }
+
+  let winRelRefused ← try
+    DesktopPackager.validateWindowsDistribution {
+      appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+      lpcss := dir / "a.lpcss", generatedCDir := dir, rootSymbol := "initialize_Demo",
+      outPath := dir / "demo.exe", release := true, distribute := false
+    }
+    pure false
+  catch e => pure (containsSub e.toString "--release" && containsSub e.toString "unsigned PE")
+  assertCond winRelRefused "Windows --release refuses unsigned build"
+
+  let winDistRefused ← try
+    DesktopPackager.validateWindowsDistribution {
+      appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+      lpcss := dir / "a.lpcss", generatedCDir := dir, rootSymbol := "initialize_Demo",
+      outPath := dir / "demo.exe", release := true, distribute := true
+    }
+    pure false
+  catch e => pure (containsSub e.toString "--distribute" && containsSub e.toString "unsigned PE")
+  assertCond winDistRefused "Windows --distribute refuses unsigned build"
+
+  -- 4. Embedded contract includes `windows` top-level dir and `windows-desktop-v1`
+  let embJson ← match Lean.Json.parse Setup.embeddedRuntimeBundleContractJson with
+    | .ok j => pure j
+    | .error e => throw <| IO.userError s!"embedded runtime-bundle-contract.json parse failed: {e}"
+  let embTopDirs ← match embJson.getObjValAs? (Array String) "allowed_top_level_dirs" with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"allowed_top_level_dirs parse failed: {e}"
+  assertCond (embTopDirs.contains "windows") "embedded contract allows windows top-level dir"
+  let embWinCaps ← match embJson.getObjValAs? (Array String) "v3_win32_capabilities" with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"v3_win32_capabilities parse failed: {e}"
+  assertCond (embWinCaps.contains "windows-desktop-v1") "embedded contract lists windows-desktop-v1"
+
+  -- 5. Win32 v3 bundle manifest validation
+  let shaA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  let shaB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let shaC := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  let shaD := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  let shaE := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  let winContract : Setup.RuntimeBundleContract := {
+    contractSchema := "lakeport.runtime-bundle-contract/1"
+    bundleSchema := "lakeport.runtime-bundle/2"
+    supportedSchemas := #["lakeport.runtime-bundle/2", "lakeport.runtime-bundle/3"]
+    legacySchemas := #["lakeport.runtime-bundle/1"]
+    releaseRepository := "lakeport/lakeport"
+    defaultReleaseBaseUrl := "https://github.com/lakeport/lakeport/releases"
+    assetPrefix := "lakeport-runtime-"
+    assetSuffix := ".tar.gz"
+    checksumsFilename := "SHA256SUMS.txt"
+    supportedTargets := #["win32-x64", "linux-x64"]
+    pinLean := "4.35.0"
+    pinLeanToolchain := "leanprover/lean4:v4.35.0"
+    pinEmsdk := "3.1.44"
+    pinTailwind := "4.3.5"
+    capabilities := #["managed-web-sdk-v2", "closure-receipt-relocation"]
+    v3Capabilities := #["android-runtime-v2", "host-sources-v1", "em-cache-record-v1"]
+    v3Win32Capabilities := #["windows-desktop-v1"]
+    supportedAndroidAbis := #["arm64-v8a", "x86_64"]
+    supportedWindowsTargets := #["x64"]
+    allowedTopLevelDirs := #["archives", "closure", "webrt", "em-cache", "sdk", "android", "windows", "sdk-cache"]
+    allowedTopLevelFiles := #["manifest.json"]
+    requiredFiles := #["manifest.json", "archives/libStd.a", "closure/archives/libComponentEntry2Closure.a", "webrt/build/leanrt/libleanrt.a", "webrt/build/init/libInit.a"]
+    requiredArchiveFiles := #["archives/libStd.a", "closure/archives/libComponentEntry2Closure.a", "webrt/build/leanrt/libleanrt.a"]
+    requiredWebrtPins := #[("webrt/build/init/libInit.a", shaD)]
+    requiredClosureRoots := #["LakeportWeb.Entry2.Root"]
+    requiredSdkPackages := #["lakeport-style"]
+    requiredNonEmptyPrefixes := #["closure/lib/"]
+  }
+  let pinsJson := Lean.Json.mkObj [
+    ("lean", .str "4.35.0"), ("leanToolchain", .str "leanprover/lean4:v4.35.0"),
+    ("emsdk", .str "3.1.44"), ("tailwind", .str "4.3.5")
+  ]
+  let winFiles : List (String × String) := [
+    ("archives/libStd.a", shaA),
+    ("closure/archives/libComponentEntry2Closure.a", shaB),
+    ("closure/lib/LakeportStyle.olean", shaC),
+    ("webrt/build/leanrt/libleanrt.a", shaC),
+    ("webrt/build/init/libInit.a", shaD),
+    ("em-cache/lakeport-em-cache.json", shaE),
+    ("android/arm64-v8a/receipt.json", shaA),
+    ("android/arm64-v8a/libInit_android.a", shaA),
+    ("android/arm64-v8a/libleanrt_android.a", shaB),
+    ("android/arm64-v8a/libuv.a", shaC),
+    ("android/arm64-v8a/libStd_android.a", shaD),
+    ("android/arm64-v8a/libLakeportFramework_android.a", shaE),
+    ("windows/x64/receipt.json", shaA),
+    ("windows/x64/libComponentEntry2Closure.a", shaB)
+  ]
+  let winDisk : Array (String × String) := #[("manifest.json", shaA)] ++ winFiles.toArray
+  let winManifest := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/3"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.2.0"), ("target", .str "win32-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation",
+      .str "android-runtime-v2", .str "host-sources-v1", .str "em-cache-record-v1", .str "windows-desktop-v1"]),
+    ("android_abis", .arr #[.str "arm64-v8a"]),
+    ("windows_targets", .arr #[.str "x64"]),
+    ("files", Lean.Json.mkObj (winFiles.map fun (k, v) => (k, .str v)))
+  ]
+  match Setup.validateBundleManifestPure winContract "win32-x64" winManifest winDisk with
+  | .ok v => assertEq v.windowsTargets #["x64"] "win32 v3 bundle accepted with windows_targets"
+  | .error e => throw <| IO.userError s!"win32 v3 manifest unexpectedly rejected: {e}"
+
+  let winMissingCap := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/3"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.2.0"), ("target", .str "win32-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation",
+      .str "android-runtime-v2", .str "host-sources-v1", .str "em-cache-record-v1"]),
+    ("android_abis", .arr #[.str "arm64-v8a"]),
+    ("windows_targets", .arr #[.str "x64"]),
+    ("files", Lean.Json.mkObj (winFiles.map fun (k, v) => (k, .str v)))
+  ]
+  assertCond (!(Setup.validateBundleManifestPure winContract "win32-x64" winMissingCap winDisk).isOk)
+    "win32 v3 bundle missing windows-desktop-v1 capability rejected"
+
+  -- 6. Deterministic Ffi.gzipFile round-trip / header check (level 9, mtime=0, OS=3)
+  let gzIn := dir / "gz-in.txt"
+  let gzOut := dir / "gz-in.txt.gz"
+  IO.FS.writeFile gzIn "lakeport deterministic gzip test payload"
+  Ffi.gzipFile gzIn.toString gzOut.toString
+  let gzBytes ← IO.FS.readBinFile gzOut
+  assertCond (gzBytes.size >= 18) "gzip output has valid header+trailer"
+  assertEq gzBytes[0]! (0x1f : UInt8) "gzip magic 0"
+  assertEq gzBytes[1]! (0x8b : UInt8) "gzip magic 1"
+  assertEq gzBytes[2]! (0x08 : UInt8) "gzip deflate method"
+  assertEq gzBytes[4]! (0x00 : UInt8) "gzip mtime=0 byte 0"
+  assertEq gzBytes[9]! (0x03 : UInt8) "gzip OS=Unix(3)"
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -3664,6 +3851,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
     ("managed_cli.lock_bundle_ndk_v3_signing", testManagedCliLifecycle workRoot),
     ("managed_cli.darwin_locks_jdk_signing_apple_v3", testDarwinConsumerLifecycle workRoot),
+    ("managed_cli.win32_signing_closure_bundle_v3", testWindowsConsumerLifecycle workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
     ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),

@@ -68,7 +68,7 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
   IO.FS.createDirAll cacheDir
   let compiler := Toolchain.emccBin.toString
   let driverSha ← Ffi.sha256File compiler
-  let clangSha ← Ffi.sha256File (Toolchain.emsdkDir / "upstream/bin/clang").toString
+  let clangSha ← Ffi.sha256File (Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang").toString
   let compilerIdentity := compiler ++ ":" ++ driverSha ++ ":" ++ clangSha
   let triple := Toolchain.wasmTargetTriple
   let pid ← IO.Process.getPID

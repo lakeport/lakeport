@@ -317,7 +317,9 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
         | none => ""
       IO.println s!"lakeport build linux ({profile}): ok -> {binP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}{pkgSuffix}, {fmtElapsed t0 t1})"
   | "windows" =>
-    let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+    let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute)
+      (packageFormat := opts.packageFormat)
+      (certOpt := opts.cert) (certPasswordEnvOpt := opts.certPasswordEnv)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let exeP := br.windowsExePath.getD (br.distDir / s!"{br.app.name}.exe")

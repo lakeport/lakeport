@@ -322,8 +322,12 @@ if data.get("schema") != "lakeport.release-inputs/1":
     sys.stderr.write(f"fetch_input: unsupported lock schema {data.get('schema')!r}\n")
     sys.exit(2)
 
-cur = data.get("inputs")
-rest = input_id
+if input_id.startswith("host-prereqs."):
+    cur = data.get("host-prereqs")
+    rest = input_id[len("host-prereqs."):]
+else:
+    cur = data.get("inputs")
+    rest = input_id
 while rest:
     if not isinstance(cur, dict):
         sys.stderr.write(f"fetch_input: invalid input path '{input_id}'\n")

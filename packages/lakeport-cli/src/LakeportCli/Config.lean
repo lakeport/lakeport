@@ -132,6 +132,7 @@ structure AppleSigningConfig where
 structure DesktopSigningConfig where
   linuxSigner : Option String := none
   windowsCertificate : Option String := none
+  windowsCertPasswordEnv : Option String := none
   deriving Repr, Inhabited, BEq
 
 structure DistributionConfig where
@@ -401,7 +402,8 @@ private def parseDistributionJson (ctx : String) (j : Lean.Json) : Except CliErr
       let _ ← expectObj s!"{ctx}.desktop" dj
       let linuxSigner ← getOptStr s!"{ctx}.desktop" dj "linuxSigner"
       let windowsCertificate ← getOptStr s!"{ctx}.desktop" dj "windowsCertificate"
-      pure ({ linuxSigner, windowsCertificate } : DesktopSigningConfig)
+      let windowsCertPasswordEnv ← getOptStr s!"{ctx}.desktop" dj "windowsCertPasswordEnv"
+      pure ({ linuxSigner, windowsCertificate, windowsCertPasswordEnv } : DesktopSigningConfig)
   return { android, ios, macos, desktop }
 
 /-- Parse a `lakeport.json` document into a `ResolvedConfig` layered atop defaults from `app`. -/

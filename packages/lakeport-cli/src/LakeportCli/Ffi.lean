@@ -181,4 +181,8 @@ def httpRequest (host : String) (port : UInt32) (method : String) (path : String
 @[extern "lp_http_serve"]
 opaque httpServe (rootDir : @& String) (bindHost : @& String) (port : UInt32) : IO Unit
 
+/-- Deterministic level-9 gzip compression (`mtime=0`, no filename) via linked zlib. -/
+@[extern "lp_gzip_file"]
+opaque gzipFile (srcPath : @& String) (dstPath : @& String) : IO Unit
+
 end LakeportCli.Ffi

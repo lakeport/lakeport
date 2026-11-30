@@ -182,7 +182,7 @@ def observe (a : Authority) (producer : Producer) (unitName : String)
     IO.FS.createDirAll (a.work / "tmp")
     let compiler ← IO.FS.realPath (match producer with
       | .linuxAmd64 => a.nativeCompiler
-      | .wasmO3 => a.emsdk / "upstream/emscripten/emcc")
+      | .wasmO3 => a.emsdk / "upstream/emscripten" / Toolchain.batName "emcc")
     let header := match producer with
       | .linuxAmd64 => a.leanToolchain / "include/lean/lean.h"
       | .wasmO3 => a.webRuntime / "build/include/lean/lean.h"
@@ -214,7 +214,7 @@ def observe (a : Authority) (producer : Producer) (unitName : String)
         tools := tools.push path
     | .wasmO3 =>
       tools := tools ++ #[a.emsdk / "upstream/emscripten/emcc.py",
-        a.emsdk / "upstream/bin/clang", a.emsdk / ".emscripten"]
+        a.emsdk / "upstream/bin" / Toolchain.exeName "clang", a.emsdk / ".emscripten"]
     let before ← pin tools
     let source := a.work / (unitName ++ ".c")
     let output := a.work / (unitName ++ ".o")

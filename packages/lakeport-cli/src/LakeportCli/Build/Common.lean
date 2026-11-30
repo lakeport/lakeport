@@ -66,27 +66,20 @@ def relDisplay (path : System.FilePath) : IO String := do
   let realCwd ← try IO.FS.realPath cwd catch _ => pure cwd
   let realPath ← try IO.FS.realPath path catch _ =>
     if path.isAbsolute then pure path else pure (realCwd / path)
-  let cwdPfx := if realCwd.toString.endsWith "/" then realCwd.toString else realCwd.toString ++ "/"
-  let pStr := realPath.toString
+  let cwdNorm := Toolchain.normSlashes realCwd.toString
+  let cwdPfx := if cwdNorm.endsWith "/" then cwdNorm else cwdNorm ++ "/"
+  let pStr := Toolchain.normSlashes realPath.toString
   if pStr.startsWith cwdPfx then
     pure (strDrop pStr cwdPfx.length)
   else
     pure pStr
 
-partial def removeDirRecursiveIfExists (dir : System.FilePath) : IO Unit := do
-  if ← dir.pathExists then
-    let sym ← Ffi.isSymlink dir.toString
-    if sym then
-      IO.FS.removeFile dir
-    else if ← dir.isDir then
-      for e in (← dir.readDir) do
-        removeDirRecursiveIfExists e.path
-      IO.FS.removeDir dir
-    else
-      IO.FS.removeFile dir
+partial def removeDirRecursiveIfExists (dir : System.FilePath) : IO Unit :=
+  Toolchain.removeDirRecursiveSafe dir
 
 partial def listFilesRelSorted (root : System.FilePath) : IO (Array String) := do
-  let rootPfx := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
+  let rootNorm := Toolchain.normSlashes root.toString
+  let rootPfx := if rootNorm.endsWith "/" then rootNorm else rootNorm ++ "/"
   let rec walk (d : System.FilePath) (acc : Array String) : IO (Array String) := do
     if !(← d.pathExists) then return acc
     let mut cur := acc
@@ -94,7 +87,7 @@ partial def listFilesRelSorted (root : System.FilePath) : IO (Array String) := d
       if ← e.path.isDir then
         cur ← walk e.path cur
       else
-        let pStr := e.path.toString
+        let pStr := Toolchain.normSlashes e.path.toString
         let rel := if pStr.startsWith rootPfx then strDrop pStr rootPfx.length else e.fileName
         cur := cur.push rel
     return cur
@@ -118,6 +111,8 @@ structure BuildCliOptions where
   signingIdentity : Option String := none
   provisioningProfile : Option String := none
   teamId : Option String := none
+  cert : Option String := none
+  certPasswordEnv : Option String := none
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -158,6 +153,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut signingIdentity : Option String := none
   let mut provisioningProfile : Option String := none
   let mut teamId : Option String := none
+  let mut cert : Option String := none
+  let mut certPasswordEnv : Option String := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -209,6 +206,16 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | ["--team-id"] =>
       return .err "lakeport build: missing value for --team-id"
+    | "--cert" :: v :: tl =>
+      cert := some v
+      rest := tl
+    | ["--cert"] =>
+      return .err "lakeport build: missing value for --cert"
+    | "--cert-password-env" :: v :: tl =>
+      certPasswordEnv := some v
+      rest := tl
+    | ["--cert-password-env"] =>
+      return .err "lakeport build: missing value for --cert-password-env"
     | "--release" :: tl =>
       release := true
       rest := tl
@@ -261,6 +268,12 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--team-id=" then
         teamId := some (strDrop hd 10)
         rest := tl
+      else if hd.startsWith "--cert=" then
+        cert := some (strDrop hd 7)
+        rest := tl
+      else if hd.startsWith "--cert-password-env=" then
+        certPasswordEnv := some (strDrop hd 20)
+        rest := tl
       else if hd.startsWith "-" then
         return .err s!"lakeport build: unknown option '{hd}'"
       else if targetOpt.isNone then
@@ -287,6 +300,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --keystore/--key-alias/--keystore-password-env/--key-password-env apply only to the android target (got '{target}')"
   if (signingIdentity.isSome || provisioningProfile.isSome || teamId.isSome) && target != "ios" && target != "macos" then
     return .err s!"lakeport build: --signing-identity/--provisioning-profile/--team-id apply only to ios/macos targets (got '{target}')"
+  if (cert.isSome || certPasswordEnv.isSome) && target != "windows" then
+    return .err s!"lakeport build: --cert/--cert-password-env apply only to the windows target (got '{target}')"
   if let some fmt := packageFormat then
     match expectedTargetForPackageFormat fmt with
     | none =>
@@ -311,6 +326,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     signingIdentity
     provisioningProfile
     teamId
+    cert
+    certPasswordEnv
   }
 
 structure BuildResult where
@@ -414,12 +431,15 @@ def setPhase (st : PipelineState) (k : String) (v : Lean.Json) : PipelineState :
   { st with phases := filtered.push (k, v) }
 
 def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Option (Nat × Package × String) := Id.run do
-  let fStr := realFile.toString
+  let fStr := Toolchain.normSlashes realFile.toString
+  let fCmp := Toolchain.normPathForCompare realFile.toString
   let mut best : Option (Nat × Package × String) := none
   for i in [0:packages.size] do
     let pkg := packages[i]!
-    let srcPfx := if pkg.srcDir.toString.endsWith "/" then pkg.srcDir.toString else pkg.srcDir.toString ++ "/"
-    if fStr.startsWith srcPfx then
+    let srcNorm := Toolchain.normSlashes pkg.srcDir.toString
+    let srcPfx := if srcNorm.endsWith "/" then srcNorm else srcNorm ++ "/"
+    let srcCmp := Toolchain.normPathForCompare srcPfx
+    if fCmp.startsWith srcCmp then
       let rel := strDrop fStr srcPfx.length
       match best with
       | none => best := some (i, pkg, rel)
@@ -508,13 +528,14 @@ def setTop (j : Lean.Json) (k : String) (v : Lean.Json) : Lean.Json :=
 def fileSize (p : System.FilePath) : IO Nat := do
   return (← p.metadata).byteSize.toNat
 
-/-- `gzip -9 -n -k -f <p>` (keeps the original, deterministic header); returns `(rawBytes, gzBytes)`. -/
+/-- Deterministic level-9 gzip compression (`mtime=0`, no filename) via linked zlib; returns `(rawBytes, gzBytes)`. -/
 def gzipKeep (p : System.FilePath) : IO (Except String (Nat × Nat)) := do
-  let r ← IO.Process.output { cmd := "gzip", args := #["-9", "-n", "-k", "-f", p.toString] }
-  if r.exitCode != 0 then
-    return .error s!"gzip -9 -k -f {p} failed (exit {r.exitCode}): {r.stderr}"
   let gz : System.FilePath := p.toString ++ ".gz"
-  return .ok ((← fileSize p), (← fileSize gz))
+  try
+    Ffi.gzipFile p.toString gz.toString
+    return .ok ((← fileSize p), (← fileSize gz))
+  catch e =>
+    return .error s!"gzip {p} -> {gz} failed: {e}"
 
 
 def isSafeRelFile (f : String) : Bool :=

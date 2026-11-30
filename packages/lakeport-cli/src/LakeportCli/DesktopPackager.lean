@@ -33,6 +33,7 @@ structure DesktopBuildSpec where
   teamId : Option String := none
   linuxSigner : Option String := none
   windowsCertificate : Option String := none
+  windowsCertPassword : Option String := none
   devModule : Bool := false
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
@@ -2266,27 +2267,33 @@ def packageLinux (spec : DesktopBuildSpec) : IO Lean.Json := do
     let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
     throw e
 
-/-- Fail-closed distribution signing validator for Windows `--distribute` builds.
-    Refuses to emit an unsigned PE executable under `--distribute`. -/
+/-- Fail-closed distribution signing validator for Windows `--release` and `--distribute` builds.
+    Refuses to emit an unsigned PE executable under `--release` or `--distribute`.
+    Dev builds (without `--release`/`--distribute`) may remain unsigned. -/
 def validateWindowsDistribution (spec : DesktopBuildSpec) : IO Unit := do
-  if !spec.distribute then
+  if !spec.release && !spec.distribute then
     return ()
   if spec.devModule then
-    throw <| IO.userError "Windows --distribute cannot be combined with development hot-reload modules"
+    throw <| IO.userError "Windows --release/--distribute cannot be combined with development hot-reload modules"
+  let modeLabel := if spec.distribute then "--distribute" else "--release"
   let certOpt := spec.windowsCertificate.map strTrim |>.filter (fun s => !s.isEmpty)
   match certOpt with
   | none =>
     throw <| IO.userError (
-      "Windows --distribute requires a verified Authenticode signing certificate " ++
-      "(set LAKEPORT_WINDOWS_CERT or lakeport.json distribution.desktop.windowsCertificate); " ++
+      s!"Windows {modeLabel} requires a verified Authenticode signing certificate " ++
+      "(pass --cert, configure [windows.signing] in lakefile.toml, " ++
+      "set LAKEPORT_WINDOWS_CERT, or set lakeport.json distribution.desktop.windowsCertificate); " ++
       "refusing to emit an unsigned PE executable as a verified distribution artifact. " ++
-      "Use --release without --distribute for optimized unsigned local builds.")
+      "Omit --release/--distribute for unsigned local dev builds.")
   | some cert =>
-    throw <| IO.userError (
-      s!"Windows --distribute cannot execute Authenticode signing with '{cert}' inside the Linux-hosted Windows packager " ++
-      "(verified Authenticode signing execution is not yet integrated); " ++
-      "refusing to claim distributionVerified on an unsigned PE executable. " ++
-      "Use --release without --distribute and sign the output .exe with signtool/osslsigncode.")
+    if Toolchain.detectHostOsKey != "win32" then
+      throw <| IO.userError (
+        s!"Windows {modeLabel} cannot execute Authenticode signing with '{cert}' inside the Linux-hosted Windows packager " ++
+        "(verified Authenticode signing execution requires a Windows host with signtool.exe); " ++
+        "refusing to claim distributionVerified on an unsigned PE executable. " ++
+        "Omit --release/--distribute for unsigned local dev builds, or build on a Windows host.")
+    if !(← (System.FilePath.mk cert).pathExists) then
+      throw <| IO.userError s!"Windows signing certificate does not exist: {cert}"
 
 /-- Fail-closed validator for Windows `--package` formats (`exe` vs `msix`).
     Refuses unverified `.msix` stub emission when Windows SDK `makeappx` or Authenticode signing credentials are absent. -/
@@ -2294,16 +2301,23 @@ def validateWindowsPackageFormat (spec : DesktopBuildSpec) : IO Unit := do
   match spec.packageFormat with
   | none | some "exe" => pure ()
   | some "msix" =>
-    if spec.distribute then
+    if spec.release || spec.distribute then
       validateWindowsDistribution spec
     let envMakeappx ← IO.getEnv "LAKEPORT_MAKEAPPX_BIN"
     let hasEnvBin ← match envMakeappx.map strTrim |>.filter (!·.isEmpty) with
       | some p => (System.FilePath.mk p).pathExists
       | none => pure false
     let hasPathBin ← do
-      let r ← try IO.Process.output { cmd := "sh", args := #["-c", "command -v makeappx >/dev/null 2>&1 || command -v makeappx.exe >/dev/null 2>&1"] }
-        catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
-      pure (r.exitCode == 0)
+      let pathVal := (← IO.getEnv "PATH").getD ""
+      let dirs := (pathVal.splitOn Toolchain.pathSep).filter (!·.isEmpty)
+      let mut found := false
+      for d in dirs do
+        if !found then
+          for name in #["makeappx.exe", "makeappx"] do
+            let p := System.FilePath.mk d / name
+            if (← p.pathExists) && !(← p.isDir) then
+              found := true
+      pure found
     if !hasEnvBin && !hasPathBin then
       throw <| IO.userError (
         "Windows --package msix requires Windows SDK 'makeappx' " ++
@@ -2315,6 +2329,470 @@ def validateWindowsPackageFormat (spec : DesktopBuildSpec) : IO Unit := do
       "refusing unverified MSIX output.")
   | some other =>
     throw <| IO.userError s!"Windows packager does not support --package '{other}' (expected exe|msix)"
+
+private def runWinToolChecked (cmd : String) (args : Array String)
+    (extraEnv : Array (String × Option String) := #[]) (redactedLabel : Option String := none) : IO String := do
+  let res ← IO.Process.output { cmd, args, env := extraEnv }
+  if res.exitCode != 0 then
+    let label := redactedLabel.getD cmd
+    throw <| IO.userError s!"Windows tool '{label}' failed (exit {res.exitCode}):\n{strTake (res.stdout ++ res.stderr) 4000}"
+  pure res.stdout
+
+private def verifyWindowsClosureDir (winClosureRoot : System.FilePath) :
+    IO (System.FilePath × String × Array String) := do
+  let sliceDir :=
+    if ← (winClosureRoot / "x64/libComponentEntry2Closure.a").pathExists then
+      winClosureRoot / "x64"
+    else
+      winClosureRoot
+  let archPath := sliceDir / "libComponentEntry2Closure.a"
+  let recPath := sliceDir / "receipt.json"
+  if !(← archPath.pathExists) then
+    throw <| IO.userError s!"missing Windows COFF closure archive: {archPath}"
+  if !(← recPath.pathExists) then
+    throw <| IO.userError s!"missing Windows COFF closure receipt: {recPath}"
+  let recJson ← Toolchain.loadJson recPath
+  let schema := (recJson.getObjValAs? String "schema").toOption.getD ""
+  if schema != "lakeport.windows-closure/1" then
+    throw <| IO.userError s!"invalid Windows closure receipt schema '{schema}' in {recPath} (expected 'lakeport.windows-closure/1')"
+  let wantSha := ((recJson.getObjValAs? String "archive_sha256").toOption.getD "").toLower
+  if wantSha.length != 64 then
+    throw <| IO.userError s!"invalid archive_sha256 in {recPath}"
+  let gotSha ← Ffi.sha256File archPath.toString
+  if gotSha.toLower != wantSha then
+    throw <| IO.userError s!"Windows COFF closure SHA-256 mismatch for {archPath}: expected {wantSha}, got {gotSha}"
+  -- Cross-check closure_receipt_sha256 against managed runtime's closure/historical-receipt.json if present
+  if let some wantClosureSha := (recJson.getObjValAs? String "closure_receipt_sha256").toOption then
+    let histRec := Toolchain.closureReleaseDir / "historical-receipt.json"
+    if ← histRec.pathExists then
+      let gotHistSha ← Ffi.sha256File histRec.toString
+      if gotHistSha.toLower != wantClosureSha.toLower then
+        throw <| IO.userError s!"Windows COFF closure does not match active runtime closure receipt: expected {wantClosureSha}, got {gotHistSha}"
+  let mods := (recJson.getObjValAs? (Array String) "modules").toOption.getD #[]
+  pure (archPath, gotSha.toLower, mods)
+
+private def isVcRedistDll (lowerName : String) : Bool :=
+  lowerName.startsWith "msvcp" ||
+  lowerName.startsWith "vcruntime" ||
+  lowerName.startsWith "concrt" ||
+  lowerName.startsWith "vccorlib"
+
+private def isSafeDllName (name : String) : Bool :=
+  let low := name.toLower
+  !name.isEmpty && low.endsWith ".dll" && !name.contains '/' && !name.contains '\\' &&
+  name.toList.all fun c => c.isAlphanum || c == '_' || c == '.' || c == '-'
+
+private def parseDumpbinDependents (stdout : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  for rawLine in stdout.splitOn "\n" do
+    let line := rawLine.replace "\r" ""
+    let trimmed := strTrim line
+    if line.startsWith " " && trimmed.toLower.endsWith ".dll" && !trimmed.contains ' ' then
+      out := out.push trimmed
+  out
+
+private def auditAndStageWindowsRuntimeDlls (exePath destDir : System.FilePath)
+    (dumpbinExe : String) (redistCrtDir? : Option String) :
+    IO (Array String × Array Lean.Json) := do
+  let sysRoot := (← IO.getEnv "SYSTEMROOT").orElse (fun _ => none) |>.getD "C:\\Windows"
+  let sys32 := System.FilePath.mk sysRoot / "System32"
+  let mut queue : Array System.FilePath := #[exePath]
+  let mut idx : Nat := 0
+  let mut seen : Std.HashMap String Bool := {}
+  let mut allImports : Array String := #[]
+  let mut stagedDlls : Array Lean.Json := #[]
+  while idx < queue.size do
+    let cur := queue[idx]!
+    idx := idx + 1
+    let dumpOut ← runWinToolChecked dumpbinExe #["/dependents", cur.toString]
+    let deps := parseDumpbinDependents dumpOut
+    for name in deps do
+      if !isSafeDllName name then
+        throw <| IO.userError s!"unsafe PE dependency name reported by dumpbin: '{name}'"
+      let lower := name.toLower
+      if seen.contains lower then
+        continue
+      seen := seen.insert lower true
+      allImports := allImports.push name
+      if isVcRedistDll lower then
+        let some redistDir := redistCrtDir?
+          | throw <| IO.userError s!"built PE requires VC runtime DLL '{name}', but Visual Studio VC Redist CRT directory was not found"
+        let srcDll := System.FilePath.mk redistDir / lower
+        if !(← srcDll.pathExists) then
+          throw <| IO.userError s!"required VC redistributable DLL missing: {srcDll}"
+        let hash ← Ffi.sha256File srcDll.toString
+        let dstDll := destDir / lower
+        Toolchain.copyFileVerified srcDll dstDll
+        stagedDlls := stagedDlls.push (Lean.Json.mkObj [
+          ("file", .str lower),
+          ("sha256", .str hash),
+          ("source", .str srcDll.toString)
+        ])
+        queue := queue.push dstDll
+      else
+        let inSys := (← (sys32 / lower).pathExists) || (← (sys32 / "downlevel" / lower).pathExists) || lower.startsWith "api-ms-win-"
+        if !inSys then
+          throw <| IO.userError s!"unsupported non-system PE DLL dependency: '{name}'"
+  pure (allImports, stagedDlls)
+
+private def packageWindowsLocal (spec : DesktopBuildSpec) : IO Lean.Json := do
+  let winTc ← Toolchain.discoverWindowsToolchain
+  let some msvcRootRaw := winTc.msvcRoot
+    | throw <| IO.userError "Visual Studio BuildTools MSVC toolset not found; install VS BuildTools with C++ Desktop workload"
+  let some clExe := winTc.clExe
+    | throw <| IO.userError "MSVC cl.exe not found; install VS BuildTools with C++ Desktop workload"
+  let some dumpbinExe := winTc.dumpbinExe
+    | throw <| IO.userError "MSVC dumpbin.exe not found; install VS BuildTools with C++ Desktop workload"
+  let some sdkRootRaw := winTc.sdkRoot
+    | throw <| IO.userError "Windows 10/11 SDK not found under Program Files (x86)\\Windows Kits\\10"
+  let some sdkVer := winTc.sdkVersion
+    | throw <| IO.userError "Windows SDK version headers/libs not found under Windows Kits\\10"
+  if spec.windowsCertificate.isSome && winTc.signtoolExe.isNone then
+    throw <| IO.userError "Windows SDK signtool.exe not found; install Windows 10/11 SDK Signing Tools"
+
+  let some winClosureRoot ← Toolchain.resolveWindowsClosureRoot
+    | throw <| IO.userError "Windows COFF runtime closure not found; run 'lakeport setup' with a win32-x64 v3 runtime bundle"
+  let (closureA, closureSha, closureMods) ← verifyWindowsClosureDir winClosureRoot
+
+  let tc := Toolchain.leanTcDir
+  let clangExe := tc / "bin/clang.exe"
+  let libStdA := tc / "lib/lean/libStd.a"
+  let libInitA := tc / "lib/lean/libInit.a"
+  let libLeanrtA := tc / "lib/lean/libleanrt.a"
+  for req in #[clangExe, libStdA, libInitA, libLeanrtA] do
+    if !(← req.pathExists) then
+      throw <| IO.userError s!"missing pinned Lean Windows toolchain artifact: {req}"
+
+  let repoDir := Toolchain.repoDir
+  let hostDir := repoDir / "packages/lakeport-web/host"
+  let hostNativeDir := repoDir / "packages/lakeport-host/native"
+  let linuxDir := repoDir / "packages/lakeport-desktop/linux"
+  let winDir := repoDir / "packages/lakeport-desktop/windows"
+  let winRuntimeDir := winDir / "runtime"
+  for req in #[hostDir / "lakeport_runtime.c", winDir / "lakeport_windows_host.cpp",
+      winDir / "text_dwrite.cpp", winRuntimeDir / "lp2_win_msvc_compat.c"] do
+    if !(← req.pathExists) then
+      throw <| IO.userError s!"missing Lakeport Windows desktop host source: {req}"
+
+  let taskDir ← Toolchain.getTaskDir
+  let nowVal ← Ffi.nowMs
+  let owner ← IO.Process.getPID
+  let work := taskDir / s!"windows-package-{owner}-{nowVal}"
+  let tmp := work / "tmp"
+  let appCDir := work / "app-c"
+  let objAppDir := work / "obj/app"
+  let objHostDir := work / "obj/host"
+  let objPlugDir := work / "obj/plugins"
+  let stageOut := work / "out"
+  IO.FS.createDirAll tmp
+  IO.FS.createDirAll objAppDir
+  IO.FS.createDirAll objHostDir
+  IO.FS.createDirAll objPlugDir
+  IO.FS.createDirAll stageOut
+
+  try
+    let (stagedCFiles, rootInit) ← stageDesktopGeneratedC appCDir spec.generatedCDir spec.rootSymbol spec.hostEpoch spec.nodeCapacity (preserveNames := true)
+    let effProjectRoot := NativeInputs.inferProjectRoot spec.projectRoot spec.appAssetsDir (some spec.generatedCDir)
+    let desktopDeps ← NativeInputs.stageDesktopProject effProjectRoot spec.plugins "windows" (work / "desktop-deps")
+
+    -- Drop any app C file whose stem already lives in the framework closure archive
+    let mut closureModSet : Std.HashMap String Bool := {}
+    for cm in closureMods do
+      closureModSet := closureModSet.insert (cm ++ ".c") true
+    let appCFiles := stagedCFiles.filter fun cf =>
+      let fn := cf.fileName.getD ""
+      !closureModSet.contains fn
+
+    -- Optional Windows C/C++ plugins
+    let winPluginDir := work / "plugins-win"
+    let mut extraLibs : Array String := #[]
+    for lb in desktopDeps.ldflags do
+      let l := strTrim lb
+      if !l.isEmpty && !extraLibs.contains l then
+        extraLibs := extraLibs.push l
+    let mut winDecls : Array String := #[]
+    let mut winCalls : Array String := #[]
+    let mut pluginSrcs : Array System.FilePath := #[]
+    let mut wpIdx : Nat := 0
+    for pl in spec.plugins do
+      for relCpp in pl.windowsCpp do
+        let srcP := pl.pkgRoot / relCpp
+        if !(← srcP.pathExists) then
+          throw <| IO.userError s!"plugin '{pl.id}' missing windowsCpp file: {srcP}"
+        IO.FS.createDirAll winPluginDir
+        let baseName := srcP.fileName.getD s!"plugin_{wpIdx}.cpp"
+        let dstP := winPluginDir / s!"{wpIdx}_{baseName}"
+        Toolchain.copyFileVerified srcP dstP
+        pluginSrcs := pluginSrcs.push dstP
+        wpIdx := wpIdx + 1
+      for sym in pl.windowsInitSymbols do
+        let s := strTrim sym
+        if !s.isEmpty then
+          winDecls := winDecls.push s!"extern \"C\" void {s}(void);"
+          winCalls := winCalls.push s!"    {s}();"
+      for lb in pl.windowsLibs do
+        let l := strTrim lb
+        if !l.isEmpty && !extraLibs.contains l then
+          extraLibs := extraLibs.push l
+    let hasAutolinkPlugins := wpIdx > 0 || !winCalls.isEmpty
+    if hasAutolinkPlugins then
+      IO.FS.createDirAll winPluginDir
+      let autoP := winPluginDir / "9999_lakeport_plugin_autolink.cpp"
+      let autolinkCpp := String.intercalate "\n" (
+        winDecls.toList ++ [
+          "extern \"C\" void lakeport_autolink_register_plugins(void) {"
+        ] ++ winCalls.toList ++ [
+          "}",
+          ""
+        ])
+      IO.FS.writeFile autoP autolinkCpp
+      pluginSrcs := pluginSrcs.push autoP
+
+    let tcw := Toolchain.normSlashes tc.toString
+    let msvcRoot := Toolchain.normSlashes msvcRootRaw
+    let sdkRoot := Toolchain.normSlashes sdkRootRaw
+    let ki := s!"{sdkRoot}/Include/{sdkVer}"
+    let kl := s!"{sdkRoot}/Lib/{sdkVer}/um/x64"
+    let kucrt := s!"{sdkRoot}/Lib/{sdkVer}/ucrt/x64"
+    let msvcLib := s!"{msvcRoot}/lib/x64"
+    let optFlags := if spec.release then #["-O3", "-ffunction-sections", "-fdata-sections"] else #["-O2"]
+    let linkOpt := if spec.release then #["-Wl,--gc-sections", "-s"] else #["-Wl,--gc-sections"]
+    let tmpEnv : Array (String × Option String) := #[
+      ("TMP", some tmp.toString),
+      ("TEMP", some tmp.toString),
+      ("TMPDIR", some tmp.toString)
+    ]
+
+    let leanCflags : Array String := #[
+      "--target=x86_64-w64-windows-gnu", "-O3", "-DNDEBUG", "-w", "-nostdinc",
+      s!"--sysroot={tcw}", "-isystem", s!"{tcw}/include/clang", "-I", s!"{tcw}/include",
+      "-pthread", "-fstack-clash-protection", "-ffp-contract=off",
+      "-mno-incremental-linker-compatible", "-fdata-sections", "-ffunction-sections"
+    ]
+    let msvcInc : Array String := #[
+      "-isystem", s!"{msvcRoot}/include",
+      "-isystem", s!"{ki}/ucrt",
+      "-isystem", s!"{ki}/um",
+      "-isystem", s!"{ki}/shared"
+    ]
+    let mut hostCflags : Array String := #[
+      "--target=x86_64-pc-windows-msvc"
+    ] ++ optFlags ++ #[
+      "-fms-runtime-lib=dll", "-DLAKEPORT_MSVC_STL_RUNTIME=1",
+      "-D_CRT_SECURE_NO_WARNINGS", "-Dssize_t=ptrdiff_t"
+    ] ++ msvcInc ++ #[
+      "-I", hostDir.toString,
+      "-I", winRuntimeDir.toString,
+      "-I", linuxDir.toString,
+      "-I", winDir.toString,
+      "-I", hostNativeDir.toString
+    ]
+    if ← winPluginDir.pathExists then
+      hostCflags := hostCflags ++ #["-I", winPluginDir.toString]
+    let mut hostDefs : Array String := #[]
+    if spec.devModule then
+      hostDefs := hostDefs.push "-DLP_NATIVE_DEV=1"
+    if hasAutolinkPlugins then
+      hostDefs := hostDefs.push "-DLAKEPORT_HAS_AUTOLINK_PLUGINS=1"
+
+    -- 1. Compile generated app C modules
+    let mut appObjs : Array String := #[]
+    let mut appIdx : Nat := 0
+    for cf in appCFiles do
+      let objPath := objAppDir / s!"app_{appIdx}.o"
+      let _ ← runWinToolChecked clangExe.toString (leanCflags ++ #["-c", cf.toString, "-o", objPath.toString]) tmpEnv
+      appObjs := appObjs.push objPath.toString
+      appIdx := appIdx + 1
+
+    -- 2. Compile ABI5 runtime + MSVC compat + shared C11 engine
+    let runtimeObj := objHostDir / "lakeport_runtime.o"
+    let _ ← runWinToolChecked clangExe.toString
+      (hostCflags ++ #["-I", s!"{tcw}/include", s!"-DLP_ROOT_INIT={rootInit}",
+        "-c", (hostDir / "lakeport_runtime.c").toString, "-o", runtimeObj.toString]) tmpEnv
+
+    let compatObj := objHostDir / "lp2_win_msvc_compat.o"
+    let _ ← runWinToolChecked clangExe.toString
+      (hostCflags ++ #["-c", (winRuntimeDir / "lp2_win_msvc_compat.c").toString, "-o", compatObj.toString]) tmpEnv
+
+    let sharedCSrcs : Array (String × System.FilePath) := #[
+      ("json_mini", hostNativeDir / "json_mini.c"),
+      ("lp2_wire_native", linuxDir / "lp2_wire_native.c"),
+      ("lpcss_native", linuxDir / "lpcss_native.c"),
+      ("lp_native_pure", linuxDir / "lp_native_pure.c"),
+      ("layout_native", linuxDir / "layout_native.c"),
+      ("native_text", hostNativeDir / "native_text.c"),
+      ("native_style_engine", hostNativeDir / "native_style_engine.c")
+    ]
+    let mut hostObjs : Array String := #[]
+    for (stem, srcP) in sharedCSrcs do
+      let objP := objHostDir / s!"{stem}.o"
+      let _ ← runWinToolChecked clangExe.toString
+        (hostCflags ++ #["-std=c11", "-w", "-c", srcP.toString, "-o", objP.toString]) tmpEnv
+      hostObjs := hostObjs.push objP.toString
+
+    let effectsObj := objHostDir / "effects_win.o"
+    let _ ← runWinToolChecked clangExe.toString
+      (hostCflags ++ #["-std=c11", "-Wall", "-Wno-unused-parameter",
+        "-c", (winDir / "effects_win.c").toString, "-o", effectsObj.toString]) tmpEnv
+
+    -- DirectWrite provider compiled with discovered MSVC cl.exe (uses C++ exceptions + MSVC STL)
+    let textDwriteObj := objHostDir / "text_dwrite.o"
+    let clInclude := s!"{msvcRootRaw}\\include;{sdkRootRaw}\\Include\\{sdkVer}\\ucrt;{sdkRootRaw}\\Include\\{sdkVer}\\um;{sdkRootRaw}\\Include\\{sdkVer}\\shared"
+    let _ ← runWinToolChecked clExe
+      #["-nologo", "-c", "-std:c++17", "-EHsc", "-MD", "-O2",
+        "-DLAKEPORT_MSVC_STL_RUNTIME=1", "-D_CRT_SECURE_NO_WARNINGS",
+        "-I", linuxDir.toString, "-I", winDir.toString,
+        (winDir / "text_dwrite.cpp").toString, s!"-Fo{textDwriteObj}"]
+      (tmpEnv ++ #[("INCLUDE", some clInclude)])
+
+    let cppSrcs : Array (String × System.FilePath) := #[
+      ("render_d2d", winDir / "render_d2d.cpp"),
+      ("svg_d2d", winDir / "svg_d2d.cpp"),
+      ("lakeport_windows_host", winDir / "lakeport_windows_host.cpp")
+    ]
+    let mut cppObjs : Array String := #[]
+    for (stem, srcP) in cppSrcs do
+      let objP := objHostDir / s!"{stem}.o"
+      let _ ← runWinToolChecked clangExe.toString
+        (hostCflags ++ hostDefs ++ #["-std=c++17", "-fno-exceptions", "-fno-rtti",
+          "-Wall", "-Wno-unused-parameter", "-Wno-missing-field-initializers",
+          "-c", srcP.toString, "-o", objP.toString]) tmpEnv
+      cppObjs := cppObjs.push objP.toString
+
+    let mut pluginObjs : Array String := #[]
+    let mut pIdx : Nat := 0
+    for pf in pluginSrcs do
+      let objP := objPlugDir / s!"p_{pIdx}.o"
+      if pf.toString.endsWith ".c" then
+        let _ ← runWinToolChecked clangExe.toString
+          (hostCflags ++ hostDefs ++ #["-std=c11", "-Wall", "-Wno-unused-parameter",
+            "-c", pf.toString, "-o", objP.toString]) tmpEnv
+      else
+        let _ ← runWinToolChecked clangExe.toString
+          (hostCflags ++ hostDefs ++ #["-std=c++17", "-fno-exceptions", "-fno-rtti",
+            "-Wall", "-Wno-unused-parameter", "-Wno-missing-field-initializers",
+            "-c", pf.toString, "-o", objP.toString]) tmpEnv
+      pluginObjs := pluginObjs.push objP.toString
+      pIdx := pIdx + 1
+
+    -- 3. Link <app>.exe (Win32 GUI subsystem, static Lean runtime + dynamic UCRT/VC CRT)
+    let slug := sanitizeExecName (String.ofList (spec.appName.toList.filter fun c => c.toNat < 128))
+    let displayTitle := if (strTrim spec.title).isEmpty then spec.appName else spec.title
+    let builtExe := stageOut / (slug ++ ".exe")
+    let linkArgs : Array String := #[
+      "--target=x86_64-w64-windows-gnu", "-fuse-ld=lld", "-static", "-pthread", "-mwindows"
+    ] ++ linkOpt ++ #[
+      "-Wl,--stack,104857600", "-o", builtExe.toString
+    ] ++ cppObjs ++ #[effectsObj.toString, textDwriteObj.toString] ++ hostObjs ++
+      #[compatObj.toString, runtimeObj.toString] ++ pluginObjs ++ appObjs ++ #[
+      closureA.toString, libStdA.toString,
+      "-Wl,--start-group", libInitA.toString, libLeanrtA.toString, "-Wl,--end-group",
+      "-L", s!"{tcw}/lib", "-lc++", "-lc++abi", "-lunwind", "-luv", "-lgmp",
+      "-lpsapi", "-luser32", "-ladvapi32", "-liphlpapi", "-luserenv", "-lws2_32",
+      "-ldbghelp", "-lole32", "-lshell32", "-lgdi32", "-lbcrypt", "-licu", "-lm",
+      "-Wl,--whole-archive", "-L", s!"{tcw}/lib/lean", "-lleanmanifest", "-Wl,--no-whole-archive",
+      "-L", msvcLib, "-L", kucrt, "-lvcruntime",
+      s!"{tcw}/lib/libmsvcrt.a", s!"{tcw}/lib/libucrtbase.a", s!"{tcw}/lib/libmingwex.a",
+      "-L", kl, "-ld2d1", "-ldwrite", "-lwindowscodecs", "-ldwmapi", "-lwinhttp"
+    ] ++ extraLibs
+    let _ ← runWinToolChecked clangExe.toString linkArgs tmpEnv
+
+    -- 4. Copy exe, audit PE DLL closure & stage app-local VC CRT DLLs, assets, fonts, metadata
+    if let some parent := spec.outPath.parent then
+      IO.FS.createDirAll parent
+    let dest := spec.outPath.parent.getD (System.FilePath.mk ".")
+    Toolchain.copyFileVerified builtExe spec.outPath
+    let (dllImports, stagedDlls) ← auditAndStageWindowsRuntimeDlls spec.outPath dest dumpbinExe winTc.redistCrtDir
+
+    for (relDest, stagedPath, _) in desktopDeps.bundledLibs do
+      let dst := dest / relDest
+      if let some par := dst.parent then IO.FS.createDirAll par
+      Toolchain.copyFileVerified stagedPath dst
+    if (dest / "bundle.lpcss").toString != spec.lpcss.toString then
+      Toolchain.copyFileVerified spec.lpcss (dest / "bundle.lpcss")
+
+    let fontsDst := dest / "fonts"
+    IO.FS.createDirAll fontsDst
+    let mut fontDirs : Array System.FilePath := #[repoDir / "packages/lakeport-style/fonts"]
+    if let some srcAssets := spec.appAssetsDir then
+      fontDirs := fontDirs.push (srcAssets / "fonts")
+    for fd in fontDirs do
+      if (← fd.pathExists) && (← fd.isDir) then
+        for e in (← fd.readDir) do
+          let low := e.fileName.toLower
+          if !(← e.path.isDir) && (low.endsWith ".ttf" || low.endsWith ".otf") then
+            Toolchain.copyFileVerified e.path (fontsDst / e.fileName)
+
+    if let some srcAssets := spec.appAssetsDir then
+      if (← srcAssets.pathExists) && (← srcAssets.isDir) then
+        let dstAssets := dest / "assets"
+        if Toolchain.normPathForCompare dstAssets.toString != Toolchain.normPathForCompare srcAssets.toString then
+          Toolchain.removeDirRecursiveSafe dstAssets
+          Toolchain.copyDirRecursive srcAssets dstAssets
+    for (destRel, stagedPath) in desktopDeps.stagedResources do
+      let dstFile := dest / "assets" / destRel
+      if let some par := dstFile.parent then IO.FS.createDirAll par
+      Toolchain.copyFileVerified stagedPath dstFile
+
+    Toolchain.saveJson (dest / "lakeport-app.json") (Lean.Json.mkObj [
+      ("schema", .str "lakeport.windows-app/2"),
+      ("name", .str slug),
+      ("title", .str displayTitle),
+      ("bundleId", .str spec.bundleId),
+      ("hostEpoch", .arr (spec.hostEpoch.map fun (n : Nat) => .num n)),
+      ("publicCap", .num spec.publicCap),
+      ("heldCap", .num spec.heldCap),
+      ("width", .num spec.width),
+      ("height", .num spec.height),
+      ("stylesheet", .str "bundle.lpcss")
+    ])
+
+    -- 5. Optional Authenticode signing via Windows SDK signtool.exe (never log certificate password)
+    let mut signingStatus := "unsigned"
+    let mut distributionVerified := false
+    if let some certRaw := spec.windowsCertificate.map strTrim |>.filter (!·.isEmpty) then
+      let some signtool := winTc.signtoolExe
+        | throw <| IO.userError "Windows SDK signtool.exe not found"
+      let mut signArgs : Array String := #["sign", "/fd", "SHA256", "/f", certRaw]
+      if let some pass := spec.windowsCertPassword then
+        if !pass.isEmpty then
+          signArgs := signArgs ++ #["/p", pass]
+      signArgs := signArgs.push spec.outPath.toString
+      let _ ← runWinToolChecked signtool signArgs tmpEnv (redactedLabel := some "signtool.exe sign")
+      let _ ← runWinToolChecked signtool #["verify", "/pa", spec.outPath.toString] tmpEnv (redactedLabel := some "signtool.exe verify")
+      signingStatus := "verified-authenticode"
+      distributionVerified := true
+
+    let exeSha ← Ffi.sha256File spec.outPath.toString
+    let exeBytes := (← IO.FS.readBinFile spec.outPath).size
+    let lpcssSha ← Ffi.sha256File spec.lpcss.toString
+    let receipt := Lean.Json.mkObj [
+      ("schema", .str "lakeport.windows-desktop-receipt/1"),
+      ("builder", .str "LakeportCli.DesktopPackager.packageWindowsLocal"),
+      ("app_name", .str spec.appName),
+      ("title", .str displayTitle),
+      ("bundle_id", .str spec.bundleId),
+      ("mode", .str (if spec.release then "release" else "debug")),
+      ("host_mode", .str "lakeport_windows_host_d2d"),
+      ("out_path", .str spec.outPath.toString),
+      ("executable_sha256", .str exeSha),
+      ("executable_bytes", .num exeBytes),
+      ("dll_imports", .arr (dllImports.map Lean.Json.str)),
+      ("runtime_dlls", .arr stagedDlls),
+      ("closure_archive", .str closureA.toString),
+      ("closure_archive_sha256", .str closureSha),
+      ("lpcss_sha256", .str lpcssSha),
+      ("native_dependencies", .arr desktopDeps.receipts),
+      ("release_requested", .bool spec.release),
+      ("distribute_requested", .bool spec.distribute),
+      ("signingStatus", .str signingStatus),
+      ("distributionVerified", .bool distributionVerified)
+    ]
+    Toolchain.saveJson (System.FilePath.mk (spec.outPath.toString ++ ".receipt.json")) receipt
+    pure receipt
+  finally
+    if !spec.devModule then
+      Toolchain.removeDirRecursiveSafe work
 
 def packageWindows (spec : DesktopBuildSpec) : IO Lean.Json := do
   validateWindowsPackageFormat spec
@@ -2330,6 +2808,9 @@ def packageWindows (spec : DesktopBuildSpec) : IO Lean.Json := do
   if spec.publicCap < 56 || spec.publicCap > 2147483647 || spec.heldCap > 2147483647 then
     throw <| IO.userError "Windows public/held capacity is outside the wire representation"
   verifyLpcss spec.lpcss
+  let remoteHostOpt := (← IO.getEnv "LAKEPORT_WIN_HOST").map strTrim |>.filter (!·.isEmpty)
+  if Toolchain.detectHostOsKey == "win32" && remoteHostOpt.isNone then
+    return ← packageWindowsLocal spec
   let taskDir ← Toolchain.getTaskDir
   let nowVal ← Ffi.nowMs
   let owner ← IO.Process.getPID

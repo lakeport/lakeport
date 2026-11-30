@@ -62,31 +62,78 @@ if [[ ! -d "$WEBRT_DIR/build" && -d "$WEBRT_OUT/build" ]]; then
   WEBRT_DIR="$WEBRT_OUT"
 fi
 
+_link_entry() {
+  local src="$1" dst="$2"
+  if _hermetic_is_win32; then
+    if [[ -d "$src" ]]; then
+      local wsrc wdst
+      wsrc="$(cygpath -w "$src")"
+      wdst="$(cygpath -w "$dst")"
+      cmd.exe //c "mklink /J \"$wdst\" \"$wsrc\"" >/dev/null
+    else
+      cp -p "$src" "$dst"
+    fi
+  else
+    ln -s "$src" "$dst"
+  fi
+}
+
+_rm_view_tree() {
+  local dir="$1"
+  [[ -e "$dir" ]] || return 0
+  if _hermetic_is_win32; then
+    "$HERMETIC_PYTHON" -I - "$(_hermetic_to_native_path "$dir")" <<'PY'
+import os, pathlib, shutil, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+def rm(p: pathlib.Path):
+    if not p.exists() and not p.is_symlink():
+        return
+    if p.is_dir():
+        # Detect NTFS junction via os.path.isjunction (Python 3.12+) or reparse point
+        is_j = getattr(os.path, "isjunction", lambda x: False)(p) or p.is_symlink()
+        if is_j:
+            subprocess.run(["cmd.exe", "/c", "rmdir", str(p)], check=False)
+            return
+        for child in list(p.iterdir()):
+            rm(child)
+        try:
+            p.rmdir()
+        except OSError:
+            shutil.rmtree(p, ignore_errors=True)
+    else:
+        p.unlink(missing_ok=True)
+rm(root)
+PY
+  else
+    rm -rf "$dir"
+  fi
+}
+
 # Build a clean emsdk view whose upstream/emscripten/cache is empty so WasmCache.ensureWarmEmCache
 # cannot short-circuit from any pre-populated SDK cache and Emscripten populates strictly what
 # the reference dev + --release mobile template builds need.
 EMSDK_SRC="$TC_OUT/emsdk"
 EMSDK_VIEW="$STAGE_DIR/emsdk-clean"
-rm -rf "$EMSDK_VIEW"
+_rm_view_tree "$EMSDK_VIEW"
 mkdir -p "$EMSDK_VIEW/upstream/emscripten/cache"
 for entry in "$EMSDK_SRC"/* "$EMSDK_SRC"/.[!.]*; do
   [[ -e "$entry" ]] || continue
   base="$(basename "$entry")"
   [[ "$base" == "upstream" ]] && continue
   [[ "$base" == ".emscripten" ]] && continue
-  ln -s "$entry" "$EMSDK_VIEW/$base"
+  _link_entry "$entry" "$EMSDK_VIEW/$base"
 done
 for entry in "$EMSDK_SRC/upstream"/*; do
   [[ -e "$entry" ]] || continue
   base="$(basename "$entry")"
   [[ "$base" == "emscripten" ]] && continue
-  ln -s "$entry" "$EMSDK_VIEW/upstream/$base"
+  _link_entry "$entry" "$EMSDK_VIEW/upstream/$base"
 done
 for entry in "$EMSDK_SRC/upstream/emscripten"/*; do
   [[ -e "$entry" ]] || continue
   base="$(basename "$entry")"
   [[ "$base" == "cache" ]] && continue
-  ln -s "$entry" "$EMSDK_VIEW/upstream/emscripten/$base"
+  _link_entry "$entry" "$EMSDK_VIEW/upstream/emscripten/$base"
 done
 
 # Generate .emscripten inside EMSDK_VIEW pointing at EMSDK_VIEW/upstream and host node
@@ -101,10 +148,12 @@ if [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]]; then
   NODE_DIR="$(dirname "$NODE_BIN")"
   export HERMETIC_PINNED_PATH="${HERMETIC_PINNED_PATH:+${HERMETIC_PINNED_PATH}:}${NODE_DIR}"
 fi
+EMSDK_VIEW_CFG="$(_hermetic_to_native_path "$EMSDK_VIEW")"
+NODE_BIN_CFG="$( [[ -n "$NODE_BIN" ]] && _hermetic_to_native_path "$NODE_BIN" || echo "node" )"
 cat > "$EMSDK_VIEW/.emscripten" <<EOF
-LLVM_ROOT = '$EMSDK_VIEW/upstream/bin'
-BINARYEN_ROOT = '$EMSDK_VIEW/upstream'
-NODE_JS = '${NODE_BIN:-node}'
+LLVM_ROOT = '${EMSDK_VIEW_CFG}/upstream/bin'
+BINARYEN_ROOT = '${EMSDK_VIEW_CFG}/upstream'
+NODE_JS = '${NODE_BIN_CFG}'
 EOF
 
 # Locate pinned Tailwind if available in stage 10 or input lock; otherwise scaffold with --no-tailwind
@@ -135,16 +184,24 @@ LP_TASK="$STAGE_DIR/task"
 LP_RTCACHE="$STAGE_DIR/runtime-cache"
 EMPTY_EM_SRC="$STAGE_DIR/empty-em-cache"
 PROBE_APP="$STAGE_DIR/mobile-probe"
-rm -rf "$LP_HOME" "$LP_TASK" "$LP_RTCACHE" "$EMPTY_EM_SRC" "$PROBE_APP"
+_rm_view_tree "$LP_HOME"
+rm -rf "$LP_TASK" "$LP_RTCACHE" "$EMPTY_EM_SRC" "$PROBE_APP"
 mkdir -p "$LP_HOME/toolchains" "$LP_TASK" "$LP_RTCACHE" "$EMPTY_EM_SRC"
 
-# Wire toolchains/ symlinks matching managed layout (lean-4.35.0, emsdk-3.1.44, repo)
-ln -s "$TC_OUT/lean" "$LP_HOME/toolchains/lean-4.35.0"
-ln -s "$EMSDK_VIEW" "$LP_HOME/toolchains/emsdk-3.1.44"
-ln -s "$HERMETIC_ROOT" "$LP_HOME/toolchains/repo"
+# Wire toolchains/ symlinks (or junctions on Windows) matching managed layout (lean-4.35.0, emsdk-3.1.44, repo)
+_link_entry "$TC_OUT/lean" "$LP_HOME/toolchains/lean-4.35.0"
+_link_entry "$EMSDK_VIEW" "$LP_HOME/toolchains/emsdk-3.1.44"
+_link_entry "$HERMETIC_ROOT" "$LP_HOME/toolchains/repo"
 
 TC_JSON="$LP_HOME/toolchains/toolchain.json"
-python3 -I - "$TC_JSON" "$TC_OUT/lean" "$EMSDK_VIEW" "$WEBRT_DIR" "$STD_ARCHIVE" "$CLOSURE_OUT/closure" "$EMPTY_EM_SRC" <<'PY'
+"$HERMETIC_PYTHON" -I - \
+    "$(_hermetic_to_native_path "$TC_JSON")" \
+    "$(_hermetic_to_native_path "$TC_OUT/lean")" \
+    "$(_hermetic_to_native_path "$EMSDK_VIEW")" \
+    "$(_hermetic_to_native_path "$WEBRT_DIR")" \
+    "$(_hermetic_to_native_path "$STD_ARCHIVE")" \
+    "$(_hermetic_to_native_path "$CLOSURE_OUT/closure")" \
+    "$(_hermetic_to_native_path "$EMPTY_EM_SRC")" <<'PY'
 import hashlib, json, pathlib, sys
 
 out_path = pathlib.Path(sys.argv[1])
@@ -169,43 +226,44 @@ libuv_arch = webrt_dir / "build/libuv/libuv.a"
 cflags_file = webrt_dir / "build/init/cflags.txt"
 
 cfg = {
-    "leanTcDir": str(lean_dir),
-    "emsdkDir": str(emsdk_dir),
-    "webrtDir": str(webrt_dir),
-    "stdArchive": str(std_arch),
-    "closureReleaseDir": str(closure_dir),
-    "closureArchive": str(closure_arch),
-    "oleanBaseSource": str(closure_dir / "lib"),
-    "emCacheSource": str(empty_em),
+    "leanTcDir": lean_dir.as_posix(),
+    "emsdkDir": emsdk_dir.as_posix(),
+    "webrtDir": webrt_dir.as_posix(),
+    "stdArchive": std_arch.as_posix(),
+    "closureReleaseDir": closure_dir.as_posix(),
+    "closureArchive": closure_arch.as_posix(),
+    "oleanBaseSource": (closure_dir / "lib").as_posix(),
+    "emCacheSource": empty_em.as_posix(),
     "sha256": {
-        str(closure_arch): sha256_file(closure_arch),
-        str(std_arch): sha256_file(std_arch),
-        str(leanrt_arch): sha256_file(leanrt_arch),
+        closure_arch.as_posix(): sha256_file(closure_arch),
+        std_arch.as_posix(): sha256_file(std_arch),
+        leanrt_arch.as_posix(): sha256_file(leanrt_arch),
         # Bind the freshly built hermetic webrt (as consumer setup does from the v3 manifest);
         # otherwise Toolchain.webrtPins falls back to the legacy developer-archive hashes.
-        str(init_arch): sha256_file(init_arch),
-        str(libuv_arch): sha256_file(libuv_arch),
-        str(cflags_file): sha256_file(cflags_file),
+        init_arch.as_posix(): sha256_file(init_arch),
+        libuv_arch.as_posix(): sha256_file(libuv_arch),
+        cflags_file.as_posix(): sha256_file(cflags_file),
     },
 }
 out_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 PY
 
 CLI_ENV=(
-  "LAKEPORT_HOME=$LP_HOME"
-  "LAKEPORT_TOOLCHAIN_CONFIG=$TC_JSON"
-  "LAKEPORT_TASK_DIR=$LP_TASK"
-  "LAKEPORT_RUNTIME_CACHE_DIR=$LP_RTCACHE"
-  "LAKEPORT_REPO=$HERMETIC_ROOT"
-  "LAKEPORT_CLI_DIR=$HERMETIC_ROOT/packages/lakeport-cli"
-  "EM_CONFIG=$EMSDK_VIEW/.emscripten"
+  "LAKEPORT_HOME=$(_hermetic_to_native_path "$LP_HOME")"
+  "LAKEPORT_TOOLCHAIN_CONFIG=$(_hermetic_to_native_path "$TC_JSON")"
+  "LAKEPORT_TASK_DIR=$(_hermetic_to_native_path "$LP_TASK")"
+  "LAKEPORT_RUNTIME_CACHE_DIR=$(_hermetic_to_native_path "$LP_RTCACHE")"
+  "LAKEPORT_REPO=$(_hermetic_to_native_path "$HERMETIC_ROOT")"
+  "LAKEPORT_CLI_DIR=$(_hermetic_to_native_path "$HERMETIC_ROOT/packages/lakeport-cli")"
+  "EM_CONFIG=$(_hermetic_to_native_path "$EMSDK_VIEW/.emscripten")"
 )
 if [[ -n "$TAILWIND_BIN" ]]; then
-  CLI_ENV+=("LAKEPORT_TAILWIND_BIN=$TAILWIND_BIN")
+  CLI_ENV+=("LAKEPORT_TAILWIND_BIN=$(_hermetic_to_native_path "$TAILWIND_BIN")")
 fi
 
 # Scaffold mobile template app using stage-40 CLI with --no-setup.
-INIT_ARGS=(init "$PROBE_APP" --template mobile --yes --no-setup)
+PROBE_APP_CLI="$(_hermetic_to_native_path "$PROBE_APP")"
+INIT_ARGS=(init "$PROBE_APP_CLI" --template mobile --yes --no-setup)
 if [[ -z "$TAILWIND_BIN" ]]; then
   INIT_ARGS+=(--no-tailwind)
 fi
@@ -217,19 +275,19 @@ fi
 
 # Run reference web builds (dev then --release) from a fresh empty EM_CACHE.
 # Note: cold release build may take several minutes; record both wall times verbatim.
-DEV_T0="$(python3 -I -c 'import time; print(f"{time.time():.6f}")')"
-if ! with_compile_locks run_clean env "${CLI_ENV[@]}" "$CLI_BIN" build web "$PROBE_APP"; then
+DEV_T0="$("$HERMETIC_PYTHON" -I -c 'import time; print(f"{time.time():.6f}")')"
+if ! with_compile_locks run_clean env "${CLI_ENV[@]}" "$CLI_BIN" build web "$PROBE_APP_CLI"; then
   stage_end failed "reference dev 'lakeport build web' failed"
   exit 1
 fi
-DEV_T1="$(python3 -I -c 'import time; print(f"{time.time():.6f}")')"
+DEV_T1="$("$HERMETIC_PYTHON" -I -c 'import time; print(f"{time.time():.6f}")')"
 
-REL_T0="$(python3 -I -c 'import time; print(f"{time.time():.6f}")')"
-if ! with_compile_locks run_clean env "${CLI_ENV[@]}" "$CLI_BIN" build web "$PROBE_APP" --release; then
+REL_T0="$("$HERMETIC_PYTHON" -I -c 'import time; print(f"{time.time():.6f}")')"
+if ! with_compile_locks run_clean env "${CLI_ENV[@]}" "$CLI_BIN" build web "$PROBE_APP_CLI" --release; then
   stage_end failed "reference release 'lakeport build web --release' failed"
   exit 1
 fi
-REL_T1="$(python3 -I -c 'import time; print(f"{time.time():.6f}")')"
+REL_T1="$("$HERMETIC_PYTHON" -I -c 'import time; print(f"{time.time():.6f}")')"
 
 # Read pinned Emscripten metadata from input lock (with safe fallback if lock lacks a key in non-hermetic test mode)
 EM_VER="$(lock_get inputs.emsdk.version 2>/dev/null || true)"
@@ -247,7 +305,12 @@ OUT_CACHE="$STAGE_OUT/em-cache"
 rm -rf "$OUT_CACHE"
 mkdir -p "$OUT_CACHE"
 
-python3 -I - "$POPULATED_CACHE" "$OUT_CACHE" "$EMSDK_SRC/upstream/bin/clang" "$EM_VER" "$EM_REL_HASH" "$DEV_T0" "$DEV_T1" "$REL_T0" "$REL_T1" "$STAGE_DIR/timings.json" <<'PY'
+"$HERMETIC_PYTHON" -I - \
+    "$(_hermetic_to_native_path "$POPULATED_CACHE")" \
+    "$(_hermetic_to_native_path "$OUT_CACHE")" \
+    "$(_hermetic_to_native_path "$EMSDK_SRC/upstream/bin/clang${EXE_EXT}")" \
+    "$EM_VER" "$EM_REL_HASH" "$DEV_T0" "$DEV_T1" "$REL_T0" "$REL_T1" \
+    "$(_hermetic_to_native_path "$STAGE_DIR/timings.json")" <<'PY'
 import hashlib, json, os, pathlib, re, shutil, subprocess, sys
 
 src_cache = pathlib.Path(sys.argv[1]).resolve()
@@ -362,9 +425,11 @@ print(
 PY
 
 cp "$STAGE_DIR/timings.json" "$STAGE_OUT/timings.json"
-# Clean probe/task scratch dirs to keep disk usage lean
-rm -rf "$PROBE_APP" "$LP_TASK" "$LP_RTCACHE" "$LP_HOME" "$EMSDK_VIEW" "$EMPTY_EM_SRC"
+# Clean probe/task scratch dirs to keep disk usage lean (safely unlink Windows junctions first!)
+_rm_view_tree "$LP_HOME"
+_rm_view_tree "$EMSDK_VIEW"
+rm -rf "$PROBE_APP" "$LP_TASK" "$LP_RTCACHE" "$EMPTY_EM_SRC"
 
-DEV_S="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["dev_build_seconds"])' "$STAGE_DIR/timings.json")"
-REL_S="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_build_seconds"])' "$STAGE_DIR/timings.json")"
+DEV_S="$("$HERMETIC_PYTHON" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["dev_build_seconds"])' "$(_hermetic_to_native_path "$STAGE_DIR/timings.json")")"
+REL_S="$("$HERMETIC_PYTHON" -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_build_seconds"])' "$(_hermetic_to_native_path "$STAGE_DIR/timings.json")")"
 stage_end passed "populated em-cache from clean mobile template builds (dev=${DEV_S}s, release=${REL_S}s)"

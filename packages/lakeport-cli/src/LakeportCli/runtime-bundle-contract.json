@@ -44,6 +44,9 @@
   "v3_darwin_capabilities": [
     "apple-runtime-v1"
   ],
+  "v3_win32_capabilities": [
+    "windows-desktop-v1"
+  ],
   "supported_android_abis": [
     "arm64-v8a",
     "x86_64"
@@ -55,6 +58,9 @@
     "ios-sim-arm64",
     "ios-arm64"
   ],
+  "supported_windows_targets": [
+    "x64"
+  ],
   "allowed_top_level_dirs": [
     "archives",
     "closure",
@@ -63,6 +69,7 @@
     "sdk",
     "android",
     "apple",
+    "windows",
     "sdk-cache"
   ],
   "allowed_top_level_files": [

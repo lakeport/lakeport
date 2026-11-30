@@ -144,8 +144,10 @@ structure RuntimeBundleContract where
   capabilities : Array String
   v3Capabilities : Array String := #[]
   v3DarwinCapabilities : Array String := #["apple-runtime-v1"]
+  v3Win32Capabilities : Array String := #["windows-desktop-v1"]
   supportedAndroidAbis : Array String := #["arm64-v8a", "x86_64"]
   supportedAppleTargets : Array String := #["macos-x86_64", "macos-arm64", "ios-sim-x86_64", "ios-sim-arm64", "ios-arm64"]
+  supportedWindowsTargets : Array String := #["x64"]
   allowedTopLevelDirs : Array String
   allowedTopLevelFiles : Array String
   requiredFiles : Array String
@@ -194,8 +196,10 @@ def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContr
     capabilities := ← getStrArr j "capabilities"
     v3Capabilities := ← getOptStrArr j "v3_capabilities" #[]
     v3DarwinCapabilities := ← getOptStrArr j "v3_darwin_capabilities" #["apple-runtime-v1"]
+    v3Win32Capabilities := ← getOptStrArr j "v3_win32_capabilities" #["windows-desktop-v1"]
     supportedAndroidAbis := ← getOptStrArr j "supported_android_abis" #["arm64-v8a", "x86_64"]
     supportedAppleTargets := ← getOptStrArr j "supported_apple_targets" #["macos-x86_64", "macos-arm64", "ios-sim-x86_64", "ios-sim-arm64", "ios-arm64"]
+    supportedWindowsTargets := ← getOptStrArr j "supported_windows_targets" #["x64"]
     allowedTopLevelDirs := ← getStrArr j "allowed_top_level_dirs"
     allowedTopLevelFiles := ← getStrArr j "allowed_top_level_files"
     requiredFiles := ← getStrArr j "required_files"
@@ -859,6 +863,7 @@ structure ValidatedBundleManifest where
   cflagsSha : String := ""
   androidAbis : Array String := #[]
   appleTargets : Array String := #[]
+  windowsTargets : Array String := #[]
   deriving Repr, Inhabited, BEq
 
 def lookupPair (xs : Array (String × String)) (k : String) : Option String :=
@@ -923,6 +928,7 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
       throw s!"runtime bundle missing required capability '{reqCap}'"
   let isV3 := schema == "lakeport.runtime-bundle/3"
   let isDarwinTarget := pureStartsWith target "darwin-"
+  let isWin32Target := pureStartsWith target "win32-"
   if isV3 then
     for reqCap in contract.v3Capabilities.toList do
       if !pureContains caps reqCap then
@@ -931,6 +937,10 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
       for reqCap in contract.v3DarwinCapabilities.toList do
         if !pureContains caps reqCap then
           throw s!"runtime bundle v3 ({target}) missing required Apple capability '{reqCap}'"
+    if isWin32Target then
+      for reqCap in contract.v3Win32Capabilities.toList do
+        if !pureContains caps reqCap then
+          throw s!"runtime bundle v3 ({target}) missing required Windows capability '{reqCap}'"
   let androidAbis : Array String ←
     if isV3 then
       match manifestJson.getObjVal? "android_abis" with
@@ -961,6 +971,22 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
           pure slices.toArray
         | .error _ => throw "manifest.json 'apple_targets' must be an array of strings"
       | _ => throw s!"runtime bundle v3 ({target}) manifest.json missing string-array field 'apple_targets'"
+    else
+      pure #[]
+  let windowsTargets : Array String ←
+    if isV3 && isWin32Target then
+      match manifestJson.getObjVal? "windows_targets" with
+      | .ok (.arr elems) =>
+        match elems.toList.mapM (·.getStr?) with
+        | .ok archs =>
+          if archs.isEmpty then
+            throw s!"runtime bundle v3 ({target}) manifest.json 'windows_targets' must not be empty"
+          for arch in archs do
+            if !pureContains contract.supportedWindowsTargets arch then
+              throw s!"runtime bundle v3 declares unsupported Windows target '{arch}'"
+          pure archs.toArray
+        | .error _ => throw "manifest.json 'windows_targets' must be an array of strings"
+      | _ => throw s!"runtime bundle v3 ({target}) manifest.json missing string-array field 'windows_targets'"
     else
       pure #[]
   let filesObj ← match manifestJson.getObjVal? "files" with
@@ -1059,6 +1085,14 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
         ] do
           if (pureSortedLookup manifestSorted rel).isNone then
             throw s!"runtime bundle v3 ({target}) missing required Apple file '{rel}'"
+    if isWin32Target then
+      for arch in windowsTargets.toList do
+        for rel in #[
+          s!"windows/{arch}/receipt.json",
+          s!"windows/{arch}/libComponentEntry2Closure.a"
+        ] do
+          if (pureSortedLookup manifestSorted rel).isNone then
+            throw s!"runtime bundle v3 ({target}) missing required Windows closure file '{rel}'"
 
   -- Verify non-empty required directory prefixes
   for reqPfx in contract.requiredNonEmptyPrefixes.toList do
@@ -1090,6 +1124,7 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     cflagsSha := cflagsSha
     androidAbis := androidAbis
     appleTargets := appleTargets
+    windowsTargets := windowsTargets
   }
 
 /-! ## Pure Toolchain Config Merging (Preserves Operator Fields & Unrelated SHA-256s) -/
@@ -1675,32 +1710,33 @@ private def safeExtractAndAuditTarGz (contract : RuntimeBundleContract)
     return .error s!"tar extraction failed: {firstLine exOut.stderr}"
 
   -- Post-extraction filesystem audit (symlinks, devices, FIFOs, sockets, hardlinks, setuid/setgid)
-  let nonRegOut ← IO.Process.output {
-    cmd := "find"
-    args := #[dstDir.toString, "!", "-type", "f", "!", "-type", "d"]
-  }
-  if nonRegOut.exitCode != 0 then
-    return .error s!"post-extraction audit failed: {firstLine nonRegOut.stderr}"
-  if !(strTrim nonRegOut.stdout).isEmpty then
-    return .error s!"post-extraction audit rejected non-regular/symlink entry: {firstLine nonRegOut.stdout}"
+  if !System.Platform.isWindows then
+    let nonRegOut ← IO.Process.output {
+      cmd := "find"
+      args := #[dstDir.toString, "!", "-type", "f", "!", "-type", "d"]
+    }
+    if nonRegOut.exitCode != 0 then
+      return .error s!"post-extraction audit failed: {firstLine nonRegOut.stderr}"
+    if !(strTrim nonRegOut.stdout).isEmpty then
+      return .error s!"post-extraction audit rejected non-regular/symlink entry: {firstLine nonRegOut.stdout}"
 
-  let hardlinkOut ← IO.Process.output {
-    cmd := "find"
-    args := #[dstDir.toString, "-type", "f", "-links", "+1"]
-  }
-  if hardlinkOut.exitCode != 0 then
-    return .error s!"post-extraction hardlink audit failed: {firstLine hardlinkOut.stderr}"
-  if !(strTrim hardlinkOut.stdout).isEmpty then
-    return .error s!"post-extraction audit rejected hardlinked file: {firstLine hardlinkOut.stdout}"
+    let hardlinkOut ← IO.Process.output {
+      cmd := "find"
+      args := #[dstDir.toString, "-type", "f", "-links", "+1"]
+    }
+    if hardlinkOut.exitCode != 0 then
+      return .error s!"post-extraction hardlink audit failed: {firstLine hardlinkOut.stderr}"
+    if !(strTrim hardlinkOut.stdout).isEmpty then
+      return .error s!"post-extraction audit rejected hardlinked file: {firstLine hardlinkOut.stdout}"
 
-  let suidOut ← IO.Process.output {
-    cmd := "find"
-    args := #[dstDir.toString, "(", "-perm", "-4000", "-o", "-perm", "-2000", ")"]
-  }
-  if suidOut.exitCode != 0 then
-    return .error s!"post-extraction setuid/setgid audit failed: {firstLine suidOut.stderr}"
-  if !(strTrim suidOut.stdout).isEmpty then
-    return .error s!"post-extraction audit rejected setuid/setgid entry: {firstLine suidOut.stdout}"
+    let suidOut ← IO.Process.output {
+      cmd := "find"
+      args := #[dstDir.toString, "(", "-perm", "-4000", "-o", "-perm", "-2000", ")"]
+    }
+    if suidOut.exitCode != 0 then
+      return .error s!"post-extraction setuid/setgid audit failed: {firstLine suidOut.stderr}"
+    if !(strTrim suidOut.stdout).isEmpty then
+      return .error s!"post-extraction audit rejected setuid/setgid entry: {firstLine suidOut.stdout}"
 
   let walked ← Toolchain.walkTree dstDir
   for (rel, sha) in walked do
@@ -1721,7 +1757,8 @@ def closureObjectBijectionPure (moduleNames objectNames : List String) : Bool :=
     objectNames.Perm (moduleNames.map (fun name => name ++ ".o")))
 
 private def extractPackagesSuffix? (recordedSource : String) : Option String :=
-  let parts := recordedSource.splitOn "/packages/"
+  let norm := Toolchain.normSlashes recordedSource
+  let parts := norm.splitOn "/packages/"
   if parts.length < 2 then none
   else some ("packages/" ++ parts.getLast!)
 
@@ -1769,7 +1806,7 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
     return .error "closure/relocation-manifest.json historical_receipt_sha256 does not match closure/historical-receipt.json"
   let some rawHistPrefix := (relocJson.getObjValAs? String "historical_closure_prefix").toOption
     | return .error "closure/relocation-manifest.json missing historical_closure_prefix"
-  let histPrefix := stripTrailingSlashes rawHistPrefix
+  let histPrefix := stripTrailingSlashes (Toolchain.normSlashes rawHistPrefix)
   if histPrefix.isEmpty then
     return .error "closure/relocation-manifest.json historical_closure_prefix must not be empty"
   if (relocJson.getObjValAs? String "closure_archive_rel").toOption != some "closure/archives/libComponentEntry2Closure.a" then
@@ -1803,11 +1840,12 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
     | .ok (.obj kvs) => pure (.obj kvs)
     | _ => return .error "closure/historical-receipt.json missing archives object"
   let expectedHistArchKey := histPrefix ++ "/archives/libComponentEntry2Closure.a"
-  let activeArchKey := (activeRuntimeDir / "closure/archives/libComponentEntry2Closure.a").toString
+  let activeArchKey := Toolchain.normSlashes (activeRuntimeDir / "closure/archives/libComponentEntry2Closure.a").toString
   let mut foundClosureArch := false
   let mut relocatedArchives : List (String × Lean.Json) := []
   for (k, v) in jsonObjToArray archivesObj do
-    if k == expectedHistArchKey || k.endsWith "/archives/libComponentEntry2Closure.a" then
+    let kn := Toolchain.normSlashes k
+    if kn == expectedHistArchKey || kn.endsWith "/archives/libComponentEntry2Closure.a" then
       let some recSha := v.getStr?.toOption
         | return .error s!"closure/historical-receipt.json archive '{k}' has non-string sha256"
       if recSha.toLower != bundle.closureArchiveSha then
@@ -1815,7 +1853,7 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
       foundClosureArch := true
       relocatedArchives := relocatedArchives ++ [(activeArchKey, .str bundle.closureArchiveSha)]
     else
-      relocatedArchives := relocatedArchives ++ [(k, v)]
+      relocatedArchives := relocatedArchives ++ [(kn, v)]
   if !foundClosureArch then
     return .error "closure/historical-receipt.json archives does not bind libComponentEntry2Closure.a"
 
@@ -1866,8 +1904,9 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
     let mut sawOwnOlean := false
     let mut relocatedArts : List (String × Lean.Json) := []
     for (ak, av) in jsonObjToArray artsObj do
-      if ak.startsWith histLibPfx then
-        let relLib := strDrop ak histLibPfx.length
+      let akn := Toolchain.normSlashes ak
+      if akn.startsWith histLibPfx then
+        let relLib := strDrop akn histLibPfx.length
         if !isSafeRelPath relLib then
           return .error s!"closure module '{modName}' has unsafe lib artifact path '{relLib}'"
         let some wantArtSha := av.getStr?.toOption
@@ -1884,14 +1923,14 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
         verifiedClosureLib := verifiedClosureLib.insert bundleLibKey true
         if relLib == expectedOleanRel then
           sawOwnOlean := true
-        let activeArtKey := (activeRuntimeDir / "closure/lib" / relLib).toString
+        let activeArtKey := Toolchain.normSlashes (activeRuntimeDir / "closure/lib" / relLib).toString
         relocatedArts := relocatedArts ++ [(activeArtKey, .str wantArtSha.toLower)]
-      else if ak.startsWith histNativePfx then
+      else if akn.startsWith histNativePfx then
         -- Host-native closure objects (Linux desktop). Relocate only when the bundle ships them.
-        let relObj := strDrop ak histNativePfx.length
+        let relObj := strDrop akn histNativePfx.length
         let bundleObjKey := "closure/native/obj/plain/" ++ relObj
         match fileMap.get? bundleObjKey with
-        | none => relocatedArts := relocatedArts ++ [(ak, av)]
+        | none => relocatedArts := relocatedArts ++ [(akn, av)]
         | some actualObjSha =>
           if !isSafeRelPath relObj || (relObj.splitOn "/").length != 1 then
             return .error s!"closure module '{modName}' has unsafe native object path '{relObj}'"
@@ -1901,9 +1940,9 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
             return .error s!"closure native object SHA-256 mismatch for '{bundleObjKey}': expected {wantObjSha.toLower}, got {actualObjSha}"
           verifiedClosureLib := verifiedClosureLib.insert bundleObjKey true
           relocatedArts := relocatedArts ++
-            [((activeRuntimeDir / "closure/native/obj/plain" / relObj).toString, .str wantObjSha.toLower)]
+            [(Toolchain.normSlashes (activeRuntimeDir / "closure/native/obj/plain" / relObj).toString, .str wantObjSha.toLower)]
       else
-        relocatedArts := relocatedArts ++ [(ak, av)]
+        relocatedArts := relocatedArts ++ [(akn, av)]
     if !sawOwnOlean then
       return .error s!"closure module '{modName}' does not bind its own .olean '{expectedOleanRel}' under closure/lib/"
 
@@ -1981,7 +2020,7 @@ private def verifyDerivedClosureReceipt (runtimeDir : System.FilePath)
   let histSha ← Ffi.sha256File (runtimeDir / "closure/historical-receipt.json").toString
   if (prov.getObjValAs? String "historical_receipt_sha256").toOption != some histSha.toLower then
     return .error "relocated closure/receipt.json historical_receipt_sha256 mismatch"
-  let activeArchKey := (runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString
+  let activeArchKey := Toolchain.normSlashes (runtimeDir / "closure/archives/libComponentEntry2Closure.a").toString
   let archivesObj ← match derivedJson.getObjVal? "archives" with
     | .ok j => pure j
     | .error _ => return .error "relocated closure/receipt.json missing archives"
@@ -1993,7 +2032,7 @@ private def verifyDerivedClosureReceipt (runtimeDir : System.FilePath)
   let modulesArr ← match derivedJson.getObjValAs? (Array Lean.Json) "modules" with
     | .ok ms => if ms.isEmpty then return .error "relocated closure/receipt.json modules array is empty" else pure ms
     | .error _ => return .error "relocated closure/receipt.json missing modules array"
-  let activeLibPfx := (runtimeDir / "closure/lib").toString ++ "/"
+  let activeLibPfx := Toolchain.normSlashes (runtimeDir / "closure/lib").toString ++ "/"
   for row in modulesArr do
     let some modName := (row.getObjValAs? String "module").toOption
       | return .error "relocated closure/receipt.json module row missing 'module'"
@@ -2079,12 +2118,29 @@ private def validateInstalledRuntimeBundle (contract : RuntimeBundleContract)
 private def atomicReplaceSymlink (target : String) (linkPath : System.FilePath) (tag : String) : IO Unit := do
   if let some par := linkPath.parent then
     IO.FS.createDirAll par
-  let tmpLink := System.FilePath.mk s!"{linkPath}.next.{tag}"
-  let _ ← IO.Process.output { cmd := "rm", args := #["-f", tmpLink.toString] }
-  let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", target, tmpLink.toString] }
-  if lnOut.exitCode != 0 then
-    throw <| IO.userError s!"ln -s {target} {tmpLink} failed: {firstLine lnOut.stderr}"
-  IO.FS.rename tmpLink linkPath
+  if System.Platform.isWindows then
+    -- Non-elevated Windows supports NTFS directory junctions (`mklink /J`), requiring an absolute target path.
+    let targetFp := System.FilePath.mk target
+    let absTarget :=
+      if targetFp.isAbsolute then targetFp
+      else match linkPath.parent with
+        | some par => par / targetFp
+        | none => targetFp
+    let resolvedTarget ← try IO.FS.realPath absTarget catch _ => pure absTarget
+    let winLink := linkPath.toString.replace "/" "\\"
+    let winTarget := resolvedTarget.toString.replace "/" "\\"
+    if (← Ffi.isSymlink linkPath.toString) || (← linkPath.pathExists) then
+      Toolchain.removeDirRecursiveSafe linkPath
+    let mkOut ← IO.Process.output { cmd := "cmd.exe", args := #["/c", "mklink", "/J", winLink, winTarget] }
+    if mkOut.exitCode != 0 then
+      throw <| IO.userError s!"mklink /J {winLink} {winTarget} failed: {firstLine (mkOut.stderr ++ mkOut.stdout)}"
+  else
+    let tmpLink := System.FilePath.mk s!"{linkPath}.next.{tag}"
+    Toolchain.removeDirRecursiveSafe tmpLink
+    let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", target, tmpLink.toString] }
+    if lnOut.exitCode != 0 then
+      throw <| IO.userError s!"ln -s {target} {tmpLink} failed: {firstLine lnOut.stderr}"
+    IO.FS.rename tmpLink linkPath
 
 private def atomicWriteJsonUnique (dst : System.FilePath) (j : Lean.Json) (tag : String) : IO Unit := do
   if let some par := dst.parent then
@@ -2095,7 +2151,7 @@ private def atomicWriteJsonUnique (dst : System.FilePath) (j : Lean.Json) (tag :
 
 private def removeSymlinkChecked (p : System.FilePath) : IO Unit := do
   if ← Ffi.isSymlink p.toString then
-    IO.FS.removeFile p
+    Toolchain.removeDirRecursiveSafe p
 
 private def removeFileIfExistsChecked (p : System.FilePath) : IO Unit := do
   if (← p.pathExists) || (← Ffi.isSymlink p.toString) then
@@ -2189,9 +2245,9 @@ private def rollbackTransactionState (tcDir : System.FilePath) (tx : ValidatedTx
     if ← newGenPath.pathExists then
       if ← runtimePointsToGen runtimePath newGenPath tx.newGenName then
         throw <| IO.userError s!"refusing to delete generation {newGenPath} while {runtimePath} still references it"
-      let rmOut ← IO.Process.output { cmd := "rm", args := #["-rf", newGenPath.toString] }
-      if rmOut.exitCode != 0 then
-        throw <| IO.userError s!"failed to remove uncommitted generation {newGenPath}: {firstLine rmOut.stderr}"
+      Toolchain.removeDirRecursiveSafe newGenPath
+      if ← newGenPath.pathExists then
+        throw <| IO.userError s!"failed to remove uncommitted generation {newGenPath}"
 
     -- 5. Mark restoration complete BEFORE discarding the saved config. A crash or
     -- cleanup failure after this atomic journal update retries cleanup only; it must
@@ -2249,7 +2305,7 @@ private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.F
   -- Prefer live-discovered tool paths from this run; fall back to verified live paths only
   match tools.leanTcDir with
   | some p =>
-    if ← (System.FilePath.mk p / "bin/lean").pathExists then
+    if ← (System.FilePath.mk p / "bin" / Toolchain.exeName "lean").pathExists then
       managedFields := managedFields ++ [("leanTcDir", .str p)]
   | none =>
     if ← Toolchain.leanBin.pathExists then
@@ -2257,7 +2313,7 @@ private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.F
 
   match tools.emsdkDir with
   | some p =>
-    if ← (System.FilePath.mk p / "upstream/emscripten/emcc").pathExists then
+    if ← (System.FilePath.mk p / "upstream/emscripten" / Toolchain.batName "emcc").pathExists then
       managedFields := managedFields ++ [("emsdkDir", .str p)]
   | none =>
     if let some edir ← findEmsdkDir then
@@ -2316,6 +2372,10 @@ private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.F
   if !bundle.appleTargets.isEmpty then
     managedFields := managedFields ++ [
       ("appleRuntimeDir", .str (runtimeDir / "apple").toString)
+    ]
+  if !bundle.windowsTargets.isEmpty then
+    managedFields := managedFields ++ [
+      ("windowsClosureDir", .str (runtimeDir / "windows/x64").toString)
     ]
   if let some ndkDir := tools.androidNdkDir then
     managedFields := managedFields ++ [("androidNdkDir", .str ndkDir)]
@@ -2496,9 +2556,14 @@ private def extractPinnedArchive (archivePath dstDir : System.FilePath) (urlHint
   let low := urlHint.toLower
   let stripArgs : Array String := if strip > 0 then #[s!"--strip-components={strip}"] else #[]
   if low.endsWith ".zip" then
-    let out ← IO.Process.output { cmd := "unzip", args := #["-q", archivePath.toString, "-d", dstDir.toString] }
+    let out ←
+      if System.Platform.isWindows then
+        -- Windows 10/11 ships bsdtar in System32, which extracts .zip archives natively without unzip.
+        IO.Process.output { cmd := "tar", args := #["-xf", archivePath.toString, "-C", dstDir.toString] }
+      else
+        IO.Process.output { cmd := "unzip", args := #["-q", archivePath.toString, "-d", dstDir.toString] }
     if out.exitCode != 0 then
-      return .error s!"unzip failed ({out.exitCode}): {firstLine out.stderr}"
+      return .error s!"zip extraction failed ({out.exitCode}): {firstLine (out.stderr ++ out.stdout)}"
     if strip == 1 then
       let entries ← dstDir.readDir
       match entries.toList with
@@ -2571,12 +2636,14 @@ private def extractPinnedArchive (archivePath dstDir : System.FilePath) (urlHint
     return .ok ()
 
 private def renderEmscriptenConfig (emsdkDst : System.FilePath) (nodeFallback : String) : String :=
+  let emsdkNorm := Toolchain.normSlashes emsdkDst.toString
+  let nodeNorm := Toolchain.normSlashes nodeFallback
   "import os, shutil\n" ++
-  s!"emsdk_path = os.path.dirname(os.path.abspath(os.getenv('EM_CONFIG', '{emsdkDst}/.emscripten'))).replace('\\\\', '/')\n" ++
+  s!"emsdk_path = os.path.dirname(os.path.abspath(os.getenv('EM_CONFIG', '{emsdkNorm}/.emscripten'))).replace('\\\\', '/')\n" ++
   "LLVM_ROOT = emsdk_path + '/upstream/bin'\n" ++
   "BINARYEN_ROOT = emsdk_path + '/upstream'\n" ++
   "EMSCRIPTEN_ROOT = emsdk_path + '/upstream/emscripten'\n" ++
-  s!"NODE_JS = shutil.which('node') or '{nodeFallback}'\n"
+  s!"NODE_JS = shutil.which('node') or '{nodeNorm}'\n"
 
 /-- Discover a pre-packaged runtime bundle in a local share directory (`<dir>/SHA256SUMS.txt` +
     versioned `lakeport-runtime-<ver>-<target>.tar.gz`). -/
@@ -2637,12 +2704,18 @@ def verifyAndroidNdkAgainstLock (ndkDir : System.FilePath) (expectedSrcPropsSha 
   let binDir := ndkDir / "toolchains/llvm/prebuilt" / prebuilt / "bin"
   if expectedTools.isEmpty then
     return .error s!"Android NDK lock defines no tool pins for prebuilt '{prebuilt}'"
+  let isWinPrebuilt := prebuilt.startsWith "windows"
   let mut pins : Array (String × String) := #[]
   for (toolName, rawSha) in expectedTools do
     let wantSha ← match Toolchain.requireLockHash s!"inputs.android-ndk.tools.{toolName}" rawSha with
       | .ok s => pure s
       | .error e => return .error e
-    let toolPath := binDir / toolName
+    let diskToolName :=
+      if !isWinPrebuilt then toolName
+      else if toolName.endsWith "-clang" || toolName.endsWith "-clang++" then toolName ++ ".cmd"
+      else if toolName.endsWith ".exe" || toolName.endsWith ".cmd" then toolName
+      else toolName ++ ".exe"
+    let toolPath := binDir / diskToolName
     if !(← toolPath.pathExists) then
       return .error s!"Android NDK missing pinned tool: {toolPath}"
     let actualSha ← Ffi.sha256File toolPath.toString
@@ -2652,10 +2725,11 @@ def verifyAndroidNdkAgainstLock (ndkDir : System.FilePath) (expectedSrcPropsSha 
   return .ok pins
 
 private def findSdkManagerBin (sdkDir : System.FilePath) : IO (Option System.FilePath) := do
+  let smName := Toolchain.batName "sdkmanager"
   for cand in #[
-    sdkDir / "cmdline-tools/latest/bin/sdkmanager",
-    sdkDir / "cmdline-tools/bin/sdkmanager",
-    sdkDir / "tools/bin/sdkmanager"
+    sdkDir / "cmdline-tools/latest/bin" / smName,
+    sdkDir / "cmdline-tools/bin" / smName,
+    sdkDir / "tools/bin" / smName
   ] do
     if ← cand.pathExists then
       return some cand
@@ -2820,7 +2894,7 @@ private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupSt
         IO.FS.rename extractDst dst
         IO.FS.writeFile pinFile s!"leanprover/lean4:v{ver}\n"
         if hadOld then
-          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
+          Toolchain.removeDirRecursiveSafe oldBackup
       catch e =>
         if hadOld && (← oldBackup.pathExists) && !(← dst.pathExists) then
           try IO.FS.rename oldBackup dst catch _ => pure ()
@@ -2835,7 +2909,7 @@ private def setupLean (opts : SetupOptions) (platformKey : String) : IO (SetupSt
       }, some dst.toString)
     finally
       if ← stageRoot.pathExists then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
+        Toolchain.removeDirRecursiveSafe stageRoot
   catch e =>
     return ({
       id := "setup.lean"
@@ -3007,7 +3081,7 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
       try
         IO.FS.rename stagedEmsdk dst
         if hadOld then
-          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
+          Toolchain.removeDirRecursiveSafe oldBackup
       catch e =>
         if hadOld && (← oldBackup.pathExists) && !(← dst.pathExists) then
           try IO.FS.rename oldBackup dst catch _ => pure ()
@@ -3022,7 +3096,7 @@ private def setupEmsdk (opts : SetupOptions) (platformKey : String) : IO (SetupS
       }, some dst.toString)
     finally
       if ← stageRoot.pathExists then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
+        Toolchain.removeDirRecursiveSafe stageRoot
   catch e =>
     return ({
       id := "setup.emsdk"
@@ -3159,7 +3233,7 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
       }, some finalBin.toString)
     finally
       if ← tmpBin.pathExists then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-f", tmpBin.toString] }
+        try IO.FS.removeFile tmpBin catch _ => pure ()
   catch e =>
     return ({
       id := "setup.tailwind"
@@ -3274,7 +3348,7 @@ private def setupJdk (opts : SetupOptions) (platformKey : String) :
       try
         IO.FS.rename extractDst dst
         if hadOld then
-          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
+          Toolchain.removeDirRecursiveSafe oldBackup
       catch e =>
         if hadOld && (← oldBackup.pathExists) && !(← dst.pathExists) then
           try IO.FS.rename oldBackup dst catch _ => pure ()
@@ -3290,7 +3364,7 @@ private def setupJdk (opts : SetupOptions) (platformKey : String) :
       }, some finalHome)
     finally
       if ← stageRoot.pathExists then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
+        Toolchain.removeDirRecursiveSafe stageRoot
   catch e =>
     return ({
       id := "setup.android.jdk"
@@ -3419,9 +3493,10 @@ private def setupAndroid (opts : SetupOptions) (platformKey : String) :
           ("JAVA_HOME", some jh.toString),
           ("PATH", some ((jh / "bin").toString ++ sep ++ curPath))
         ]
+      let (sdkCmd, sdkArgs) := Toolchain.spawnSpec sdkMgr.toString (#[s!"--sdk_root={sdkDir}"] ++ missingPkgs)
       let out ← IO.Process.output {
-        cmd := sdkMgr.toString
-        args := #[s!"--sdk_root={sdkDir}"] ++ missingPkgs
+        cmd := sdkCmd
+        args := sdkArgs
         env := sdkEnv
       }
       if out.exitCode != 0 then
@@ -3506,16 +3581,6 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
   let runtimeDir := tcDir / "runtime"
   let localFallbackCmd :=
     "scripts/release/package-cli.sh --with-runtime-tarball --out-dir ~/.cache/lakeport/tasks/release && LAKEPORT_RUNTIME_TARBALL=<tarball> LAKEPORT_RUNTIME_SHA256=<sha256> lakeport setup --web"
-
-  if isWindowsPlatform platformKey then
-    return {
-      id := "setup.runtime"
-      target := "web"
-      name := "Prebuilt Lakeport runtime cache"
-      outcome := .osActionRequired
-      detail := s!"Windows host detected ({platformKey}): managed POSIX runtime tarball bootstrap is not supported natively on Windows; configure a Windows toolchain/closure overlay or build via WSL2/Linux"
-      path := some runtimeDir.toString
-    }
 
   try
     ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
@@ -3838,7 +3903,7 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
           return .ok (assetName, validated, cfgPath)
       finally
         if ← stageRoot.pathExists then
-          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
+          Toolchain.removeDirRecursiveSafe stageRoot
 
     match res with
     | .ok (assetName, validated, cfgPath) =>

@@ -72,18 +72,23 @@ SCRATCH_PREFIX="$STAGE_DIR/scratch-prefix"
 rm -rf "$SCRATCH_PREFIX"
 mkdir -p "$SCRATCH_PREFIX"
 
-if [[ -f "$CLI_ARCHIVE" && "$CLI_ARCHIVE" == *.tar.gz ]]; then
-  if ! run_clean python3 -I "$HERMETIC_ROOT/scripts/release/hermetic/bundle.py" \
-      --contract "$CONTRACT_PATH" \
-      --verify "$CLI_ARCHIVE" > "$VERIFY_JSON"; then
+if [[ -f "$CLI_ARCHIVE" && ( "$CLI_ARCHIVE" == *.tar.gz || "$CLI_ARCHIVE" == *.zip ) ]]; then
+  if ! run_clean "$HERMETIC_PYTHON" -I "$(_hermetic_to_native_path "$HERMETIC_ROOT/scripts/release/hermetic/bundle.py")" \
+      --contract "$(_hermetic_to_native_path "$CONTRACT_PATH")" \
+      --verify "$(_hermetic_to_native_path "$CLI_ARCHIVE")" > "$VERIFY_JSON"; then
     stage_end failed "bundle.py --verify failed on $CLI_ARCHIVE"
     exit 1
   fi
-  tar -xzf "$CLI_ARCHIVE" -C "$SCRATCH_PREFIX"
+  if [[ "$CLI_ARCHIVE" == *.zip ]]; then
+    "$HERMETIC_PYTHON" -I -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+      "$(_hermetic_to_native_path "$CLI_ARCHIVE")" "$(_hermetic_to_native_path "$SCRATCH_PREFIX")"
+  else
+    tar -xzf "$CLI_ARCHIVE" -C "$SCRATCH_PREFIX"
+  fi
 elif [[ -f "$RT_ARCHIVE" ]]; then
-  if ! run_clean python3 -I "$HERMETIC_ROOT/scripts/release/hermetic/bundle.py" \
-      --contract "$CONTRACT_PATH" \
-      --verify "$RT_ARCHIVE" > "$VERIFY_JSON"; then
+  if ! run_clean "$HERMETIC_PYTHON" -I "$(_hermetic_to_native_path "$HERMETIC_ROOT/scripts/release/hermetic/bundle.py")" \
+      --contract "$(_hermetic_to_native_path "$CONTRACT_PATH")" \
+      --verify "$(_hermetic_to_native_path "$RT_ARCHIVE")" > "$VERIFY_JSON"; then
     stage_end failed "bundle.py --verify failed on $RT_ARCHIVE"
     exit 1
   fi
@@ -93,20 +98,22 @@ else
 fi
 
 # Smoke check extracted CLI binary (and `lakeport setup --check --offline` when supported)
+EXE_EXT=""
+[[ "$TARGET" == win32-* ]] && EXE_EXT=".exe"
 CLI_SMOKE_STATUS="skipped"
 CLI_SETUP_CHECK_STATUS="skipped"
 CLI_SETUP_CHECK_DETAIL=""
-if [[ -x "$SCRATCH_PREFIX/bin/lakeport" ]]; then
-  if run_clean env "LAKEPORT_HOME=$STAGE_DIR/smoke-lp-home" "$SCRATCH_PREFIX/bin/lakeport" --version >/dev/null 2>&1; then
+if [[ -f "$SCRATCH_PREFIX/bin/lakeport${EXE_EXT}" ]]; then
+  if run_clean env "LAKEPORT_HOME=$(_hermetic_to_native_path "$STAGE_DIR/smoke-lp-home")" "$SCRATCH_PREFIX/bin/lakeport${EXE_EXT}" --version >/dev/null 2>&1; then
     CLI_SMOKE_STATUS="passed"
   else
     CLI_SMOKE_STATUS="failed"
   fi
   set +e
   SETUP_OUT="$(run_clean env \
-    "LAKEPORT_HOME=$STAGE_DIR/smoke-lp-home" \
-    "LAKEPORT_RUNTIME_TARBALL=$SCRATCH_PREFIX/share/lakeport/runtime/lakeport-runtime-${VERSION_ARG}-${TARGET}.tar.gz" \
-    "$SCRATCH_PREFIX/bin/lakeport" setup --web --check --offline --json 2>&1)"
+    "LAKEPORT_HOME=$(_hermetic_to_native_path "$STAGE_DIR/smoke-lp-home")" \
+    "LAKEPORT_RUNTIME_TARBALL=$(_hermetic_to_native_path "$SCRATCH_PREFIX/share/lakeport/runtime/lakeport-runtime-${VERSION_ARG}-${TARGET}.tar.gz")" \
+    "$SCRATCH_PREFIX/bin/lakeport${EXE_EXT}" setup --web --check --offline --json 2>&1)"
   SETUP_RC=$?
   set -e
   if [[ "$SETUP_RC" -eq 0 ]]; then
@@ -120,7 +127,7 @@ rm -rf "$SCRATCH_PREFIX" "$STAGE_DIR/smoke-lp-home"
 
 # 2. On macOS/Windows (non-Linux), strace is unavailable -> record explicit unsupported cell
 if [[ "$HOST_OS" != "Linux" ]]; then
-  python3 -I - "$STAGE_OUT/audit-report.json" "$HOST_OS" "$VERIFY_JSON" "$CLI_SMOKE_STATUS" "$CLI_SETUP_CHECK_STATUS" "$CLI_SETUP_CHECK_DETAIL" <<'PY'
+  "$HERMETIC_PYTHON" -I - "$(_hermetic_to_native_path "$STAGE_OUT/audit-report.json")" "$HOST_OS" "$(_hermetic_to_native_path "$VERIFY_JSON")" "$CLI_SMOKE_STATUS" "$CLI_SETUP_CHECK_STATUS" "$CLI_SETUP_CHECK_DETAIL" <<'PY'
 import json, pathlib, sys
 report = {
     "schema": "lakeport.hermeticity-audit/1",

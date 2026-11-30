@@ -647,9 +647,10 @@ private def runCmdLogged
     ("TMP", some tmpDir.toString),
     ("LC_ALL", some "C")
   ] ++ jdkEnv ++ extraEnv
+  let (effCmd, effArgs) := Toolchain.spawnSpec cmd args
   let res ← IO.Process.output {
-    cmd := cmd
-    args := args
+    cmd := effCmd
+    args := effArgs
     cwd := cwd
     env := envVars
   }
@@ -721,8 +722,8 @@ def buildAndroidFrameworkArchive
     throw <| IO.userError s!"NDK source.properties sha256 mismatch: got {ndkPropsSha}, expected {expectedSrcPropsSha}"
 
   let ccName := s!"{triple}{minSdk}-clang"
-  let ccPath := ndkBin / ccName
-  let arPath := ndkBin / "llvm-ar"
+  let ccPath := ndkBin / Toolchain.cmdName ccName
+  let arPath := ndkBin / Toolchain.exeName "llvm-ar"
   if !(← ccPath.pathExists) then
     throw <| IO.userError s!"missing NDK compiler: {ccPath}"
   if !(← arPath.pathExists) then
@@ -790,10 +791,10 @@ def buildAndroidFrameworkArchive
     ]
     let receiptPath := receiptOut?.getD (System.FilePath.mk (outArchive.toString ++ ".receipt.json"))
     Toolchain.saveJson receiptPath receipt
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    Toolchain.removeDirRecursiveSafe workDir
     pure receipt
   catch e =>
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    Toolchain.removeDirRecursiveSafe workDir
     throw e
 
 private def parseHexNat (s : String) : Option Nat := Id.run do
@@ -898,8 +899,8 @@ private def buildNativeAbi
   let some wantMachine := abiMachine abi
     | throw <| IO.userError s!"unsupported Android ABI machine: {abi}"
   let rt ← locateAndroidRuntime abi needClosure
-  let cc  := (ndkBin / s!"{triple}{minSdk}-clang").toString
-  let cxx := (ndkBin / s!"{triple}{minSdk}-clang++").toString
+  let cc  := (ndkBin / Toolchain.cmdName s!"{triple}{minSdk}-clang").toString
+  let cxx := (ndkBin / Toolchain.cmdName s!"{triple}{minSdk}-clang++").toString
   Toolchain.validateResource (System.FilePath.mk cc)
   Toolchain.validateResource (System.FilePath.mk cxx)
   let outDir := workDir / s!"native-{abi}"
@@ -923,7 +924,7 @@ private def buildNativeAbi
       let (frameworkObjects, fwInfo) ← compileFramework cc baseFlags (objDir / "framework") tmpDir logRef
       let builtFw := outDir / "liblakeport_framework.a"
       if ← builtFw.pathExists then IO.FS.removeFile builtFw
-      let _ ← runCmdLogged (ndkBin / "llvm-ar").toString (#["rcs", builtFw.toString] ++ frameworkObjects) tmpDir logRef
+      let _ ← runCmdLogged (ndkBin / Toolchain.exeName "llvm-ar").toString (#["rcs", builtFw.toString] ++ frameworkObjects) tmpDir logRef
       pure (builtFw, fwInfo)
   let mut appGenObjs : Array String := #[]
   let mut genJobs : Array NativeOpt.NativeCompileJob := #[]
@@ -1197,9 +1198,16 @@ def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × 
   return some (ksPath, keyAlias, storePass, keyPass)
 
 private def commandExistsInPath (tool : String) : IO Bool := do
-  let r ← try IO.Process.output { cmd := "sh", args := #["-c", s!"command -v {tool} >/dev/null 2>&1"] }
-    catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
-  pure (r.exitCode == 0)
+  let pathVal := (← IO.getEnv "PATH").getD ""
+  let exts : Array String := if System.Platform.isWindows then #["", ".exe", ".cmd", ".bat"] else #[""]
+  for rawDir in pathVal.splitOn Toolchain.pathSep do
+    let dir := strTrim rawDir
+    if !dir.isEmpty then
+      for ext in exts do
+        let cand := System.FilePath.mk dir / (tool ++ ext)
+        if (← cand.pathExists) && !(← cand.isDir) then
+          return true
+  return false
 
 /-- Fail-closed validator for Android `--package` formats (`apk` vs `aab`).
     Refuses unverified `.aab` stub emission when `bundletool` or `--distribute` signing credentials are absent. -/
@@ -1273,7 +1281,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     throw <| IO.userError s!"NDK source.properties sha256 mismatch: got {ndkPropsSha}, expected {expectedNdkPropsSha}"
 
   for tool in #["clang", "ld.lld", "llvm-strip", "llvm-readelf", "llvm-nm"] do
-    Toolchain.validateResource (ndkBin / tool)
+    Toolchain.validateResource (ndkBin / Toolchain.exeName tool)
   if !(← apiXml.pathExists) then
     throw <| IO.userError s!"missing Android API database: {apiXml}; configure androidApiVersionsXml"
 
@@ -1471,13 +1479,17 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     let appJson := Lean.Json.mkObj appJsonPairs.toList
     IO.FS.writeFile (assetsDir / "lakeport-app.json") (appJson.pretty 2 ++ "\n")
 
+    let aapt2Bin := (btDir / Toolchain.exeName "aapt2").toString
+    let d8Bin := (btDir / Toolchain.batName "d8").toString
+    let zipalignBin := (btDir / Toolchain.exeName "zipalign").toString
+    let apksignerBin := (btDir / Toolchain.batName "apksigner").toString
     let resZip := resWork / "res.zip"
-    let _ ← runCmdLogged (btDir / "aapt2").toString #["compile", "--dir", resDir.toString, "-o", resZip.toString] tmpDir logRef
+    let _ ← runCmdLogged aapt2Bin #["compile", "--dir", resDir.toString, "-o", resZip.toString] tmpDir logRef
 
     let mut libraryRes : Array String := #[]
     for i in [:nativeInputs.resources.size] do
       let zip := resWork / s!"library-{i}.zip"
-      let _ ← runCmdLogged (btDir / "aapt2").toString
+      let _ ← runCmdLogged aapt2Bin
         #["compile", "--dir", nativeInputs.resources[i]!.toString, "-o", zip.toString] tmpDir logRef
       libraryRes := libraryRes.push zip.toString
     let rJavaDir := resWork / "r-java"
@@ -1512,9 +1524,9 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       "-o", baseApk.toString
     ] ++ (if allResourcePackages.isEmpty then #[] else
       #["--extra-packages", ":".intercalate allResourcePackages.toList]) ++ resourceLinkArgs
-    let _ ← runCmdLogged (btDir / "aapt2").toString aaptLinkArgs tmpDir logRef
+    let _ ← runCmdLogged aapt2Bin aaptLinkArgs tmpDir logRef
     -- A complete reviewed manifest must not silently drop a plugin's declarations.
-    let declaredPermissions ← runCmdLogged (btDir / "aapt2").toString
+    let declaredPermissions ← runCmdLogged aapt2Bin
       #["dump", "permissions", baseApk.toString] tmpDir logRef
     NativeInputs.requireAndroidPermissions extraPerms declaredPermissions
 
@@ -1528,8 +1540,8 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       Toolchain.copyFileVerified source destination
       javaFiles := javaFiles.push destination
       javaSourceHashes := javaSourceHashes.push (source.toString, .str (← Ffi.sha256File destination.toString))
-    let dependencyClasspath := ":".intercalate ((#[androidJar] ++ nativeInputs.jars).map (·.toString)).toList
-    let javacBin := ((← Toolchain.discoverJdkTool "javac").map (·.toString)).getD "javac"
+    let dependencyClasspath := Toolchain.pathSep.intercalate ((#[androidJar] ++ nativeInputs.jars).map (·.toString)).toList
+    let javacBin := ((← Toolchain.discoverJdkTool "javac").map (·.toString)).getD (Toolchain.exeName "javac")
     let javacArgs := #[
       "-Xlint:all,-serial,-options", "-Werror", "--release", "11",
       "-encoding", "UTF-8", "-classpath", dependencyClasspath,
@@ -1558,7 +1570,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       "--lib", androidJar.toString,
       "--output", dexDir.toString
     ] ++ classFiles.map (·.toString) ++ nativeInputs.jars.map (·.toString)
-    let _ ← runCmdLogged (btDir / "d8").toString d8Args tmpDir logRef
+    let _ ← runCmdLogged d8Bin d8Args tmpDir logRef
     let dexPath := dexDir / "classes.dex"
     if !(← dexPath.pathExists) then
       throw <| IO.userError s!"d8 did not produce classes.dex in {dexDir}"
@@ -1582,16 +1594,16 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       zipExtras := zipExtras.push (name, path, false)
     Ffi.zipBuildApk baseApk unalignedApk zipExtras
 
-    let _ ← runCmdLogged (btDir / "zipalign").toString #["-P", "16", "-f", "4", unalignedApk.toString, alignedApk.toString] tmpDir logRef
-    let _ ← runCmdLogged (btDir / "zipalign").toString #["-c", "-P", "16", "4", alignedApk.toString] tmpDir logRef
-    let _ ← runCmdLogged (btDir / "zipalign").toString #["-c", "-p", "4", alignedApk.toString] tmpDir logRef
+    let _ ← runCmdLogged zipalignBin #["-P", "16", "-f", "4", unalignedApk.toString, alignedApk.toString] tmpDir logRef
+    let _ ← runCmdLogged zipalignBin #["-c", "-P", "16", "4", alignedApk.toString] tmpDir logRef
+    let _ ← runCmdLogged zipalignBin #["-c", "-p", "4", alignedApk.toString] tmpDir logRef
 
     if let some outParent := spec.outApk.parent then
       IO.FS.createDirAll outParent
 
     match releaseSigning? with
     | some (ksPath, keyAlias, storePass, keyPass) =>
-      let _ ← runCmdLogged (btDir / "apksigner").toString #[
+      let _ ← runCmdLogged apksignerBin #[
         "sign",
         "--ks", ksPath.toString,
         "--ks-pass", "env:LAKEPORT_APKSIGNER_STORE_PASS",
@@ -1622,7 +1634,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
           taskDir / "keystore/debug.keystore"
       if !(← ksPath.pathExists) then
         if let some kp := ksPath.parent then IO.FS.createDirAll kp
-        let keytoolBin := ((← Toolchain.discoverJdkTool "keytool").map (·.toString)).getD "keytool"
+        let keytoolBin := ((← Toolchain.discoverJdkTool "keytool").map (·.toString)).getD (Toolchain.exeName "keytool")
         let _ ← runCmdLogged keytoolBin #[
           "-genkeypair",
           "-keystore", ksPath.toString,
@@ -1634,7 +1646,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
           "-validity", "10000",
           "-dname", "CN=Lakeport Debug, O=Lakeport, C=US"
         ] tmpDir logRef
-      let _ ← runCmdLogged (btDir / "apksigner").toString #[
+      let _ ← runCmdLogged apksignerBin #[
         "sign",
         "--ks", ksPath.toString,
         "--ks-pass", "pass:android",
@@ -1649,7 +1661,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
         alignedApk.toString
       ] tmpDir logRef
 
-    let verOut ← runCmdLogged (btDir / "apksigner").toString #[
+    let verOut ← runCmdLogged apksignerBin #[
       "verify", "--verbose", "--min-sdk-version", toString effMinSdk, spec.outApk.toString
     ] tmpDir logRef
     if !(findSubstrBool verOut "Verifies") ||
@@ -1657,7 +1669,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
        !(findSubstrBool verOut "Verified using v3 scheme (APK Signature Scheme v3): true") then
       throw <| IO.userError s!"apksigner v2+v3 verification failed:\n{verOut}"
 
-    let badgingOut ← runCmdLogged (btDir / "aapt2").toString #["dump", "badging", spec.outApk.toString] tmpDir logRef
+    let badgingOut ← runCmdLogged aapt2Bin #["dump", "badging", spec.outApk.toString] tmpDir logRef
     if !(findSubstrBool badgingOut s!"minSdkVersion:'{effMinSdk}'") ||
        !(findSubstrBool badgingOut s!"targetSdkVersion:'{effTargetSdk}'") then
       throw <| IO.userError s!"APK badging SDK version mismatch:\n{badgingOut}"
@@ -1720,7 +1732,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
 
     -- Static Android API & Activity ordering check
     let apiJson ← ApiCheck.checkApkDexApi
-      (btDir / "dexdump")
+      (btDir / Toolchain.exeName "dexdump")
       apiXml
       spec.outApk
       effMinSdk
@@ -1845,11 +1857,11 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     -- Retain source snapshots for development generation receipts/review. Ordinary
     -- package builds may reclaim their owned compiler work after recording hashes.
     if !spec.devModule then
-      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+      Toolchain.removeDirRecursiveSafe workDir
       pure ()
     pure receipt
   catch e =>
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    Toolchain.removeDirRecursiveSafe workDir
     throw e
 
 end LakeportCli.ApkPackager

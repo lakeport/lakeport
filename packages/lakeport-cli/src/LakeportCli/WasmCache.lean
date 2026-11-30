@@ -234,27 +234,28 @@ private def seedEmCacheSubset (srcRoot dstRoot : System.FilePath) : IO Bool := d
     let sp := srcRoot / sub
     if ← sp.pathExists then
       let dp := tmpDst / sub
-      if let some par := dp.parent then IO.FS.createDirAll par
-      let r ← IO.Process.output { cmd := "cp", args := #["-a", sp.toString, dp.toString] }
-      if r.exitCode != 0 then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmpDst.toString] }
+      try
+        Toolchain.copyDirRecursive sp dp
+      catch _ =>
+        Toolchain.removeDirRecursiveSafe tmpDst
         return false
   -- Copy essential archives
   for f in essentialEmSysrootFiles do
     let sp := srcLib / f
     if ← sp.pathExists then
-      let r ← IO.Process.output { cmd := "cp", args := #["-a", sp.toString, (dstLib / f).toString] }
-      if r.exitCode != 0 then
-        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmpDst.toString] }
+      try
+        Toolchain.copyDirRecursive sp (dstLib / f)
+      catch _ =>
+        Toolchain.removeDirRecursiveSafe tmpDst
         return false
   -- Copy top-level stamps & symbol_lists
   for f in #["sanity.txt", "sysroot_install.stamp"] do
     let sp := srcRoot / f
     if ← sp.pathExists then
-      let _ ← IO.Process.output { cmd := "cp", args := #["-a", sp.toString, (tmpDst / f).toString] }
+      try Toolchain.copyDirRecursive sp (tmpDst / f) catch _ => pure ()
   let symSrc := srcRoot / "symbol_lists"
   if ← symSrc.pathExists then
-    let _ ← IO.Process.output { cmd := "cp", args := #["-a", symSrc.toString ++ "/.", (tmpDst / "symbol_lists").toString] }
+    try Toolchain.copyDirRecursive symSrc (tmpDst / "symbol_lists") catch _ => pure ()
   -- Atomic publish (if dstRoot doesn't exist yet, rename; otherwise populate into dstRoot)
   if !(← dstRoot.pathExists) then
     if let some par := dstRoot.parent then IO.FS.createDirAll par
@@ -263,13 +264,16 @@ private def seedEmCacheSubset (srcRoot dstRoot : System.FilePath) : IO Bool := d
       return true
     catch _ =>
       -- Concurrent writer won the race; clean up temp
-      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmpDst.toString] }
+      Toolchain.removeDirRecursiveSafe tmpDst
       return ← emCacheIsWarm dstRoot
   else
     -- dstRoot already exists (e.g. cold empty em-cache copied from emCacheSource); populate lib files into it
-    let r ← IO.Process.output { cmd := "cp", args := #["-a", (tmpDst / ".").toString, dstRoot.toString] }
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmpDst.toString] }
-    return (r.exitCode == 0) && (← emCacheIsWarm dstRoot)
+    let ok ← try
+      Toolchain.copyDirRecursive tmpDst dstRoot
+      pure true
+    catch _ => pure false
+    Toolchain.removeDirRecursiveSafe tmpDst
+    return ok && (← emCacheIsWarm dstRoot)
 
 /-- Ensure `taskDir/em-cache` contains prebuilt Emscripten sysroot archives (`libc.a`,
     `libc++-except.a`, `libc++abi-except.a`, etc.), seeding from our persistent content-addressed
@@ -279,7 +283,7 @@ def ensureWarmEmCache : IO (Bool × String) := do
   if ← emCacheIsWarm emCache then
     return (true, "already-warm")
   let root ← runtimeCacheRoot
-  let clangPath := Toolchain.emsdkDir / "upstream/bin/clang"
+  let clangPath := Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang"
   let clangSha ← if ← clangPath.pathExists then Ffi.sha256File clangPath.toString else pure "no-clang"
   let fp := strTake (Ffi.sha256Str (Toolchain.emsdkDir.toString ++ ":" ++ clangSha)) 16
   let sharedEmCache := root / s!"em-cache-{fp}"
@@ -2110,18 +2114,27 @@ def byteArrayPrefixList (b : ByteArray) (n : Nat) : List UInt8 := Id.run do
 
 def resolveExecutablePath (bin : String) (envVars : Array (String × Option String)) : IO System.FilePath := do
   let p := System.FilePath.mk bin
-  if bin.toList.contains '/' then
+  if bin.toList.contains '/' || bin.toList.contains '\\' then
     if ← p.pathExists then return (← IO.FS.realPath p)
+    if System.Platform.isWindows then
+      for ext in #[".exe", ".bat", ".cmd"] do
+        let pe := System.FilePath.mk (bin ++ ext)
+        if ← pe.pathExists then return (← IO.FS.realPath pe)
     throw <| IO.userError s!"executable not found: {bin}"
   let pathVal :=
     match envVars.find? (fun (k, _) => k == "PATH") with
     | some (_, some v) => v
-    | _ => "/usr/bin:/bin"
-  for dir in pathVal.splitOn ":" do
+    | _ => if System.Platform.isWindows then "C:\\Windows\\System32;C:\\Windows" else "/usr/bin:/bin"
+  for dir in pathVal.splitOn Toolchain.pathSep do
     if !dir.isEmpty then
       let cand := System.FilePath.mk dir / bin
       if ← cand.pathExists then
         return (← IO.FS.realPath cand)
+      if System.Platform.isWindows then
+        for ext in #[".exe", ".bat", ".cmd"] do
+          let ce := System.FilePath.mk dir / (bin ++ ext)
+          if ← ce.pathExists then
+            return (← IO.FS.realPath ce)
   throw <| IO.userError s!"executable '{bin}' not found in PATH={pathVal}"
 
 def hashResolvedToolFiles (paths : Array System.FilePath) : IO (List (String × String)) := do
@@ -2143,7 +2156,8 @@ private def extractQuotedBackendPaths (text : String) : Array String := Id.run d
   for line in text.splitOn "\n" do
     match (strTrim line).splitOn "\"" with
     | "" :: command :: _ =>
-      if !command.isEmpty && command != "/dev/null" then out := out.push command
+      if !command.isEmpty && command != "/dev/null" && command.toLower != "nul" then
+        out := out.push command
     | _ => pure ()
   return out
 
@@ -2153,7 +2167,8 @@ private def extractConfigFilePaths (text : String) : Array String := Id.run do
     let s := strTrim rawLine
     if s.startsWith "Configuration file:" then
       let p := strTrim (strDrop s "Configuration file:".length)
-      if p.startsWith "/" then out := out.push p
+      let isAbs := p.startsWith "/" || (p.length >= 2 && (p.toList[0]!).isAlpha && p.toList[1]! == ':')
+      if isAbs then out := out.push p
   return out
 
 private def findExplicitTargetFlag : List String → Option String
@@ -2199,9 +2214,11 @@ def probeNativeTargetTriple (ccReal : System.FilePath) (cflags : Array String)
 def resolveNativeCompilerToolFiles (ccReal : System.FilePath)
     (envVars : Array (String × Option String)) (cflags : Array String := #[]) :
     IO (List (String × String)) := do
+  let nullDev := if System.Platform.isWindows then "NUL" else "/dev/null"
+  let (dryCmd, dryArgs) := Toolchain.spawnSpec ccReal.toString (cflags ++ #["-###", "-x", "c", "-c", nullDev, "-o", nullDev])
   let dry ← IO.Process.output {
-    cmd := ccReal.toString
-    args := cflags ++ #["-###", "-x", "c", "-c", "/dev/null", "-o", "/dev/null"]
+    cmd := dryCmd
+    args := dryArgs
     env := envVars, inheritEnv := false
   }
   if dry.exitCode != 0 then throw <| IO.userError "compiler backend discovery failed"
@@ -2212,8 +2229,9 @@ def resolveNativeCompilerToolFiles (ccReal : System.FilePath)
     files := files.push (← resolveExecutablePath command envVars)
   for config in extractConfigFilePaths combined do files := files.push (System.FilePath.mk config)
   for prog in #["cc1", "as"] do
+    let (pCmd, pArgs) := Toolchain.spawnSpec ccReal.toString (cflags ++ #[s!"-print-prog-name={prog}"])
     let probe ← IO.Process.output {
-      cmd := ccReal.toString, args := cflags ++ #[s!"-print-prog-name={prog}"],
+      cmd := pCmd, args := pArgs,
       env := envVars, inheritEnv := false
     }
     if probe.exitCode != 0 then throw <| IO.userError s!"compiler {prog} discovery failed"
@@ -2231,11 +2249,13 @@ def resolveWasmCompilerToolFiles (emccBin : System.FilePath)
   let config := match envVars.find? (fun (k, _) => k == "EM_CONFIG") with
     | some (_, some value) => System.FilePath.mk value
     | _ => Toolchain.emsdkDir / ".emscripten"
-  let mut files := #[emccReal, emccDir / "emcc.py", Toolchain.emsdkDir / "upstream/bin/clang", config,
+  let mut files := #[emccReal, emccDir / "emcc.py", Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang", config,
     Toolchain.webrtDir / "build/include/lean/lean.h"]
+  let nullDev := if System.Platform.isWindows then "NUL" else "/dev/null"
+  let (dryCmd, dryArgs) := Toolchain.spawnSpec emccReal.toString (cflags ++ #["-###", "-x", "c", "-c", nullDev, "-o", nullDev])
   let dry ← IO.Process.output {
-    cmd := emccReal.toString
-    args := cflags ++ #["-###", "-x", "c", "-c", "/dev/null", "-o", "/dev/null"]
+    cmd := dryCmd
+    args := dryArgs
     env := envVars, inheritEnv := false
   }
   if dry.exitCode != 0 then throw <| IO.userError "Wasm compiler backend discovery failed"

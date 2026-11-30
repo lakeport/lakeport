@@ -778,7 +778,29 @@ LEAN_EXPORT lean_obj_res lp_readlink(b_lean_obj_arg path_obj, lean_obj_arg world
         return mk_io_err("lp_readlink: embedded NUL in path/control text");
     }
 #ifdef _WIN32
-    return mk_io_err("readlink unsupported on Windows");
+    const char *path = lean_string_cstr(path_obj);
+    HANDLE h = CreateFileA(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return mk_io_err_fmt("readlink failed", path);
+    }
+    char buf[4096];
+    DWORD n = GetFinalPathNameByHandleA(h, buf, (DWORD)(sizeof(buf) - 1),
+                                        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (n == 0 || n >= sizeof(buf)) {
+        return mk_io_err_fmt("readlink GetFinalPathNameByHandleA failed", path);
+    }
+    buf[n] = '\0';
+    const char *out_s = buf;
+    if (strncmp(buf, "\\\\?\\UNC\\", 8) == 0) {
+        buf[6] = '\\';
+        out_s = buf + 6;
+    } else if (strncmp(buf, "\\\\?\\", 4) == 0) {
+        out_s = buf + 4;
+    }
+    return lean_io_result_mk_ok(lean_mk_string(out_s));
 #else
     size_t cap = 256;
     for (;;) {
@@ -2590,4 +2612,75 @@ LEAN_EXPORT lean_obj_res lp_http_serve(b_lean_obj_arg root_dir_obj, b_lean_obj_a
 }
 
 #endif /* _WIN32 */
+
+/* Deterministic level-9 gzip compression (mtime=0, no embedded filename), matching `gzip -n -9`. */
+LEAN_EXPORT lean_obj_res lp_gzip_file(b_lean_obj_arg src_obj, b_lean_obj_arg dst_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(src_obj) || text_has_nul(dst_obj)) {
+        return mk_io_err("lp_gzip_file: embedded NUL in path");
+    }
+    const char *src_path = lean_string_cstr(src_obj);
+    const char *dst_path = lean_string_cstr(dst_obj);
+    FILE *fin = fopen(src_path, "rb");
+    if (!fin) return mk_io_err_fmt("lp_gzip_file: cannot open source", src_path);
+    FILE *fout = fopen(dst_path, "wb");
+    if (!fout) {
+        fclose(fin);
+        return mk_io_err_fmt("lp_gzip_file: cannot open destination", dst_path);
+    }
+
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    int zrc = deflateInit2(&zs, Z_BEST_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY);
+    if (zrc != Z_OK) {
+        fclose(fin);
+        fclose(fout);
+        return mk_io_err("lp_gzip_file: deflateInit2 failed");
+    }
+    gz_header hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.os = 3; /* Unix, deterministic header */
+    deflateSetHeader(&zs, &hdr);
+
+    const size_t CHUNK = 65536;
+    uint8_t *in_buf = (uint8_t *)malloc(CHUNK);
+    uint8_t *out_buf = (uint8_t *)malloc(CHUNK);
+    if (!in_buf || !out_buf) {
+        free(in_buf); free(out_buf);
+        deflateEnd(&zs);
+        fclose(fin); fclose(fout);
+        return mk_io_err("lp_gzip_file: out of memory");
+    }
+
+    int flush = Z_NO_FLUSH;
+    bool ok = true;
+    do {
+        size_t nread = fread(in_buf, 1, CHUNK, fin);
+        if (ferror(fin)) { ok = false; break; }
+        flush = feof(fin) ? Z_FINISH : Z_NO_FLUSH;
+        zs.avail_in = (uInt)nread;
+        zs.next_in = in_buf;
+        do {
+            zs.avail_out = (uInt)CHUNK;
+            zs.next_out = out_buf;
+            zrc = deflate(&zs, flush);
+            if (zrc == Z_STREAM_ERROR) { ok = false; break; }
+            size_t have = CHUNK - (size_t)zs.avail_out;
+            if (have > 0 && fwrite(out_buf, 1, have, fout) != have) {
+                ok = false; break;
+            }
+        } while (zs.avail_out == 0);
+    } while (ok && flush != Z_FINISH);
+
+    deflateEnd(&zs);
+    free(in_buf);
+    free(out_buf);
+    int c1 = fclose(fin);
+    int c2 = fclose(fout);
+    if (!ok || c1 != 0 || c2 != 0) {
+        remove(dst_path);
+        return mk_io_err_fmt("lp_gzip_file: compression failed", dst_path);
+    }
+    return lean_io_result_mk_ok(lean_box(0));
+}
 

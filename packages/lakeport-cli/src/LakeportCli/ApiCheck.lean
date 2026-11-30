@@ -345,18 +345,25 @@ def checkApkDexApi
     throw <| IO.userError s!"APK/DEX not found: {apkPath}"
 
   let db ← parseApiVersionsXml apiVersionsXml
-  let taskDir ← Toolchain.getTaskDir
-  let now ← Ffi.nowMs
-  let dumpPath := taskDir / s!"dexdump-{now}.txt"
-  if let some par := dumpPath.parent then
-    IO.FS.createDirAll par
   let child ← IO.Process.spawn {
-    cmd := "/bin/sh"
-    args := #["-c", "\"$1\" -d \"$2\" > \"$3\" 2>&1", "_", dexdumpBin.toString, apkPath.toString, dumpPath.toString]
+    cmd := dexdumpBin.toString
+    args := #["-d", apkPath.toString]
+    stdin := .null
+    stdout := .piped
+    stderr := .piped
   }
+  let readAllBytes (h : IO.FS.Handle) : IO ByteArray := do
+    let mut acc := ByteArray.empty
+    repeat
+      let chunk ← h.read 65536
+      if chunk.isEmpty then break
+      acc := acc ++ chunk
+    return acc
+  let outTask ← IO.asTask (readAllBytes child.stdout)
+  let errBytes ← readAllBytes child.stderr
+  let outBytes ← IO.ofExcept outTask.get
   let exitCode ← child.wait
-  let rawBytes ← if ← dumpPath.pathExists then IO.FS.readBinFile dumpPath else pure ByteArray.empty
-  try IO.FS.removeFile dumpPath catch _ => pure ()
+  let rawBytes := outBytes ++ errBytes
   let mut asciiBytes := ByteArray.emptyWithCapacity rawBytes.size
   for i in [0:rawBytes.size] do
     let b := rawBytes.get! i
