@@ -23,6 +23,7 @@ EVIDENCE_DIR=""
 TARGETS_CSV="web,android,ios,macos,linux,windows"
 ANDROID_SDK=""
 DEVICE_CMD=""
+IOS_UDID=""
 CI_MODE=0
 WEB_BUILD_MODE="release"
 EXPECTED_TEST_IDS="mobile-home-title,mobile-tab-bar,mobile-capability-1"
@@ -46,7 +47,7 @@ Usage:
     --evidence <dir> \
     [--targets web,android,ios,macos,linux,windows] \
     [--android-sdk <dir>] \
-    [--device-cmd '<agent-device ...>'] \
+    [--device-cmd '<agent-device ...>'] [--ios-udid <simulator-udid>] \
     [--ci] \
     [--web-build-mode release|dev]
 
@@ -698,18 +699,18 @@ probe_native_host() {
       record_cell "ios" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "iOS --device-cmd probe failed (exit $_rc)"
       return 0
     fi
-    _missing="$("$PY_BIN" - "$_log" "$EXPECTED_TEST_IDS" <<'PY'
-import pathlib, sys
-txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-ids = [x.strip() for x in sys.argv[2].split(",") if x.strip()]
-missing = [i for i in ids if i not in txt]
-print(",".join(missing))
-PY
-)"
+    # data-testid -> accessibilityIdentifier: every test ID must match an `id=` selector,
+    # and no node's spoken label may equal a test ID.
+    _missing=""
+    _ios_ids="$(printf '%s' "$EXPECTED_TEST_IDS" | tr ',' ' ')"
+    for _tid in $_ios_ids; do
+      if ! eval "$DEVICE_CMD is exists \"id=$_tid\"" >>"$_log" 2>&1; then _missing="$_missing$_tid,"; fi
+      if eval "$DEVICE_CMD is exists \"label=$_tid\"" >>"$_log" 2>&1; then _missing="$_missing$_tid:label,"; fi
+    done
     if [ -z "$_missing" ]; then
-      record_cell "ios" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_art" "iOS .app launched via --device-cmd and matched all test IDs"
+      record_cell "ios" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_art" "iOS .app launched; every test ID is an accessibilityIdentifier and none is a spoken label"
     else
-      record_cell "ios" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "missing expected test IDs in iOS snapshot: $_missing"
+      record_cell "ios" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "iOS test-ID check failed: ${_missing%,}"
     fi
     return 0
   fi
@@ -749,20 +750,9 @@ PY
   # On macOS without --device-cmd: install onto an already-booted simulator (never boot/launch UI)
   # and hand off interactive simulator verification to the orchestrator.
   if [ "$_t" = "ios" ] && [ "$HOST_OS" = "darwin" ] && command -v xcrun >/dev/null 2>&1; then
-    _booted_udid="$("$PY_BIN" - <<'PY'
-import json, subprocess
-try:
-    raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "booted", "-j"], text=True)
-    data = json.loads(raw)
-    for runtime_devs in (data.get("devices") or {}).values():
-        for d in runtime_devs:
-            if d.get("state") == "Booted" and d.get("udid"):
-                print(d["udid"])
-                raise SystemExit(0)
-except Exception:
-    pass
-PY
-)"
+    # Only install onto a simulator the caller names (--ios-udid); never onto whichever
+    # simulator happens to be booted (it may belong to another session).
+    _booted_udid="$IOS_UDID"
     if [ -n "$_booted_udid" ]; then
       set +e
       xcrun simctl install "$_booted_udid" "$_art" >>"$_log" 2>&1
@@ -779,7 +769,7 @@ PY
       return 0
     fi
     _t1="$(now_ms)"
-    record_cell "ios" "probe" "blocked" "$(elapsed_s "$_t0" "$_t1")" "xcrun simctl list devices booted -j" "$_log" "$_art" "orchestrator runs device probe (no booted simulator found; app=$_art)"
+    record_cell "ios" "probe" "blocked" "$(elapsed_s "$_t0" "$_t1")" "xcrun simctl list devices booted -j" "$_log" "$_art" "no --ios-udid given; app not installed (pass --ios-udid or --device-cmd); app=$_art"
     return 0
   fi
 
@@ -947,6 +937,11 @@ while [ $# -gt 0 ]; do
     --android-sdk=*)
       ANDROID_SDK="${1#*=}"
       shift
+      ;;
+    --ios-udid)
+      [ $# -ge 2 ] || die "missing value for --ios-udid"
+      IOS_UDID="$2"
+      shift 2
       ;;
     --device-cmd)
       [ $# -ge 2 ] || die "missing value for --device-cmd"
