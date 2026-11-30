@@ -1,117 +1,172 @@
-# WS1 evidence: hermetic release and consumer lifecycle (2026-11-30)
+# WS1 evidence: hermetic release and consumer lifecycle
 
 Measured results for [release-lifecycle-ws1.md](release-lifecycle-ws1.md), from the plan in
-[agent-lifecycle-parity-plan.md](agent-lifecycle-parity-plan.md) (L5, L6, L7, and L1 jointly with WS2).
-Raw receipts, logs and canary results are kept under `~/.cache/lakeport/tasks/release-ws1-20261129/evidence/`
-(`linux-x64-run1/`, `linux-x64-rc2/`, `ios-probe-darwin-x64.log`) and in each worker task dir named below.
-Every cell below is `passed`, `failed`, `blocked` or `unsupported`, as observed. Nothing is inferred.
+[agent-lifecycle-parity-plan.md](agent-lifecycle-parity-plan.md) (L5, L6, L7, and L1 jointly with WS2). Last updated
+2026-11-30.
+
+- Raw receipts, audit reports, checksums and canary results:
+  - `~/.cache/lakeport/tasks/release-ws1-20261129/evidence/`, per candidate (`linux-x64-run1/`, `linux-x64-rc2/`,
+    `linux-x64-rc3/`, `linux-x64-rc5/`, `darwin-x64-rc3/`);
+  - plus the device probe logs (`ios-probe-darwin-x64-rc3.log`, `android-uiautomator-rc3-verified.xml`).
+- Every cell is `passed`, `failed`, `blocked` or `unsupported`, as observed. Nothing is inferred.
+- All runs are local. GitHub Actions has not started a job on this repository since 2026-11-25 (account billing or
+  spending limit), so every CI check on #30 shows "job was not started".
 
 ## Hermetic release pipeline (deliverable 1)
 
-`scripts/release/hermetic/build-release.sh` runs stages 00–80 from a clean clone. Its only inputs are
-`packages/lakeport-cli/release-inputs.lock.json` (pinned URLs with measured SHA-256) and repository sources.
-`.lakeport/toolchain.json` and developer task caches are never read.
+`scripts/release/hermetic/build-release.sh` runs the stages below from a clean clone.
+- Inputs:
+  - `packages/lakeport-cli/release-inputs.lock.json`, which pins URLs with measured SHA-256 for every host;
+  - repository sources.
+- `.lakeport/toolchain.json`, developer task caches and `~/Android` are never read. Stage 80 proves it under strace.
 
-### linux-x64 (t3-dev, 12 vCPU, load 12–20, `--jobs 4`, offline after one fetch)
+Stages: 00 fetch, 10 toolchains, 20 web runtime, 30 Android runtime, 35 Apple runtime (darwin only), 40 CLI, 50 runtime
+closure (with Android and Apple framework archives), 60 Emscripten sysroot cache, 65 prebuilt SDK olean/C cache,
+70 bundle, 80 audit.
 
-| Stage | rc.1 (0df6c721) | Notes |
+### linux-x64, rc.5 (6b2c2b17 = main e18c9365 + WS1; 12 vCPU, load 19–28, `--jobs 4`, offline)
+
+| Stage | Status | Time |
 |---|---|---|
-| 00-fetch | passed, 5.8 s | content-addressed cache, sha256-verified |
-| 10-toolchains | passed, 93 s | Lean 4.35.0, emsdk 3.1.44 (clang sha pinned), NDK r28c (9 tool hashes), SDK 35, Tailwind 4.3.5 |
-| 20-webrt | passed, 1302 s | Wasm `libInit`/`libleanrt`/`libuv`/`libStd`. `libInit.a` has 653/653 objects and `libStd.a` 494/494 objects byte-identical to the historical developer build |
-| 30-android-runtime | passed, 1526 s | `arm64-v8a`, `x86_64`; relocatable `lakeport.android-runtime/2` receipts |
-| 40-cli | passed, 454 s | DAG-parallel `build.sh` (serial 999 s → 303 s at `--jobs 4`, 186 s at `--jobs 6` under lower load) |
-| 50-closure | passed, 1501 s | 221 modules ACCEPTED + `libLakeportFramework_android.a` for both ABIs |
-| 60-em-cache | passed, 573 s | 13 non-LTO sysroot archives + `lakeport-em-cache.json`, no `sanity.txt` |
-| 70-bundle | passed, 44 s | deterministic: byte-identical across two builds |
-| 80-audit | passed, 3075 s | strace replay of 50/60/70: **0 forbidden opens in 2,598,531 open/exec calls**; `bundle.py --verify` and CLI smoke passed |
+| 00-fetch | passed | 12 s |
+| 10-toolchains | passed | 120 s |
+| 20-webrt | passed | 2632 s |
+| 30-android-runtime | passed | 2371 s |
+| 35-apple-runtime | unsupported (needs macOS + Xcode) | — |
+| 40-cli | passed | 544 s |
+| 50-closure (221 modules + `libLakeportFramework_android.a` for arm64-v8a and x86_64) | passed | 1523 s |
+| 60-em-cache (13 non-LTO sysroot archives + record, no `sanity.txt`) | passed | 687 s |
+| 65-sdk-cache (31 shipped-SDK entries; 6 probe-app entries dropped) | passed | 114 s |
+| 70-bundle (deterministic) | passed | 67 s |
+| 80-audit: strace replay of 50/60/65/70 | **passed: 0 forbidden opens in 2,640,340 open/exec calls**; `bundle.py --verify` passed | 5412 s |
 
-rc.1 artifacts:
-- `lakeport-1.0.0-rc.1-linux-x64.tar.gz`: 187,593,444 B.
-- `lakeport-runtime-1.0.0-rc.1-linux-x64.tar.gz`: 155,426,648 B, `lakeport.runtime-bundle/3`, 2,020 files, `hermetic: true`.
+Artifacts:
 
-rc.2 (a589a1c4, which adds the Linux native closure objects and Node discovery):
-- Stages 40–70 rebuilt, and 80-audit passed again: 0 forbidden opens in 2,608,963 calls.
-- CLI archive 190,888,969 B; runtime bundle 158,754,061 B.
+| Artifact | Bytes | sha256 |
+|---|---|---|
+| `lakeport-1.0.0-rc.5-linux-x64.tar.gz` (CLI) | 212,890,351 | `23b067e7…` |
+| `lakeport-runtime-1.0.0-rc.5-linux-x64.tar.gz` (`lakeport.runtime-bundle/3`) | 180,500,661 | `6987cc52…` |
 
-### darwin-x64 (macos-vm, x86_64, macOS 26.7.2, Xcode 26.6, `--jobs 6`)
+The release manifest records `hermetic: true`, `git_dirty: false` and the input-lock hash. Earlier candidates rc.1–rc.3
+passed the same audit, with 2.60 M, 2.61 M and 2.57 M calls and 0 forbidden opens. The CLI build uses the DAG-parallel
+`build.sh`: 999 s serial, 303 s at `--jobs 4` and 186 s at `--jobs 6`, on the same tree.
 
-Stages 00–70 all passed, including the darwin-only `35-apple-runtime`. That stage builds Lean runtime/Init/Std/libuv for
-`macos-x86_64`, `macos-arm64`, `ios-sim-x86_64`, `ios-sim-arm64` and `ios-arm64` in 1055 s.
+### darwin-x64, rc.3 (macos-vm: x86_64, macOS 26.7.2, Xcode 26.6, `--jobs 6`)
 
-- 70-bundle is deterministic. CLI archive 242,740,207 B; runtime bundle 209,162,446 B (2,085 files).
-- 80-audit is `unsupported`, because strace is not available on Darwin. `bundle.py --verify` and the CLI smoke test passed.
-- Wasm outputs:
-  - `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64.
-  - `libleanrt.a` previously embedded absolute source paths in 9 objects. Stages 20/30/35 now pass `-ffile-prefix-map`, so it becomes host-independent. A Linux/Windows rebuild is still needed to confirm convergence.
+Stages 00–70 passed, including `35-apple-runtime`. That stage builds Lean runtime/Init/Std/libuv for `macos-x86_64`,
+`macos-arm64`, `ios-sim-x86_64`, `ios-sim-arm64` and `ios-arm64`. Stage 50 also builds the Apple framework archives.
+
+- 80-audit is `unsupported`, because strace is unavailable on Darwin. `bundle.py --verify` and the CLI smoke test
+  passed.
+- Archives:
+  - CLI: 243,618,700 B, `d6b6e6ad…`;
+  - runtime bundle: 209,539,951 B, `9284a680…`.
+- The Wasm `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64. Stages 20/30/35 compile with
+  `-ffile-prefix-map`, so no build-directory paths are embedded.
+- darwin-x64 rc.5 (main + #31 + WS1) is in progress on macos-vm. It is the first macOS run of the #31 compile-lock code
+  through `Toolchain.runTimedCancellable`, which uses the cancellable process-group runner's own TERM→KILL timeout
+  because macOS has no GNU `timeout`.
 
 ### win32-x64 (windows-dev, 2 vCPU)
 
-Stages 00–30 passed (fetch 26 s, toolchains 275 s, webrt 70 min, android-runtime 64 min). Lock entries are measured.
-Wasm outputs `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64. Stages 40–80 and the consumer
-canary are **in progress**; until they land, Windows cells are `blocked`.
+Stages 00–30 passed: fetch 26 s, toolchains 275 s, webrt 70 min, android-runtime 64 min. Lock entries are measured, and
+the Wasm `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64. Stages 40–80, the Windows framework
+closure and the consumer canary are **in progress** (Windows phase 2). Until they land, Windows cells are `blocked`.
 
 ## Consumer lifecycle canaries (deliverables 3–5)
 
-`scripts/release/consumer-canary.sh` runs as a fresh consumer under `env -i HOME=<new> PATH=<installed>:/usr/bin:/bin`,
-with no `LAKEPORT_*` or `XDG_*` variables. The Android SDK is found as an existing `~/Android/Sdk` install.
-The test IDs asserted are `mobile-home-title`, `mobile-tab-bar` and `mobile-capability-1`.
+`scripts/release/consumer-canary.sh` runs as a fresh consumer:
+`env -i HOME=<new> PATH=<installed>:/usr/bin:/bin`, with no `LAKEPORT_*`/`XDG_*` variables. The Android SDK is found as an
+existing `~/Android/Sdk`.
 
-### linux-x64, rc.2
-
-| Target | check | build | probe |
-|---|---|---|---|
-| install / init / doctor | — | passed 7.2 s / 141 s / 2.1 s | — |
-| web | passed 21.3 s | passed, `--release` **45.8 s total, LTO link 27.2 s** (benchmark: 1631 s total / 1245 s link) | passed: Wasm booted in headless Chromium, 3/3 test IDs |
-| android | passed 6.3 s | passed, `--release` 76.9 s: 13.0 MB APK, release-signed (canary keystore), native `liblakeport_lp2.so` for `arm64-v8a` and `x86_64` | passed: installed and launched on the `agent-api35` emulator via T3 device tools; accessibility tree has all test IDs |
-| linux | passed 5.4 s | passed 37.5 s | failed: the AT-SPI probe found `mobile-home-title` and `mobile-tab-bar` but not `mobile-capability-1`. GTK 4.14 drops names on generic containers; fixed in #29 `fe76b270`, which the probe verified 5/5 on that branch |
-| ios, macos, windows | unsupported (host) | unsupported | unsupported |
-
-### darwin-x64
-
-| Target | check | build | probe |
-|---|---|---|---|
-| install / init / doctor | — | passed 18.6 s / 219 s (installs Lean, emsdk, Tailwind, the v3 runtime and a managed JDK 17) / 16 s, all targets ready | — |
-| web | passed 78.6 s | passed, `--release` 132 s | blocked: no headless Chromium on macos-vm |
-| android | passed 9.2 s | passed, `--release` 174 s, signed APK 13.0 MB | blocked: no Android emulator on macos-vm |
-| ios (simulator) | passed 9.8 s | passed 185 s, universal `x86_64+arm64` `.app` | failed: renders correctly on the iOS 26.5 simulator (T3 device tools), but only `mobile-home-title` is exposed, and as a label (see below) |
-| macos | passed 19.8 s | passed 102 s, `.app` 39.7 MB | blocked: `codesign --verify --deep --strict` passed; UI accessibility probe not run |
-
-### Test IDs: known defect and owner
-
-The canary template puts test IDs in `aria-label`. That overwrites the spoken name (VoiceOver reads
-"mobile-home-title"), and only hosts that export labels show them. The agent-DX thread (WS3/WS4) is mapping
-`data-testid` to each platform's identifier on `t3/testid-platform-identifiers`. Once that lands, the template uses
-`data-testid` only and every probe asserts identifiers:
+The template's test IDs use `data-testid` only:
 
 | Platform | Identifier |
 |---|---|
+| web | DOM attribute |
+| Android | `resource-id` = `<appId>:id/<testid>` |
 | iOS | `accessibilityIdentifier` |
-| macOS | `NSAccessibilityIdentifier` |
-| Android | `resource-id` |
 | Windows | UIA `AutomationId` |
-| Linux | AT-SPI `AccessibleId`, or an explicit unsupported cell |
-| web | `data-testid` |
+| Linux | unsupported (GTK 4.14 exposes no AT-SPI accessible-id) |
+
+Spoken names (`content-desc`, accessibility labels) are never test IDs.
+
+### linux-x64, rc.5
+
+| Target | check | build | probe |
+|---|---|---|---|
+| install / init / doctor | — | passed 13.5 s / 197 s / 1.6 s | — |
+| web | passed 7.9 s | passed, `--release` 68.8 s (LTO link; the benchmark took 1631 s total, 1245 s of it link) | passed: Wasm booted in headless Chromium, `data-testid` 3/3 |
+| android | passed | passed, `--release` 112.5 s: signed APK with native `liblakeport_lp2.so` for arm64-v8a and x86_64 | passed: **sha-verified** fresh install on `agent-api35` (Android 15) via T3 device tools; visible names rendered |
+| android test IDs | — | — | blocked in the canary (agent-device cannot read `resource-id`). **Verified by uiautomator dump** on a sha-verified rc.3 install (session closed): `resource-id=dev.lakeport.probe:id/<testid>` on all 5 nodes, `content-desc` empty on the containers, `Main tabs` on the footer |
+| linux | passed | passed 57.7 s | passed: GTK app under Xvfb; AT-SPI matched `Welcome to Probe`, `Main tabs`, `Camera & Media` |
+| linux test IDs | — | — | unsupported (GTK 4.14) |
+| ios, macos, windows | unsupported (host) | | |
+
+**Prebuilt SDK cache (stage 65) from a consumer install.** Cold `check` of a fresh template copy on the same install, at
+load 19–24:
+
+| | Modules compiled | Times |
+|---|---|---|
+| With the bundled cache | 3 of 8 (`MobileRoutes`, `App`, `LakeportAppRoot`) | 10.9 / 10.9 / 10.3 s |
+| Cache moved aside | 8 of 8 | 16.9 / 12.7 / 15.6 s |
+
+### darwin-x64, rc.3
+
+| Target | check | build | probe |
+|---|---|---|---|
+| install / init / doctor | — | passed (init installs Lean, emsdk, Tailwind, the v3 runtime and a managed JDK 17); doctor: all targets ready | — |
+| web | passed | passed `--release` | blocked: no headless Chromium on macos-vm |
+| android | passed | passed `--release`, signed APK | blocked: no Android emulator on macos-vm |
+| ios (simulator) | passed | passed, universal `x86_64+arm64` `.app` | passed (T3 device tools, iPhone 17 simulator, iOS 26.5, installed binary sha-matched). `identifier` is set on all 5 nodes; labels `Welcome to Probe` / `Main tabs` are intact; no label equals a test ID |
+| macos | passed | passed `.app` | blocked: `codesign --verify --deep --strict` passed; UI accessibility probe not run |
+
+### Corrections recorded during the run
+
+- **rc.2 and the first rc.3 Android probe results were invalid.**
+  - Each canary signs with a new throwaway key, so reinstalling over the previous app failed with
+    `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. That failure was masked, and those probes inspected the rc.1 app.
+  - The canary now uninstalls, installs, compares the device's `base.apk` sha256 with the built APK, and checks every
+    step's exit status.
+  - rc.1 and rc.3 (re-run) onward are valid.
+- **An "Android test IDs land in content-desc" report was withdrawn.** It came from the same stale rc.1 app.
+- **rc.4's SDK cache missed `LakeportRouter` and `LakeportRouter.UI`.** They are `.lp` sources whose admission hash
+  covers the lowered Lean. Stage 65 now selects `.lp` modules by shipped module identity, and the CLI cache key still
+  binds the consumer's own lowering.
 
 ## L1 diagnosis (with WS2)
 
-The 1245 s release "link" was Emscripten rebuilding sysroot libraries inside the link:
-
+The 1245 s release "link" was Emscripten rebuilding sysroot libraries inside the link.
 - The v2 bundle shipped the `-noexcept` libc++/libc++abi/compiler_rt archives, but real `-fwasm-exceptions` builds link
-  the `-except` / `-wasm-sjlj` set.
+  the `-except`/`-wasm-sjlj` set.
 - It also shipped a machine-path `sanity.txt`, which made Emscripten clear the cache.
 
-v3 ships exactly what stage-60 reference builds produce, plus a provenance record, and the contract now requires the
-per-schema set (`v2_/v3_required_em_cache_files`). A consumer release link takes 27.2 s.
+v3 ships exactly what stage-60 reference builds produce, plus a provenance record, and the contract requires the
+per-schema set (`v2_/v3_required_em_cache_files`). Consumer release web builds now take 46–77 s in total, and the LTO
+link is about 27 s.
+
+## Decisions (approved by Russell, 2026-11-30)
+
+- **Signing, Expo-style split.**
+  - `--release` uses signing flags when given. Otherwise it is debug-key (Android) or ad-hoc (Apple) signed, announced on
+    stderr, and recorded as `signingStatus` with `distributionVerified=false`.
+  - `--distribute` always requires real credentials and fails closed.
+  - Partial credentials are always an error.
+- **Compile-lock wait policy** (`compile-lock-fairness-proposal.md`, #31).
+  - WS1's `lib.sh` implements the pipeline class: one bounded deadline for both locks (default 3600 s), so a timeout
+    becomes a `blocked` receipt; waits over 10 s are reported; a 30 s unlocked yield; lockdir owner/start-time/token.
+  - `touch $WORK/.lock-hold` gives another owner a guaranteed slot without signals.
 
 ## Not done / open
 
-- **GitHub Actions.** `consumer-canary.yml` and `release-cli.yml` are written, but no GitHub Actions job has started on
-  this repository since 2026-11-25 (billing or spending limit). All results above are local runs.
-- **darwin-arm64.** Blocked: no arm64 Mac was reachable. The lock entries for it are partly `unmeasured`.
-- **linux-arm64.** Unsupported: upstream publishes no emsdk/NDK host binaries for it.
-- **Android ABIs.** `armeabi-v7a` and `x86` are unsupported; the packager targets `arm64-v8a` and `x86_64`.
-- **Signing.** iOS/macOS distribution signing with a real Apple identity is unverified, since no Developer identity is
-  installed. Windows `--cert` signing is pending Windows phase 2.
-- **Compile-lock fairness.** The proposal (#27 `compile-lock-fairness-proposal.md`) is agreed by WS1 and WS2–4, and is
-  awaiting the edit-loop thread and Russell.
+- **CI:** blocked by GitHub billing (above).
+- **Hosts:**
+  - darwin-arm64 is blocked: no arm64 Mac was reachable, and some lock entries for it are `unmeasured`.
+  - linux-arm64 is unsupported: there are no upstream emsdk/NDK host binaries for it.
+- **win32-x64:** stages 40–80 and the canary are in progress.
+- **Android ABIs:** `armeabi-v7a` and `x86` are unsupported; the packager targets `arm64-v8a` and `x86_64`.
+- **Unverified:**
+  - real Apple distribution signing, since no Developer identity is installed;
+  - Windows `--cert` signing (Windows phase 2).
+- **Linux AT-SPI probe:** it asserts visible names. `banner`/`status` roles are not yet covered; GTK 4.14 blanks their
+  labels.
