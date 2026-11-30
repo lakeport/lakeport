@@ -561,12 +561,146 @@ static void test_window_level_key_routing(const char *css_path) {
     printf("PASS [linux] window-level key routing: BFS root-most target when unfocused + focused ancestor precedence\n");
 }
 
+static LpDataTerm *make_a11y_term(const char *id, int role_tag, const char *aria_label,
+                                const char *aria_labelledby, bool aria_hidden) {
+    LpDataTerm *f[17];
+    f[0] = id ? some(s(id)) : none();
+    f[1] = role_tag >= 0 ? some(nat((uint64_t)role_tag)) : none();
+    f[2] = none();
+    f[3] = aria_label ? some(s(aria_label)) : none();
+    f[4] = aria_labelledby ? some(s(aria_labelledby)) : none();
+    for (int i = 5; i < 17; i++) f[i] = none();
+    if (aria_hidden) {
+        tf(f[11]);
+        f[11] = some(node(LP_TERM_BOOL_TRUE));
+    }
+    return some(r(f, 17));
+}
+
+static LpElementValue *make_keyed_div_props(const char *key, LpDataTerm *a11y_opt) {
+    LpDataTerm *extras = R(empty(), none(), some(R(s(key), none(), none())));
+    LpDataTerm *term = ct(4, 0,
+                          R(ct(3, 0, nat(0)), s(""), node(LP_TERM_BOOL_TRUE),
+                            empty(), none(), none(),
+                            R(s("mobile-card"), empty(), empty()),
+                            none(), none(),
+                            a11y_opt ? a11y_opt : none(),
+                            extras));
+    return decode_fixture(term);
+}
+
+static LpElementValue *make_text_with_id_props(const char *id, const char *text) {
+    LpDataTerm *term = ct(4, 0,
+                          R(ct(3, 6, pair(nat(0), s(text))), s(""), node(LP_TERM_BOOL_TRUE),
+                            empty(), none(), none(),
+                            R(s(""), empty(), empty()),
+                            none(), none(),
+                            make_a11y_term(id, -1, NULL, NULL, false)));
+    return decode_fixture(term);
+}
+
+static void test_keyed_div_a11y_label(const char *css_path) {
+    HostApp app;
+    init_app_for_test(&app, css_path, NULL);
+    app.generation = 4u;
+    app.mirror.generation = 4u;
+
+    /*
+     * Tree structure mirroring mobile template capabilityCard (KeyedView):
+     *   1: root div
+     *   2..4: keyed divs ("1".."3") with aria-label="mobile-capability-{1..3}" and no explicit role
+     *   5: keyed div with no a11y (must stay excluded)
+     *   6: keyed div with aria-hidden="true" + aria-label (must stay excluded)
+     *   7: keyed div with role="presentation" (tag 58) + aria-label (must stay excluded)
+     *   8: keyed div with explicit role="region" (tag 6) + aria-label (must keep ROLE_REGION)
+     *   9: span id="card-title-src" text="Referenced Title"
+     *  10: keyed div with aria-labelledby="card-title-src" and no explicit role (must promote to GROUP)
+     */
+    LpElementValue *vals[10] = {
+        make_box_props(true, false, false),
+        make_keyed_div_props("1", make_a11y_term("mobile-capability-1", -1, "mobile-capability-1", NULL, false)),
+        make_keyed_div_props("2", make_a11y_term("mobile-capability-2", -1, "mobile-capability-2", NULL, false)),
+        make_keyed_div_props("3", make_a11y_term("mobile-capability-3", -1, "mobile-capability-3", NULL, false)),
+        make_keyed_div_props("plain", NULL),
+        make_keyed_div_props("hidden", make_a11y_term("hidden-card", -1, "hidden-card", NULL, true)),
+        make_keyed_div_props("pres", make_a11y_term("pres-card", 58, "pres-card", NULL, false)),
+        make_keyed_div_props("reg", make_a11y_term("explicit-region", 6, "explicit-region", NULL, false)),
+        make_text_with_id_props("card-title-src", "Referenced Title"),
+        make_keyed_div_props("lby", make_a11y_term(NULL, -1, NULL, "card-title-src", false)),
+    };
+
+    for (size_t i = 0; i < 10; i++) {
+        LpReplyOp op = { .kind = LP_OP_CREATE_ELEMENT, .id = (uint32_t)(i + 1u), .element = vals[i] };
+        assert(lp_mirror_apply_op(&app.mirror, &op, NULL, 0));
+        lp_element_value_free(vals[i]);
+    }
+
+    LpReplyOp root_place = { .kind = LP_OP_PLACE, .id = 1u, .has_parent = false, .index = 0u };
+    assert(lp_mirror_apply_op(&app.mirror, &root_place, NULL, 0));
+    for (uint32_t id = 2u; id <= 10u; id++) {
+        LpReplyOp p = { .kind = LP_OP_PLACE, .id = id, .has_parent = true, .parent = 1u, .index = id - 2u };
+        assert(lp_mirror_apply_op(&app.mirror, &p, NULL, 0));
+    }
+
+    host_layout(&app);
+    assert(!app.terminal);
+    const LpViewMirror *mirror = lp_native_frame_mirror(app.frame);
+    assert(mirror != NULL);
+
+    /* Keyed divs with aria-label must be included and promoted from GENERIC to GROUP so GTK4 AT-SPI2 exports Name. */
+    const char *want_cards[3] = { "mobile-capability-1", "mobile-capability-2", "mobile-capability-3" };
+    for (uint32_t i = 0; i < 3u; i++) {
+        uint32_t id = 2u + i;
+        const LpMirrorNode *mn = lp_mirror_get(mirror, id);
+        const LpLayoutNode *ln = lp_native_frame_find(app.frame, (int64_t)id);
+        assert(mn && ln);
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, mn, ln, &info);
+        assert(info.include_in_tree);
+        assert(info.role == GTK_ACCESSIBLE_ROLE_GROUP);
+        assert(info.role != GTK_ACCESSIBLE_ROLE_GENERIC);
+        assert(strcmp(info.label, want_cards[i]) == 0);
+    }
+
+    /* Negative controls: plain, aria-hidden, and role="presentation" keyed divs stay excluded. */
+    for (uint32_t id = 5u; id <= 7u; id++) {
+        const LpMirrorNode *mn = lp_mirror_get(mirror, id);
+        const LpLayoutNode *ln = lp_native_frame_find(app.frame, (int64_t)id);
+        assert(mn && ln);
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, mn, ln, &info);
+        assert(!info.include_in_tree);
+    }
+
+    /* Explicit role="region" is preserved. */
+    {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, 8u), lp_native_frame_find(app.frame, 8), &info);
+        assert(info.include_in_tree);
+        assert(info.role == GTK_ACCESSIBLE_ROLE_REGION);
+        assert(strcmp(info.label, "explicit-region") == 0);
+    }
+
+    /* Keyed div named via aria-labelledby also promotes from GENERIC to GROUP. */
+    {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, 10u), lp_native_frame_find(app.frame, 10), &info);
+        assert(info.include_in_tree);
+        assert(info.role == GTK_ACCESSIBLE_ROLE_GROUP);
+        assert(strcmp(info.label, "Referenced Title") == 0);
+    }
+
+    host_cleanup(&app);
+    printf("PASS [linux] keyed div aria-label/aria-labelledby promotes GENERIC -> GROUP and preserves accessible names\n");
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *css_path = argv[1];
     test_initial_navigate_at_root(css_path);
     test_initial_navigate_default_and_explicit(css_path);
     test_window_level_key_routing(css_path);
+    test_keyed_div_a11y_label(css_path);
     lp_buf_free(&g_pending_effect);
     printf("ALL LINUX STARTUP & WINDOW KEY TESTS PASSED\n");
     return 0;

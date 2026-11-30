@@ -477,6 +477,19 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
                out->role != GTK_ACCESSIBLE_ROLE_GENERIC) {
         out->include_in_tree = true;
     }
+
+    /*
+     * GTK 4.14 enforces WAI-ARIA 1.2 "Name Prohibited" on GTK_ACCESSIBLE_ROLE_GENERIC,
+     * causing its AT-SPI2 backend to suppress Name and Description (exporting "" even
+     * when GTK_ACCESSIBLE_PROPERTY_LABEL is set). Promote included generic containers
+     * carrying an accessible name or description to GTK_ACCESSIBLE_ROLE_GROUP so
+     * AT-SPI2 exposes them as named panels, matching Windows UIA GroupControlTypeId,
+     * Android contentDescription, and web DOM aria-label.
+     */
+    if (out->include_in_tree && out->role == GTK_ACCESSIBLE_ROLE_GENERIC &&
+        (out->label[0] != '\0' || out->description[0] != '\0')) {
+        out->role = GTK_ACCESSIBLE_ROLE_GROUP;
+    }
 }
 
 static void host_a11y_apply_to_accessible(GtkAccessible *acc, const HostA11yInfo *info) {
