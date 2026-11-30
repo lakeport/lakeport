@@ -1,0 +1,11 @@
+--- a/src/runtime/debug.cpp
++++ b/src/runtime/debug.cpp
+@@ -117,7 +117,7 @@
+         case 's':
+             // force seg fault...
+             debuggable_exit();
+-#if !defined(LEAN_WINDOWS)
++#if !defined(LEAN_WINDOWS) && !defined(__IPHONE_OS_VERSION_MIN_REQUIRED)
+         case 'G':
+         case 'g': {
+             std::cerr << "INVOKING GDB...\n";

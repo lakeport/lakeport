@@ -567,6 +567,30 @@ private def checkWeb (configExists : Bool) : IO (Array CheckItem × Bool) := do
 
 private def checkAndroid : IO (Array CheckItem) := do
   let mut items : Array CheckItem := #[]
+  match ← Toolchain.discoverJdkHome with
+  | some jdkHome =>
+    let javacBin := jdkHome / "bin/javac"
+    let ver := (← runProbe javacBin.toString #["-version"]).getD "detected"
+    items := items.push {
+      id := "android.jdk"
+      target := "android"
+      name := "JDK (17+)"
+      status := .ok
+      expected := "JDK 17+ (JAVA_HOME, java_home, Android Studio JBR, or managed toolchains/jdk-17)"
+      found := ver
+      path := some jdkHome.toString
+    }
+  | none =>
+    items := items.push {
+      id := "android.jdk"
+      target := "android"
+      name := "JDK (17+)"
+      status := .missing
+      expected := "JDK 17+ (JAVA_HOME, java_home, Android Studio JBR, or managed toolchains/jdk-17)"
+      found := "not found"
+      remediation := some "lakeport setup --android"
+      autoFixable := true
+    }
   let sdkOpt ← findAndroidSdk
   match sdkOpt with
   | none =>

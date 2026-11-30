@@ -90,6 +90,90 @@ def discoverAndroidSdk : IO (Option System.FilePath) := do
       return some c
   return none
 
+private def jdkHomeHasJavac (home : System.FilePath) : IO Bool := do
+  if ← (home / "bin/javac").pathExists then return true
+  if ← (home / "bin/javac.exe").pathExists then return true
+  return false
+
+/-- Resolve a usable JDK home directory from a candidate root (handling macOS `.jdk/Contents/Home`). -/
+def normalizeJdkHomeCandidate (cand : System.FilePath) : IO (Option System.FilePath) := do
+  if ← jdkHomeHasJavac cand then
+    return some cand
+  let macHome := cand / "Contents/Home"
+  if ← jdkHomeHasJavac macHome then
+    return some macHome
+  return none
+
+/-- Discover JDK 17+ home directory in canonical priority order:
+    1. `JAVA_HOME`
+    2. `/usr/libexec/java_home -v 17+` (macOS only)
+    3. Android Studio JBR paths (macOS / Linux / Windows)
+    4. Managed JDK under `toolchains/jdk-17` -/
+def discoverJdkHomeUsing
+    (javaHomeEnv : Option String)
+    (hostOs : String)
+    (homeDir tcDir : System.FilePath)
+    (probeMacJavaHome : Bool := true) : IO (Option System.FilePath) := do
+  if let some jh := javaHomeEnv.map strTrim |>.filter (!·.isEmpty) then
+    if let some valid ← normalizeJdkHomeCandidate (System.FilePath.mk jh) then
+      return some valid
+
+  if hostOs == "darwin" && probeMacJavaHome then
+    let jhBin := System.FilePath.mk "/usr/libexec/java_home"
+    if ← jhBin.pathExists then
+      try
+        let out ← IO.Process.output { cmd := jhBin.toString, args := #["-v", "17+"] }
+        if out.exitCode == 0 then
+          let p := strTrim out.stdout
+          if !p.isEmpty then
+            if let some valid ← normalizeJdkHomeCandidate (System.FilePath.mk p) then
+              return some valid
+      catch _ => pure ()
+
+  let jbrCandidates : Array System.FilePath :=
+    if hostOs == "darwin" then #[
+      "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+      homeDir / "Applications/Android Studio.app/Contents/jbr/Contents/Home",
+      "/Applications/Android Studio.app/Contents/jre/Contents/Home"
+    ] else if hostOs == "win32" then #[
+      "C:/Program Files/Android/Android Studio/jbr",
+      "C:/Program Files/Android/Android Studio/jre"
+    ] else #[
+      "/opt/android-studio/jbr",
+      "/usr/local/android-studio/jbr",
+      homeDir / "android-studio/jbr",
+      homeDir / ".local/share/JetBrains/Toolbox/apps/android-studio/jbr"
+    ]
+  for cand in jbrCandidates do
+    if let some valid ← normalizeJdkHomeCandidate cand then
+      return some valid
+
+  -- Managed JDK under LAKEPORT_HOME/toolchains/jdk-17
+  if let some valid ← normalizeJdkHomeCandidate (tcDir / "jdk-17") then
+    return some valid
+  return none
+
+def discoverJdkHome : IO (Option System.FilePath) := do
+  let envJh ← IO.getEnv "JAVA_HOME"
+  let hostOs ← detectHostOsKey
+  discoverJdkHomeUsing envJh hostOs userHome toolchainsDir true
+
+def discoverJdkTool (toolName : String) : IO (Option System.FilePath) := do
+  let some jh ← discoverJdkHome | return none
+  let p := jh / "bin" / toolName
+  if ← p.pathExists then return some p
+  let pExe := jh / "bin" / (toolName ++ ".exe")
+  if ← pExe.pathExists then return some pExe
+  return none
+
+def jdkEnvOverrides : IO (Array (String × Option String)) := do
+  let some jh ← discoverJdkHome | return #[]
+  let curPath := (← IO.getEnv "PATH").getD "/usr/local/bin:/usr/bin:/bin"
+  let binDir := (jh / "bin").toString
+  let sep := if System.Platform.isWindows then ";" else ":"
+  let newPath := if curPath.isEmpty then binDir else binDir ++ sep ++ curPath
+  return #[("JAVA_HOME", some jh.toString), ("PATH", some newPath)]
+
 initialize repoDir : System.FilePath ← do
   if let some p := ((← IO.getEnv "LAKEPORT_REPO").map strTrim).filter (!·.isEmpty) then
     return System.FilePath.mk p
@@ -146,6 +230,22 @@ def configuredPath (key env : String) : IO System.FilePath := do
   if let some p ← IO.getEnv env then return System.FilePath.mk p
   if let .ok p := config.resources.getObjValAs? String key then return System.FilePath.mk p
   return repoDir / ".lakeport/missing-resource-configure" / key
+
+/-- Resolve the Apple runtime bundle root (`<runtime>/apple` or `LAKEPORT_APPLE_RUNTIME_DIR`). -/
+def resolveAppleRuntimeRoot : IO (Option System.FilePath) := do
+  if let some p := ((← IO.getEnv "LAKEPORT_APPLE_RUNTIME_DIR").map strTrim).filter (!·.isEmpty) then
+    let fp := System.FilePath.mk p
+    if ← fp.pathExists then return some fp
+  let tcCfgApple : Option System.FilePath :=
+    match config.resources.getObjValAs? String "appleRuntimeDir" with
+    | .ok p => if (strTrim p).isEmpty then none else some (System.FilePath.mk (strTrim p))
+    | .error _ => none
+  if let some fp := tcCfgApple then
+    if ← fp.pathExists then return some fp
+  let managedApple := toolchainsDir / "runtime/apple"
+  if ← managedApple.pathExists then
+    return some managedApple
+  return none
 
 initialize leanTcDir : System.FilePath ← do
   if let some p := ((← IO.getEnv "LAKEPORT_LEAN_TC").map strTrim).filter (!·.isEmpty) then
@@ -662,6 +762,200 @@ def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (Strin
 def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900) : String × Array String :=
   ("/usr/bin/flock", #["-n", locks[0]!, "/usr/bin/flock", "-n", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
 
+/-- Map a canonical `.lock` file path to its sibling mkdir lockdir (e.g. `pure-compile.lock` -> `pure-compile.lockdir`). -/
+def lockDirPathFor (lockPath : String) : System.FilePath :=
+  if lockPath.endsWith ".lock" then
+    System.FilePath.mk (strTake lockPath (lockPath.length - 5) ++ ".lockdir")
+  else if lockPath.endsWith ".lockdir" then
+    System.FilePath.mk lockPath
+  else
+    System.FilePath.mk (lockPath ++ ".lockdir")
+
+/-- Portable POSIX liveness probe for a numeric PID (`kill -0 <pid>`). -/
+def pidIsAlive (pid : Nat) : IO Bool := do
+  if pid == 0 then return false
+  try
+    let res ← IO.Process.output { cmd := "/bin/kill", args := #["-0", toString pid] }
+    if res.exitCode == 0 then return true
+    -- On macOS/Linux, `kill -0` can return EPERM (exit != 0) if the PID belongs to another user.
+    -- Treat "Operation not permitted" as alive so we NEVER steal another process's lock.
+    let errLow := (res.stderr ++ res.stdout).toLower
+    if (errLow.splitOn "not permitted").length > 1 || (errLow.splitOn "eperm").length > 1 then
+      return true
+    return false
+  catch _ =>
+    return false
+
+private def writeLockDirPid (lockDir : System.FilePath) (pid : Nat) : IO Unit := do
+  let tmp := lockDir / s!".pid.{pid}.tmp"
+  let dst := lockDir / "pid"
+  IO.FS.writeFile tmp (toString pid ++ "\n")
+  IO.FS.rename tmp dst
+
+private def readLockDirPid (lockDir : System.FilePath) : IO (Option Nat) := do
+  let pidFile := lockDir / "pid"
+  if !(← pidFile.pathExists) then return none
+  try
+    let raw := strTrim (← IO.FS.readFile pidFile)
+    if raw.isEmpty || !raw.all Char.isDigit then return none
+    return raw.toNat?
+  catch _ =>
+    return none
+
+private def removeDirSafe (dir : System.FilePath) : IO Unit := do
+  let _ ← try IO.Process.output { cmd := "/bin/rm", args := #["-rf", dir.toString] }
+    catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+
+/-- Acquire a single non-blocking portable `mkdir` lock directory with safe stale-PID recovery.
+    NEVER deletes a lock directory held by a live PID or an initializing holder. -/
+def acquireMkdirLockDir (lockDir : System.FilePath) : IO Unit := do
+  assertNotDevShm "compiler lockdir" lockDir
+  if let some par := lockDir.parent then
+    IO.FS.createDirAll par
+  let myPid := (← IO.Process.getPID).toNat
+  let mkRes ← IO.Process.output { cmd := "/bin/mkdir", args := #[lockDir.toString] }
+  if mkRes.exitCode == 0 then
+    try
+      writeLockDirPid lockDir myPid
+      return ()
+    catch e =>
+      removeDirSafe lockDir
+      throw e
+
+  -- Existing lockdir: wait briefly (up to 100ms) for a concurrent creator to finish writing `pid`.
+  let mut holderPid? : Option Nat := none
+  for _ in [0:5] do
+    holderPid? ← readLockDirPid lockDir
+    if holderPid?.isSome then break
+    IO.sleep 20
+
+  let some holderPid := holderPid?
+    | throw <| IO.userError s!"compile lock busy or incomplete metadata (refusing to remove {lockDir})"
+
+  if ← pidIsAlive holderPid then
+    throw <| IO.userError s!"compile locks busy (lockdir {lockDir} held by live PID {holderPid})"
+
+  -- Serialize stale-lock recovery so two contenders seeing a dead PID cannot delete each other's lock.
+  let recoverDir := System.FilePath.mk (lockDir.toString ++ ".recover")
+  let recMk ← IO.Process.output { cmd := "/bin/mkdir", args := #[recoverDir.toString] }
+  if recMk.exitCode != 0 then
+    throw <| IO.userError s!"compile locks busy (stale-lock recovery in progress for {lockDir})"
+  try
+    let recheck? ← readLockDirPid lockDir
+    if recheck? != some holderPid then
+      throw <| IO.userError s!"compile locks busy (holder changed during recovery for {lockDir})"
+    if ← pidIsAlive holderPid then
+      throw <| IO.userError s!"compile locks busy (lockdir {lockDir} held by live PID {holderPid})"
+    removeDirSafe lockDir
+    let retryMk ← IO.Process.output { cmd := "/bin/mkdir", args := #[lockDir.toString] }
+    if retryMk.exitCode != 0 then
+      throw <| IO.userError s!"compile locks busy (lost race reacquiring {lockDir})"
+    try
+      writeLockDirPid lockDir myPid
+    catch e =>
+      removeDirSafe lockDir
+      throw e
+    removeDirSafe recoverDir
+  catch e =>
+    removeDirSafe recoverDir
+    throw e
+
+/-- Release a `mkdir` lock directory owned by this process. -/
+def releaseMkdirLockDir (lockDir : System.FilePath) : IO Unit := do
+  if !(← lockDir.pathExists) then return ()
+  let myPid := (← IO.Process.getPID).toNat
+  let holder? ← readLockDirPid lockDir
+  if holder? == some myPid || holder?.isNone then
+    removeDirSafe lockDir
+
+/-- Hold a single portable `mkdir` lock directory for the duration of `act`. -/
+def withMkdirLockDir {α : Type} (lockDir : System.FilePath) (act : IO α) : IO α := do
+  acquireMkdirLockDir lockDir
+  try
+    let r ← act
+    releaseMkdirLockDir lockDir
+    pure r
+  catch e =>
+    releaseMkdirLockDir lockDir
+    throw e
+
+/-- Hold ordered portable `mkdir` lock directories (same order as `locks`: `[0]` then `[1]`). -/
+def withMkdirCompileLocks {α : Type} (lockPaths : Array String) (act : IO α) : IO α := do
+  let acquiredRef ← IO.mkRef (#[] : Array System.FilePath)
+  try
+    for lp in lockPaths do
+      let ld := lockDirPathFor lp
+      acquireMkdirLockDir ld
+      acquiredRef.modify (·.push ld)
+    let r ← act
+    let acquired ← acquiredRef.get
+    for ld in acquired.reverse do
+      releaseMkdirLockDir ld
+    pure r
+  catch e =>
+    let acquired ← acquiredRef.get
+    for ld in acquired.reverse do
+      releaseMkdirLockDir ld
+    throw e
+
+/-- Portable subprocess runner with wall-clock timeout preserving exact exit code semantics
+    (returns exit code 124 on timeout, matching GNU `/usr/bin/timeout`). -/
+def runWithTimeout (cmd : String) (args : Array String) (timeoutSec : Nat)
+    (cwd : Option System.FilePath := none)
+    (env : Array (String × Option String) := #[]) : IO (IO.Process.Output × Array String) := do
+  let timeoutBin := System.FilePath.mk "/usr/bin/timeout"
+  if ← timeoutBin.pathExists then
+    let fullArgs := #[toString timeoutSec, cmd] ++ args
+    let res ← IO.Process.output { cmd := timeoutBin.toString, args := fullArgs, cwd, env }
+    return (res, #[timeoutBin.toString] ++ fullArgs)
+  let perlBin := System.FilePath.mk "/usr/bin/perl"
+  if ← perlBin.pathExists then
+    let perlScript :=
+      "use POSIX qw(setsid); " ++
+      "my $t = shift @ARGV; " ++
+      "my $pid = fork(); die \"fork: $!\" unless defined $pid; " ++
+      "if ($pid == 0) { setsid(); exec @ARGV; exit 127; } " ++
+      "$SIG{ALRM} = sub { kill -9, $pid; waitpid($pid, 0); exit 124; }; " ++
+      "alarm($t); waitpid($pid, 0); my $st = $?; alarm(0); " ++
+      "if ($st == -1) { exit 127; } " ++
+      "if ($st & 127) { exit 128 + ($st & 127); } " ++
+      "exit ($st >> 8);"
+    let fullArgs := #["-e", perlScript, "--", toString timeoutSec, cmd] ++ args
+    let res ← IO.Process.output { cmd := perlBin.toString, args := fullArgs, cwd, env }
+    return (res, #[cmd] ++ args)
+  let pyBin := System.FilePath.mk "/usr/bin/python3"
+  if ← pyBin.pathExists then
+    let pyScript :=
+      "import subprocess, sys\n" ++
+      "t = int(sys.argv[1])\n" ++
+      "try:\n" ++
+      "    r = subprocess.run(sys.argv[2:], timeout=t)\n" ++
+      "    sys.exit(r.returncode if r.returncode >= 0 else 128 - r.returncode)\n" ++
+      "except subprocess.TimeoutExpired:\n" ++
+      "    sys.exit(124)\n"
+    let fullArgs := #["-c", pyScript, toString timeoutSec, cmd] ++ args
+    let res ← IO.Process.output { cmd := pyBin.toString, args := fullArgs, cwd, env }
+    return (res, #[cmd] ++ args)
+  let res ← IO.Process.output { cmd, args, cwd, env }
+  return (res, #[cmd] ++ args)
+
+/-- Snapshot active Lean toolchain binaries for before/after mutation detection.
+    On Linux x64 checks the pinned `toolchainPins` table; on other hosts (e.g. macOS)
+    hashes `leanBin` and `libleanshared.dylib` (if present). -/
+def snapshotActiveLeanPins : IO (Array (String × String)) := do
+  let plat ← detectHostPlatformKey
+  if plat == "linux-x64" then
+    checkPins toolchainPins "toolchain"
+  else
+    let mut out : Array (String × String) := #[]
+    if !(← leanBin.pathExists) then
+      throw <| IO.userError s!"toolchain pin mismatch:\n{leanBin}: missing"
+    out := out.push (leanBin.toString, ← Ffi.sha256File leanBin.toString)
+    let dylib := libLeanDir / "libleanshared.dylib"
+    if ← dylib.pathExists then
+      out := out.push (dylib.toString, ← Ffi.sha256File dylib.toString)
+    return out
+
 structure RunLeanResult where
   exitCode : UInt32
   output : String
@@ -669,99 +963,9 @@ structure RunLeanResult where
   argv : Array String
   deriving Repr
 
-/-- Run pinned `lean -j1` under both coordination locks with toolchain pins verified before and after. -/
-def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
-    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
-  let _ ← ensureDirs
-  let before ← checkPins toolchainPins "toolchain"
-  let (cmd, fullArgs) := lockedArgv leanBin.toString (#["-j1"] ++ args) timeoutSec
-  let lp := ":".intercalate (leanPath.map (·.toString)).toList
-  let envVars ← buildEnv #[("LEAN_PATH", some lp)]
-  let t0 ← Ffi.nowMs
-  let res ← IO.Process.output {
-    cmd := cmd
-    args := fullArgs
-    cwd := some cwd
-    env := envVars
-  }
-  let t1 ← Ffi.nowMs
-  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
-  let after ← checkPins toolchainPins "toolchain (after)"
-  if before != after then
-    throw <| IO.userError "toolchain pins changed during a Lean invocation"
-  let combined := res.stdout ++ res.stderr
-  if let some lf := logFile then
-    if let some par := lf.parent then IO.FS.createDirAll par
-    IO.FS.writeFile lf combined
-  pure {
-    exitCode := res.exitCode
-    output := combined
-    seconds := dt
-    argv := #[cmd] ++ fullArgs
-  }
-
-/-- Run Lean inside an existing compile lock scope. Caller checks toolchain pins. -/
-def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
-    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
-  let _ ← ensureDirs
-  let cmd := "/usr/bin/timeout"
-  let fullArgs := #[toString timeoutSec, leanBin.toString, "-j1"] ++ args
-  let lp := ":".intercalate (leanPath.map (·.toString)).toList
-  let envVars ← buildEnv #[("LEAN_PATH", some lp)]
-  let t0 ← Ffi.nowMs
-  let res ← IO.Process.output {
-    cmd := cmd
-    args := fullArgs
-    cwd := some cwd
-    env := envVars
-  }
-  let t1 ← Ffi.nowMs
-  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
-  let combined := res.stdout ++ res.stderr
-  if let some lf := logFile then
-    if let some par := lf.parent then IO.FS.createDirAll par
-    IO.FS.writeFile lf combined
-  pure {
-    exitCode := res.exitCode
-    output := combined
-    seconds := dt
-    argv := #[cmd] ++ fullArgs
-  }
-
-structure RunEmResult where
-  exitCode : UInt32
-  stdout : String
-  stderr : String
-  seconds : Float
-  argv : Array String
-  deriving Repr
-
-/-- Run `emcc` / `em++` under both coordination locks with `EMCC_CORES=1`. -/
-def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
-    (timeoutSec : Nat := 3600) : IO RunEmResult := do
-  let _ ← ensureDirs
-  let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
-  let envVars ← buildEnv
-  let t0 ← Ffi.nowMs
-  let res ← IO.Process.output {
-    cmd := cmd
-    args := fullArgs
-    cwd := cwd
-    env := envVars
-  }
-  let t1 ← Ffi.nowMs
-  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
-  pure {
-    exitCode := res.exitCode
-    stdout := res.stdout
-    stderr := res.stderr
-    seconds := dt
-    argv := #[cmd] ++ fullArgs
-  }
-
-/-- Acquire two ordered coordination lock files via `flock` + `timeout` and hold them for the
-    duration of `act`. Ensures the lock-holder subprocess is terminated and reaped on every
-    failure path (`getLine` error, unexpected stdout, `putStrLn` error, or exception in `act`). -/
+/-- Acquire two ordered coordination lock files via `flock` + `timeout` on Linux, or portable
+    ordered `mkdir` lock directories (`pure-compile.lockdir` -> `lean-build.lockdir`) when
+    `flock` is unavailable. Ensures locks are released on every path. -/
 def withCompileLocksUsing {α : Type} (lockPaths : Array String)
     (flockBin : System.FilePath := "/usr/bin/flock")
     (timeoutBin : System.FilePath := "/usr/bin/timeout")
@@ -777,7 +981,8 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
   let hasFlock ← flockBin.pathExists
   let hasTimeout ← timeoutBin.pathExists
   if !hasFlock || !hasTimeout then
-    throw <| IO.userError s!"compiler coordination requires flock ({flockBin}) and timeout ({timeoutBin})"
+    -- Portable mkdir-based lockdirs when flock/timeout are not installed (e.g. macOS).
+    return ← withMkdirCompileLocks lockPaths act
   for lp in lockPaths do
     if let some par := (System.FilePath.mk lp).parent then
       IO.FS.createDirAll par
@@ -823,23 +1028,103 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
 
 /-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
     duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
-    critical section. The holder is `flock -n A flock -n B timeout N sh -c 'echo …; read _'`; it releases
-    when we write a line to its stdin (or when this process exits and the pipe closes). Never call a
-    locked runner (`runEm`/`runLean`) from inside `act`: that would self-deadlock. -/
+    critical section. On hosts without `/usr/bin/flock`, acquires `pure-compile.lockdir` ->
+    `lean-build.lockdir` in the same locks directory. Never call a locked runner (`runEm`/`runLean`)
+    from inside `act`: that would self-deadlock. -/
 def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
   withCompileLocksUsing locks "/usr/bin/flock" "/usr/bin/timeout" act timeoutSec
+
+/-- Run pinned `lean -j1` under both coordination locks with toolchain pins verified before and after. -/
+def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
+    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
+  let _ ← ensureDirs
+  let before ← snapshotActiveLeanPins
+  let lp := ":".intercalate (leanPath.map (·.toString)).toList
+  let envVars ← buildEnv #[("LEAN_PATH", some lp)]
+  let t0 ← Ffi.nowMs
+  let (res, argv) ← do
+    if (← (System.FilePath.mk "/usr/bin/flock").pathExists) && (← (System.FilePath.mk "/usr/bin/timeout").pathExists) then
+      let (cmd, fullArgs) := lockedArgv leanBin.toString (#["-j1"] ++ args) timeoutSec
+      let out ← IO.Process.output { cmd := cmd, args := fullArgs, cwd := some cwd, env := envVars }
+      pure (out, #[cmd] ++ fullArgs)
+    else
+      withCompileLocks (timeoutSec := timeoutSec) do
+        runWithTimeout leanBin.toString (#["-j1"] ++ args) timeoutSec (some cwd) envVars
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  let after ← snapshotActiveLeanPins
+  if before != after then
+    throw <| IO.userError "toolchain pins changed during a Lean invocation"
+  let combined := res.stdout ++ res.stderr
+  if let some lf := logFile then
+    if let some par := lf.parent then IO.FS.createDirAll par
+    IO.FS.writeFile lf combined
+  pure {
+    exitCode := res.exitCode
+    output := combined
+    seconds := dt
+    argv := argv
+  }
+
+/-- Run Lean inside an existing compile lock scope. Caller checks toolchain pins. -/
+def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
+    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
+  let _ ← ensureDirs
+  let lp := ":".intercalate (leanPath.map (·.toString)).toList
+  let envVars ← buildEnv #[("LEAN_PATH", some lp)]
+  let t0 ← Ffi.nowMs
+  let (res, argv) ← runWithTimeout leanBin.toString (#["-j1"] ++ args) timeoutSec (some cwd) envVars
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  let combined := res.stdout ++ res.stderr
+  if let some lf := logFile then
+    if let some par := lf.parent then IO.FS.createDirAll par
+    IO.FS.writeFile lf combined
+  pure {
+    exitCode := res.exitCode
+    output := combined
+    seconds := dt
+    argv := argv
+  }
+
+structure RunEmResult where
+  exitCode : UInt32
+  stdout : String
+  stderr : String
+  seconds : Float
+  argv : Array String
+  deriving Repr
+
+/-- Run `emcc` / `em++` under both coordination locks with `EMCC_CORES=1`. -/
+def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
+    (timeoutSec : Nat := 3600) : IO RunEmResult := do
+  let _ ← ensureDirs
+  let envVars ← buildEnv
+  let t0 ← Ffi.nowMs
+  let (res, argv) ← do
+    if (← (System.FilePath.mk "/usr/bin/flock").pathExists) && (← (System.FilePath.mk "/usr/bin/timeout").pathExists) then
+      let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
+      let out ← IO.Process.output { cmd := cmd, args := fullArgs, cwd := cwd, env := envVars }
+      pure (out, #[cmd] ++ fullArgs)
+    else
+      withCompileLocks (timeoutSec := timeoutSec) do
+        runWithTimeout tool.toString args timeoutSec cwd envVars
+  let t1 ← Ffi.nowMs
+  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  pure {
+    exitCode := res.exitCode
+    stdout := res.stdout
+    stderr := res.stderr
+    seconds := dt
+    argv := argv
+  }
 
 /-- Run `emcc`/`em++` WITHOUT taking the locks; only valid inside `withCompileLocks`. -/
 def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option System.FilePath := none)
     (timeoutSec : Nat := 3600) : IO RunEmResult := do
   let envVars ← buildEnv
   let t0 ← Ffi.nowMs
-  let res ← IO.Process.output {
-    cmd := "/usr/bin/timeout"
-    args := #[toString timeoutSec, tool.toString] ++ args
-    cwd := cwd
-    env := envVars
-  }
+  let (res, _) ← runWithTimeout tool.toString args timeoutSec cwd envVars
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   pure {
@@ -1047,6 +1332,12 @@ structure LockTailwind where
   hosts : Array (String × LockTailwindHost)
   deriving Repr, Inhabited, BEq
 
+structure LockHostPrereqJdk where
+  version : String := "17.0.21.1+2"
+  vendor : String := "Eclipse Temurin"
+  hosts : Array (String × LockHostTarball) := #[]
+  deriving Repr, Inhabited, BEq
+
 structure ReleaseInputsLock where
   schema : String
   leanToolchain : LockLeanToolchain
@@ -1054,6 +1345,7 @@ structure ReleaseInputsLock where
   androidNdk : LockAndroidNdk
   androidSdkPackages : LockAndroidSdkPackages
   tailwind : LockTailwind
+  hostPrereqJdk : Option LockHostPrereqJdk := none
   deriving Repr, Inhabited, BEq
 
 private def parseLockHostTarballMap (ctx : String) (obj : Lean.Json) :
@@ -1183,6 +1475,20 @@ def parseReleaseInputsLock (raw : String) : Except String ReleaseInputsLock := d
       | .error e => throw s!"inputs.tailwind.hosts.{host}.sha256: {e}"
     twHosts := twHosts.push (host, { url, sha256 := sha })
 
+  -- optional host-prereqs.jdk
+  let hostPrereqJdk : Option LockHostPrereqJdk ← match j.getObjVal? "host-prereqs" with
+    | .ok hpObj =>
+      match hpObj.getObjVal? "jdk" with
+      | .ok jdkObj =>
+        let jdkVer := (jdkObj.getObjValAs? String "version").toOption.getD "17.0.21.1+2"
+        let jdkVendor := (jdkObj.getObjValAs? String "vendor").toOption.getD "Eclipse Temurin"
+        let jdkHosts ← match jdkObj.getObjVal? "hosts" with
+          | .ok (.obj kvs) => parseLockHostTarballMap "host-prereqs.jdk.hosts" (Lean.Json.obj kvs)
+          | _ => pure #[]
+        pure (some { version := jdkVer, vendor := jdkVendor, hosts := jdkHosts })
+      | .error _ => pure none
+    | .error _ => pure none
+
   return {
     schema
     leanToolchain := { version := leanVer, commit := leanCommit, hosts := leanHosts }
@@ -1190,7 +1496,19 @@ def parseReleaseInputsLock (raw : String) : Except String ReleaseInputsLock := d
     androidNdk := { version := ndkVer, release := ndkRel, sourcePropertiesSha256 := ndkSrcPropsSha, hosts := ndkHosts }
     androidSdkPackages := sdkPkgs
     tailwind := { version := twVer, hosts := twHosts }
+    hostPrereqJdk
   }
+
+def ReleaseInputsLock.resolveJdkHost (lock : ReleaseInputsLock) (host : String) :
+    Except String (String × LockHostTarball) := do
+  let some jdk := lock.hostPrereqJdk
+    | throw "release-inputs.lock.json: missing host-prereqs.jdk section"
+  let some (_, entry) := jdk.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no host-prereqs.jdk entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: host-prereqs.jdk.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"host-prereqs.jdk.hosts.{host}.sha256" entry.sha256
+  pure (jdk.version, { entry with sha256 := sha })
 
 def ReleaseInputsLock.resolveLeanHost (lock : ReleaseInputsLock) (host : String) :
     Except String LockHostTarball := do

@@ -640,12 +640,13 @@ private def runCmdLogged
     (logRef : IO.Ref (Array Lean.Json))
     (cwd : Option System.FilePath := none)
     (extraEnv : Array (String × Option String) := #[]) : IO String := do
+  let jdkEnv ← Toolchain.jdkEnvOverrides
   let envVars : Array (String × Option String) := #[
     ("TMPDIR", some tmpDir.toString),
     ("TEMP", some tmpDir.toString),
     ("TMP", some tmpDir.toString),
     ("LC_ALL", some "C")
-  ] ++ extraEnv
+  ] ++ jdkEnv ++ extraEnv
   let res ← IO.Process.output {
     cmd := cmd
     args := args
@@ -1528,12 +1529,13 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       javaFiles := javaFiles.push destination
       javaSourceHashes := javaSourceHashes.push (source.toString, .str (← Ffi.sha256File destination.toString))
     let dependencyClasspath := ":".intercalate ((#[androidJar] ++ nativeInputs.jars).map (·.toString)).toList
+    let javacBin := ((← Toolchain.discoverJdkTool "javac").map (·.toString)).getD "javac"
     let javacArgs := #[
       "-Xlint:all,-serial,-options", "-Werror", "--release", "11",
       "-encoding", "UTF-8", "-classpath", dependencyClasspath,
       "-d", classesDir.toString, "-h", jniHeaders.toString
     ] ++ javaFiles.map (·.toString)
-    let _ ← runCmdLogged "javac" javacArgs tmpDir logRef
+    let _ ← runCmdLogged javacBin javacArgs tmpDir logRef
 
     let expectedJni ← expectedRuntimeJniExports jniHeaders
     let mut abiLibs : Array (String × System.FilePath) := #[]
@@ -1620,7 +1622,8 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
           taskDir / "keystore/debug.keystore"
       if !(← ksPath.pathExists) then
         if let some kp := ksPath.parent then IO.FS.createDirAll kp
-        let _ ← runCmdLogged "keytool" #[
+        let keytoolBin := ((← Toolchain.discoverJdkTool "keytool").map (·.toString)).getD "keytool"
+        let _ ← runCmdLogged keytoolBin #[
           "-genkeypair",
           "-keystore", ksPath.toString,
           "-storepass", "android",

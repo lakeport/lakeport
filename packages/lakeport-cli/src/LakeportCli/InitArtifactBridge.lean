@@ -97,13 +97,39 @@ private def environmentIdentity (a : Authority) (tools : List (String × String)
 
 private def run (a : Authority) (name : String) (cmd : System.FilePath)
     (args : Array String) : IO String := do
-  let result ← IO.Process.output {
-    cmd := "/usr/bin/timeout"
-    args := #["180", cmd.toString] ++ args
-    cwd := some a.work
-    env := cleanEnvironment a
-    inheritEnv := false
-  }
+  let timeoutBin := System.FilePath.mk "/usr/bin/timeout"
+  let perlBin := System.FilePath.mk "/usr/bin/perl"
+  let result ←
+    if ← timeoutBin.pathExists then
+      IO.Process.output {
+        cmd := timeoutBin.toString
+        args := #["180", cmd.toString] ++ args
+        cwd := some a.work
+        env := cleanEnvironment a
+        inheritEnv := false
+      }
+    else if ← perlBin.pathExists then
+      let perlScript :=
+        "use POSIX qw(setsid); my $t = shift @ARGV; my $pid = fork(); die $! unless defined $pid; " ++
+        "if ($pid == 0) { setsid(); exec @ARGV; exit 127; } " ++
+        "$SIG{ALRM} = sub { kill -9, $pid; waitpid($pid, 0); exit 124; }; " ++
+        "alarm($t); waitpid($pid, 0); my $st = $?; alarm(0); " ++
+        "exit(($st == -1) ? 127 : (($st & 127) ? 128 + ($st & 127) : ($st >> 8)));"
+      IO.Process.output {
+        cmd := perlBin.toString
+        args := #["-e", perlScript, "--", "180", cmd.toString] ++ args
+        cwd := some a.work
+        env := cleanEnvironment a
+        inheritEnv := false
+      }
+    else
+      IO.Process.output {
+        cmd := cmd.toString
+        args := args
+        cwd := some a.work
+        env := cleanEnvironment a
+        inheritEnv := false
+      }
   IO.FS.writeFile (a.work / (name ++ ".stdout")) result.stdout
   IO.FS.writeFile (a.work / (name ++ ".stderr")) result.stderr
   let argv := Lean.Json.arr ((#[cmd.toString] ++ args).map Lean.Json.str)
@@ -165,7 +191,10 @@ def observe (a : Authority) (producer : Producer) (unitName : String)
       | .wasmO3 => #["-O3", "-DNDEBUG", "-ffp-contract=off", "-fdata-sections",
           "-ffunction-sections", "-fvisibility=hidden", "-fwasm-exceptions", "-w",
           "-I" ++ (a.webRuntime / "build/include").toString, "-DLEAN_EMSCRIPTEN", "-x", "c"]
-    let mut tools := #[compiler, header, System.FilePath.mk "/usr/bin/timeout"]
+    let timeoutWrapper :=
+      if ← (System.FilePath.mk "/usr/bin/timeout").pathExists then System.FilePath.mk "/usr/bin/timeout"
+      else System.FilePath.mk "/usr/bin/perl"
+    let mut tools := #[compiler, header, timeoutWrapper]
     match producer with
     | .linuxAmd64 =>
       let triple ← run a "target" compiler #["-dumpmachine"]

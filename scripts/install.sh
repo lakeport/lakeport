@@ -975,6 +975,14 @@ validate_candidate_inventory_and_smoke() {
     chmod 755 "$_extract_dir/bin/lakeport-init"
   fi
 
+  # Optional bin/zstd helper (bundled on darwin-* where stock tar lacks zstd)
+  if [ -e "$_extract_dir/bin/zstd" ] || [ -L "$_extract_dir/bin/zstd" ]; then
+    if [ ! -f "$_extract_dir/bin/zstd" ] || [ -L "$_extract_dir/bin/zstd" ] || [ ! -s "$_extract_dir/bin/zstd" ]; then
+      die "archive contains invalid bin/zstd entry"
+    fi
+    chmod 755 "$_extract_dir/bin/zstd"
+  fi
+
   # Required lib/ directory (may legitimately be empty depending on target/static linking;
   # actual missing dynamic dependencies are caught by ELF/Mach-O loader checks & smoke tests).
   if [ ! -d "$_extract_dir/lib" ] || [ -L "$_extract_dir/lib" ]; then
@@ -1007,6 +1015,9 @@ validate_candidate_inventory_and_smoke() {
   validate_binary_format "$_extract_dir/bin/lakeport" "$_target" "$_extract_dir"
   if [ -f "$_extract_dir/bin/lakeport-init" ]; then
     validate_binary_format "$_extract_dir/bin/lakeport-init" "$_target" "$_extract_dir"
+  fi
+  if [ -f "$_extract_dir/bin/zstd" ]; then
+    validate_binary_format "$_extract_dir/bin/zstd" "$_target" "$_extract_dir"
   fi
 
   # Candidate smoke verification inside isolated staging BEFORE touching installed prefix.
@@ -1470,7 +1481,7 @@ has_foreign_files_in_bin() {
     [ -e "$_item" ] || [ -L "$_item" ] || continue
     _base="$(basename "$_item")"
     case "$_base" in
-      .|..|lakeport|lakeport-init) ;;
+      .|..|lakeport|lakeport-init|zstd) ;;
       *) return 0 ;;
     esac
   done
@@ -1683,6 +1694,10 @@ main() {
   if [ -f "$STAGING/extract/bin/lakeport-init" ]; then
     cp -p "$STAGING/extract/bin/lakeport-init" "$STAGE_GEN/bin/lakeport-init"
     chmod 755 "$STAGE_GEN/bin/lakeport-init"
+  fi
+  if [ -f "$STAGING/extract/bin/zstd" ]; then
+    cp -p "$STAGING/extract/bin/zstd" "$STAGE_GEN/bin/zstd"
+    chmod 755 "$STAGE_GEN/bin/zstd"
   fi
   for _lf in "$STAGING/extract/lib"/*; do
     [ -f "$_lf" ] || continue

@@ -145,9 +145,34 @@ if [[ "$TARGET" == linux-* ]]; then
     run_clean patchelf --set-rpath '$ORIGIN/../lib' "$STAGE_OUT/bin/lakeport-init"
   fi
 elif [[ "$TARGET" == darwin-* ]]; then
-  if command -v install_name_tool >/dev/null 2>&1; then
-    install_name_tool -add_rpath '@executable_path/../lib' "$STAGE_OUT/bin/lakeport" 2>/dev/null || true
-    install_name_tool -add_rpath '@executable_path/../lib' "$STAGE_OUT/bin/lakeport-init" 2>/dev/null || true
+  # Copy any @rpath/*.dylib dependencies from stage-10 Lean toolchain into STAGE_OUT/lib
+  # and strip build-host toolchain rpaths so installed Mach-O binaries are self-contained.
+  for BIN in "$STAGE_OUT/bin/lakeport" "$STAGE_OUT/bin/lakeport-init"; do
+    if command -v otool >/dev/null 2>&1; then
+      while IFS= read -r dep; do
+        [[ -n "$dep" ]] || continue
+        rel="${dep#@rpath/}"
+        if [[ ! -f "$STAGE_OUT/lib/$rel" ]]; then
+          for cand in "$LEAN_TC/lib/lean/$rel" "$LEAN_TC/lib/$rel"; do
+            if [[ -f "$cand" ]]; then
+              cp -L "$cand" "$STAGE_OUT/lib/$rel"
+              chmod 0644 "$STAGE_OUT/lib/$rel"
+              break
+            fi
+          done
+        fi
+      done < <(otool -L "$BIN" | tail -n +2 | awk '$1 ~ /^@rpath\// {print $1}')
+    fi
+    if command -v install_name_tool >/dev/null 2>&1; then
+      install_name_tool -delete_rpath "$LEAN_TC/lib/lean" "$BIN" 2>/dev/null || true
+      install_name_tool -delete_rpath "$LEAN_TC/lib" "$BIN" 2>/dev/null || true
+      install_name_tool -add_rpath '@executable_path/../lib' "$BIN" 2>/dev/null || true
+    fi
+  done
+  # Bundle verified standalone zstd helper for darwin-* consumers (stock macOS tar lacks zstd).
+  if [[ -n "${HERMETIC_ZSTD:-}" && -x "$HERMETIC_ZSTD" ]]; then
+    cp -L "$HERMETIC_ZSTD" "$STAGE_OUT/bin/zstd"
+    chmod 0755 "$STAGE_OUT/bin/zstd"
   fi
 fi
 

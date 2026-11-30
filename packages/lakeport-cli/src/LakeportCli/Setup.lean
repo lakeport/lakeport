@@ -143,7 +143,9 @@ structure RuntimeBundleContract where
   pinTailwind : String
   capabilities : Array String
   v3Capabilities : Array String := #[]
+  v3DarwinCapabilities : Array String := #["apple-runtime-v1"]
   supportedAndroidAbis : Array String := #["arm64-v8a", "x86_64"]
+  supportedAppleTargets : Array String := #["macos-x86_64", "macos-arm64", "ios-sim-x86_64", "ios-sim-arm64", "ios-arm64"]
   allowedTopLevelDirs : Array String
   allowedTopLevelFiles : Array String
   requiredFiles : Array String
@@ -191,7 +193,9 @@ def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContr
     pinTailwind := ← getStr pinsObj "tailwind"
     capabilities := ← getStrArr j "capabilities"
     v3Capabilities := ← getOptStrArr j "v3_capabilities" #[]
+    v3DarwinCapabilities := ← getOptStrArr j "v3_darwin_capabilities" #["apple-runtime-v1"]
     supportedAndroidAbis := ← getOptStrArr j "supported_android_abis" #["arm64-v8a", "x86_64"]
+    supportedAppleTargets := ← getOptStrArr j "supported_apple_targets" #["macos-x86_64", "macos-arm64", "ios-sim-x86_64", "ios-sim-arm64", "ios-arm64"]
     allowedTopLevelDirs := ← getStrArr j "allowed_top_level_dirs"
     allowedTopLevelFiles := ← getStrArr j "allowed_top_level_files"
     requiredFiles := ← getStrArr j "required_files"
@@ -854,6 +858,7 @@ structure ValidatedBundleManifest where
   libuvSha : String := ""
   cflagsSha : String := ""
   androidAbis : Array String := #[]
+  appleTargets : Array String := #[]
   deriving Repr, Inhabited, BEq
 
 def lookupPair (xs : Array (String × String)) (k : String) : Option String :=
@@ -917,10 +922,15 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     if !pureContains caps reqCap then
       throw s!"runtime bundle missing required capability '{reqCap}'"
   let isV3 := schema == "lakeport.runtime-bundle/3"
+  let isDarwinTarget := pureStartsWith target "darwin-"
   if isV3 then
     for reqCap in contract.v3Capabilities.toList do
       if !pureContains caps reqCap then
         throw s!"runtime bundle v3 missing required capability '{reqCap}'"
+    if isDarwinTarget then
+      for reqCap in contract.v3DarwinCapabilities.toList do
+        if !pureContains caps reqCap then
+          throw s!"runtime bundle v3 ({target}) missing required Apple capability '{reqCap}'"
   let androidAbis : Array String ←
     if isV3 then
       match manifestJson.getObjVal? "android_abis" with
@@ -935,6 +945,22 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
           pure abis.toArray
         | .error _ => throw "manifest.json 'android_abis' must be an array of strings"
       | _ => throw "runtime bundle v3 manifest.json missing string-array field 'android_abis'"
+    else
+      pure #[]
+  let appleTargets : Array String ←
+    if isV3 && isDarwinTarget then
+      match manifestJson.getObjVal? "apple_targets" with
+      | .ok (.arr elems) =>
+        match elems.toList.mapM (·.getStr?) with
+        | .ok slices =>
+          if slices.isEmpty then
+            throw s!"runtime bundle v3 ({target}) manifest.json 'apple_targets' must not be empty"
+          for sl in slices do
+            if !pureContains contract.supportedAppleTargets sl then
+              throw s!"runtime bundle v3 declares unsupported Apple target slice '{sl}'"
+          pure slices.toArray
+        | .error _ => throw "manifest.json 'apple_targets' must be an array of strings"
+      | _ => throw s!"runtime bundle v3 ({target}) manifest.json missing string-array field 'apple_targets'"
     else
       pure #[]
   let filesObj ← match manifestJson.getObjVal? "files" with
@@ -1018,6 +1044,21 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
       ] do
         if (pureSortedLookup manifestSorted rel).isNone then
           throw s!"runtime bundle v3 missing required Android file '{rel}'"
+    if isDarwinTarget then
+      for slice in appleTargets.toList do
+        let sfx := if pureStartsWith slice "ios-" then "ios" else "macos"
+        for rel in #[
+          s!"apple/{slice}/receipt.json",
+          s!"apple/{slice}/libInit_{sfx}.a",
+          s!"apple/{slice}/libleanrt_{sfx}.a",
+          s!"apple/{slice}/libuv.a",
+          s!"apple/{slice}/libStd_{sfx}.a",
+          s!"apple/{slice}/libLakeportFramework_{sfx}.a",
+          s!"apple/{slice}/include/lean/lean.h",
+          s!"apple/{slice}/include/githash.h"
+        ] do
+          if (pureSortedLookup manifestSorted rel).isNone then
+            throw s!"runtime bundle v3 ({target}) missing required Apple file '{rel}'"
 
   -- Verify non-empty required directory prefixes
   for reqPfx in contract.requiredNonEmptyPrefixes.toList do
@@ -1048,6 +1089,7 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     libuvSha := libuvSha
     cflagsSha := cflagsSha
     androidAbis := androidAbis
+    appleTargets := appleTargets
   }
 
 /-! ## Pure Toolchain Config Merging (Preserves Operator Fields & Unrelated SHA-256s) -/
@@ -1536,12 +1578,25 @@ private def verifyWasmArArchive (path : System.FilePath) : IO (Except String (Ar
 
 private structure LockHandle where
   child : Option (IO.Process.Child { stdin := .piped, stdout := .piped, stderr := .piped })
+  lockDirs : Array System.FilePath := #[]
 
 private def acquireFlockNonBlocking (lockPaths : Array System.FilePath) (label : String) :
     IO (Except String LockHandle) := do
   let flockBin := System.FilePath.mk "/usr/bin/flock"
   if !(← flockBin.pathExists) then
-    return .ok { child := none }
+    let acquiredRef ← IO.mkRef (#[] : Array System.FilePath)
+    try
+      for lp in lockPaths do
+        ensureDiskBacked "coordination lock path" lp
+        let ld := Toolchain.lockDirPathFor lp.toString
+        Toolchain.acquireMkdirLockDir ld
+        acquiredRef.modify (·.push ld)
+      return .ok { child := none, lockDirs := ← acquiredRef.get }
+    catch e =>
+      let acquired ← acquiredRef.get
+      for ld in acquired.reverse do
+        Toolchain.releaseMkdirLockDir ld
+      return .error s!"{label} is busy ({e})"
   for lp in lockPaths do
     ensureDiskBacked "coordination lock path" lp
     if let some par := lp.parent then
@@ -1569,6 +1624,8 @@ private def acquireFlockNonBlocking (lockPaths : Array System.FilePath) (label :
     return .error s!"{label} is busy (non-blocking lock held: {lockNames}); wait for the active operation to finish and retry"
 
 private def releaseFlock (h : LockHandle) : IO Unit := do
+  for ld in h.lockDirs.reverse do
+    Toolchain.releaseMkdirLockDir ld
   match h.child with
   | none => pure ()
   | some child =>
@@ -2256,6 +2313,10 @@ private def buildManagedConfigJson (existing : Lean.Json) (runtimeDir : System.F
       ("androidRuntimeDir", .str androidRuntimePath.toString),
       ("androidClosureDir", .str androidRuntimePath.toString)
     ]
+  if !bundle.appleTargets.isEmpty then
+    managedFields := managedFields ++ [
+      ("appleRuntimeDir", .str (runtimeDir / "apple").toString)
+    ]
   if let some ndkDir := tools.androidNdkDir then
     managedFields := managedFields ++ [("androidNdkDir", .str ndkDir)]
   if let some ndkPrebuilt := tools.androidNdkPrebuilt then
@@ -2456,10 +2517,30 @@ private def extractPinnedArchive (archivePath dstDir : System.FilePath) (urlHint
     }
     if out.exitCode == 0 then
       return .ok ()
+    let mut zstdCandidates : Array System.FilePath := #[]
+    if let some binDir := (← IO.appPath).parent then
+      zstdCandidates := zstdCandidates.push (binDir / "zstd")
+    if let some realBin ← (try some <$> IO.FS.realPath (← IO.appPath) catch _ => pure none) then
+      if let some realDir := realBin.parent then
+        let c := realDir / "zstd"
+        if !zstdCandidates.contains c then zstdCandidates := zstdCandidates.push c
+    if let some pZstd ← findInPath "zstd" then
+      if !zstdCandidates.contains pZstd then zstdCandidates := zstdCandidates.push pZstd
+    for extra in #[
+      System.FilePath.mk "/opt/homebrew/bin/zstd",
+      System.FilePath.mk "/usr/local/bin/zstd",
+      Toolchain.cacheHome / "lakeport/host-prereqs/bin/zstd"
+    ] do
+      if !zstdCandidates.contains extra then zstdCandidates := zstdCandidates.push extra
+    let mut zstdBin := "zstd"
+    for cand in zstdCandidates do
+      if ← cand.pathExists then
+        zstdBin := cand.toString
+        break
     let stripFlag := if strip > 0 then s!" --strip-components={strip}" else ""
     let pipeOut ← IO.Process.output {
       cmd := "/bin/sh"
-      args := #["-c", s!"zstd -d -c \"$1\" | tar -xf - -C \"$2\"{stripFlag}", "_", archivePath.toString, dstDir.toString]
+      args := #["-c", s!"\"$3\" -d -c \"$1\" | tar -xf - -C \"$2\"{stripFlag}", "_", archivePath.toString, dstDir.toString, zstdBin]
     }
     if pipeOut.exitCode != 0 then
       return .error s!"tar/zstd extraction failed: {firstLine out.stderr}; {firstLine pipeOut.stderr}"
@@ -3089,11 +3170,143 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
       command := some installCmd
     }, none)
 
-/-! ## Android SDK/NDK Setup & Lock Pin Verification -/
+/-! ## Managed JDK 17 Bootstrap & Android SDK/NDK Setup -/
+
+private def setupJdk (opts : SetupOptions) (platformKey : String) :
+    IO (SetupStepResult × Option System.FilePath) := do
+  if !opts.force then
+    if let some existing ← Toolchain.discoverJdkHome then
+      let javacBin := existing / (if isWindowsPlatform platformKey then "bin/javac.exe" else "bin/javac")
+      let ver := (← runProbe javacBin.toString #["-version"]).getD "detected"
+      return ({
+        id := "setup.android.jdk"
+        target := "android"
+        name := "JDK (17+)"
+        outcome := .cached
+        detail := s!"JDK active ({ver})"
+        path := some existing.toString
+      }, some existing)
+
+  let tcDir := Toolchain.toolchainsDir
+  let dst := tcDir / "jdk-17"
+  let (_, lock) ← match ← Toolchain.loadReleaseInputsLock with
+    | .ok r => pure r
+    | .error e =>
+      return ({
+        id := "setup.android.jdk"
+        target := "android"
+        name := "JDK (17+)"
+        outcome := .failed
+        detail := e
+        path := some dst.toString
+      }, none)
+
+  let (jdkVer, jdkEntry) ← match lock.resolveJdkHost platformKey with
+    | .ok r => pure r
+    | .error e =>
+      return ({
+        id := "setup.android.jdk"
+        target := "android"
+        name := "JDK (17+)"
+        outcome := .failed
+        detail := e
+        path := some dst.toString
+      }, none)
+
+  let installCmd := s!"curl -fsSL \"{jdkEntry.url}\" && verify sha256={jdkEntry.sha256} && extract -> \"{dst}\""
+  if opts.checkOnly || opts.dryRun then
+    return ({
+      id := "setup.android.jdk"
+      target := "android"
+      name := s!"JDK ({jdkVer})"
+      outcome := .wouldInstall
+      detail := s!"Would fetch pinned Temurin JDK {jdkVer} from {jdkEntry.url} (sha256: {jdkEntry.sha256}) into {dst}"
+      path := some dst.toString
+      command := some installCmd
+    }, none)
+
+  try
+    ensureDiskBacked "LAKEPORT_HOME/toolchains" tcDir
+    IO.FS.createDirAll tcDir
+    let tag ← uniqueTag
+    let stageRoot := tcDir / s!".staging-jdk-{tag}"
+    let archiveDst := stageRoot / "jdk-archive"
+    let extractDst := stageRoot / "extracted"
+    IO.FS.createDirAll stageRoot
+    try
+      let (verifiedArchive, _) ← match ← fetchPinnedLockArtifact jdkEntry.url jdkEntry.sha256 archiveDst opts.offline with
+        | .ok r => pure r
+        | .error e =>
+          return ({
+            id := "setup.android.jdk"
+            target := "android"
+            name := s!"JDK ({jdkVer})"
+            outcome := if opts.offline then .needsArtifact else .failed
+            detail := e
+            path := some dst.toString
+            command := some installCmd
+          }, none)
+      match ← extractPinnedArchive verifiedArchive extractDst jdkEntry.url jdkEntry.strip with
+      | .error e =>
+        return ({
+          id := "setup.android.jdk"
+          target := "android"
+          name := s!"JDK ({jdkVer})"
+          outcome := .failed
+          detail := s!"failed to extract JDK {jdkVer} archive: {e}"
+          path := some dst.toString
+          command := some installCmd
+        }, none)
+      | .ok () => pure ()
+      let some extractedHome ← Toolchain.normalizeJdkHomeCandidate extractDst
+        | return ({
+            id := "setup.android.jdk"
+            target := "android"
+            name := s!"JDK ({jdkVer})"
+            outcome := .failed
+            detail := s!"extracted JDK archive missing bin/javac under {extractDst}"
+            path := some dst.toString
+          }, none)
+      let oldBackup := tcDir / s!".jdk-prev-{tag}"
+      let hadOld ← dst.pathExists
+      if hadOld then
+        IO.FS.rename dst oldBackup
+      try
+        IO.FS.rename extractDst dst
+        if hadOld then
+          let _ ← IO.Process.output { cmd := "rm", args := #["-rf", oldBackup.toString] }
+      catch e =>
+        if hadOld && (← oldBackup.pathExists) && !(← dst.pathExists) then
+          try IO.FS.rename oldBackup dst catch _ => pure ()
+        throw e
+      let finalHome := (← Toolchain.normalizeJdkHomeCandidate dst).getD extractedHome
+      return ({
+        id := "setup.android.jdk"
+        target := "android"
+        name := s!"JDK ({jdkVer})"
+        outcome := .installed
+        detail := s!"Installed pinned Temurin JDK {jdkVer} from lock (sha256: {jdkEntry.sha256})"
+        path := some finalHome.toString
+      }, some finalHome)
+    finally
+      if ← stageRoot.pathExists then
+        let _ ← IO.Process.output { cmd := "rm", args := #["-rf", stageRoot.toString] }
+  catch e =>
+    return ({
+      id := "setup.android.jdk"
+      target := "android"
+      name := s!"JDK ({jdkVer})"
+      outcome := .failed
+      detail := s!"{e}"
+      command := some installCmd
+    }, none)
 
 private def setupAndroid (opts : SetupOptions) (platformKey : String) :
     IO (Array SetupStepResult × Option (String × String × Array (String × String))) := do
   let mut steps : Array SetupStepResult := #[]
+  let (jdkStep, jdkHomeOpt) ← setupJdk opts platformKey
+  steps := steps.push jdkStep
+
   let sdkOpt ← Toolchain.discoverAndroidSdk
   let some sdkDir := sdkOpt | do
     steps := steps.push {
@@ -3195,10 +3408,21 @@ private def setupAndroid (opts : SetupOptions) (platformKey : String) :
         return (steps, none)
       if !opts.jsonOut then
         IO.println s!"  [PLAN]      Installing Android SDK packages: {planCmd}"
+      let mut sdkEnv : Array (String × Option String) := #[
+        ("ANDROID_HOME", some sdkDir.toString),
+        ("ANDROID_SDK_ROOT", some sdkDir.toString)
+      ]
+      if let some jh := jdkHomeOpt then
+        let curPath := (← IO.getEnv "PATH").getD "/usr/local/bin:/usr/bin:/bin"
+        let sep := if isWindowsPlatform platformKey then ";" else ":"
+        sdkEnv := sdkEnv ++ #[
+          ("JAVA_HOME", some jh.toString),
+          ("PATH", some ((jh / "bin").toString ++ sep ++ curPath))
+        ]
       let out ← IO.Process.output {
         cmd := sdkMgr.toString
         args := #[s!"--sdk_root={sdkDir}"] ++ missingPkgs
-        env := #[("ANDROID_HOME", some sdkDir.toString), ("ANDROID_SDK_ROOT", some sdkDir.toString)]
+        env := sdkEnv
       }
       if out.exitCode != 0 then
         steps := steps.push {

@@ -107,15 +107,16 @@ EMCMAKE_CMD=("$EM_BIN/emcmake")
 if _hermetic_is_win32; then
   EMCMAKE_CMD=("$HERMETIC_PYTHON" "$(_hermetic_to_native_path "$EM_BIN/emcmake.py")")
 fi
+LIBUV_SRC_NATIVE="$(_hermetic_to_native_path "$LIBUV_SRC")"
 with_compile_locks run_clean \
   EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES="$JOBS" \
   "${EMCMAKE_CMD[@]}" "${HERMETIC_CMAKE:-/usr/bin/cmake}" "${CMAKE_GEN_ARGS[@]}" \
-    -S "$(_hermetic_to_native_path "$LIBUV_SRC")" -B "$(_hermetic_to_native_path "$LIBUV_BLD")" \
+    -S "$LIBUV_SRC_NATIVE" -B "$(_hermetic_to_native_path "$LIBUV_BLD")" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DLIBUV_BUILD_TESTS=OFF \
     -DLIBUV_BUILD_SHARED=OFF \
-    -DCMAKE_C_FLAGS="-fwasm-exceptions"
+    -DCMAKE_C_FLAGS="-fwasm-exceptions -ffile-prefix-map=$LIBUV_SRC_NATIVE=/lakeport-src/libuv -fmacro-prefix-map=$LIBUV_SRC_NATIVE=/lakeport-src/libuv"
 with_compile_locks run_clean \
   EM_CONFIG="$EM_CFG_NATIVE" EM_CACHE="$EM_CACHE_NATIVE" EM_TMPDIR="$EM_TMP_NATIVE" EMCC_CORES=1 \
   "${HERMETIC_CMAKE:-/usr/bin/cmake}" --build "$(_hermetic_to_native_path "$LIBUV_BLD")" -j "$JOBS"
@@ -155,6 +156,14 @@ if not srcs:
     raise SystemExit("20-webrt: empty RUNTIME_OBJS")
 
 cxxflags = shlex.split('-std=c++20 -O3 -DNDEBUG -D LEAN_EMSCRIPTEN -DLEAN_EXPORTING -DLEAN_BUILD_TYPE="Release" -fwasm-exceptions -ffp-contract=off -D__CLANG__ -Wno-unused-parameter -Wno-deprecated')
+cxxflags += [
+    f"-ffile-prefix-map={src_dir}=/lakeport-src/lean4",
+    f"-fmacro-prefix-map={src_dir}=/lakeport-src/lean4",
+    f"-ffile-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-fmacro-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-ffile-prefix-map={uv_inc}=/lakeport-src/libuv/include",
+    f"-fmacro-prefix-map={uv_inc}=/lakeport-src/libuv/include",
+]
 incs = [f"-I{inc_dir}", f"-I{src_dir}", f"-I{src_dir / 'include'}", f"-I{uv_inc}"]
 
 def build_one(rel: str) -> pathlib.Path:
@@ -213,6 +222,10 @@ cflags = [
     "-O3", "-DNDEBUG", "-ffp-contract=off", "-fdata-sections",
     "-ffunction-sections", "-fvisibility=hidden", "-fwasm-exceptions",
     "-w", f"-I{inc_dir}",
+    f"-ffile-prefix-map={c_dir}=/lakeport-src/init-c",
+    f"-fmacro-prefix-map={c_dir}=/lakeport-src/init-c",
+    f"-ffile-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-fmacro-prefix-map={inc_dir}=/lakeport-src/include",
 ]
 
 def emit_and_compile(rel: str) -> pathlib.Path:
@@ -290,6 +303,10 @@ cflags = [
     "-O3", "-DNDEBUG", "-DLEAN_EMSCRIPTEN", "-ffp-contract=off",
     "-fdata-sections", "-ffunction-sections", "-fvisibility=hidden",
     "-fwasm-exceptions", "-w", f"-I{inc_dir}",
+    f"-ffile-prefix-map={w32_dir}=/lakeport-src/std-w32",
+    f"-fmacro-prefix-map={w32_dir}=/lakeport-src/std-w32",
+    f"-ffile-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-fmacro-prefix-map={inc_dir}=/lakeport-src/include",
 ]
 
 def compile_one(c_rel: str) -> pathlib.Path:

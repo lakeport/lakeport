@@ -1,4 +1,5 @@
 import LakeportCli.ApkPackager
+import LakeportCli.IosPackager
 import LakeportCli.NativeInputs
 import LakeportCli.LpCss
 import Lean.Data.Json
@@ -28,6 +29,8 @@ structure DesktopBuildSpec where
   release : Bool := false
   distribute : Bool := false
   signingIdentity : Option String := none
+  provisioningProfile : Option System.FilePath := none
+  teamId : Option String := none
   linuxSigner : Option String := none
   windowsCertificate : Option String := none
   devModule : Bool := false
@@ -389,7 +392,11 @@ def renderMacosBuildScript
     (xcframeworks : Array NativeDeps.AppleResolver.StagedXcframework := #[])
     (hasSwiftPm : Bool := false)
     (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax)
-    (signingIdentity : Option String := none) : String :=
+    (signingIdentity : Option String := none)
+    (appleRuntimeDir : Option String := none)
+    (usePrebuiltFramework : Bool := false)
+    (hasProvisioningProfile : Bool := false)
+    (teamId : Option String := none) : String :=
   let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let cOpt := NativeOpt.nativeOptFlag release
   let swiftOpt := NativeOpt.appleSwiftOptFlags release
@@ -399,7 +406,19 @@ def renderMacosBuildScript
   let signFlags := match signingIdentity with
     | some id => s!"--options runtime --sign {shellSingleQuote id}"
     | none => "--sign -"
+  let appleRtStr := appleRuntimeDir.getD ""
+  let teamIdStr := teamId.getD ""
   let (xcfCompileFlags, xcfLinkFlags, xcfEmbedLines) := renderMacXcframeworkSwiftFlags xcframeworks signingIdentity
+  let fwBuildLines : List String :=
+    if usePrebuiltFramework then [
+      "# 3. Use verified prebuilt framework archive from runtime bundle",
+      "FW_ARCHIVE=\"$RT_DIR/libLakeportFramework_macos.a\"",
+      "if [ ! -f \"$FW_ARCHIVE\" ]; then",
+      "  echo \"missing prebuilt macOS framework archive: $FW_ARCHIVE\" >&2",
+      "  exit 1",
+      "fi"
+    ] else
+      NativeOpt.appleFwCacheShellLines "$WORK" cOpt "" boundedWorkers
   let spmBuildBlock : List String :=
     if !hasSwiftPm then []
     else [
@@ -438,6 +457,9 @@ def renderMacosBuildScript
     s!"GEN_ROOT_INIT=\"{genRootInit}\"",
     s!"SWIFT_OPT=\"{swiftOpt}\"",
     s!"RELEASE_STRIP=\"{releaseStrip}\"",
+    s!"APPLE_RUNTIME_DIR=\"{appleRtStr}\"",
+    s!"DEVELOPMENT_TEAM=\"{teamIdStr}\"",
+    "export DEVELOPMENT_TEAM",
     "SPM_BIN=\"\"",
     "",
     "mkdir -p \"$RDIR/tmp\"",
@@ -452,7 +474,12 @@ def renderMacosBuildScript
     "",
     "find_rt_dir() {",
     "  _arch=\"$1\"",
-    "  for _base in \"/Users/Shared/lakeport-macos-runtime/$_arch\" \"$HOME/lakeport-macos-runtime/$_arch\"; do",
+    "  _bundle_slice=\"\"",
+    "  if [ -n \"$APPLE_RUNTIME_DIR\" ]; then",
+    "    _bundle_slice=\"$APPLE_RUNTIME_DIR/macos-${_arch}\"",
+    "  fi",
+    "  for _base in \"$_bundle_slice\" \"/Users/Shared/lakeport-macos-runtime/$_arch\" \"$HOME/lakeport-macos-runtime/$_arch\"; do",
+    "    [ -n \"$_base\" ] || continue",
     "    if [ -d \"$_base\" ]; then",
     "      if [ -f \"$_base/libInit_macos.a\" ] || [ -f \"$_base/libInit.a\" ]; then",
     "        if [ -f \"$_base/libStd_macos.a\" ] || [ -f \"$_base/libStd.a\" ]; then",
@@ -478,7 +505,7 @@ def renderMacosBuildScript
     "elif RT_DIR=$(find_rt_dir arm64 2>/dev/null); then",
     "  ARCH=\"arm64\"",
     "else",
-    "  echo \"missing Lakeport macOS Lean runtime archives under ~/lakeport-macos-runtime/$HOST_ARCH\" >&2",
+    "  echo \"missing Lakeport macOS Lean runtime archives for macos-$HOST_ARCH; install a darwin runtime bundle or configure LAKEPORT_APPLE_RUNTIME_DIR\" >&2",
     "  exit 1",
     "fi",
     "TARGET=\"${ARCH}-apple-macos${MIN_MACOS}\"",
@@ -544,7 +571,7 @@ def renderMacosBuildScript
     "  CIDX=$((CIDX + 1))",
     "done",
     ""
-  ] ++ NativeOpt.appleFwCacheShellLines "$WORK" cOpt "" boundedWorkers ++ [
+  ] ++ fwBuildLines ++ [
     "",
     "# 4. Compile generated application Lean C files in parallel",
     "GEN_LIST=\"$WORK/gen_sources.txt\"",
@@ -665,7 +692,13 @@ def renderMacosBuildScript
     "if [ -d \"$RDIR/assets\" ]; then",
     "  cp -R \"$RDIR/assets\" \"$OUT_APP/Contents/Resources/assets\"",
     "fi"
-  ] ++ xcfEmbedLines.toList ++ [
+  ] ++ xcfEmbedLines.toList ++ (if hasProvisioningProfile then [
+    "if [ ! -f \"$RDIR/embedded.provisionprofile\" ]; then",
+    "  echo \"missing staged embedded.provisionprofile for macOS build\" >&2",
+    "  exit 1",
+    "fi",
+    "cp \"$RDIR/embedded.provisionprofile\" \"$OUT_APP/Contents/embedded.provisionprofile\""
+  ] else []) ++ [
     "",
     "plutil -lint \"$OUT_APP/Contents/Info.plist\" >/dev/null",
     "if [ -f \"$RDIR/assets/lakeport-signing.entitlements\" ]; then",
@@ -677,25 +710,32 @@ def renderMacosBuildScript
     ""
   ])
 
-/-- Fail-closed distribution signing validator for macOS `--distribute` builds.
-    Refuses ad-hoc `codesign --sign -` and requires a real signing identity. -/
+/-- Fail-closed signing validator for macOS `--release` and `--distribute` builds.
+    Refuses ad-hoc `codesign --sign -` and requires a real signing identity.
+    Dev builds (without `--release`/`--distribute`) may ad-hoc sign. -/
 def validateMacosDistribution (spec : DesktopBuildSpec) : IO (Option String) := do
-  if !spec.distribute then
+  let idOpt := spec.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty)
+  let profileOpt := spec.provisioningProfile.filter (fun p => !(strTrim p.toString).isEmpty)
+  if let some p := profileOpt then
+    if !(← p.pathExists) then
+      throw <| IO.userError s!"macOS provisioning profile does not exist: {p}"
+  if !spec.release && !spec.distribute then
     return none
   if spec.devModule then
-    throw <| IO.userError "macOS --distribute cannot be combined with development hot-reload modules"
-  let idOpt := spec.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty)
+    throw <| IO.userError "macOS --release/--distribute cannot be combined with development hot-reload modules"
+  let modeLabel := if spec.distribute then "--distribute" else "--release"
   let some identity := idOpt
     | throw <| IO.userError (
-        "macOS --distribute requires a verified Developer ID / Apple Distribution signing identity " ++
-        "(set LAKEPORT_MACOS_SIGNING_IDENTITY or lakeport.json distribution.macos.signingIdentity); " ++
+        s!"macOS {modeLabel} requires a verified Developer ID / Apple Distribution signing identity " ++
+        "(pass --signing-identity, configure [macos.signing] in lakefile.toml, " ++
+        "set LAKEPORT_MACOS_SIGNING_IDENTITY, or set lakeport.json distribution.macos.signingIdentity); " ++
         "refusing silent fallback to ad-hoc codesign --sign -. " ++
-        "Use --release without --distribute for optimized local ad-hoc builds.")
+        "Omit --release/--distribute for local ad-hoc dev builds.")
   if identity == "-" then
     throw <| IO.userError (
-      "macOS --distribute refuses ad-hoc signing identity '-'; " ++
+      s!"macOS {modeLabel} refuses ad-hoc signing identity '-'; " ++
       "provide a real Developer ID / Apple Distribution signing identity. " ++
-      "Use --release without --distribute for local ad-hoc builds.")
+      "Omit --release/--distribute for local ad-hoc dev builds.")
   return some identity
 
 /-- Fail-closed validator for macOS `--package` formats (`app` vs `dmg`).
@@ -826,12 +866,40 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
 
     let (genRootInit, stagedAppNames) ← stageMacGeneratedC (stageDir / "gen-c") spec.generatedCDir spec.rootSymbol
 
-    -- Stage verified framework Lean C closure (never link stale prebuilt framework archives)
-    let (fwFiles, fwInfo) ← ApkPackager.frameworkSources
-    for fwSrc in fwFiles do
-      let baseName := fwSrc.fileName.getD "framework.c"
-      if !stagedAppNames.contains baseName then
-        Toolchain.copyFileVerified fwSrc (stageDir / "framework-c" / baseName)
+    let remoteOpt := ((← IO.getEnv "LAKEPORT_APPLE_REMOTE").map strTrim).filter (!·.isEmpty)
+    let isLocalDarwin := (← Toolchain.detectHostOsKey) == "darwin" && remoteOpt.isNone
+    let appleRuntimeRoot? ← Toolchain.resolveAppleRuntimeRoot
+    let hostArchKey ← Toolchain.detectHostArchKey
+    let preferredArch := if hostArchKey == "arm64" then "arm64" else "x86_64"
+
+    let mut usePrebuiltFramework := false
+    let mut verifiedAppleSliceJson : Lean.Json := .null
+    if isLocalDarwin then
+      if let some appleRoot := appleRuntimeRoot? then
+        let sliceName := s!"macos-{preferredArch}"
+        let fallbackSlice := if preferredArch == "arm64" then "macos-x86_64" else "macos-arm64"
+        let chosenSlice ← if ← (appleRoot / sliceName / "receipt.json").pathExists then pure sliceName
+          else if ← (appleRoot / fallbackSlice / "receipt.json").pathExists then pure fallbackSlice
+          else pure sliceName
+        let (_, hasFw, sliceJson) ← IosPackager.verifyAppleRuntimeSlice appleRoot chosenSlice "macos"
+        usePrebuiltFramework := hasFw
+        verifiedAppleSliceJson := sliceJson
+
+    let fwInfo : Lean.Json ←
+      if usePrebuiltFramework then
+        pure (Lean.Json.mkObj [
+          ("mode", .str "prebuilt-bundle-apple-framework"),
+          ("apple_runtime_dir", .str (appleRuntimeRoot?.map (·.toString) |>.getD "")),
+          ("slice", verifiedAppleSliceJson)
+        ])
+      else do
+        -- Stage verified framework Lean C closure (developer mode without prebuilt framework archive)
+        let (fwFiles, info) ← ApkPackager.frameworkSources
+        for fwSrc in fwFiles do
+          let baseName := fwSrc.fileName.getD "framework.c"
+          if !stagedAppNames.contains baseName then
+            Toolchain.copyFileVerified fwSrc (stageDir / "framework-c" / baseName)
+        pure info
 
     let pluginDir := stageDir / "plugins-swift"
     let mut registerLines : Array String := #[]
@@ -897,29 +965,52 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
     let (appleBudget, _) ← match ← WasmCache.resolveCommonWorkerBudgetEnv with
       | .ok r => pure r
       | .error err => throw <| IO.userError err
-    let some remote ← IO.getEnv "LAKEPORT_APPLE_REMOTE"
-      | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging"
-    if (strTrim remote).isEmpty then throw <| IO.userError "LAKEPORT_APPLE_REMOTE must not be empty"
-    let remoteHome ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "pwd"] tmp
-    let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/macos-build-{execName}-{nowVal}"
-    let scriptText := renderMacosBuildScript remoteDir execName minMacos genRootInit effRelease hasPlugins
-      (renderAppleFrameworkFlags frameworks) (renderAppleLibFlags appleNative.extraLibraries)
-      appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers verifiedIdentity?
-    IO.FS.writeFile (stageDir / "build_macos_app.sh") scriptText
+    let hasProf := spec.provisioningProfile.isSome
+    if let some profPath := spec.provisioningProfile then
+      Toolchain.copyFileVerified profPath (stageDir / "embedded.provisionprofile")
+    let effIdentity := verifiedIdentity?.orElse fun _ =>
+      spec.signingIdentity.map strTrim |>.filter (!·.isEmpty)
+    let appleRtDirStr := appleRuntimeRoot?.map (·.toString)
+    let execMode : String := if isLocalDarwin then "local-darwin" else "remote-ssh"
+    let mut stageLocation : String := stageDir.toString
+    let metaLocal := if isLocalDarwin then (stageDir / "out-meta") else (work / "out-meta")
 
-    let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmp
-    let _ ← runCmdChecked "rsync" #["-az", "--delete", stageDir.toString ++ "/", s!"{remote}:{remoteDir}/"] tmp
-    let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "/bin/sh", "-eu", s!"{remoteDir}/build_macos_app.sh"] tmp
+    if isLocalDarwin then
+      let scriptText := renderMacosBuildScript stageDir.toString execName minMacos genRootInit effRelease hasPlugins
+        (renderAppleFrameworkFlags frameworks) (renderAppleLibFlags appleNative.extraLibraries)
+        appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers effIdentity
+        appleRtDirStr usePrebuiltFramework hasProf spec.teamId
+      IO.FS.writeFile (stageDir / "build_macos_app.sh") scriptText
+      let _ ← runCmdChecked "/bin/sh" #["-eu", (stageDir / "build_macos_app.sh").toString] tmp
+      if let some par := spec.outPath.parent then IO.FS.createDirAll par
+      if ← spec.outPath.pathExists then
+        let _ ← runCmdChecked "rm" #["-rf", spec.outPath.toString] tmp
+      let builtApp := stageDir / "out" / s!"{execName}.app"
+      let _ ← runCmdChecked "cp" #["-R", builtApp.toString, spec.outPath.toString] tmp
+    else
+      let some remote := remoteOpt
+        | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging on non-Darwin hosts"
+      let remoteHome ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "pwd"] tmp
+      let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/macos-build-{execName}-{nowVal}"
+      stageLocation := remoteDir
+      let scriptText := renderMacosBuildScript remoteDir execName minMacos genRootInit effRelease hasPlugins
+        (renderAppleFrameworkFlags frameworks) (renderAppleLibFlags appleNative.extraLibraries)
+        appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers effIdentity
+        appleRtDirStr false hasProf spec.teamId
+      IO.FS.writeFile (stageDir / "build_macos_app.sh") scriptText
 
-    if let some par := spec.outPath.parent then IO.FS.createDirAll par
-    if ← spec.outPath.pathExists then
-      let _ ← runCmdChecked "rm" #["-rf", spec.outPath.toString] tmp
-    IO.FS.createDirAll spec.outPath
-    let metaLocal := work / "out-meta"
-    IO.FS.createDirAll metaLocal
+      let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmp
+      let _ ← runCmdChecked "rsync" #["-az", "--delete", stageDir.toString ++ "/", s!"{remote}:{remoteDir}/"] tmp
+      let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "/bin/sh", "-eu", s!"{remoteDir}/build_macos_app.sh"] tmp
 
-    let _ ← runCmdChecked "rsync" #["-az", "--delete", s!"{remote}:{remoteDir}/out/{execName}.app/", spec.outPath.toString ++ "/"] tmp
-    let _ ← runCmdChecked "rsync" #["-az", s!"{remote}:{remoteDir}/out-meta/", metaLocal.toString ++ "/"] tmp
+      if let some par := spec.outPath.parent then IO.FS.createDirAll par
+      if ← spec.outPath.pathExists then
+        let _ ← runCmdChecked "rm" #["-rf", spec.outPath.toString] tmp
+      IO.FS.createDirAll spec.outPath
+      IO.FS.createDirAll metaLocal
+
+      let _ ← runCmdChecked "rsync" #["-az", "--delete", s!"{remote}:{remoteDir}/out/{execName}.app/", spec.outPath.toString ++ "/"] tmp
+      let _ ← runCmdChecked "rsync" #["-az", s!"{remote}:{remoteDir}/out-meta/", metaLocal.toString ++ "/"] tmp
 
     -- If SwiftPM produced Package.resolved on macos-vm, pin exact git commit revisions in lakeport.native.lock
     let mut finalLockDigest := appleNative.lockfileDigest
@@ -976,7 +1067,10 @@ def packageMacos (spec : DesktopBuildSpec) : IO Lean.Json := do
       ("native_lockfile_digest", match finalLockDigest with | some d => .str d | none => .null),
       ("privacy_manifest", .bool appleNative.hasPrivacyManifest),
       ("entitlements_signed", .bool appleNative.hasEntitlements),
-      ("remote_stage", .str remoteDir),
+      ("execution_mode", .str execMode),
+      ("remote_stage", .str stageLocation),
+      ("apple_runtime_dir", match appleRtDirStr with | some d => .str d | none => .null),
+      ("team_id", match spec.teamId with | some t => .str t | none => .null),
       ("app_path", .str spec.outPath.toString),
       ("executable", .str finalBin.toString),
       ("executable_name", .str execName),

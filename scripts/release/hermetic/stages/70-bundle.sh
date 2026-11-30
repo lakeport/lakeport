@@ -56,6 +56,11 @@ if ANDROID_OUT_TRY="$(stage_out_of 30-android-runtime 2>/dev/null)"; then
   ANDROID_OUT="$ANDROID_OUT_TRY"
 fi
 
+APPLE_OUT=""
+if APPLE_OUT_TRY="$(stage_out_of 35-apple-runtime 2>/dev/null)"; then
+  APPLE_OUT="$APPLE_OUT_TRY"
+fi
+
 STAGE_INPUTS=(
   "$WORK/stages/20-webrt/receipt.json"
   "$WORK/stages/50-closure/receipt.json"
@@ -68,6 +73,9 @@ if [[ -n "$CLI_OUT" ]]; then
 fi
 if [[ -n "$ANDROID_OUT" && -f "$WORK/stages/30-android-runtime/receipt.json" ]]; then
   STAGE_INPUTS+=("$WORK/stages/30-android-runtime/receipt.json")
+fi
+if [[ -n "$APPLE_OUT" && -f "$WORK/stages/35-apple-runtime/receipt.json" ]]; then
+  STAGE_INPUTS+=("$WORK/stages/35-apple-runtime/receipt.json")
 fi
 LOCK_FILE="${LAKEPORT_INPUT_LOCK:-$HERMETIC_ROOT/packages/lakeport-cli/release-inputs.lock.json}"
 if [[ -f "$LOCK_FILE" ]]; then
@@ -127,6 +135,12 @@ if [[ -n "$ANDROID_OUT" && -d "$ANDROID_OUT/android" ]]; then
 fi
 if [[ -d "$CLOSURE_OUT/android" ]]; then
   BUNDLE_ARGS+=(--android-framework-dir "$CLOSURE_OUT/android")
+fi
+if [[ -n "$APPLE_OUT" && -d "$APPLE_OUT/apple" ]]; then
+  BUNDLE_ARGS+=(--apple-runtime-dir "$APPLE_OUT/apple")
+fi
+if [[ -d "$CLOSURE_OUT/apple" ]]; then
+  BUNDLE_ARGS+=(--apple-framework-dir "$CLOSURE_OUT/apple")
 fi
 if [[ "$EMIT_LATEST_ALIAS" == "1" ]]; then
   BUNDLE_ARGS+=(--emit-latest-alias)

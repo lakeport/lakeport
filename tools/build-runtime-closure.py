@@ -4,7 +4,7 @@
 Outputs a hash-bound receipt, native/Wasm archives, and fresh oleans. A failed
 compilation leaves no accepted receipt. Use --root to build an independent subset.
 """
-import argparse, hashlib, json, os, pathlib, re, shlex, shutil, subprocess, fcntl
+import argparse, hashlib, json, os, pathlib, re, shlex, shutil, subprocess, sys, time
 P = pathlib.Path
 p = argparse.ArgumentParser(__doc__)
 p.add_argument('--config', default=os.environ.get('LAKEPORT_TOOLCHAIN_CONFIG', str(P(__file__).resolve().parents[1]/'.lakeport/toolchain.json')))
@@ -31,10 +31,79 @@ else:
 
 def sha(p): return hashlib.sha256(P(p).read_bytes()).hexdigest()
 
+def _pid_alive(pid):
+    if pid <= 0: return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+def _lockdir_for(lp):
+    s = str(lp)
+    return P(s[:-5] + '.lockdir') if s.endswith('.lock') else P(s + '.lockdir')
+
+def _acquire_lockdir(ld):
+    ld.parent.mkdir(parents=True, exist_ok=True)
+    mypid = os.getpid()
+    while True:
+        try:
+            os.mkdir(ld)
+            tmp = ld / f'.pid.{mypid}.tmp'
+            tmp.write_text(f'{mypid}\n', encoding='utf-8')
+            os.replace(tmp, ld / 'pid')
+            return
+        except FileExistsError:
+            pid_file = ld / 'pid'
+            holder = None
+            for _ in range(5):
+                if pid_file.is_file():
+                    raw = pid_file.read_text(encoding='utf-8').strip()
+                    if raw.isdigit():
+                        holder = int(raw)
+                        break
+                time.sleep(0.02)
+            if holder is not None and not _pid_alive(holder):
+                rec = P(str(ld) + '.recover')
+                try:
+                    os.mkdir(rec)
+                    try:
+                        raw2 = pid_file.read_text(encoding='utf-8').strip() if pid_file.is_file() else ''
+                        if raw2.isdigit() and int(raw2) == holder and not _pid_alive(holder):
+                            shutil.rmtree(ld, ignore_errors=True)
+                    finally:
+                        shutil.rmtree(rec, ignore_errors=True)
+                    continue
+                except FileExistsError:
+                    pass
+            time.sleep(0.1)
+
+def _release_lockdir(ld):
+    try:
+        pid_file = ld / 'pid'
+        if not pid_file.is_file() or pid_file.read_text(encoding='utf-8').strip() == str(os.getpid()):
+            shutil.rmtree(ld, ignore_errors=True)
+    except OSError:
+        pass
+
 def run(cmd, **kw):
     print(shlex.join(map(str, cmd)), flush=True)
-    subprocess.run(['/usr/bin/flock', str(locks[0]), '/usr/bin/flock', str(locks[1]), *map(str, cmd)],
-                   check=True, **kw)
+    if os.path.exists('/usr/bin/flock'):
+        subprocess.run(['/usr/bin/flock', str(locks[0]), '/usr/bin/flock', str(locks[1]), *map(str, cmd)],
+                       check=True, **kw)
+    else:
+        ld0, ld1 = _lockdir_for(locks[0]), _lockdir_for(locks[1])
+        _acquire_lockdir(ld0)
+        try:
+            _acquire_lockdir(ld1)
+            try:
+                subprocess.run(list(map(str, cmd)), check=True, **kw)
+            finally:
+                _release_lockdir(ld1)
+        finally:
+            _release_lockdir(ld0)
 
 # Only direct package sources and src/ are eligible; exclude receipts and caches.
 mods = {}
@@ -132,7 +201,8 @@ previous_rows = {r['module']:r for r in previous.get('modules',[])}
 if receipt.exists(): receipt.unlink()
 runner=out/'Lower.lean'; runner.write_text('import LakeportCli.WasmNatLit\ndef main (args : List String) : IO Unit := do\n  match args with\n  | [i, o] => let _ ← LakeportCli.WasmNatLit.lowerFile i o; pure ()\n  | _ => throw (IO.userError "input output required")\n')
 flags=shlex.split((P(cfg['webrtDir'])/'build/init/cflags.txt').read_text().replace('/dev/shm/lakeport-web-runtime',cfg['webrtDir']))
-tool_inputs = [tc/'bin/lean', tc/'lib/lean/libleanshared.so', em/'emcc', em/'emar', em.parent/'bin/clang', P(shutil.which('cc')), P(a.cli_olean)/'LakeportCli/WasmNatLit.olean', repo/'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
+lean_shared = tc/'lib/lean/libleanshared.dylib' if sys.platform == 'darwin' else tc/'lib/lean/libleanshared.so'
+tool_inputs = [tc/'bin/lean', lean_shared, em/'emcc', em/'emar', em.parent/'bin/clang', P(shutil.which('cc')), P(a.cli_olean)/'LakeportCli/WasmNatLit.olean', repo/'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
 tool_inputs += [P(cfg['webrtDir'])/'build/init/cflags.txt']
 for include in (tc/'include', P(cfg['webrtDir'])/'build/include'):
     tool_inputs += sorted(f for f in include.rglob('*') if f.is_file())
@@ -173,7 +243,10 @@ wasm=out/'archives/libComponentEntry2Closure.a'; native=out/'archives/libCompone
 for archive in (wasm,native):
     if archive.exists(): archive.unlink()
 run([em/'emar','rcsD',wasm,*[out/'obj'/(m+'.o') for m in order]])
-run(['ar','rcsD',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
+if sys.platform == 'darwin':
+    run(['libtool','-static','-D','-o',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
+else:
+    run(['ar','rcsD',native,*[out/'native/obj/plain'/(m+'.o') for m in order]])
 old_arch_cfg = cfg.get('closureArchive')
 old_archive = dict(path=old_arch_cfg, sha256=sha(old_arch_cfg)) if old_arch_cfg and P(old_arch_cfg).is_file() else None
 receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1',roots=roots,modules=rows,lean_imports=[],tools_sha256=tool_hashes,upstream_olean_sha256=upstream,old_archive=old_archive,archives={str(f):sha(f) for f in (wasm,native)},builder_sha256=sha(__file__),proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates',trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'),indent=2)+'\n')
