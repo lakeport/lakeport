@@ -1,6 +1,6 @@
 # Compile-lock fairness: proposal (DRAFT, needs every lock owner's agreement)
 
-Status: draft, 2026-11-30. **WS1 agreed** (additions 5–8). **Edit-loop thread agrees in principle** (changes 9–12 folded in; it confirms dev serve/HMR does not rely on `flock -n` failing fast). Russell pending. Authors: the agent-DX thread (WS2–WS4) and the release thread (WS1). Per AGENTS.md, the
+Status: draft, 2026-11-30. **WS1 agreed** (additions 5–8). **Edit-loop thread (dev serve/HMR owner) agrees without qualification** (changes 9–12 folded in; dev serve/HMR does not rely on `flock -n` failing fast). These are policy agreements; none of the rollout tests exist yet. **Russell sign-off pending.** Authors: the agent-DX thread (WS2–WS4) and the release thread (WS1). Per AGENTS.md, the
 zero-byte compile locks stay coordination-only until all owners agree on a replacement. This draft changes **wait
 policy only**. It keeps lock identity: the same two files, `~/.cache/lakeport/locks/{pure-compile,lean-build}.lock`, in
 the same order.
