@@ -304,18 +304,18 @@ rm -rf "$STD_C_DIR" "$STD_W32_DIR" "$STD_OBJ_DIR" "$EM_CACHE_DIR"
 
 # 6. Verify all 4 Wasm archives contain strictly valid Wasm v1 object members
 "$HERMETIC_PYTHON" -I - \
-  "$LIBUV_OUT/libuv.a:31" \
-  "$LEANRT_OUT/libleanrt.a:34" \
-  "$INIT_OUT/libInit.a:653" \
-  "$STD_OUT/libStd.a:494" <<'PY'
+  "$(_hermetic_to_native_path "$LIBUV_OUT/libuv.a")" 31 \
+  "$(_hermetic_to_native_path "$LEANRT_OUT/libleanrt.a")" 34 \
+  "$(_hermetic_to_native_path "$INIT_OUT/libInit.a")" 653 \
+  "$(_hermetic_to_native_path "$STD_OUT/libStd.a")" 494 <<'PY'
 import pathlib, sys
 
 WASM_MAGIC = b"\x00asm\x01\x00\x00\x00"
 SPECIAL = {"/", "/SYM64/", "__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED", "//"}
 
-for spec in sys.argv[1:]:
-    path_s, want_s = spec.rsplit(":", 1)
-    want = int(want_s)
+args = sys.argv[1:]
+for idx in range(0, len(args), 2):
+    path_s, want = args[idx], int(args[idx + 1])
     raw = pathlib.Path(path_s).read_bytes()
     if raw[:8] != b"!<arch>\n":
         raise SystemExit(f"20-webrt: {path_s} invalid ar magic")
