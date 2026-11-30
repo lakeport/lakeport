@@ -301,6 +301,28 @@ private def parseAndroidConfig (cfgPath : System.FilePath) (j : Lean.Json) :
     | none => pure {}
   return { applicationId, title, minSdk, targetSdk, versionCode, versionName, signing }
 
+private def parseAppleSigningToml (cfgPath : System.FilePath) (ctx : String) (j : Lean.Json) :
+    Except CliError AppleSigningToml := do
+  let obj ← expectObj cfgPath ctx j
+  let id1 ← getOptStr cfgPath ctx obj "signingIdentity"
+  let id2 ← getOptStr cfgPath ctx obj "signing_identity"
+  let id3 ← getOptStr cfgPath ctx obj "identity"
+  let prof1 ← getOptStr cfgPath ctx obj "provisioningProfile"
+  let prof2 ← getOptStr cfgPath ctx obj "provisioning_profile"
+  let team1 ← getOptStr cfgPath ctx obj "teamId"
+  let team2 ← getOptStr cfgPath ctx obj "team_id"
+  return {
+    signingIdentity := id1.orElse fun _ => id2.orElse fun _ => id3
+    provisioningProfile := prof1.orElse fun _ => prof2
+    teamId := team1.orElse fun _ => team2
+  }
+
+private def mergeAppleSigningToml (primary fallback : AppleSigningToml) : AppleSigningToml := {
+  signingIdentity := primary.signingIdentity.orElse fun _ => fallback.signingIdentity
+  provisioningProfile := primary.provisioningProfile.orElse fun _ => fallback.provisioningProfile
+  teamId := primary.teamId.orElse fun _ => fallback.teamId
+}
+
 private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except CliError IosConfig := do
   let obj ← expectObj cfgPath "[lakeport.ios]" j
   let dflt : IosConfig := {}
@@ -308,7 +330,10 @@ private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except 
   let title ← getOptStr cfgPath "[lakeport.ios]" obj "title"
   let minIos ← getStrD cfgPath "[lakeport.ios]" obj "minIos" dflt.minIos
   let archs ← getStrD cfgPath "[lakeport.ios]" obj "archs" dflt.archs
-  return { bundleId, title, minIos, archs }
+  let signing ← match getOptField? obj "signing" with
+    | some sv => parseAppleSigningToml cfgPath "[lakeport.ios.signing]" sv
+    | none => pure {}
+  return { bundleId, title, minIos, archs, signing }
 
 private def validateRelPathField (cfgPath : System.FilePath) (ctx : String) (rel : String) :
     Except CliError String := do
@@ -335,7 +360,10 @@ private def parseDesktopConfig (cfgPath : System.FilePath) (j : Lean.Json) :
     | some p => some <$> validateRelPathField cfgPath "[lakeport.desktop].icon" p
     | none => pure none
   let categories ← getOptStr cfgPath "[lakeport.desktop]" obj "categories"
-  return { bundleId, title, width, height, version, description, maintainer, icon, categories }
+  let signing ← match getOptField? obj "signing" with
+    | some sv => parseAppleSigningToml cfgPath "[lakeport.desktop.signing]" sv
+    | none => pure {}
+  return { bundleId, title, width, height, version, description, maintainer, icon, categories, signing }
 
 private def validateRelPathArray (cfgPath : System.FilePath) (ctx : String) (xs : Array String) :
     Except CliError (Array String) := do
@@ -409,10 +437,32 @@ def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
         | none => pure {}
       | _ => pure {}
     | none => pure {}
+  let topIosSigning : AppleSigningToml ← match getOptField? cfgJson "ios" with
+    | some iVal =>
+      match iVal with
+      | .obj _ =>
+        match getOptField? iVal "signing" with
+        | some sVal => parseAppleSigningToml cfgPath "[ios.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
+  let topMacosSigning : AppleSigningToml ← match getOptField? cfgJson "macos" with
+    | some mVal =>
+      match mVal with
+      | .obj _ =>
+        match getOptField? mVal "signing" with
+        | some sVal => parseAppleSigningToml cfgPath "[macos.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
   match getOptField? cfgJson "lakeport" with
   | none =>
-    if topAndroidSigning != {} then
-      return { android := { signing := topAndroidSigning } }
+    if topAndroidSigning != {} || topIosSigning != {} || topMacosSigning != {} then
+      return {
+        android := { signing := topAndroidSigning }
+        ios := { signing := topIosSigning }
+        desktop := { signing := topMacosSigning }
+      }
     return {}
   | some lkVal =>
     let lk ← expectObj cfgPath "[lakeport]" lkVal
@@ -446,12 +496,26 @@ def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
       | some v => parseAndroidConfig cfgPath v
       | none => pure {}
     let android : AndroidConfig := { androidBase with signing := mergeAndroidSigningToml androidBase.signing topAndroidSigning }
-    let ios ← match getOptField? lk "ios" with
+    let iosBase ← match getOptField? lk "ios" with
       | some v => parseIosConfig cfgPath v
       | none => pure {}
-    let desktop ← match getOptField? lk "desktop" with
+    let ios : IosConfig := { iosBase with signing := mergeAppleSigningToml iosBase.signing topIosSigning }
+    let lkMacosSigning : AppleSigningToml ← match getOptField? lk "macos" with
+      | some mVal =>
+        match mVal with
+        | .obj _ =>
+          match getOptField? mVal "signing" with
+          | some sVal => parseAppleSigningToml cfgPath "[lakeport.macos.signing]" sVal
+          | none => pure {}
+        | _ => pure {}
+      | none => pure {}
+    let desktopBase ← match getOptField? lk "desktop" with
       | some v => parseDesktopConfig cfgPath v
       | none => pure {}
+    let desktop : DesktopConfig := {
+      desktopBase with
+      signing := mergeAppleSigningToml lkMacosSigning (mergeAppleSigningToml desktopBase.signing topMacosSigning)
+    }
     let plugin ← match getOptField? lk "plugin" with
       | some v => some <$> parsePluginConfig cfgPath v
       | none => pure none

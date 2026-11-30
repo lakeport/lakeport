@@ -40,6 +40,11 @@ if ANDROID_OUT_TRY="$(stage_out_of 30-android-runtime 2>/dev/null)"; then
   ANDROID_OUT="$ANDROID_OUT_TRY"
 fi
 
+APPLE_OUT=""
+if APPLE_OUT_TRY="$(stage_out_of 35-apple-runtime 2>/dev/null)"; then
+  APPLE_OUT="$APPLE_OUT_TRY"
+fi
+
 STAGE_INPUTS=(
   "$WORK/stages/10-toolchains/receipt.json"
   "$WORK/stages/20-webrt/receipt.json"
@@ -55,6 +60,9 @@ STAGE_INPUTS=(
 )
 if [[ -n "$ANDROID_OUT" && -f "$WORK/stages/30-android-runtime/receipt.json" ]]; then
   STAGE_INPUTS+=("$WORK/stages/30-android-runtime/receipt.json")
+fi
+if [[ -n "$APPLE_OUT" && -f "$WORK/stages/35-apple-runtime/receipt.json" ]]; then
+  STAGE_INPUTS+=("$WORK/stages/35-apple-runtime/receipt.json")
 fi
 stage_input "${STAGE_INPUTS[@]}"
 
@@ -264,7 +272,112 @@ payload = {
 out_p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 PY
 
-STAGE_REASON="web runtime closure built and verified; android-framework sub-step: ${ANDROID_FW_STATUS}"
+# Sub-step: Apple framework closure archives (darwin-* with stage 35-apple-runtime)
+APPLE_FW_STATUS="unsupported"
+APPLE_FW_REASON="stage 35-apple-runtime not available on this host/target"
+APPLE_FW_SLICES=()
+
+if [[ "$(uname -s)" == "Darwin" && "$TARGET" == darwin-* && -n "$APPLE_OUT" && -d "$APPLE_OUT/apple" ]]; then
+  mkdir -p "$STAGE_OUT/apple"
+  APPLE_FW_STATUS="passed"
+  APPLE_FW_REASON="compiled libLakeportFramework_{ios,macos}.a for all Apple slices"
+  for slice_dir in "$APPLE_OUT/apple"/*; do
+    [[ -d "$slice_dir" && -f "$slice_dir/receipt.json" ]] || continue
+    slice="$(basename "$slice_dir")"
+    mkdir -p "$STAGE_OUT/apple/$slice"
+    if ! with_compile_locks run_clean ZERO_AR_DATE=1 /usr/bin/python3 -I - \
+        "$slice" "$slice_dir" "$CLOSURE_OUT" "$STAGE_OUT/apple/$slice" "$STAGE_DIR/apple-fw-$slice" "${JOBS:-4}" <<'PY'
+import concurrent.futures, hashlib, json, pathlib, shutil, subprocess, sys
+
+slice_name = sys.argv[1]
+slice_dir = pathlib.Path(sys.argv[2]).resolve()
+closure_out = pathlib.Path(sys.argv[3]).resolve()
+out_dir = pathlib.Path(sys.argv[4]).resolve()
+tmp_dir = pathlib.Path(sys.argv[5]).resolve()
+jobs = int(sys.argv[6])
+
+rec = json.loads((slice_dir / "receipt.json").read_text(encoding="utf-8"))
+triple = rec["triple"]
+sdk = rec["sdk"]
+sfx = "macos" if slice_name.startswith("macos-") else "ios"
+out_a = out_dir / f"libLakeportFramework_{sfx}.a"
+
+sdk_path = subprocess.check_output(["/usr/bin/xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
+clang_bin = subprocess.check_output(["/usr/bin/xcrun", "--sdk", sdk, "--find", "clang"], text=True).strip()
+libtool_bin = subprocess.check_output(["/usr/bin/xcrun", "--sdk", sdk, "--find", "libtool"], text=True).strip()
+
+closure_c_dir = closure_out / "c"
+c_files = sorted(p for p in closure_c_dir.rglob("*.c") if p.is_file() and not p.name.endswith(".w32.c"))
+if not c_files:
+    raise SystemExit(f"50-closure: no closure C files found in {closure_c_dir}")
+
+if tmp_dir.exists():
+    shutil.rmtree(tmp_dir)
+tmp_dir.mkdir(parents=True, exist_ok=True)
+inc_dir = slice_dir / "include"
+
+cflags = [
+    "-target", triple,
+    "-isysroot", sdk_path,
+    "-O1", "-DNDEBUG", "-fPIC", "-ffunction-sections", "-fdata-sections", "-w",
+    f"-I{inc_dir}",
+    f"-ffile-prefix-map={closure_c_dir}=/lakeport-src/closure-c",
+    f"-fmacro-prefix-map={closure_c_dir}=/lakeport-src/closure-c",
+    f"-ffile-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-fmacro-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-ffile-prefix-map={sdk_path}=/lakeport-sdk/{sdk}",
+    f"-fmacro-prefix-map={sdk_path}=/lakeport-sdk/{sdk}",
+]
+
+def compile_one(cf: pathlib.Path) -> pathlib.Path:
+    rel = cf.relative_to(closure_c_dir).as_posix()
+    obj = tmp_dir / (rel[:-2].replace("/", "_") + ".o")
+    r = subprocess.run([clang_bin, *cflags, "-c", str(cf), "-o", str(obj)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"50-closure ({slice_name}): clang failed for {rel}:\n{r.stderr}")
+    return obj
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+    objs = list(pool.map(compile_one, c_files))
+
+objs_sorted = sorted(objs, key=lambda p: p.name)
+filelist = tmp_dir / "objs.filelist"
+filelist.write_text("\n".join(str(o) for o in objs_sorted) + "\n", encoding="utf-8")
+r = subprocess.run([libtool_bin, "-static", "-D", "-o", str(out_a), "-filelist", str(filelist)], capture_output=True, text=True)
+if r.returncode != 0:
+    raise RuntimeError(f"50-closure ({slice_name}): libtool failed:\n{r.stderr}")
+
+def sha_file(p: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+fw_receipt = {
+    "schema": "lakeport.apple-framework/1",
+    "slice": slice_name,
+    "triple": triple,
+    "sdk": sdk,
+    "archive": out_a.name,
+    "archive_sha256": sha_file(out_a),
+    "object_count": len(objs_sorted),
+    "closure_receipt_sha256": sha_file(closure_out / "receipt.json"),
+}
+(out_dir / f"{out_a.name}.receipt.json").write_text(json.dumps(fw_receipt, indent=2) + "\n", encoding="utf-8")
+shutil.rmtree(tmp_dir, ignore_errors=True)
+print(f"50-closure: built apple/{slice_name}/{out_a.name} ({len(objs_sorted)} objects)", flush=True)
+PY
+    then
+      rm -rf "$STAGE_DIR/apple-fw-$slice"
+      stage_end failed "apple framework closure archive build failed for slice $slice"
+      exit 1
+    fi
+    APPLE_FW_SLICES+=("$slice")
+  done
+fi
+
+STAGE_REASON="web runtime closure built and verified; android-framework sub-step: ${ANDROID_FW_STATUS}; apple-framework sub-step: ${APPLE_FW_STATUS}"
 if [[ -n "$ANDROID_FW_REASON" ]]; then
   STAGE_REASON="${STAGE_REASON} (${ANDROID_FW_REASON})"
 fi
@@ -273,16 +386,30 @@ stage_end passed "$STAGE_REASON"
 
 # Record structured sub-step status inside receipt.json without altering lib.sh schema
 if [[ -f "$STAGE_DIR/receipt.json" ]]; then
-  python3 -I - "$STAGE_DIR/receipt.json" "$ANDROID_FW_STATUS" "$ANDROID_FW_REASON" "${ANDROID_FW_ABIS[@]+"${ANDROID_FW_ABIS[@]}"}" <<'PY'
+  python3 -I - "$STAGE_DIR/receipt.json" \
+    "$ANDROID_FW_STATUS" "$ANDROID_FW_REASON" "${#ANDROID_FW_ABIS[@]}" "${ANDROID_FW_ABIS[@]+"${ANDROID_FW_ABIS[@]}"}" \
+    "$APPLE_FW_STATUS" "$APPLE_FW_REASON" "${APPLE_FW_SLICES[@]+"${APPLE_FW_SLICES[@]}"}" <<'PY'
 import json, pathlib, sys
 rp = pathlib.Path(sys.argv[1])
+android_status = sys.argv[2]
+android_reason = sys.argv[3]
+n_abis = int(sys.argv[4])
+abis = sys.argv[5 : 5 + n_abis]
+apple_status = sys.argv[5 + n_abis]
+apple_reason = sys.argv[6 + n_abis]
+apple_slices = sys.argv[7 + n_abis :]
 data = json.loads(rp.read_text(encoding="utf-8"))
 data["substeps"] = {
     "web-closure": {"status": "passed"},
     "android-framework": {
-        "status": sys.argv[2],
-        "reason": sys.argv[3],
-        "abis": sys.argv[4:],
+        "status": android_status,
+        "reason": android_reason,
+        "abis": abis,
+    },
+    "apple-framework": {
+        "status": apple_status,
+        "reason": apple_reason,
+        "slices": apple_slices,
     },
 }
 rp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

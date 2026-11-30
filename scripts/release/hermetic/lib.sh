@@ -788,10 +788,43 @@ with_compile_locks() {
     (
       l1="$lock_dir/pure-compile.lockdir"
       l2="$lock_dir/lean-build.lockdir"
-      while ! mkdir "$l1" 2>/dev/null; do /bin/sleep 0.2; done
-      trap 'rmdir "$l1" 2>/dev/null || true' EXIT INT TERM
-      while ! mkdir "$l2" 2>/dev/null; do /bin/sleep 0.2; done
-      trap 'rmdir "$l2" "$l1" 2>/dev/null || true' EXIT INT TERM
+      _lp_acquire_ld() {
+        local ld="$1"
+        while true; do
+          if mkdir "$ld" 2>/dev/null; then
+            printf '%s\n' "$$" > "$ld/.pid.$$.tmp" && mv -f "$ld/.pid.$$.tmp" "$ld/pid"
+            return 0
+          fi
+          local holder=""
+          [[ -f "$ld/pid" ]] && holder="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
+          if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+            local rec="${ld}.recover"
+            if mkdir "$rec" 2>/dev/null; then
+              local holder2=""
+              [[ -f "$ld/pid" ]] && holder2="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
+              if [[ "$holder2" == "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+                rm -rf "$ld"
+              fi
+              rmdir "$rec" 2>/dev/null || true
+              continue
+            fi
+          fi
+          /bin/sleep 0.2
+        done
+      }
+      _lp_release_ld() {
+        local ld="$1"
+        [[ -d "$ld" ]] || return 0
+        local holder=""
+        [[ -f "$ld/pid" ]] && holder="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
+        if [[ -z "$holder" || "$holder" == "$$" ]]; then
+          rm -rf "$ld" 2>/dev/null || true
+        fi
+      }
+      _lp_acquire_ld "$l1"
+      trap '_lp_release_ld "$l1"' EXIT INT TERM
+      _lp_acquire_ld "$l2"
+      trap '_lp_release_ld "$l2"; _lp_release_ld "$l1"' EXIT INT TERM
       "$@"
     )
   fi

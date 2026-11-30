@@ -3291,6 +3291,321 @@ private def testManagedCliLifecycle (workRoot : System.FilePath) : IO Unit := do
       "init writes lean-toolchain = leanprover/lean4:v4.35.0"
   | .error e => throw <| IO.userError s!"Init.parseArgs failed: {e}"
 
+/-- Verify portable mkdir lockdirs (stale dead-PID recovery & live-PID refusal), portable timeout,
+    JDK discovery + lock parsing, iOS/macOS signing flags + `--release` enforcement,
+    `lakeport.apple-runtime/1` verification, and darwin v3 runtime bundle contract checks. -/
+private def testDarwinConsumerLifecycle (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "darwin-consumer-lifecycle"
+  removeDirIfExists dir
+  IO.FS.createDirAll dir
+
+  -- 1. Portable mkdir lockdirs: normal acquire/release, stale dead-PID recovery, live-PID refusal
+  let lockBase := dir / "locks"
+  IO.FS.createDirAll lockBase
+  let lockPure := lockBase / "pure-compile.lock"
+  let lockBuild := lockBase / "lean-build.lock"
+  let pureLockDir := Toolchain.lockDirPathFor lockPure.toString
+  let buildLockDir := Toolchain.lockDirPathFor lockBuild.toString
+  assertEq pureLockDir (lockBase / "pure-compile.lockdir") "lockDirPathFor pure-compile.lock"
+  assertEq buildLockDir (lockBase / "lean-build.lockdir") "lockDirPathFor lean-build.lock"
+
+  let ranLocked ← Toolchain.withMkdirCompileLocks #[lockPure.toString, lockBuild.toString] do
+    assertCond (← pureLockDir.pathExists) "pure-compile.lockdir exists while held"
+    assertCond (← buildLockDir.pathExists) "lean-build.lockdir exists while held"
+    pure true
+  assertEq ranLocked true "withMkdirCompileLocks executed action"
+  assertCond (!(← pureLockDir.pathExists)) "pure-compile.lockdir removed after release"
+  assertCond (!(← buildLockDir.pathExists)) "lean-build.lockdir removed after release"
+
+  -- Exception thrown inside withMkdirCompileLocks must release BOTH lockdirs (no let-mut rollback leak)
+  let threwCleanly ← try
+    let _ ← Toolchain.withMkdirCompileLocks #[lockPure.toString, lockBuild.toString] (do
+      throw <| IO.userError "intentional lock test failure" : IO Unit)
+    pure false
+  catch _ =>
+    pure true
+  assertEq threwCleanly true "withMkdirCompileLocks propagated exception"
+  assertCond (!(← pureLockDir.pathExists)) "pure-compile.lockdir released after exception"
+  assertCond (!(← buildLockDir.pathExists)) "lean-build.lockdir released after exception"
+
+  -- Stale dead-PID lockdir is recovered automatically
+  let staleDir := lockBase / "stale.lockdir"
+  IO.FS.createDirAll staleDir
+  IO.FS.writeFile (staleDir / "pid") "99999999\n"
+  let staleAcquired ← try
+    Toolchain.acquireMkdirLockDir staleDir
+    pure true
+  catch _ =>
+    pure false
+  assertEq staleAcquired true "stale dead-PID lockdir recovered"
+  Toolchain.releaseMkdirLockDir staleDir
+  assertCond (!(← staleDir.pathExists)) "recovered lockdir cleaned up"
+
+  -- Live-PID lockdir (our own PID) is NEVER deleted or stolen
+  let liveDir := lockBase / "live.lockdir"
+  IO.FS.createDirAll liveDir
+  let myPid ← IO.Process.getPID
+  IO.FS.writeFile (liveDir / "pid") s!"{myPid}\n"
+  let liveAcquired ← try
+    Toolchain.acquireMkdirLockDir liveDir
+    pure true
+  catch _ =>
+    pure false
+  assertEq liveAcquired false "live-PID lockdir must not be stolen or removed"
+  assertCond (← liveDir.pathExists) "live-PID lockdir preserved intact"
+  IO.FS.removeDirAll liveDir
+
+  -- 2. Portable timeout: 0, non-zero exit code preservation, and 124 on timeout
+  let (rOk, _) ← Toolchain.runWithTimeout "/bin/sh" #["-c", "printf hello"] 5
+  assertEq rOk.exitCode 0 "runWithTimeout exit 0"
+  assertEq rOk.stdout "hello" "runWithTimeout stdout preserved"
+  let (rNonZero, _) ← Toolchain.runWithTimeout "/bin/sh" #["-c", "exit 7"] 5
+  assertEq rNonZero.exitCode 7 "runWithTimeout preserves non-zero exit code"
+  let (rTimedOut, _) ← Toolchain.runWithTimeout "/bin/sh" #["-c", "sleep 5"] 1
+  assertEq rTimedOut.exitCode 124 "runWithTimeout returns 124 on timeout"
+
+  -- 3. JDK discovery priority (JAVA_HOME -> Android Studio JBR -> managed toolchains/jdk-17) & lock parsing
+  let fakeEnvJdk := dir / "jdk-env"
+  let fakeHome := dir / "fake-home"
+  let fakeJbrJdk := fakeHome / "Applications/Android Studio.app/Contents/jbr/Contents/Home"
+  let fakeManagedJdk := dir / "tc/jdk-17/Contents/Home"
+  for j in #[fakeEnvJdk, fakeJbrJdk, fakeManagedJdk] do
+    IO.FS.createDirAll (j / "bin")
+    IO.FS.writeFile (j / "bin/java") "#!/bin/sh\n"
+    IO.FS.writeFile (j / "bin/javac") "#!/bin/sh\n"
+  let d1 ← Toolchain.discoverJdkHomeUsing (some fakeEnvJdk.toString) "darwin" fakeHome (dir / "tc") false
+  assertEq d1 (some fakeEnvJdk) "JDK discovery prefers JAVA_HOME"
+  let d2 ← Toolchain.discoverJdkHomeUsing none "darwin" fakeHome (dir / "tc") false
+  assertEq d2 (some fakeJbrJdk) "JDK discovery falls back to Android Studio JBR (normalized Contents/Home)"
+  let d3 ← Toolchain.discoverJdkHomeUsing none "darwin" (dir / "empty-home") (dir / "tc") false
+  assertEq d3 (some fakeManagedJdk) "JDK discovery falls back to managed toolchains/jdk-17"
+
+  -- Parse repo release-inputs.lock.json and verify host-prereqs.jdk has measured sha256s for all 5 hosts
+  let repoLockPath := System.FilePath.mk "packages/lakeport-cli/release-inputs.lock.json"
+  if ← repoLockPath.pathExists then
+    let repoLock ← match Toolchain.parseReleaseInputsLock (← IO.FS.readFile repoLockPath) with
+      | .ok l => pure l
+      | .error e => throw <| IO.userError s!"repo release-inputs.lock.json parse failed: {e}"
+    for hostKey in #["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"] do
+      match repoLock.resolveJdkHost hostKey with
+      | .ok (_, j) =>
+        assertCond (Toolchain.isValidLockSha256 j.sha256) s!"JDK lock sha256 valid for {hostKey}"
+        assertCond (j.bytes > 100000000) s!"JDK lock bytes plausible for {hostKey}"
+      | .error e => throw <| IO.userError s!"resolveJdkHost failed for {hostKey}: {e}"
+
+  -- 4. iOS/macOS signing CLI flags, TOML parsing, and `--release` ad-hoc refusal
+  match Build.parseBuildCliArgs ["ios", "/tmp/demo", "--release",
+      "--signing-identity", "Apple Distribution: Acme", "--provisioning-profile", "/tmp/app.mobileprovision",
+      "--team-id", "TEAM12345"] with
+  | .ok o =>
+    assertEq o.signingIdentity (some "Apple Distribution: Acme") "parsed --signing-identity for ios"
+    assertEq o.provisioningProfile (some "/tmp/app.mobileprovision") "parsed --provisioning-profile for ios"
+    assertEq o.teamId (some "TEAM12345") "parsed --team-id for ios"
+  | other => throw <| IO.userError s!"parseBuildCliArgs ios signing unexpected: {reprStr other}"
+
+  match Build.parseBuildCliArgs ["macos", "/tmp/demo", "--signing-identity", "Developer ID Application: Acme", "--team-id", "TEAM12345"] with
+  | .ok o =>
+    assertEq o.signingIdentity (some "Developer ID Application: Acme") "parsed --signing-identity for macos"
+    assertEq o.teamId (some "TEAM12345") "parsed --team-id for macos"
+  | other => throw <| IO.userError s!"parseBuildCliArgs macos signing unexpected: {reprStr other}"
+
+  match Build.parseBuildCliArgs ["web", "/tmp/demo", "--signing-identity", "Bad"] with
+  | .ok _ => throw <| IO.userError "parseBuildCliArgs must reject --signing-identity on web target"
+  | _ => pure ()
+
+  -- TOML [ios.signing] and [macos.signing]
+  let tomlDir := dir / "toml-signing"
+  IO.FS.createDirAll tomlDir
+  IO.FS.writeFile (tomlDir / "lakefile.toml") (
+    "name = \"sigdemo\"\n" ++
+    "[ios]\n" ++
+    "bundle_id = \"dev.lakeport.sigdemo\"\n" ++
+    "[ios.signing]\n" ++
+    "identity = \"Apple Distribution: Toml\"\n" ++
+    "provisioning_profile = \"profiles/dist.mobileprovision\"\n" ++
+    "team_id = \"TOMLTEAM1\"\n" ++
+    "[macos.signing]\n" ++
+    "identity = \"Developer ID Application: Toml\"\n" ++
+    "team_id = \"TOMLTEAM2\"\n")
+  let parsedPkg ← match ← Project.loadPackage tomlDir with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"loadPackage failed: {e}"
+  assertEq parsedPkg.lakeport.ios.signing.signingIdentity (some "Apple Distribution: Toml") "parsed [ios.signing].identity"
+  assertEq parsedPkg.lakeport.ios.signing.provisioningProfile (some "profiles/dist.mobileprovision") "parsed [ios.signing].provisioning_profile"
+  assertEq parsedPkg.lakeport.ios.signing.teamId (some "TOMLTEAM1") "parsed [ios.signing].team_id"
+  assertEq parsedPkg.lakeport.desktop.signing.signingIdentity (some "Developer ID Application: Toml") "parsed [macos.signing].identity"
+  assertEq parsedPkg.lakeport.desktop.signing.teamId (some "TOMLTEAM2") "parsed [macos.signing].team_id"
+
+  -- `--release` (even with `distribute := false`) refuses ad-hoc signing on both iOS and macOS,
+  -- whereas dev builds (`release := false, distribute := false`) allow ad-hoc signing.
+  let iosDevOk ← IosPackager.validateDistribution {
+    appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+    lpcss := dir / "a.lpcss", outApp := dir / "demo.app", release := false, distribute := false
+  }
+  assertEq iosDevOk none "iOS dev build allows ad-hoc signing"
+
+  let iosRelRefused ← try
+    let _ ← IosPackager.validateDistribution {
+      appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+      lpcss := dir / "a.lpcss", outApp := dir / "demo.app", release := true, distribute := false
+    }
+    pure false
+  catch e => pure (containsSub e.toString "--release" && containsSub e.toString "codesign --sign -")
+  assertCond iosRelRefused "iOS --release refuses missing signing credentials"
+
+  let macDevOk ← DesktopPackager.validateMacosDistribution {
+    appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+    lpcss := dir / "a.lpcss", generatedCDir := dir, rootSymbol := "initialize_Demo",
+    outPath := dir / "demo.app", release := false, distribute := false
+  }
+  assertEq macDevOk none "macOS dev build allows ad-hoc signing"
+
+  let macRelRefused ← try
+    let _ ← DesktopPackager.validateMacosDistribution {
+      appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+      lpcss := dir / "a.lpcss", generatedCDir := dir, rootSymbol := "initialize_Demo",
+      outPath := dir / "demo.app", release := true, distribute := false, signingIdentity := some "-"
+    }
+    pure false
+  catch e => pure (containsSub e.toString "ad-hoc signing identity '-'")
+  assertCond macRelRefused "macOS --release refuses ad-hoc '-' signing identity"
+
+  -- 5. `lakeport.apple-runtime/1` verification + tamper detection
+  let appleRoot := dir / "apple-rt"
+  let slDir := appleRoot / "ios-sim-x86_64"
+  IO.FS.createDirAll (slDir / "include/lean")
+  let mut appleHashes : List (String × Lean.Json) := []
+  for (rel, content) in #[
+    ("libInit_ios.a", "init"), ("libleanrt_ios.a", "leanrt"),
+    ("libuv.a", "uv"), ("libStd_ios.a", "std"),
+    ("include/lean/lean.h", "h1"), ("include/githash.h", "h2")
+  ] do
+    IO.FS.writeFile (slDir / rel) content
+    let h ← Ffi.sha256File (slDir / rel).toString
+    appleHashes := appleHashes ++ [(rel, .str h)]
+  let appleFw := slDir / "libLakeportFramework_ios.a"
+  IO.FS.writeFile appleFw "apple-fw-bytes"
+  let appleFwHash ← Ffi.sha256File appleFw.toString
+  Toolchain.saveJson (slDir / "libLakeportFramework_ios.a.receipt.json") (Lean.Json.mkObj [
+    ("schema", .str "lakeport.apple-framework/1"),
+    ("slice", .str "ios-sim-x86_64"),
+    ("archive", .str "libLakeportFramework_ios.a"),
+    ("archive_sha256", .str appleFwHash)
+  ])
+  Toolchain.saveJson (slDir / "receipt.json") (Lean.Json.mkObj [
+    ("schema", .str "lakeport.apple-runtime/1"),
+    ("slice", .str "ios-sim-x86_64"),
+    ("files", Lean.Json.mkObj appleHashes)
+  ])
+  let (_, hasFw, _) ← IosPackager.verifyAppleRuntimeSlice appleRoot "ios-sim-x86_64" "ios"
+  assertEq hasFw true "verifyAppleRuntimeSlice verifies valid slice + prebuilt framework"
+
+  IO.FS.writeFile appleFw "tampered-apple-fw"
+  let appleFwTamper ← try
+    let _ ← IosPackager.verifyAppleRuntimeSlice appleRoot "ios-sim-x86_64" "ios"
+    pure false
+  catch e => pure (containsSub e.toString "SHA-256 mismatch")
+  assertCond appleFwTamper "verifyAppleRuntimeSlice refuses tampered prebuilt framework"
+
+  -- 6. Darwin v3 bundle manifest contract requires `apple-runtime-v1` + `apple_targets` + `apple/<slice>/...`
+  let shaA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  let shaB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let shaC := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  let shaD := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  let shaE := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  let darwinContract : Setup.RuntimeBundleContract := {
+    contractSchema := "lakeport.runtime-bundle-contract/1"
+    bundleSchema := "lakeport.runtime-bundle/2"
+    supportedSchemas := #["lakeport.runtime-bundle/2", "lakeport.runtime-bundle/3"]
+    legacySchemas := #["lakeport.runtime-bundle/1"]
+    releaseRepository := "lakeport/lakeport"
+    defaultReleaseBaseUrl := "https://github.com/lakeport/lakeport/releases"
+    assetPrefix := "lakeport-runtime-"
+    assetSuffix := ".tar.gz"
+    checksumsFilename := "SHA256SUMS.txt"
+    supportedTargets := #["darwin-x64", "linux-x64"]
+    pinLean := "4.35.0"
+    pinLeanToolchain := "leanprover/lean4:v4.35.0"
+    pinEmsdk := "3.1.44"
+    pinTailwind := "4.3.5"
+    capabilities := #["managed-web-sdk-v2", "closure-receipt-relocation"]
+    v3Capabilities := #["android-runtime-v2", "host-sources-v1", "em-cache-record-v1"]
+    v3DarwinCapabilities := #["apple-runtime-v1"]
+    supportedAndroidAbis := #["arm64-v8a", "x86_64"]
+    supportedAppleTargets := #["macos-x86_64", "ios-sim-x86_64"]
+    allowedTopLevelDirs := #["archives", "closure", "webrt", "em-cache", "sdk", "android", "apple", "sdk-cache"]
+    allowedTopLevelFiles := #["manifest.json"]
+    requiredFiles := #["manifest.json", "archives/libStd.a", "closure/archives/libComponentEntry2Closure.a", "webrt/build/leanrt/libleanrt.a", "webrt/build/init/libInit.a"]
+    requiredArchiveFiles := #["archives/libStd.a", "closure/archives/libComponentEntry2Closure.a", "webrt/build/leanrt/libleanrt.a"]
+    requiredWebrtPins := #[("webrt/build/init/libInit.a", shaD)]
+    requiredClosureRoots := #["LakeportWeb.Entry2.Root"]
+    requiredSdkPackages := #["lakeport-style"]
+    requiredNonEmptyPrefixes := #["closure/lib/"]
+  }
+  let pinsJson := Lean.Json.mkObj [
+    ("lean", .str "4.35.0"), ("leanToolchain", .str "leanprover/lean4:v4.35.0"),
+    ("emsdk", .str "3.1.44"), ("tailwind", .str "4.3.5")
+  ]
+  let darwinFiles : List (String × String) := [
+    ("archives/libStd.a", shaA),
+    ("closure/archives/libComponentEntry2Closure.a", shaB),
+    ("closure/lib/LakeportStyle.olean", shaC),
+    ("webrt/build/leanrt/libleanrt.a", shaC),
+    ("webrt/build/init/libInit.a", shaD),
+    ("em-cache/lakeport-em-cache.json", shaE),
+    ("android/arm64-v8a/receipt.json", shaA),
+    ("android/arm64-v8a/libInit_android.a", shaA),
+    ("android/arm64-v8a/libleanrt_android.a", shaB),
+    ("android/arm64-v8a/libuv.a", shaC),
+    ("android/arm64-v8a/libStd_android.a", shaD),
+    ("android/arm64-v8a/libLakeportFramework_android.a", shaE),
+    ("apple/macos-x86_64/receipt.json", shaA),
+    ("apple/macos-x86_64/libInit_macos.a", shaA),
+    ("apple/macos-x86_64/libleanrt_macos.a", shaB),
+    ("apple/macos-x86_64/libuv.a", shaC),
+    ("apple/macos-x86_64/libStd_macos.a", shaD),
+    ("apple/macos-x86_64/libLakeportFramework_macos.a", shaE),
+    ("apple/macos-x86_64/include/lean/lean.h", shaA),
+    ("apple/macos-x86_64/include/githash.h", shaB),
+    ("apple/ios-sim-x86_64/receipt.json", shaA),
+    ("apple/ios-sim-x86_64/libInit_ios.a", shaA),
+    ("apple/ios-sim-x86_64/libleanrt_ios.a", shaB),
+    ("apple/ios-sim-x86_64/libuv.a", shaC),
+    ("apple/ios-sim-x86_64/libStd_ios.a", shaD),
+    ("apple/ios-sim-x86_64/libLakeportFramework_ios.a", shaE),
+    ("apple/ios-sim-x86_64/include/lean/lean.h", shaA),
+    ("apple/ios-sim-x86_64/include/githash.h", shaB)
+  ]
+  let darwinDisk : Array (String × String) := #[("manifest.json", shaA)] ++ darwinFiles.toArray
+  let darwinManifest := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/3"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.2.0"), ("target", .str "darwin-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation",
+      .str "android-runtime-v2", .str "host-sources-v1", .str "em-cache-record-v1", .str "apple-runtime-v1"]),
+    ("android_abis", .arr #[.str "arm64-v8a"]),
+    ("apple_targets", .arr #[.str "macos-x86_64", .str "ios-sim-x86_64"]),
+    ("files", Lean.Json.mkObj (darwinFiles.map fun (k, v) => (k, .str v)))
+  ]
+  match Setup.validateBundleManifestPure darwinContract "darwin-x64" darwinManifest darwinDisk with
+  | .ok v => assertEq v.appleTargets #["macos-x86_64", "ios-sim-x86_64"] "darwin v3 bundle accepted with apple_targets"
+  | .error e => throw <| IO.userError s!"darwin v3 manifest unexpectedly rejected: {e}"
+
+  let darwinMissingAppleCap := Lean.Json.mkObj [
+    ("schema", .str "lakeport.runtime-bundle/3"),
+    ("contract_schema", .str "lakeport.runtime-bundle-contract/1"),
+    ("version", .str "0.2.0"), ("target", .str "darwin-x64"),
+    ("pins", pinsJson),
+    ("capabilities", .arr #[.str "managed-web-sdk-v2", .str "closure-receipt-relocation",
+      .str "android-runtime-v2", .str "host-sources-v1", .str "em-cache-record-v1"]),
+    ("android_abis", .arr #[.str "arm64-v8a"]),
+    ("apple_targets", .arr #[.str "macos-x86_64", .str "ios-sim-x86_64"]),
+    ("files", Lean.Json.mkObj (darwinFiles.map fun (k, v) => (k, .str v)))
+  ]
+  assertCond (!(Setup.validateBundleManifestPure darwinContract "darwin-x64" darwinMissingAppleCap darwinDisk).isOk)
+    "darwin v3 bundle missing apple-runtime-v1 capability rejected"
+
 /-- Run the complete pure-Lean `lakeport test` suite. -/
 def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
   let taskDir ← Toolchain.getTaskDir
@@ -3348,6 +3663,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
     ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
     ("managed_cli.lock_bundle_ndk_v3_signing", testManagedCliLifecycle workRoot),
+    ("managed_cli.darwin_locks_jdk_signing_apple_v3", testDarwinConsumerLifecycle workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),
     ("web_runtime.ssg_hydration_svg_pointer_drag", testSsgSvgReleaseNodeSuite),

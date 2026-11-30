@@ -34,8 +34,9 @@ def usageText : String :=
   "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
   "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab]\n" ++
   "                 [--keystore FILE --key-alias ALIAS --keystore-password-env ENV --key-password-env ENV]\n" ++
+  "                 [--signing-identity ID] [--provisioning-profile FILE] [--team-id TEAM]\n" ++
   "                 [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
-  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); Android release requires keystore signing flags or [android.signing]\n" ++
+  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); Android/iOS/macOS release require signing credentials\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
   "      --package FMT   emit OS package format (linux: deb|tarball|appdir; macos: dmg; ios: ipa; windows: msix; android: aab); fails closed on missing metadata/icon/tools/signing\n" ++
   "      --ssg/--spa     web only: override [lakeport.web].mode (ssg = build-time multi-entry pre-render, zero SSR)\n" ++
@@ -287,13 +288,21 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
       let apkP := br.apkPath.getD (br.distDir / s!"{br.app.name}.apk")
       IO.println s!"lakeport build android ({profile}): ok -> {apkP} ({br.apkBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "ios" =>
-    let res ← Build.buildIos projFp opts.installUdid false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+    let res ← Build.buildIos projFp opts.installUdid false opts.release
+      (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+      (signingIdentityOpt := opts.signingIdentity)
+      (provisioningProfileOpt := opts.provisioningProfile)
+      (teamIdOpt := opts.teamId)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
       IO.println s!"lakeport build ios ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
   | "macos" =>
-    let res ← Build.buildMacos projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+    let res ← Build.buildMacos projFp false opts.release
+      (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+      (signingIdentityOpt := opts.signingIdentity)
+      (provisioningProfileOpt := opts.provisioningProfile)
+      (teamIdOpt := opts.teamId)
     handleBuildResult "build" opts.diagJson res fun br => do
       let t1 ← Ffi.nowMs
       let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")

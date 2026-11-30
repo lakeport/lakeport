@@ -123,7 +123,8 @@ python_bin() {
 }
 
 now_ms() {
-  "$PY_BIN" -c 'import time; print(int(time.monotonic() * 1000))'
+  # Use wall-clock epoch ms: Python 3.9 on macOS anchors time.monotonic() per-process.
+  "$PY_BIN" -c 'import time; print(int(time.time() * 1000))'
 }
 
 utc_iso() {
@@ -300,6 +301,16 @@ PY
 }
 
 setup_android_sdk_link() {
+  # On hosts where Node.js lives user-locally (e.g. ~/.local/bin/node on macos-vm),
+  # expose it in the isolated consumer HOME so Doctor.findNode resolves it cleanly
+  # without leaking any env vars.
+  if [ "$HOST_OS" != "win32" ] \
+    && [ ! -x /usr/local/bin/node ] && [ ! -x /opt/homebrew/bin/node ] && [ ! -x /usr/bin/node ]; then
+    if [ -x "$REAL_HOME/.local/bin/node" ]; then
+      mkdir -p "$EVIDENCE_HOME/.local/bin"
+      ln -sf "$REAL_HOME/.local/bin/node" "$EVIDENCE_HOME/.local/bin/node"
+    fi
+  fi
   if [ -z "$ANDROID_SDK" ]; then
     return 0
   fi
@@ -599,7 +610,7 @@ probe_native_host() {
     fi
     if [ "$_t" = "ios" ] || [ "$_t" = "macos" ]; then
       if command -v codesign >/dev/null 2>&1; then
-        codesign --verify --deep --strict --verbose=2 "$_art" 2>&1 || printf 'codesign verify reported non-zero (expected for unsigned/ad-hoc builds)\n'
+        codesign --verify --deep --strict --verbose=2 "$_art" 2>&1 || printf 'codesign verify reported non-zero\n'
       fi
     fi
     if [ "$_t" = "linux" ] && command -v ldd >/dev/null 2>&1; then
@@ -667,6 +678,59 @@ PY
     else
       record_cell "linux" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "AT-SPI probe: ${_line:-no result (exit $_rc)}"
     fi
+    return 0
+  fi
+
+  # On macOS without --device-cmd: install onto an already-booted simulator (never boot/launch UI)
+  # and hand off interactive simulator verification to the orchestrator.
+  if [ "$_t" = "ios" ] && [ "$HOST_OS" = "darwin" ] && command -v xcrun >/dev/null 2>&1; then
+    _booted_udid="$("$PY_BIN" - <<'PY'
+import json, subprocess
+try:
+    raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "booted", "-j"], text=True)
+    data = json.loads(raw)
+    for runtime_devs in (data.get("devices") or {}).values():
+        for d in runtime_devs:
+            if d.get("state") == "Booted" and d.get("udid"):
+                print(d["udid"])
+                raise SystemExit(0)
+except Exception:
+    pass
+PY
+)"
+    if [ -n "$_booted_udid" ]; then
+      set +e
+      xcrun simctl install "$_booted_udid" "$_art" >>"$_log" 2>&1
+      _irc=$?
+      set -e
+      _t1="$(now_ms)"
+      _dur="$(elapsed_s "$_t0" "$_t1")"
+      if [ "$_irc" -ne 0 ]; then
+        record_cell "ios" "probe" "failed" "$_dur" "xcrun simctl install $_booted_udid $_art" "$_log" "$_art" "xcrun simctl install failed (exit $_irc)"
+        return 0
+      fi
+      printf 'Installed %s onto booted simulator %s (orchestrator runs device probe)\n' "$_art" "$_booted_udid" >>"$_log"
+      record_cell "ios" "probe" "blocked" "$_dur" "xcrun simctl install $_booted_udid $_art" "$_log" "$_art" "orchestrator runs device probe (installed on booted simulator $_booted_udid; app=$_art)"
+      return 0
+    fi
+    _t1="$(now_ms)"
+    record_cell "ios" "probe" "blocked" "$(elapsed_s "$_t0" "$_t1")" "xcrun simctl list devices booted -j" "$_log" "$_art" "orchestrator runs device probe (no booted simulator found; app=$_art)"
+    return 0
+  fi
+
+  # On macOS: codesign --verify must succeed for the built .app
+  if [ "$_t" = "macos" ] && [ "$HOST_OS" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
+    set +e
+    codesign --verify --deep --strict --verbose=2 "$_art" >>"$_log" 2>&1
+    _cs_rc=$?
+    set -e
+    _t1="$(now_ms)"
+    _dur="$(elapsed_s "$_t0" "$_t1")"
+    if [ "$_cs_rc" -ne 0 ]; then
+      record_cell "macos" "probe" "failed" "$_dur" "codesign --verify --deep --strict --verbose=2 $_art" "$_log" "$_art" "codesign --verify failed (exit $_cs_rc)"
+      return 0
+    fi
+    record_cell "macos" "probe" "blocked" "$_dur" "codesign --verify --deep --strict --verbose=2 $_art" "$_log" "$_art" "codesign --verify passed; macOS accessibility UI probe not executed on this host"
     return 0
   fi
 
@@ -943,26 +1007,39 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Init: lakeport init probe --template mobile --yes
+# 2. Init: lakeport init probe --template mobile --targets <host-targets> --yes
 # ---------------------------------------------------------------------------
 INIT_OK=0
 APP_DIR="$EVIDENCE_WORK/probe"
+_init_targets=""
+_old_ifs="$IFS"
+IFS=','
+set -- $TARGETS_CSV
+IFS="$_old_ifs"
+for _rt in "$@"; do
+  _rt="$(printf '%s' "$_rt" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  [ -n "$_rt" ] || continue
+  if [ -z "$(target_support_reason "$_rt")" ]; then
+    _init_targets="${_init_targets:+${_init_targets},}${_rt}"
+  fi
+done
+[ -n "$_init_targets" ] || _init_targets="web"
 _init_log="$EVIDENCE_LOGS/init.log"
-_init_cmd="lakeport init $APP_DIR --template mobile --yes"
+_init_cmd="lakeport init $APP_DIR --template mobile --targets $_init_targets --yes"
 _t0="$(now_ms)"
 if [ "$INSTALL_OK" -ne 1 ]; then
   _t1="$(now_ms)"
   record_cell "core" "init" "blocked" "$(elapsed_s "$_t0" "$_t1")" "$_init_cmd" "$_init_log" "" "blocked by failed install"
 else
   set +e
-  run_consumer_env "$_init_log" "$LAKEPORT_BIN" init "$APP_DIR" --template mobile --yes
+  run_consumer_env "$_init_log" "$LAKEPORT_BIN" init "$APP_DIR" --template mobile --targets "$_init_targets" --yes
   _rc=$?
   set -e
   _t1="$(now_ms)"
   _dur="$(elapsed_s "$_t0" "$_t1")"
   if [ "$_rc" -eq 0 ] && [ -f "$APP_DIR/lakefile.toml" ]; then
     INIT_OK=1
-    record_cell "core" "init" "passed" "$_dur" "$_init_cmd" "$_init_log" "$APP_DIR/lakefile.toml" "scaffolded mobile template"
+    record_cell "core" "init" "passed" "$_dur" "$_init_cmd" "$_init_log" "$APP_DIR/lakefile.toml" "scaffolded mobile template (targets=$_init_targets)"
   else
     record_cell "core" "init" "failed" "$_dur" "$_init_cmd" "$_init_log" "" "$(first_error_line "$_init_log")"
   fi
@@ -1037,6 +1114,9 @@ for _raw_t in "$@"; do
   _build_flag="--release"
   if [ "$_t" = "web" ] && [ "$WEB_BUILD_MODE" = "dev" ]; then
     _build_flag=""
+  elif [ "$_t" = "ios" ] || [ "$_t" = "macos" ]; then
+    # Consumer simulator/dev builds use ad-hoc signing; --release requires signing credentials
+    _build_flag=""
   fi
   _sign_args=""
   if [ "$_t" = "android" ] && [ "$_build_flag" = "--release" ]; then
@@ -1048,9 +1128,27 @@ for _raw_t in "$@"; do
     if [ ! -f "$_ks" ]; then
       CANARY_KS_PASS="$("$PY_BIN" -c 'import secrets;print(secrets.token_hex(16))')"
       export CANARY_KS_PASS
-      _keytool="$(command -v keytool || true)"
+      _keytool=""
+      for _kcand in \
+        "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/Contents/Home/bin/keytool" \
+        "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/bin/keytool" \
+        "$REAL_HOME/.cache/lakeport/host-prereqs/bin/keytool"; do
+        if [ -x "$_kcand" ]; then
+          _keytool="$_kcand"
+          break
+        fi
+      done
+      if [ -z "$_keytool" ] && [ "$HOST_OS" = "darwin" ] && [ -x /usr/libexec/java_home ]; then
+        _jh="$(/usr/libexec/java_home -v 17+ 2>/dev/null || true)"
+        if [ -n "$_jh" ] && [ -x "$_jh/bin/keytool" ]; then
+          _keytool="$_jh/bin/keytool"
+        fi
+      fi
+      if [ -z "$_keytool" ] && PATH="$REAL_PATH" command -v keytool >/dev/null 2>&1; then
+        _keytool="$(PATH="$REAL_PATH" command -v keytool)"
+      fi
       if [ -n "$_keytool" ]; then
-        "$_keytool" -genkeypair -keystore "$_ks" -storetype PKCS12 -alias canary -keyalg RSA -keysize 2048 \
+        "$_keytool" -genkeypair -noprompt -keystore "$_ks" -storetype PKCS12 -alias canary -keyalg RSA -keysize 2048 \
           -validity 2 -dname "CN=Lakeport Canary" -storepass:env CANARY_KS_PASS -keypass:env CANARY_KS_PASS \
           >"$_ks_dir/keytool.log" 2>&1 || rm -f "$_ks"
       fi
@@ -1081,6 +1179,7 @@ for _raw_t in "$@"; do
     fi
     _rc=$?
     set -e
+    unset CANARY_KS_PASS || true
     _t1="$(now_ms)"
     _dur="$(elapsed_s "$_t0" "$_t1")"
     _built_art="$(find_built_artifact "$_t")"
@@ -1089,6 +1188,8 @@ for _raw_t in "$@"; do
       _note="built $_t artifact"
       if [ "$_t" = "web" ] && [ "$WEB_BUILD_MODE" = "dev" ]; then
         _note="built web artifact in dev mode (real release canary uses --release)"
+      elif [ "$_t" = "android" ] && [ "$_build_flag" = "--release" ]; then
+        _note="built release signed android APK"
       fi
       record_cell "$_t" "build" "passed" "$_dur" "$_bld_cmd" "$_bld_log" "$_built_art" "$_note"
     else

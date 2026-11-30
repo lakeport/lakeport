@@ -122,11 +122,18 @@ structure AndroidConfig where
   signing : AndroidSigningToml := {}
   deriving Repr, Inhabited, BEq
 
+structure AppleSigningToml where
+  signingIdentity : Option String := none
+  provisioningProfile : Option String := none
+  teamId : Option String := none
+  deriving Repr, Inhabited, BEq
+
 structure IosConfig where
   bundleId : Option String := none
   title : Option String := none
   minIos : String := "17.0"
   archs : String := "arm64,x86_64"
+  signing : AppleSigningToml := {}
   deriving Repr, Inhabited, BEq
 
 structure DesktopConfig where
@@ -139,6 +146,7 @@ structure DesktopConfig where
   maintainer : Option String := none
   icon : Option String := none
   categories : Option String := none
+  signing : AppleSigningToml := {}
   deriving Repr, Inhabited, BEq
 
 /-- Declarative native/web plugin manifest (`[lakeport.plugin]` in a plugin package's `lakefile.toml`).

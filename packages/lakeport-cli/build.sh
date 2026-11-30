@@ -820,27 +820,60 @@ else
   # (aligned with scripts/release/hermetic/lib.sh with_compile_locks).
   LOCK_PURE_DIR="$LOCK_DIR/pure-compile.lockdir"
   LOCK_BUILD_DIR="$LOCK_DIR/lean-build.lockdir"
-  cleanup_lock() {
-    rmdir "$LOCK_BUILD_DIR" 2>/dev/null || true
-    rmdir "$LOCK_PURE_DIR" 2>/dev/null || true
+  acquire_lockdir_nonblocking() {
+    local ld="$1"
+    if mkdir "$ld" 2>/dev/null; then
+      printf '%s\n' "$$" > "$ld/.pid.$$.tmp" && mv -f "$ld/.pid.$$.tmp" "$ld/pid"
+      return 0
+    fi
+    # Safe stale dead-PID recovery (never delete a lock held by a live PID or missing pid)
+    local holder=""
+    for _ in 1 2 3 4 5; do
+      if [[ -f "$ld/pid" ]]; then
+        holder="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
+        [[ -n "$holder" ]] && break
+      fi
+      sleep 0.02
+    done
+    if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+      local rec="${ld}.recover"
+      if mkdir "$rec" 2>/dev/null; then
+        local holder2=""
+        [[ -f "$ld/pid" ]] && holder2="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
+        if [[ "$holder2" == "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+          rm -rf "$ld"
+          if mkdir "$ld" 2>/dev/null; then
+            printf '%s\n' "$$" > "$ld/.pid.$$.tmp" && mv -f "$ld/.pid.$$.tmp" "$ld/pid"
+            rmdir "$rec" 2>/dev/null || true
+            return 0
+          fi
+        fi
+        rmdir "$rec" 2>/dev/null || true
+      fi
+    fi
+    return 1
   }
-  if ! mkdir "$LOCK_PURE_DIR" 2>/dev/null; then
+  release_lockdir_owned() {
+    local ld="$1"
+    [[ -d "$ld" ]] || return 0
+    local holder=""
+    [[ -f "$ld/pid" ]] && holder="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
+    if [[ -z "$holder" || "$holder" == "$$" ]]; then
+      rm -rf "$ld" 2>/dev/null || true
+    fi
+  }
+  if ! acquire_lockdir_nonblocking "$LOCK_PURE_DIR"; then
     echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_PURE_DIR)" >&2
     exit 75
   fi
-  if ! mkdir "$LOCK_BUILD_DIR" 2>/dev/null; then
-    rmdir "$LOCK_PURE_DIR" 2>/dev/null || true
-    echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_BUILD_DIR)" >&2
-    exit 75
-  fi
-  trap 'rmdir "$LOCK_PURE_DIR" 2>/dev/null || true' EXIT
-  if ! mkdir "$LOCK_BUILD_DIR" 2>/dev/null; then
-    rmdir "$LOCK_PURE_DIR" 2>/dev/null || true
+  trap 'release_lockdir_owned "$LOCK_PURE_DIR"' EXIT
+  if ! acquire_lockdir_nonblocking "$LOCK_BUILD_DIR"; then
+    release_lockdir_owned "$LOCK_PURE_DIR"
     trap - EXIT
     echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_BUILD_DIR)" >&2
     exit 75
   fi
-  cleanup_lock() { rmdir "$LOCK_BUILD_DIR" "$LOCK_PURE_DIR" 2>/dev/null || true; }
+  cleanup_lock() { release_lockdir_owned "$LOCK_BUILD_DIR"; release_lockdir_owned "$LOCK_PURE_DIR"; }
   trap cleanup_lock EXIT
   run_build
   finalize_build

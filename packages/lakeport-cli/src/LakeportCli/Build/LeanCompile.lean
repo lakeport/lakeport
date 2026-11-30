@@ -1104,7 +1104,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
   if !disableSharedCache then
     IO.FS.createDirAll sharedLeanCacheDir
 
-  let pinsPairs ← Toolchain.checkPins Toolchain.toolchainPins "toolchain"
+  let pinsPairs ← Toolchain.snapshotActiveLeanPins
   let pinsJson := Lean.Json.mkObj (pinsPairs.toList.map fun (k, v) => (k, Lean.Json.str v))
 
   let linkClosure : Array String :=
@@ -1510,7 +1510,7 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
   let secs := Float.ofNat (t1 - t0).toNat / 1000.0
   if (← Toolchain.walkTree oleanBase) != baseInputs then
     return .error (.toolError "runtime base changed during Lean compilation")
-  let pinsAfterPairs ← Toolchain.checkPins Toolchain.toolchainPins "toolchain"
+  let pinsAfterPairs ← Toolchain.snapshotActiveLeanPins
   if pinsPairs != pinsAfterPairs then
     return .error (.toolError "toolchain pins changed during Lean compilation")
   let proofAdmissionSummary := Lean.Json.mkObj [

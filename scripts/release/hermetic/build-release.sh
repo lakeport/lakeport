@@ -15,7 +15,7 @@ WORK=""
 OUT=""
 INPUTS=""
 OFFLINE=0
-STAGES="00-fetch,10-toolchains,20-webrt,30-android-runtime,40-cli,50-closure,60-em-cache,70-bundle,80-audit"
+STAGES="00-fetch,10-toolchains,20-webrt,30-android-runtime,35-apple-runtime,40-cli,50-closure,60-em-cache,70-bundle,80-audit"
 JOBS="${JOBS:-4}"
 
 usage() {

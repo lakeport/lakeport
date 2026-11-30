@@ -5,6 +5,8 @@ Invoked with `python3 -I` by `scripts/release/hermetic/stages/70-bundle.sh`,
 `scripts/release/hermetic/stages/80-audit.sh`, and `scripts/release/package-cli.sh`.
 """
 
+from __future__ import annotations
+
 import argparse
 import gzip
 import hashlib
@@ -22,6 +24,11 @@ import zipfile
 
 WASM_V1_MAGIC = b"\x00asm\x01\x00\x00\x00"
 ELF_MAGIC = b"\x7fELF"
+MACHO_MAGICS = frozenset({
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+})
 AR_SPECIAL_MEMBERS = frozenset({
     "/", "/SYM64/", "__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED",
 })
@@ -30,6 +37,18 @@ V3_EXTRA_CAPABILITIES = [
     "android-runtime-v2",
     "host-sources-v1",
     "em-cache-record-v1",
+]
+
+V3_DARWIN_EXTRA_CAPABILITIES = [
+    "apple-runtime-v1",
+]
+
+DEFAULT_APPLE_TARGETS = [
+    "macos-x86_64",
+    "macos-arm64",
+    "ios-sim-x86_64",
+    "ios-sim-arm64",
+    "ios-arm64",
 ]
 
 V3_EXTRA_SDK_DIRS = [
@@ -208,9 +227,14 @@ def effective_v3_contract(base_contract: dict, target: str) -> dict:
         allowed_dirs.append("apple")
     c["allowed_top_level_dirs"] = dedup_preserve(allowed_dirs)
     v3_caps = list(base_contract.get("v3_capabilities") or V3_EXTRA_CAPABILITIES)
+    if target.startswith("darwin-"):
+        v3_caps = v3_caps + list(base_contract.get("v3_darwin_capabilities") or V3_DARWIN_EXTRA_CAPABILITIES)
     c["capabilities"] = dedup_preserve(list(c.get("capabilities", [])) + v3_caps)
     c["supported_android_abis"] = dedup_preserve(
         list(base_contract.get("supported_android_abis") or ["arm64-v8a", "x86_64"])
+    )
+    c["supported_apple_targets"] = dedup_preserve(
+        list(base_contract.get("supported_apple_targets") or DEFAULT_APPLE_TARGETS)
     )
     c["sdk_tracked_dirs"] = dedup_preserve(list(c.get("sdk_tracked_dirs", [])) + V3_EXTRA_SDK_DIRS)
     c["sdk_tracked_files"] = dedup_preserve(list(c.get("sdk_tracked_files", [])) + V3_EXTRA_SDK_FILES)
@@ -317,6 +341,8 @@ def parse_ar_members(rel_arch: str, ap: pathlib.Path):
             payload = payload[nlen:]
         else:
             name = stripped.rstrip("/")
+        if name in AR_SPECIAL_MEMBERS:
+            continue
         members.append((name, payload))
 
     if pos != len(raw):
@@ -347,6 +373,19 @@ def inspect_elf_ar_archive(rel_arch: str, ap: pathlib.Path) -> list[str]:
             fmt = classify_non_wasm_member(payload)
             raise SystemExit(
                 f"contract violation: Android archive '{rel_arch}' member '{name}' is not an ELF object (detected {fmt})"
+            )
+        names.append(name)
+    return names
+
+
+def inspect_macho_ar_archive(rel_arch: str, ap: pathlib.Path) -> list[str]:
+    members = parse_ar_members(rel_arch, ap)
+    names = []
+    for name, payload in members:
+        if len(payload) < 4 or payload[:4] not in MACHO_MAGICS:
+            fmt = classify_non_wasm_member(payload)
+            raise SystemExit(
+                f"contract violation: Apple archive '{rel_arch}' member '{name}' is not a Mach-O object (detected {fmt})"
             )
         names.append(name)
     return names
@@ -522,6 +561,66 @@ def validate_android_abi_dir(abi: str, abi_dir: pathlib.Path, manifest_files: di
     return rec
 
 
+def validate_apple_slice_dir(slice_name: str, slice_dir: pathlib.Path, manifest_files: dict[str, str] | None = None) -> dict:
+    rec_path = slice_dir / "receipt.json"
+    if not rec_path.is_file():
+        raise SystemExit(f"contract violation: missing apple/{slice_name}/receipt.json")
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    if rec.get("schema") != "lakeport.apple-runtime/1":
+        raise SystemExit(
+            f"contract violation: apple/{slice_name}/receipt.json has unexpected schema '{rec.get('schema')}' "
+            f"(expected 'lakeport.apple-runtime/1')"
+        )
+    if rec.get("slice") and rec.get("slice") != slice_name:
+        raise SystemExit(f"contract violation: apple/{slice_name}/receipt.json slice mismatch ({rec.get('slice')})")
+    hashes_map = rec.get("files") or rec.get("hashes") or {}
+    if not isinstance(hashes_map, dict) or not hashes_map:
+        raise SystemExit(f"contract violation: apple/{slice_name}/receipt.json missing non-empty relative 'files' map")
+    for rel, want_sha in sorted(hashes_map.items()):
+        if rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
+            raise SystemExit(f"contract violation: apple/{slice_name}/receipt.json contains non-relative path '{rel}'")
+        if not isinstance(want_sha, str) or not is_valid_hex64(want_sha.lower()):
+            raise SystemExit(f"contract violation: apple/{slice_name}/receipt.json invalid sha256 for '{rel}'")
+        fp = slice_dir / rel
+        if not fp.is_file():
+            raise SystemExit(f"contract violation: apple/{slice_name}/{rel} declared in receipt is missing")
+        got = manifest_files.get(f"apple/{slice_name}/{rel}") if manifest_files is not None else sha256_file(fp)
+        if got != want_sha.lower():
+            raise SystemExit(f"contract violation: apple/{slice_name}/{rel} sha256 mismatch: got {got}, want {want_sha}")
+
+    sfx = "macos" if slice_name.startswith("macos-") else "ios"
+    required_files = (
+        f"libInit_{sfx}.a",
+        f"libleanrt_{sfx}.a",
+        "libuv.a",
+        f"libStd_{sfx}.a",
+        "include/lean/lean.h",
+        "include/githash.h",
+        "receipt.json",
+    )
+    for req_rel in required_files:
+        fp = slice_dir / req_rel
+        if not fp.is_file():
+            raise SystemExit(f"contract violation: missing required apple file 'apple/{slice_name}/{req_rel}'")
+        if req_rel.endswith(".a"):
+            inspect_macho_ar_archive(f"apple/{slice_name}/{req_rel}", fp)
+
+    fw_a = slice_dir / f"libLakeportFramework_{sfx}.a"
+    if not fw_a.is_file():
+        raise SystemExit(f"contract violation: missing required apple framework archive 'apple/{slice_name}/{fw_a.name}'")
+    inspect_macho_ar_archive(f"apple/{slice_name}/{fw_a.name}", fw_a)
+    fw_rec_path = slice_dir / f"{fw_a.name}.receipt.json"
+    if fw_rec_path.is_file():
+        fw_rec = json.loads(fw_rec_path.read_text(encoding="utf-8"))
+        if fw_rec.get("schema") != "lakeport.apple-framework/1":
+            raise SystemExit(f"contract violation: apple/{slice_name}/{fw_rec_path.name} unexpected schema '{fw_rec.get('schema')}'")
+        want_fw_sha = str(fw_rec.get("archive_sha256") or "").lower()
+        got_fw_sha = manifest_files.get(f"apple/{slice_name}/{fw_a.name}") if manifest_files is not None else sha256_file(fw_a)
+        if got_fw_sha != want_fw_sha:
+            raise SystemExit(f"contract violation: apple/{slice_name}/{fw_a.name} sha256 mismatch vs receipt")
+    return rec
+
+
 def stage_runtime_bundle(
     *,
     rt_stage: pathlib.Path,
@@ -537,6 +636,8 @@ def stage_runtime_bundle(
     em_cache_src: pathlib.Path,
     android_runtime_dir: pathlib.Path | None,
     android_framework_dir: pathlib.Path | None,
+    apple_runtime_dir: pathlib.Path | None,
+    apple_framework_dir: pathlib.Path | None,
     enforce_webrt_pins: bool,
 ) -> dict:
     if target not in contract["supported_targets"]:
@@ -677,6 +778,44 @@ def stage_runtime_bundle(
                             copy_regular_tracked(fp, rel_dst)
             validate_android_abi_dir(abi, rt_stage / "android" / abi, manifest_files)
             android_abis.append(abi)
+
+    # 4b. Apple runtime (stage 35) + Apple framework closure (stage 50) for darwin-* bundles
+    apple_targets: list[str] = []
+    supported_apple = list(contract.get("supported_apple_targets") or DEFAULT_APPLE_TARGETS)
+    if apple_runtime_dir is not None and apple_runtime_dir.is_dir():
+        for slice_entry in sorted(apple_runtime_dir.iterdir()):
+            if not slice_entry.is_dir() or slice_entry.is_symlink():
+                continue
+            sl = slice_entry.name
+            if sl not in supported_apple:
+                continue
+            for root_dir, dirnames, filenames in os.walk(slice_entry, followlinks=False):
+                dirnames.sort()
+                filenames.sort()
+                root_p = pathlib.Path(root_dir)
+                for dname in dirnames:
+                    if (root_p / dname).is_symlink():
+                        raise SystemExit(f"refusing symlink in apple/{sl}: {root_p / dname}")
+                for fname in filenames:
+                    fp = root_p / fname
+                    rel = fp.relative_to(slice_entry).as_posix()
+                    copy_regular_tracked(fp, f"apple/{sl}/{rel}")
+            if apple_framework_dir is not None:
+                fw_sl_dir = apple_framework_dir / sl
+                if fw_sl_dir.is_dir():
+                    for fname in sorted(p.name for p in fw_sl_dir.iterdir() if p.is_file()):
+                        fp = fw_sl_dir / fname
+                        rel_dst = f"apple/{sl}/{fname}"
+                        if rel_dst not in manifest_files:
+                            copy_regular_tracked(fp, rel_dst)
+            validate_apple_slice_dir(sl, rt_stage / "apple" / sl, manifest_files)
+            apple_targets.append(sl)
+    if target.startswith("darwin-"):
+        missing_apple = sorted(set(supported_apple) - set(apple_targets))
+        if missing_apple:
+            raise SystemExit(
+                f"contract violation: darwin-* v3 runtime bundle missing Apple slice(s): {missing_apple}"
+            )
 
     # 5. Explicit git ls-files SDK, docs, host, mobile, desktop (honoring sdk_tracked_excludes
     # and sdk_excluded_segments), web-runtime & template snapshot
@@ -970,6 +1109,7 @@ def stage_runtime_bundle(
         "pins": contract["pins"],
         "capabilities": contract["capabilities"],
         "android_abis": sorted(android_abis),
+        "apple_targets": sorted(apple_targets),
         "files": dict(sorted(manifest_files.items())),
     }
     (rt_stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -981,7 +1121,7 @@ def stage_runtime_bundle(
         f"{len(modules_rows)} closure modules, {len(closure_lib_files)} closure/lib artifacts, "
         f"{matched_sdk_modules} verified SDK closure modules, "
         f"{total_wasm_objs} Wasm v1 archive members across {len(wasm_archive_member_counts)} archives, "
-        f"android_abis={sorted(android_abis)} "
+        f"android_abis={sorted(android_abis)}, apple_targets={sorted(apple_targets)} "
         f"(commit {git_commit[:12]}{'-dirty' if sdk_git_dirty else ''})",
         flush=True,
     )
@@ -990,6 +1130,7 @@ def stage_runtime_bundle(
         "sdk_git_dirty": sdk_git_dirty,
         "file_count": len(manifest_files),
         "android_abis": sorted(android_abis),
+        "apple_targets": sorted(apple_targets),
         "module_count": len(modules_rows),
         "wasm_archive_count": len(wasm_archive_member_counts),
         "total_wasm_objs": total_wasm_objs,
@@ -1102,7 +1243,7 @@ def verify_runtime_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt
             # Inspect Wasm archives
             wasm_checked = 0
             for rel in sorted(disk_files):
-                if rel.endswith(".a") and not rel.startswith(("android/", "sdk-cache/")):
+                if rel.endswith(".a") and not rel.startswith(("android/", "apple/", "sdk-cache/")):
                     inspect_wasm_ar_archive(rel, extract_dir / rel)
                     wasm_checked += 1
 
@@ -1119,6 +1260,12 @@ def verify_runtime_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt
                 validate_em_cache_record(extract_dir / "em-cache", disk_files)
                 for abi in manifest.get("android_abis") or []:
                     validate_android_abi_dir(abi, extract_dir / "android" / abi, disk_files)
+                apple_slices = manifest.get("apple_targets") or []
+                if str(manifest.get("target", "")).startswith("darwin-"):
+                    if not apple_slices:
+                        raise SystemExit("verify: darwin-* v3 bundle missing non-empty 'apple_targets'")
+                for sl in apple_slices:
+                    validate_apple_slice_dir(sl, extract_dir / "apple" / sl, disk_files)
 
             if enforce_webrt_pins:
                 for pin_rel, pin_sha in eff_contract.get("required_webrt_pins", {}).items():
@@ -1134,6 +1281,7 @@ def verify_runtime_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt
                 "file_count": len(disk_files),
                 "wasm_archives_checked": wasm_checked,
                 "android_abis": manifest.get("android_abis", []),
+                "apple_targets": manifest.get("apple_targets", []),
             }
 
 
@@ -1251,6 +1399,8 @@ def cmd_build(args) -> None:
         em_cache_dir = pathlib.Path(cfg["emCacheSource"])
         android_runtime_dir = pathlib.Path(args.android_runtime_dir) if args.android_runtime_dir else None
         android_framework_dir = pathlib.Path(args.android_framework_dir) if args.android_framework_dir else None
+        apple_runtime_dir = pathlib.Path(args.apple_runtime_dir) if args.apple_runtime_dir else None
+        apple_framework_dir = pathlib.Path(args.apple_framework_dir) if args.apple_framework_dir else None
         non_hermetic_reason = non_hermetic_reason or f"built via --developer-config ({cfg_path})"
     else:
         closure_release_dir = pathlib.Path(args.closure_dir).resolve()
@@ -1261,6 +1411,8 @@ def cmd_build(args) -> None:
         em_cache_dir = pathlib.Path(args.em_cache_dir).resolve()
         android_runtime_dir = pathlib.Path(args.android_runtime_dir).resolve() if args.android_runtime_dir else None
         android_framework_dir = pathlib.Path(args.android_framework_dir).resolve() if args.android_framework_dir else None
+        apple_runtime_dir = pathlib.Path(args.apple_runtime_dir).resolve() if args.apple_runtime_dir else None
+        apple_framework_dir = pathlib.Path(args.apple_framework_dir).resolve() if args.apple_framework_dir else None
 
     # 1. Stage & deterministically archive runtime bundle v3
     rt_stage = stage_dir / "runtime-stage"
@@ -1278,6 +1430,8 @@ def cmd_build(args) -> None:
         em_cache_src=em_cache_dir,
         android_runtime_dir=android_runtime_dir,
         android_framework_dir=android_framework_dir,
+        apple_runtime_dir=apple_runtime_dir,
+        apple_framework_dir=apple_framework_dir,
         enforce_webrt_pins=args.enforce_webrt_pins,
     )
 
@@ -1304,7 +1458,7 @@ def cmd_build(args) -> None:
         if stages_root.is_dir():
             for st_dir in sorted(stages_root.iterdir()):
                 rp = st_dir / "receipt.json"
-                if rp.is_file() and st_dir.name != "70-bundle":
+                if rp.is_file() and st_dir.name not in ("70-bundle", "80-audit"):
                     stage_receipts_sha[st_dir.name] = sha256_file(rp)
 
     # Embedded release-manifest.json (inside CLI archive: describes runtime bundle & provenance, no self-hash cycle)
@@ -1322,6 +1476,7 @@ def cmd_build(args) -> None:
         "runtime_bundle_schema": contract["bundle_schema"],
         "runtime_bundle_contract_schema": contract["contract_schema"],
         "android_abis": rt_info["android_abis"],
+        "apple_targets": rt_info["apple_targets"],
         "artifacts": {
             rt_archive_name: {"sha256": rt_archive_sha, "bytes": rt_archive_bytes},
         },
@@ -1354,6 +1509,13 @@ def cmd_build(args) -> None:
             dst_exe = cli_stage / "bin" / exe
             shutil.copyfile(src_exe, dst_exe)
             os.chmod(dst_exe, 0o755)
+
+        if args.target.startswith("darwin-"):
+            zstd_src = cli_bin_dir / "zstd"
+            if zstd_src.is_file() and not zstd_src.is_symlink():
+                dst_zstd = cli_stage / "bin" / "zstd"
+                shutil.copyfile(zstd_src, dst_zstd)
+                os.chmod(dst_zstd, 0o755)
 
         if cli_lib_dir is not None and cli_lib_dir.is_dir():
             for lib_f in sorted(cli_lib_dir.iterdir()):
@@ -1439,6 +1601,8 @@ def main() -> None:
     p.add_argument("--em-cache-dir", help="Stage 60 em-cache directory")
     p.add_argument("--android-runtime-dir", help="Stage 30 android/ directory (containing <abi>/)")
     p.add_argument("--android-framework-dir", help="Stage 50 android/ directory (containing <abi>/libLakeportFramework_android.a)")
+    p.add_argument("--apple-runtime-dir", help="Stage 35 apple/ directory (containing <slice>/)")
+    p.add_argument("--apple-framework-dir", help="Stage 50 apple/ directory (containing <slice>/libLakeportFramework_<sfx>.a)")
 
     p.add_argument("--developer-config", help="Opt-in developer .lakeport/toolchain.json (labels output non-hermetic)")
     p.add_argument("--non-hermetic", action="store_true", help="Explicitly label output non-hermetic")

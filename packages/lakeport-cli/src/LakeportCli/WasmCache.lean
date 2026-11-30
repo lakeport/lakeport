@@ -1101,7 +1101,8 @@ def collectCleanEnvPlatformVars (allowlist : List String) : IO (List (String × 
         out := out ++ [(k, v)]
   pure out
 
-/-- Acquire a single per-key advisory `flock` lock file for atomic cache publish. -/
+/-- Acquire a single per-key advisory `flock` lock file for atomic cache publish,
+    falling back to a portable `mkdir` lock directory when `flock`/`timeout` are absent (e.g. macOS). -/
 def withCacheKeyLock {α : Type} (lockPath : System.FilePath) (act : IO α)
     (timeoutSec : Nat := 120) : IO α := do
   Toolchain.assertNotDevShm "cache key lock" lockPath
@@ -1109,7 +1110,7 @@ def withCacheKeyLock {α : Type} (lockPath : System.FilePath) (act : IO α)
   let flockBin : System.FilePath := "/usr/bin/flock"
   let timeoutBin : System.FilePath := "/usr/bin/timeout"
   if !(← flockBin.pathExists) || !(← timeoutBin.pathExists) then
-    throw <| IO.userError "cache coordination requires flock and timeout"
+    return ← Toolchain.withMkdirLockDir (Toolchain.lockDirPathFor lockPath.toString) act
   if let some par := lockPath.parent then IO.FS.createDirAll par
   Toolchain.assertNotDevShm "cache key lock" lockPath
   let child ← IO.Process.spawn {

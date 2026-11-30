@@ -89,16 +89,17 @@ for entry in "$EMSDK_SRC/upstream/emscripten"/*; do
   ln -s "$entry" "$EMSDK_VIEW/upstream/emscripten/$base"
 done
 
-# Generate .emscripten inside EMSDK_VIEW pointing at EMSDK_VIEW/upstream and system node
-NODE_BIN="$(command -v node || true)"
+# Generate .emscripten inside EMSDK_VIEW pointing at EMSDK_VIEW/upstream and host node
+NODE_BIN="${HERMETIC_NODE:-$(command -v node || true)}"
 if [[ -z "$NODE_BIN" && -x /usr/local/bin/node ]]; then
   NODE_BIN="/usr/local/bin/node"
 fi
 if [[ -z "$NODE_BIN" && -x /usr/bin/node ]]; then
   NODE_BIN="/usr/bin/node"
 fi
-if [[ -x /usr/local/bin/node ]]; then
-  export HERMETIC_PINNED_PATH="${HERMETIC_PINNED_PATH:+${HERMETIC_PINNED_PATH}:}/usr/local/bin"
+if [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]]; then
+  NODE_DIR="$(dirname "$NODE_BIN")"
+  export HERMETIC_PINNED_PATH="${HERMETIC_PINNED_PATH:+${HERMETIC_PINNED_PATH}:}${NODE_DIR}"
 fi
 cat > "$EMSDK_VIEW/.emscripten" <<EOF
 LLVM_ROOT = '$EMSDK_VIEW/upstream/bin'
@@ -163,6 +164,9 @@ def sha256_file(p: pathlib.Path) -> str:
 
 closure_arch = closure_dir / "archives/libComponentEntry2Closure.a"
 leanrt_arch = webrt_dir / "build/leanrt/libleanrt.a"
+init_arch = webrt_dir / "build/init/libInit.a"
+libuv_arch = webrt_dir / "build/libuv/libuv.a"
+cflags_file = webrt_dir / "build/init/cflags.txt"
 
 cfg = {
     "leanTcDir": str(lean_dir),
@@ -179,9 +183,9 @@ cfg = {
         str(leanrt_arch): sha256_file(leanrt_arch),
         # Bind the freshly built hermetic webrt (as consumer setup does from the v3 manifest);
         # otherwise Toolchain.webrtPins falls back to the legacy developer-archive hashes.
-        str(webrt_dir / "build/init/libInit.a"): sha256_file(webrt_dir / "build/init/libInit.a"),
-        str(webrt_dir / "build/libuv/libuv.a"): sha256_file(webrt_dir / "build/libuv/libuv.a"),
-        str(webrt_dir / "build/init/cflags.txt"): sha256_file(webrt_dir / "build/init/cflags.txt"),
+        str(init_arch): sha256_file(init_arch),
+        str(libuv_arch): sha256_file(libuv_arch),
+        str(cflags_file): sha256_file(cflags_file),
     },
 }
 out_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")

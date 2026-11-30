@@ -298,7 +298,7 @@ def runSsgPrerender (dist : System.FilePath) (routes staticOnly : Array String) 
   let argv := #[script.toString, "--dist-dir", absDist.toString, "--routes", routesJson,
                 "--static-only-routes", staticJson]
   let t0 ← Ffi.nowMs
-  let r ← IO.Process.output { cmd := "/usr/bin/timeout", args := #["900", nodeCmd] ++ argv }
+  let (r, _) ← Toolchain.runWithTimeout nodeCmd argv 900
   let t1 ← Ffi.nowMs
   if r.exitCode != 0 then
     return ← fail s!"ssg pre-renderer exited {r.exitCode}: {tailStr r.stderr 4000}"
@@ -809,10 +809,16 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let optOut := wasmDir / "app_lp2.opt.wasm"
     let optArgs := #["-Oz"] ++ Toolchain.wasmOptFeatureFlags ++
       #[s!"--symbolmap={symMoved}", "--strip-debug", "--strip-producers", outWasm.toString, "-o", optOut.toString]
-    let (optCmd, optFull) := Toolchain.lockedArgv Toolchain.wasmOptBin.toString optArgs 1800
     let optEnv ← Toolchain.buildEnv
     let ot0 ← Ffi.nowMs
-    let optRes ← IO.Process.output { cmd := optCmd, args := optFull, env := optEnv }
+    let optRes ← do
+      if (← (System.FilePath.mk "/usr/bin/flock").pathExists) && (← (System.FilePath.mk "/usr/bin/timeout").pathExists) then
+        let (optCmd, optFull) := Toolchain.lockedArgv Toolchain.wasmOptBin.toString optArgs 1800
+        IO.Process.output { cmd := optCmd, args := optFull, env := optEnv }
+      else
+        Toolchain.withCompileLocks (timeoutSec := 1800) do
+          let (res, _) ← Toolchain.runWithTimeout Toolchain.wasmOptBin.toString optArgs 1800 none optEnv
+          pure res
     let ot1 ← Ffi.nowMs
     if optRes.exitCode != 0 then
       return .error (.buildFailed #[{ file := outWasm.toString, line := 1, col := 1, message := s!"wasm-opt failed (exit {optRes.exitCode}): " ++ summarizeStderr optRes.stderr 2000, code := "wasm-opt" }] "wasm-opt")

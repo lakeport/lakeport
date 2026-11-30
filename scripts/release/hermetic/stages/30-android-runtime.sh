@@ -113,8 +113,9 @@ cmake_minimum_required(VERSION 3.22)
 project(LakeportAndroidRuntime LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
+set(LP_PREFIX_FLAGS "-ffile-prefix-map=${LP_LIBUV_SRC}=/lakeport-src/libuv -fmacro-prefix-map=${LP_LIBUV_SRC}=/lakeport-src/libuv -ffile-prefix-map=${LP_LEAN4_SRC}=/lakeport-src/lean4 -fmacro-prefix-map=${LP_LEAN4_SRC}=/lakeport-src/lean4 -ffile-prefix-map=${LP_INIT_C_DIR}=/lakeport-src/init-c -fmacro-prefix-map=${LP_INIT_C_DIR}=/lakeport-src/init-c -ffile-prefix-map=${LP_BASE_INC}=/lakeport-src/base-include -fmacro-prefix-map=${LP_BASE_INC}=/lakeport-src/base-include -ffile-prefix-map=${CMAKE_BINARY_DIR}/include=/lakeport-src/gen-include -fmacro-prefix-map=${CMAKE_BINARY_DIR}/include=/lakeport-src/gen-include")
+set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG ${LP_PREFIX_FLAGS}")
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG ${LP_PREFIX_FLAGS}")
 set(CMAKE_C_ARCHIVE_CREATE "<CMAKE_AR> qcD <TARGET> <LINK_FLAGS> <OBJECTS>")
 set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcD <TARGET> <LINK_FLAGS> <OBJECTS>")
 set(CMAKE_C_ARCHIVE_FINISH "<CMAKE_RANLIB> -D <TARGET>")
@@ -228,6 +229,10 @@ mods = [ln.strip() for ln in (std_c_dir / "modules.txt").read_text(encoding="utf
 flags = [
     "-O2", "-DNDEBUG", "-fPIC", "-ffunction-sections", "-fdata-sections",
     "-fvisibility=hidden", "-w", f"-I{inc_dir}",
+    f"-ffile-prefix-map={std_c_dir}=/lakeport-src/std-c",
+    f"-fmacro-prefix-map={std_c_dir}=/lakeport-src/std-c",
+    f"-ffile-prefix-map={inc_dir}=/lakeport-src/include",
+    f"-fmacro-prefix-map={inc_dir}=/lakeport-src/include",
 ]
 
 def compile_one(rel: str) -> pathlib.Path:

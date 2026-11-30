@@ -115,6 +115,9 @@ structure BuildCliOptions where
   keyAlias : Option String := none
   keystorePasswordEnv : Option String := none
   keyPasswordEnv : Option String := none
+  signingIdentity : Option String := none
+  provisioningProfile : Option String := none
+  teamId : Option String := none
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -152,6 +155,9 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut keyAlias : Option String := none
   let mut keystorePasswordEnv : Option String := none
   let mut keyPasswordEnv : Option String := none
+  let mut signingIdentity : Option String := none
+  let mut provisioningProfile : Option String := none
+  let mut teamId : Option String := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -188,6 +194,21 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | ["--key-password-env"] =>
       return .err "lakeport build: missing value for --key-password-env"
+    | "--signing-identity" :: v :: tl =>
+      signingIdentity := some v
+      rest := tl
+    | ["--signing-identity"] =>
+      return .err "lakeport build: missing value for --signing-identity"
+    | "--provisioning-profile" :: v :: tl =>
+      provisioningProfile := some v
+      rest := tl
+    | ["--provisioning-profile"] =>
+      return .err "lakeport build: missing value for --provisioning-profile"
+    | "--team-id" :: v :: tl =>
+      teamId := some v
+      rest := tl
+    | ["--team-id"] =>
+      return .err "lakeport build: missing value for --team-id"
     | "--release" :: tl =>
       release := true
       rest := tl
@@ -231,6 +252,15 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--key-password-env=" then
         keyPasswordEnv := some (strDrop hd 19)
         rest := tl
+      else if hd.startsWith "--signing-identity=" then
+        signingIdentity := some (strDrop hd 19)
+        rest := tl
+      else if hd.startsWith "--provisioning-profile=" then
+        provisioningProfile := some (strDrop hd 23)
+        rest := tl
+      else if hd.startsWith "--team-id=" then
+        teamId := some (strDrop hd 10)
+        rest := tl
       else if hd.startsWith "-" then
         return .err s!"lakeport build: unknown option '{hd}'"
       else if targetOpt.isNone then
@@ -255,6 +285,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
   if (keystore.isSome || keyAlias.isSome || keystorePasswordEnv.isSome || keyPasswordEnv.isSome) && target != "android" then
     return .err s!"lakeport build: --keystore/--key-alias/--keystore-password-env/--key-password-env apply only to the android target (got '{target}')"
+  if (signingIdentity.isSome || provisioningProfile.isSome || teamId.isSome) && target != "ios" && target != "macos" then
+    return .err s!"lakeport build: --signing-identity/--provisioning-profile/--team-id apply only to ios/macos targets (got '{target}')"
   if let some fmt := packageFormat then
     match expectedTargetForPackageFormat fmt with
     | none =>
@@ -276,6 +308,9 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     keyAlias
     keystorePasswordEnv
     keyPasswordEnv
+    signingIdentity
+    provisioningProfile
+    teamId
   }
 
 structure BuildResult where

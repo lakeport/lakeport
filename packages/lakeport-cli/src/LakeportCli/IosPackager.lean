@@ -28,10 +28,90 @@ structure IosBuildSpec where
   distribute : Bool := false
   signingIdentity : Option String := none
   provisioningProfile : Option System.FilePath := none
+  teamId : Option String := none
   projectRoot : Option System.FilePath := none
   allowNetworkResolve : Bool := false
   packageFormat : Option String := none
   deriving Repr, Inhabited
+
+private def isSafeRelApplePath (rel : String) : Bool :=
+  !rel.isEmpty && !rel.startsWith "/" &&
+  !(rel.splitOn "/").any (fun s => s.isEmpty || s == "." || s == "..") &&
+  (rel.splitOn "\\").length == 1
+
+/-- Verify a relocatable `lakeport.apple-runtime/1` slice directory under `<appleRoot>/<slice>/`.
+    Returns `(sliceDir, hasPrebuiltFramework, verifiedJson)`. -/
+def verifyAppleRuntimeSlice (appleRoot : System.FilePath) (slice : String) (platformSuffix : String) :
+    IO (System.FilePath × Bool × Lean.Json) := do
+  let sliceDir := appleRoot / slice
+  let recPath := sliceDir / "receipt.json"
+  if !(← recPath.pathExists) then
+    throw <| IO.userError s!"missing Apple runtime receipt: {recPath}"
+  let recJson ← Toolchain.loadJson recPath
+  let schema := (recJson.getObjValAs? String "schema").toOption.getD ""
+  if schema != "lakeport.apple-runtime/1" then
+    throw <| IO.userError s!"unsupported Apple runtime receipt schema '{schema}' in {recPath} (expected 'lakeport.apple-runtime/1')"
+  if let .ok recSlice := recJson.getObjValAs? String "slice" then
+    if recSlice != slice then
+      throw <| IO.userError s!"apple-runtime/1 receipt slice mismatch in {recPath}: got '{recSlice}', expected '{slice}'"
+  let filesObj ← match recJson.getObjVal? "files" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw <| IO.userError s!"invalid apple-runtime/1 receipt {recPath}: missing 'files' object"
+  let mut verifiedCount : Nat := 0
+  let mut fileNames : Array String := #[]
+  for (rel, val) in jsonObjToArray filesObj do
+    if !isSafeRelApplePath rel then
+      throw <| IO.userError s!"apple-runtime/1 receipt {recPath} contains unsafe path '{rel}'"
+    let some wantSha := val.getStr?.toOption
+      | throw <| IO.userError s!"apple-runtime/1 receipt {recPath} has non-string sha256 for '{rel}'"
+    if !Toolchain.isValidLockSha256 wantSha then
+      throw <| IO.userError s!"apple-runtime/1 receipt {recPath} has invalid sha256 for '{rel}'"
+    let fp := sliceDir / rel
+    if !(← fp.pathExists) then
+      throw <| IO.userError s!"missing apple-runtime/1 file: {fp}"
+    let actualSha ← Ffi.sha256File fp.toString
+    if actualSha.toLower != wantSha.toLower then
+      throw <| IO.userError s!"apple-runtime/1 SHA-256 mismatch for {fp}: got {actualSha}, expected {wantSha}"
+    verifiedCount := verifiedCount + 1
+    fileNames := fileNames.push rel
+  for req in #[
+    s!"libInit_{platformSuffix}.a",
+    s!"libleanrt_{platformSuffix}.a",
+    s!"libStd_{platformSuffix}.a",
+    "libuv.a",
+    "include/lean/lean.h",
+    "include/githash.h"
+  ] do
+    if !fileNames.contains req then
+      throw <| IO.userError s!"apple-runtime/1 receipt {recPath} missing required entry '{req}'"
+  -- Check optional prebuilt framework archive + its receipt if present
+  let fwName := s!"libLakeportFramework_{platformSuffix}.a"
+  let fwPath := sliceDir / fwName
+  let fwRecPath := sliceDir / (fwName ++ ".receipt.json")
+  let mut hasPrebuiltFw := false
+  let mut fwShaOpt : Option String := none
+  if ← fwPath.pathExists then
+    let actualFwSha ← Ffi.sha256File fwPath.toString
+    if ← fwRecPath.pathExists then
+      let fwRec ← Toolchain.loadJson fwRecPath
+      let fwSchema := (fwRec.getObjValAs? String "schema").toOption.getD ""
+      if fwSchema != "lakeport.apple-framework/1" then
+        throw <| IO.userError s!"unsupported Apple framework receipt schema '{fwSchema}' in {fwRecPath}"
+      let some wantFwSha := (fwRec.getObjValAs? String "archive_sha256").toOption
+        | throw <| IO.userError s!"apple-framework/1 receipt {fwRecPath} missing archive_sha256"
+      if actualFwSha.toLower != wantFwSha.toLower then
+        throw <| IO.userError s!"apple-framework/1 SHA-256 mismatch for {fwPath}: got {actualFwSha}, expected {wantFwSha}"
+    hasPrebuiltFw := true
+    fwShaOpt := some actualFwSha
+  let summary := Lean.Json.mkObj [
+    ("schema", .str "lakeport.apple-runtime/1"),
+    ("slice", .str slice),
+    ("dir", .str sliceDir.toString),
+    ("verified_files", .num verifiedCount),
+    ("prebuilt_framework", .bool hasPrebuiltFw),
+    ("prebuilt_framework_sha256", match fwShaOpt with | some s => .str s | none => .null)
+  ]
+  return (sliceDir, hasPrebuiltFw, summary)
 
 
 private def sanitizeExecName (s : String) : String :=
@@ -334,7 +414,11 @@ def renderIosBuildScript
     (hasSwiftPm : Bool := false)
     (appleWorkers : Nat := Build.LeanScheduler.defaultWorkerBudgetPolicy.defaultMax)
     (signingIdentity : Option String := none)
-    (hasProvisioningProfile : Bool := false) : String :=
+    (hasProvisioningProfile : Bool := false)
+    (appleRuntimeDir : Option String := none)
+    (usePrebuiltFramework : Bool := false)
+    (iosSdk : String := "iphonesimulator")
+    (teamId : Option String := none) : String :=
   let boundedWorkers := Nat.max 1 (Nat.min appleWorkers Build.LeanScheduler.defaultWorkerBudgetPolicy.hardMax)
   let archList := " ".intercalate archs.toList
   let cOpt := NativeOpt.nativeOptFlag release
@@ -345,7 +429,21 @@ def renderIosBuildScript
   let signArg := match signingIdentity with
     | some id => shellSingleQuote id
     | none => "-"
+  let appleRtStr := appleRuntimeDir.getD ""
+  let slicePrefix := if iosSdk == "iphoneos" then "ios" else "ios-sim"
+  let targetSuffix := if iosSdk == "iphoneos" then "" else "-simulator"
+  let teamIdStr := teamId.getD ""
   let (xcfCompileFlags, xcfLinkFlags, xcfEmbedLines) := renderXcframeworkSwiftFlags xcframeworks signingIdentity
+  let fwBuildLines : List String :=
+    if usePrebuiltFramework then [
+      "  # 3. Use verified prebuilt framework archive from runtime bundle",
+      "  FW_ARCHIVE=\"$RT_DIR/libLakeportFramework_ios.a\"",
+      "  if [ ! -f \"$FW_ARCHIVE\" ]; then",
+      "    echo \"missing prebuilt iOS framework archive: $FW_ARCHIVE\" >&2",
+      "    exit 1",
+      "  fi"
+    ] else
+      NativeOpt.appleFwCacheShellLines "$ADIR" cOpt "  " boundedWorkers
   let spmBuildBlock : List String :=
     if !hasSwiftPm then []
     else [
@@ -384,17 +482,23 @@ def renderIosBuildScript
     s!"GEN_ROOT_INIT=\"{genRootInit}\"",
     s!"SWIFT_OPT=\"{swiftOpt}\"",
     s!"RELEASE_STRIP=\"{releaseStrip}\"",
+    s!"APPLE_RUNTIME_DIR=\"{appleRtStr}\"",
+    s!"IOS_SDK=\"{iosSdk}\"",
+    s!"SLICE_PREFIX=\"{slicePrefix}\"",
+    s!"TARGET_SUFFIX=\"{targetSuffix}\"",
+    s!"DEVELOPMENT_TEAM=\"{teamIdStr}\"",
+    "export DEVELOPMENT_TEAM",
     "SPM_LAST_BIN=\"\"",
     "",
     "mkdir -p \"$RDIR/tmp\"",
     "export TMPDIR=\"$RDIR/tmp\"",
-    "SDK_PATH=$(xcrun --sdk iphonesimulator --show-sdk-path)",
-    "CLANG=$(xcrun --sdk iphonesimulator --find clang)",
-    "SWIFTC=$(xcrun --sdk iphonesimulator --find swiftc)",
-    "LIPO=$(xcrun --sdk iphonesimulator --find lipo)",
-    "VTOOL=$(xcrun --sdk iphonesimulator --find vtool)",
-    "AR=$(xcrun --sdk iphonesimulator --find ar)",
-    "NM=$(xcrun --sdk iphonesimulator --find nm)",
+    "SDK_PATH=$(xcrun --sdk \"$IOS_SDK\" --show-sdk-path)",
+    "CLANG=$(xcrun --sdk \"$IOS_SDK\" --find clang)",
+    "SWIFTC=$(xcrun --sdk \"$IOS_SDK\" --find swiftc)",
+    "LIPO=$(xcrun --sdk \"$IOS_SDK\" --find lipo)",
+    "VTOOL=$(xcrun --sdk \"$IOS_SDK\" --find vtool)",
+    "AR=$(xcrun --sdk \"$IOS_SDK\" --find ar)",
+    "NM=$(xcrun --sdk \"$IOS_SDK\" --find nm)",
     "",
     "WORK=\"$RDIR/work\"",
     "OUT_APP=\"$RDIR/out/$EXEC_NAME.app\"",
@@ -413,7 +517,12 @@ def renderIosBuildScript
     "",
     "find_rt_dir() {",
     "  _arch=\"$1\"",
-    "  for _base in \"/Users/Shared/lakeport-ios-runtime/$_arch\" \"$HOME/lakeport-ios-runtime/$_arch\"; do",
+    "  _bundle_slice=\"\"",
+    "  if [ -n \"$APPLE_RUNTIME_DIR\" ]; then",
+    "    _bundle_slice=\"$APPLE_RUNTIME_DIR/${SLICE_PREFIX}-${_arch}\"",
+    "  fi",
+    "  for _base in \"$_bundle_slice\" \"/Users/Shared/lakeport-ios-runtime/$_arch\" \"$HOME/lakeport-ios-runtime/$_arch\"; do",
+    "    [ -n \"$_base\" ] || continue",
     "    if [ -d \"$_base\" ]; then",
     "      if [ -f \"$_base/libInit_ios.a\" ] || [ -f \"$_base/libInit.a\" ]; then",
     "        if [ -f \"$_base/libStd_ios.a\" ] || [ -f \"$_base/libStd.a\" ]; then",
@@ -432,7 +541,7 @@ def renderIosBuildScript
     "",
     "for _a in $ARCHS; do",
     "  if ! find_rt_dir \"$_a\" >/dev/null 2>&1; then",
-    "    echo \"missing Lakeport iOS Lean runtime archives for $_a; build/install the runtime before packaging\" >&2",
+    "    echo \"missing Lakeport iOS Lean runtime archives for ${SLICE_PREFIX}-${_a}; install a darwin runtime bundle or configure LAKEPORT_APPLE_RUNTIME_DIR\" >&2",
     "    exit 1",
     "  fi",
     "done",
@@ -469,7 +578,7 @@ def renderIosBuildScript
     "",
     "SLICE_BINS=\"\"",
     "for ARCH in $ARCHS; do",
-    "  TARGET=\"${ARCH}-apple-ios${MIN_IOS}-simulator\"",
+    "  TARGET=\"${ARCH}-apple-ios${MIN_IOS}${TARGET_SUFFIX}\"",
     "  ADIR=\"$WORK/slice-$ARCH\"",
     "  mkdir -p \"$ADIR/fw\" \"$ADIR/gen\" \"$ADIR/core\"",
     "  RT_DIR=$(find_rt_dir \"$ARCH\")",
@@ -516,7 +625,7 @@ def renderIosBuildScript
     "    CIDX=$((CIDX + 1))",
     "  done",
     ""
-  ] ++ NativeOpt.appleFwCacheShellLines "$ADIR" cOpt "  " boundedWorkers ++ [
+  ] ++ fwBuildLines ++ [
     "",
     "  # 4. Compile generated application Lean C files in parallel",
     "  GEN_LIST=\"$ADIR/gen_sources.txt\"",
@@ -650,32 +759,39 @@ private def runCmdChecked (cmd : String) (args : Array String) (tmpDir : System.
     throw <| IO.userError s!"IosPackager command '{cmd}' failed (exit {res.exitCode}):\n{strTake (res.stdout ++ res.stderr) 4000}"
   pure res.stdout
 
-/-- Fail-closed distribution signing validator for iOS `--distribute` builds.
-    Refuses ad-hoc `codesign --sign -` and requires a real signing identity and provisioning profile. -/
+/-- Fail-closed signing validator for iOS `--release` and `--distribute` builds.
+    Refuses ad-hoc `codesign --sign -` and requires a real signing identity and provisioning profile.
+    Simulator/dev builds (without `--release`/`--distribute`) may ad-hoc sign. -/
 def validateDistribution (spec : IosBuildSpec) : IO (Option (String × System.FilePath)) := do
-  if !spec.distribute then
-    return none
   let idOpt := spec.signingIdentity.map strTrim |>.filter (fun s => !s.isEmpty)
   let profileOpt := spec.provisioningProfile.filter (fun p => !(strTrim p.toString).isEmpty)
+  if !spec.release && !spec.distribute then
+    if let some p := profileOpt then
+      if !(← p.pathExists) then
+        throw <| IO.userError s!"iOS provisioning profile does not exist: {p}"
+    return none
+  let modeLabel := if spec.distribute then "--distribute" else "--release"
   let some identity := idOpt
     | throw <| IO.userError (
-        "iOS --distribute requires a verified signing identity " ++
-        "(set LAKEPORT_IOS_SIGNING_IDENTITY or lakeport.json distribution.ios.signingIdentity); " ++
+        s!"iOS {modeLabel} requires a verified signing identity " ++
+        "(pass --signing-identity, configure [ios.signing] in lakefile.toml, " ++
+        "set LAKEPORT_IOS_SIGNING_IDENTITY, or set lakeport.json distribution.ios.signingIdentity); " ++
         "refusing silent fallback to ad-hoc codesign --sign -. " ++
-        "Use --release without --distribute for optimized local/simulator builds.")
+        "Omit --release/--distribute for ad-hoc simulator/dev builds.")
   if identity == "-" then
     throw <| IO.userError (
-      "iOS --distribute refuses ad-hoc signing identity '-'; " ++
+      s!"iOS {modeLabel} refuses ad-hoc signing identity '-'; " ++
       "provide a valid Apple Distribution / Development signing identity. " ++
-      "Use --release without --distribute for local ad-hoc builds.")
+      "Omit --release/--distribute for ad-hoc simulator/dev builds.")
   let some profilePath := profileOpt
     | throw <| IO.userError (
-        "iOS --distribute requires a provisioning profile " ++
-        "(set LAKEPORT_IOS_PROVISIONING_PROFILE or lakeport.json distribution.ios.provisioningProfile); " ++
+        s!"iOS {modeLabel} requires a provisioning profile " ++
+        "(pass --provisioning-profile, configure [ios.signing] in lakefile.toml, " ++
+        "set LAKEPORT_IOS_PROVISIONING_PROFILE, or set lakeport.json distribution.ios.provisioningProfile); " ++
         "refusing silent fallback to ad-hoc codesign --sign -. " ++
-        "Use --release without --distribute for optimized local/simulator builds.")
+        "Omit --release/--distribute for ad-hoc simulator/dev builds.")
   if !(← profilePath.pathExists) then
-    throw <| IO.userError s!"iOS --distribute provisioning profile does not exist: {profilePath}; refusing ad-hoc fallback"
+    throw <| IO.userError s!"iOS {modeLabel} provisioning profile does not exist: {profilePath}; refusing ad-hoc fallback"
   return some (identity, profilePath)
 
 /-- Fail-closed validator for iOS `--package` formats (`app` vs `ipa`).
@@ -808,12 +924,41 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
     | none =>
       throw <| IO.userError "iOS packaging requires generatedCDir from lakeport build ios; fixture runtimes are not application builds"
 
-  -- Stage verified framework Lean C closure (never link stale prebuilt framework archives)
-  let (fwFiles, fwInfo) ← ApkPackager.frameworkSources
-  for fwSrc in fwFiles do
-    let baseName := fwSrc.fileName.getD "framework.c"
-    if !stagedAppNames.contains baseName then
-      Toolchain.copyFileVerified fwSrc (stageDir / "framework-c" / baseName)
+  let remoteOpt := ((← IO.getEnv "LAKEPORT_APPLE_REMOTE").map strTrim).filter (!·.isEmpty)
+  let isLocalDarwin := (← Toolchain.detectHostOsKey) == "darwin" && remoteOpt.isNone
+  let appleRuntimeRoot? ← Toolchain.resolveAppleRuntimeRoot
+  let iosSdk := if spec.distribute then "iphoneos" else "iphonesimulator"
+  let effArchs := if iosSdk == "iphoneos" then #["arm64"] else spec.archs
+  let slicePrefix := if iosSdk == "iphoneos" then "ios" else "ios-sim"
+
+  let mut verifiedAppleSlices : Array Lean.Json := #[]
+  let mut usePrebuiltFramework := false
+  if isLocalDarwin then
+    if let some appleRoot := appleRuntimeRoot? then
+      let mut allHavePrebuilt := true
+      for arch in effArchs do
+        let sliceName := s!"{slicePrefix}-{arch}"
+        let (_, hasFw, sliceJson) ← verifyAppleRuntimeSlice appleRoot sliceName "ios"
+        verifiedAppleSlices := verifiedAppleSlices.push sliceJson
+        if !hasFw then
+          allHavePrebuilt := false
+      usePrebuiltFramework := allHavePrebuilt && !effArchs.isEmpty
+
+  let fwInfo : Lean.Json ←
+    if usePrebuiltFramework then
+      pure (Lean.Json.mkObj [
+        ("mode", .str "prebuilt-bundle-apple-framework"),
+        ("apple_runtime_dir", .str (appleRuntimeRoot?.map (·.toString) |>.getD "")),
+        ("slices", .arr verifiedAppleSlices)
+      ])
+    else do
+      -- Stage verified framework Lean C closure (developer mode without prebuilt framework archive)
+      let (fwFiles, info) ← ApkPackager.frameworkSources
+      for fwSrc in fwFiles do
+        let baseName := fwSrc.fileName.getD "framework.c"
+        if !stagedAppNames.contains baseName then
+          Toolchain.copyFileVerified fwSrc (stageDir / "framework-c" / baseName)
+      pure info
 
   -- Stage optional iOS Swift plugins and generate `@_cdecl("lakeport_autolink_register_plugins")`
   let mut iosFws : Array String := #[]
@@ -893,35 +1038,54 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
   let (appleBudget, _) ← match ← WasmCache.resolveCommonWorkerBudgetEnv with
     | .ok r => pure r
     | .error err => throw <| IO.userError err
-  let remote ← IO.getEnv "LAKEPORT_APPLE_REMOTE"
-  let some remote := remote | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging"
-  if (strTrim remote).isEmpty then throw <| IO.userError "LAKEPORT_APPLE_REMOTE must not be empty"
-  let remoteHome ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "pwd"] tmpDir
-  let buildStamp ← Ffi.nowMs
-  let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/ios-build-{slug}-{buildStamp}"
   let extraFwFlags := renderAppleFrameworkFlags iosFws
   let extraLibFlags := renderAppleLibFlags appleNative.extraLibraries
-  let scriptText := renderIosBuildScript remoteDir execName spec.minIos spec.archs genRootInit effRelease hasPlugins
-    extraFwFlags extraLibFlags appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
-    (verifiedSigning?.map (·.1)) verifiedSigning?.isSome
-  IO.FS.writeFile (stageDir / "build_ios_sim.sh") scriptText
-
-  -- Sync staged workspace to configured remote & run POSIX /bin/sh build
-  let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmpDir
-  let _ ← runCmdChecked "rsync" #["-az", "--delete", stageDir.toString ++ "/", s!"{remote}:{remoteDir}/"] tmpDir
-  let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "/bin/sh", "-eu", s!"{remoteDir}/build_ios_sim.sh"] tmpDir
-
-  -- Sync built `<Exec>.app` and metadata back
-  if ← spec.outApp.pathExists then
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", spec.outApp.toString] }
-  IO.FS.createDirAll spec.outApp
+  let effSignId := (verifiedSigning?.map (·.1)).orElse fun _ =>
+    spec.signingIdentity.map strTrim |>.filter (!·.isEmpty)
+  let appleRtDirStr := appleRuntimeRoot?.map (·.toString)
+  let execMode : String := if isLocalDarwin then "local-darwin" else "remote-ssh"
   let metaLocal := stageDir / "out-meta"
-  IO.FS.createDirAll metaLocal
+  let mut stageLocation : String := stageDir.toString
 
-  let _ ← runCmdChecked "rsync" #["-az", "--delete", s!"{remote}:{remoteDir}/out/{execName}.app/", spec.outApp.toString ++ "/"] tmpDir
-  let _ ← runCmdChecked "rsync" #["-az", s!"{remote}:{remoteDir}/out-meta/", metaLocal.toString ++ "/"] tmpDir
+  if isLocalDarwin then
+    let scriptText := renderIosBuildScript stageDir.toString execName spec.minIos effArchs genRootInit effRelease hasPlugins
+      extraFwFlags extraLibFlags appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
+      effSignId verifiedSigning?.isSome appleRtDirStr usePrebuiltFramework iosSdk spec.teamId
+    IO.FS.writeFile (stageDir / "build_ios_sim.sh") scriptText
+    let _ ← runCmdChecked "/bin/sh" #["-eu", (stageDir / "build_ios_sim.sh").toString] tmpDir
+    if let some outPar := spec.outApp.parent then
+      IO.FS.createDirAll outPar
+    if ← spec.outApp.pathExists then
+      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", spec.outApp.toString] }
+    let builtApp := stageDir / "out" / s!"{execName}.app"
+    let _ ← runCmdChecked "cp" #["-R", builtApp.toString, spec.outApp.toString] tmpDir
+  else
+    let some remote := remoteOpt
+      | throw <| IO.userError "Set LAKEPORT_APPLE_REMOTE explicitly for Apple packaging on non-Darwin hosts"
+    let remoteHome ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "pwd"] tmpDir
+    let buildStamp ← Ffi.nowMs
+    let remoteDir := s!"{strTrim remoteHome}/.cache/lakeport/tasks/ios-build-{slug}-{buildStamp}"
+    stageLocation := remoteDir
+    let scriptText := renderIosBuildScript remoteDir execName spec.minIos effArchs genRootInit effRelease hasPlugins
+      extraFwFlags extraLibFlags appleNative.xcframeworks appleNative.hasSwiftPm appleBudget.workers
+      effSignId verifiedSigning?.isSome appleRtDirStr false iosSdk spec.teamId
+    IO.FS.writeFile (stageDir / "build_ios_sim.sh") scriptText
 
-  -- If SwiftPM produced Package.resolved on macos-vm, pin exact git commit revisions in lakeport.native.lock
+    -- Sync staged workspace to configured remote & run POSIX /bin/sh build
+    let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, s!"mkdir -p {remoteDir}"] tmpDir
+    let _ ← runCmdChecked "rsync" #["-az", "--delete", stageDir.toString ++ "/", s!"{remote}:{remoteDir}/"] tmpDir
+    let _ ← runCmdChecked "ssh" #["-o", "BatchMode=yes", remote, "/bin/sh", "-eu", s!"{remoteDir}/build_ios_sim.sh"] tmpDir
+
+    -- Sync built `<Exec>.app` and metadata back
+    if ← spec.outApp.pathExists then
+      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", spec.outApp.toString] }
+    IO.FS.createDirAll spec.outApp
+    IO.FS.createDirAll metaLocal
+
+    let _ ← runCmdChecked "rsync" #["-az", "--delete", s!"{remote}:{remoteDir}/out/{execName}.app/", spec.outApp.toString ++ "/"] tmpDir
+    let _ ← runCmdChecked "rsync" #["-az", s!"{remote}:{remoteDir}/out-meta/", metaLocal.toString ++ "/"] tmpDir
+
+  -- If SwiftPM produced Package.resolved, pin exact git commit revisions in lakeport.native.lock
   let mut finalLockDigest := appleNative.lockfileDigest
   let resolvedPath := metaLocal / "Package.resolved"
   if (← resolvedPath.pathExists) then
@@ -938,10 +1102,13 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
 
   if let some udid := spec.installUdid then
     if !(strTrim udid).isEmpty then
-      let _ ← runCmdChecked "ssh" #[
-        "-o", "BatchMode=yes", remote,
-        "xcrun", "simctl", "install", strTrim udid, s!"{remoteDir}/out/{execName}.app"
-      ] tmpDir
+      if isLocalDarwin then
+        let _ ← runCmdChecked "xcrun" #["simctl", "install", strTrim udid, spec.outApp.toString] tmpDir
+      else if let some remote := remoteOpt then
+        let _ ← runCmdChecked "ssh" #[
+          "-o", "BatchMode=yes", remote,
+          "xcrun", "simctl", "install", strTrim udid, s!"{stageLocation}/out/{execName}.app"
+        ] tmpDir
 
   let finalBin := spec.outApp / execName
   let finalLpcss := spec.outApp / "bundle.lpcss"
@@ -994,7 +1161,10 @@ def packageIosSimApp (spec : IosBuildSpec) : IO Lean.Json := do
     ("native_lockfile_digest", match finalLockDigest with | some d => .str d | none => .null),
     ("privacy_manifest", .bool appleNative.hasPrivacyManifest),
     ("entitlements_signed", .bool appleNative.hasEntitlements),
-    ("remote_stage", .str remoteDir),
+    ("execution_mode", .str execMode),
+    ("remote_stage", .str stageLocation),
+    ("apple_runtime_dir", match appleRtDirStr with | some d => .str d | none => .null),
+    ("team_id", match spec.teamId with | some t => .str t | none => .null),
     ("app_path", .str spec.outApp.toString),
     ("app_name", .str spec.appName),
     ("title", .str displayTitle),
