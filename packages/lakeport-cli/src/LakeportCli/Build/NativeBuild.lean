@@ -512,7 +512,7 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
     let pkgTiming : Pipeline.PhaseTiming := { phase := "ios", durationMs := pkgMs, detail := pkgProfile }
     if !quiet then
       Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
-    let (sigStatus, distVerified) := receiptSigningInfo receipt (if effRelease || distribute then "verified-codesign" else "ad-hoc")
+    let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-codesign" else "ad-hoc")
     return .ok { prep with
       appBundlePath := some outApp
       release := effRelease
@@ -597,7 +597,7 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
     let pkgTiming : Pipeline.PhaseTiming := { phase := "macos", durationMs := pkgMs, detail := pkgProfile }
     if !quiet then
       Progress.printlnFlushed (Pipeline.formatPhaseLine pkgTiming)
-    let (sigStatus, distVerified) := receiptSigningInfo receipt (if effRelease || distribute then "verified-codesign" else "ad-hoc")
+    let (sigStatus, distVerified) := receiptSigningInfo receipt (if distribute then "verified-codesign" else "ad-hoc")
     return .ok { prep with
       appBundlePath := some outApp
       release := effRelease

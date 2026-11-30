@@ -726,6 +726,9 @@ def validateMacosDistribution (spec : DesktopBuildSpec) : IO (Option String) := 
     return none
   if spec.devModule then
     throw <| IO.userError "macOS --release/--distribute cannot be combined with development hot-reload modules"
+  if !spec.distribute && idOpt.isNone then
+    IO.eprintln "lakeport build macos --release: no signing identity; ad-hoc signed (signing=ad-hoc, not distributable). Use --signing-identity or --distribute for Developer ID builds."
+    return none
   let modeLabel := if spec.distribute then "--distribute" else "--release"
   let some identity := idOpt
     | throw <| IO.userError (

@@ -228,11 +228,16 @@ lakeport build <web|android|ios|macos|linux|windows> <project-dir> \
 
 ### Signing Flags & Environment Variables
 
+Signing follows Expo's intent split. `lakeport build <target>` is a dev build. `--release` is an optimized build that uses
+your signing flags when you pass them; otherwise it is debug-key (Android) or ad-hoc (Apple) signed, says so on stderr,
+and records `signingStatus` and `distributionVerified=false` in the build receipt. `--distribute` always requires real
+credentials and fails closed. Partially supplied credentials are always an error.
+
 | Target | Current `lakeport build` / `lakeport.json` config | Current `lakeport package` CLI flags | `lakeport build` CLI flags |
 |---|---|---|---|
-| **Android** | `LAKEPORT_ANDROID_KEYSTORE`, `LAKEPORT_ANDROID_KEY_ALIAS`, `LAKEPORT_ANDROID_STORE_PASSWORD`, `LAKEPORT_ANDROID_KEY_PASSWORD` (or `lakeport.json` `distribution.android.*`) | `--keystore <path>`, `--key-alias <alias>` | `--keystore <path>`, `--key-alias <alias>`, `--keystore-password-env <VAR>`, `--key-password-env <VAR>` (required for `--release`; dev builds use a generated `.lakeport/debug.keystore`) |
-| **iOS** | `LAKEPORT_IOS_SIGNING_IDENTITY`, `LAKEPORT_IOS_PROVISIONING_PROFILE` (or `lakeport.json` `distribution.ios.*`) | `--signing-identity <id>`, `--provisioning-profile <path>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` (release/distribute refuse ad-hoc signing) |
-| **macOS** | `LAKEPORT_MACOS_SIGNING_IDENTITY` (or `lakeport.json` `distribution.macos.*`) | `--signing-identity <id>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` (release/distribute refuse ad-hoc signing) |
+| **Android** | `LAKEPORT_ANDROID_KEYSTORE`, `LAKEPORT_ANDROID_KEY_ALIAS`, `LAKEPORT_ANDROID_STORE_PASSWORD`, `LAKEPORT_ANDROID_KEY_PASSWORD` (or `lakeport.json` `distribution.android.*`) | `--keystore <path>`, `--key-alias <alias>` | `--keystore <path>`, `--key-alias <alias>`, `--keystore-password-env <VAR>`, `--key-password-env <VAR>` (required for `--distribute`; without them `--release` is signed with the project `.lakeport/debug.keystore` and reported as `signing=debug-key`) |
+| **iOS** | `LAKEPORT_IOS_SIGNING_IDENTITY`, `LAKEPORT_IOS_PROVISIONING_PROFILE` (or `lakeport.json` `distribution.ios.*`) | `--signing-identity <id>`, `--provisioning-profile <path>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` (required for `--distribute`; without an identity `--release` is ad-hoc signed and reported as `signing=ad-hoc`) |
+| **macOS** | `LAKEPORT_MACOS_SIGNING_IDENTITY` (or `lakeport.json` `distribution.macos.*`) | `--signing-identity <id>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` (required for `--distribute`; without an identity `--release` is ad-hoc signed and reported as `signing=ad-hoc`) |
 | **Windows** | `LAKEPORT_WINDOWS_CERT` (or `lakeport.json` `distribution.desktop.windowsCertificate`) | `--windows-cert <cert>` | `--cert <path>`, `--cert-password-env <VAR>` **(pending)** |
 | **Linux** | `LAKEPORT_LINUX_SIGNER` (or `lakeport.json` `distribution.desktop.linuxSigner`) | `--linux-signer <signer>` | — |
 

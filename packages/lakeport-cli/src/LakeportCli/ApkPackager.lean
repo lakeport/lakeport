@@ -1173,8 +1173,11 @@ private def buildNativeAbi
   ]
   pure (stripped, info)
 
-/-- Fail-closed release/distribution signing validator for Android `--release` and `--distribute` builds.
-    Refuses any silent fallback to `debug.keystore`. Never prints secrets. -/
+/-- Android signing validator (Expo-style intent separation):
+    - `--distribute` always requires complete release credentials and fails closed;
+    - `--release` with no credentials at all is an optimized, locally debug-signed build
+      (`signingStatus = debug-key`, `distributionVerified = false`, announced on stderr);
+    - partially supplied credentials are always an error (no guessing). Never prints secrets. -/
 def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × String × String × String)) := do
   if !spec.release && !spec.distribute then
     return none
@@ -1185,6 +1188,8 @@ def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × 
   let storePassOpt := spec.releaseStorePassword.filter (fun s => !s.isEmpty)
   let keyPassOpt := spec.releaseKeyPassword.filter (fun s => !s.isEmpty)
   let modeLabel := if spec.distribute then "--distribute" else "--release"
+  if !spec.distribute && ksOpt.isNone && aliasOpt.isNone && storePassOpt.isNone && keyPassOpt.isNone then
+    return none
   let (some ksPath, some keyAlias, some storePass, some keyPass) := (ksOpt, aliasOpt, storePassOpt, keyPassOpt)
     | throw <| IO.userError (
         s!"Android {modeLabel} requires verified release signing credentials " ++
@@ -1193,7 +1198,7 @@ def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × 
         "LAKEPORT_ANDROID_KEYSTORE / LAKEPORT_ANDROID_KEY_ALIAS / LAKEPORT_ANDROID_STORE_PASSWORD / " ++
         "LAKEPORT_ANDROID_KEY_PASSWORD, [android.signing] in lakefile.toml, or lakeport.json distribution.android); " ++
         "refusing silent fallback to debug.keystore. " ++
-        "Omit --release/--distribute for a dev build signed with .lakeport/debug.keystore.")
+        "Supply all four, or omit them with --release for a locally debug-signed optimized build.")
   if !(← ksPath.pathExists) then
     throw <| IO.userError s!"Android {modeLabel} release keystore does not exist: {ksPath}; refusing silent fallback to debug.keystore"
   return some (ksPath, keyAlias, storePass, keyPass)
@@ -1611,8 +1616,12 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
         ("LAKEPORT_APKSIGNER_KEY_PASS", some keyPass)
       ]
     | none =>
-      if spec.release || spec.distribute then
-        throw <| IO.userError "Android release/distribute signing configuration missing; refusing silent fallback to debug.keystore"
+      if spec.distribute then
+        throw <| IO.userError "Android --distribute signing configuration missing; refusing fallback to debug.keystore"
+      if spec.release then
+        IO.eprintln ("lakeport build android --release: no signing credentials; signing with the project debug keystore " ++
+          "(signing=debug-key, not distributable). Pass --keystore/--key-alias/--keystore-password-env/--key-password-env " ++
+          "for release signing, or use --distribute for store builds.")
       -- Per-project debug keystore (`.lakeport/debug.keystore`) for dev builds, generated via JDK keytool
       let ksPath := match effProjectRoot with
         | some pr =>

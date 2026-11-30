@@ -38,7 +38,7 @@ def usageText : String :=
   "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--size-max] [--no-lto] [--install-udid UDID] [--diagnostics-json FILE] [--progress=text|json]\n" ++
   "                 [--keystore FILE --key-alias ALIAS --keystore-password-env ENV --key-password-env ENV]\n" ++
   "                 [--signing-identity ID] [--provisioning-profile FILE] [--team-id TEAM]\n" ++
-  "      --release       -Oz/LTO/gc-sections (web: Emscripten's Binaryen -Oz + strip); Android/iOS/macOS --release require real signing credentials (omit --release for a debug/ad-hoc dev build)\n" ++
+  "      --release       -Oz/LTO/gc-sections (web: Emscripten's Binaryen -Oz + strip); Android/iOS/macOS --release use your signing flags when given, else debug-key/ad-hoc signing (reported; not distributable)\n" ++
   "      --size-max      web only: add a second Binaryen -Oz pass (~0.2–0.5% smaller wasm, ~10 s slower; implied by --distribute)\n" ++
   "      --no-lto        web --release only: build without -flto (explicit; LTO is never dropped automatically)\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++

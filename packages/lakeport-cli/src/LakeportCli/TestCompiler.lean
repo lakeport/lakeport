@@ -3290,14 +3290,30 @@ private def testManagedCliLifecycle (workRoot : System.FilePath) : IO Unit := do
     assertEq o.keyPasswordEnv (some "KEY_PASS") "parsed --key-password-env"
   | other => throw <| IO.userError s!"parseBuildCliArgs android signing unexpected: {reprStr other}"
 
-  let releaseNoKsRefused ← try
+  -- Expo-style intent separation: --release without any credentials is a locally
+  -- debug-signed optimized build; partial credentials and --distribute fail closed.
+  let releaseNoKs ← ApkPackager.validateDistribution {
+    appName := "demo", applicationId := "com.lakeport.demo", title := "Demo",
+    lpcss := "", outApk := dir / "demo.apk", release := true, distribute := false
+  }
+  assertEq releaseNoKs.isNone true "Android --release without credentials is debug-key signed (no release signing)"
+  let releasePartialRefused ← try
     let _ ← ApkPackager.validateDistribution {
       appName := "demo", applicationId := "com.lakeport.demo", title := "Demo",
-      lpcss := "", outApk := dir / "demo.apk", release := true, distribute := false
+      lpcss := "", outApk := dir / "demo.apk", release := true, distribute := false,
+      releaseKeystore := some (dir / "rel.jks")
     }
     pure false
   catch e => pure (containsSub e.toString "--keystore" && containsSub e.toString "debug.keystore")
-  assertCond releaseNoKsRefused "Android --release requires keystore signing credentials"
+  assertCond releasePartialRefused "Android --release with partial credentials fails closed"
+  let distributeNoKsRefused ← try
+    let _ ← ApkPackager.validateDistribution {
+      appName := "demo", applicationId := "com.lakeport.demo", title := "Demo",
+      lpcss := "", outApk := dir / "demo.apk", release := true, distribute := true
+    }
+    pure false
+  catch e => pure (containsSub e.toString "--distribute")
+  assertCond distributeNoKsRefused "Android --distribute requires keystore signing credentials"
 
   match Init.parseArgs ["my-app", "--template", "mobile", "--no-setup", "--yes"] with
   | .ok opts =>
@@ -3452,22 +3468,29 @@ private def testDarwinConsumerLifecycle (workRoot : System.FilePath) : IO Unit :
   assertEq parsedPkg.lakeport.desktop.signing.signingIdentity (some "Developer ID Application: Toml") "parsed [macos.signing].identity"
   assertEq parsedPkg.lakeport.desktop.signing.teamId (some "TOMLTEAM2") "parsed [macos.signing].team_id"
 
-  -- `--release` (even with `distribute := false`) refuses ad-hoc signing on both iOS and macOS,
-  -- whereas dev builds (`release := false, distribute := false`) allow ad-hoc signing.
+  -- `--release` without an identity is an ad-hoc optimized build on iOS/macOS (Expo-style);
+  -- `--distribute` requires a real identity, and an explicit ad-hoc '-' identity is refused.
   let iosDevOk ← IosPackager.validateDistribution {
     appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
     lpcss := dir / "a.lpcss", outApp := dir / "demo.app", release := false, distribute := false
   }
   assertEq iosDevOk none "iOS dev build allows ad-hoc signing"
 
+  let iosRelAdHoc ← IosPackager.validateDistribution {
+    appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
+    lpcss := dir / "a.lpcss", outApp := dir / "demo.app", release := true, distribute := false
+  }
+  assertEq iosRelAdHoc none "iOS --release without identity is ad-hoc signed"
+
   let iosRelRefused ← try
     let _ ← IosPackager.validateDistribution {
       appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",
-      lpcss := dir / "a.lpcss", outApp := dir / "demo.app", release := true, distribute := false
+      lpcss := dir / "a.lpcss", outApp := dir / "demo.app", release := true, distribute := false,
+      signingIdentity := some "-"
     }
     pure false
-  catch e => pure (containsSub e.toString "--release" && containsSub e.toString "codesign --sign -")
-  assertCond iosRelRefused "iOS --release refuses missing signing credentials"
+  catch e => pure (containsSub e.toString "--release" && containsSub e.toString "ad-hoc signing identity '-'")
+  assertCond iosRelRefused "iOS --release refuses an explicit ad-hoc '-' identity"
 
   let macDevOk ← DesktopPackager.validateMacosDistribution {
     appName := "demo", bundleId := "com.lakeport.demo", title := "Demo",

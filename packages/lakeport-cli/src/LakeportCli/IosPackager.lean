@@ -770,6 +770,14 @@ def validateDistribution (spec : IosBuildSpec) : IO (Option (String × System.Fi
       if !(← p.pathExists) then
         throw <| IO.userError s!"iOS provisioning profile does not exist: {p}"
     return none
+  -- Expo-style: --release without an identity is an optimized ad-hoc (simulator/dev) build;
+  -- only --distribute requires a real identity and profile.
+  if !spec.distribute && idOpt.isNone then
+    if let some p := profileOpt then
+      if !(← p.pathExists) then
+        throw <| IO.userError s!"iOS provisioning profile does not exist: {p}"
+    IO.eprintln "lakeport build ios --release: no signing identity; ad-hoc signed (signing=ad-hoc, not distributable). Use --signing-identity/--provisioning-profile or --distribute for device/store builds."
+    return none
   let modeLabel := if spec.distribute then "--distribute" else "--release"
   let some identity := idOpt
     | throw <| IO.userError (
