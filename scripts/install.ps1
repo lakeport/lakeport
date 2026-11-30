@@ -512,11 +512,13 @@ function Test-CandidateInventoryAndSmoke {
   }
 
   $candLib = Join-Path $ExtractDir "lib"
-  if (-not (Test-Path -LiteralPath $candLib -PathType Container)) {
-    throw "Lakeport install: archive is missing required lib/ directory inventory"
-  }
-  if ((Get-Item -LiteralPath $candLib).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-    throw "Lakeport install: lib/ must not be a symlink or reparse point"
+  if (Test-Path -LiteralPath $candLib) {
+    if (-not (Test-Path -LiteralPath $candLib -PathType Container)) {
+      throw "Lakeport install: archive lib entry must be a directory"
+    }
+    if ((Get-Item -LiteralPath $candLib).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      throw "Lakeport install: lib/ must not be a symlink or reparse point"
+    }
   }
 
   Test-InArchiveManifests -ExtractDir $ExtractDir -Target $Target -Ver $Ver
@@ -922,8 +924,11 @@ try {
   if (Test-Path -LiteralPath $srcInit -PathType Leaf) {
     Copy-Item -LiteralPath $srcInit -Destination (Join-Path (Join-Path $stageGen "bin") "lakeport-init.exe") -Force
   }
-  Get-ChildItem -LiteralPath (Join-Path $extractDir "lib") -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path (Join-Path $stageGen "lib") $_.Name) -Force
+  $srcLib = Join-Path $extractDir "lib"
+  if (Test-Path -LiteralPath $srcLib -PathType Container) {
+    Get-ChildItem -LiteralPath $srcLib -File | ForEach-Object {
+      Copy-Item -LiteralPath $_.FullName -Destination (Join-Path (Join-Path $stageGen "lib") $_.Name) -Force
+    }
   }
   $srcShare = Join-Path $extractDir "share"
   if (Test-Path -LiteralPath $srcShare -PathType Container) {
