@@ -776,6 +776,15 @@ with_compile_locks() {
   if [[ "$yield_s" =~ ^[0-9]+$ && "$yield_s" -gt 0 ]]; then
     /bin/sleep "$yield_s"
   fi
+  # Cooperative pause: while the hold file exists the driver waits here holding no lock, so
+  # another owner can be given a guaranteed slot (`touch $WORK/.lock-hold`, then `rm` it).
+  # Never pause a pipeline with SIGSTOP: a stopped background job's group is orphaned and killed.
+  local hold="${HERMETIC_LOCK_HOLD_FILE:-${WORK:-}/.lock-hold}"
+  if [[ -n "${WORK:-}" && -e "$hold" ]]; then
+    echo "with_compile_locks: paused by $hold (no lock held)" >&2
+    while [[ -e "$hold" ]]; do /bin/sleep 5; done
+    echo "with_compile_locks: resumed" >&2
+  fi
   local t0; t0="$(date +%s)"
   local rc=0
   local tmo="$lock_dir/.timeout.$$.$RANDOM"
