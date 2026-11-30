@@ -8,7 +8,14 @@ import argparse, hashlib, json, os, pathlib, re, shlex, shutil, subprocess, sys,
 P = pathlib.Path
 p = argparse.ArgumentParser(__doc__)
 p.add_argument('--config', default=os.environ.get('LAKEPORT_TOOLCHAIN_CONFIG', str(P(__file__).resolve().parents[1]/'.lakeport/toolchain.json')))
-p.add_argument('--out', default=str(P(os.environ.get('XDG_CACHE_HOME',str(P.home()/'.cache')))/'lakeport/tasks/runtime-closure'))
+def _default_cache_home():
+    xdg = os.environ.get('XDG_CACHE_HOME')
+    if xdg:
+        return P(xdg)
+    home = os.environ.get('HOME') or os.environ.get('USERPROFILE')
+    return (P(home) if home else P.home()) / '.cache'
+
+p.add_argument('--out', default=str(_default_cache_home()/'lakeport/tasks/runtime-closure'))
 p.add_argument('--cli-olean', help='fresh CLI olean directory containing WasmNatLit')
 p.add_argument('--olean-only', action='store_true', help='compile Lean modules for editor use without emitting runtime archives')
 p.add_argument('--root', action='append')
@@ -25,7 +32,7 @@ if os.environ.get('LAKEPORT_LOCK_DIR'):
 elif os.environ.get('LAKEPORT_HERMETIC') != '1' and all(lock.is_file() for lock in legacy_locks):
     locks = legacy_locks
 else:
-    lock_dir = P(os.environ.get('XDG_CACHE_HOME', str(P.home()/'.cache'))) / 'lakeport/locks'
+    lock_dir = _default_cache_home() / 'lakeport/locks'
     lock_dir.mkdir(parents=True, exist_ok=True)
     locks = (lock_dir/'pure-compile.lock', lock_dir/'lean-build.lock')
 
@@ -227,8 +234,10 @@ elif IS_WIN:
     lean_shared = tc/'bin/libleanshared.dll'
 else:
     lean_shared = tc/'lib/lean/libleanshared.so'
-emcc_bin = em / ('emcc' + BAT_EXT)
-emar_bin = em / ('emar' + BAT_EXT)
+emcc_bin = em / ('emcc.py' if IS_WIN else 'emcc')
+emar_bin = em / ('emar.py' if IS_WIN else 'emar')
+emcc_cmd = [sys.executable, str(emcc_bin)] if IS_WIN else [str(emcc_bin)]
+emar_cmd = [sys.executable, str(emar_bin)] if IS_WIN else [str(emar_bin)]
 em_clang = em.parent / ('bin/clang' + EXE_EXT)
 cc_bin = None if IS_WIN else shutil.which('cc')
 tool_inputs = [LEAN_BIN, lean_shared, emcc_bin, emar_bin, em_clang, P(a.cli_olean)/'LakeportCli/WasmNatLit.olean', repo/'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
@@ -253,7 +262,7 @@ for m in order:
     env=dict(os.environ,LEAN_PATH=str(out/'lib'))
     run([LEAN_BIN,'-j1','--root='+str(src.parents[len(rel.parts)-1]),'-o',ole,'-c',c,src],env=env)
     run([LEAN_BIN,'--run',runner,c,w],env=dict(os.environ,LEAN_PATH=a.cli_olean))
-    run([emcc_bin,*flags,'-DLEAN_EMSCRIPTEN','-c',w,'-o',obj])
+    run([*emcc_cmd,*flags,'-DLEAN_EMSCRIPTEN','-c',w,'-o',obj])
     if not IS_WIN:
         run(['cc','-O2','-fPIC','-I'+str(tc/'include'),'-c',c,'-o',native])
     if sha(src)!=snapshots[m]: raise RuntimeError('source changed during build: '+m)
@@ -274,7 +283,7 @@ for old in (out/'native/obj/plain').glob('*.o'):
 wasm=out/'archives/libComponentEntry2Closure.a'; native=out/'archives/libComponentEntry2Closure_linux.a'
 for archive in (wasm,native):
     if archive.exists(): archive.unlink()
-run([emar_bin,'rcsD',wasm,*[out/'obj'/(m+'.o') for m in order]])
+run([*emar_cmd,'rcsD',wasm,*[out/'obj'/(m+'.o') for m in order]])
 archives_list = [wasm]
 if not IS_WIN:
     if sys.platform == 'darwin':
