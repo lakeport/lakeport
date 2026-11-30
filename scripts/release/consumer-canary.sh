@@ -468,6 +468,37 @@ PY
   fi
 }
 
+# Fresh, verified APK install (installs via adb are allowed; UI actions go through
+# --device-cmd). Uninstalls first (each canary signs with a new throwaway key, so an
+# update install would fail), fails on any install error, and proves the device runs
+# exactly this APK by comparing the installed base.apk sha256. Prints the serial.
+android_fresh_install() {
+  _fi_apk="$1"; _fi_log="$2"
+  _fi_adb=""
+  if [ -n "$ANDROID_SDK" ] && [ -x "$ANDROID_SDK/platform-tools/adb" ]; then
+    _fi_adb="$ANDROID_SDK/platform-tools/adb"
+  elif PATH="$REAL_PATH" command -v adb >/dev/null 2>&1; then
+    _fi_adb="$(PATH="$REAL_PATH" command -v adb)"
+  fi
+  [ -n "$_fi_adb" ] || { printf 'fresh-install: adb not found\n' >>"$_fi_log"; return 3; }
+  _fi_serial="$("$_fi_adb" devices 2>>"$_fi_log" | awk 'NR>1 && $2=="device" {print $1}' | head -n 1)"
+  [ -n "$_fi_serial" ] || { printf 'fresh-install: no online device\n' >>"$_fi_log"; return 3; }
+  "$_fi_adb" -s "$_fi_serial" uninstall dev.lakeport.probe >>"$_fi_log" 2>&1 || true
+  if ! "$_fi_adb" -s "$_fi_serial" install "$_fi_apk" >>"$_fi_log" 2>&1; then
+    printf 'fresh-install: adb install failed\n' >>"$_fi_log"; return 1
+  fi
+  _fi_path="$("$_fi_adb" -s "$_fi_serial" shell pm path dev.lakeport.probe 2>>"$_fi_log" | sed -n 's/^package://p' | head -n 1 | tr -d '\r')"
+  _fi_dev_sha="$("$_fi_adb" -s "$_fi_serial" shell sha256sum "$_fi_path" 2>>"$_fi_log" | awk '{print $1}')"
+  _fi_loc_sha="$("$PY_BIN" -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$_fi_apk")"
+  _fi_ver="$("$_fi_adb" -s "$_fi_serial" shell dumpsys package dev.lakeport.probe 2>/dev/null | grep -m2 -E 'versionCode|lastUpdateTime' | tr -s ' ' | tr '\n' ';')"
+  printf 'fresh-install: serial=%s installed=%s device_sha256=%s local_sha256=%s %s\n' "$_fi_serial" "$_fi_path" "$_fi_dev_sha" "$_fi_loc_sha" "$_fi_ver" >>"$_fi_log"
+  if [ -z "$_fi_dev_sha" ] || [ "$_fi_dev_sha" != "$_fi_loc_sha" ]; then
+    printf 'fresh-install: installed APK sha256 does not match the built APK\n' >>"$_fi_log"; return 2
+  fi
+  printf '%s\n' "$_fi_serial"
+  return 0
+}
+
 probe_android() {
   _apk="$1"
   _log="$EVIDENCE_LOGS/probe-android.log"
@@ -499,20 +530,22 @@ PY
   esac
 
   if [ -n "$DEVICE_CMD" ] && [ "$CI_MODE" -eq 0 ]; then
-    _cmd="$DEVICE_CMD install $_apk && $DEVICE_CMD open dev.lakeport.probe && $DEVICE_CMD snapshot --json"
+    _cmd="adb uninstall+install (sha-verified) && $DEVICE_CMD open dev.lakeport.probe --relaunch && $DEVICE_CMD snapshot --json"
     set +e
-    {
-      eval "$DEVICE_CMD install \"$_apk\""
-      eval "$DEVICE_CMD open dev.lakeport.probe"
+    _rc=0
+    android_fresh_install "$_apk" "$_log" >/dev/null || _rc=$?
+    if [ "$_rc" -eq 0 ]; then
+      eval "$DEVICE_CMD open dev.lakeport.probe --relaunch" >>"$_log" 2>&1 || _rc=$?
+    fi
+    if [ "$_rc" -eq 0 ]; then
       sleep 3
-      eval "$DEVICE_CMD snapshot --json"
-    } >>"$_log" 2>&1
-    _rc=$?
+      eval "$DEVICE_CMD snapshot --json" >>"$_log" 2>&1 || _rc=$?
+    fi
     set -e
     _t1="$(now_ms)"
     _dur="$(elapsed_s "$_t0" "$_t1")"
     if [ "$_rc" -ne 0 ]; then
-      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "agent-device probe command failed (exit $_rc)"
+      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "fresh install (sha-verified) / open / snapshot failed (exit $_rc; 1=install, 2=installed sha mismatch, 3=no adb/device)"
       return 0
     fi
     _missing="$("$PY_BIN" - "$_log" "$EXPECTED_TEST_IDS" <<'PY'
@@ -552,21 +585,25 @@ PY
       return 0
     fi
     _dump_xml="$EVIDENCE_ARTIFACTS/android-window-dump.xml"
-    _cmd="$_adb_bin install -r $_apk && am start dev.lakeport.probe && uiautomator dump"
+    _cmd="adb uninstall+install (sha-verified) && launch && uiautomator dump"
     set +e
-    {
-      "$_adb_bin" -s "$_online" install -r "$_apk"
-      "$_adb_bin" -s "$_online" shell monkey -p dev.lakeport.probe -c android.intent.category.LAUNCHER 1
+    _rc=0
+    android_fresh_install "$_apk" "$_log" >/dev/null || _rc=$?
+    if [ "$_rc" -eq 0 ]; then
+      "$_adb_bin" -s "$_online" shell monkey -p dev.lakeport.probe -c android.intent.category.LAUNCHER 1 >>"$_log" 2>&1 || _rc=$?
+    fi
+    if [ "$_rc" -eq 0 ]; then
       sleep 4
-      "$_adb_bin" -s "$_online" shell uiautomator dump /sdcard/lakeport_canary_dump.xml
-      "$_adb_bin" -s "$_online" exec-out cat /sdcard/lakeport_canary_dump.xml >"$_dump_xml"
-    } >>"$_log" 2>&1
-    _rc=$?
+      "$_adb_bin" -s "$_online" shell uiautomator dump /data/local/tmp/lakeport_canary_dump.xml >>"$_log" 2>&1 || _rc=$?
+    fi
+    if [ "$_rc" -eq 0 ]; then
+      "$_adb_bin" -s "$_online" exec-out cat /data/local/tmp/lakeport_canary_dump.xml >"$_dump_xml" 2>>"$_log" || _rc=$?
+    fi
     set -e
     _t1="$(now_ms)"
     _dur="$(elapsed_s "$_t0" "$_t1")"
     if [ "$_rc" -ne 0 ] || [ ! -s "$_dump_xml" ]; then
-      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "adb install/launch/uiautomator dump failed (exit $_rc)"
+      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "fresh install (sha-verified) / launch / uiautomator dump failed (exit $_rc; 1=install, 2=installed sha mismatch, 3=no adb/device)"
       return 0
     fi
     # Strict: data-testid must be the node resource-id ("<appId>:id/<testid>") and must
@@ -640,14 +677,17 @@ probe_native_host() {
 
   if [ "$_t" = "ios" ] && [ -n "$DEVICE_CMD" ]; then
     _cmd="$DEVICE_CMD install $_art && $DEVICE_CMD open dev.lakeport.probe && $DEVICE_CMD snapshot --json"
+    # Each step must succeed; a failed install must never let a stale app be probed.
     set +e
-    {
-      eval "$DEVICE_CMD install \"$_art\""
-      eval "$DEVICE_CMD open dev.lakeport.probe"
+    _rc=0
+    eval "$DEVICE_CMD install \"$_art\"" >>"$_log" 2>&1 || _rc=$?
+    if [ "$_rc" -eq 0 ]; then
+      eval "$DEVICE_CMD open dev.lakeport.probe --relaunch" >>"$_log" 2>&1 || _rc=$?
+    fi
+    if [ "$_rc" -eq 0 ]; then
       sleep 3
-      eval "$DEVICE_CMD snapshot --json"
-    } >>"$_log" 2>&1
-    _rc=$?
+      eval "$DEVICE_CMD snapshot --json" >>"$_log" 2>&1 || _rc=$?
+    fi
     set -e
     _t1="$(now_ms)"
     _dur="$(elapsed_s "$_t0" "$_t1")"
