@@ -661,7 +661,7 @@ def isCompileCancelled (cancelRef? : Option (IO.Ref Bool) := none) (cancelToken 
   | some r => r.get
   | none => return false
 
-/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)` + `PR_SET_PDEATHSIG`).
+/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)`).
     On cancellation (`requestCompileLockCancel`, `devStopRequested`, or `cancelToken`), sends
     `SIGTERM`, waits up to `graceMs` (default 2000 ms), sends `SIGKILL`, reaps the whole group,
     and throws `"compile cancelled"`. -/
@@ -989,12 +989,17 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
     throw <| IO.userError "compile lock wait cancelled"
   let regHandle ← try
       Ffi.lockdirHoldRegister ld0.toString ld1.toString own0.pid own0.startTime own0.token own1.token own0.cmd
-    catch _ =>
-      pure 0
+    catch e =>
+      releaseBoth
+      throw <| IO.userError s!"compile lockdir registration failed: {e}"
   let releaseAll : IO Unit := do
-    if regHandle != 0 then
-      try Ffi.lockdirHoldUnregister regHandle catch _ => pure ()
-    releaseBoth
+    let retained ← if regHandle != 0 then Ffi.lockdirHoldIsRetained regHandle else pure false
+    if retained then
+      IO.eprintln s!"lakeport: retaining compile lockdirs ({ld0}, {ld1}) after undrained compiler process group"
+    else
+      if regHandle != 0 then
+        try Ffi.lockdirHoldUnregister regHandle catch _ => pure ()
+      releaseBoth
   try
     let r ← act
     releaseAll
@@ -1296,9 +1301,9 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
   let deadlineMs := startMs + UInt64.ofNat (waitSec * 1000)
   let holderRef ← IO.mkRef ""
 
-  -- Linux default path: acquire flock(2) in-process via FFI so compiler children inherit the
-  -- locked open file descriptions (keeping flocks held even if the CLI/dev server receives SIGKILL).
-  -- Custom non-standard flockBin paths (used by mock-helper failure unit tests) retain the helper path.
+  -- Linux default path: acquire flock(2) in-process via FFI so surviving synchronous holders
+  -- (`timeout`, then the toolchain driver) keep the locked open file descriptions held under
+  -- a CLI/dev-server SIGKILL. Custom non-standard flockBin paths retain the helper path for tests.
   if flockBin.toString == "/usr/bin/flock" then
     let handle ← Ffi.flockOpenPair lockPaths[0]! lockPaths[1]!
     let closePair : IO Unit := Ffi.flockClosePair handle
@@ -1374,12 +1379,18 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
     if ← isLockWaitCancelled cancelRef? then
       closePair
       throw <| IO.userError "compile lock wait cancelled"
+    let releaseFlock : IO Unit := do
+      let retained ← Ffi.flockHoldIsRetained handle
+      if retained then
+        IO.eprintln s!"lakeport: retaining compile flock FDs ({lockPaths[0]!}, {lockPaths[1]!}) after undrained compiler process group"
+      else
+        closePair
     try
       let r ← act
-      closePair
+      releaseFlock
       return r
     catch e =>
-      closePair
+      releaseFlock
       throw e
 
   let handle ← Ffi.lockHolderSpawn flockBin.toString timeoutBin.toString

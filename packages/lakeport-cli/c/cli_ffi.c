@@ -2917,18 +2917,42 @@ LEAN_EXPORT lean_obj_res lp_pgid_status(uint32_t pgid, lean_obj_arg world) {
 
 /* In-process flock(2) holds (Linux-only in production so darwin stays on lockdir with build.sh).
  * Held lock FDs stay FD_CLOEXEC in the parent, and lp_run_cancellable_pgroup deliberately clears
- * FD_CLOEXEC on them in compiler children after fork() so the open file descriptions (and thus
- * flock locks) remain held until the last compiler descendant exits, even under SIGKILL. */
+ * FD_CLOEXEC on them in spawned compiler group leaders (e.g. timeout -> driver) so surviving
+ * synchronous holders keep both flocks held under a CLI/dev-server SIGKILL. */
 #define LP_FLOCK_HOLD_MAX 32
 typedef struct {
     bool in_use;
     bool held;
+    bool retained;
     int fd0;
     int fd1;
 } lp_flock_hold_slot;
 
 static pthread_mutex_t g_flock_holds_mu = PTHREAD_MUTEX_INITIALIZER;
 static lp_flock_hold_slot g_flock_holds[LP_FLOCK_HOLD_MAX];
+
+/* Deterministic fault-injection flags for tests (also controlled via env vars). */
+static int g_lp_test_fail_owner_publish = 0;
+static int g_lp_test_fail_group_drain = 0;
+
+static bool lp_fault_owner_publish_enabled(void) {
+    if (__atomic_load_n(&g_lp_test_fail_owner_publish, __ATOMIC_ACQUIRE) != 0) return true;
+    const char *v = getenv("LAKEPORT_TEST_FAIL_OWNER_PUBLISH");
+    return (v && strcmp(v, "1") == 0);
+}
+
+static bool lp_fault_group_drain_enabled(void) {
+    if (__atomic_load_n(&g_lp_test_fail_group_drain, __ATOMIC_ACQUIRE) != 0) return true;
+    const char *v = getenv("LAKEPORT_TEST_FAIL_GROUP_DRAIN");
+    return (v && strcmp(v, "1") == 0);
+}
+
+LEAN_EXPORT lean_obj_res lp_test_set_lock_faults(uint8_t fail_publish, uint8_t fail_drain, lean_obj_arg world) {
+    (void)world;
+    __atomic_store_n(&g_lp_test_fail_owner_publish, fail_publish != 0 ? 1 : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_lp_test_fail_group_drain, fail_drain != 0 ? 1 : 0, __ATOMIC_RELEASE);
+    return lean_io_result_mk_ok(lean_box(0));
+}
 
 static int lp_open_lock_fd(const char *path) {
     int fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0644);
@@ -2964,6 +2988,7 @@ LEAN_EXPORT lean_obj_res lp_flock_open_pair(b_lean_obj_arg lock0_obj, b_lean_obj
         if (!g_flock_holds[i].in_use) {
             g_flock_holds[i].in_use = true;
             g_flock_holds[i].held = false;
+            g_flock_holds[i].retained = false;
             g_flock_holds[i].fd0 = fd0;
             g_flock_holds[i].fd1 = fd1;
             slot = i;
@@ -3012,23 +3037,46 @@ LEAN_EXPORT lean_obj_res lp_flock_try_lock(uint64_t handle, uint8_t which, lean_
 }
 
 /* Close parent's lock FDs WITHOUT calling flock(LOCK_UN), so if any child inherited the FDs
- * the open file descriptions keep the flock held until the last descendant closes them. */
+ * the open file descriptions keep the flock held until the last descendant closes them.
+ * If the hold was marked `retained` due to an undrained process group, deliberately keep the
+ * FDs open (leaked for the life of the process) so contenders stay excluded. */
 LEAN_EXPORT lean_obj_res lp_flock_close_pair(uint64_t handle, lean_obj_arg world) {
     (void)world;
     int fd0 = -1, fd1 = -1;
+    bool retained = false;
     pthread_mutex_lock(&g_flock_holds_mu);
     if (handle >= 1 && handle <= LP_FLOCK_HOLD_MAX && g_flock_holds[handle - 1].in_use) {
-        fd0 = g_flock_holds[handle - 1].fd0;
-        fd1 = g_flock_holds[handle - 1].fd1;
-        g_flock_holds[handle - 1].in_use = false;
-        g_flock_holds[handle - 1].held = false;
-        g_flock_holds[handle - 1].fd0 = -1;
-        g_flock_holds[handle - 1].fd1 = -1;
+        if (g_flock_holds[handle - 1].retained) {
+            retained = true;
+        } else {
+            fd0 = g_flock_holds[handle - 1].fd0;
+            fd1 = g_flock_holds[handle - 1].fd1;
+            g_flock_holds[handle - 1].in_use = false;
+            g_flock_holds[handle - 1].held = false;
+            g_flock_holds[handle - 1].retained = false;
+            g_flock_holds[handle - 1].fd0 = -1;
+            g_flock_holds[handle - 1].fd1 = -1;
+        }
     }
     pthread_mutex_unlock(&g_flock_holds_mu);
+    if (retained) {
+        fprintf(stderr, "lakeport: retaining flock FDs for life of process due to undrained compiler group\n");
+        return lean_io_result_mk_ok(lean_box(0));
+    }
     if (fd1 >= 0) close(fd1);
     if (fd0 >= 0) close(fd0);
     return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_flock_hold_is_retained(uint64_t handle, lean_obj_arg world) {
+    (void)world;
+    bool retained = false;
+    pthread_mutex_lock(&g_flock_holds_mu);
+    if (handle >= 1 && handle <= LP_FLOCK_HOLD_MAX && g_flock_holds[handle - 1].in_use) {
+        retained = g_flock_holds[handle - 1].retained;
+    }
+    pthread_mutex_unlock(&g_flock_holds_mu);
+    return lean_io_result_mk_ok(lean_box(retained ? 1 : 0));
 }
 
 /* Active lockdir holds + active compiler PGIDs so lockdir hosts (darwin / forced-lockdir)
@@ -3037,6 +3085,7 @@ LEAN_EXPORT lean_obj_res lp_flock_close_pair(uint64_t handle, lean_obj_arg world
 #define LP_ACTIVE_PGID_MAX 64
 typedef struct {
     bool in_use;
+    bool retained;
     char ld0[1024];
     char ld1[1024];
     uint32_t pid;
@@ -3051,65 +3100,110 @@ static lp_lockdir_hold_slot g_lockdir_holds[LP_LOCKDIR_HOLD_MAX];
 static pid_t g_active_compiler_pgids[LP_ACTIVE_PGID_MAX];
 static size_t g_active_compiler_pgids_len = 0;
 
-static void lp_lockdir_rewrite_one_owner(const char *ld, uint32_t pid, const char *start_time,
-                                         const char *token, const char *cmd, const char *pgids_csv) {
-    char owner_path[1152];
-    char tmp_path[1200];
-    if (snprintf(owner_path, sizeof(owner_path), "%s/owner", ld) <= 0) return;
-    struct stat st;
-    if (stat(owner_path, &st) != 0) return;
-    if (snprintf(tmp_path, sizeof(tmp_path), "%s/.owner.pg.%u.%llu.tmp", ld,
-                 (unsigned)getpid(), (unsigned long long)monotonic_ms()) <= 0) return;
-    FILE *fp = fopen(tmp_path, "wb");
-    if (!fp) return;
-    fprintf(fp, "pid=%u\nstart_time=%s\ntoken=%s\ncmd=%s\npgids=%s\n",
-            (unsigned)pid, start_time, token, cmd, pgids_csv);
-    int ok = (ferror(fp) == 0);
-    if (fclose(fp) != 0) ok = 0;
-    if (ok) {
-        if (rename(tmp_path, owner_path) != 0) unlink(tmp_path);
-    } else {
-        unlink(tmp_path);
+static void lp_mark_active_locks_retained(void) {
+    pthread_mutex_lock(&g_flock_holds_mu);
+    for (int i = 0; i < LP_FLOCK_HOLD_MAX; i++) {
+        if (g_flock_holds[i].in_use && g_flock_holds[i].held) {
+            g_flock_holds[i].retained = true;
+        }
     }
+    pthread_mutex_unlock(&g_flock_holds_mu);
+
+    pthread_mutex_lock(&g_lockdir_holds_mu);
+    for (int i = 0; i < LP_LOCKDIR_HOLD_MAX; i++) {
+        if (g_lockdir_holds[i].in_use) {
+            g_lockdir_holds[i].retained = true;
+        }
+    }
+    pthread_mutex_unlock(&g_lockdir_holds_mu);
 }
 
-static void lp_lockdir_sync_owner_files_locked(void) {
+static bool lp_lockdir_rewrite_one_owner(const char *ld, uint32_t pid, const char *start_time,
+                                         const char *token, const char *cmd, const char *pgids_csv) {
+    if (lp_fault_owner_publish_enabled()) return false;
+    char owner_path[1152];
+    char tmp_path[1200];
+    int on = snprintf(owner_path, sizeof(owner_path), "%s/owner", ld);
+    if (on <= 0 || (size_t)on >= sizeof(owner_path)) return false;
+    struct stat st;
+    if (stat(owner_path, &st) != 0) return false;
+    int tn = snprintf(tmp_path, sizeof(tmp_path), "%s/.owner.pg.%u.%llu.tmp", ld,
+                      (unsigned)getpid(), (unsigned long long)monotonic_ms());
+    if (tn <= 0 || (size_t)tn >= sizeof(tmp_path)) return false;
+    FILE *fp = fopen(tmp_path, "wb");
+    if (!fp) return false;
+    int wn = fprintf(fp, "pid=%u\nstart_time=%s\ntoken=%s\ncmd=%s\npgids=%s\n",
+                     (unsigned)pid, start_time, token, cmd, pgids_csv);
+    int ok = (wn > 0 && ferror(fp) == 0 && fflush(fp) == 0);
+    if (fclose(fp) != 0) ok = 0;
+    if (ok) {
+        if (rename(tmp_path, owner_path) == 0) {
+            return true;
+        }
+    }
+    unlink(tmp_path);
+    return false;
+}
+
+static bool lp_lockdir_sync_owner_files_locked(void) {
     char pgids_csv[1024];
     pgids_csv[0] = '\0';
     size_t pos = 0;
     for (size_t i = 0; i < g_active_compiler_pgids_len; i++) {
         int n = snprintf(pgids_csv + pos, sizeof(pgids_csv) - pos, "%s%ld",
                          (i > 0) ? "," : "", (long)g_active_compiler_pgids[i]);
-        if (n <= 0 || pos + (size_t)n >= sizeof(pgids_csv)) break;
+        if (n <= 0 || pos + (size_t)n >= sizeof(pgids_csv)) return false;
         pos += (size_t)n;
     }
+    bool all_ok = true;
     for (int i = 0; i < LP_LOCKDIR_HOLD_MAX; i++) {
         if (!g_lockdir_holds[i].in_use) continue;
-        lp_lockdir_rewrite_one_owner(g_lockdir_holds[i].ld0, g_lockdir_holds[i].pid,
-                                     g_lockdir_holds[i].start_time, g_lockdir_holds[i].token0,
-                                     g_lockdir_holds[i].cmd, pgids_csv);
-        lp_lockdir_rewrite_one_owner(g_lockdir_holds[i].ld1, g_lockdir_holds[i].pid,
-                                     g_lockdir_holds[i].start_time, g_lockdir_holds[i].token1,
-                                     g_lockdir_holds[i].cmd, pgids_csv);
+        if (!lp_lockdir_rewrite_one_owner(g_lockdir_holds[i].ld0, g_lockdir_holds[i].pid,
+                                          g_lockdir_holds[i].start_time, g_lockdir_holds[i].token0,
+                                          g_lockdir_holds[i].cmd, pgids_csv)) {
+            all_ok = false;
+        }
+        if (!lp_lockdir_rewrite_one_owner(g_lockdir_holds[i].ld1, g_lockdir_holds[i].pid,
+                                          g_lockdir_holds[i].start_time, g_lockdir_holds[i].token1,
+                                          g_lockdir_holds[i].cmd, pgids_csv)) {
+            all_ok = false;
+        }
     }
+    return all_ok;
 }
 
-static void lp_active_pgid_add(pid_t pgid) {
-    if (pgid <= 0) return;
+static bool lp_active_pgid_add(pid_t pgid) {
+    if (pgid <= 0) return false;
     pthread_mutex_lock(&g_lockdir_holds_mu);
     bool exists = false;
     for (size_t i = 0; i < g_active_compiler_pgids_len; i++) {
         if (g_active_compiler_pgids[i] == pgid) { exists = true; break; }
     }
-    if (!exists && g_active_compiler_pgids_len < LP_ACTIVE_PGID_MAX) {
+    bool added = false;
+    if (!exists) {
+        if (g_active_compiler_pgids_len >= LP_ACTIVE_PGID_MAX) {
+            pthread_mutex_unlock(&g_lockdir_holds_mu);
+            return false;
+        }
         g_active_compiler_pgids[g_active_compiler_pgids_len++] = pgid;
+        added = true;
     }
-    lp_lockdir_sync_owner_files_locked();
+    bool synced = lp_lockdir_sync_owner_files_locked();
+    if (!synced && added) {
+        for (size_t i = 0; i < g_active_compiler_pgids_len; i++) {
+            if (g_active_compiler_pgids[i] == pgid) {
+                g_active_compiler_pgids[i] = g_active_compiler_pgids[g_active_compiler_pgids_len - 1];
+                g_active_compiler_pgids_len--;
+                break;
+            }
+        }
+    }
     pthread_mutex_unlock(&g_lockdir_holds_mu);
+    return synced;
 }
 
-static void lp_active_pgid_remove(pid_t pgid) {
-    if (pgid <= 0) return;
+static bool lp_active_pgid_remove(pid_t pgid) {
+    if (pgid <= 0) return false;
     pthread_mutex_lock(&g_lockdir_holds_mu);
     for (size_t i = 0; i < g_active_compiler_pgids_len; i++) {
         if (g_active_compiler_pgids[i] == pgid) {
@@ -3118,8 +3212,9 @@ static void lp_active_pgid_remove(pid_t pgid) {
             break;
         }
     }
-    lp_lockdir_sync_owner_files_locked();
+    bool synced = lp_lockdir_sync_owner_files_locked();
     pthread_mutex_unlock(&g_lockdir_holds_mu);
+    return synced;
 }
 
 LEAN_EXPORT lean_obj_res lp_lockdir_hold_register(
@@ -3131,34 +3226,66 @@ LEAN_EXPORT lean_obj_res lp_lockdir_hold_register(
         text_has_nul(tok0_obj) || text_has_nul(tok1_obj) || text_has_nul(cmd_obj)) {
         return mk_io_err("lp_lockdir_hold_register: embedded NUL");
     }
+    const char *ld0 = lean_string_cstr(ld0_obj);
+    const char *ld1 = lean_string_cstr(ld1_obj);
+    const char *start_s = lean_string_cstr(start_obj);
+    const char *tok0 = lean_string_cstr(tok0_obj);
+    const char *tok1 = lean_string_cstr(tok1_obj);
+    const char *cmd = lean_string_cstr(cmd_obj);
+    if (strlen(ld0) >= 1024 || strlen(ld1) >= 1024 || strlen(start_s) >= 128 ||
+        strlen(tok0) >= 128 || strlen(tok1) >= 128 || strlen(cmd) >= 256) {
+        return mk_io_err("lp_lockdir_hold_register: field exceeds buffer bounds");
+    }
     pthread_mutex_lock(&g_lockdir_holds_mu);
     int slot = -1;
     for (int i = 0; i < LP_LOCKDIR_HOLD_MAX; i++) {
         if (!g_lockdir_holds[i].in_use) {
             lp_lockdir_hold_slot *s = &g_lockdir_holds[i];
             s->in_use = true;
-            snprintf(s->ld0, sizeof(s->ld0), "%s", lean_string_cstr(ld0_obj));
-            snprintf(s->ld1, sizeof(s->ld1), "%s", lean_string_cstr(ld1_obj));
+            s->retained = false;
+            snprintf(s->ld0, sizeof(s->ld0), "%s", ld0);
+            snprintf(s->ld1, sizeof(s->ld1), "%s", ld1);
             s->pid = pid;
-            snprintf(s->start_time, sizeof(s->start_time), "%s", lean_string_cstr(start_obj));
-            snprintf(s->token0, sizeof(s->token0), "%s", lean_string_cstr(tok0_obj));
-            snprintf(s->token1, sizeof(s->token1), "%s", lean_string_cstr(tok1_obj));
-            snprintf(s->cmd, sizeof(s->cmd), "%s", lean_string_cstr(cmd_obj));
+            snprintf(s->start_time, sizeof(s->start_time), "%s", start_s);
+            snprintf(s->token0, sizeof(s->token0), "%s", tok0);
+            snprintf(s->token1, sizeof(s->token1), "%s", tok1);
+            snprintf(s->cmd, sizeof(s->cmd), "%s", cmd);
             slot = i;
             break;
         }
     }
-    if (slot >= 0) lp_lockdir_sync_owner_files_locked();
+    bool synced = false;
+    if (slot >= 0) {
+        synced = lp_lockdir_sync_owner_files_locked();
+        if (!synced) {
+            g_lockdir_holds[slot].in_use = false;
+            g_lockdir_holds[slot].retained = false;
+        }
+    }
     pthread_mutex_unlock(&g_lockdir_holds_mu);
     if (slot < 0) return mk_io_err("lp_lockdir_hold_register: too many lockdir holds");
+    if (!synced) return mk_io_err("lp_lockdir_hold_register: failed to publish lockdir owner files");
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(slot + 1)));
+}
+
+LEAN_EXPORT lean_obj_res lp_lockdir_hold_is_retained(uint64_t handle, lean_obj_arg world) {
+    (void)world;
+    bool retained = false;
+    pthread_mutex_lock(&g_lockdir_holds_mu);
+    if (handle >= 1 && handle <= LP_LOCKDIR_HOLD_MAX && g_lockdir_holds[handle - 1].in_use) {
+        retained = g_lockdir_holds[handle - 1].retained;
+    }
+    pthread_mutex_unlock(&g_lockdir_holds_mu);
+    return lean_io_result_mk_ok(lean_box(retained ? 1 : 0));
 }
 
 LEAN_EXPORT lean_obj_res lp_lockdir_hold_unregister(uint64_t handle, lean_obj_arg world) {
     (void)world;
     pthread_mutex_lock(&g_lockdir_holds_mu);
-    if (handle >= 1 && handle <= LP_LOCKDIR_HOLD_MAX) {
-        g_lockdir_holds[handle - 1].in_use = false;
+    if (handle >= 1 && handle <= LP_LOCKDIR_HOLD_MAX && g_lockdir_holds[handle - 1].in_use) {
+        if (!g_lockdir_holds[handle - 1].retained) {
+            g_lockdir_holds[handle - 1].in_use = false;
+        }
     }
     pthread_mutex_unlock(&g_lockdir_holds_mu);
     return lean_io_result_mk_ok(lean_box(0));
@@ -3166,9 +3293,10 @@ LEAN_EXPORT lean_obj_res lp_lockdir_hold_unregister(uint64_t handle, lean_obj_ar
 
 static pthread_mutex_t g_spawn_fd_mu = PTHREAD_MUTEX_INITIALIZER;
 
-/* Spawn a child in its own owned process group (setpgid(0, 0) + PR_SET_PDEATHSIG),
- * inherit active Linux flock FDs across exec/descendants, publish PGID into active lockdir
- * owner files before exec, capture stdout/stderr with bounded per-tick draining, and on EVERY
+/* Spawn a child in its own owned process group (setpgid(0, 0)), without PR_SET_PDEATHSIG so
+ * a CLI/dev-server SIGKILL leaves synchronous holders (timeout -> driver) holding the inherited
+ * Linux flock FDs until their children finish. Publish PGID into active lockdir owner files before
+ * sending the explicit ACK byte, capture stdout/stderr with bounded per-tick draining, and on EVERY
  * leader exit path drain the entire owned process group (TERM -> grace -> KILL -> ESRCH). */
 LEAN_EXPORT lean_obj_res lp_run_cancellable_pgroup(
     b_lean_obj_arg cmd_obj,
@@ -3243,7 +3371,6 @@ LEAN_EXPORT lean_obj_res lp_run_cancellable_pgroup(
     int sync_pipe[2] = {-1, -1};
     int inherit_fds[LP_FLOCK_HOLD_MAX * 2];
     size_t n_inherit = 0;
-    pid_t parent_pid = getpid();
     pid_t pid = -1;
     int fork_err = 0;
 
@@ -3304,22 +3431,29 @@ LEAN_EXPORT lean_obj_res lp_run_cancellable_pgroup(
         return mk_io_err_fmt("lp_run_cancellable_pgroup fork", strerror(fork_err));
     }
     if (pid == 0) {
-        /* Child: strictly async-signal-safe calls only. */
-        (void)setpgid(0, 0);
-#if defined(__linux__)
-        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
-        if (getppid() != parent_pid) _exit(143);
-#endif
+        /* Child: strictly async-signal-safe calls only.
+         * Deliberately do NOT set PR_SET_PDEATHSIG here: if the CLI/dev server receives SIGKILL,
+         * sending SIGTERM to `timeout` would kill a Python driver (e.g. emcc with close_fds=True)
+         * and let `timeout` exit and release flock FDs while a TERM-ignoring child writer is still
+         * running. While the CLI is alive, cancel/stop uses explicit TERM -> grace -> KILL drain. */
+        if (setpgid(0, 0) != 0) _exit(125);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
-        /* Wait for parent to publish pgid in lockdir owner files before execve(). */
+        /* Wait for an explicit 'G' ACK byte from parent after verified setpgid + lockdir owner
+         * publication. On EOF (parent died before ACK) or read error, exit without execve(). */
         close(sync_pipe[1]);
         char sync_byte = 0;
-        while (read(sync_pipe[0], &sync_byte, 1) < 0 && errno == EINTR) {}
+        ssize_t srn;
+        do {
+            srn = read(sync_pipe[0], &sync_byte, 1);
+        } while (srn < 0 && errno == EINTR);
         close(sync_pipe[0]);
-        /* Deliberately clear FD_CLOEXEC on held flock FDs in the child's fd table so they
-         * survive execve() and fork() into compiler descendants (locking the open file description). */
+        if (srn != 1 || sync_byte != 'G') {
+            _exit(125);
+        }
+        /* Deliberately clear FD_CLOEXEC on held flock FDs in the child's fd table so surviving
+         * synchronous holders (timeout, then the driver) keep the open file descriptions locked. */
         for (size_t i = 0; i < n_inherit; i++) {
             int cur_fl = fcntl(inherit_fds[i], F_GETFD);
             if (cur_fl >= 0) {
@@ -3344,10 +3478,53 @@ LEAN_EXPORT lean_obj_res lp_run_cancellable_pgroup(
         _exit(127);
     }
 
-    (void)setpgid(pid, pid);
-    lp_active_pgid_add(pid);
+    /* Deterministic test hook: simulate parent SIGKILL after fork() and BEFORE owner publication / ACK. */
+    const char *die_before_pub = getenv("LAKEPORT_TEST_DIE_BEFORE_PUBLISH");
+    if (die_before_pub && strcmp(die_before_pub, "1") == 0) {
+        const char *mfile = getenv("LAKEPORT_TEST_DIE_MARKER_FILE");
+        if (mfile && *mfile) {
+            FILE *mfp = fopen(mfile, "wb");
+            if (mfp) {
+                fprintf(mfp, "%ld\n", (long)pid);
+                fclose(mfp);
+            }
+        }
+        raise(SIGKILL);
+        _exit(137);
+    }
+
+    bool pgid_ok = (setpgid(pid, pid) == 0);
+    if (!pgid_ok) {
+        pgid_ok = (getpgid(pid) == pid);
+    }
+    bool pub_ok = pgid_ok && lp_active_pgid_add(pid);
+    bool ack_ok = false;
+    if (pub_ok) {
+        char ack_byte = 'G';
+        ssize_t swn;
+        do {
+            swn = write(sync_pipe[1], &ack_byte, 1);
+        } while (swn < 0 && errno == EINTR);
+        ack_ok = (swn == 1);
+    }
     close(sync_pipe[0]);
     close(sync_pipe[1]);
+
+    if (!pub_ok || !ack_ok) {
+        if (pgid_ok) (void)kill(-pid, SIGKILL);
+        (void)kill(pid, SIGKILL);
+        int abort_st = 0;
+        while (waitpid(pid, &abort_st, 0) < 0 && errno == EINTR) {}
+        if (pub_ok) (void)lp_active_pgid_remove(pid);
+        lp_free_strv(argv);
+        free(exec_path);
+        lp_free_strv(envp);
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        if (!pgid_ok) return mk_io_err("lp_run_cancellable_pgroup: setpgid verification failed (child aborted before exec)");
+        if (!pub_ok) return mk_io_err("lp_run_cancellable_pgroup: lockdir owner publication failed (child aborted before exec)");
+        return mk_io_err("lp_run_cancellable_pgroup: failed to deliver exec ACK to child");
+    }
 
     lp_free_strv(argv);
     free(exec_path);
@@ -3457,42 +3634,47 @@ LEAN_EXPORT lean_obj_res lp_run_cancellable_pgroup(
     /* On EVERY leader exit path (normal 0, error, cancel, or timeout), drain the entire owned
      * process group (TERM -> grace -> KILL -> reap) until kill(-pid, 0) returns ESRCH. */
     bool group_drained = false;
-    uint64_t drain_origin = term_sent ? term_sent_ms : monotonic_ms();
-    uint64_t group_hard_deadline = drain_origin + (uint64_t)eff_grace_ms + 30000u;
-    for (;;) {
-        int dummy_st = 0;
-        while (waitpid(-pid, &dummy_st, WNOHANG) > 0) {}
-        if (kill(-pid, 0) != 0 && errno == ESRCH) {
-            group_drained = true;
-            break;
-        }
-        uint64_t now = monotonic_ms();
-        if (!cancelled && lp_is_cancelled_c(cancel_token)) cancelled = true;
-        if (!term_sent) {
-            (void)kill(-pid, SIGTERM);
-            term_sent = true;
-            term_sent_ms = now;
-        } else if ((now - term_sent_ms) >= (uint64_t)eff_grace_ms) {
-            (void)kill(-pid, SIGKILL);
-            killed = true;
-        }
-        if (now >= group_hard_deadline) {
-            (void)kill(-pid, SIGKILL);
+    if (!lp_fault_group_drain_enabled()) {
+        uint64_t drain_origin = term_sent ? term_sent_ms : monotonic_ms();
+        uint64_t group_hard_deadline = drain_origin + (uint64_t)eff_grace_ms + 30000u;
+        for (;;) {
+            int dummy_st = 0;
             while (waitpid(-pid, &dummy_st, WNOHANG) > 0) {}
-            if (kill(-pid, 0) != 0 && errno == ESRCH) group_drained = true;
-            break;
+            if (kill(-pid, 0) != 0 && errno == ESRCH) {
+                group_drained = true;
+                break;
+            }
+            uint64_t now = monotonic_ms();
+            if (!cancelled && lp_is_cancelled_c(cancel_token)) cancelled = true;
+            if (!term_sent) {
+                (void)kill(-pid, SIGTERM);
+                term_sent = true;
+                term_sent_ms = now;
+            } else if ((now - term_sent_ms) >= (uint64_t)eff_grace_ms) {
+                (void)kill(-pid, SIGKILL);
+                killed = true;
+            }
+            if (now >= group_hard_deadline) {
+                (void)kill(-pid, SIGKILL);
+                while (waitpid(-pid, &dummy_st, WNOHANG) > 0) {}
+                if (kill(-pid, 0) != 0 && errno == ESRCH) group_drained = true;
+                break;
+            }
+            struct timespec ts = {0, 10000000L}; /* 10ms */
+            nanosleep(&ts, NULL);
         }
-        struct timespec ts = {0, 10000000L}; /* 10ms */
-        nanosleep(&ts, NULL);
     }
-
-    lp_active_pgid_remove(pid);
 
     if (!group_drained) {
+        /* Fail closed: keep `pid` in `g_active_compiler_pgids` and mark active locks retained
+         * so neither lockdirs nor flock FDs are released while writers may remain. */
+        lp_mark_active_locks_retained();
         free(out_sb.data);
         free(err_sb.data);
-        return mk_io_err("lp_run_cancellable_pgroup: owned process group did not drain to ESRCH");
+        return mk_io_err("lp_run_cancellable_pgroup: undrained_process_group: owned process group did not drain to ESRCH; retaining compile locks");
     }
+
+    (void)lp_active_pgid_remove(pid);
 
     int exit_code = 1;
     if (WIFEXITED(status)) {
@@ -4241,6 +4423,21 @@ LEAN_EXPORT lean_obj_res lp_lockdir_hold_register(
 
 LEAN_EXPORT lean_obj_res lp_lockdir_hold_unregister(uint64_t handle, lean_obj_arg world) {
     (void)handle; (void)world;
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_flock_hold_is_retained(uint64_t handle, lean_obj_arg world) {
+    (void)handle; (void)world;
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_lockdir_hold_is_retained(uint64_t handle, lean_obj_arg world) {
+    (void)handle; (void)world;
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_test_set_lock_faults(uint8_t fail_publish, uint8_t fail_drain, lean_obj_arg world) {
+    (void)fail_publish; (void)fail_drain; (void)world;
     return lean_io_result_mk_ok(lean_box(0));
 }
 

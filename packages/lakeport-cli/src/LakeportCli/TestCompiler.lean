@@ -3118,6 +3118,80 @@ private def testCompileLockWaitPolicy (workRoot : System.FilePath) : IO Unit := 
     finally
       Ffi.cancelTokenFree tokF
 
+  -- 11. (Review A) Lockdir registration & owner-publication failures fail closed (no exec, explicit error,
+  --     contender not fooled).
+  do
+    let l0 := (dir / "failpub-pure-compile.lock").toString
+    let l1 := (dir / "failpub-lean-build.lock").toString
+    let ld0 := Toolchain.lockdirPathFor l0
+    let ld1 := Toolchain.lockdirPathFor l1
+    let execMarker := dir / "failpub-must-not-exec.txt"
+
+    -- 11a. Registration failure before `act` runs: aborts, releases lockdirs, never runs `act`
+    let actRan ← IO.mkRef false
+    let regErr : Except IO.Error Unit ← try
+      Ffi.testSetLockFaults 1 0
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (actRan.set true) 60 (waitTimeoutSec? := some 2) (forceLockdir := true)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    finally
+      Ffi.testSetLockFaults 0 0
+    match regErr with
+    | .ok () => throw <| IO.userError "lockdirHoldRegister unexpectedly succeeded under injected publish failure"
+    | .error e =>
+      assertCond (containsSub e.toString "registration failed") s!"registration failure reported explicitly: {e}"
+    assertCond (!(← actRan.get)) "act did not run when lockdir registration failed"
+    assertCond (!(← ld0.pathExists) && !(← ld1.pathExists)) "lockdirs cleaned up after registration failure"
+
+    -- 11b. Publication failure during `lp_run_cancellable_pgroup`: child NEVER execs, explicit error
+    let pubErr : Except IO.Error Unit ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (do
+          Ffi.testSetLockFaults 1 0
+          let _ ← Toolchain.runCancellableProcess "/bin/sh"
+            #["-c", "echo RAN > \"$1\"", "_", execMarker.toString]
+          pure ())
+        60 (waitTimeoutSec? := some 2) (forceLockdir := true)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    finally
+      Ffi.testSetLockFaults 0 0
+    match pubErr with
+    | .ok () => throw <| IO.userError "runCancellableProcess unexpectedly succeeded when owner publication failed"
+    | .error e =>
+      assertCond (containsSub e.toString "owner publication failed") s!"owner publication failure reported explicitly: {e}"
+    assertCond (!(← execMarker.pathExists)) "child NEVER exec'd when owner publication failed"
+    assertCond (!(← ld0.pathExists) && !(← ld1.pathExists)) "lockdirs released cleanly after aborted pre-exec launch"
+
+  -- 12. (Review B) Undrained process group fails closed and retains locks so contenders stay excluded.
+  if hasFlock then
+    let l0 := (dir / "undrained-flock-pure-compile.lock").toString
+    let l1 := (dir / "undrained-flock-lean-build.lock").toString
+    let drainErr : Except IO.Error Unit ← try
+      Ffi.testSetLockFaults 0 1
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (do
+          let _ ← Toolchain.runCancellableProcess "/bin/sh" #["-c", "true"]
+          pure ())
+        60 (waitTimeoutSec? := some 2)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    finally
+      Ffi.testSetLockFaults 0 0
+    match drainErr with
+    | .ok () => throw <| IO.userError "undrained group unexpectedly succeeded"
+    | .error e =>
+      assertCond (containsSub e.toString "undrained_process_group") s!"undrained group reported explicit error: {e}"
+    -- Both flock FDs were deliberately retained for the life of this process -> external contender MUST stay excluded!
+    let cont0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", "-E", "75", l0, "-c", "true"] }
+    let cont1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", "-E", "75", l1, "-c", "true"] }
+    assertEq cont0.exitCode 75 "flock contender stayed excluded on lock0 after undrained group"
+    assertEq cont1.exitCode 75 "flock contender stayed excluded on lock1 after undrained group"
+
 
 private def testViewTransitionSelectorsAndAtRule : IO Unit := do
   let css :=

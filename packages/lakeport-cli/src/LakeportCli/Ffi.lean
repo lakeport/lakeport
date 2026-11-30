@@ -204,7 +204,7 @@ opaque cancelTokenIsCancelled (token : UInt64) : IO Bool
 @[extern "lp_cancel_token_free"]
 opaque cancelTokenFree (token : UInt64) : IO Unit
 
-/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)` + `PR_SET_PDEATHSIG`).
+/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)`).
     Returns `#[exitCode, stdout, stderr, cancelledFlag, timedOutFlag]`. -/
 @[extern "lp_run_cancellable_pgroup"]
 opaque runCancellablePgroup (cmd : @& String) (args : @& Array String)
@@ -236,6 +236,18 @@ opaque lockdirHoldRegister (ld0 : @& String) (ld1 : @& String) (pid : UInt32)
 /-- Unregister an active held lockdir pair before release. -/
 @[extern "lp_lockdir_hold_unregister"]
 opaque lockdirHoldUnregister (handle : UInt64) : IO Unit
+
+/-- `true` iff an undrained process group poisoned this flock hold (FDs must stay leaked). -/
+@[extern "lp_flock_hold_is_retained"]
+opaque flockHoldIsRetained (handle : UInt64) : IO Bool
+
+/-- `true` iff an undrained process group poisoned this lockdir hold (must NOT unregister/remove). -/
+@[extern "lp_lockdir_hold_is_retained"]
+opaque lockdirHoldIsRetained (handle : UInt64) : IO Bool
+
+/-- Test-only deterministic fault injection for lockdir owner publication and group-drain probes. -/
+@[extern "lp_test_set_lock_faults"]
+opaque testSetLockFaults (failOwnerPublish : UInt8) (failGroupDrain : UInt8) : IO Unit
 
 /-- Spawn a process-group-isolated single-deadline `flock` holder for `(lock0, lock1)`. -/
 @[extern "lp_lock_holder_spawn"]

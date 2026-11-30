@@ -738,10 +738,137 @@ class CliBinaryWaitPolicyTests(unittest.TestCase):
                 return
             time.sleep(0.05)
 
-    def test_sigkill_cli_retains_locks_while_driver_or_grandchild_alive(self):
-        """Real launch path (Toolchain.runEm -> timeout --kill-after -> driver -> grandchild):
-        SIGKILL of CLI must NOT release locks while driver or grandchild remains alive,
-        and contender MUST acquire once all writers exit (tested for both flock and lockdir)."""
+    def test_sigkill_cli_emscripten_python_close_fds_chain_past_kill_after(self):
+        """Item C(a) real chain test:
+        CLI -> lp_run_cancellable_pgroup -> timeout --kill-after=5 -> Python driver (default close_fds=True,
+        matching emsdk shared.py run_process, NOT ignoring SIGTERM) -> TERM-ignoring writer child that has
+        closed all lock FDs and runs past the 5s kill-after window (6.5s).
+        SIGKILL ONLY the CLI (send no other signals). Contender must stay blocked past 5s until the
+        writer actually finishes, and then acquire immediately."""
+        sub = self.td / "sigkill-emscripten-closefds"
+        xdg = sub / "xdg"
+        locks = xdg / "lakeport/locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        tmp = sub / "tmp"
+        tmp.mkdir()
+        task_dir = sub / "task"
+        task_dir.mkdir()
+        emsdk = sub / "py-emsdk"
+        em_dir = emsdk / "upstream/emscripten"
+        em_dir.mkdir(parents=True, exist_ok=True)
+        (emsdk / "upstream/bin").mkdir(parents=True, exist_ok=True)
+        emcc = em_dir / "emcc"
+        # Python driver with default subprocess close_fds=True (identical to emsdk shared.py run_process),
+        # default SIGTERM disposition (NOT ignoring SIGTERM!), waiting synchronously on a TERM-ignoring
+        # writer child that runs for 6.5s (past timeout's 5s --kill-after window) with lock FDs closed.
+        emcc.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib, subprocess, sys\n"
+            "ready_f, driver_f, writer_f, done_f = sys.argv[1:5]\n"
+            "pathlib.Path(driver_f).write_text(f'{os.getpid()}\\n', encoding='utf-8')\n"
+            "writer_code = (\n"
+            "    'import os, pathlib, signal, sys, time; '\n"
+            "    'signal.signal(signal.SIGTERM, signal.SIG_IGN); '\n"
+            "    'pathlib.Path(sys.argv[1]).write_text(f\"{os.getpid()}\\\\n\"); '\n"
+            "    'pathlib.Path(sys.argv[2]).write_text(\"ready\\\\n\"); '\n"
+            "    'time.sleep(6.5); '\n"
+            "    'pathlib.Path(sys.argv[3]).write_text(\"done\\\\n\")'\n"
+            ")\n"
+            "# Default close_fds=True closes all FDs > 2 in the writer child.\n"
+            "r = subprocess.run([sys.executable, '-c', writer_code, writer_f, ready_f, done_f])\n"
+            "sys.exit(r.returncode)\n",
+            encoding="utf-8",
+        )
+        emcc.chmod(0o755)
+
+        ready_f = sub / "ready.txt"
+        driver_f = sub / "driver.pid"
+        writer_f = sub / "writer.pid"
+        done_f = sub / "done.txt"
+        env = {
+            **os.environ,
+            "XDG_CACHE_HOME": str(xdg),
+            "TMPDIR": str(tmp),
+            "LAKEPORT_TASK_DIR": str(task_dir),
+            "EMSDK": str(emsdk),
+            "LAKEPORT_EMSDK_DIR": str(emsdk),
+            "LAKEPORT_COMPILE_LOCK_BACKEND": "flock",
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "10",
+        }
+        cli_proc = subprocess.Popen(
+            [str(CLI_BIN), "__test-lock-run-em", str(ready_f), str(driver_f), str(writer_f), str(done_f)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        driver_pid = None
+        writer_pid = None
+        try:
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline and not ready_f.is_file():
+                if cli_proc.poll() is not None:
+                    out, err = cli_proc.communicate(timeout=2)
+                    self.fail(f"CLI exited early ({cli_proc.returncode}): {out}\n{err}")
+                time.sleep(0.05)
+            self.assertTrue(ready_f.is_file(), "Python driver + writer did not become ready")
+            driver_pid = int(driver_f.read_text().strip())
+            writer_pid = int(writer_f.read_text().strip())
+
+            # SIGKILL ONLY the CLI — send NO other signals!
+            t_kill = time.monotonic()
+            os.kill(cli_proc.pid, signal.SIGKILL)
+            cli_proc.wait(timeout=5)
+            self.assertFalse(self._pid_alive(cli_proc.pid))
+
+            # Observe past the 5s kill-after window while writer is still running:
+            # surviving synchronous holders (timeout + Python driver) MUST keep both locks held!
+            observed_past_5s = False
+            while self._pid_alive(writer_pid):
+                elapsed = time.monotonic() - t_kill
+                if elapsed >= 5.3:
+                    observed_past_5s = True
+                self.assertFalse(
+                    check_flock_free(locks / "pure-compile.lock"),
+                    f"pure-compile.lock released at +{elapsed:.2f}s while writer still alive!",
+                )
+                self.assertFalse(
+                    check_flock_free(locks / "lean-build.lock"),
+                    f"lean-build.lock released at +{elapsed:.2f}s while writer still alive!",
+                )
+                if elapsed > 20.0:
+                    self.fail("writer did not finish within 20s")
+                time.sleep(0.25)
+
+            self.assertTrue(observed_past_5s, "did not observe writer alive past the 5s kill-after window")
+            self.assertTrue(done_f.is_file(), "writer did not run to completion after CLI-only SIGKILL")
+            self._wait_pid_gone(driver_pid, 5.0)
+
+            # Once writer + driver + timeout have exited, contender MUST acquire both locks immediately!
+            deadline_free = time.monotonic() + 5.0
+            while time.monotonic() < deadline_free:
+                if check_flock_free(locks / "pure-compile.lock") and check_flock_free(locks / "lean-build.lock"):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(check_flock_free(locks / "pure-compile.lock"), "pure-compile.lock stayed stuck after writer finished")
+            self.assertTrue(check_flock_free(locks / "lean-build.lock"), "lean-build.lock stayed stuck after writer finished")
+        finally:
+            for p in (writer_pid, driver_pid):
+                if p:
+                    try:
+                        os.kill(p, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            if cli_proc.poll() is None:
+                cli_proc.kill()
+                cli_proc.wait(timeout=5)
+            for s in (cli_proc.stdout, cli_proc.stderr):
+                if s:
+                    s.close()
+
+    def test_sigkill_shell_fd_propagation_and_lockdir_pgids(self):
+        """FD-propagation & lockdir pgids= test using a POSIX shell driver that preserves inherited FDs:
+        - On flock: verifies inherited lock FDs survive exec -> timeout -> shell driver -> grandchild.
+          (Note: for real Emscripten Python drivers with close_fds=True, lock FDs stop at the driver;
+          CLI-only SIGKILL coverage for that chain is tested in test_sigkill_cli_emscripten_python_close_fds_chain_past_kill_after.)
+        - On lockdir: verifies pgids= in owner blocks reclaim by both CLI and build.sh until ESRCH."""
         emsdk = self._make_fake_emsdk_driver(self.td)
         for backend in ("flock", "lockdir"):
             with self.subTest(backend=backend):
@@ -784,7 +911,7 @@ class CliBinaryWaitPolicyTests(unittest.TestCase):
                             out, err = cli_proc.communicate(timeout=2)
                             self.fail(f"CLI exited early ({cli_proc.returncode}): {out}\n{err}")
                         time.sleep(0.05)
-                    self.assertTrue(ready_f.is_file(), "fake emcc driver did not become ready")
+                    self.assertTrue(ready_f.is_file(), "fake shell emcc driver did not become ready")
                     driver_pid = int(driver_f.read_text().strip())
                     grand_pid = int(grand_f.read_text().strip())
                     timeout_pgid = os.getpgid(driver_pid)
@@ -798,8 +925,8 @@ class CliBinaryWaitPolicyTests(unittest.TestCase):
                     cli_proc.wait(timeout=5)
                     self.assertFalse(self._pid_alive(cli_proc.pid))
 
-                    # Even if we ALSO SIGKILL the timeout wrapper and driver so ONLY grandchild remains alive,
-                    # locks MUST still be held (flock via inherited FD in grandchild; lockdir via pgids=).
+                    # For this shell FD-propagation / lockdir pgids= test, also kill timeout + shell driver
+                    # so ONLY the grandchild remains alive:
                     try:
                         os.kill(timeout_pgid, signal.SIGKILL)
                     except ProcessLookupError:
@@ -813,9 +940,9 @@ class CliBinaryWaitPolicyTests(unittest.TestCase):
 
                     if backend == "flock":
                         self.assertFalse(check_flock_free(locks / "pure-compile.lock"),
-                                         "pure-compile.lock released while grandchild writer still alive!")
+                                         "pure-compile.lock released while shell grandchild still held inherited FD!")
                         self.assertFalse(check_flock_free(locks / "lean-build.lock"),
-                                         "lean-build.lock released while grandchild writer still alive!")
+                                         "lean-build.lock released while shell grandchild still held inherited FD!")
                     else:
                         # Contender CLI with wait=0 must NOT reclaim while grandchild in recorded pgid is alive
                         cont = subprocess.run(
@@ -856,7 +983,6 @@ class CliBinaryWaitPolicyTests(unittest.TestCase):
                         self.assertTrue(check_flock_free(locks / "lean-build.lock"),
                                         "lean-build.lock stayed stuck after all writers died")
                     else:
-                        # Replace fake emcc with a fast exit-0 script for the contender acquisition check
                         fast_emsdk = sub / "fast-emsdk"
                         (fast_emsdk / "upstream/emscripten").mkdir(parents=True, exist_ok=True)
                         (fast_emsdk / "upstream/bin").mkdir(parents=True, exist_ok=True)
@@ -889,6 +1015,169 @@ class CliBinaryWaitPolicyTests(unittest.TestCase):
                     for s in (cli_proc.stdout, cli_proc.stderr):
                         if s:
                             s.close()
+
+    def test_fail_closed_parent_death_before_publish_and_undrained_lockdir(self):
+        """Items A & B deterministic subprocess tests:
+        1. Parent dies before owner publication / ACK -> child NEVER execs; contender reclaims cleanly.
+        2. Owner-publication failure -> child NEVER execs, explicit error, contender succeeds.
+        3. Undrained group on lockdir -> pgid metadata & lockdirs retained; CLI & build.sh contenders
+           stay excluded while sleeper survives, then reclaim once sleeper dies."""
+        sub = self.td / "fail-closed"
+        xdg = sub / "xdg"
+        locks = xdg / "lakeport/locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        tmp = sub / "tmp"
+        tmp.mkdir()
+        task_dir = sub / "task"
+        task_dir.mkdir()
+
+        emsdk = sub / "emsdk"
+        em_dir = emsdk / "upstream/emscripten"
+        em_dir.mkdir(parents=True, exist_ok=True)
+        (emsdk / "upstream/bin").mkdir(parents=True, exist_ok=True)
+        emcc = em_dir / "emcc"
+        emcc.write_text("#!/bin/sh\necho EXECED > \"$1\"\nexit 0\n", encoding="utf-8")
+        emcc.chmod(0o755)
+
+        fast_emsdk = sub / "fast-emsdk"
+        (fast_emsdk / "upstream/emscripten").mkdir(parents=True, exist_ok=True)
+        (fast_emsdk / "upstream/bin").mkdir(parents=True, exist_ok=True)
+        fast_emcc = fast_emsdk / "upstream/emscripten/emcc"
+        fast_emcc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fast_emcc.chmod(0o755)
+
+        base_env = {
+            **os.environ,
+            "XDG_CACHE_HOME": str(xdg),
+            "TMPDIR": str(tmp),
+            "LAKEPORT_TASK_DIR": str(task_dir),
+            "EMSDK": str(emsdk),
+            "LAKEPORT_EMSDK_DIR": str(emsdk),
+            "LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir",
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "2",
+        }
+
+        # 1. Parent dies (SIGKILL) after fork() and BEFORE publication / ACK byte -> child MUST NOT exec!
+        exec_marker1 = sub / "must-not-exec-die.txt"
+        child_pid_f = sub / "child-die.pid"
+        p_die = subprocess.run(
+            [str(CLI_BIN), "__test-lock-run-em", str(exec_marker1)],
+            env={
+                **base_env,
+                "LAKEPORT_TEST_DIE_BEFORE_PUBLISH": "1",
+                "LAKEPORT_TEST_DIE_MARKER_FILE": str(child_pid_f),
+            },
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(p_die.returncode, -signal.SIGKILL, f"expected -SIGKILL, got {p_die.returncode}")
+        self.assertTrue(child_pid_f.is_file(), "test hook did not fire after fork()")
+        forked_child_pid = int(child_pid_f.read_text().strip())
+        self._wait_pid_gone(forked_child_pid, 3.0)
+        self.assertFalse(self._pid_alive(forked_child_pid), "child stayed alive after parent died before ACK")
+        self.assertFalse(exec_marker1.exists(), "child exec'd without ACK after parent died before publish!")
+        # Contender reclaims dead CLI's lockdir cleanly (no live pgids were published)
+        p_rec1 = subprocess.run(
+            [str(CLI_BIN), "__test-lock-run-em"],
+            env={**base_env, "EMSDK": str(fast_emsdk), "LAKEPORT_EMSDK_DIR": str(fast_emsdk)},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(p_rec1.returncode, 0, f"contender failed to reclaim after parent died before publish: {p_rec1.stderr}")
+
+        # 2. Owner publication failure -> no exec, explicit error, contender succeeds afterward
+        exec_marker2 = sub / "must-not-exec-pubfail.txt"
+        p_pub = subprocess.run(
+            [str(CLI_BIN), "__test-lock-run-em", str(exec_marker2)],
+            env={**base_env, "LAKEPORT_TEST_FAIL_OWNER_PUBLISH": "1"},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertNotEqual(p_pub.returncode, 0, "expected error on owner-publication failure")
+        self.assertFalse(exec_marker2.exists(), "child exec'd despite owner-publication failure!")
+        p_rec2 = subprocess.run(
+            [str(CLI_BIN), "__test-lock-run-em"],
+            env={**base_env, "EMSDK": str(fast_emsdk), "LAKEPORT_EMSDK_DIR": str(fast_emsdk)},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(p_rec2.returncode, 0, f"contender failed after aborted publish failure: {p_rec2.stderr}")
+
+        # 3. Undrained group on lockdir: sleeper survives in -pgid, drain probe injected as failed ->
+        #    pgid metadata & lockdirs MUST be retained so CLI and build.sh contenders stay excluded!
+        undr_emsdk = sub / "undr-emsdk"
+        (undr_emsdk / "upstream/emscripten").mkdir(parents=True, exist_ok=True)
+        (undr_emsdk / "upstream/bin").mkdir(parents=True, exist_ok=True)
+        undr_emcc = undr_emsdk / "upstream/emscripten/emcc"
+        undr_emcc.write_text(
+            "#!/bin/sh\n"
+            "/bin/sh -c \"trap '' TERM; echo \\$\\$ > \\\"\\$1\\\"; exec sleep 60\" _ \"$1\" &\n"
+            "for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s \"$1\" ] && break; sleep 0.05; done\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        undr_emcc.chmod(0o755)
+        sleeper_pid_f = sub / "undr-sleeper.pid"
+        sleeper_pid = None
+        try:
+            p_undr = subprocess.run(
+                [str(CLI_BIN), "__test-lock-run-em", str(sleeper_pid_f)],
+                env={
+                    **base_env,
+                    "EMSDK": str(undr_emsdk),
+                    "LAKEPORT_EMSDK_DIR": str(undr_emsdk),
+                    "LAKEPORT_TEST_FAIL_GROUP_DRAIN": "1",
+                },
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertNotEqual(p_undr.returncode, 0, "undrained group unexpectedly exited 0")
+            self.assertIn("undrained_process_group", p_undr.stderr)
+            self.assertTrue(sleeper_pid_f.is_file(), "undrained sleeper did not start")
+            sleeper_pid = int(sleeper_pid_f.read_text().strip())
+            self.assertTrue(self._pid_alive(sleeper_pid), "undrained sleeper not alive")
+            # Both lockdirs and pgids= metadata MUST have been retained!
+            self.assertTrue((locks / "pure-compile.lockdir/owner").is_file(), "pure-compile.lockdir was removed on undrained group!")
+            self.assertTrue((locks / "lean-build.lockdir/owner").is_file(), "lean-build.lockdir was removed on undrained group!")
+            owner_txt = (locks / "pure-compile.lockdir/owner").read_text(encoding="utf-8")
+            self.assertIn(f"pgids={os.getpgid(sleeper_pid)}", owner_txt, f"pgid lost from owner:\n{owner_txt}")
+
+            # Contender CLI and build.sh MUST stay excluded while sleeper survives
+            c_excl = subprocess.run(
+                [str(CLI_BIN), "__test-lock-run-em"],
+                env={**base_env, "EMSDK": str(fast_emsdk), "LAKEPORT_EMSDK_DIR": str(fast_emsdk),
+                     "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0"},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(c_excl.returncode, 75, f"CLI contender breached undrained lockdir! {c_excl.stderr}")
+            b_drv = make_build_sh_driver(xdg / "lakeport", payload_sh="true\n")
+            b_excl = subprocess.run(
+                ["bash", str(b_drv)],
+                env={
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "HOME": str(sub),
+                    "XDG_CACHE_HOME": str(xdg),
+                    "TMPDIR": str(tmp),
+                    "LC_ALL": "C",
+                    "FIXTURE": str(xdg / "lakeport"),
+                    "LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir",
+                    "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0",
+                },
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(b_excl.returncode, 75, f"build.sh contender breached undrained lockdir! {b_excl.stderr}")
+
+            # Kill sleeper -> ESRCH reached -> contender can now reclaim
+            os.kill(sleeper_pid, signal.SIGKILL)
+            self._wait_pid_gone(sleeper_pid, 5.0)
+            c_ok = subprocess.run(
+                [str(CLI_BIN), "__test-lock-run-em"],
+                env={**base_env, "EMSDK": str(fast_emsdk), "LAKEPORT_EMSDK_DIR": str(fast_emsdk),
+                     "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "3"},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(c_ok.returncode, 0, f"contender failed to reclaim after sleeper exited: {c_ok.stderr}")
+        finally:
+            if sleeper_pid:
+                try:
+                    os.kill(sleeper_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def test_mixed_caller_lockdir_build_sh_and_toolchain(self):
         """Mixed-caller lockdir coordination (darwin/forced-lockdir backend):
