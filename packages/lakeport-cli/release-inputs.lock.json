@@ -294,12 +294,17 @@
   "host-prereqs": {
     "jdk": {
       "version": "17.0.21.1+2",
-      "vendor": "Eclipse Temurin",
+      "distribution": "Eclipse Temurin",
       "hosts": {
         "darwin-x64": {
           "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_mac_hotspot_17.0.21.1_2.tar.gz",
           "sha256": "63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858",
           "bytes": 180911434
+        },
+        "win32-x64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
+          "sha256": "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87",
+          "bytes": 191150540
         }
       }
     },
@@ -325,18 +330,5 @@
     "lean4-v4.35.0-emscripten-get-group-stub.patch": "5657371201aaa112ac2212e8526c466638c5df01e35420058902592c851e363d",
     "lean4-v4.35.0-wasm32-list-nil.patch": "ac700487cfb48c2885992207f237279dbb31110231a4178466ed0ade81b0aead",
     "libuv-v1.48.0-emscripten.patch": "3593f52a4af559aef7334b3690517d1382c7b5ff94e7189299d7f2cb6d131c05"
-  },
-  "host-prereqs": {
-    "jdk": {
-      "version": "17.0.21.1+2",
-      "distribution": "Eclipse Temurin",
-      "hosts": {
-        "win32-x64": {
-          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
-          "sha256": "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87",
-          "bytes": 191150540
-        }
-      }
-    }
   }
 }
