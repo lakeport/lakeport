@@ -177,6 +177,11 @@ cfg = {
         str(closure_arch): sha256_file(closure_arch),
         str(std_arch): sha256_file(std_arch),
         str(leanrt_arch): sha256_file(leanrt_arch),
+        # Bind the freshly built hermetic webrt (as consumer setup does from the v3 manifest);
+        # otherwise Toolchain.webrtPins falls back to the legacy developer-archive hashes.
+        str(webrt_dir / "build/init/libInit.a"): sha256_file(webrt_dir / "build/init/libInit.a"),
+        str(webrt_dir / "build/libuv/libuv.a"): sha256_file(webrt_dir / "build/libuv/libuv.a"),
+        str(webrt_dir / "build/init/cflags.txt"): sha256_file(webrt_dir / "build/init/cflags.txt"),
     },
 }
 out_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
