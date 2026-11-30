@@ -8,6 +8,7 @@ import LakeportCli.Mcp.Registry
 import LakeportCli.Mcp.Inspect
 import LakeportCli.Mcp.Docs
 import LakeportCli.Mcp.DevEndpoint
+import LakeportCli.CheckDaemon
 
 /-!
 # `LakeportCli.Mcp.Gateway` — Tier-2 Thin Stdio MCP Connector & Offline Gateway (`lakeport mcp`)
@@ -457,6 +458,54 @@ def execLakeportCheck (cfg : GatewayConfig) (args : Lean.Json) : IO Lean.Json :=
           ("target", .str target),
           ("error", .str e)
         ]) true
+
+  -- Also delegate to a running `lakeport check --watch` / `--daemon` if present (unless `preferOffline`)
+  if !preferOffline then
+    let daemonReq : CheckDaemon.CheckRequest := {
+      projectDir := projRoot
+      target
+      precheck
+      runReachability := includeReach
+      includeDeps
+      excludeSymbols
+      excludeModules
+      emitC := false
+      fastIncremental := false
+    }
+    if let some dResp ← CheckDaemon.tryQueryCheckDaemon daemonReq then
+      let errCnt := (dResp.diags.filter (·.severity == "error")).size
+      let warnCnt := (dResp.diags.filter (·.severity != "error")).size
+      let compPayload := Lean.Json.mkObj [
+        ("ok", .bool dResp.ok),
+        ("projectRoot", .str projRoot.toString),
+        ("target", .str target),
+        ("precheck", .bool precheck),
+        ("elapsedMs", .num dResp.elapsedMs),
+        ("moduleCount", .num dResp.moduleCount),
+        ("errorCount", .num errCnt),
+        ("warningCount", .num warnCnt),
+        ("failedPhase", match dResp.failedPhase with | some p => .str p | none => .null),
+        ("usedLeanServer", .bool dResp.usedLeanServer),
+        ("skippedGates", .arr (dResp.skippedGates.map .str)),
+        ("diagnostics", .arr (dResp.diags.map Diag.toJson))
+      ]
+      let proofJson : Lean.Json ←
+        if includeProofs then
+          match ← Inspect.inspectProofInventory projRoot target includeSdk with
+          | .ok pj => pure pj
+          | .error pe => pure (Lean.Json.mkObj [("error", .str pe)])
+        else
+          pure .null
+      let combined := Lean.Json.mkObj [
+        ("ok", .bool dResp.ok),
+        ("executionMode", .str "delegated-check-daemon"),
+        ("projectRoot", .str projRoot.toString),
+        ("target", .str target),
+        ("compilation", compPayload),
+        ("reachability", dResp.reachabilityJson.getD .null),
+        ("proofInventory", proofJson)
+      ]
+      return mkToolResult combined false
 
   -- Offline direct execution in-process (`Build.checkProject ... (quiet := true)` keeps `stdout` pure!)
   let compOut ← Inspect.runCompilationIssues projRoot target precheck

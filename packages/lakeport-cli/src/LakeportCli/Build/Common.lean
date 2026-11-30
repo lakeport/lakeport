@@ -5,6 +5,7 @@ import LakeportCli.Types
 import LakeportCli.Toolchain
 import LakeportCli.Project
 import LakeportCli.Config
+import LakeportCli.Progress
 import LakeportCli.Pipeline
 
 namespace LakeportCli.Build
@@ -111,6 +112,11 @@ structure BuildCliOptions where
   modeOpt : Option String := none
   splitOpt : Option Bool := none
   packageFormat : Option String := none
+  /-- Web release: run a second Binaryen `-Oz` pass after Emscripten's (≈0.2–0.5% smaller, ~10 s). -/
+  sizeMax : Bool := false
+  /-- Web release without `-flto` (explicit opt-out; never chosen automatically). -/
+  noLto : Bool := false
+  progressMode : Option Progress.ProgressMode := none
   deriving Repr, Inhabited, BEq
 
 inductive BuildCliParseResult where
@@ -144,6 +150,9 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut modeOpt : Option String := none
   let mut splitOpt : Option Bool := none
   let mut packageFormat : Option String := none
+  let mut sizeMax := false
+  let mut noLto := false
+  let mut progressMode : Option Progress.ProgressMode := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -160,12 +169,25 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | ["--package"] =>
       return .err "lakeport build: missing value for --package (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
+    | "--progress" :: v :: tl =>
+      match Progress.parseProgressMode? v with
+      | some m => progressMode := some m; rest := tl
+      | none => return .err s!"lakeport build: invalid --progress '{v}' (expected text|json)"
+    | ["--progress"] =>
+      return .err "lakeport build: missing value for --progress (expected text|json)"
     | "--release" :: tl =>
       release := true
       rest := tl
     | "--distribute" :: tl =>
       distribute := true
       release := true
+      rest := tl
+    | "--size-max" :: tl =>
+      sizeMax := true
+      release := true
+      rest := tl
+    | "--no-lto" :: tl =>
+      noLto := true
       rest := tl
     | "--split" :: tl | "--no-split" :: tl =>
       let want := rest.head? == some "--split"
@@ -191,6 +213,11 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--package=" then
         packageFormat := some (strDrop hd 10).toLower
         rest := tl
+      else if hd.startsWith "--progress=" then
+        let raw := strDrop hd 11
+        match Progress.parseProgressMode? raw with
+        | some m => progressMode := some m; rest := tl
+        | none => return .err s!"lakeport build: invalid --progress '{raw}' (expected text|json)"
       else if hd.startsWith "-" then
         return .err s!"lakeport build: unknown option '{hd}'"
       else if targetOpt.isNone then
@@ -213,6 +240,10 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
   if splitOpt.isSome && target != "web" then
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
+  if sizeMax && target != "web" then
+    return .err s!"lakeport build: --size-max applies only to the web target (got '{target}')"
+  if noLto && (target != "web" || !release) then
+    return .err "lakeport build: --no-lto applies only to `build web --release`"
   if let some fmt := packageFormat then
     match expectedTargetForPackageFormat fmt with
     | none =>
@@ -230,6 +261,9 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     modeOpt
     splitOpt
     packageFormat
+    sizeMax
+    noLto
+    progressMode
   }
 
 structure BuildResult where
@@ -247,6 +281,8 @@ structure BuildResult where
   wasmBytes : Nat := 0
   wasmSha256 : String := ""
   wasmGzipBytes : Nat := 0
+  /-- Web release: whether the shipped module was built with LTO (false for `--no-lto`). -/
+  ltoEnabled : Bool := false
   release : Bool := false
   distribute : Bool := false
   signingStatus : String := "unsigned"
@@ -281,6 +317,7 @@ structure PipelineState where
   command : String := "build"
   release : Bool := false
   distribute : Bool := false
+  emitC : Bool := true
   config : Config.ResolvedConfig
   pipeline : Pipeline.PipelineInstance
   dotDir : System.FilePath
@@ -317,7 +354,7 @@ structure PipelineState where
 
 def logLine (st : PipelineState) (msg : String) : IO Unit := do
   if !st.quiet then
-    IO.println msg
+    Progress.printlnFlushed msg
 
 def pushErr (st : PipelineState) (file : String) (line col : Nat) (msg : String) (code : String := "lakeport") : PipelineState :=
   { st with diags := st.diags.push { file, line, col, message := msg, code, severity := "error" } }
@@ -349,9 +386,11 @@ def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Opti
 
 def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bool) (requireEntry : Bool)
     (quiet : Bool := false) (command : String := "build") (release : Bool := false)
-    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false) :
+    (extraPlugins : Array PluginHooks.BuildPlugin := #[]) (distribute : Bool := false)
+    (emitC : Bool := true) :
     IO (Except CliError PipelineState) := do
   let effRelease := release || distribute
+  Progress.configureInactiveQuiet quiet
   match ← Project.loadPackage projectDir with
   | .error e => return .error e
   | .ok app =>
@@ -375,6 +414,7 @@ def initPipeline (projectDir : System.FilePath) (target : String) (precheck : Bo
       command
       release := effRelease
       distribute
+      emitC
       config := pipeInst.config
       pipeline := pipeInst
       dotDir := dot
