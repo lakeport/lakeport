@@ -760,74 +760,95 @@ run_clean() {
 }
 
 with_compile_locks() {
+  # Compile-lock wait policy (docs/implementation/compile-lock-fairness-proposal.md, agreed 2026-11-30):
+  # same two lock identities and order; one bounded acquisition deadline for both locks
+  # (pipeline class: HERMETIC_LOCK_WAIT_S, default 3600 s); waits > 10 s are reported; a timeout
+  # exits 75 and the stage receipt records `blocked: compile lock timeout` (never a silent skip);
+  # a 30 s unlocked yield precedes every acquisition (stage-level holder).
   if [[ $# -lt 1 ]]; then
     echo "usage: with_compile_locks <cmd>..." >&2
     return 2
   fi
   local lock_dir="${HERMETIC_HOST_LOCK_DIR:?hermetic_init not called}"
-  local lock_pure="$lock_dir/pure-compile.lock"
-  local lock_build="$lock_dir/lean-build.lock"
   local yield_s="${HERMETIC_LOCK_YIELD_S:-30}"
+  local wait_s="${HERMETIC_LOCK_WAIT_S:-3600}"
   mkdir -p "$lock_dir"
-
-  # Fairness yield: sleep with no lock held before acquiring so concurrent non-blocking
-  # callers (e.g. build.sh flock -n) can enter between compilation steps.
   if [[ "$yield_s" =~ ^[0-9]+$ && "$yield_s" -gt 0 ]]; then
     /bin/sleep "$yield_s"
   fi
-
+  local t0; t0="$(date +%s)"
+  local rc=0
+  local tmo="$lock_dir/.timeout.$$.$RANDOM"
+  rm -f "$tmo"
   if command -v flock >/dev/null 2>&1; then
     (
-      exec 200>>"$lock_pure"
-      flock 200
-      exec 201>>"$lock_build"
-      flock 201
+      exec 200>>"$lock_dir/pure-compile.lock"
+      flock -w "$wait_s" 200 || { : > "$tmo"; exit 75; }
+      now="$(date +%s)"; left=$(( wait_s - (now - t0) )); [[ $left -lt 1 ]] && left=1
+      exec 201>>"$lock_dir/lean-build.lock"
+      flock -w "$left" 201 || { : > "$tmo"; exit 75; }
+      waited=$(( $(date +%s) - t0 ))
+      [[ $waited -gt 10 ]] && echo "with_compile_locks: waited ${waited}s for compile locks" >&2
       "$@"
-    )
+    ) || rc=$?
   else
     (
-      l1="$lock_dir/pure-compile.lockdir"
-      l2="$lock_dir/lean-build.lockdir"
+      _lp_starttime() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
+      _lp_alive() { ps -p "$1" >/dev/null 2>&1; }
+      token="$$-$(date +%s)-$RANDOM$RANDOM"
       _lp_acquire_ld() {
-        local ld="$1"
+        local ld="$1" deadline="$2"
         while true; do
           if mkdir "$ld" 2>/dev/null; then
-            printf '%s\n' "$$" > "$ld/.pid.$$.tmp" && mv -f "$ld/.pid.$$.tmp" "$ld/pid"
+            printf '%s\n%s\n%s\n' "$$" "$(_lp_starttime $$)" "$token" > "$ld/.owner.tmp.$$" && mv -f "$ld/.owner.tmp.$$" "$ld/owner"
             return 0
           fi
-          local holder=""
-          [[ -f "$ld/pid" ]] && holder="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
-          if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
-            local rec="${ld}.recover"
-            if mkdir "$rec" 2>/dev/null; then
-              local holder2=""
-              [[ -f "$ld/pid" ]] && holder2="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
-              if [[ "$holder2" == "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
-                rm -rf "$ld"
+          # Reclaim only a verifiably stale owner: PID gone, or PID reused (start time differs).
+          # A missing/unreadable owner file means unknown, never dead.
+          if [[ -r "$ld/owner" ]]; then
+            local opid ostart
+            opid="$(sed -n 1p "$ld/owner" 2>/dev/null)"; ostart="$(sed -n 2p "$ld/owner" 2>/dev/null)"
+            if [[ "$opid" =~ ^[0-9]+$ ]] && { ! _lp_alive "$opid" || { [[ -n "$ostart" ]] && [[ "$(_lp_starttime "$opid")" != "$ostart" ]]; }; }; then
+              local tomb="$ld.tomb.$token"
+              if mv "$ld" "$tomb" 2>/dev/null; then
+                if [[ "$(sed -n 1p "$tomb/owner" 2>/dev/null)" == "$opid" ]]; then
+                  rm -rf "$tomb"
+                elif [[ ! -e "$ld" ]]; then
+                  mv "$tomb" "$ld" 2>/dev/null || true   # raced with a fresh owner: put it back
+                fi
               fi
-              rmdir "$rec" 2>/dev/null || true
               continue
             fi
           fi
-          /bin/sleep 0.2
+          [[ "$(date +%s)" -ge "$deadline" ]] && return 75
+          /bin/sleep 0.5
         done
       }
       _lp_release_ld() {
         local ld="$1"
         [[ -d "$ld" ]] || return 0
-        local holder=""
-        [[ -f "$ld/pid" ]] && holder="$(tr -d '[:space:]' < "$ld/pid" 2>/dev/null || true)"
-        if [[ -z "$holder" || "$holder" == "$$" ]]; then
-          rm -rf "$ld" 2>/dev/null || true
+        if [[ "$(sed -n 3p "$ld/owner" 2>/dev/null)" == "$token" ]]; then
+          local tomb="$ld.tomb.$token"
+          mv "$ld" "$tomb" 2>/dev/null && rm -rf "$tomb"
         fi
       }
-      _lp_acquire_ld "$l1"
+      l1="$lock_dir/pure-compile.lockdir"; l2="$lock_dir/lean-build.lockdir"
+      deadline=$(( t0 + wait_s ))
+      _lp_acquire_ld "$l1" "$deadline" || { : > "$tmo"; exit 75; }
       trap '_lp_release_ld "$l1"' EXIT INT TERM
-      _lp_acquire_ld "$l2"
+      _lp_acquire_ld "$l2" "$deadline" || { : > "$tmo"; exit 75; }
       trap '_lp_release_ld "$l2"; _lp_release_ld "$l1"' EXIT INT TERM
+      waited=$(( $(date +%s) - t0 ))
+      [[ $waited -gt 10 ]] && echo "with_compile_locks: waited ${waited}s for compile locks" >&2
       "$@"
-    )
+    ) || rc=$?
   fi
+  if [[ -f "$tmo" ]]; then
+    rm -f "$tmo"
+    echo "with_compile_locks: blocked: compile lock timeout after ${wait_s}s ($lock_dir)" >&2
+    [[ -n "${STAGE_DIR:-}" ]] && : > "$STAGE_DIR/.compile-lock-timeout"
+  fi
+  return $rc
 }
 
 stage_end() {
@@ -848,6 +869,11 @@ stage_end() {
     echo "stage_end: stage_begin was not called" >&2
     return 2
   fi
+  if [[ "$status" == "failed" && -f "$STAGE_DIR/.compile-lock-timeout" ]]; then
+    status="blocked"
+    reason="compile lock timeout (${HERMETIC_LOCK_WAIT_S:-3600}s); ${reason}"
+  fi
+  rm -f "$STAGE_DIR/.compile-lock-timeout"
 
   "$HERMETIC_PYTHON" -I - "$STAGE_NAME" "$TARGET" "$STAGE_DIR" "$STAGE_OUT" "$status" "$reason" \
     "${HERMETIC_CMAKE:-cmake}" "${HERMETIC_ZSTD:-zstd}" "${HERMETIC_NODE:-node}" "${HERMETIC_JAVA:-java}" <<'PY'
