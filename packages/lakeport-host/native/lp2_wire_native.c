@@ -1304,6 +1304,66 @@ bool lp_rejectx_decode(const uint8_t *bytes, size_t len, LpRejectX *out,
   return true;
 }
 
+bool lp_request2_is_drain(const uint8_t *bytes, size_t len) {
+  if (!bytes || len < 20u)
+    return false;
+  uint32_t magic = rd_u32(bytes + 0u);
+  uint32_t ver = rd_u32(bytes + 4u);
+  uint32_t schema = rd_u32(bytes + 8u);
+  uint32_t count = rd_u32(bytes + 12u);
+  uint32_t tag = rd_u32(bytes + 16u);
+  return magic == LP_RAW_MAGIC && ver == LP_FRAME_VERSION &&
+         schema == LP_SCHEMA_VERSION && count == 1u && tag == LP_TAG_DRAIN;
+}
+
+size_t lp_rejectx_describe(const LpRejectX *rx, bool is_drain, char *buf,
+                           size_t cap) {
+  if (!buf || cap == 0u)
+    return 0u;
+  if (!rx) {
+    int n = snprintf(buf, cap, "refusal: unknown");
+    return n > 0 ? (size_t)n : 0u;
+  }
+  int n = 0;
+  if (rx->kind == 4u && rx->code == 0u) {
+    const char *field = is_drain ? "StyledApp.profile.drain.maxCount"
+                                 : "StyledApp.profile.input.maxCount";
+    const char *example = is_drain
+                              ? "profile := ⟨⟨64, 131072⟩, ⟨128, 131072⟩⟩"
+                              : "profile := ⟨⟨128, 131072⟩, ⟨64, 131072⟩⟩";
+    n = snprintf(
+        buf, cap,
+        "commandTooMany: step emitted more commands than %s (default 64). "
+        "Override `profile` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp "
+        "record (e.g. `%s`); see `lakeport docs command-limits`.",
+        field, example);
+  } else if (rx->kind == 7u && rx->code == 0u) {
+    const char *field = is_drain ? "StyledApp.profile.drain.maxTotalBytes"
+                                 : "StyledApp.profile.input.maxTotalBytes";
+    const char *example = is_drain
+                              ? "profile := ⟨⟨64, 131072⟩, ⟨64, 262144⟩⟩"
+                              : "profile := ⟨⟨64, 262144⟩, ⟨64, 131072⟩⟩";
+    n = snprintf(
+        buf, cap,
+        "commandTotalTooLarge: step encoded command bytes exceeded %s "
+        "(default 131072 bytes). Override `profile` on your "
+        "StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp record (e.g. `%s`); "
+        "see `lakeport docs command-limits`.",
+        field, example);
+  } else if (rx->kind == 9u && rx->code == 0u) {
+    n = snprintf(buf, cap, "capacity(needPublic %u, needHeld %u)",
+                 rx->need_public, rx->need_held);
+  } else {
+    n = snprintf(buf, cap, "dispatch refused: kind=%u code=%u a=%u b=%u",
+                 rx->kind, rx->code, rx->need_public, rx->need_held);
+  }
+  if (n < 0) {
+    buf[0] = '\0';
+    return 0u;
+  }
+  return (size_t)n < cap ? (size_t)n : cap - 1u;
+}
+
 void lp_node_style_free(LpNodeStyle *s) {
   if (!s)
     return;

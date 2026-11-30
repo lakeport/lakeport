@@ -8,6 +8,7 @@ import LakeportCli.Types
 import LakeportCli.Toolchain
 import LakeportCli.ApiCheck
 import LakeportCli.NativeOpt
+import LakeportCli.Progress
 
 namespace LakeportCli.ApkPackager
 
@@ -647,7 +648,8 @@ private def runCmdLogged
     ("TMP", some tmpDir.toString),
     ("LC_ALL", some "C")
   ] ++ jdkEnv ++ extraEnv
-  let res ← IO.Process.output {
+  let toolLabel := (System.FilePath.mk cmd).fileName.getD cmd
+  let res ← Progress.runProcessWithHeartbeat "apk" toolLabel "" {
     cmd := cmd
     args := args
     cwd := cwd

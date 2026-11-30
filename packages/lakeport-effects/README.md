@@ -11,7 +11,7 @@
 
 ## LPDT Wire Contract (`moduleEpoch = 1`)
 
-All outbound effect commands and inbound host responses use canonical LPDT (`0x5444504c`, grammar version `1`) with `moduleEpoch = 1` and `effectLimits = ⟨65536, 32, 16⟩`.
+All outbound effect commands and inbound host responses use canonical LPDT (`0x5444504c`, grammar version `1`) with `moduleEpoch = 1` and `effectLimits = ⟨1048576, 32, 16⟩` (`maxBytes` = 1 MiB per encoded payload, `maxDepth` = 32, `maxNatBytes` = 16; see `LakeportEffects.Codec.effectLimits` and `lakeport docs effect-limits`).
 
 ### Outbound `EffectReq` (`effectReqCode = .prod .nat (.prod .nat (.prod .string .string))`)
 

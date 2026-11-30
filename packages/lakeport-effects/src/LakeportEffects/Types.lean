@@ -109,6 +109,7 @@ inductive HttpMethod where
 
 namespace HttpMethod
 
+/-- Canonical uppercase HTTP verb string (`"GET"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`, `"HEAD"`, `"OPTIONS"`). -/
 def asString : HttpMethod → String
   | .get => "GET"
   | .post => "POST"
@@ -118,6 +119,7 @@ def asString : HttpMethod → String
   | .head => "HEAD"
   | .options => "OPTIONS"
 
+/-- Parse an uppercase HTTP verb string into an `HttpMethod`. -/
 def ofString? : String → Option HttpMethod
   | "GET" => some .get
   | "POST" => some .post
@@ -128,6 +130,7 @@ def ofString? : String → Option HttpMethod
   | "OPTIONS" => some .options
   | _ => none
 
+/-- Compact numeric tag (`0 .. 6`) for `HttpMethod`. -/
 def toTag : HttpMethod → Nat
   | .get => 0
   | .post => 1
@@ -137,6 +140,7 @@ def toTag : HttpMethod → Nat
   | .head => 5
   | .options => 6
 
+/-- Decode a compact numeric tag (`0 .. 6`) into an `HttpMethod`. -/
 def ofTag? : Nat → Option HttpMethod
   | 0 => some .get
   | 1 => some .post
@@ -187,6 +191,7 @@ inductive PluginErrorCode where
 
 namespace PluginErrorCode
 
+/-- Canonical uppercase wire code string for a `PluginErrorCode`. -/
 def asString : PluginErrorCode → String
   | .unsupportedPlatform => "UNSUPPORTED_PLATFORM"
   | .notImplemented => "NOT_IMPLEMENTED"
@@ -196,6 +201,7 @@ def asString : PluginErrorCode → String
   | .cancelled => "CANCELLED"
   | .runtimeError => "RUNTIME_ERROR"
 
+/-- Parse a canonical wire code string into a `PluginErrorCode`. -/
 def ofString? : String → Option PluginErrorCode
   | "UNSUPPORTED_PLATFORM" => some .unsupportedPlatform
   | "NOT_IMPLEMENTED" => some .notImplemented
@@ -206,6 +212,7 @@ def ofString? : String → Option PluginErrorCode
   | "RUNTIME_ERROR" => some .runtimeError
   | _ => none
 
+/-- Compact numeric tag (`0 .. 6`) for `PluginErrorCode`. -/
 def toTag : PluginErrorCode → Nat
   | .unsupportedPlatform => 0
   | .notImplemented => 1
@@ -215,6 +222,7 @@ def toTag : PluginErrorCode → Nat
   | .cancelled => 5
   | .runtimeError => 6
 
+/-- Decode a compact numeric tag (`0 .. 6`) into a `PluginErrorCode`. -/
 def ofTag? : Nat → Option PluginErrorCode
   | 0 => some .unsupportedPlatform
   | 1 => some .notImplemented
@@ -303,6 +311,7 @@ theorem escSegRev_eq (cs acc : List Char) :
       · simp [escSegRev, escSeg, hp, ih, List.append_assoc]
       · simp [escSegRev, escSeg, h, hp, ih, List.append_assoc]
 
+/-- Tail-recursive runtime implementation of `escSeg` (proved equal via `escSeg_eq_TR`). -/
 def escSegTR (cs : List Char) : List Char := escSegRev cs []
 @[csimp] theorem escSeg_eq_TR : escSeg = escSegTR := by
   funext cs
@@ -348,6 +357,7 @@ theorem unescSegRev_eq (fuel : Nat) (cs acc : List Char) :
         · simp [unescSegRev, unescSegFuel, hp, hb, ih]
           cases unescSegFuel fuel rest <;> simp
 
+/-- Tail-recursive runtime implementation of `unescSegFuel` (proved equal via `unescSegFuel_eq_TR`). -/
 def unescSegFuelTR (fuel : Nat) (cs : List Char) := unescSegRev fuel cs []
 @[csimp] theorem unescSegFuel_eq_TR : unescSegFuel = unescSegFuelTR := by
   funext fuel cs
@@ -672,18 +682,31 @@ theorem parseDecimalNat?_repr (n : Nat) : parseDecimalNat? (Nat.repr n) = some n
 
 /-! ## Outbound Host Effect Requests -/
 
-/-- Typed outbound host effect request emitted by a Lakeport application. -/
+/-- Typed outbound host effect request emitted by a Lakeport application.
+    Encoded under `effectLimits` (1 MiB max LPDT payload, depth 32, nat bytes 16) and bounded per
+    step by `StyledApp.profile` (`Session2.Profile` `BatchBounds`). -/
 inductive EffectReq where
+  /-- HTTP GET request to `url`; host replies with `EffectResp.httpResult reqId status body`. -/
   | httpGet (reqId : Nat) (url : String)
+  /-- HTTP POST request to `url` with UTF-8 text `body`; host replies with `EffectResp.httpResult reqId status body`. -/
   | httpPost (reqId : Nat) (url : String) (body : String)
+  /-- Read a value by `key` from persistent host key-value storage; host replies with `EffectResp.kvValue`. -/
   | kvGet (reqId : Nat) (key : String)
+  /-- Store UTF-8 `value` under `key` in persistent host key-value storage; host replies with `EffectResp.kvAck`. -/
   | kvSet (reqId : Nat) (key : String) (value : String)
+  /-- Delete `key` from persistent host key-value storage; host replies with `EffectResp.kvAck`. -/
   | kvDelete (reqId : Nat) (key : String)
+  /-- One-shot host timer delaying `ms` milliseconds; host replies with `EffectResp.timerFired reqId`. -/
   | sleepMs (reqId : Nat) (ms : Nat)
+  /-- Request writing UTF-8 `text` to the host clipboard; host replies with `EffectResp.clipboardAck`. -/
   | clipboardWrite (reqId : Nat) (text : String)
+  /-- Request haptic feedback with `style`; host replies with `EffectResp.hapticAck`. -/
   | haptic (reqId : Nat) (style : HapticStyle)
+  /-- Open a WebSocket to `url` with optional subprotocol `protocol` (`connId = reqId`); host replies with `wsOpened` or `wsClosed`. -/
   | wsConnect (reqId : Nat) (url : String) (protocol : String)
+  /-- Send a UTF-8 text WebSocket frame on `connId`; host replies with `EffectResp.wsSent reqId connId`. -/
   | wsSend (reqId : Nat) (connId : Nat) (payload : String)
+  /-- Close WebSocket `connId` with close `reason`; host replies with `EffectResp.wsClosed`. -/
   | wsClose (reqId : Nat) (connId : Nat) (reason : String)
   /-- HTTP request with a supported verb, headers, and a text body.
       A base64 string is sent literally; this constructor does not decode binary bodies. -/
@@ -835,6 +858,7 @@ inductive EffectError where
   deriving DecidableEq, Repr, Inhabited
 
 namespace EffectError
+/-- Wire numeric error code (`1 = unavailable`, `2 = denied`, `3 = resource`, `4 = failed`). -/
 def toTag : EffectError → Nat
   | .unavailable => 1 | .denied => 2 | .resource => 3 | .failed => 4
 end EffectError
@@ -850,15 +874,25 @@ private instance [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α) 
 
 /-- Typed inbound host effect response delivered via `named` message `EFFECT_RESPONSE_ID` (`5`). -/
 inductive EffectResp where
+  /-- Response to `EffectReq.httpGet` or `httpPost` with HTTP `status` (`0` on transport failure) and response `body`. -/
   | httpResult (reqId : Nat) (status : Nat) (body : String)
+  /-- Response to `EffectReq.kvGet`: `.ok (some val)` if found, `.ok none` if absent, or `.error err`. -/
   | kvValue (reqId : Nat) (result : Except EffectError (Option String))
+  /-- Response to `EffectReq.kvSet` or `kvDelete` for `key`. -/
   | kvAck (reqId : Nat) (key : String) (result : Except EffectError Unit)
+  /-- Delivery notification that `EffectReq.sleepMs reqId ms` elapsed. -/
   | timerFired (reqId : Nat)
+  /-- Response to `EffectReq.clipboardWrite`. -/
   | clipboardAck (reqId : Nat) (result : Except EffectError Unit)
+  /-- Response to `EffectReq.haptic`. -/
   | hapticAck (reqId : Nat) (result : Except EffectError Unit)
+  /-- WebSocket connection `connId` opened with negotiated `protocol`. -/
   | wsOpened (connId : Nat) (protocol : String)
+  /-- Inbound UTF-8 text WebSocket frame on `connId` with monotonic `seq`. -/
   | wsMessage (connId : Nat) (seq : Nat) (payload : String)
+  /-- Host accepted `EffectReq.wsSend` / `wsSendBytes` `reqId` for transmission on `connId`. -/
   | wsSent (reqId : Nat) (connId : Nat)
+  /-- WebSocket `connId` closed with RFC 6455 close `code` and `reason`. -/
   | wsClosed (connId : Nat) (code : Nat) (reason : String)
   /-- Full HTTP response carrying status code, response headers, and body. -/
   | httpResponse (reqId : Nat) (status : Nat) (headers : List (String × String)) (body : String)

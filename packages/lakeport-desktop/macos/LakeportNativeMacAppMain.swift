@@ -48,6 +48,7 @@ private struct LakeportMacLaunchOptions {
     var headlessPNG: String?
     var postClickPNG: String?
     var clickPoint: CGPoint?
+    var initialUrl: String?
     var width: Float?
     var height: Float?
     var scale: Float?
@@ -63,6 +64,8 @@ private struct LakeportMacLaunchOptions {
                 opts.headlessPNG = args[i + 1]; i += 2
             case "--post-click-png" where i + 1 < args.count:
                 opts.postClickPNG = args[i + 1]; i += 2
+            case "--url" where i + 1 < args.count:
+                opts.initialUrl = args[i + 1]; i += 2
             case "--click" where i + 1 < args.count:
                 let parts = args[i + 1].split(separator: ",")
                 if parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]) {
@@ -290,7 +293,9 @@ private final class LakeportNativeMacAppDelegate: NSObject, NSApplicationDelegat
             }
 
             try runtimeSession.start()
+            try runtimeSession.deliverInitialNavigateIfRouted(launchUrl: LakeportMacLaunchOptions.parse(CommandLine.arguments).initialUrl)
             win.makeKeyAndOrderFront(nil)
+            win.makeFirstResponder(hostSurface)
         } catch {
             showFailure(String(describing: error))
         }
@@ -360,6 +365,7 @@ private func runHeadlessPNG(options: LakeportMacLaunchOptions, outPath: String) 
     surface.session = session
     defer { try? session.close() }
     try session.start()
+    try session.deliverInitialNavigateIfRouted(launchUrl: options.initialUrl)
 
     guard let rawContents = surface.layer?.contents, CFGetTypeID(rawContents as CFTypeRef) == CGImage.typeID else {
         throw NativeAppConfiguration.Failure("NativeAppKitSurface did not publish a CGImage")

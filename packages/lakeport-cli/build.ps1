@@ -48,7 +48,6 @@ if ($env:CC) { $env:LEAN_CC = $env:CC }
 
 $Modules = @(
   "Ffi",
-  "Init",
   "Types",
   "Toolchain",
   "Build/LeanScheduler",
@@ -73,6 +72,7 @@ $Modules = @(
   "Assets",
   "Tailwind",
   "PluginHooks",
+  "Progress",
   "Pipeline",
   "LpTsx",
   "WasmNatLit",
@@ -96,6 +96,7 @@ $Modules = @(
   "Build/NativeBuild",
   "Build",
   "Reachability",
+  "CheckDaemon",
   "Mcp/Protocol",
   "Mcp/Registry",
   "Mcp/Inspect",
@@ -110,6 +111,7 @@ $Modules = @(
   "TestNativeInputs",
   "TestPipeline",
   "TestCompiler",
+  "Init",
   "Cli"
 )
 

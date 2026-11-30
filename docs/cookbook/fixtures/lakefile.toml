@@ -1,0 +1,30 @@
+name = "cookbook-fixtures"
+version = "0.1.0"
+defaultTargets = ["CookbookFixtures"]
+
+[[require]]
+name = "lakeport-virtual"
+path = "../../../packages/lakeport-virtual"
+
+[[require]]
+name = "lakeport-primitives"
+path = "../../../packages/lakeport-primitives"
+
+[[lean_lib]]
+name = "CookbookFixtures"
+srcDir = "src"
+roots = ["App"]
+
+[lakeport]
+entry = "App"
+app = "App.app"
+css = "src/app.css"
+outDir = "dist"
+bundleId = "dev.lakeport.cookbook"
+hostEpoch = [42, 1, 1]
+nodeCapacity = 65536
+
+[lakeport.web]
+title = "Lakeport Cookbook Fixtures"
+mode = "spa"
+caps = { publicCap = 262144, heldCap = 262144 }

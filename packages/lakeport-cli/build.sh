@@ -160,7 +160,6 @@ CC_BIN="${CC:-cc}"
 
 MODULES=(
   Ffi
-  Init
   Types
   Toolchain
   Build/LeanScheduler
@@ -185,6 +184,7 @@ MODULES=(
   Assets
   Tailwind
   PluginHooks
+  Progress
   Pipeline
   LpTsx
   WasmNatLit
@@ -208,6 +208,7 @@ MODULES=(
   Build/NativeBuild
   Build
   Reachability
+  CheckDaemon
   Mcp/Protocol
   Mcp/Registry
   Mcp/Inspect
@@ -222,6 +223,7 @@ MODULES=(
   TestNativeInputs
   TestPipeline
   TestCompiler
+  Init
   Cli
 )
 

@@ -60,6 +60,7 @@ internal struct NativeInputDescriptor {
     let dataSubmit: String?
     let maxLength: Int?
     let semanticLabel: String?
+    let testId: String?
     let enclosingScrollIds: [UInt32]
     let order: Int
 }
@@ -72,6 +73,7 @@ internal struct NativeButtonDescriptor {
     let opacity: CGFloat
     let radii: (CGFloat, CGFloat, CGFloat, CGFloat)
     let label: String
+    let testId: String?
     let enabled: Bool
     let subscribesClick: Bool
     let cursorRawValue: UInt32
@@ -84,6 +86,7 @@ internal struct NativeEmbeddedViewDescriptor {
     let viewType: String
     let properties: [NativePropertyEntry]
     let attributes: [String: String]
+    let testId: String?
     let frame: CGRect
     let clipRect: CGRect
     let world: CGAffineTransform
@@ -98,6 +101,7 @@ internal struct NativeAccessibleDescriptor {
     let rect: CGRect
     let role: Role
     let label: String
+    let testId: String?
     let enabled: Bool
     let order: Int
 
@@ -107,6 +111,7 @@ internal struct NativeAccessibleDescriptor {
         case button
         case link
         case image
+        case container
     }
 }
 
@@ -265,6 +270,7 @@ internal final class NativeHybridSceneSnapshot {
                         viewType: vt,
                         properties: frameNode.nativeProperties,
                         attributes: frameNode.attributes,
+                        testId: frameNode.testIdentifier,
                         frame: frame,
                         clipRect: visibleClip,
                         world: cgTransform(item.world),
@@ -325,12 +331,13 @@ internal final class NativeHybridSceneSnapshot {
                         spellcheck: frameNode.attribute("spellCheck") ?? frameNode.attribute("spellcheck"),
                         dataSubmit: frameNode.attribute("data-submit") ?? frameNode.attribute("submit"),
                         maxLength: maxLen,
-                        semanticLabel: frameNode.semanticLabel ?? frameNode.attribute("aria-label"),
+                        semanticLabel: frameNode.attribute("aria-label") ?? frameNode.semanticLabel,
+                        testId: frameNode.testIdentifier,
                         enclosingScrollIds: scrollStack,
                         order: order
                     ))
                 } else if nodeKind == LP_LN_BUTTON {
-                    let explicitLabel = frameNode.semanticLabel ?? frameNode.attribute("aria-label")
+                    let explicitLabel = frameNode.attribute("aria-label") ?? frameNode.semanticLabel
                     let label: String
                     if let explicitLabel, !explicitLabel.isEmpty {
                         label = explicitLabel
@@ -347,6 +354,7 @@ internal final class NativeHybridSceneSnapshot {
                         opacity: CGFloat(nodePtr.pointee.visual.opacity),
                         radii: radii,
                         label: label,
+                        testId: frameNode.testIdentifier,
                         enabled: nodePtr.pointee.enabled,
                         subscribesClick: frameNode.subscribes(to: 0),
                         cursorRawValue: stylePtr.pointee.cursor.rawValue,
@@ -354,6 +362,7 @@ internal final class NativeHybridSceneSnapshot {
                         order: order
                     ))
                 } else if !insideButton && !insideGroupedAccessible,
+                          !frameNode.isAccessibilityHidden,
                           let role = ownRole,
                           (role == .heading || role == .link),
                           nodeKind != LP_LN_TEXT,
@@ -362,7 +371,7 @@ internal final class NativeHybridSceneSnapshot {
                     // 1. Multi-child headings/links emit a single AX element (no duplicate reads).
                     // 2. Links retain the container's `enabled` state and `.click` subscription
                     //    rather than inheriting `enabled == false` from child `LP_LN_TEXT` leaves.
-                    let explicitLabel = frameNode.semanticLabel ?? frameNode.attribute("aria-label")
+                    let explicitLabel = frameNode.attribute("aria-label") ?? frameNode.semanticLabel
                     let label: String
                     if let explicitLabel, !explicitLabel.isEmpty {
                         label = explicitLabel
@@ -372,31 +381,44 @@ internal final class NativeHybridSceneSnapshot {
                         label = collectVisibleDescendantText(item)
                     }
                     let clipped = worldRect.intersection(visibleClip)
-                    if !label.isEmpty && !clipped.isNull && !clipped.isEmpty {
+                    let tid = frameNode.testIdentifier
+                    if (!label.isEmpty || tid != nil) && !clipped.isNull && !clipped.isEmpty {
                         accessibles.append(NativeAccessibleDescriptor(
                             node: frameNode,
                             rect: clipped,
                             role: role,
                             label: label,
+                            testId: tid,
                             enabled: nodePtr.pointee.enabled,
                             order: order
                         ))
-                        groupedHere = true
+                        if !label.isEmpty { groupedHere = true }
                     }
-                } else if nodeKind == LP_LN_TEXT && !insideButton && !insideGroupedAccessible && !frameNode.text.isEmpty {
+                } else if nodeKind == LP_LN_TEXT && !insideButton && !insideGroupedAccessible && !frameNode.isAccessibilityHidden && !frameNode.text.isEmpty {
                     let clipped = worldRect.intersection(visibleClip)
                     if !clipped.isNull && !clipped.isEmpty {
                         let role = ownRole ?? .text
+                        let explicitAria = frameNode.attribute("aria-label")
+                        let resolvedLabel: String
+                        if let explicitAria, !explicitAria.isEmpty {
+                            resolvedLabel = explicitAria
+                        } else if let sem = frameNode.semanticLabel, !sem.isEmpty {
+                            resolvedLabel = sem
+                        } else {
+                            resolvedLabel = frameNode.text
+                        }
                         accessibles.append(NativeAccessibleDescriptor(
                             node: frameNode,
                             rect: clipped,
                             role: role,
-                            label: frameNode.semanticLabel ?? frameNode.text,
+                            label: resolvedLabel,
+                            testId: frameNode.testIdentifier,
                             enabled: nodePtr.pointee.enabled,
                             order: order
                         ))
                     }
                 } else if !insideButton && !insideGroupedAccessible,
+                          !frameNode.isAccessibilityHidden,
                           let alt = frameNode.attribute("alt"), !alt.isEmpty {
                     let clipped = worldRect.intersection(visibleClip)
                     if !clipped.isNull && !clipped.isEmpty {
@@ -405,6 +427,26 @@ internal final class NativeHybridSceneSnapshot {
                             rect: clipped,
                             role: .image,
                             label: alt,
+                            testId: frameNode.testIdentifier,
+                            enabled: nodePtr.pointee.enabled,
+                            order: order
+                        ))
+                    }
+                } else if !insideButton && !insideGroupedAccessible,
+                          !frameNode.isAccessibilityHidden,
+                          frameNode.nativeViewType == nil,
+                          let tid = frameNode.testIdentifier {
+                    // Expose non-semantic containers carrying `data-testid` to automation
+                    // without inventing a spoken name or swallowing child accessible elements.
+                    let clipped = worldRect.intersection(visibleClip)
+                    if !clipped.isNull && !clipped.isEmpty {
+                        let explicitLabel = frameNode.attribute("aria-label") ?? frameNode.semanticLabel ?? ""
+                        accessibles.append(NativeAccessibleDescriptor(
+                            node: frameNode,
+                            rect: clipped,
+                            role: .container,
+                            label: explicitLabel,
+                            testId: tid,
                             enabled: nodePtr.pointee.enabled,
                             order: order
                         ))

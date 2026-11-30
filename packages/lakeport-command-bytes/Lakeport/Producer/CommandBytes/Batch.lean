@@ -2,21 +2,34 @@ import Lakeport.Producer.CommandBytes.Command
 namespace Lakeport.Producer.CommandBytes
 open App Signals DataCodec
 variable {s : Schema}
+/-- Per-step outbound command batch limits enforced by `encodeBatch` and `Lakeport.Web.Session2.Profile`. -/
 structure BatchBounds where
+  /-- Maximum number of outbound commands admitted in a single step; exceeding this returns `.tooMany` (`commandTooMany`). -/
   maxCount : Nat
+  /-- Maximum combined encoded byte length across all commands in a single step; exceeding this returns `.totalTooLarge` (`commandTotalTooLarge`). -/
   maxTotalBytes : Nat
+
+/-- Failure modes returned by `encodeBatch` when an outbound command batch violates `BatchBounds` or fails command encoding. -/
 inductive BatchError where
-  | tooMany | command (index : Nat) (error : EncodeError) | totalTooLarge
+  /-- Command list length exceeded `BatchBounds.maxCount`. -/
+  | tooMany
+  /-- Encoding failed for the command at 0-based `index`. -/
+  | command (index : Nat) (error : EncodeError)
+  /-- Combined encoded byte length exceeded `BatchBounds.maxTotalBytes`. -/
+  | totalTooLarge
   deriving Repr, DecidableEq
 
+/-- Sum of encoded byte lengths across a list of command payloads. -/
 def byteTotal : List Bytes → Nat
   | [] => 0 | bytes::rest => bytes.length + byteTotal rest
 
+/-- Specification predicate relating each command `Term` to its encoded `Bytes` under `mounted`. -/
 def images (mounted : Mounted s) : List Term → List Bytes → Prop
   | [],[] => True
   | term::terms,bytes::rest => encodeCommand mounted term = .ok bytes ∧ images mounted terms rest
   | _,_ => False
 
+/-- Encode commands sequentially while enforcing cumulative byte cap `cap`. -/
 def encodeItems (mounted : Mounted s) (cap index used : Nat) : List Term → Except BatchError (List Bytes)
   | [] => .ok []
   | term::terms => do
@@ -25,6 +38,7 @@ def encodeItems (mounted : Mounted s) (cap index used : Nat) : List Term → Exc
       let rest ← encodeItems mounted cap (index+1) (used+bytes.length) terms
       pure (bytes::rest)
 
+/-- Encode a list of outbound command terms while enforcing `bounds.maxCount` and `bounds.maxTotalBytes`. -/
 def encodeBatch (mounted : Mounted s) (bounds : BatchBounds) (terms : List Term) : Except BatchError (List Bytes) :=
   if terms.length > bounds.maxCount then .error .tooMany
   else encodeItems mounted bounds.maxTotalBytes 0 0 terms

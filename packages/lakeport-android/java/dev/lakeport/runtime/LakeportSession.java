@@ -486,10 +486,10 @@ public final class LakeportSession {
             return t;
         }
         byte[] request = Wire2.encodeRequest2(new Wire2.Request(hostEpoch, state.nextSeq, payload));
-        return dispatch(request, publicCap, heldCap, plumbing, false);
+        return dispatch(request, payload != null ? payload.type : null, publicCap, heldCap, plumbing, false);
     }
 
-    private Result dispatch(byte[] request, int pubCap, int hCap, boolean plumbing, boolean retry) {
+    private Result dispatch(byte[] request, String payloadType, int pubCap, int hCap, boolean plumbing, boolean retry) {
         if (retired || terminal != null) {
             Result t = new Result("terminal");
             t.detail = terminal != null ? terminal : "retired";
@@ -503,7 +503,7 @@ public final class LakeportSession {
             stats.dispatches++;
             Lp2Client.Dispatch d = client.dispatch(request, pubCap, hCap);
             if ("installed".equals(d.klass)) result = installed(d, seq);
-            else if ("refused".equals(d.klass)) result = refused(d);
+            else if ("refused".equals(d.klass)) result = refused(d, payloadType);
             else {
                 if ("preflight".equals(d.klass)) {
                     result = new Result("preflight");
@@ -529,7 +529,7 @@ public final class LakeportSession {
             int nh = (int) Math.max(hCap, result.reject.needHeld);
             publicCap = np;
             heldCap = nh;
-            result.retry = dispatch(request, np, nh, plumbing, true);
+            result.retry = dispatch(request, payloadType, np, nh, plumbing, true);
             if ("installed".equals(result.retry.klass) && !plumbing && !retired && terminal == null) {
                 runPlumbing();
                 drainPendingEffects();
@@ -677,7 +677,7 @@ public final class LakeportSession {
         }
     }
 
-    private Result refused(Lp2Client.Dispatch d) {
+    private Result refused(Lp2Client.Dispatch d, String payloadType) {
         Wire2.Reject reason;
         try {
             reason = Wire2.decodeRejectX(d.publicBytes);
@@ -688,6 +688,10 @@ public final class LakeportSession {
         lastRefusal = reason;
         Result r = new Result("refused");
         r.reject = reason;
+        if ("commandTooMany".equals(reason.kind) || "commandTotalTooLarge".equals(reason.kind)) {
+            r.detail = reason.describe(payloadType);
+            System.err.println("[lakeport-android] " + r.detail);
+        }
         return r;
     }
 

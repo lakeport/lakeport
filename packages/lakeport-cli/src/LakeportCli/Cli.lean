@@ -11,8 +11,11 @@ import LakeportCli.CssParser
 import LakeportCli.ApiCheck
 import LakeportCli.LpTsx
 import LakeportCli.WasmNatLit
+import LakeportCli.Progress
+import LakeportCli.Pipeline
 import LakeportCli.Build
 import LakeportCli.Reachability
+import LakeportCli.CheckDaemon
 import LakeportCli.DevServer
 import LakeportCli.Mcp
 import LakeportCli.VerifyStage3b
@@ -29,39 +32,53 @@ def usageText : String :=
   "  lakeport upgrade [--version <v>] [--prefix <dir>] [--source <url-or-file>] [--dry-run]\n" ++
   "  lakeport rollback [--prefix <dir>] [--dry-run]\n" ++
   "  lakeport doctor [--target web|android|ios|desktop|all] [--fix] [--json] [--strict]\n" ++
-  "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--no-precheck] [--no-reachability]\n" ++
-  "                 [--fail-on-unused] [--include-deps] [--exclude-symbol SYM] [--exclude-module MOD]\n" ++
-  "                 [--diagnostics-json FILE] [--reachability-json FILE]\n" ++
-  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab]\n" ++
+  "  lakeport check <project-dir> [--target web|android|ios|macos|linux|windows] [--watch] [--daemon] [--no-daemon]\n" ++
+  "                 [--fast] [--emit-c] [--no-precheck] [--no-reachability] [--fail-on-unused] [--include-deps]\n" ++
+  "                 [--exclude-symbol SYM] [--exclude-module MOD] [--diagnostics-json FILE] [--reachability-json FILE] [--progress=text|json]\n" ++
+  "  lakeport build <web|android|ios|macos|linux|windows> <project-dir> [--release] [--distribute] [--package deb|tarball|appdir|dmg|ipa|msix|aab] [--ssg|--spa] [--split|--no-split] [--size-max] [--no-lto] [--install-udid UDID] [--diagnostics-json FILE] [--progress=text|json]\n" ++
   "                 [--keystore FILE --key-alias ALIAS --keystore-password-env ENV --key-password-env ENV]\n" ++
   "                 [--signing-identity ID] [--provisioning-profile FILE] [--team-id TEAM]\n" ++
-  "                 [--ssg|--spa] [--split|--no-split] [--install-udid UDID] [--diagnostics-json FILE]\n" ++
-  "      --release       -Oz/LTO/gc-sections (+ wasm-opt -Oz for web); Android/iOS/macOS release require signing credentials\n" ++
+  "      --release       -Oz/LTO/gc-sections (web: Emscripten's Binaryen -Oz + strip); Android/iOS/macOS --release require real signing credentials (omit --release for a debug/ad-hoc dev build)\n" ++
+  "      --size-max      web only: add a second Binaryen -Oz pass (~0.2–0.5% smaller wasm, ~10 s slower; implied by --distribute)\n" ++
+  "      --no-lto        web --release only: build without -flto (explicit; LTO is never dropped automatically)\n" ++
   "      --distribute    verified production distribution (implies --release); fails closed unless real signing credentials/profiles are configured\n" ++
   "      --package FMT   emit OS package format (linux: deb|tarball|appdir; macos: dmg; ios: ipa; windows: msix; android: aab); fails closed on missing metadata/icon/tools/signing\n" ++
   "      --ssg/--spa     web only: override [lakeport.web].mode (ssg = build-time multi-entry pre-render, zero SSR)\n" ++
   "      --split/--no-split  web only: enable/disable Binaryen wasm-split multi-chunk code splitting\n" ++
+  "      --progress=MODE progress output mode (text|json; json emits lakeport.progress/1 NDJSON on stderr; also LAKEPORT_PROGRESS=json)\n" ++
   "  lakeport internal android-framework --abi <arm64-v8a|x86_64> --closure <dir> --out <file.a> [--android-runtime <dir>] [--ndk <dir>] [--min-sdk N] [--receipt FILE]\n" ++
   "  lakeport package <deb|tarball|appdir|dmg|ipa|msix|aab> [--binary FILE] [--lpcss FILE] [--icon FILE] [--name NAME] [--bundle-id ID] [--version VER] [--title TITLE] [--description DESC] [--maintainer MAINT] --out PATH [--distribute]\n" ++
   "  lakeport size <project-dir> [--target web|linux|android|macos|ios|all] [--json] [--top N] [--budget-kb N]\n" ++
-  "  lakeport prepare-native <project-dir> --target <android|ios|macos|linux|windows> [--diagnostics-json FILE]\n" ++
+  "  lakeport prepare-native <project-dir> --target <android|ios|macos|linux|windows> [--diagnostics-json FILE] [--progress=text|json]\n" ++
   "  lakeport compile-lpcss <in.css> <out.lpcss> [--json <rules.json>]\n" ++
   "  lakeport inspect-lpcss <file.lpcss>\n" ++
   "  lakeport api-check <dex-or-apk> <api-versions.xml> <dexdump> <min-sdk> [activity.java]\n" ++
   "  lakeport dev <project-dir> [--platform web|linux|windows|android|macos|ios] [--port PORT] [--host HOST] [--no-mcp] [--ready-port-file FILE]\n" ++
+  "  lakeport docs [<slug> | search <query> | api <Name>] [--json]\n" ++
+  "      Offline cookbook (`lakeport docs <slug>`), chapters, search, and generated Lean API reference (`lakeport docs api StyledApp.profile`)\n" ++
   "  lakeport mcp [--project <dir>] [--url <http://.../_lakeport/mcp>]\n" ++
   "  lakeport serve <dir> [--port PORT] [--host HOST] [--ready-port-file FILE]\n" ++
   "  lakeport verify-stage3b [--no-node] [--no-stage3] [--strict]\n" ++
-  "  lakeport test [<project-dir>] [--target web|android|ios|macos|linux|windows] [-k PATTERN]\n" ++
-  "  lakeport test --framework [-k PATTERN]\n" ++
+  "  lakeport test [<project-dir>] [--target web|android|ios|macos|linux|windows] [-k PATTERN] [--progress=text|json]\n" ++
+  "  lakeport test --framework [-k PATTERN] [--progress=text|json]\n" ++
   "  lakeport --dump-tsx-schema\n"
 
-private def emitDiags (diags : Array Diag) (jsonOutOpt : Option String) : IO Unit := do
-  for d in diags do
-    IO.eprintln d.format
+private def enrichDiagWithHint (d : Diag) : Diag :=
+  match d.hint with
+  | some _ => d
+  | none => { d with hint := LpTsx.diagHintText? d.message #[] }
+
+private def emitDiags (diags : Array Diag) (jsonOutOpt : Option String) (phase : String := "build") : IO Unit := do
+  let jsonProg ← Progress.isJsonMode
+  let enriched := diags.map enrichDiagWithHint
+  for d in enriched do
+    if jsonProg then
+      Progress.emitDiagnostic phase d
+    else
+      IO.eprintln d.format
   if let some p := jsonOutOpt then
     if !p.isEmpty then
-      let arr := Lean.Json.arr (diags.map Diag.toJson)
+      let arr := Lean.Json.arr (enriched.map Diag.toJson)
       let rendered := arr.pretty 1 ++ "\n"
       if p == "-" then
         IO.print rendered
@@ -87,20 +104,36 @@ private def fmtElapsed (t0 t1 : UInt64) : String :=
   let tenths := ((t1 - t0).toNat + 50) / 100
   s!"{tenths / 10}.{tenths % 10}s"
 
-private def handleBuildResult (cmd : String) (diagJsonOpt : Option String)
-    (res : Except CliError Build.BuildResult) (onSuccess : Build.BuildResult → IO Unit) : IO UInt32 := do
+private def handleBuildResult (cmd : String) (cmdLabel : String) (t0 : UInt64) (diagJsonOpt : Option String)
+    (res : Except CliError Build.BuildResult) (onSuccess : Build.BuildResult → IO (Option String × Option String)) : IO UInt32 := do
+  let jsonProg ← Progress.isJsonMode
   match res with
   | .ok br =>
-    emitDiags br.diags diagJsonOpt
-    onSuccess br
+    emitDiags br.diags diagJsonOpt cmd
+    let (outPath, repPath) ← onSuccess br
+    Progress.emitDone true outPath repPath
     pure 0
   | .error (.buildFailed diags phase) =>
-    emitDiags diags diagJsonOpt
+    emitDiags diags diagJsonOpt phase
+    let t1 ← Ffi.nowMs
     let errCount := (diags.filter (·.severity == "error")).size
-    IO.eprintln s!"lakeport {cmd}: FAILED in {phase} ({errCount} error(s))"
+    if !jsonProg then
+      IO.eprintln s!"lakeport {cmd}: FAILED in {phase} ({errCount} error(s))"
+    Progress.printlnFlushed s!"lakeport {cmdLabel}: failed in {phase} ({errCount} error(s), {fmtElapsed t0 t1})"
+    Progress.emitDone false none none (some phase) (some s!"{phase} failed ({errCount} error(s))")
     pure 1
   | .error e =>
-    IO.eprintln s!"lakeport: error: {e}"
+    let t1 ← Ffi.nowMs
+    let msg := toString e
+    let hint? := LpTsx.diagHintText? msg #[]
+    if jsonProg then
+      Progress.emitDiagnostic cmd { file := cmd, line := 1, col := 1, message := msg, code := cmd, severity := "error", hint := hint? }
+    else
+      IO.eprintln s!"lakeport: error: {msg}"
+      if let some h := hint? then
+        IO.eprintln s!"  hint: {h}"
+    Progress.printlnFlushed s!"lakeport {cmdLabel}: failed ({e}, {fmtElapsed t0 t1})"
+    Progress.emitDone false none none (some cmd) (some e.toString)
     pure 2
 
 private def runCheckCmd (args : List String) : IO UInt32 := do
@@ -114,12 +147,37 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
   let mut excludeModules : Array String := #[]
   let mut diagJson : Option String := none
   let mut reachJson : Option String := none
+  let mut progressFlag : Option Progress.ProgressMode := none
+  let mut watchMode := false
+  let mut daemonMode := false
+  let mut noDaemon := false
+  let mut fastIncremental := false
+  let mut emitC := false
+  let mut stopFlagFile : Option System.FilePath := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
     | "--help" :: _ | "-h" :: _ =>
       IO.println usageText
       return 0
+    | "--watch" :: tl | "-w" :: tl =>
+      watchMode := true
+      rest := tl
+    | "--daemon" :: tl =>
+      daemonMode := true
+      rest := tl
+    | "--no-daemon" :: tl =>
+      noDaemon := true
+      rest := tl
+    | "--fast" :: tl | "--incremental" :: tl =>
+      fastIncremental := true
+      rest := tl
+    | "--emit-c" :: tl =>
+      emitC := true
+      rest := tl
+    | "--stop-flag-file" :: v :: tl =>
+      stopFlagFile := some (System.FilePath.mk v)
+      rest := tl
     | "--no-precheck" :: tl =>
       precheck := false
       rest := tl
@@ -147,6 +205,13 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
     | "--target" :: v :: tl =>
       target := v
       rest := tl
+    | "--progress" :: v :: tl =>
+      match Progress.parseProgressMode? v with
+      | some m => progressFlag := some m; rest := tl
+      | none => IO.eprintln s!"lakeport check: invalid --progress '{v}' (expected text|json)"; return 2
+    | ["--progress"] =>
+      IO.eprintln "lakeport check: missing value for --progress (expected text|json)"
+      return 2
     | ["--diagnostics-json"] =>
       diagJson := some "-"
       rest := []
@@ -173,6 +238,11 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
       if hd.startsWith "--target=" then
         target := strDrop hd 9
         rest := tl
+      else if hd.startsWith "--progress=" then
+        let raw := strDrop hd 11
+        match Progress.parseProgressMode? raw with
+        | some m => progressFlag := some m; rest := tl
+        | none => IO.eprintln s!"lakeport check: invalid --progress '{raw}' (expected text|json)"; return 2
       else if hd.startsWith "--diagnostics-json=" then
         diagJson := some (strDrop hd 19)
         rest := tl
@@ -187,6 +257,9 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
       else if hd.startsWith "--exclude-module=" then
         excludeModules := excludeModules.push (strDrop hd 17)
         runReachability := true
+        rest := tl
+      else if hd.startsWith "--stop-flag-file=" then
+        stopFlagFile := some (System.FilePath.mk (strDrop hd 17))
         rest := tl
       else if hd.startsWith "-" then
         IO.eprintln s!"lakeport check: unknown option '{hd}'"
@@ -205,56 +278,122 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
   let some proj := projectOpt | do
     IO.eprintln "lakeport check: missing <project-dir>"
     return 2
+  let progMode ← match ← Progress.resolveMode progressFlag with
+    | .ok m => pure m
+    | .error msg => IO.eprintln s!"lakeport check: {msg}"; return 2
   let projFp := System.FilePath.mk proj
-  let t0 ← Ffi.nowMs
+  let req : CheckDaemon.CheckRequest := {
+    projectDir := projFp
+    target
+    precheck
+    runReachability
+    failOnUnused
+    includeDeps
+    excludeSymbols
+    excludeModules
+    emitC
+    fastIncremental
+  }
+  if watchMode || daemonMode then
+    return ← CheckDaemon.runWatchOrDaemon req watchMode stopFlagFile
+
   let quietCheck := reachJson == some "-" || diagJson == some "-"
-  let res ← Build.checkProject projFp target precheck quietCheck
-  match res with
-  | .error (.buildFailed diags phase) =>
-    emitDiags diags diagJson
-    let errCount := (diags.filter (·.severity == "error")).size
-    IO.eprintln s!"lakeport check: FAILED in {phase} ({errCount} error(s))"
-    return 1
-  | .error e =>
-    IO.eprintln s!"lakeport: error: {e}"
-    return 2
-  | .ok br =>
-    let mut allDiags := br.diags
-    let mut reachNote := ""
-    let mut unusedFound := false
-    if runReachability then
-      let rOpts : Reachability.ReachabilityOptions := {
-        target
-        ensureCompiled := false
-        includeDeps
-        excludeSymbols
-        excludeModules
-      }
-      match ← Reachability.analyzeReachability projFp rOpts with
-      | .ok (rJson, rDiags) =>
-        allDiags := allDiags ++ rDiags
-        unusedFound := !rDiags.isEmpty
+  let t0 ← Ffi.nowMs
+
+  -- Reuse a live warm check daemon for `(projectRoot, target)` unless `--no-daemon` was specified.
+  if !noDaemon then
+    if let some dResp ← CheckDaemon.tryQueryCheckDaemon req then
+      if !quietCheck then
+        for ln in dResp.lines do
+          IO.println ln
+        (← IO.getStdout).flush
+      if let some rJson := dResp.reachabilityJson then
         emitJsonFileOrStdout rJson reachJson
-        if !rDiags.isEmpty then
-          let unreachCnt := (((rJson.getObjVal? "summary").toOption).bind fun s =>
-            (s.getObjValAs? Nat "unreachableDeclarationCount").toOption).getD 0
-          let anchoredCnt := (((rJson.getObjVal? "summary").toOption).bind fun s =>
-            (s.getObjValAs? Nat "proofAnchoredRuntimeDeclarationCount").toOption).getD 0
-          let orphanCnt := (((rJson.getObjVal? "summary").toOption).bind fun s =>
-            (s.getObjValAs? Nat "orphanedTheoremCount").toOption).getD 0
-          let remLines := (((rJson.getObjVal? "summary").toOption).bind fun s =>
-            (s.getObjValAs? Nat "totalRemovableLines").toOption).getD 0
-          reachNote := s!", {unreachCnt} unused + {anchoredCnt} proof-anchored decl(s), {orphanCnt} orphaned theorem(s), {remLines} removable line(s)"
-      | .error re =>
-        IO.eprintln s!"lakeport check: reachability warning: {re}"
-    emitDiags allDiags diagJson
-    let t1 ← Ffi.nowMs
-    if failOnUnused && unusedFound then
-      IO.eprintln s!"lakeport check: FAILED (--fail-on-unused: {br.order.size} modules{reachNote}, {fmtElapsed t0 t1})"
+      emitDiags dResp.diags diagJson
+      return dResp.exitCode
+
+  let skipped := CheckDaemon.computeSkippedGates precheck runReachability false
+  let skippedNote := CheckDaemon.formatSkippedGates skipped
+  Progress.withSession "check" target progMode quietCheck (act := do
+    let jsonProg := progMode == .json
+    let res ← Build.checkProject projFp target precheck quietCheck emitC
+    match res with
+    | .error (.buildFailed diags phase) =>
+      emitDiags diags diagJson phase
+      let t1 ← Ffi.nowMs
+      let errCount := (diags.filter (·.severity == "error")).size
+      if !jsonProg then
+        IO.eprintln s!"lakeport check: FAILED in {phase} ({errCount} error(s){skippedNote})"
+      if !quietCheck then
+        Progress.printlnFlushed s!"lakeport check: failed in {phase} ({errCount} error(s), {fmtElapsed t0 t1}{skippedNote})"
+      Progress.emitDone false none none (some phase) (some s!"{phase} failed ({errCount} error(s))")
       return 1
-    if !quietCheck then
-      IO.println s!"lakeport check: ok ({br.order.size} modules{reachNote}, {fmtElapsed t0 t1})"
-    return 0
+    | .error e =>
+      let t1 ← Ffi.nowMs
+      if jsonProg then
+        Progress.emitDiagnostic "check" { file := "check", line := 1, col := 1, message := e.toString, code := "check", severity := "error" }
+      else
+        IO.eprintln s!"lakeport: error: {e}"
+      if !quietCheck then
+        Progress.printlnFlushed s!"lakeport check: failed ({e}, {fmtElapsed t0 t1})"
+      Progress.emitDone false none none (some "check") (some e.toString)
+      return 2
+    | .ok br =>
+      let mut allDiags := br.diags
+      let mut reachNote := ""
+      let mut unusedFound := false
+      let mut timings := br.phaseTimings
+      if runReachability then
+        let tReach0 ← Ffi.nowMs
+        Progress.phaseStart "reachability"
+        let rOpts : Reachability.ReachabilityOptions := {
+          target
+          ensureCompiled := false
+          includeDeps
+          excludeSymbols
+          excludeModules
+        }
+        match ← Progress.withWorkHeartbeat "reachability" "reachability" "" (Reachability.analyzeReachability projFp rOpts) with
+        | .ok (rJson, rDiags) =>
+          let reachMs := ((← Ffi.nowMs) - tReach0).toNat
+          let reachDetail := if rDiags.isEmpty then "0 unused" else s!"{rDiags.size} warning(s)"
+          Progress.phaseEnd "reachability" true reachMs reachDetail
+          timings := timings.push { phase := "reachability", durationMs := reachMs, detail := reachDetail }
+          allDiags := allDiags ++ rDiags
+          unusedFound := !rDiags.isEmpty
+          emitJsonFileOrStdout rJson reachJson
+          if !rDiags.isEmpty then
+            let unreachCnt := (((rJson.getObjVal? "summary").toOption).bind fun s =>
+              (s.getObjValAs? Nat "unreachableDeclarationCount").toOption).getD 0
+            let anchoredCnt := (((rJson.getObjVal? "summary").toOption).bind fun s =>
+              (s.getObjValAs? Nat "proofAnchoredRuntimeDeclarationCount").toOption).getD 0
+            let orphanCnt := (((rJson.getObjVal? "summary").toOption).bind fun s =>
+              (s.getObjValAs? Nat "orphanedTheoremCount").toOption).getD 0
+            let remLines := (((rJson.getObjVal? "summary").toOption).bind fun s =>
+              (s.getObjValAs? Nat "totalRemovableLines").toOption).getD 0
+            reachNote := s!", {unreachCnt} unused + {anchoredCnt} proof-anchored decl(s), {orphanCnt} orphaned theorem(s), {remLines} removable line(s)"
+        | .error re =>
+          let reachMs := ((← Ffi.nowMs) - tReach0).toNat
+          Progress.phaseEnd "reachability" false reachMs re
+          if jsonProg then
+            Progress.emitDiagnostic "reachability" { file := "reachability", line := 1, col := 1, message := re, code := "reachability", severity := "warning" }
+          else
+            IO.eprintln s!"lakeport check: reachability warning: {re}"
+      emitDiags allDiags diagJson "check"
+      let t1 ← Ffi.nowMs
+      if !quietCheck && !timings.isEmpty then
+        Progress.printlnFlushed (Pipeline.formatPhaseReport timings)
+      if failOnUnused && unusedFound then
+        if !jsonProg then
+          IO.eprintln s!"lakeport check: FAILED (--fail-on-unused: {br.order.size} modules{reachNote}, {fmtElapsed t0 t1}{skippedNote})"
+        if !quietCheck then
+          Progress.printlnFlushed s!"lakeport check: failed (--fail-on-unused: {br.order.size} modules{reachNote}, {fmtElapsed t0 t1})"
+        Progress.emitDone false (some br.app.root.toString) none (some "reachability") (some "unused declarations found")
+        return 1
+      if !quietCheck then
+        Progress.printlnFlushed s!"lakeport check: ok ({br.order.size} modules{reachNote}, {fmtElapsed t0 t1}{skippedNote}) -> {br.app.root}"
+      Progress.emitDone true (some br.app.root.toString) none
+      return 0)
 
 private def runBuildCmd (args : List String) : IO UInt32 := do
   let opts ← match Build.parseBuildCliArgs args with
@@ -266,70 +405,88 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
       return 2
     | .ok o => pure o
 
+  let progMode ← match ← Progress.resolveMode opts.progressMode with
+    | .ok m => pure m
+    | .error msg => IO.eprintln s!"lakeport build: {msg}"; return 2
+
   let target := opts.target
   let projFp := System.FilePath.mk opts.projectDir
   let profile := if opts.distribute then "distribute" else if opts.release then "release" else "debug"
+  let cmdLabel := s!"build {target} ({profile})"
   let t0 ← Ffi.nowMs
 
-  match target with
-  | "web" =>
-    let res ← Build.buildWeb projFp none false opts.release opts.modeOpt (splitOverride := opts.splitOpt)
-    handleBuildResult "build" opts.diagJson res fun br => do
-      let t1 ← Ffi.nowMs
-      let ssgNote := if br.ssgRoutes > 0 then s!", ssg {br.ssgRoutes} route(s)" else ""
-      IO.println s!"lakeport build web ({profile}): ok -> {br.distDir} (wasm {br.wasmBytes} bytes, gzip {br.wasmGzipBytes} bytes, obj cache {br.objCacheHits} hit/{br.objCacheMisses} miss{ssgNote}, {fmtElapsed t0 t1})"
-  | "android" =>
-    let res ← Build.buildAndroid projFp false opts.release
-      (distribute := opts.distribute) (packageFormat := opts.packageFormat)
-      (keystoreOpt := opts.keystore) (keyAliasOpt := opts.keyAlias)
-      (keystorePasswordEnvOpt := opts.keystorePasswordEnv) (keyPasswordEnvOpt := opts.keyPasswordEnv)
-    handleBuildResult "build" opts.diagJson res fun br => do
-      let t1 ← Ffi.nowMs
-      let apkP := br.apkPath.getD (br.distDir / s!"{br.app.name}.apk")
-      IO.println s!"lakeport build android ({profile}): ok -> {apkP} ({br.apkBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
-  | "ios" =>
-    let res ← Build.buildIos projFp opts.installUdid false opts.release
-      (distribute := opts.distribute) (packageFormat := opts.packageFormat)
-      (signingIdentityOpt := opts.signingIdentity)
-      (provisioningProfileOpt := opts.provisioningProfile)
-      (teamIdOpt := opts.teamId)
-    handleBuildResult "build" opts.diagJson res fun br => do
-      let t1 ← Ffi.nowMs
-      let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
-      IO.println s!"lakeport build ios ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
-  | "macos" =>
-    let res ← Build.buildMacos projFp false opts.release
-      (distribute := opts.distribute) (packageFormat := opts.packageFormat)
-      (signingIdentityOpt := opts.signingIdentity)
-      (provisioningProfileOpt := opts.provisioningProfile)
-      (teamIdOpt := opts.teamId)
-    handleBuildResult "build" opts.diagJson res fun br => do
-      let t1 ← Ffi.nowMs
-      let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
-      IO.println s!"lakeport build macos ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
-  | "linux" =>
-    let res ← Build.buildLinux projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
-    handleBuildResult "build" opts.diagJson res fun br => do
-      let t1 ← Ffi.nowMs
-      let binP := br.linuxBinPath.getD (br.distDir / br.app.name)
-      let pkgSuffix := match br.packageArtifactPath with
-        | some p => s!", package={p} ({br.packageArtifactBytes} bytes)"
-        | none => ""
-      IO.println s!"lakeport build linux ({profile}): ok -> {binP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}{pkgSuffix}, {fmtElapsed t0 t1})"
-  | "windows" =>
-    let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
-    handleBuildResult "build" opts.diagJson res fun br => do
-      let t1 ← Ffi.nowMs
-      let exeP := br.windowsExePath.getD (br.distDir / s!"{br.app.name}.exe")
-      IO.println s!"lakeport build windows ({profile}): ok -> {exeP} ({br.windowsExeBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
-  | _ =>
-    IO.eprintln s!"lakeport build: invalid target '{target}' (expected web|android|ios|macos|linux|windows)"
-    pure 2
+  Progress.withSession "build" target progMode false (act := do
+    let manifestPath (br : Build.BuildResult) : Option String :=
+      some ((br.app.root / ".lakeport/build" / target / "build-manifest.json").toString)
+    match target with
+    | "web" =>
+      let res ← Build.buildWeb projFp none false opts.release opts.modeOpt (splitOverride := opts.splitOpt)
+        (sizeMax := opts.sizeMax || opts.distribute) (noLto := opts.noLto)
+      handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
+        let t1 ← Ffi.nowMs
+        let ssgNote := if br.ssgRoutes > 0 then s!", ssg {br.ssgRoutes} route(s)" else ""
+        let profileLabel := if opts.release && !br.ltoEnabled then s!"{profile}, lto=off" else profile
+        Progress.printlnFlushed s!"lakeport build web ({profileLabel}): ok -> {br.distDir} (wasm {br.wasmBytes} bytes, gzip {br.wasmGzipBytes} bytes, obj cache {br.objCacheHits} hit/{br.objCacheMisses} miss{ssgNote}, {fmtElapsed t0 t1})"
+        return (some br.distDir.toString, manifestPath br)
+    | "android" =>
+      let res ← Build.buildAndroid projFp false opts.release
+        (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+        (keystoreOpt := opts.keystore) (keyAliasOpt := opts.keyAlias)
+        (keystorePasswordEnvOpt := opts.keystorePasswordEnv) (keyPasswordEnvOpt := opts.keyPasswordEnv)
+      handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
+        let t1 ← Ffi.nowMs
+        let apkP := br.apkPath.getD (br.distDir / s!"{br.app.name}.apk")
+        Progress.printlnFlushed s!"lakeport build android ({profile}): ok -> {apkP} ({br.apkBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
+        return (some apkP.toString, manifestPath br)
+    | "ios" =>
+      let res ← Build.buildIos projFp opts.installUdid false opts.release
+        (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+        (signingIdentityOpt := opts.signingIdentity)
+        (provisioningProfileOpt := opts.provisioningProfile)
+        (teamIdOpt := opts.teamId)
+      handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
+        let t1 ← Ffi.nowMs
+        let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
+        Progress.printlnFlushed s!"lakeport build ios ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
+        return (some appP.toString, manifestPath br)
+    | "macos" =>
+      let res ← Build.buildMacos projFp false opts.release
+        (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+        (signingIdentityOpt := opts.signingIdentity)
+        (provisioningProfileOpt := opts.provisioningProfile)
+        (teamIdOpt := opts.teamId)
+      handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
+        let t1 ← Ffi.nowMs
+        let appP := br.appBundlePath.getD (br.distDir / s!"{br.app.name}.app")
+        Progress.printlnFlushed s!"lakeport build macos ({profile}): ok -> {appP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
+        return (some appP.toString, manifestPath br)
+    | "linux" =>
+      let res ← Build.buildLinux projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+      handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
+        let t1 ← Ffi.nowMs
+        let binP := br.linuxBinPath.getD (br.distDir / br.app.name)
+        let pkgSuffix := match br.packageArtifactPath with
+          | some p => s!", package={p} ({br.packageArtifactBytes} bytes)"
+          | none => ""
+        Progress.printlnFlushed s!"lakeport build linux ({profile}): ok -> {binP} (signing={br.signingStatus}, distributionVerified={br.distributionVerified}{pkgSuffix}, {fmtElapsed t0 t1})"
+        let outP := (br.packageArtifactPath.getD binP).toString
+        return (some outP, manifestPath br)
+    | "windows" =>
+      let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+      handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
+        let t1 ← Ffi.nowMs
+        let exeP := br.windowsExePath.getD (br.distDir / s!"{br.app.name}.exe")
+        Progress.printlnFlushed s!"lakeport build windows ({profile}): ok -> {exeP} ({br.windowsExeBytes} bytes, signing={br.signingStatus}, distributionVerified={br.distributionVerified}, {fmtElapsed t0 t1})"
+        return (some exeP.toString, manifestPath br)
+    | _ =>
+      IO.eprintln s!"lakeport build: invalid target '{target}' (expected web|android|ios|macos|linux|windows)"
+      pure 2)
 
 private def runPrepareNativeCmd (args : List String) : IO UInt32 := do
   let mut projectOpt : Option String := none
   let mut targetOpt : Option String := none
   let mut diagJson : Option String := none
+  let mut progressFlag : Option Progress.ProgressMode := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -342,6 +499,13 @@ private def runPrepareNativeCmd (args : List String) : IO UInt32 := do
     | "--diagnostics-json" :: v :: tl =>
       diagJson := some v
       rest := tl
+    | "--progress" :: v :: tl =>
+      match Progress.parseProgressMode? v with
+      | some m => progressFlag := some m; rest := tl
+      | none => IO.eprintln s!"lakeport prepare-native: invalid --progress '{v}' (expected text|json)"; return 2
+    | ["--progress"] =>
+      IO.eprintln "lakeport prepare-native: missing value for --progress (expected text|json)"
+      return 2
     | hd :: tl =>
       if hd.startsWith "--target=" then
         targetOpt := some (strDrop hd 9)
@@ -349,6 +513,11 @@ private def runPrepareNativeCmd (args : List String) : IO UInt32 := do
       else if hd.startsWith "--diagnostics-json=" then
         diagJson := some (strDrop hd 19)
         rest := tl
+      else if hd.startsWith "--progress=" then
+        let raw := strDrop hd 11
+        match Progress.parseProgressMode? raw with
+        | some m => progressFlag := some m; rest := tl
+        | none => IO.eprintln s!"lakeport prepare-native: invalid --progress '{raw}' (expected text|json)"; return 2
       else if hd.startsWith "-" then
         IO.eprintln s!"lakeport prepare-native: unknown option '{hd}'"
         return 2
@@ -366,12 +535,18 @@ private def runPrepareNativeCmd (args : List String) : IO UInt32 := do
   let some target := targetOpt | do
     IO.eprintln "lakeport prepare-native: --target <android|ios|macos|linux|windows> is required"
     return 2
+  let progMode ← match ← Progress.resolveMode progressFlag with
+    | .ok m => pure m
+    | .error msg => IO.eprintln s!"lakeport prepare-native: {msg}"; return 2
   let t0 ← Ffi.nowMs
-  let res ← Build.prepareNative (System.FilePath.mk proj) target
-  handleBuildResult "prepare-native" diagJson res fun br => do
-    let t1 ← Ffi.nowMs
-    let natDir := br.nativeDir.getD (br.app.root / ".lakeport/native" / target)
-    IO.println s!"lakeport prepare-native {target}: ok -> {natDir} ({br.nativeSourcesCount} C sources), {br.distDir}/bundle.lpcss ({fmtElapsed t0 t1})"
+  Progress.withSession "prepare-native" target progMode false (act := do
+    let res ← Build.prepareNative (System.FilePath.mk proj) target
+    handleBuildResult "prepare-native" s!"prepare-native {target}" t0 diagJson res fun br => do
+      let t1 ← Ffi.nowMs
+      let natDir := br.nativeDir.getD (br.app.root / ".lakeport/native" / target)
+      let repPath := (br.app.root / ".lakeport/build" / target / "build-manifest.json").toString
+      Progress.printlnFlushed s!"lakeport prepare-native {target}: ok -> {natDir} ({br.nativeSourcesCount} C sources), {br.distDir}/bundle.lpcss ({fmtElapsed t0 t1})"
+      return (some natDir.toString, some repPath))
 
 private def fixtureSidecarRuleJson (r : NativeRule) : Lean.Json :=
   let mf := LpCss.mediaFlags r.media
@@ -658,61 +833,92 @@ private def collectLeanTestFiles (projDir : System.FilePath) (patOpt : Option St
             out := out.push (d / rel)
   return out
 
-private def runUserProjectTests (projFp : System.FilePath) (target : String) (patOpt : Option String) : IO UInt32 := do
+private def runUserProjectTests (projFp : System.FilePath) (target : String) (patOpt : Option String)
+    (progMode : Progress.ProgressMode := .text) : IO UInt32 := do
   let t0 ← Ffi.nowMs
-  let res ← Build.checkProject projFp target true false
-  match res with
-  | .error (.buildFailed diags phase) =>
-    emitDiags diags none
-    let errCount := (diags.filter (·.severity == "error")).size
-    IO.eprintln s!"lakeport test: FAILED type-checking project in {phase} ({errCount} error(s))"
-    return 1
-  | .error e =>
-    IO.eprintln s!"lakeport test: error: {e}"
-    return 2
-  | .ok br =>
-    emitDiags br.diags none
-    let testFiles ← collectLeanTestFiles br.app.root patOpt
-    let mut passed : Nat := 0
-    let mut failed : Nat := 0
-    if !testFiles.isEmpty then
-      let oleanDir := br.app.root / ".lakeport/build/olean"
-      let mut leanPaths : Array String := #[oleanDir.toString]
-      if ← Toolchain.oleanBaseSource.pathExists then
-        leanPaths := leanPaths.push Toolchain.oleanBaseSource.toString
-      let existingLp := (← IO.getEnv "LEAN_PATH").getD ""
-      if !existingLp.isEmpty then
-        leanPaths := leanPaths.push existingLp
-      let sep := if System.Platform.isWindows then ";" else ":"
-      let lpEnv := sep.intercalate leanPaths.toList
-      for tf in testFiles do
-        let disp ← Build.relDisplay tf
-        let r ← IO.Process.output {
-          cmd := Toolchain.leanBin.toString
-          args := #["--run", tf.toString]
-          cwd := some br.app.root
-          env := #[("LEAN_PATH", some lpEnv)]
-        }
-        if r.exitCode == 0 then
-          passed := passed + 1
-          IO.println s!"  PASS  {disp}"
-        else
-          failed := failed + 1
-          IO.eprintln s!"  FAIL  {disp} (exit {r.exitCode})"
-          if !r.stdout.isEmpty then IO.eprintln r.stdout
-          if !r.stderr.isEmpty then IO.eprintln r.stderr
-    let t1 ← Ffi.nowMs
-    if failed > 0 then
-      IO.eprintln s!"lakeport test: FAILED ({passed} passed, {failed} failed, {br.order.size} module(s) checked, {fmtElapsed t0 t1})"
+  Progress.withSession "test" target progMode false (act := do
+    let jsonProg := progMode == .json
+    let res ← Build.checkProject projFp target true false
+    match res with
+    | .error (.buildFailed diags phase) =>
+      emitDiags diags none phase
+      let t1 ← Ffi.nowMs
+      let errCount := (diags.filter (·.severity == "error")).size
+      if !jsonProg then
+        IO.eprintln s!"lakeport test: FAILED type-checking project in {phase} ({errCount} error(s))"
+      Progress.printlnFlushed s!"lakeport test: failed in {phase} ({errCount} error(s), {fmtElapsed t0 t1})"
+      Progress.emitDone false none none (some phase) (some s!"type-check failed in {phase} ({errCount} error(s))")
       return 1
-    IO.println s!"lakeport test: ok ({br.order.size} module(s) verified, {passed} test file(s) passed, {fmtElapsed t0 t1})"
-    return 0
+    | .error e =>
+      let t1 ← Ffi.nowMs
+      if jsonProg then
+        Progress.emitDiagnostic "test" { file := "test", line := 1, col := 1, message := e.toString, code := "test", severity := "error" }
+      else
+        IO.eprintln s!"lakeport test: error: {e}"
+      Progress.printlnFlushed s!"lakeport test: failed ({e}, {fmtElapsed t0 t1})"
+      Progress.emitDone false none none (some "test") (some e.toString)
+      return 2
+    | .ok br =>
+      emitDiags br.diags none "check"
+      let testFiles ← collectLeanTestFiles br.app.root patOpt
+      let mut passed : Nat := 0
+      let mut failed : Nat := 0
+      let tTest0 ← Ffi.nowMs
+      Progress.phaseStart "test" s!"{testFiles.size} test file(s)"
+      if !testFiles.isEmpty then
+        let oleanDir := br.app.root / ".lakeport/build" / target / "olean"
+        let legacyOleanDir := br.app.root / ".lakeport/build/olean"
+        let mut leanPaths : Array String := #[oleanDir.toString]
+        if ← legacyOleanDir.pathExists then
+          leanPaths := leanPaths.push legacyOleanDir.toString
+        if ← Toolchain.oleanBaseSource.pathExists then
+          leanPaths := leanPaths.push Toolchain.oleanBaseSource.toString
+        let existingLp := (← IO.getEnv "LEAN_PATH").getD ""
+        if !existingLp.isEmpty then
+          leanPaths := leanPaths.push existingLp
+        let sep := if System.Platform.isWindows then ";" else ":"
+        let lpEnv := sep.intercalate leanPaths.toList
+        for tf in testFiles do
+          let disp ← Build.relDisplay tf
+          let r ← Progress.runProcessWithHeartbeat "test" "lean" disp {
+            cmd := Toolchain.leanBin.toString
+            args := #["--run", tf.toString]
+            cwd := some br.app.root
+            env := #[("LEAN_PATH", some lpEnv)]
+          }
+          if r.exitCode == 0 then
+            passed := passed + 1
+            Progress.printlnFlushed s!"  PASS  {disp}"
+          else
+            failed := failed + 1
+            if jsonProg then
+              let detail := strTrim (r.stderr ++ "\n" ++ r.stdout)
+              Progress.emitDiagnostic "test" { file := disp, line := 1, col := 1, message := s!"test exited {r.exitCode}: {detail}", code := "test", severity := "error" }
+            else
+              IO.eprintln s!"  FAIL  {disp} (exit {r.exitCode})"
+              if !r.stdout.isEmpty then IO.eprintln r.stdout
+              if !r.stderr.isEmpty then IO.eprintln r.stderr
+      let testMs := ((← Ffi.nowMs) - tTest0).toNat
+      Progress.phaseEnd "test" (failed == 0) testMs s!"{passed} passed, {failed} failed"
+      let t1 ← Ffi.nowMs
+      let timings := br.phaseTimings.push { phase := "test", durationMs := testMs, detail := s!"{passed} passed, {failed} failed" }
+      Progress.printlnFlushed (Pipeline.formatPhaseReport timings)
+      if failed > 0 then
+        if !jsonProg then
+          IO.eprintln s!"lakeport test: FAILED ({passed} passed, {failed} failed, {br.order.size} module(s) checked, {fmtElapsed t0 t1})"
+        Progress.printlnFlushed s!"lakeport test: failed ({passed} passed, {failed} failed, {br.order.size} module(s) checked, {fmtElapsed t0 t1})"
+        Progress.emitDone false (some br.app.root.toString) none (some "test") (some s!"{failed} test file(s) failed")
+        return 1
+      Progress.printlnFlushed s!"lakeport test: ok ({br.order.size} module(s) verified, {passed} test file(s) passed, {fmtElapsed t0 t1}) -> {br.app.root}"
+      Progress.emitDone true (some br.app.root.toString) none
+      return 0)
 
 private def runTestCmd (args : List String) : IO UInt32 := do
   let mut patOpt : Option String := none
   let mut frameworkMode := false
   let mut projectOpt : Option String := none
   let mut target := "web"
+  let mut progressFlag : Option Progress.ProgressMode := none
   let mut rest := args
   while !rest.isEmpty do
     match rest with
@@ -720,10 +926,22 @@ private def runTestCmd (args : List String) : IO UInt32 := do
     | "--framework" :: tl | "--compiler" :: tl => frameworkMode := true; rest := tl
     | "-k" :: p :: tl => patOpt := some p; rest := tl
     | "--target" :: v :: tl => target := v; rest := tl
+    | "--progress" :: v :: tl =>
+      match Progress.parseProgressMode? v with
+      | some m => progressFlag := some m; rest := tl
+      | none => IO.eprintln s!"lakeport test: invalid --progress '{v}' (expected text|json)"; return 2
+    | ["--progress"] =>
+      IO.eprintln "lakeport test: missing value for --progress (expected text|json)"
+      return 2
     | hd :: tl =>
       if hd.startsWith "--target=" then
         target := strDrop hd 9
         rest := tl
+      else if hd.startsWith "--progress=" then
+        let raw := strDrop hd 11
+        match Progress.parseProgressMode? raw with
+        | some m => progressFlag := some m; rest := tl
+        | none => IO.eprintln s!"lakeport test: invalid --progress '{raw}' (expected text|json)"; return 2
       else if hd.startsWith "-" then
         IO.eprintln s!"lakeport test: unknown argument '{hd}'"
         return 2
@@ -734,19 +952,22 @@ private def runTestCmd (args : List String) : IO UInt32 := do
         IO.eprintln s!"lakeport test: unexpected argument '{hd}'"
         return 2
     | [] => break
+  let progMode ← match ← Progress.resolveMode progressFlag with
+    | .ok m => pure m
+    | .error msg => IO.eprintln s!"lakeport test: {msg}"; return 2
   if frameworkMode then
-    return ← TestCompiler.runAllTests patOpt
+    return ← Progress.withSession "test" "framework" progMode false (act := TestCompiler.runAllTests patOpt)
   match projectOpt with
   | some p =>
-    return ← runUserProjectTests (System.FilePath.mk p) target patOpt
+    return ← runUserProjectTests (System.FilePath.mk p) target patOpt progMode
   | none =>
     let cwd ← IO.currentDir
     let isMono ← isLakeportMonorepoDir cwd
     let hasManifest ← hasUserProjectManifest cwd
     if hasManifest && !isMono then
-      return ← runUserProjectTests cwd target patOpt
+      return ← runUserProjectTests cwd target patOpt progMode
     else if isMono then
-      return ← TestCompiler.runAllTests patOpt
+      return ← Progress.withSession "test" "framework" progMode false (act := TestCompiler.runAllTests patOpt)
     else
       IO.eprintln "lakeport test: no lakefile.toml or lakeport.toml in current directory (pass <project-dir> for a user app or --framework for Lakeport compiler self-tests)"
       return 2
@@ -1116,6 +1337,7 @@ def runCli (args : List String) : IO UInt32 := do
   | "inspect-lpcss" :: rest => runInspectLpcssCmd rest
   | "api-check" :: rest => runApiCheckCmd rest
   | "dev" :: rest => runDevOrServeCmd true rest
+  | "docs" :: rest => Mcp.Docs.runDocsCmd rest
   | "mcp" :: rest => runMcpCmd rest
   | "serve" :: rest => runDevOrServeCmd false rest
   | "doctor" :: rest => runDoctorCmd rest

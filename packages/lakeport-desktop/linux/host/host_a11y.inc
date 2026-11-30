@@ -40,7 +40,79 @@ typedef struct {
     char              label[512];
     char              description[512];
     char              placeholder[256];
+    char              test_id[256];
 } HostA11yInfo;
+
+/*
+ * GtkBox subclass for AT-SPI2 proxy nodes that exposes `data-testid` through
+ * `GtkBuildable.get_id()` (without modifying AT-SPI Name, Description, or Role).
+ *
+ * NOTE on GTK 4.14.x (verified empirically against Ubuntu 24.04 GTK 4.14.5):
+ *   - GTK 4.14's `gtkatspicontext.c` hardcodes `org.a11y.atspi.Accessible.AccessibleId`
+ *     to `""` and `GetAttributes` to `toolkit` (+ `placeholder-text`, `colindextext`,
+ *     `rowindextext`), with no public API for custom AT-SPI attributes.
+ *   - Upstream GTK added `GtkAccessible` ID bridging starting in GTK 4.22.
+ *   - We populate both `GtkBuildable.get_id()` and `gtk_widget_set_name()` so GTK >= 4.22
+ *     and GTK Inspector can observe `data-testid` without polluting spoken labels, while
+ *     documenting Linux GTK 4.14 AT-SPI test IDs as UNSUPPORTED.
+ */
+#define LP_TYPE_A11Y_PROXY_BOX (lp_a11y_proxy_box_get_type())
+#define LP_A11Y_PROXY_BOX(obj) \
+    (G_TYPE_CHECK_INSTANCE_CAST((obj), LP_TYPE_A11Y_PROXY_BOX, LpA11yProxyBox))
+#define LP_IS_A11Y_PROXY_BOX(obj) \
+    (G_TYPE_CHECK_INSTANCE_TYPE((obj), LP_TYPE_A11Y_PROXY_BOX))
+
+typedef struct _LpA11yProxyBox {
+    GtkBox parent_instance;
+    char  *test_id;
+} LpA11yProxyBox;
+
+typedef struct _LpA11yProxyBoxClass {
+    GtkBoxClass parent_class;
+} LpA11yProxyBoxClass;
+
+static GtkBuildableIface *lp_a11y_proxy_box_parent_buildable = NULL;
+
+static const char *lp_a11y_proxy_box_get_id(GtkBuildable *buildable) {
+    LpA11yProxyBox *self = LP_A11Y_PROXY_BOX(buildable);
+    if (self->test_id && self->test_id[0]) return self->test_id;
+    if (lp_a11y_proxy_box_parent_buildable && lp_a11y_proxy_box_parent_buildable->get_id) {
+        return lp_a11y_proxy_box_parent_buildable->get_id(buildable);
+    }
+    return NULL;
+}
+
+static void lp_a11y_proxy_box_buildable_init(GtkBuildableIface *iface) {
+    lp_a11y_proxy_box_parent_buildable = g_type_interface_peek_parent(iface);
+    iface->get_id = lp_a11y_proxy_box_get_id;
+}
+
+static GType lp_a11y_proxy_box_get_type(void);
+
+G_DEFINE_TYPE_WITH_CODE(LpA11yProxyBox, lp_a11y_proxy_box, GTK_TYPE_BOX,
+                        G_IMPLEMENT_INTERFACE(GTK_TYPE_BUILDABLE, lp_a11y_proxy_box_buildable_init))
+
+static void lp_a11y_proxy_box_finalize(GObject *obj) {
+    LpA11yProxyBox *self = LP_A11Y_PROXY_BOX(obj);
+    g_clear_pointer(&self->test_id, g_free);
+    G_OBJECT_CLASS(lp_a11y_proxy_box_parent_class)->finalize(obj);
+}
+
+static void lp_a11y_proxy_box_class_init(LpA11yProxyBoxClass *klass) {
+    G_OBJECT_CLASS(klass)->finalize = lp_a11y_proxy_box_finalize;
+}
+
+static void lp_a11y_proxy_box_init(LpA11yProxyBox *self) {
+    self->test_id = NULL;
+}
+
+static void lp_a11y_proxy_box_set_test_id(LpA11yProxyBox *self, const char *test_id) {
+    if (!self) return;
+    const char *next = (test_id && test_id[0]) ? test_id : NULL;
+    if (g_strcmp0(self->test_id, next) == 0) return;
+    g_free(self->test_id);
+    self->test_id = next ? g_strdup(next) : NULL;
+}
 
 static bool host_a11y_decode_int(const LpElementValue *v, int32_t *out) {
     if (!v || !out || v->kind != LP_ELEMENT_INTEGER) return false;
@@ -456,6 +528,15 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
         }
     }
 
+    /* 3b. Extract data-testid without altering accessible name, description, or role */
+    const char *test_id = mn->element ? lp_element_attr(mn->element, "data-testid") : NULL;
+    if ((!test_id || !*test_id) && mn->style) {
+        test_id = lp_node_style_attr(mn->style, "testid");
+    }
+    if (test_id && *test_id) {
+        snprintf(out->test_id, sizeof(out->test_id), "%s", test_id);
+    }
+
     /* 4. Focusability rules */
     bool naturally_focusable = (mn->kind == LP_NODE_INPUT) || (mn->kind == LP_NODE_BUTTON) ||
                                (has_ckind && (ckind == LP_CONTENT_LINK || ckind == LP_CONTENT_SELECT ||
@@ -474,8 +555,21 @@ static void host_a11y_extract_info(const LpViewMirror *mirror, const LpMirrorNod
     if (out->hidden || out->role == GTK_ACCESSIBLE_ROLE_NONE || out->role == GTK_ACCESSIBLE_ROLE_PRESENTATION) {
         out->include_in_tree = false;
     } else if (explicit_role || has_explicit_a11y || out->focusable ||
-               out->role != GTK_ACCESSIBLE_ROLE_GENERIC) {
+               out->role != GTK_ACCESSIBLE_ROLE_GENERIC || out->test_id[0] != '\0') {
         out->include_in_tree = true;
+    }
+
+    /*
+     * GTK 4.14 enforces WAI-ARIA 1.2 "Name Prohibited" on GTK_ACCESSIBLE_ROLE_GENERIC,
+     * causing its AT-SPI2 backend to suppress Name and Description (exporting "" even
+     * when GTK_ACCESSIBLE_PROPERTY_LABEL is set). Promote included generic containers
+     * carrying an accessible name or description to GTK_ACCESSIBLE_ROLE_GROUP so
+     * AT-SPI2 exposes them as named panels, matching Windows UIA GroupControlTypeId,
+     * Android contentDescription, and web DOM aria-label.
+     */
+    if (out->include_in_tree && out->role == GTK_ACCESSIBLE_ROLE_GENERIC &&
+        (out->label[0] != '\0' || out->description[0] != '\0')) {
+        out->role = GTK_ACCESSIBLE_ROLE_GROUP;
     }
 }
 
@@ -650,6 +744,7 @@ static void host_sync_a11y_tree(HostApp *app) {
         if (ni && (ni->accessible || ni->editor)) {
             GtkWidget *acc_w = ni->accessible ? ni->accessible : ni->editor;
             host_a11y_apply_to_accessible(GTK_ACCESSIBLE(acc_w), &info);
+            gtk_widget_set_name(acc_w, info.test_id[0] ? info.test_id : NULL);
             continue;
         }
 
@@ -673,7 +768,7 @@ static void host_sync_a11y_tree(HostApp *app) {
             p->role = info.role;
         }
         if (!p->widget) {
-            p->widget = GTK_WIDGET(g_object_new(GTK_TYPE_BOX,
+            p->widget = GTK_WIDGET(g_object_new(LP_TYPE_A11Y_PROXY_BOX,
                                                 "accessible-role", info.role,
                                                 NULL));
             gtk_widget_set_can_target(p->widget, FALSE);
@@ -684,6 +779,10 @@ static void host_sync_a11y_tree(HostApp *app) {
         }
         p->seen = true;
 
+        if (LP_IS_A11Y_PROXY_BOX(p->widget)) {
+            lp_a11y_proxy_box_set_test_id(LP_A11Y_PROXY_BOX(p->widget), info.test_id);
+        }
+        gtk_widget_set_name(p->widget, info.test_id[0] ? info.test_id : NULL);
         host_a11y_apply_to_accessible(GTK_ACCESSIBLE(p->widget), &info);
 
 #if GTK_CHECK_VERSION(4, 14, 0)

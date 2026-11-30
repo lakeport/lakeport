@@ -1068,12 +1068,13 @@ def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : Syst
 
 /-- Run Lean inside an existing compile lock scope. Caller checks toolchain pins. -/
 def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
-    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
+    (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) (threads : Nat := 1) : IO RunLeanResult := do
   let _ ← ensureDirs
   let lp := ":".intercalate (leanPath.map (·.toString)).toList
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
   let t0 ← Ffi.nowMs
-  let (res, argv) ← runWithTimeout leanBin.toString (#["-j1"] ++ args) timeoutSec (some cwd) envVars
+  let jArg := s!"-j{Nat.max 1 threads}"
+  let (res, argv) ← runWithTimeout leanBin.toString (#[jArg] ++ args) timeoutSec (some cwd) envVars
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   let combined := res.stdout ++ res.stderr
