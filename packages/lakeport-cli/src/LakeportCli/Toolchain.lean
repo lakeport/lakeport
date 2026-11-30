@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import LakeportCli.Ffi
 import LakeportCli.Types
+import LakeportCli.Progress
 
 namespace LakeportCli.Toolchain
 
@@ -759,8 +760,901 @@ def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (Strin
   ]
   pure (base ++ extra)
 
-def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900) : String × Array String :=
-  ("/usr/bin/flock", #["-n", locks[0]!, "/usr/bin/flock", "-n", locks[1]!, "/usr/bin/timeout", toString timeoutSec, cmd] ++ args)
+def defaultCompileLockWaitSec : Nat := 900
+def defaultCompileLockReportWaitSec : Nat := 10
+def lockTimeoutPrefix : String := "blocked: compile lock timeout"
+
+def isLockTimeoutMessage (msg : String) : Bool :=
+  (msg.splitOn lockTimeoutPrefix).length > 1
+
+def isToolLockTimeout (exitCode : UInt32) (stderr : String) : Bool :=
+  exitCode == 75 && isLockTimeoutMessage stderr
+
+def isLockTimeoutError (e : IO.Error) : Bool :=
+  isLockTimeoutMessage e.toString
+
+def mkLockTimeoutError (detail : String) : IO.Error :=
+  IO.userError s!"{lockTimeoutPrefix} ({detail})"
+
+def resolveCompileLockWaitSec (override? : Option Nat := none) : IO Nat := do
+  match override? with
+  | some n => return n
+  | none =>
+    match (← IO.getEnv "LAKEPORT_COMPILE_LOCK_WAIT_SEC").map strTrim with
+    | some raw =>
+      if raw.isEmpty then return defaultCompileLockWaitSec
+      match raw.toNat? with
+      | some n => return n
+      | none => return defaultCompileLockWaitSec
+    | none => return defaultCompileLockWaitSec
+
+def resolveCompileLockReportSec : IO Nat := do
+  match (← IO.getEnv "LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC").map strTrim with
+  | some raw =>
+    if raw.isEmpty then return defaultCompileLockReportWaitSec
+    match raw.toNat? with
+    | some n => return n
+    | none => return defaultCompileLockReportWaitSec
+  | none => return defaultCompileLockReportWaitSec
+
+def preferLockdirBackend : IO Bool := do
+  if System.Platform.isWindows then return true
+  match ((← IO.getEnv "LAKEPORT_COMPILE_LOCK_BACKEND").map (fun s => (strTrim s).toLower)) with
+  | some "lockdir" => return true
+  | _ => return false
+
+private initialize globalLockCancelRef : IO.Ref Bool ← IO.mkRef false
+private initialize lockTokenCounter : IO.Ref Nat ← IO.mkRef 0
+
+def defaultCancelGraceMs : Nat := 2000
+
+def requestCompileLockCancel : IO Unit := do
+  globalLockCancelRef.set true
+  Ffi.compileCancelRequest
+
+def clearCompileLockCancel : IO Unit := do
+  globalLockCancelRef.set false
+  Ffi.compileCancelClear
+
+def isCompileCancelled (cancelRef? : Option (IO.Ref Bool) := none) (cancelToken : UInt64 := 0) : IO Bool := do
+  if ← globalLockCancelRef.get then return true
+  if ← Ffi.compileCancelRequested then return true
+  if ← Ffi.devStopRequested then return true
+  if cancelToken != 0 then
+    if ← Ffi.cancelTokenIsCancelled cancelToken then return true
+  match cancelRef? with
+  | some r => r.get
+  | none => return false
+
+/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)`).
+    On cancellation (`requestCompileLockCancel`, `devStopRequested`, or `cancelToken`), sends
+    `SIGTERM`, waits up to `graceMs` (default 2000 ms), sends `SIGKILL`, reaps the whole group,
+    and throws `"compile cancelled"`. -/
+def runCancellableProcess (cmd : String) (args : Array String)
+    (cwd : Option System.FilePath := none)
+    (env : Array (String × Option String) := #[])
+    (inheritEnv : Bool := true)
+    (timeoutSec : Nat := 0)
+    (graceMs : Nat := defaultCancelGraceMs)
+    (cancelToken : UInt64 := 0) : IO IO.Process.Output := do
+  if ← isCompileCancelled none cancelToken then
+    throw <| IO.userError "compile cancelled"
+  if System.Platform.isWindows then
+    return ← IO.Process.output { cmd, args, cwd, env, inheritEnv }
+  let envKv : Array String := env.map fun (k, v?) =>
+    match v? with
+    | some v => s!"{k}={v}"
+    | none => k
+  let timeoutMs : UInt32 :=
+    if timeoutSec == 0 then 0
+    else UInt32.ofNat (Nat.min (timeoutSec * 1000) 4000000000)
+  let parts ← Ffi.runCancellablePgroup cmd args ((cwd.map (·.toString)).getD "")
+    envKv (if inheritEnv then 1 else 0) timeoutMs (UInt32.ofNat graceMs) cancelToken
+  if parts.size < 5 then
+    throw <| IO.userError s!"runCancellableProcess: malformed FFI result (size {parts.size})"
+  let exitCode := UInt32.ofNat ((parts[0]!).toNat?.getD 1)
+  let stdout := parts[1]!
+  let stderr := parts[2]!
+  let cancelled := parts[3]! == "1"
+  if cancelled then
+    throw <| IO.userError "compile cancelled"
+  return { exitCode, stdout, stderr }
+
+private def isLockWaitCancelled (cancelRef? : Option (IO.Ref Bool)) : IO Bool :=
+  isCompileCancelled cancelRef?
+
+private def nextLockToken : IO String := do
+  let pid ← Ffi.getPid
+  let ms ← Ffi.nowMs
+  let seq ← lockTokenCounter.modifyGet fun n => (n + 1, n + 1)
+  pure s!"{pid}-{ms}-{seq}"
+
+/-- Map a canonical `.lock` path (`pure-compile.lock`, `lean-build.lock`) to its matching
+    non-flock lockdir (`pure-compile.lockdir`, `lean-build.lockdir`) in the same directory. -/
+def lockdirPathFor (lockPath : String) : System.FilePath :=
+  if lockPath.endsWith ".lockdir" then
+    System.FilePath.mk lockPath
+  else if lockPath.endsWith ".lock" then
+    System.FilePath.mk (strTake lockPath (lockPath.length - 5) ++ ".lockdir")
+  else
+    System.FilePath.mk (lockPath ++ ".lockdir")
+
+structure LockdirOwner where
+  pid : UInt32
+  startTime : String
+  token : String
+  cmd : String
+  pgids : Array UInt32 := #[]
+  deriving Repr, Inhabited, BEq
+
+def formatLockdirOwner (o : LockdirOwner) : String :=
+  let pgStr := ",".intercalate (o.pgids.map toString).toList
+  s!"pid={o.pid}\nstart_time={o.startTime}\ntoken={o.token}\ncmd={o.cmd}\npgids={pgStr}\n"
+
+def parseLockdirOwner (raw : String) : Option LockdirOwner := Id.run do
+  let mut pidOpt : Option UInt32 := none
+  let mut startOpt : Option String := none
+  let mut tokOpt : Option String := none
+  let mut cmdStr : String := ""
+  let mut pgids : Array UInt32 := #[]
+  let mut badPgids := false
+  for line in raw.splitOn "\n" do
+    let trimmed := strTrim line
+    if trimmed.isEmpty then continue
+    if trimmed.startsWith "pid=" then
+      if let some n := (strDrop trimmed 4).toNat? then
+        if n > 0 && n <= UInt32.size - 1 then
+          pidOpt := some (UInt32.ofNat n)
+    else if trimmed.startsWith "start_time=" then
+      let v := strTrim (strDrop trimmed 11)
+      if !v.isEmpty then startOpt := some v
+    else if trimmed.startsWith "token=" then
+      let v := strTrim (strDrop trimmed 6)
+      if !v.isEmpty then tokOpt := some v
+    else if trimmed.startsWith "cmd=" then
+      cmdStr := strTrim (strDrop trimmed 4)
+    else if trimmed.startsWith "pgids=" then
+      let v := strTrim (strDrop trimmed 6)
+      if !v.isEmpty then
+        for seg in v.splitOn "," do
+          let s := strTrim seg
+          if s.isEmpty then continue
+          match s.toNat? with
+          | some n =>
+            if n > 0 && n <= UInt32.size - 1 then
+              pgids := pgids.push (UInt32.ofNat n)
+            else
+              badPgids := true
+          | none => badPgids := true
+  if badPgids then return none
+  match pidOpt, startOpt, tokOpt with
+  | some pid, some st, some tok => some { pid, startTime := st, token := tok, cmd := cmdStr, pgids }
+  | _, _, _ => none
+
+def readLockdirOwner? (ownerFile : System.FilePath) : IO (Option LockdirOwner) := do
+  try
+    let raw ← IO.FS.readFile ownerFile
+    pure (parseLockdirOwner raw)
+  catch _ =>
+    pure none
+
+private def formatHolderDesc (pid : UInt32) (cmd : String) : String :=
+  if cmd.isEmpty then s!"{pid}" else s!"{pid} {cmd}"
+
+/-- Returns `true` ONLY when `owner.pid` is verified dead (ESRCH) or its process start time
+    was successfully probed and differs from `owner.startTime`, **AND** every recorded compiler
+    process group in `owner.pgids` is verified empty (`kill(-pgid, 0) == ESRCH`). Never returns
+    `true` on permission errors, failed probes, live matching owners, or surviving compiler groups. -/
+def isLockdirOwnerVerifiedDead (owner : LockdirOwner) : IO Bool := do
+  -- First verify every recorded compiler process group is empty (`ESRCH`).
+  for pg in owner.pgids do
+    let pgSt ← Ffi.pgidStatus pg
+    if pgSt != 0 then
+      return false
+  let st ← Ffi.pidStatus owner.pid
+  if st == 0 then
+    return true
+  if st == 2 then
+    return false
+  let probe ← Ffi.procStartTime owner.pid
+  if probe == "DEAD" then
+    let st2 ← Ffi.pidStatus owner.pid
+    return st2 == 0
+  if probe.startsWith "OK:" then
+    let curStart := strDrop probe 3
+    if curStart.isEmpty then return false
+    return curStart != owner.startTime
+  return false
+
+/-- Atomically remove `lockdir` ONLY IF its `owner` file currently carries `expectedToken`.
+    Uses atomic `owner -> .owner.claim.<id>` claim + token verification + rename-to-tombstone
+    so a stale reclaimer or late releaser can never remove a lockdir acquired by a newer owner. -/
+def removeLockdirIfTokenMatches (lockdir : System.FilePath) (expectedToken : String)
+    (isRelease : Bool := false) : IO Bool := do
+  let ownerPath := lockdir / "owner"
+  let mut observed? ← readLockdirOwner? ownerPath
+  if isRelease && observed?.isNone then
+    -- A concurrent reclaimer may have briefly claimed `owner` to inspect and restore it.
+    for _ in [0:20] do
+      if !(← lockdir.pathExists) then return false
+      IO.sleep 10
+      observed? ← readLockdirOwner? ownerPath
+      if observed?.isSome then break
+  match observed? with
+  | none => return false
+  | some o =>
+    if o.token != expectedToken then return false
+  let claimId ← nextLockToken
+  let claimPath := lockdir / s!".owner.claim.{claimId}"
+  let claimed ← try
+      IO.FS.rename ownerPath claimPath
+      pure true
+    catch _ =>
+      pure false
+  if !claimed then return false
+  let claimedOwner? ← readLockdirOwner? claimPath
+  match claimedOwner? with
+  | some co =>
+    if co.token != expectedToken then
+      -- Another owner replaced `lockdir` in the window before rename; restore immediately.
+      try IO.FS.rename claimPath ownerPath catch _ => pure ()
+      return false
+  | none =>
+    try IO.FS.rename claimPath ownerPath catch _ => pure ()
+    return false
+  let tomb : System.FilePath := System.FilePath.mk s!"{lockdir}.tombstone.{claimId}"
+  let moved ← try
+      IO.FS.rename lockdir tomb
+      pure true
+    catch _ =>
+      pure false
+  if moved then
+    try IO.FS.removeDirAll tomb catch _ => pure ()
+  return moved
+
+/-- Atomically create `lockdir` and publish its `owner` file (`pid`, `start_time`, `token`, `cmd`, `pgids`). -/
+def tryAcquireLockdirWithOwner (lockdir : System.FilePath) : IO (Option LockdirOwner) := do
+  let created ← try
+      IO.FS.createDir lockdir
+      pure true
+    catch _ =>
+      pure false
+  if !created then return none
+  let token ← nextLockToken
+  try
+    let pid ← Ffi.getPid
+    let stProbe ← Ffi.procStartTime pid
+    let nowMono ← Ffi.nowMs
+    let startTime :=
+      if stProbe.startsWith "OK:" then strDrop stProbe 3
+      else s!"mono-{nowMono}"
+    let cmd ← Ffi.procCmdline pid
+    let owner : LockdirOwner := { pid, startTime, token, cmd := strTake cmd 200, pgids := #[] }
+    let tmpPath := lockdir / s!".owner.tmp.{token}"
+    IO.FS.writeFile tmpPath (formatLockdirOwner owner)
+    IO.FS.rename tmpPath (lockdir / "owner")
+    return some owner
+  catch e =>
+    try IO.FS.removeDirAll lockdir catch _ => pure ()
+    throw e
+
+def tryAcquireLockdirOnce (lockdir : System.FilePath) : IO (Option String) := do
+  return (← tryAcquireLockdirWithOwner lockdir).map (·.token)
+
+private def emitLockWaitSummaryIfLong (waitedMs : UInt64) (holderInfo : String) : IO Unit := do
+  let reportSec ← resolveCompileLockReportSec
+  if waitedMs > UInt64.ofNat (reportSec * 1000) then
+    if !(← Progress.isJsonMode) then
+      let secs := waitedMs.toNat / 1000
+      if holderInfo.isEmpty then
+        IO.eprintln s!"waited {secs}s for compile locks"
+      else
+        IO.eprintln s!"waited {secs}s for compile locks (holder: {holderInfo})"
+
+/-- Acquire two ordered lockdirs (`pure-compile.lockdir`, `lean-build.lockdir`) under one shared
+    monotonic deadline, with race-safe stale-owner reclaim, cancellation cleanup, and progress heartbeats. -/
+def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
+    (act : IO α) (waitTimeoutSec? : Option Nat := none)
+    (cancelRef? : Option (IO.Ref Bool) := none)
+    (afterAcquireHook? : Option (IO Unit) := none) : IO α := do
+  if lockPaths.size != 2 then
+    throw <| IO.userError s!"withCompileLockdirsUsing requires exactly 2 lock paths, got {lockPaths.size}"
+  if ← isLockWaitCancelled cancelRef? then
+    throw <| IO.userError "compile lock wait cancelled"
+  for lp in lockPaths do
+    if (strTrim lp).isEmpty then
+      throw <| IO.userError "compiler lock path must be nonempty"
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
+  let ld0 := lockdirPathFor lockPaths[0]!
+  let ld1 := lockdirPathFor lockPaths[1]!
+  for ld in #[ld0, ld1] do
+    if let some par := ld.parent then
+      IO.FS.createDirAll par
+    assertNotDevShm "compiler lockdir" ld
+  let waitSec ← resolveCompileLockWaitSec waitTimeoutSec?
+  let startMs ← Ffi.nowMs
+  let deadlineMs := startMs + UInt64.ofNat (waitSec * 1000)
+  let holderRef ← IO.mkRef ""
+  let acquireOne (ld : System.FilePath) (onCancelOrFail : IO Unit) : IO LockdirOwner := do
+    -- Fast uncontended try (plus one stale-reclaim try if verified dead)
+    if let some own ← tryAcquireLockdirWithOwner ld then
+      return own
+    if let some owner ← readLockdirOwner? (ld / "owner") then
+      holderRef.set (formatHolderDesc owner.pid owner.cmd)
+      if ← isLockdirOwnerVerifiedDead owner then
+        let _ ← removeLockdirIfTokenMatches ld owner.token false
+        if let some own ← tryAcquireLockdirWithOwner ld then
+          return own
+    if waitSec == 0 then
+      onCancelOrFail
+      let h ← holderRef.get
+      let hNote := if h.isEmpty then "" else s!"; holder: {h}"
+      throw <| mkLockTimeoutError s!"lockdir {ld}{hNote}"
+    let phase ← Progress.currentPhaseOr "compile"
+    let initHolder ← holderRef.get
+    let waitRes ← Progress.withSubprocessHeartbeat phase "flock" initHolder
+      (fun r => match r with
+        | .ok _ => 0
+        | .error e => if isLockTimeoutError e then 75 else 1) do
+      let mut sleepMs : Nat := 200
+      let mut res : Option (Except IO.Error LockdirOwner) := none
+      while res.isNone do
+        if ← isLockWaitCancelled cancelRef? then
+          res := some (.error (IO.userError "compile lock wait cancelled"))
+          break
+        if let some own ← tryAcquireLockdirWithOwner ld then
+          res := some (.ok own)
+          break
+        if let some owner ← readLockdirOwner? (ld / "owner") then
+          holderRef.set (formatHolderDesc owner.pid owner.cmd)
+          if ← isLockdirOwnerVerifiedDead owner then
+            let _ ← removeLockdirIfTokenMatches ld owner.token false
+            if let some own ← tryAcquireLockdirWithOwner ld then
+              res := some (.ok own)
+              break
+        let now ← Ffi.nowMs
+        if now >= deadlineMs then
+          let h ← holderRef.get
+          let hNote := if h.isEmpty then "" else s!"; holder: {h}"
+          res := some (.error (mkLockTimeoutError s!"lockdir {ld}{hNote}"))
+          break
+        let remMs := (deadlineMs - now).toNat
+        let stepMs := Nat.min sleepMs remMs
+        let mut slept : Nat := 0
+        while slept < stepMs do
+          if ← isLockWaitCancelled cancelRef? then
+            res := some (.error (IO.userError "compile lock wait cancelled"))
+            break
+          let chunk := Nat.min 100 (stepMs - slept)
+          IO.sleep (UInt32.ofNat chunk)
+          slept := slept + chunk
+        sleepMs := Nat.min 1000 (sleepMs + 100)
+      pure (res.getD (.error (mkLockTimeoutError s!"lockdir {ld}")))
+    match waitRes with
+    | .ok own => return own
+    | .error e =>
+      onCancelOrFail
+      throw e
+
+  let own0 ← acquireOne ld0 (pure ())
+  let own1 ← acquireOne ld1 (do let _ ← removeLockdirIfTokenMatches ld0 own0.token true)
+  let waitedMs := (← Ffi.nowMs) - startMs
+  emitLockWaitSummaryIfLong waitedMs (← holderRef.get)
+  let releaseBoth : IO Unit := do
+    let _ ← try removeLockdirIfTokenMatches ld1 own1.token true catch _ => pure false
+    let _ ← try removeLockdirIfTokenMatches ld0 own0.token true catch _ => pure false
+  if let some hook := afterAcquireHook? then
+    try
+      hook
+    catch e =>
+      releaseBoth
+      throw e
+  if ← isLockWaitCancelled cancelRef? then
+    releaseBoth
+    throw <| IO.userError "compile lock wait cancelled"
+  let regHandle ← try
+      Ffi.lockdirHoldRegister ld0.toString ld1.toString own0.pid own0.startTime own0.token own1.token own0.cmd
+    catch e =>
+      releaseBoth
+      throw <| IO.userError s!"compile lockdir registration failed: {e}"
+  let releaseAll : IO Unit := do
+    let retained ← if regHandle != 0 then Ffi.lockdirHoldIsRetained regHandle else pure false
+    if retained then
+      IO.eprintln s!"lakeport: retaining compile lockdirs ({ld0}, {ld1}) after undrained compiler process group; other builds stay blocked until this lakeport process exits. To recover: check for leftover compiler processes (e.g. emcc, clang, wasm-ld, lean), let them finish or stop them, then restart this command. Restarting alone does not prove the leftover writers have finished."
+    else
+      if regHandle != 0 then
+        try Ffi.lockdirHoldUnregister regHandle catch _ => pure ()
+      releaseBoth
+  try
+    let r ← act
+    releaseAll
+    pure r
+  catch e =>
+    releaseAll
+    throw e
+
+/-- POSIX `/bin/sh` wrapper enforcing a single acquisition deadline across both locks,
+    reporting waits > 10s with holder info when readable, exiting 75 with
+    `blocked: compile lock timeout` on timeout, and falling back to race-safe lockdirs
+    with verified stale-owner reclaim when `flock` is unavailable. -/
+def lockedArgvWrapperSh : String := String.intercalate "\n" [
+  "L0=\"$1\"; L1=\"$2\"; WAIT_DEF=\"$3\"; EXEC_T=\"$4\"; shift 4",
+  "WAIT_S=\"${LAKEPORT_COMPILE_LOCK_WAIT_SEC:-$WAIT_DEF}\"",
+  "REPORT_S=\"${LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC:-10}\"",
+  "lp_now_ms() {",
+  "  if command -v python3 >/dev/null 2>&1; then",
+  "    python3 -c 'import time; print(int(time.monotonic() * 1000))'",
+  "  else",
+  "    printf '%s000\\n' \"$(date +%s)\"",
+  "  fi",
+  "}",
+  "lp_flock_holder_info() {",
+  "  if [ -r /proc/locks ] && command -v python3 >/dev/null 2>&1; then",
+  "    python3 - \"$1\" \"$2\" <<'PYH' 2>/dev/null || true",
+  "import os, sys",
+  "targets = set()",
+  "for p in sys.argv[1:]:",
+  "    try:",
+  "        st = os.stat(p)",
+  "        targets.add(f\"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}\")",
+  "    except OSError:",
+  "        pass",
+  "if not targets: sys.exit(0)",
+  "try:",
+  "    with open('/proc/locks', 'r', encoding='utf-8', errors='replace') as f:",
+  "        for line in f:",
+  "            if 'FLOCK' not in line: continue",
+  "            parts = line.split()",
+  "            if len(parts) < 6 or parts[5] not in targets: continue",
+  "            pid = parts[4]",
+  "            cmd = ''",
+  "            try:",
+  "                raw = open(f'/proc/{pid}/cmdline', 'rb').read().rstrip(b'\\x00')",
+  "                cmd = raw.replace(b'\\x00', b' ').decode('utf-8', 'replace').strip()[:200]",
+  "            except OSError: pass",
+  "            print(f'{pid} {cmd}'.strip())",
+  "            sys.exit(0)",
+  "except OSError: pass",
+  "PYH",
+  "  fi",
+  "}",
+  "START_MS=\"$(lp_now_ms)\"",
+  "DEADLINE_MS=$((START_MS + WAIT_S * 1000))",
+  "HOLDER=\"\"",
+  "USE_FLOCK=0",
+  "if [ \"${LAKEPORT_COMPILE_LOCK_BACKEND:-}\" != \"lockdir\" ] && [ -x /usr/bin/flock ]; then USE_FLOCK=1; fi",
+  "if [ \"$USE_FLOCK\" -eq 1 ]; then",
+  "  mkdir -p \"$(dirname \"$L0\")\" \"$(dirname \"$L1\")\"",
+  "  exec 9>\"$L0\" || exit 1",
+  "  rc=0",
+  "  if ! /usr/bin/flock -n -E 75 9 2>/dev/null; then",
+  "    HOLDER=\"$(lp_flock_holder_info \"$L0\" \"$L1\")\"",
+  "    if [ \"$WAIT_S\" -le 0 ]; then rc=75; else /usr/bin/flock -w \"$WAIT_S\" -E 75 9 || rc=$?; fi",
+  "  fi",
+  "  if [ \"$rc\" -ne 0 ]; then",
+  "    exec 9>&-",
+  "    if [ \"$rc\" -eq 75 ]; then",
+  "      WAITED_S=$(( ($(lp_now_ms) - START_MS) / 1000 ))",
+  "      echo \"blocked: compile lock timeout after ${WAITED_S}s ($L0${HOLDER:+; holder: $HOLDER})\" >&2",
+  "    fi",
+  "    exit \"$rc\"",
+  "  fi",
+  "  exec 8>\"$L1\" || { exec 9>&-; exit 1; }",
+  "  rc=0",
+  "  if ! /usr/bin/flock -n -E 75 8 2>/dev/null; then",
+  "    if [ -z \"$HOLDER\" ]; then HOLDER=\"$(lp_flock_holder_info \"$L1\" \"$L0\")\"; fi",
+  "    NOW_MS=\"$(lp_now_ms)\"; REM_MS=$((DEADLINE_MS - NOW_MS))",
+  "    if [ \"$REM_MS\" -le 0 ]; then",
+  "      rc=75",
+  "    else",
+  "      REM_ARG=\"$(python3 -c \"print(f'{max(0.001, $REM_MS / 1000.0):.3f}')\" 2>/dev/null || echo $(( (REM_MS + 999) / 1000 )))\"",
+  "      /usr/bin/flock -w \"$REM_ARG\" -E 75 8 || rc=$?",
+  "    fi",
+  "  fi",
+  "  if [ \"$rc\" -ne 0 ]; then",
+  "    exec 8>&-; exec 9>&-",
+  "    if [ \"$rc\" -eq 75 ]; then",
+  "      WAITED_S=$(( ($(lp_now_ms) - START_MS) / 1000 ))",
+  "      echo \"blocked: compile lock timeout after ${WAITED_S}s ($L1${HOLDER:+; holder: $HOLDER})\" >&2",
+  "    fi",
+  "    exit \"$rc\"",
+  "  fi",
+  "  WAITED_MS=$(( $(lp_now_ms) - START_MS ))",
+  "  if [ \"$WAITED_MS\" -gt $((REPORT_S * 1000)) ]; then",
+  "    WAITED_S=$((WAITED_MS / 1000))",
+  "    if [ -n \"$HOLDER\" ]; then echo \"waited ${WAITED_S}s for compile locks (holder: $HOLDER)\" >&2; else echo \"waited ${WAITED_S}s for compile locks\" >&2; fi",
+  "  fi",
+  "  exec /usr/bin/timeout --kill-after=5 \"$EXEC_T\" \"$@\"",
+  "else",
+  "  case \"$L0\" in *.lock) LD0=\"${L0%.lock}.lockdir\" ;; *) LD0=\"${L0}.lockdir\" ;; esac",
+  "  case \"$L1\" in *.lock) LD1=\"${L1%.lock}.lockdir\" ;; *) LD1=\"${L1}.lockdir\" ;; esac",
+  "  mkdir -p \"$(dirname \"$LD0\")\" \"$(dirname \"$LD1\")\"",
+  "  lp_proc_start_time() {",
+  "    _p_pid=\"$1\"",
+  "    if [ -r \"/proc/$_p_pid/stat\" ]; then",
+  "      awk -F') ' '{split($2, a, \" \"); print \"OK:\" a[20]}' \"/proc/$_p_pid/stat\" 2>/dev/null || printf 'UNKNOWN\\n'",
+  "    elif [ -d /proc ]; then",
+  "      if [ ! -e \"/proc/$_p_pid\" ]; then printf 'DEAD\\n'; else printf 'UNKNOWN\\n'; fi",
+  "    else",
+  "      _p_ls=\"$(ps -o lstart= -p \"$_p_pid\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)\"",
+  "      if [ -n \"$_p_ls\" ]; then printf 'OK:%s\\n' \"$_p_ls\"; else printf 'UNKNOWN\\n'; fi",
+  "    fi",
+  "  }",
+  "  lp_owner_is_verified_dead() {",
+  "    _d_pid=\"$1\"; _d_start=\"$2\"; _d_pgids=\"${3:-}\"",
+  "    case \"$_d_pid\" in ''|*[!0-9]*) return 1 ;; esac",
+  "    [ \"$_d_pid\" -gt 0 ] && [ -n \"$_d_start\" ] || return 1",
+  "    if [ -n \"$_d_pgids\" ]; then",
+  "      if command -v python3 >/dev/null 2>&1; then",
+  "        _d_pgst=\"$(python3 - \"$_d_pgids\" <<'PYPG' 2>/dev/null || echo UNKNOWN",
+  "import errno, os, sys",
+  "for seg in sys.argv[1].split(','):",
+  "    s = seg.strip()",
+  "    if not s: continue",
+  "    try:",
+  "        pg = int(s)",
+  "        if pg <= 0: print('UNKNOWN'); sys.exit(0)",
+  "        os.kill(-pg, 0); print('ALIVE'); sys.exit(0)",
+  "    except ProcessLookupError: continue",
+  "    except PermissionError: print('UNKNOWN'); sys.exit(0)",
+  "    except ValueError: print('UNKNOWN'); sys.exit(0)",
+  "    except OSError as e:",
+  "        if e.errno == errno.ESRCH: continue",
+  "        print('UNKNOWN'); sys.exit(0)",
+  "print('DEAD')",
+  "PYPG",
+  ")\"",
+  "        if [ \"$_d_pgst\" != \"DEAD\" ]; then return 1; fi",
+  "      else",
+  "        return 1",
+  "      fi",
+  "    fi",
+  "    if command -v python3 >/dev/null 2>&1; then",
+  "      _d_pst=\"$(python3 - \"$_d_pid\" <<'PYP' 2>/dev/null || echo UNKNOWN",
+  "import errno, os, sys",
+  "pid = int(sys.argv[1])",
+  "try:",
+  "    os.kill(pid, 0); print('ALIVE')",
+  "except ProcessLookupError: print('DEAD')",
+  "except PermissionError: print('UNKNOWN')",
+  "except OSError as e: print('DEAD' if e.errno == errno.ESRCH else 'UNKNOWN')",
+  "PYP",
+  ")\"",
+  "      if [ \"$_d_pst\" = \"DEAD\" ]; then return 0; fi",
+  "      if [ \"$_d_pst\" != \"ALIVE\" ]; then return 1; fi",
+  "    else",
+  "      _d_kerr=\"$(kill -0 \"$_d_pid\" 2>&1 || true)\"",
+  "      if [ -n \"$_d_kerr\" ]; then",
+  "        case \"$_d_kerr\" in *[Nn]o\\ such\\ process*|*ESRCH*) return 0 ;; *) return 1 ;; esac",
+  "      fi",
+  "    fi",
+  "    _d_cur=\"$(lp_proc_start_time \"$_d_pid\")\"",
+  "    if [ \"$_d_cur\" = \"DEAD\" ]; then return 0; fi",
+  "    case \"$_d_cur\" in",
+  "      OK:*) _d_val=\"${_d_cur#OK:}\"; [ -n \"$_d_val\" ] && [ \"$_d_val\" != \"$_d_start\" ] && return 0 ;;",
+  "    esac",
+  "    return 1",
+  "  }",
+  "  lp_read_field() { sed -n \"s/^${2}=//p\" \"$1\" 2>/dev/null | head -n 1 || true; }",
+  "  LP_SEQ=0",
+  "  rel_ld() {",
+  "    _r_ld=\"$1\"; _r_tok=\"$2\"; _r_is_rel=\"${3:-0}\"; _r_of=\"$_r_ld/owner\"; _r_att=0",
+  "    if [ \"$_r_is_rel\" = \"1\" ]; then",
+  "      while [ ! -f \"$_r_of\" ] && [ -d \"$_r_ld\" ] && [ \"$_r_att\" -lt 20 ]; do sleep 0.01; _r_att=$((_r_att + 1)); done",
+  "    fi",
+  "    [ -f \"$_r_of\" ] || return 1",
+  "    _r_cur=\"$(lp_read_field \"$_r_of\" token)\"",
+  "    [ \"$_r_cur\" = \"$_r_tok\" ] || return 1",
+  "    LP_SEQ=$((LP_SEQ + 1)); _r_cid=\"$$-$(lp_now_ms)-$LP_SEQ\"",
+  "    _r_cf=\"$_r_ld/.owner.claim.$_r_cid\"",
+  "    mv \"$_r_of\" \"$_r_cf\" 2>/dev/null || return 1",
+  "    _r_ctok=\"$(lp_read_field \"$_r_cf\" token)\"",
+  "    if [ \"$_r_ctok\" != \"$_r_tok\" ]; then mv \"$_r_cf\" \"$_r_of\" 2>/dev/null || true; return 1; fi",
+  "    _r_tb=\"${_r_ld}.tombstone.$_r_cid\"",
+  "    if mv \"$_r_ld\" \"$_r_tb\" 2>/dev/null; then rm -rf \"$_r_tb\" 2>/dev/null || true; return 0; fi",
+  "    return 1",
+  "  }",
+  "  MY_ST_RAW=\"$(lp_proc_start_time \"$$\")\"",
+  "  case \"$MY_ST_RAW\" in OK:*) MY_ST=\"${MY_ST_RAW#OK:}\" ;; *) MY_ST=\"mono-$START_MS\" ;; esac",
+  "  [ -n \"$MY_ST\" ] || MY_ST=\"mono-$START_MS\"",
+  "  MY_CMD=\"$(printf '%s' \"${1:-cmd}\" | tr '\\n\\r' '  ' | cut -c1-200)\"",
+  "  TOK0=\"$$-$START_MS-0\"; TOK1=\"$$-$START_MS-1\"",
+  "  HELD0=0; HELD1=0",
+  "  try_acq_once() {",
+  "    _t_ld=\"$1\"; _t_tok=\"$2\"",
+  "    mkdir \"$_t_ld\" 2>/dev/null || return 1",
+  "    if printf 'pid=%s\\nstart_time=%s\\ntoken=%s\\ncmd=%s\\n' \"$$\" \"$MY_ST\" \"$_t_tok\" \"$MY_CMD\" > \"$_t_ld/.owner.tmp.$_t_tok\" 2>/dev/null && mv \"$_t_ld/.owner.tmp.$_t_tok\" \"$_t_ld/owner\" 2>/dev/null; then return 0; fi",
+  "    rm -rf \"$_t_ld\" 2>/dev/null || true; return 1",
+  "  }",
+  "  cleanup_lds() {",
+  "    if [ \"$HELD1\" -eq 1 ]; then rel_ld \"$LD1\" \"$TOK1\" 1 || true; HELD1=0; fi",
+  "    if [ \"$HELD0\" -eq 1 ]; then rel_ld \"$LD0\" \"$TOK0\" 1 || true; HELD0=0; fi",
+  "  }",
+  "  trap cleanup_lds EXIT INT TERM",
+  "  acq_ld() {",
+  "    _a_ld=\"$1\"; _a_tok=\"$2\"; _a_slp=200",
+  "    while true; do",
+  "      if try_acq_once \"$_a_ld\" \"$_a_tok\"; then return 0; fi",
+  "      if [ -f \"$_a_ld/owner\" ]; then",
+  "        _a_opid=\"$(lp_read_field \"$_a_ld/owner\" pid)\"",
+  "        _a_ostart=\"$(lp_read_field \"$_a_ld/owner\" start_time)\"",
+  "        _a_otok=\"$(lp_read_field \"$_a_ld/owner\" token)\"",
+  "        _a_ocmd=\"$(lp_read_field \"$_a_ld/owner\" cmd)\"",
+  "        _a_opgids=\"$(lp_read_field \"$_a_ld/owner\" pgids)\"",
+  "        if [ -n \"$_a_opid\" ]; then HOLDER=\"${_a_opid}${_a_ocmd:+ $_a_ocmd}\"; fi",
+  "        if [ -n \"$_a_opid\" ] && [ -n \"$_a_ostart\" ] && [ -n \"$_a_otok\" ] && lp_owner_is_verified_dead \"$_a_opid\" \"$_a_ostart\" \"$_a_opgids\"; then",
+  "          if rel_ld \"$_a_ld\" \"$_a_otok\" 0; then",
+  "            if try_acq_once \"$_a_ld\" \"$_a_tok\"; then return 0; fi",
+  "          fi",
+  "        fi",
+  "      fi",
+  "      _a_now=\"$(lp_now_ms)\"; _a_rem=$((DEADLINE_MS - _a_now))",
+  "      if [ \"$_a_rem\" -le 0 ]; then",
+  "        _a_waited=$(( (_a_now - START_MS) / 1000 ))",
+  "        echo \"blocked: compile lock timeout after ${_a_waited}s ($_a_ld${HOLDER:+; holder: $HOLDER})\" >&2",
+  "        return 75",
+  "      fi",
+  "      _a_step=\"$_a_slp\"; if [ \"$_a_rem\" -lt \"$_a_step\" ]; then _a_step=\"$_a_rem\"; fi",
+  "      _a_slp_s=\"$(python3 -c \"print(f'{$_a_step / 1000.0:.3f}')\" 2>/dev/null || echo 0.2)\"",
+  "      sleep \"$_a_slp_s\"",
+  "      if [ \"$_a_slp\" -lt 1000 ]; then _a_slp=$((_a_slp + 100)); fi",
+  "    done",
+  "  }",
+  "  acq_ld \"$LD0\" \"$TOK0\" || exit $?",
+  "  HELD0=1",
+  "  acq_ld \"$LD1\" \"$TOK1\" || { rc=$?; cleanup_lds; trap - EXIT INT TERM; exit \"$rc\"; }",
+  "  HELD1=1",
+  "  WAITED_MS=$(( $(lp_now_ms) - START_MS ))",
+  "  if [ \"$WAITED_MS\" -gt $((REPORT_S * 1000)) ]; then",
+  "    WAITED_S=$((WAITED_MS / 1000))",
+  "    if [ -n \"$HOLDER\" ]; then echo \"waited ${WAITED_S}s for compile locks (holder: $HOLDER)\" >&2; else echo \"waited ${WAITED_S}s for compile locks\" >&2; fi",
+  "  fi",
+  "  rc=0; /usr/bin/timeout --kill-after=5 \"$EXEC_T\" \"$@\" || rc=$?",
+  "  cleanup_lds; trap - EXIT INT TERM",
+  "  exit \"$rc\"",
+  "fi"
+]
+
+def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900)
+    (waitTimeoutSec : Nat := defaultCompileLockWaitSec) : String × Array String :=
+  ("/bin/sh", #["-eu", "-c", lockedArgvWrapperSh, "_",
+    locks[0]!, locks[1]!, toString waitTimeoutSec, toString timeoutSec, cmd] ++ args)
+
+private def lookupFlockHolder (lockPaths : Array String) : IO String := do
+  for lp in lockPaths do
+    let info ← Ffi.flockHolderInfo lp
+    if !info.isEmpty then return info
+  return ""
+
+/-- Acquire two ordered coordination lock files (`pure-compile.lock` then `lean-build.lock`)
+    under one shared bounded acquisition deadline (`LAKEPORT_COMPILE_LOCK_WAIT_SEC`, default 900s),
+    pollable so `Progress` heartbeats (`subprocess: "flock"`) are emitted during wait and
+    cancellation leaves no orphan holder child and no retained first lock. Falls back to
+    race-safe lockdirs (`pure-compile.lockdir` -> `lean-build.lockdir`) when `flock` is unavailable. -/
+def withCompileLocksUsing {α : Type} (lockPaths : Array String)
+    (flockBin : System.FilePath := "/usr/bin/flock")
+    (timeoutBin : System.FilePath := "/usr/bin/timeout")
+    (act : IO α) (timeoutSec : Nat := 7200)
+    (waitTimeoutSec? : Option Nat := none)
+    (forceLockdir : Bool := false)
+    (cancelRef? : Option (IO.Ref Bool) := none)
+    (afterAcquireHook? : Option (IO Unit) := none) : IO α := do
+  if lockPaths.size != 2 then
+    throw <| IO.userError s!"withCompileLocksUsing requires exactly 2 lock paths, got {lockPaths.size}"
+  if timeoutSec == 0 then
+    throw <| IO.userError "compiler lock lifetime must be positive"
+  if ← isLockWaitCancelled cancelRef? then
+    throw <| IO.userError "compile lock wait cancelled"
+  for lp in lockPaths do
+    if (strTrim lp).isEmpty then
+      throw <| IO.userError "compiler lock path must be nonempty"
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
+  let preferLd ← preferLockdirBackend
+  let hasFlock ← flockBin.pathExists
+  -- Keep darwin (macOS), Windows, and forced-lockdir on lockdirs so lock identity matches build.sh.
+  if forceLockdir || preferLd || System.Platform.isOSX || System.Platform.isWindows || !hasFlock then
+    return ← withCompileLockdirsUsing lockPaths act waitTimeoutSec? cancelRef? afterAcquireHook?
+  let hasTimeout ← timeoutBin.pathExists
+  if !hasTimeout then
+    throw <| IO.userError s!"compiler coordination requires timeout ({timeoutBin})"
+  for lp in lockPaths do
+    if let some par := (System.FilePath.mk lp).parent then
+      IO.FS.createDirAll par
+    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
+  let waitSec ← resolveCompileLockWaitSec waitTimeoutSec?
+  let startMs ← Ffi.nowMs
+  let deadlineMs := startMs + UInt64.ofNat (waitSec * 1000)
+  let holderRef ← IO.mkRef ""
+
+  -- Linux default path: acquire flock(2) in-process via FFI so surviving synchronous holders
+  -- (`timeout`, then the toolchain driver) keep the locked open file descriptions held under
+  -- a CLI/dev-server SIGKILL. Custom non-standard flockBin paths retain the helper path for tests.
+  if flockBin.toString == "/usr/bin/flock" then
+    let handle ← Ffi.flockOpenPair lockPaths[0]! lockPaths[1]!
+    let closePair : IO Unit := Ffi.flockClosePair handle
+    let acquireFd (which : UInt8) (lockLabel : String) : IO Unit := do
+      let fast ← Ffi.flockTryLock handle which
+      if fast == 1 then return ()
+      if fast == 2 then
+        closePair
+        throw <| IO.userError s!"compile lock flock(2) error on {lockLabel}"
+      let h0 ← lookupFlockHolder lockPaths
+      if !h0.isEmpty then holderRef.set h0
+      if waitSec == 0 then
+        closePair
+        let hFinal ← holderRef.get
+        let hNote := if hFinal.isEmpty then "" else s!"; holder: {hFinal}"
+        throw <| mkLockTimeoutError s!"{lockLabel}{hNote}"
+      let phase ← Progress.currentPhaseOr "compile"
+      let waitOutcome ← Progress.withSubprocessHeartbeat phase "flock" (← holderRef.get)
+        (fun r => match r with
+          | .ok _ => 0
+          | .error e => if isLockTimeoutError e then 75 else 1) do
+        let mut res : Option (Except IO.Error Unit) := none
+        let mut sleepMs : Nat := 5
+        while res.isNone do
+          if ← isLockWaitCancelled cancelRef? then
+            res := some (.error (IO.userError "compile lock wait cancelled"))
+            break
+          let st ← Ffi.flockTryLock handle which
+          if st == 1 then
+            res := some (.ok ())
+            break
+          if st == 2 then
+            res := some (.error (IO.userError s!"compile lock flock(2) error on {lockLabel}"))
+            break
+          if (← holderRef.get).isEmpty then
+            let h ← lookupFlockHolder lockPaths
+            if !h.isEmpty then holderRef.set h
+          let now ← Ffi.nowMs
+          if now >= deadlineMs then
+            let h ← lookupFlockHolder lockPaths
+            if !h.isEmpty then holderRef.set h
+            let hFinal ← holderRef.get
+            let hNote := if hFinal.isEmpty then "" else s!"; holder: {hFinal}"
+            res := some (.error (mkLockTimeoutError s!"{lockLabel}{hNote}"))
+            break
+          let remMs := (deadlineMs - now).toNat
+          let stepMs := Nat.min sleepMs remMs
+          if stepMs > 0 then
+            IO.sleep (UInt32.ofNat stepMs)
+          sleepMs := Nat.min 15 (sleepMs + 5)
+        pure (res.getD (.error (mkLockTimeoutError lockLabel)))
+      match waitOutcome with
+      | .ok () => pure ()
+      | .error e =>
+        closePair
+        throw e
+
+    try
+      acquireFd 0 lockPaths[0]!
+      acquireFd 1 lockPaths[1]!
+    catch e =>
+      closePair
+      throw e
+
+    let waitedMs := (← Ffi.nowMs) - startMs
+    emitLockWaitSummaryIfLong waitedMs (← holderRef.get)
+    if let some hook := afterAcquireHook? then
+      try
+        hook
+      catch e =>
+        closePair
+        throw e
+    if ← isLockWaitCancelled cancelRef? then
+      closePair
+      throw <| IO.userError "compile lock wait cancelled"
+    let releaseFlock : IO Unit := do
+      let retained ← Ffi.flockHoldIsRetained handle
+      if retained then
+        IO.eprintln s!"lakeport: retaining compile flock FDs ({lockPaths[0]!}, {lockPaths[1]!}) after undrained compiler process group; other builds stay blocked until this lakeport process exits. To recover: check for leftover compiler processes (e.g. emcc, clang, wasm-ld, lean), let them finish or stop them, then restart this command. Restarting alone does not prove the leftover writers have finished."
+      else
+        closePair
+    try
+      let r ← act
+      releaseFlock
+      return r
+    catch e =>
+      releaseFlock
+      throw e
+
+  let handle ← Ffi.lockHolderSpawn flockBin.toString timeoutBin.toString
+    lockPaths[0]! lockPaths[1]! waitSec.toUInt32 timeoutSec.toUInt32
+  let killHolder : IO Unit := Ffi.lockHolderKill handle
+  let releaseHolder : IO Unit := Ffi.lockHolderRelease handle
+
+  let initialStatus ← Ffi.lockHolderPoll handle 20
+  match initialStatus with
+  | 1 => pure ()
+  | 2 =>
+    let h ← lookupFlockHolder lockPaths
+    killHolder
+    let hNote := if h.isEmpty then "" else s!"; holder: {h}"
+    throw <| mkLockTimeoutError s!"{lockPaths[0]!} / {lockPaths[1]!}{hNote}"
+  | 3 =>
+    killHolder
+    throw <| IO.userError s!"compile locks busy or holder failed: {lockPaths}"
+  | _ =>
+    let h0 ← lookupFlockHolder lockPaths
+    if !h0.isEmpty then holderRef.set h0
+    let phase ← Progress.currentPhaseOr "compile"
+    let waitOutcome ← Progress.withSubprocessHeartbeat phase "flock" h0
+      (fun r => match r with
+        | .ok _ => 0
+        | .error e => if isLockTimeoutError e then 75 else 1) do
+      let mut res : Option (Except IO.Error Unit) := none
+      while res.isNone do
+        if ← isLockWaitCancelled cancelRef? then
+          killHolder
+          res := some (.error (IO.userError "compile lock wait cancelled"))
+          break
+        let st ← Ffi.lockHolderPoll handle 50
+        if st == 1 then
+          res := some (.ok ())
+          break
+        if st == 2 then
+          let h ← lookupFlockHolder lockPaths
+          if !h.isEmpty then holderRef.set h
+          killHolder
+          let hFinal ← holderRef.get
+          let hNote := if hFinal.isEmpty then "" else s!"; holder: {hFinal}"
+          res := some (.error (mkLockTimeoutError s!"{lockPaths[0]!} / {lockPaths[1]!}{hNote}"))
+          break
+        if st == 3 then
+          killHolder
+          res := some (.error (IO.userError s!"compile locks busy or holder failed: {lockPaths}"))
+          break
+        if (← holderRef.get).isEmpty then
+          let h ← lookupFlockHolder lockPaths
+          if !h.isEmpty then holderRef.set h
+        let now ← Ffi.nowMs
+        if now >= deadlineMs && (waitSec == 0 || now >= deadlineMs + 50) then
+          let h ← lookupFlockHolder lockPaths
+          if !h.isEmpty then holderRef.set h
+          killHolder
+          let hFinal ← holderRef.get
+          let hNote := if hFinal.isEmpty then "" else s!"; holder: {hFinal}"
+          res := some (.error (mkLockTimeoutError s!"{lockPaths[0]!} / {lockPaths[1]!}{hNote}"))
+          break
+      pure (res.getD (.error (mkLockTimeoutError s!"{lockPaths[0]!} / {lockPaths[1]!}")))
+    match waitOutcome with
+    | .ok () => pure ()
+    | .error e => throw e
+
+  let waitedMs := (← Ffi.nowMs) - startMs
+  emitLockWaitSummaryIfLong waitedMs (← holderRef.get)
+  if let some hook := afterAcquireHook? then
+    try
+      hook
+    catch e =>
+      releaseHolder
+      throw e
+  if ← isLockWaitCancelled cancelRef? then
+    releaseHolder
+    throw <| IO.userError "compile lock wait cancelled"
+  try
+    let r ← act
+    releaseHolder
+    pure r
+  catch e =>
+    releaseHolder
+    throw e
+
+/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
+    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
+    critical section. Never call a locked runner (`runEm`/`runLean`) from inside `act`: that would
+    self-deadlock. -/
+def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
+  withCompileLocksUsing locks "/usr/bin/flock" "/usr/bin/timeout" act timeoutSec
+
+/-- Like `withCompileLocks`, converting lock-wait timeouts into `Except.error (.lockTimeout _)`. -/
+def withCompileLocksExcept {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO (Except CliError α) := do
+  try
+    return .ok (← withCompileLocks act timeoutSec)
+  catch e =>
+    if isLockTimeoutError e then
+      return .error (.lockTimeout e.toString)
+    throw e
 
 /-- Map a canonical `.lock` file path to its sibling mkdir lockdir (e.g. `pure-compile.lock` -> `pure-compile.lockdir`). -/
 def lockDirPathFor (lockPath : String) : System.FilePath :=
@@ -939,6 +1833,18 @@ def runWithTimeout (cmd : String) (args : Array String) (timeoutSec : Nat)
   let res ← IO.Process.output { cmd, args, cwd, env }
   return (res, #[cmd] ++ args)
 
+/-- Run `cmd args` with a wall-clock limit as a cancellable process group: GNU `timeout
+    --kill-after=5` where available (Linux), else the portable `runWithTimeout` (macOS, Windows). -/
+def runTimedCancellable (cmd : String) (args : Array String) (timeoutSec : Nat)
+    (cwd : Option System.FilePath := none)
+    (env : Array (String × Option String) := #[]) : IO IO.Process.Output := do
+  if ← (System.FilePath.mk "/usr/bin/timeout").pathExists then
+    runCancellableProcess "/usr/bin/timeout" (#["--kill-after=5", toString timeoutSec, cmd] ++ args)
+      (cwd := cwd) (env := env) (timeoutSec := timeoutSec + 15)
+  else
+    let (res, _) ← runWithTimeout cmd args timeoutSec cwd env
+    pure res
+
 /-- Snapshot active Lean toolchain binaries for before/after mutation detection.
     On Linux x64 checks the pinned `toolchainPins` table; on other hosts (e.g. macOS)
     hashes `leanBin` and `libleanshared.dylib` (if present). -/
@@ -963,95 +1869,19 @@ structure RunLeanResult where
   argv : Array String
   deriving Repr
 
-/-- Acquire two ordered coordination lock files via `flock` + `timeout` on Linux, or portable
-    ordered `mkdir` lock directories (`pure-compile.lockdir` -> `lean-build.lockdir`) when
-    `flock` is unavailable. Ensures locks are released on every path. -/
-def withCompileLocksUsing {α : Type} (lockPaths : Array String)
-    (flockBin : System.FilePath := "/usr/bin/flock")
-    (timeoutBin : System.FilePath := "/usr/bin/timeout")
-    (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
-  if lockPaths.size != 2 then
-    throw <| IO.userError s!"withCompileLocksUsing requires exactly 2 lock paths, got {lockPaths.size}"
-  if timeoutSec == 0 then
-    throw <| IO.userError "compiler lock lifetime must be positive"
-  for lp in lockPaths do
-    if (strTrim lp).isEmpty then
-      throw <| IO.userError "compiler lock path must be nonempty"
-    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
-  let hasFlock ← flockBin.pathExists
-  let hasTimeout ← timeoutBin.pathExists
-  if !hasFlock || !hasTimeout then
-    -- Portable mkdir-based lockdirs when flock/timeout are not installed (e.g. macOS).
-    return ← withMkdirCompileLocks lockPaths act
-  for lp in lockPaths do
-    if let some par := (System.FilePath.mk lp).parent then
-      IO.FS.createDirAll par
-    assertNotDevShm "compiler lock" (System.FilePath.mk lp)
-  let child ← IO.Process.spawn {
-    cmd := flockBin.toString
-    args := #["-n", lockPaths[0]!, flockBin.toString, "-n", lockPaths[1]!, timeoutBin.toString, toString timeoutSec,
-              "/bin/sh", "-c", "echo LAKEPORT_LOCKS_HELD; read _lakeport_release || true"]
-    stdin := .piped
-    stdout := .piped
-    stderr := .inherit
-  }
-  let killAndWait : IO Unit := do
-    try child.kill catch _ => pure ()
-    let _ ← try child.wait catch _ => pure 0
-  let line ←
-    try
-      child.stdout.getLine
-    catch e =>
-      killAndWait
-      throw e
-  if strTrim line != "LAKEPORT_LOCKS_HELD" then
-    killAndWait
-    throw <| IO.userError s!"compile locks busy or holder failed: {lockPaths}"
-  let release : IO Unit := do
-    let signaled ←
-      try
-        child.stdin.putStrLn "release"
-        child.stdin.flush
-        pure true
-      catch _ =>
-        pure false
-    if !signaled then
-      try child.kill catch _ => pure ()
-    let _ ← try child.wait catch _ => pure 0
-  try
-    let r ← act
-    release
-    pure r
-  catch e =>
-    release
-    throw e
-
-/-- Hold BOTH existing coordination locks (same lock files, same order as `lockedArgv`) for the
-    duration of `act`, so a batch of unlocked compiler workers can run concurrently inside one
-    critical section. On hosts without `/usr/bin/flock`, acquires `pure-compile.lockdir` ->
-    `lean-build.lockdir` in the same locks directory. Never call a locked runner (`runEm`/`runLean`)
-    from inside `act`: that would self-deadlock. -/
-def withCompileLocks {α : Type} (act : IO α) (timeoutSec : Nat := 7200) : IO α := do
-  withCompileLocksUsing locks "/usr/bin/flock" "/usr/bin/timeout" act timeoutSec
-
 /-- Run pinned `lean -j1` under both coordination locks with toolchain pins verified before and after. -/
 def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
     (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
   let _ ← ensureDirs
   let before ← snapshotActiveLeanPins
+  let leanArgs := #["-j1"] ++ args
   let lp := ":".intercalate (leanPath.map (·.toString)).toList
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
-  let t0 ← Ffi.nowMs
-  let (res, argv) ← do
-    if (← (System.FilePath.mk "/usr/bin/flock").pathExists) && (← (System.FilePath.mk "/usr/bin/timeout").pathExists) then
-      let (cmd, fullArgs) := lockedArgv leanBin.toString (#["-j1"] ++ args) timeoutSec
-      let out ← IO.Process.output { cmd := cmd, args := fullArgs, cwd := some cwd, env := envVars }
-      pure (out, #[cmd] ++ fullArgs)
-    else
-      withCompileLocks (timeoutSec := timeoutSec) do
-        runWithTimeout leanBin.toString (#["-j1"] ++ args) timeoutSec (some cwd) envVars
-  let t1 ← Ffi.nowMs
-  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  let (res, dt) ← withCompileLocks (timeoutSec := Nat.max 7200 (timeoutSec + 60)) do
+    let t0 ← Ffi.nowMs
+    let r ← runTimedCancellable leanBin.toString leanArgs timeoutSec (cwd := some cwd) (env := envVars)
+    let t1 ← Ffi.nowMs
+    pure (r, Float.ofNat (t1 - t0).toNat / 1000.0)
   let after ← snapshotActiveLeanPins
   if before != after then
     throw <| IO.userError "toolchain pins changed during a Lean invocation"
@@ -1059,22 +1889,25 @@ def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : Syst
   if let some lf := logFile then
     if let some par := lf.parent then IO.FS.createDirAll par
     IO.FS.writeFile lf combined
+  let (cmd, fullArgs) := lockedArgv leanBin.toString leanArgs timeoutSec
   pure {
     exitCode := res.exitCode
     output := combined
     seconds := dt
-    argv := argv
+    argv := #[cmd] ++ fullArgs
   }
 
 /-- Run Lean inside an existing compile lock scope. Caller checks toolchain pins. -/
 def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
     (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) (threads : Nat := 1) : IO RunLeanResult := do
   let _ ← ensureDirs
+  let jArg := s!"-j{Nat.max 1 threads}"
   let lp := ":".intercalate (leanPath.map (·.toString)).toList
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
   let t0 ← Ffi.nowMs
-  let jArg := s!"-j{Nat.max 1 threads}"
-  let (res, argv) ← runWithTimeout leanBin.toString (#[jArg] ++ args) timeoutSec (some cwd) envVars
+  let cmd := "/usr/bin/timeout"
+  let fullArgs := #["--kill-after=5", toString timeoutSec, leanBin.toString, jArg] ++ args
+  let res ← runTimedCancellable leanBin.toString (#[jArg] ++ args) timeoutSec (cwd := some cwd) (env := envVars)
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   let combined := res.stdout ++ res.stderr
@@ -1085,7 +1918,7 @@ def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cw
     exitCode := res.exitCode
     output := combined
     seconds := dt
-    argv := argv
+    argv := #[cmd] ++ fullArgs
   }
 
 structure RunEmResult where
@@ -1101,23 +1934,18 @@ def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.Fi
     (timeoutSec : Nat := 3600) : IO RunEmResult := do
   let _ ← ensureDirs
   let envVars ← buildEnv
-  let t0 ← Ffi.nowMs
-  let (res, argv) ← do
-    if (← (System.FilePath.mk "/usr/bin/flock").pathExists) && (← (System.FilePath.mk "/usr/bin/timeout").pathExists) then
-      let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
-      let out ← IO.Process.output { cmd := cmd, args := fullArgs, cwd := cwd, env := envVars }
-      pure (out, #[cmd] ++ fullArgs)
-    else
-      withCompileLocks (timeoutSec := timeoutSec) do
-        runWithTimeout tool.toString args timeoutSec cwd envVars
-  let t1 ← Ffi.nowMs
-  let dt := Float.ofNat (t1 - t0).toNat / 1000.0
+  let (res, dt) ← withCompileLocks (timeoutSec := Nat.max 7200 (timeoutSec + 60)) do
+    let t0 ← Ffi.nowMs
+    let r ← runTimedCancellable tool.toString args timeoutSec (cwd := cwd) (env := envVars)
+    let t1 ← Ffi.nowMs
+    pure (r, Float.ofNat (t1 - t0).toNat / 1000.0)
+  let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
   pure {
     exitCode := res.exitCode
     stdout := res.stdout
     stderr := res.stderr
     seconds := dt
-    argv := argv
+    argv := #[cmd] ++ fullArgs
   }
 
 /-- Run `emcc`/`em++` WITHOUT taking the locks; only valid inside `withCompileLocks`. -/
@@ -1125,7 +1953,7 @@ def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option S
     (timeoutSec : Nat := 3600) : IO RunEmResult := do
   let envVars ← buildEnv
   let t0 ← Ffi.nowMs
-  let (res, _) ← runWithTimeout tool.toString args timeoutSec cwd envVars
+  let res ← runTimedCancellable tool.toString args timeoutSec (cwd := cwd) (env := envVars)
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   pure {

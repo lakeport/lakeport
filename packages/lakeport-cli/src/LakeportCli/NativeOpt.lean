@@ -148,7 +148,7 @@ def compileNativeCachedBatch
         let depFile := tmpDir / s!"dep-{pid}-{idx}.d"
         let tmpO := System.FilePath.mk (j.outObj.toString ++ s!".tmp-{pid}-{idx}")
         let args := j.flags ++ #["-MMD", "-MF", depFile.toString, "-c", j.src.toString, "-o", tmpO.toString]
-        let res ← IO.Process.output { cmd := cc, args, env := envVars }
+        let res ← Toolchain.runCancellableProcess cc args (env := envVars) (timeoutSec := 900)
         pure (res, j, key, depFile, tmpO)
 
       let mut firstErr : Option String := none
@@ -470,9 +470,8 @@ def buildNativeInitTreeshakeWith
       let stageDep := stageDir / "init_treeshake.d"
       IO.FS.writeFile stageC plan.cSource
       let args := (buildNativeStubCompileArgs stubFlags.toList stageDir.toString).toArray
-      let res ← Toolchain.withCompileLocks <| IO.Process.output {
-        cmd := ccReal.toString, args := args, cwd := some stageDir, env := ccEnv, inheritEnv := false
-      }
+      let res ← Toolchain.withCompileLocks <| Toolchain.runCancellableProcess
+        ccReal.toString args (cwd := some stageDir) (env := ccEnv) (inheritEnv := false) (timeoutSec := 900)
       if res.exitCode != 0 then
         return .error s!"native init_treeshake compile failed ({targetTag}): {strTake (res.stdout ++ res.stderr) 2000}"
       match ← WasmCache.validateAndPublishStubObjectV3 tsCache stageDir stageO stageDep "init_treeshake.c"

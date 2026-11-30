@@ -104,15 +104,17 @@ export -f publication_barrier strip mv python3 rm
         self.assertTrue(select.select([proc.stdout], [], [], 5)[0], 'publication barrier timed out')
         self.assertEqual(proc.stdout.readline(), 'BARRIER_READY\n')
         # The owner is live at the publication barrier. A second production lock
-        # sequence must refuse before calling the synthetic build body.
-        contender = subprocess.run(['bash', str(driver)], env=env, input='',
+        # sequence with bounded wait 0 must time out with exit 75 before calling the synthetic build body.
+        contender_env = {**env, 'LAKEPORT_COMPILE_LOCK_WAIT_SEC': '0'}
+        contender = subprocess.run(['bash', str(driver)], env=contender_env, input='',
                                    capture_output=True, text=True, timeout=5)
         self.assertEqual(contender.returncode, 75, contender.stderr)
-        self.assertIn('refusing concurrent compile', contender.stderr)
+        self.assertIn('blocked: compile lock timeout', contender.stderr)
         self.assertEqual((root / 'build-calls').read_text().splitlines(), ['synthetic-build'])
         stdout, stderr = proc.communicate('release\n', timeout=5)
         self.assertEqual(proc.returncode, 0, stderr)
-        self.assertFalse((root / 'locks/lakeport-cli-build.lockdir').exists())
+        self.assertFalse((root / 'locks/pure-compile.lockdir').exists())
+        self.assertFalse((root / 'locks/lean-build.lockdir').exists())
         payload = (root / 'cli/bin/lakeport').read_bytes()
         self.assertEqual(payload, b'synthetic-generation\n')
         if keep:
@@ -150,8 +152,10 @@ export -f publication_barrier strip mv python3 rm
                 self.assertFalse((root / 'build/build-objects-receipt.json').exists())
                 # A further attempt reaches its build body, proving the failed
                 # owner did not leave a held lock or owned portable sentinel.
-                self.assertFalse((root / 'locks/lakeport-cli-build.lockdir').exists())
-                retry = subprocess.run(['bash', str(driver)], env=env, capture_output=True, text=True, timeout=5)
+                self.assertFalse((root / 'locks/pure-compile.lockdir').exists())
+                self.assertFalse((root / 'locks/lean-build.lockdir').exists())
+                retry = subprocess.run(['bash', str(driver)], env={**env, 'LAKEPORT_COMPILE_LOCK_WAIT_SEC': '0'},
+                                       capture_output=True, text=True, timeout=5)
                 self.assertNotEqual(retry.returncode, 75, retry.stderr)
                 self.assertEqual(len((root / 'build-calls').read_text().splitlines()), 2)
 

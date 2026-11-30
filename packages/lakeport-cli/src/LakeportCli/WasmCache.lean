@@ -182,6 +182,9 @@ def runBatchSettled {α β : Type} (batch : Array α) (worker : α → IO β) :
   let mut tasks : Array (α × Task (Except IO.Error β)) := #[]
   let mut spawnErr : Option IO.Error := none
   for item in batch do
+    if ← Toolchain.isCompileCancelled then
+      spawnErr := some (IO.userError "compile cancelled")
+      break
     try
       let t ← IO.asTask (prio := .dedicated) (worker item)
       tasks := tasks.push (item, t)
@@ -716,7 +719,7 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
         parallelism needPreprocess "emcc-parallelism" with
       | .ok bs => pure bs
       | .error err => return .error (.toolError err.toMessage)
-    let preSettled ← Toolchain.withCompileLocks do
+    let preSettled ← match ← Toolchain.withCompileLocksExcept (do
       let mut acc : Array ((Nat × FastObjJob × String × String) × Except IO.Error (Toolchain.RunEmResult × System.FilePath)) := #[]
       for batch in preBatches do
         let settled ← runBatchSettled batch fun (idx, j, _, _) => do
@@ -733,6 +736,9 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
         if batchFailed then
           break
       pure acc
+    ) with
+    | .ok r => pure r
+    | .error e => return .error e
 
     let mut anyPreFailed := false
     for (_, res) in preSettled do
@@ -817,7 +823,7 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
         parallelism pending "emcc-parallelism" with
       | .ok bs => pure bs
       | .error err => return .error (.toolError err.toMessage)
-    let (compileSettled, executedBatches, anyCompileFailed) ← Toolchain.withCompileLocks do
+    let (compileSettled, executedBatches, anyCompileFailed) ← match ← Toolchain.withCompileLocksExcept (do
       let mut acc : Array ((Nat × FastObjJob × String × String × String × String × System.FilePath × Array String) × Except IO.Error (Toolchain.RunEmResult × System.FilePath × String)) := #[]
       let mut ranBatches : Nat := 0
       let mut failedAny := false
@@ -850,6 +856,9 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
           if let .ok (_, tmp, _) := res then
             if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
       pure (acc, ranBatches, failedAny)
+    ) with
+    | .ok r => pure r
+    | .error e => return .error e
     batches := executedBatches
     for ((_, j, srcSha, fKey, prepSha, oKey, oPath, hdrs), res) in compileSettled do
       match res with
@@ -3094,11 +3103,10 @@ def buildWasmInitTreeshakeWith
       let stageDep := stageDir / "init_treeshake.d"
       IO.FS.writeFile stageC plan.cSource
       let prefixMapFlag := s!"-ffile-prefix-map={stageDir}={defaultStubPrefixMapDst}"
-      let compileAct : IO IO.Process.Output := IO.Process.output {
-        cmd := emccReal.toString
-        args := cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"]
-        cwd := some stageDir, env := ccEnv, inheritEnv := false
-      }
+      let compileAct : IO IO.Process.Output := Toolchain.runCancellableProcess
+        emccReal.toString
+        (cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"])
+        (cwd := some stageDir) (env := ccEnv) (inheritEnv := false) (timeoutSec := 900)
       let res ← if useCompileLocks then Toolchain.withCompileLocks compileAct else compileAct
       if res.exitCode != 0 then
         return .error s!"init_treeshake compile failed: {tailStr (res.stdout ++ res.stderr) 1500}"

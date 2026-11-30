@@ -152,6 +152,124 @@ opaque devServeExt (rootDir : @& String) (bindHost : @& String) (port : UInt32)
 @[extern "lp_pid_alive"]
 opaque pidAlive (pid : UInt32) : IO Bool
 
+/-- Current process ID. -/
+@[extern "lp_getpid"]
+opaque getPid : IO UInt32
+
+/-- Process existence probe: `0` = verified dead (`ESRCH`), `1` = alive, `2` = unknown / `EPERM`. -/
+@[extern "lp_pid_status"]
+opaque pidStatus (pid : UInt32) : IO UInt8
+
+/-- Process start-time token (`"OK:<start_time>"`, `"DEAD"`, or `"UNKNOWN"`). -/
+@[extern "lp_proc_start_time"]
+opaque procStartTime (pid : UInt32) : IO String
+
+/-- Best-effort process command line (single line), or `""` if unreadable. -/
+@[extern "lp_proc_cmdline"]
+opaque procCmdline (pid : UInt32) : IO String
+
+/-- Best-effort `flock` holder description (`"<pid> <cmdline>"`) from `/proc/locks`, or `""`. -/
+@[extern "lp_flock_holder_info"]
+opaque flockHolderInfo (path : @& String) : IO String
+
+/-- `true` if the dev server signal handler (`SIGINT`/`SIGTERM`) has requested shutdown. -/
+@[extern "lp_dev_stop_requested"]
+opaque devStopRequested : IO Bool
+
+/-- Set process-wide C-level compile cancellation flag. -/
+@[extern "lp_compile_cancel_request"]
+opaque compileCancelRequest : IO Unit
+
+/-- Clear process-wide C-level compile cancellation flag (and stale dev stop flag). -/
+@[extern "lp_compile_cancel_clear"]
+opaque compileCancelClear : IO Unit
+
+/-- `true` if C-level compile cancellation or dev-server stop has been requested. -/
+@[extern "lp_compile_cancel_requested"]
+opaque compileCancelRequested : IO Bool
+
+/-- Allocate a per-call C-level cancel token for isolated cancellable process-group tests. -/
+@[extern "lp_cancel_token_new"]
+opaque cancelTokenNew : IO UInt64
+
+/-- Mark a per-call C-level cancel token cancelled. -/
+@[extern "lp_cancel_token_cancel"]
+opaque cancelTokenCancel (token : UInt64) : IO Unit
+
+/-- Check whether `token` or global compile/dev cancellation is active. -/
+@[extern "lp_cancel_token_is_cancelled"]
+opaque cancelTokenIsCancelled (token : UInt64) : IO Bool
+
+/-- Release a per-call C-level cancel token slot. -/
+@[extern "lp_cancel_token_free"]
+opaque cancelTokenFree (token : UInt64) : IO Unit
+
+/-- Run a command in an owned, cancellable POSIX process group (`setpgid(0, 0)`).
+    Returns `#[exitCode, stdout, stderr, cancelledFlag, timedOutFlag]`. -/
+@[extern "lp_run_cancellable_pgroup"]
+opaque runCancellablePgroup (cmd : @& String) (args : @& Array String)
+    (cwd : @& String) (envKv : @& Array String)
+    (inheritEnv : UInt8) (timeoutMs : UInt32) (graceMs : UInt32) (cancelToken : UInt64) :
+    IO (Array String)
+
+/-- Process-group liveness probe: `0` = verified empty (`ESRCH`), `1` = live member, `2` = unknown (`EPERM`). -/
+@[extern "lp_pgid_status"]
+opaque pgidStatus (pgid : UInt32) : IO UInt8
+
+/-- Open an ordered pair of compile lock files in-process (`FD_CLOEXEC` in parent, cleared in compiler children). -/
+@[extern "lp_flock_open_pair"]
+opaque flockOpenPair (lock0 : @& String) (lock1 : @& String) : IO UInt64
+
+/-- Non-blocking `flock(fd, LOCK_EX | LOCK_NB)` on `which` (`0` or `1`): `1` = acquired, `0` = busy, `2` = error. -/
+@[extern "lp_flock_try_lock"]
+opaque flockTryLock (handle : UInt64) (which : UInt8) : IO UInt8
+
+/-- Close parent's lock FDs without `LOCK_UN` so inherited child FDs keep locks held until descendants exit. -/
+@[extern "lp_flock_close_pair"]
+opaque flockClosePair (handle : UInt64) : IO Unit
+
+/-- Register active held lockdirs so spawned compiler PGIDs are durably published in their `owner` files. -/
+@[extern "lp_lockdir_hold_register"]
+opaque lockdirHoldRegister (ld0 : @& String) (ld1 : @& String) (pid : UInt32)
+    (startTime : @& String) (tok0 : @& String) (tok1 : @& String) (cmd : @& String) : IO UInt64
+
+/-- Unregister an active held lockdir pair before release. -/
+@[extern "lp_lockdir_hold_unregister"]
+opaque lockdirHoldUnregister (handle : UInt64) : IO Unit
+
+/-- `true` iff an undrained process group poisoned this flock hold (FDs must stay leaked). -/
+@[extern "lp_flock_hold_is_retained"]
+opaque flockHoldIsRetained (handle : UInt64) : IO Bool
+
+/-- `true` iff an undrained process group poisoned this lockdir hold (must NOT unregister/remove). -/
+@[extern "lp_lockdir_hold_is_retained"]
+opaque lockdirHoldIsRetained (handle : UInt64) : IO Bool
+
+/-- Test-only deterministic fault injection for lockdir owner publication and group-drain probes. -/
+@[extern "lp_test_set_lock_faults"]
+opaque testSetLockFaults (failOwnerPublish : UInt8) (failGroupDrain : UInt8) : IO Unit
+
+/-- Spawn a process-group-isolated single-deadline `flock` holder for `(lock0, lock1)`. -/
+@[extern "lp_lock_holder_spawn"]
+opaque lockHolderSpawn (flockBin : @& String) (timeoutBin : @& String)
+    (lock0 : @& String) (lock1 : @& String) (waitSec : UInt32) (holdSec : UInt32) : IO UInt64
+
+/-- PID / process-group ID of an active flock holder handle, or `0` if inactive. -/
+@[extern "lp_lock_holder_pid"]
+opaque lockHolderPid (handle : UInt64) : IO UInt32
+
+/-- Non-blocking poll (up to `pollMs`): `0` = waiting, `1` = held, `2` = timeout (exit 75), `3` = helper error. -/
+@[extern "lp_lock_holder_poll"]
+opaque lockHolderPoll (handle : UInt64) (pollMs : UInt32) : IO UInt8
+
+/-- Gracefully release and reap a flock holder and its process group. -/
+@[extern "lp_lock_holder_release"]
+opaque lockHolderRelease (handle : UInt64) : IO Unit
+
+/-- Immediately kill and reap a flock holder and its entire process group (zero orphans). -/
+@[extern "lp_lock_holder_kill"]
+opaque lockHolderKill (handle : UInt64) : IO Unit
+
 /-- Low-level non-blocking IPv4 HTTP/1.1 client returning JSON `{status, headers, body}`. -/
 @[extern "lp_http_request_raw"]
 opaque httpRequestRaw (host : @& String) (port : UInt32) (method : @& String)

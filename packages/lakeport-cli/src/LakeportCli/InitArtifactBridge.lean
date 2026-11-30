@@ -103,7 +103,7 @@ private def run (a : Authority) (name : String) (cmd : System.FilePath)
     if ← timeoutBin.pathExists then
       IO.Process.output {
         cmd := timeoutBin.toString
-        args := #["180", cmd.toString] ++ args
+        args := #["--kill-after=5", "180", cmd.toString] ++ args
         cwd := some a.work
         env := cleanEnvironment a
         inheritEnv := false
