@@ -76,7 +76,7 @@
           "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.tbz2",
           "sha256": "291b2653f7576f8354f0267047e47a5ddef11223c89d5be399d04618f13b3832",
           "bytes": 326412583,
-          "clang_sha256": "unmeasured"
+          "clang_sha256": "8926847812a57af00209025e1dbb928b9312946ce3992027a5cd8ff308dca9c5"
         },
         "win32-x64": {
           "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/win/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.zip",
@@ -128,38 +128,38 @@
         },
         "darwin-arm64": {
           "url": "https://dl.google.com/android/repository/android-ndk-r28c-darwin.zip",
-          "sha256": "unmeasured",
+          "sha256": "0d4599e8bbf1a1668a0d51a541729b2246360f350018a2081d0b302dbb594f2a",
           "sha1": "fc20a6bf15a30fb3428c9b60a7308793a362dc6d",
           "bytes": 952495160,
           "prebuilt": "darwin-x86_64",
           "tools": {
-            "clang": "unmeasured",
-            "ld.lld": "unmeasured",
-            "llvm-strip": "unmeasured",
-            "llvm-readelf": "unmeasured",
-            "llvm-nm": "unmeasured",
-            "aarch64-linux-android24-clang": "unmeasured",
-            "aarch64-linux-android24-clang++": "unmeasured",
-            "x86_64-linux-android24-clang": "unmeasured",
-            "x86_64-linux-android24-clang++": "unmeasured"
+            "clang": "df85444b66234bf4cae267e22bde45ea8fef596d30ca2991b2091a27e6ea7718",
+            "ld.lld": "295bc36e1b10be0137f09904b7cc928a11ab3d44a8ec8250e4087ebd71f091c2",
+            "llvm-strip": "438848c3cb13a8fa7607507779465f3e3426637eb2e9c605cde44e49c8539f1f",
+            "llvm-readelf": "37e565359be0c9f2868348dd314416a420d137ee84c891ec8474cf7d29cfd995",
+            "llvm-nm": "709c3ec8bf09b68ac535275b1bb5bb511b7809413817036e3605f187809e7b81",
+            "aarch64-linux-android24-clang": "2c82f72dd2090b3f3a1ac2aa84644fd8ebe2afdb4a4bb8700e430766e1acc368",
+            "aarch64-linux-android24-clang++": "cf489e3486ede2515e94dc69adc641daf2b0f8fd5abe8ad71f475dae5db52976",
+            "x86_64-linux-android24-clang": "2657210ebc03bd7db9208c3d6453d91851431053be94e9422628475bc2efde0a",
+            "x86_64-linux-android24-clang++": "b8afd37069ea2ea606ee2cd4674df0bae6118ea89f88d99f1c796d2a220b0c67"
           }
         },
         "darwin-x64": {
           "url": "https://dl.google.com/android/repository/android-ndk-r28c-darwin.zip",
-          "sha256": "unmeasured",
+          "sha256": "0d4599e8bbf1a1668a0d51a541729b2246360f350018a2081d0b302dbb594f2a",
           "sha1": "fc20a6bf15a30fb3428c9b60a7308793a362dc6d",
           "bytes": 952495160,
           "prebuilt": "darwin-x86_64",
           "tools": {
-            "clang": "unmeasured",
-            "ld.lld": "unmeasured",
-            "llvm-strip": "unmeasured",
-            "llvm-readelf": "unmeasured",
-            "llvm-nm": "unmeasured",
-            "aarch64-linux-android24-clang": "unmeasured",
-            "aarch64-linux-android24-clang++": "unmeasured",
-            "x86_64-linux-android24-clang": "unmeasured",
-            "x86_64-linux-android24-clang++": "unmeasured"
+            "clang": "df85444b66234bf4cae267e22bde45ea8fef596d30ca2991b2091a27e6ea7718",
+            "ld.lld": "295bc36e1b10be0137f09904b7cc928a11ab3d44a8ec8250e4087ebd71f091c2",
+            "llvm-strip": "438848c3cb13a8fa7607507779465f3e3426637eb2e9c605cde44e49c8539f1f",
+            "llvm-readelf": "37e565359be0c9f2868348dd314416a420d137ee84c891ec8474cf7d29cfd995",
+            "llvm-nm": "709c3ec8bf09b68ac535275b1bb5bb511b7809413817036e3605f187809e7b81",
+            "aarch64-linux-android24-clang": "2c82f72dd2090b3f3a1ac2aa84644fd8ebe2afdb4a4bb8700e430766e1acc368",
+            "aarch64-linux-android24-clang++": "cf489e3486ede2515e94dc69adc641daf2b0f8fd5abe8ad71f475dae5db52976",
+            "x86_64-linux-android24-clang": "2657210ebc03bd7db9208c3d6453d91851431053be94e9422628475bc2efde0a",
+            "x86_64-linux-android24-clang++": "b8afd37069ea2ea606ee2cd4674df0bae6118ea89f88d99f1c796d2a220b0c67"
           }
         },
         "win32-x64": {
@@ -289,6 +289,36 @@
           "bytes": 111161344
         }
       }
+    }
+  },
+  "host-prereqs": {
+    "jdk": {
+      "version": "17.0.21.1+2",
+      "vendor": "Eclipse Temurin",
+      "hosts": {
+        "darwin-x64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_mac_hotspot_17.0.21.1_2.tar.gz",
+          "sha256": "63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858",
+          "bytes": 180911434
+        }
+      }
+    },
+    "cmake": {
+      "version": "3.31.12",
+      "hosts": {
+        "darwin-x64": {
+          "url": "https://github.com/Kitware/CMake/releases/download/v3.31.12/cmake-3.31.12-macos-universal.tar.gz",
+          "sha256": "799af7fd545db9bf1b9cfe72f8095880e727a2d4e0df0e3dffc3bc7b95c2d3b0",
+          "bytes": 79954716
+        }
+      }
+    },
+    "zstd": {
+      "version": "1.6.0",
+      "url": "https://github.com/meta/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz",
+      "sha256": "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8",
+      "bytes": 2564432,
+      "note": "upstream meta/zstd publishes source tarballs (no macOS binary); compiled user-locally with Apple clang + make"
     }
   },
   "patches": {

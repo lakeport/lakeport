@@ -45,7 +45,12 @@ STD_C_DIR="$STAGE_DIR/tmp/std-c"
 mkdir -p "$LEAN4_SRC" "$LIBUV_SRC" "$INIT_C_DIR" "$STD_C_DIR"
 
 # Extract pristine Lean 4 runtime/headers and libuv (NO Emscripten patches)
-run_clean /usr/bin/tar -xzf "$LEAN4_TAR" -C "$LEAN4_SRC" --strip-components=1 --wildcards \
+TAR_WILDCARDS=()
+if [[ "${HERMETIC_TAR_IS_GNU:-0}" == "1" ]]; then
+  TAR_WILDCARDS=(--wildcards)
+fi
+run_clean /usr/bin/tar -xzf "$LEAN4_TAR" -C "$LEAN4_SRC" --strip-components=1 \
+  ${TAR_WILDCARDS[@]+"${TAR_WILDCARDS[@]}"} \
   '*/src/runtime/*' '*/src/include/*' '*/src/util/*' \
   '*/src/config.h.in' '*/src/version.h.in' '*/src/githash.h.in'
 run_clean /usr/bin/tar -xzf "$LIBUV_TAR" -C "$LIBUV_SRC" --strip-components=1
@@ -151,6 +156,10 @@ target_compile_options(Init_android PRIVATE -w)
 CMAKE
 
 # 2. Build for arm64-v8a and x86_64
+if [[ -z "${HERMETIC_CMAKE:-}" || ! -x "$HERMETIC_CMAKE" ]]; then
+  echo "30-android-runtime: host cmake binary not found" >&2
+  exit 1
+fi
 for ABI in arm64-v8a x86_64; do
   case "$ABI" in
     arm64-v8a) TRIPLE="aarch64-linux-android24-clang"; WANT_MACHINE="AArch64" ;;
@@ -161,7 +170,7 @@ for ABI in arm64-v8a x86_64; do
   OUT_ABI="$STAGE_OUT/android/$ABI"
   mkdir -p "$BLD" "$OUT_ABI/include/lean"
 
-  with_compile_locks run_clean /usr/bin/cmake -S "$CMAKE_SRC" -B "$BLD" \
+  with_compile_locks run_clean "$HERMETIC_CMAKE" -S "$CMAKE_SRC" -B "$BLD" \
     -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DANDROID_ABI="$ABI" \
@@ -177,7 +186,7 @@ for ABI in arm64-v8a x86_64; do
     -DLP_TC_VERSION_H="$TC/include/lean/version.h" \
     -DLP_LEAN_COMMIT="$LEAN_COMMIT"
 
-  with_compile_locks run_clean /usr/bin/cmake --build "$BLD" --parallel "$JOBS"
+  with_compile_locks run_clean "$HERMETIC_CMAKE" --build "$BLD" --parallel "$JOBS"
 
   cp "$BLD/libInit_android.a" "$OUT_ABI/libInit_android.a"
   cp "$BLD/libleanrt_android.a" "$OUT_ABI/libleanrt_android.a"

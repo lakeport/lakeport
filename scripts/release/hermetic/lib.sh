@@ -23,6 +23,32 @@ _hermetic_assert_not_dev_shm() {
   fi
 }
 
+_hermetic_find_host_tool() {
+  local name="$1"
+  local prereq_bin="$HERMETIC_HOST_CACHE_HOME/lakeport/host-prereqs/bin"
+  local local_bin="$HERMETIC_HOST_HOME/.local/bin"
+  local cand
+  # macOS ships an executable /usr/bin/java stub that fails when no system JDK is installed;
+  # prefer the verified user-local JDK in host-prereqs/bin when present.
+  if [[ "$name" == "java" && -x "$prereq_bin/java" ]]; then
+    printf '%s\n' "$prereq_bin/java"
+    return 0
+  fi
+  for cand in \
+    "/usr/bin/$name" \
+    "/bin/$name" \
+    "/usr/local/bin/$name" \
+    "/opt/homebrew/bin/$name" \
+    "$prereq_bin/$name" \
+    "$local_bin/$name"; do
+    if [[ -x "$cand" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
 hermetic_init() {
   if [[ $# -lt 2 ]]; then
     echo "usage: hermetic_init <work> <target>" >&2
@@ -44,8 +70,10 @@ hermetic_init() {
   HERMETIC_ROOT="$(_hermetic_canonicalize "$lib_dir/../../..")"
   HERMETIC_LOCK_FILE="$HERMETIC_ROOT/packages/lakeport-cli/release-inputs.lock.json"
 
-  # Capture host-scoped paths (shared input cache and compile locks) BEFORE overriding HOME/XDG_CACHE_HOME.
-  local host_cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
+  # Capture host-scoped paths (shared input cache, compile locks, and user-local host tools)
+  # BEFORE overriding HOME/XDG_CACHE_HOME.
+  local host_home="${HERMETIC_HOST_HOME:-$HOME}"
+  local host_cache_home="${HERMETIC_HOST_CACHE_HOME:-${XDG_CACHE_HOME:-$host_home/.cache}}"
   local raw_inputs="${INPUTS:-$host_cache_home/lakeport/release-inputs}"
   local raw_lock_dir="${LAKEPORT_LOCK_DIR:-${HERMETIC_HOST_LOCK_DIR:-$host_cache_home/lakeport/locks}}"
 
@@ -58,12 +86,24 @@ hermetic_init() {
   WORK="$(_hermetic_canonicalize "$raw_work")" || return $?
   INPUTS="$(_hermetic_canonicalize "$raw_inputs")" || return $?
   HERMETIC_HOST_LOCK_DIR="$(_hermetic_canonicalize "$raw_lock_dir")" || return $?
+  HERMETIC_HOST_HOME="$host_home"
+  HERMETIC_HOST_CACHE_HOME="$host_cache_home"
 
   _hermetic_assert_not_dev_shm "work(resolved)" "$WORK" || return $?
   _hermetic_assert_not_dev_shm "inputs(resolved)" "$INPUTS" || return $?
   _hermetic_assert_not_dev_shm "lock_dir(resolved)" "$HERMETIC_HOST_LOCK_DIR" || return $?
 
   mkdir -p "$WORK/home/.cache" "$WORK/tmp" "$WORK/stages"
+
+  HERMETIC_CMAKE="${HERMETIC_CMAKE:-$(_hermetic_find_host_tool cmake || true)}"
+  HERMETIC_ZSTD="${HERMETIC_ZSTD:-$(_hermetic_find_host_tool zstd || true)}"
+  HERMETIC_NODE="${HERMETIC_NODE:-$(_hermetic_find_host_tool node || true)}"
+  HERMETIC_JAVA="${HERMETIC_JAVA:-$(_hermetic_find_host_tool java || true)}"
+  if /usr/bin/tar --version 2>/dev/null | grep -qi 'gnu tar'; then
+    HERMETIC_TAR_IS_GNU=1
+  else
+    HERMETIC_TAR_IS_GNU=0
+  fi
 
   TARGET="$raw_target"
   HOME="$WORK/home"
@@ -85,6 +125,8 @@ hermetic_init() {
         LD_PRELOAD LD_AUDIT PYTHONPATH PYTHONHOME NODE_PATH
 
   export WORK TARGET HERMETIC_ROOT HERMETIC_LOCK_FILE INPUTS HERMETIC_HOST_LOCK_DIR \
+         HERMETIC_HOST_HOME HERMETIC_HOST_CACHE_HOME \
+         HERMETIC_CMAKE HERMETIC_ZSTD HERMETIC_NODE HERMETIC_JAVA HERMETIC_TAR_IS_GNU \
          HOME XDG_CACHE_HOME TMPDIR LANG LC_ALL SOURCE_DATE_EPOCH \
          OFFLINE JOBS VERSION OUT HERMETIC_PINNED_PATH
 
@@ -395,7 +437,7 @@ stage_begin() {
   if [[ -f "$existing_receipt" ]]; then
     local skip_rc=0
     /usr/bin/python3 -I - "$existing_receipt" "$WORK" "$HERMETIC_ROOT" "$INPUTS" "$TARGET" "$STAGE_OUT" \
-        "${#auto_inputs[@]}" "${auto_inputs[@]}" "${_STAGE_PENDING_INPUTS[@]}" <<'PY' || skip_rc=$?
+        "${#auto_inputs[@]}" "${auto_inputs[@]}" ${_STAGE_PENDING_INPUTS[@]+"${_STAGE_PENDING_INPUTS[@]}"} <<'PY' || skip_rc=$?
 import hashlib, json, os, pathlib, sys
 
 rec_path = pathlib.Path(sys.argv[1])
@@ -587,7 +629,7 @@ run_clean() {
     LANG="C" \
     LC_ALL="C" \
     SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
-    "${extra_env[@]}" \
+    ${extra_env[@]+"${extra_env[@]}"} \
     "$@"
 }
 
@@ -617,16 +659,15 @@ with_compile_locks() {
       "$@"
     )
   else
-    local l1="$lock_dir/pure-compile.lockdir"
-    local l2="$lock_dir/lean-build.lockdir"
-    while ! mkdir "$l1" 2>/dev/null; do /bin/sleep 0.2; done
-    trap 'rmdir "$l2" "$l1" 2>/dev/null || true' EXIT
-    while ! mkdir "$l2" 2>/dev/null; do /bin/sleep 0.2; done
-    local rc=0
-    "$@" || rc=$?
-    rmdir "$l2" "$l1" 2>/dev/null || true
-    trap - EXIT
-    return "$rc"
+    (
+      l1="$lock_dir/pure-compile.lockdir"
+      l2="$lock_dir/lean-build.lockdir"
+      while ! mkdir "$l1" 2>/dev/null; do /bin/sleep 0.2; done
+      trap 'rmdir "$l1" 2>/dev/null || true' EXIT INT TERM
+      while ! mkdir "$l2" 2>/dev/null; do /bin/sleep 0.2; done
+      trap 'rmdir "$l2" "$l1" 2>/dev/null || true' EXIT INT TERM
+      "$@"
+    )
   fi
 }
 
@@ -649,10 +690,12 @@ stage_end() {
     return 2
   fi
 
-  /usr/bin/python3 -I - "$STAGE_NAME" "$TARGET" "$STAGE_DIR" "$STAGE_OUT" "$status" "$reason" <<'PY'
+  /usr/bin/python3 -I - "$STAGE_NAME" "$TARGET" "$STAGE_DIR" "$STAGE_OUT" "$status" "$reason" \
+    "${HERMETIC_CMAKE:-cmake}" "${HERMETIC_ZSTD:-zstd}" "${HERMETIC_NODE:-node}" "${HERMETIC_JAVA:-java}" <<'PY'
 import hashlib, json, os, pathlib, subprocess, sys, time
 
 stage_name, target, stage_dir_s, stage_out_s, status, reason = sys.argv[1:7]
+cmake_bin, zstd_bin, node_bin, java_bin = sys.argv[7:11]
 stage_dir = pathlib.Path(stage_dir_s)
 stage_out = pathlib.Path(stage_out_s)
 
@@ -712,20 +755,18 @@ def tool_version(name: str, argv: list[str]) -> str:
     except Exception as e:
         return f"absent ({type(e).__name__})"
 
-node_bin = next((p for p in ("/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node") if os.path.isfile(p) and os.access(p, os.X_OK)), "node")
-
 host_tools = {
     "cc": tool_version("cc", ["cc", "--version"]),
-    "cmake": tool_version("cmake", ["cmake", "--version"]),
+    "cmake": tool_version("cmake", [cmake_bin, "--version"]),
     "make": tool_version("make", ["make", "--version"]),
     "python3": tool_version("python3", ["python3", "--version"]),
     "git": tool_version("git", ["git", "--version"]),
     "curl": tool_version("curl", ["curl", "--version"]),
     "tar": tool_version("tar", ["tar", "--version"]),
-    "zstd": tool_version("zstd", ["zstd", "--version"]),
+    "zstd": tool_version("zstd", [zstd_bin, "--version"]),
     "unzip": tool_version("unzip", ["unzip", "-v"]),
     "node": tool_version("node", [node_bin, "--version"]),
-    "java": tool_version("java", ["java", "-version"]),
+    "java": tool_version("java", [java_bin, "-version"]),
 }
 
 receipt = {
