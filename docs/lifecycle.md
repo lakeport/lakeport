@@ -2,7 +2,7 @@
 
 This guide covers the complete Lakeport CLI lifecycle—from installing the CLI on a fresh machine to scaffolding, verifying proofs, building signed release artifacts for Web, Android, iOS, macOS, Linux, and Windows, upgrading, and running CI canaries. It is structured for both humans and coding agents, mirroring the command lifecycles of Expo and `nsh`.
 
-> **Honest status note:** Commands and flags documented below are verified directly against `packages/lakeport-cli/src/LakeportCli/Cli.lean`, `Init.lean`, `Doctor.lean`, `Setup.lean`, `Build/Common.lean`, `Build/NativeBuild.lean`, and `SelfUpdate.lean`. Flags that are fixed in the WS1 interface spec ([release-lifecycle-ws1.md](implementation/release-lifecycle-ws1.md)) and still landing on sibling worker branches are explicitly marked **(pending WS1 worker C)**.
+> **Honest status note:** Commands and flags documented below are verified directly against `packages/lakeport-cli/src/LakeportCli/Cli.lean`, `Init.lean`, `Doctor.lean`, `Setup.lean`, `Build/Common.lean`, `Build/NativeBuild.lean`, and `SelfUpdate.lean`. Flags that are specified in the WS1 interface spec ([release-lifecycle-ws1.md](implementation/release-lifecycle-ws1.md)) but not yet merged are marked **(pending)**.
 
 ---
 
@@ -107,9 +107,9 @@ lakeport init <dir> [options]
 | `--yes`, `-y` | Accept defaults without prompting |
 | `--force` | Allow writing into a non-empty directory |
 | `--list-templates` | List starter templates and exit |
-| `--no-setup` | Skip automatic `lakeport setup` during `init` **(pending WS1 worker C)** |
+| `--no-setup` | Skip the automatic `lakeport setup` that `init` runs for the selected targets |
 
-> **Note (pending WS1 worker C):** Writing `lean-toolchain` (`leanprover/lean4:v4.35.0`) during `init` and automatically running `lakeport setup` when `doctor` detects missing target toolchains (unless `--no-setup` is passed) are specified in Interface 4 of [release-lifecycle-ws1.md](implementation/release-lifecycle-ws1.md).
+> `init` writes `lean-toolchain` (`leanprover/lean4:v4.35.0`) so `elan`/`lake` proxies resolve, and runs `lakeport setup` for any selected target that `doctor` reports missing, printing each step (skip with `--no-setup`).
 
 ---
 
@@ -140,14 +140,16 @@ If no target flag is provided, `lakeport setup` defaults to `--web`.
 
 ### Pinned Inputs & Cache Layout
 
-Lakeport pins exact toolchain versions in `packages/lakeport-cli/release-inputs.lock.json` (shipped inside v3 CLI archives as `share/lakeport/release-inputs.lock.json` **(pending WS1 worker A/B/C)**) and validates runtime bundles against `runtime-bundle-contract.json`:
+Lakeport pins exact toolchain versions in `packages/lakeport-cli/release-inputs.lock.json` (shipped inside v3 CLI archives as `share/lakeport/release-inputs.lock.json`; every URL has a measured SHA-256 and setup refuses `unmeasured` entries) and validates runtime bundles against `runtime-bundle-contract.json`:
 
 | Component | Pinned version | Managed cache location |
 |---|---|---|
-| Lean 4 | `4.35.0` (`leanprover/lean4:v4.35.0`) | `~/.cache/lakeport/toolchains/lean-4.35.0` (direct lock download **(pending WS1 worker C)**; currently via `elan` / `LAKEPORT_LEAN_TC`) |
+| Lean 4 | `4.35.0` (`leanprover/lean4:v4.35.0`) | `~/.cache/lakeport/toolchains/lean-4.35.0` (pinned release tarball from the lock; `elan` is optional) |
 | Emscripten SDK | `3.1.44` (`releases_hash: b90507fcf011da61bacfca613569d882f7749552`) | `~/.cache/lakeport/toolchains/emsdk-3.1.44` |
 | Tailwind CSS CLI | `4.3.5` | `~/.cache/lakeport/toolchains/tailwind-4.3.5` |
-| Prebuilt runtime bundle | `lakeport.runtime-bundle/2` (v3 with Android/host sources **(pending WS1 worker B/C)**) | `~/.cache/lakeport/toolchains/runtime` |
+| Prebuilt runtime bundle | `lakeport.runtime-bundle/3` (Wasm runtime + closure, Emscripten sysroot cache, Android runtimes for `arm64-v8a`/`x86_64`, host sources; darwin bundles add `apple/<slice>/`; v2 bundles still work for web only) | `~/.cache/lakeport/toolchains/runtime` |
+| JDK (Android) | Temurin `17.0.21.1+2` from the lock when no JDK 17+ is found (`JAVA_HOME`, `/usr/libexec/java_home`, Android Studio JBR) | `~/.cache/lakeport/toolchains/jdk-17` |
+| Node.js | 18+ (required by Emscripten; not installed by setup) | discovered on `PATH` or standard install locations |
 | Android NDK / SDK | NDK `28.2.13676358` (r28c), Build-Tools `35.0.0`, Platform `android-35` | Discovered from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `~/Android/Sdk`, `~/Library/Android/sdk`, or `%LOCALAPPDATA%\Android\Sdk` |
 | Toolchain manifest | Generated `sha256` pins & paths | `~/.cache/lakeport/toolchains/toolchain.json` |
 
@@ -162,7 +164,7 @@ Lakeport pins exact toolchain versions in `packages/lakeport-cli/release-inputs.
 | `--force` | Re-install managed cache entries even if already present |
 | `--json` | Emit structured `lakeport.setup/1` JSON |
 
-> **Bundle discovery & Android NDK pins (pending WS1 worker C):** Under Interface 4, `lakeport setup` will automatically discover `<dirname(appPath)>/../share/lakeport/runtime/lakeport-runtime-*-<target>.tar.gz` with its sibling `SHA256SUMS.txt` before touching the network (requiring zero environment variables), verify NDK `source.properties` and per-host NDK tool hashes from the lock, and write all `sha256` pins + `androidRuntimeDir`/`androidClosureDir` into `toolchains/toolchain.json`. Currently, local runtime archives can be supplied explicitly via `LAKEPORT_RUNTIME_TARBALL` + `LAKEPORT_RUNTIME_SHA256` (or sibling `SHA256SUMS.txt`).
+> **Zero environment variables.** `lakeport setup` first looks for the runtime bundle next to the installed CLI (`<install>/share/lakeport/runtime/lakeport-runtime-<ver>-<target>.tar.gz` + `SHA256SUMS.txt`), then the network. For Android it verifies NDK `source.properties` and every NDK tool against the lock's per-host SHA-256 (no trust-on-first-use) and writes the pins plus `androidRuntimeDir`/`androidClosureDir` into `toolchains/toolchain.json`. `LAKEPORT_RUNTIME_TARBALL` remains an explicit override.
 
 ---
 
@@ -226,12 +228,12 @@ lakeport build <web|android|ios|macos|linux|windows> <project-dir> \
 
 ### Signing Flags & Environment Variables
 
-| Target | Current `lakeport build` / `lakeport.json` config | Current `lakeport package` CLI flags | Unified `lakeport build` CLI flags **(pending WS1 worker C)** |
+| Target | Current `lakeport build` / `lakeport.json` config | Current `lakeport package` CLI flags | `lakeport build` CLI flags |
 |---|---|---|---|
-| **Android** | `LAKEPORT_ANDROID_KEYSTORE`, `LAKEPORT_ANDROID_KEY_ALIAS`, `LAKEPORT_ANDROID_STORE_PASSWORD`, `LAKEPORT_ANDROID_KEY_PASSWORD` (or `lakeport.json` `distribution.android.*`) | `--keystore <path>`, `--key-alias <alias>` | `--keystore <path>`, `--key-alias <alias>`, `--keystore-password-env <VAR>`, `--key-password-env <VAR>` **(pending WS1 worker C)** |
-| **iOS** | `LAKEPORT_IOS_SIGNING_IDENTITY`, `LAKEPORT_IOS_PROVISIONING_PROFILE` (or `lakeport.json` `distribution.ios.*`) | `--signing-identity <id>`, `--provisioning-profile <path>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` **(pending WS1 worker C)** |
-| **macOS** | `LAKEPORT_MACOS_SIGNING_IDENTITY` (or `lakeport.json` `distribution.macos.*`) | `--signing-identity <id>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` **(pending WS1 worker C)** |
-| **Windows** | `LAKEPORT_WINDOWS_CERT` (or `lakeport.json` `distribution.desktop.windowsCertificate`) | `--windows-cert <cert>` | `--cert <path>`, `--cert-password-env <VAR>` **(pending WS1 worker C)** |
+| **Android** | `LAKEPORT_ANDROID_KEYSTORE`, `LAKEPORT_ANDROID_KEY_ALIAS`, `LAKEPORT_ANDROID_STORE_PASSWORD`, `LAKEPORT_ANDROID_KEY_PASSWORD` (or `lakeport.json` `distribution.android.*`) | `--keystore <path>`, `--key-alias <alias>` | `--keystore <path>`, `--key-alias <alias>`, `--keystore-password-env <VAR>`, `--key-password-env <VAR>` (required for `--release`; dev builds use a generated `.lakeport/debug.keystore`) |
+| **iOS** | `LAKEPORT_IOS_SIGNING_IDENTITY`, `LAKEPORT_IOS_PROVISIONING_PROFILE` (or `lakeport.json` `distribution.ios.*`) | `--signing-identity <id>`, `--provisioning-profile <path>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` (release/distribute refuse ad-hoc signing) |
+| **macOS** | `LAKEPORT_MACOS_SIGNING_IDENTITY` (or `lakeport.json` `distribution.macos.*`) | `--signing-identity <id>` | `--signing-identity <id>`, `--provisioning-profile <path>`, `--team-id <id>` (release/distribute refuse ad-hoc signing) |
+| **Windows** | `LAKEPORT_WINDOWS_CERT` (or `lakeport.json` `distribution.desktop.windowsCertificate`) | `--windows-cert <cert>` | `--cert <path>`, `--cert-password-env <VAR>` **(pending)** |
 | **Linux** | `LAKEPORT_LINUX_SIGNER` (or `lakeport.json` `distribution.desktop.linuxSigner`) | `--linux-signer <signer>` | — |
 
 Standalone packaging command (currently implemented end-to-end for Linux `deb`, `tarball`, and `appdir`; Apple/Android/Windows format validators enforce fail-closed credential checks):
@@ -244,7 +246,7 @@ lakeport package <deb|tarball|appdir|dmg|ipa|msix|aab> \
   --out <path> [--distribute]
 ```
 
-Internal helper for hermetic release builds: `lakeport internal android-framework --abi <abi> --closure <dir> --out <a>` **(pending WS1 worker C)**.
+Internal helper for hermetic release builds: `lakeport internal android-framework --abi <abi> --closure <dir> --out <a>`.
 
 ### Artifact Locations
 

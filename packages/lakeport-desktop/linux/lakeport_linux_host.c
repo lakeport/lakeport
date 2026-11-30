@@ -158,17 +158,23 @@ static bool host_dispatch_raw(HostApp *app, const uint8_t *req_bytes, size_t req
                 memcpy(rbuf, (const void *)(uintptr_t)poff, LP_REJECTX_BYTES);
                 LpRejectX rx;
                 char err[128];
-                if (lp_rejectx_decode(rbuf, LP_REJECTX_BYTES, &rx, err, sizeof(err)) && rx.is_capacity) {
-                    if (rx.need_public > LP_MAX_FRAME_BYTES || rx.need_held > LP_MAX_FRAME_BYTES) return false;
-                    uint32_t next_p = rx.need_public > cur_pub_cap ? rx.need_public : cur_pub_cap;
-                    uint32_t next_h = rx.need_held > cur_held_cap ? rx.need_held : cur_held_cap;
-                    if (next_p > cur_pub_cap || next_h > cur_held_cap) {
-                        if (host_api(app)->reserve(app->runtime_handle,host_api(app)->in_cap(app->runtime_handle),next_p,next_h)!=LP_OK) return false;
-                        cur_pub_cap = next_p;
-                        cur_held_cap = next_h;
-                        app->pub_cap = cur_pub_cap;
-                        app->held_cap = cur_held_cap;
-                        continue;
+                if (lp_rejectx_decode(rbuf, LP_REJECTX_BYTES, &rx, err, sizeof(err))) {
+                    if (rx.is_capacity) {
+                        if (rx.need_public > LP_MAX_FRAME_BYTES || rx.need_held > LP_MAX_FRAME_BYTES) return false;
+                        uint32_t next_p = rx.need_public > cur_pub_cap ? rx.need_public : cur_pub_cap;
+                        uint32_t next_h = rx.need_held > cur_held_cap ? rx.need_held : cur_held_cap;
+                        if (next_p > cur_pub_cap || next_h > cur_held_cap) {
+                            if (host_api(app)->reserve(app->runtime_handle,host_api(app)->in_cap(app->runtime_handle),next_p,next_h)!=LP_OK) return false;
+                            cur_pub_cap = next_p;
+                            cur_held_cap = next_h;
+                            app->pub_cap = cur_pub_cap;
+                            app->held_cap = cur_held_cap;
+                            continue;
+                        }
+                    } else if (rx.kind == 4u || rx.kind == 7u) {
+                        lp_rejectx_describe(&rx, lp_request2_is_drain(req_bytes, req_len),
+                                            app->terminal_msg, sizeof(app->terminal_msg));
+                        fprintf(stderr, "[lakeport-linux] %s\n", app->terminal_msg);
                     }
                 }
             }
@@ -2317,16 +2323,52 @@ static void cli_action_failed(HostApp *app,const char *message){
     snprintf(app->terminal_msg,sizeof(app->terminal_msg),"scripted action failed: %s",message);
 }
 
-static void execute_cli_actions(HostApp *app, bool flush_timers) {
-    if (app->cfg.initial_url && *app->cfg.initial_url) {
-        LpByteBuf nav;
-        lp_buf_init(&nav);
-        if (lp_codec_encode_navigate(app->cfg.initial_url, &nav)) {
-            if(!host_send_named(app, LP_NAMED_NAVIGATE, nav.data, nav.len))cli_action_failed(app,"navigate refused");
-            host_process_queued_work(app, flush_timers);
-        } else cli_action_failed(app,"navigate encoding refused");
-        lp_buf_free(&nav);
+static char *host_mirror_default_route_url(const LpViewMirror *mirror) {
+    if (!mirror || mirror->router_count == 0) return NULL;
+    const LpMirrorNode *mn = lp_mirror_get(mirror, mirror->router_ids[0]);
+    if (mn && mn->element) {
+        const LpElementValue *router = lp_element_value_at(mn->element, 4);
+        if (router && router->kind != LP_ELEMENT_NONE) {
+            const LpElementValue *url = lp_element_value_at(router, 0);
+            if (url && url->kind == LP_ELEMENT_STRING && url->as.span.ptr && url->as.span.len > 0) {
+                char *copy = (char *)malloc(url->as.span.len + 1);
+                if (!copy) return NULL;
+                memcpy(copy, url->as.span.ptr, url->as.span.len);
+                copy[url->as.span.len] = '\0';
+                return copy;
+            }
+        }
     }
+    return strdup("/");
+}
+
+static void host_deliver_initial_navigate(HostApp *app, bool flush_timers) {
+    if (!app || app->terminal) return;
+    const char *explicit_url = (app->cfg.initial_url && *app->cfg.initial_url) ? app->cfg.initial_url : NULL;
+    char *default_url = NULL;
+    const char *launch_url = explicit_url;
+    if (!launch_url && app->mirror.router_count > 0) {
+        default_url = host_mirror_default_route_url(&app->mirror);
+        launch_url = default_url ? default_url : "/";
+    }
+    if (!launch_url) return;
+    LpByteBuf nav;
+    lp_buf_init(&nav);
+    if (lp_codec_encode_navigate(launch_url, &nav)) {
+        if (!host_send_named(app, LP_NAMED_NAVIGATE, nav.data, nav.len)) {
+            if (explicit_url) cli_action_failed(app, "navigate refused");
+        } else {
+            host_process_queued_work(app, flush_timers);
+        }
+    } else if (explicit_url) {
+        cli_action_failed(app, "navigate encoding refused");
+    }
+    lp_buf_free(&nav);
+    free(default_url);
+}
+
+static void execute_cli_actions(HostApp *app, bool flush_timers) {
+    host_deliver_initial_navigate(app, flush_timers);
 
     for (size_t i = 0; i < app->cfg.action_count && !app->terminal; i++) {
         const CliAction *act = &app->cfg.actions[i];

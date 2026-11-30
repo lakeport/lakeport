@@ -1775,12 +1775,43 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             if(kind==7||kind==8||kind==9)return null;
         }return null;
     }
-    private void emit(NodeView binding,NativeWire.Event event){
-        if(!binding.live||binding.binding==null)return;
+    private android.view.KeyEvent lastElementKeyEvent;
+    private boolean emit(NodeView binding,NativeWire.Event event){
+        if(!binding.live||binding.binding==null)return false;
         try(NativeDocument captured=(binding.dispatchSource!=null?binding.dispatchSource:binding.binding).deepSnapshot()){
-            if(!current(captured))return;NativeDocument.Element e=eventTarget(captured.element(binding.id),event.kind);
-            if(e==null)return;
+            if(!current(captured))return false;NativeDocument.Element e=eventTarget(captured.element(binding.id),event.kind);
+            if(e==null)return false;
             guarded(()->session.event(e.id,event));
+            return true;
+        }
+    }
+    private NativeDocument.Element rootMostKeyTarget(NativeDocument source,int kind){
+        if(source==null||source.root==null)return null;
+        ArrayDeque<NativeDocument.Element> queue=new ArrayDeque<>();
+        queue.add(source.root);
+        while(!queue.isEmpty()){
+            NativeDocument.Element cur=queue.removeFirst();
+            if(cur==null)continue;
+            if(cur.enabled&&NativeSemantic.allows(cur,kind))return cur;
+            List<NativeDocument.Element> kids=cur.children();
+            if(kids!=null){for(NativeDocument.Element k:kids)if(k!=null)queue.addLast(k);}
+        }
+        return null;
+    }
+    /** Deliver an unhandled Activity hardware key to the root-most subscribed node (BFS). */
+    public boolean dispatchFallbackKeyEvent(android.view.KeyEvent event){
+        if(event==null||event==lastElementKeyEvent||tornDown||session.isRetired()||session.terminal!=null)return false;
+        NativeWire.Event wireEvent=SemanticEvents.buildKeyEvent(event);
+        if(wireEvent==null||doc==null)return false;
+        try(NativeDocument captured=doc.deepSnapshot()){
+            if(!current(captured))return false;
+            NativeDocument.Element target=rootMostKeyTarget(captured,wireEvent.kind);
+            if(target==null)return false;
+            lastElementKeyEvent=event;
+            final LakeportSession.Result[] holder=new LakeportSession.Result[1];
+            guarded(()->{holder[0]=session.event(target.id,wireEvent);});
+            LakeportSession.Result res=holder[0];
+            return res!=null&&res.installed()&&res.message!=null&&res.message.header!=null&&!"noCommit".equals(res.message.header.outcome);
         }
     }
     private void input(NodeView binding,String text){
@@ -1800,7 +1831,11 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
     }
     private void wireEvents(View w,NodeView v){
         SemanticEvents events=new SemanticEvents(density,touchSlop,event->emit(v,event));
-        w.setOnKeyListener((x,key,event)->{events.key(event);return false;});
+        w.setOnKeyListener((x,key,event)->{
+            NativeWire.Event wireEvent=SemanticEvents.buildKeyEvent(event);
+            if(wireEvent!=null&&emit(v,wireEvent))lastElementKeyEvent=event;
+            return false;
+        });
         w.setOnGenericMotionListener((x,event)->{if(pointerEnabled(v))events.motion(event);return false;});
         w.setOnTouchListener((x,event)->{
             // Pin the originating frame across all callbacks in this physical sample.
@@ -1838,7 +1873,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
                 @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
                     super.onInitializeAccessibilityNodeInfo(host,info);
                     if(v.el!=null){
-                        populateA11yInfo(info,v.el,false);
+                        populateA11yInfo(info,v.el,false,ctx!=null?ctx.getPackageName():null);
                         String err=v.el.error_text;
                         boolean bad=err!=null&&!err.isEmpty();
                         info.setContentInvalid(bad);
@@ -1880,20 +1915,37 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             v.outer.setAccessibilityDelegate(new View.AccessibilityDelegate(){
                 @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
                     super.onInitializeAccessibilityNodeInfo(host,info);
-                    if(v.el!=null)populateA11yInfo(info,v.el,v.genericButton);
+                    if(v.el!=null)populateA11yInfo(info,v.el,v.genericButton,ctx!=null?ctx.getPackageName():null);
                 }
             });
         }
         v.outer.setTag(v);if(v.edit!=null)v.edit.setTag(v);
         wireEvents(v.edit!=null?v.edit:v.outer,v);return v;
     }
+    /** Keyed View tag ID (application resource ID namespace >= 0x02000000) storing raw `data-testid`. */
+    public static final int TAG_TEST_ID = 0x7f0e4c50;
+    /** Format `data-testid` as an Android `resource-id` (`<package>:id/<testId>`) for uiautomator. */
+    static String formatViewIdResourceName(String packageName, String testId) {
+        if (testId == null || testId.isEmpty()) return null;
+        if (testId.contains(":id/")) return testId;
+        if (packageName != null && !packageName.isEmpty()) return packageName + ":id/" + testId;
+        return "id/" + testId;
+    }
     private static void traceInput(EditText edit,long id,String action){
         if(!android.util.Log.isLoggable("LakeportInput",android.util.Log.DEBUG))return;Editable text=edit.getText();
         android.util.Log.d("LakeportInput","node="+id+" action="+action+" length="+text.length()+" selection="+edit.getSelectionStart()+":"+edit.getSelectionEnd()+" composing="+android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text)+":"+android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(text)+" enabled="+edit.isEnabled());
     }
-    private static void populateA11yInfo(android.view.accessibility.AccessibilityNodeInfo info,NativeDocument.Element e,boolean genericButton){
-        NativeSemantic.A11y a=NativeSemantic.a11y(e);
-        boolean isNativeLink=NativeSemantic.is(e,NativeSemantic.Kind.LINK);
+    static void populateA11yInfo(android.view.accessibility.AccessibilityNodeInfo info,NativeDocument.Element e,boolean genericButton,String packageName){
+        populateA11yInfo(info,e!=null?e.semantic:null,genericButton,packageName);
+    }
+    static void populateA11yInfo(android.view.accessibility.AccessibilityNodeInfo info,NativeDocument.Semantic semantic,boolean genericButton,String packageName){
+        String testId=NativeSemantic.testId(semantic);
+        if(testId!=null){
+            String resName=formatViewIdResourceName(packageName,testId);
+            if(resName!=null)info.setViewIdResourceName(resName);
+        }
+        NativeSemantic.A11y a=NativeSemantic.a11y(semantic);
+        boolean isNativeLink=NativeSemantic.kind(semantic)==NativeSemantic.Kind.LINK;
         String role=a!=null&&a.role!=null?a.role:(isNativeLink?"link":null);
         if(role!=null){
             switch(role){
@@ -1937,7 +1989,7 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             if(Build.VERSION.SDK_INT>=30)info.setStateDescription(a.ariaExpanded?"expanded":"collapsed");
         }
         if(Boolean.TRUE.equals(a.ariaModal)&&Build.VERSION.SDK_INT>=28){
-            String paneTitle=a.ariaLabel!=null&&!a.ariaLabel.isEmpty()?a.ariaLabel:(e.semantic!=null?e.semantic.label:null);
+            String paneTitle=a.ariaLabel!=null&&!a.ariaLabel.isEmpty()?a.ariaLabel:(semantic!=null?semantic.label:null);
             if(paneTitle!=null&&!paneTitle.isEmpty())info.setPaneTitle(paneTitle);
         }
     }
@@ -1955,14 +2007,24 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         }
     }
     private void applyA11y(View target,NodeView v,NativeDocument.Element e){
+        String testId=NativeSemantic.testId(e);
+        target.setTag(TAG_TEST_ID,testId);
+        if(v.outer!=null&&v.outer!=target)v.outer.setTag(TAG_TEST_ID,testId);
         NativeSemantic.A11y a=NativeSemantic.a11y(e);
         if(a==null){
             v.lastFocusCommand=null;
+            if(testId!=null){
+                target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            }else if(v.imageView==null){
+                target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            }
             return;
         }
         if(a.ariaLabel!=null&&!a.ariaLabel.isEmpty())target.setContentDescription(a.ariaLabel);
         if(Boolean.TRUE.equals(a.ariaHidden)){
             target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }else if(testId!=null){
+            target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         }else if(v.imageView==null){
             target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         }
@@ -2364,6 +2426,14 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         if(x){HorizontalScrollView s=new FrameHorizontalScrollView(v);s.setFillViewport(false);s.setClipChildren(false);s.setTag(v);s.addView(content);s.setOnScrollChangeListener((a,sx,sy,ox,oy)->scrolled(v,v.id,sx,sy,ox,oy));v.hs=s;content=s;}
         if(y){ScrollView s=new FrameScrollView(v);s.setFillViewport(false);s.setClipChildren(false);s.setNestedScrollingEnabled(true);s.setTag(v);s.addView(content,new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));s.setOnScrollChangeListener((a,sx,sy,ox,oy)->scrolled(v,v.id,sx,sy,ox,oy));v.vs=s;content=s;}
         v.outer=content;content.setTag(v);if(old!=content){old.setBackground(null);}
+        if(content!=v.box){
+            content.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+                @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
+                    super.onInitializeAccessibilityNodeInfo(host,info);
+                    if(v.el!=null)populateA11yInfo(info,v.el,v.genericButton,ctx!=null?ctx.getPackageName():null);
+                }
+            });
+        }
         // Widgets remain the same objects when only overflow changes.
     }
     private void scrolled(NodeView v,long id,int sx,int sy,int oldX,int oldY){

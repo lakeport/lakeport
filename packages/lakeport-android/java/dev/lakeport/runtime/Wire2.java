@@ -476,6 +476,37 @@ public final class Wire2 {
         public long[] fields;
 
         public String describe() {
+            return describe(null);
+        }
+
+        public String describe(String payloadType) {
+            boolean isDrain = "drain".equals(payloadType);
+            if ("commandTooMany".equals(kind)) {
+                String field = isDrain
+                        ? "StyledApp.profile.drain.maxCount"
+                        : (payloadType != null
+                            ? "StyledApp.profile.input.maxCount"
+                            : "StyledApp.profile.input.maxCount (or StyledApp.profile.drain.maxCount for drain calls)");
+                String example = isDrain
+                        ? "profile := ⟨⟨64, 131072⟩, ⟨128, 131072⟩⟩"
+                        : "profile := ⟨⟨128, 131072⟩, ⟨64, 131072⟩⟩";
+                return "commandTooMany: step emitted more commands than " + field
+                        + " (default 64). Override `profile` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp"
+                        + " record (e.g. `" + example + "`); see `lakeport docs command-limits`.";
+            }
+            if ("commandTotalTooLarge".equals(kind)) {
+                String field = isDrain
+                        ? "StyledApp.profile.drain.maxTotalBytes"
+                        : (payloadType != null
+                            ? "StyledApp.profile.input.maxTotalBytes"
+                            : "StyledApp.profile.input.maxTotalBytes (or StyledApp.profile.drain.maxTotalBytes for drain calls)");
+                String example = isDrain
+                        ? "profile := ⟨⟨64, 131072⟩, ⟨64, 262144⟩⟩"
+                        : "profile := ⟨⟨64, 262144⟩, ⟨64, 131072⟩⟩";
+                return "commandTotalTooLarge: step encoded command bytes exceeded " + field
+                        + " (default 131072 bytes). Override `profile` on your StyledApp/ReactiveStyledApp/KeyedReactiveStyledApp"
+                        + " record (e.g. `" + example + "`); see `lakeport docs command-limits`.";
+            }
             if (kind.equals("capacity")) return "capacity(needPublic " + needPublic + ", needHeld " + needHeld + ")";
             if (reason != null) return kind + ": " + reason;
             if (kind.equals("inboundCodec")) return "inboundCodec: " + error;

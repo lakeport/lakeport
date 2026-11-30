@@ -621,11 +621,13 @@ export class LakeportSession {
     return null;
   }
 
-  #makeRenderer(container) {
+  #makeRenderer(container, { staging = false } = {}) {
     const renderer = new DomRenderer(container, {
       document: this.document ?? container.ownerDocument ?? undefined,
       nativeViews: { get: viewType => this.#resolveNativeView(viewType) },
       ssgMode: Boolean(this.config.ssgOffline || this.config.ssgMode),
+      staging: Boolean(staging),
+      documentKeyPriority: () => (this._managesHistory ? 1 : 0),
       onPress: id => { if(this.renderer===renderer) return this.#safe(() => this.press(id)); },
       onElementEvent: (id, kind, data) => { if(this.renderer===renderer) return this.#safe(() => this.elementEvent(id, kind, data)); },
       onInput: (id, text) => { if(this.renderer === renderer && !this.terminal) return this.#safe(() => this.input(id, text)); },
@@ -1166,7 +1168,7 @@ export class LakeportSession {
     try {
       if(container){
         const staging=this.document.createElement(container.localName??'div');
-        stagedRenderer=this.#makeRenderer(staging);
+        stagedRenderer=this.#makeRenderer(staging, { staging: true });
         stagedRenderer.commit(buildMountCommit(candidate.mirror).applied);
       }
       if (draftSnapshot && draftSnapshot.entries.length > 0) {
@@ -2034,7 +2036,14 @@ export class LakeportSession {
     let decoded;
     try { decoded = {reason: W.rejectReasonFromFields(...this.client.acceptCanonical(r.token).rejectDTO)}; } catch (e) { return this.#invariant('rejectDecode', e); }
     this.stats.refused++;
-    this.lastRefusal = { seq, payload: payload.type, reason: decoded.reason, text: W.describeReject(decoded.reason) };
+    const text = W.describeReject(decoded.reason, { payloadType: payload?.type });
+    this.lastRefusal = { seq, payload: payload.type, reason: decoded.reason, text };
+    if (decoded.reason?.kind === 'commandTooMany' || decoded.reason?.kind === 'commandTotalTooLarge') {
+      if (typeof console !== 'undefined' && typeof console.error === 'function') {
+        console.error(`[lakeport] ${text}`);
+      }
+      try { this._onDevRefusal?.(this.lastRefusal); } catch { /* ignore dev telemetry errors */ }
+    }
     return { class: 'refused', reject: decoded.reason };
   }
 
@@ -2098,6 +2107,14 @@ export function wireHmrEventSource(session, cfg = {}, options = {}) {
       }).catch(() => {});
     } catch { /* ignore dev telemetry errors */ }
   };
+  session._onDevRefusal = ref => {
+    reportClientError({
+      kind: 'refusal',
+      message: ref?.text ?? 'Lakeport runtime refusal',
+      url: globalThis.location?.href ?? undefined,
+    });
+  };
+  session.addCleanup(() => { session._onDevRefusal = null; });
 
   const attachWindowErrorHooks = () => {
     if (listenersAttached || !canReportErrors()) return;
@@ -2553,9 +2570,13 @@ export async function mount(options = {}) {
     const managesHistory = routed && cfg.manageHistory !== false &&
       (cfg.manageHistory === true || ![...activeSessions].some(s => s !== session && s._managesHistory));
     session._managesHistory = managesHistory;
-    if (routed && managesHistory) {
-      const initUrl = ssgRoute === null ? browserUrl() : ssgInitialUrl(ssgRoute, rawBrowserUrl());
-      if (initUrl && initUrl !== '/' && initUrl !== session.currentUrl()) {
+    if (routed) {
+      const initUrl = managesHistory
+        ? ((ssgRoute === null ? browserUrl() : ssgInitialUrl(ssgRoute, rawBrowserUrl())) || session.currentUrl() || '/')
+        : ((typeof cfg.initialUrl === 'string' && cfg.initialUrl)
+            ? cfg.initialUrl
+            : (ssgRoute !== null ? normalizeSsgPath(ssgRoute || '/') : (session.currentUrl() || '/')));
+      if (initUrl) {
         if (splitStartup?.loadingMode === 'progressive-deferred' &&
             splitStartup.routeRequiresDeferred?.(initUrl) &&
             !splitStartup.isDeferredLoaded?.()) {

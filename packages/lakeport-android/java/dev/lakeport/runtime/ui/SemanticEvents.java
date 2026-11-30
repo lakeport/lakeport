@@ -37,8 +37,8 @@ public final class SemanticEvents {
         p.shift=(m&KeyEvent.META_SHIFT_ON)!=0;p.control=(m&KeyEvent.META_CTRL_ON)!=0;
         p.alt=(m&KeyEvent.META_ALT_ON)!=0;p.meta=(m&KeyEvent.META_META_ON)!=0;
     }
-    public void key(KeyEvent e) {
-        if(e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP)return;
+    public static NativeWire.Event buildKeyEvent(KeyEvent e) {
+        if(e==null || (e.getAction()!=KeyEvent.ACTION_DOWN && e.getAction()!=KeyEvent.ACTION_UP))return null;
         NativeWire.Event out=new NativeWire.Event();out.kind=e.getAction()==KeyEvent.ACTION_DOWN?5:6;
         out.code=KeyEvent.keyCodeToString(e.getKeyCode());
         int unicode=e.getUnicodeChar();
@@ -53,7 +53,11 @@ public final class SemanticEvents {
         case KeyEvent.KEYCODE_DPAD_DOWN:out.key="ArrowDown";break;
         default:out.key=unicode>0 && Character.isValidCodePoint(unicode)?new String(Character.toChars(unicode)):out.code;break;
         }
-        out.repeat=e.getRepeatCount()>0;modifiers(out.pointer,e.getMetaState());sink.accept(out);
+        out.repeat=e.getRepeatCount()>0;modifiers(out.pointer,e.getMetaState());return out;
+    }
+    public void key(KeyEvent e) {
+        NativeWire.Event out=buildKeyEvent(e);
+        if(out!=null)sink.accept(out);
     }
     private NativeWire.Pointer pointer(MotionEvent e,int i) {
         NativeWire.Pointer p=new NativeWire.Pointer();p.id=e.getPointerId(i);

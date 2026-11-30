@@ -186,6 +186,7 @@ theorem UrlCodec.parseUrl_route {Route : Type} (c : UrlCodec Route) (raw : Strin
   unfold parseUrl
   cases c.ofSegments (parsePathSegments raw) <;> rfl
 
+/-- Format an optional URL suffix (such as query `"?"` or fragment `"#"`) when present. -/
 def formatSuffix (delimiter : String) : Option String → String
   | none => ""
   | some value => delimiter ++ value

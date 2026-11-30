@@ -96,6 +96,11 @@ public final class NativeFrame {
         return (0..<document.pointee.node_count).compactMap { nodes[$0].map { NativeFrameNode(frame: self, node: $0) } }
     }
     public var animationsRunning: Bool { lp_native_frame_animations_running(pointer) }
+    public var currentUrl: String? {
+        guard let document = lp_native_frame_document(pointer),
+              let ptr = document.pointee.current_url else { return nil }
+        return String(cString: ptr)
+    }
     public var currentTitle: String? {
         guard let document = lp_native_frame_document(pointer),
               let ptr = document.pointee.current_title else { return nil }
@@ -154,6 +159,9 @@ public struct NativeFrameNode {
     public var tagKindRawValue: Int32 { node.pointee.style.tag_kind }
     public var backgroundARGB: UInt32 { node.pointee.visual.background_color }
     public var colorARGB: UInt32 { node.pointee.visual.color }
+    public var parent: NativeFrameNode? {
+        node.pointee.parent.map { NativeFrameNode(frame: frame, node: $0) }
+    }
     public var children: [NativeFrameNode] {
         guard let children = node.pointee.host_children else { return [] }
         return (0..<node.pointee.host_child_count).compactMap { index in
@@ -178,6 +186,29 @@ public struct NativeFrameNode {
             return String(cString: ptr)
         }
         return nil
+    }
+    /// Cross-platform automation test identifier from `data-testid` (does not affect accessible name/label).
+    public var testIdentifier: String? {
+        if let v = attribute("data-testid") ?? attribute("testid"), !v.isEmpty {
+            return v
+        }
+        return nil
+    }
+    internal var isAccessibilityHidden: Bool {
+        if let el = element,
+           let a11y = lp_element_props_a11y(el),
+           a11y.pointee.kind == LP_ELEMENT_VECTOR {
+            if let hid = lp_element_value_at(a11y, 11),
+               hid.pointee.kind == LP_ELEMENT_BOOL,
+               hid.pointee.as.boolean {
+                return true
+            }
+        }
+        if let role = attribute("role")?.lowercased(),
+           role == "none" || role == "presentation" {
+            return true
+        }
+        return false
     }
     /// Stable cross-HMR-generation identity key (lifecycle key -> id -> data-key -> key -> name -> aria-label -> label).
     public var stableHmrKey: String? {

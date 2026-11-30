@@ -31,10 +31,10 @@ cd my-app
 
 | Template | What it includes |
 | --- | --- |
-| `default` | `.lp` views, standard CSS, `LakeportRouter` (`RouterShell` / `NavTabs`), Counter & Todo with proved invariants (`AppLaws.lean`). |
-| `mobile` | Tabbed mobile shell with safe-area CSS insets, `RouterState` stack navigation (`StackHeader` / `NavTabs`), native plugin bridge scaffold, and `RouteLaws.lean`. |
+| `default` | `.lp` views, standard CSS, `LakeportRouter` (`RouterShell` / `NavTabs`), Counter & Todo, with optional starter laws in `laws/AppLaws.lean` (copy into `src/` to enable). |
+| `mobile` | Tabbed mobile shell with safe-area CSS insets, `RouterState` stack navigation (`StackHeader` / `NavTabs`), native plugin bridge scaffold, and optional navigation laws in `laws/RouteLaws.lean`. |
 | `blank` | Minimal `.lp` Counter starter with standard CSS, `CounterLaws.lean`, and `Hmr.lean`. |
-| `tailwind` | Optional Tailwind template with 34 copy-owned OKLCH light/dark components, `ThemeLaws.lean`, and `Hmr.lean`. |
+| `tailwind` | Optional Tailwind template with 34 copy-owned OKLCH light/dark components, `Hmr.lean`, and optional `laws/ThemeLaws.lean`. |
 
 ## Bootstrap toolchains & check readiness
 
@@ -50,7 +50,7 @@ A generated project keeps views, configuration, state, and proofs clearly separa
 - `lakeport.json`: Vite-style build pipeline config (`plugins`, `define`, `alias`, `css`, `dev.proxy`) and declarative native dependencies (`android`, `ios`, `macos`, `linux`, `windows`).
 - `src/App.lp`: Root view and `StyledApp` wiring authored in `.lp`.
 - `src/app.css`: Entry CSS stylesheet (standard W3C CSS, custom properties, `@import`, or Tailwind when using the Tailwind integration).
-- `src/*Proofs.lean` / `src/*Laws.lean` (optional): Theorems can live in any `.lean` or `.lp` file (`lakeport check` verifies all of them and Lean erases proofs before binary emission). Putting proofs in a separate `.lean` file is an optional convention that keeps UI edits fast to rebuild.
+- `src/*Proofs.lean` / `src/*Laws.lean` (optional; app code compiles and ships without proofs, see `lakeport docs proofs-opt-in`): Theorems can live in any `.lean` or `.lp` file (`lakeport check` verifies all of them and Lean erases proofs before binary emission). Putting proofs in a separate `.lean` file is an optional convention that keeps UI edits fast to rebuild.
 - `AGENTS.md`: Instructions for Claude Code, Codex, Cursor, and other coding agents covering `check`, `dev`, `build`, `size`, and `mcp`.
 - `.lakeport/` and `dist/`: Build caches and target outputs (ignored by git).
 

@@ -40,9 +40,9 @@ def usageText : String :=
 
 def templateListText : String :=
   "Available Lakeport starter templates:\n" ++
-  "  default   .lp + Tailwind CSS v4 + LakeportRouter + Counter & Todo with proved rules\n" ++
-  "  tailwind  Tailwind CSS v4 + copy-owned semantic design tokens + light/dark theme\n" ++
-  "  mobile    Tabbed mobile shell with safe-area insets, stack navigation & native plugin scaffold\n" ++
+  "  default   .lp + Tailwind CSS v4 + LakeportRouter + Counter & Todo (optional starter laws)\n" ++
+  "  tailwind  Tailwind CSS v4 + copy-owned semantic design tokens + light/dark theme (optional starter laws)\n" ++
+  "  mobile    Tabbed mobile shell with safe-area insets, stack navigation & native plugin scaffold (optional starter laws)\n" ++
   "  blank     Minimal .lp Counter starter with proved HMR & state transition rules\n"
 
 private def trimStr (s : String) : String :=
@@ -252,9 +252,10 @@ private def blankFiles (pkgName title bundleId : String) (targets : Array String
     "Run `lakeport check .` to compile the app and verify all proofs.\n" ++
     "Run `lakeport build web .` to build compiled Lean Wasm.\n" ++
     "Run `lakeport dev .` for the live HMR development server.\n" ++
+    "Run `lakeport docs` (`lakeport docs <slug>`, `lakeport docs api <Name>`, `lakeport docs search <query>`) for offline docs and API reference.\n" ++
     "Run `lakeport mcp --project .` for the agent MCP server.\n\n" ++
-    "State transitions live in `src/Counter.lean` and starter proofs in `src/CounterLaws.lean`. Proofs can live in any `.lean` or `.lp` file; `lakeport check` verifies all of them and erases proofs from the runtime bundle.\n" ++
-    "Do not use `sorry` or add axioms.\n"
+    "App code compiles and ships without proofs; `src/CounterLaws.lean` is included in the `blank` starter to demonstrate proof-gated HMR and can be removed if you do not need laws yet (`lakeport docs proofs-opt-in`).\n" ++
+    "State transitions live in `src/Counter.lean`. Any `theorem` placed in `src/` is verified by `lakeport check` (no `sorry`, no axioms) and erased from the runtime bundle.\n"
   let base := #[
     ("lakefile.toml", lakefile),
     ("src/Hmr.lean", hmr),
@@ -273,7 +274,7 @@ private def blankFiles (pkgName title bundleId : String) (targets : Array String
 private def defaultFiles (pkgName title bundleId : String) (targets : Array String) (tailwind : Bool) :
     Array (String × String) :=
   let lakefile :=
-    s!"name = \"{pkgName}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\", \"AppLaws\"]\n\n[lakeport]\nentry = \"App\"\napp = \"App.app\"\ncss = \"src/app.css\"\noutDir = \"dist\"\nbundleId = \"{bundleId}\"\n" ++
+    s!"name = \"{pkgName}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\"]\n\n[lakeport]\nentry = \"App\"\napp = \"App.app\"\ncss = \"src/app.css\"\noutDir = \"dist\"\nbundleId = \"{bundleId}\"\n" ++
     renderTargetSections title bundleId targets "#0f766e"
   let modelLean :=
     "namespace Model\n\n" ++
@@ -351,7 +352,6 @@ private def defaultFiles (pkgName title bundleId : String) (targets : Array Stri
     "end Model\n"
   let appLp :=
     "import Model\n" ++
-    "import AppLaws\n" ++
     "import LakeportStyle.App\n" ++
     "import LakeportRouter\n" ++
     "namespace App\n" ++
@@ -490,15 +490,19 @@ private def defaultFiles (pkgName title bundleId : String) (targets : Array Stri
   let agentsMd :=
     s!"# {title} (Lakeport default starter)\n\n" ++
     "## Commands\n" ++
-    "- `lakeport check .`: compile `.lp` modules and verify all proofs across `.lean` and `.lp` files\n" ++
+    "- `lakeport check .`: compile `.lp` and `.lean` modules under `src/`\n" ++
     "- `lakeport build web .`: build compiled Lean WebAssembly bundle\n" ++
     "- `lakeport dev .`: run live HMR development server + MCP endpoint\n" ++
+    "- `lakeport docs`: offline cookbook (`lakeport docs <slug>`), chapters, search, and Lean API reference (`lakeport docs api <Name>`)\n" ++
     "- `lakeport doctor`: verify toolchain and target readiness\n\n" ++
-    "State transitions live in `src/Model.lean` and starter proofs in `src/AppLaws.lean`. You can place `theorem`s in any `.lean` or `.lp` file (no `sorry`, no axioms); proofs are erased at codegen.\n"
+    "## Optional proofs\n" ++
+    "App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n" ++
+    "State transitions live in `src/Model.lean`. Optional starter proofs live outside `src/` in `laws/AppLaws.lean` (not compiled by default).\n" ++
+    "To enable them, copy `laws/AppLaws.lean` into `src/AppLaws.lean` and run `lakeport check .` (no `sorry`, no extra axioms; proofs erase to 0 bytes at codegen).\n"
   let base := #[
     ("lakefile.toml", lakefile),
     ("src/Model.lean", modelLean),
-    ("src/AppLaws.lean", lawsLean),
+    ("laws/AppLaws.lean", lawsLean),
     ("src/App.lp", appLp),
     ("src/app.css", appCss),
     (".gitignore", commonGitignore),
@@ -509,7 +513,7 @@ private def defaultFiles (pkgName title bundleId : String) (targets : Array Stri
 private def shadcnFiles (pkgName title bundleId : String) (targets : Array String) (tailwind : Bool) :
     Array (String × String) :=
   let lakefile :=
-    s!"name = \"{pkgName}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\", \"ThemeLaws\"]\n\n[lakeport]\nentry = \"App\"\napp = \"App.app\"\nhmrSave = \"Hmr.save\"\nhmrLoad = \"Hmr.load\"\nhmrLaw = \"Hmr.law\"\ncss = \"src/app.css\"\noutDir = \"dist\"\nbundleId = \"{bundleId}\"\n" ++
+    s!"name = \"{pkgName}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\"]\n\n[lakeport]\nentry = \"App\"\napp = \"App.app\"\nhmrSave = \"Hmr.save\"\nhmrLoad = \"Hmr.load\"\nhmrLaw = \"Hmr.law\"\ncss = \"src/app.css\"\noutDir = \"dist\"\nbundleId = \"{bundleId}\"\n" ++
     renderTargetSections title bundleId targets "#18181b"
   let themeLean :=
     "namespace Theme\n\n" ++
@@ -560,7 +564,7 @@ private def shadcnFiles (pkgName title bundleId : String) (targets : Array Strin
     "    cases d <;> cases a <;> simp [load, save] <;> decide\n\n" ++
     "end Hmr\n"
   let appLp :=
-    "import ThemeLaws\n" ++
+    "import Theme\n" ++
     "import Hmr\n" ++
     "import LakeportStyle.App\n" ++
     "namespace App\n" ++
@@ -696,11 +700,14 @@ private def shadcnFiles (pkgName title bundleId : String) (targets : Array Strin
   let agentsMd :=
     s!"# {title} (Lakeport Tailwind starter)\n\n" ++
     "Prewired for Tailwind CSS v4 with semantic design tokens (`--background`, `--card`, `--primary`, `--secondary`, `--destructive`, `--border`).\n" ++
-    "Run `lakeport check .`, `lakeport build web .`, or `lakeport dev .`.\n"
+    "Run `lakeport check .`, `lakeport build web .`, `lakeport dev .`, or `lakeport docs <slug>` / `lakeport docs api <Name>` for offline docs.\n\n" ++
+    "## Optional proofs\n" ++
+    "App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n" ++
+    "Optional starter proofs live in `laws/ThemeLaws.lean` (not compiled by default); copy into `src/ThemeLaws.lean` to enable them.\n"
   let base := #[
     ("lakefile.toml", lakefile),
     ("src/Theme.lean", themeLean),
-    ("src/ThemeLaws.lean", lawsLean),
+    ("laws/ThemeLaws.lean", lawsLean),
     ("src/Hmr.lean", hmrLean),
     ("src/App.lp", appLp),
     ("src/app.css", appCss),
@@ -712,7 +719,7 @@ private def shadcnFiles (pkgName title bundleId : String) (targets : Array Strin
 private def mobileFiles (pkgName title bundleId : String) (targets : Array String) (tailwind : Bool) :
     Array (String × String) :=
   let lakefile :=
-    s!"name = \"{pkgName}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\", \"RouteLaws\"]\n\n# Uncomment to auto-link first-party native device plugins:\n# [[require]]\n# name = \"lakeport-plugin-media-device\"\n# path = \"../packages/lakeport-plugin-media-device\"\n\n[lakeport]\nentry = \"App\"\napp = \"App.app\"\ncss = \"src/app.css\"\noutDir = \"dist\"\nbundleId = \"{bundleId}\"\n" ++
+    s!"name = \"{pkgName}\"\nversion = \"0.1.0\"\ndefaultTargets = [\"App\"]\n\n[[lean_lib]]\nname = \"App\"\nsrcDir = \"src\"\nroots = [\"App\"]\n\n# Uncomment to auto-link first-party native device plugins:\n# [[require]]\n# name = \"lakeport-plugin-media-device\"\n# path = \"../packages/lakeport-plugin-media-device\"\n\n[lakeport]\nentry = \"App\"\napp = \"App.app\"\ncss = \"src/app.css\"\noutDir = \"dist\"\nbundleId = \"{bundleId}\"\n" ++
     renderTargetSections title bundleId targets "#0f172a"
   let routesLean :=
     "import LakeportRouter\n" ++
@@ -771,7 +778,6 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "end MobileRoutes\n"
   let appLp :=
     "import MobileRoutes\n" ++
-    "import RouteLaws\n" ++
     "import LakeportStyle.App\n" ++
     "import LakeportRouter\n" ++
     "namespace App\n" ++
@@ -788,7 +794,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "  { key := 2, label := \"Settings\", badge := none, active := s.router.root.route == .settings, onPress := .tab .settings }\n" ++
     "]\n\n" ++
     "def capabilityCard (c : NativeCapability) : KeyedView Event Unit :=\n" ++
-    "  <div key={c.id} id={s!\"mobile-capability-{c.id}\"} data-testid={s!\"mobile-capability-{c.id}\"} aria-label={s!\"mobile-capability-{c.id}\"} class=\"mobile-card flex items-center justify-between\">\n" ++
+    "  <div key={c.id} data-testid={s!\"mobile-capability-{c.id}\"} class=\"mobile-card flex items-center justify-between\">\n" ++
     "    <div class=\"flex flex-col gap-1\">\n" ++
     "      <span class=\"font-semibold text-slate-900\">{c.name}</span>\n" ++
     "      <span class=\"text-xs text-slate-500\">{c.plugin}</span>\n" ++
@@ -800,7 +806,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "  | .home =>\n" ++
     "    <section class=\"flex flex-col gap-4\">\n" ++
     "      <div class=\"mobile-card flex flex-col gap-3\">\n" ++
-    s!"        <h2 id=\"mobile-home-title\" data-testid=\"mobile-home-title\" aria-label=\"mobile-home-title\" class=\"text-lg font-bold text-slate-900\">Welcome to {title}</h2>\n" ++
+    s!"        <h2 data-testid=\"mobile-home-title\" class=\"text-lg font-bold text-slate-900\">Welcome to {title}</h2>\n" ++
     "        <p class=\"text-sm text-slate-600\">Safe-area aware mobile shell with verified navigation stack and native plugin bridge scaffold.</p>\n" ++
     "        <button class=\"touch-btn\" onClick={.openDetail 1}>Open Detail Screen</button>\n" ++
     "      </div>\n" ++
@@ -833,7 +839,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "    <main class=\"mobile-shell\">\n" ++
     "      <div class=\"safe-top\">{StackHeader \"" ++ title ++ "\" (routeUrl s.router.activeRoute) s.router.canGoBack \"Back\" .back}</div>\n" ++
     "      <div class=\"mobile-content\">{bodyView s}</div>\n" ++
-    "      <footer id=\"mobile-tab-bar\" data-testid=\"mobile-tab-bar\" role=\"navigation\" aria-label=\"mobile-tab-bar\" class=\"safe-bottom\">{NavTabs (bottomTabs s)}</footer>\n" ++
+    "      <footer data-testid=\"mobile-tab-bar\" role=\"navigation\" aria-label=\"Main tabs\" class=\"safe-bottom\">{NavTabs (bottomTabs s)}</footer>\n" ++
     "    </main>\n" ++
     "  </RouterShell>\n\n" ++
     "def app : StyledApp State Empty Event Unit Empty where\n" ++
@@ -884,13 +890,18 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
   let agentsMd :=
     s!"# {title} (Lakeport mobile starter)\n\n" ++
     "Targets: Web, Android, iOS.\n" ++
-    "- `lakeport check .`: verify all Lean sources and proofs across `.lean` and `.lp` files\n" ++
+    "- `lakeport check .`: compile `.lp` and `.lean` modules under `src/`\n" ++
     "- `lakeport build web .` / `lakeport build android .` / `lakeport build ios .`\n" ++
-    "- `lakeport doctor --target android` / `lakeport setup --android`\n"
+    "- `lakeport docs` / `lakeport docs <slug>` / `lakeport docs api <Name>`: offline cookbook & API reference\n" ++
+    "- `lakeport doctor --target android` / `lakeport setup --android`\n\n" ++
+    "## Optional proofs\n" ++
+    "App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n" ++
+    "Optional starter proofs live outside `src/` in `laws/RouteLaws.lean` (not compiled by default).\n" ++
+    "To enable them, copy `laws/RouteLaws.lean` into `src/RouteLaws.lean` and run `lakeport check .`.\n"
   let base := #[
     ("lakefile.toml", lakefile),
     ("src/MobileRoutes.lean", routesLean),
-    ("src/RouteLaws.lean", lawsLean),
+    ("laws/RouteLaws.lean", lawsLean),
     ("src/App.lp", appLp),
     ("src/app.css", appCss),
     (".gitignore", commonGitignore),
@@ -954,6 +965,7 @@ def runWithSetup (args : List String) (onSetup : Array String → IO UInt32 := f
     IO.println "  lakeport doctor"
     IO.println "  lakeport check ."
     IO.println "  lakeport dev ."
+    IO.println "  lakeport docs          # offline cookbook (`lakeport docs <slug>`) & API (`lakeport docs api <Name>`)"
     return 0
   catch e =>
     IO.eprintln s!"lakeport init: {e}"

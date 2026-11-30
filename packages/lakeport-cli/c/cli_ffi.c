@@ -65,6 +65,10 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
+#include <immintrin.h>
+#endif
 #endif
 
 #ifndef MSG_NOSIGNAL
@@ -151,22 +155,165 @@ static void lp_sha256_init(lp_sha256_ctx *ctx) {
     ctx->state[6] = 0x1f83d9abu; ctx->state[7] = 0x5be0cd19u;
 }
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+static int g_lp_has_shani = -1;
+
+static bool lp_cpu_has_shani(void) {
+    int v = __atomic_load_n(&g_lp_has_shani, __ATOMIC_RELAXED);
+    if (v >= 0) return v == 1;
+    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    bool ok = false;
+    if (__get_cpuid_max(0, NULL) >= 7) {
+        __cpuid_count(1, 0, eax, ebx, ecx, edx);
+        bool has_ssse3 = (ecx & (1u << 9)) != 0;
+        bool has_sse41 = (ecx & (1u << 19)) != 0;
+        __cpuid_count(7, 0, eax, ebx, ecx, edx);
+        bool has_sha = (ebx & (1u << 29)) != 0;
+        ok = has_ssse3 && has_sse41 && has_sha;
+    }
+    __atomic_store_n(&g_lp_has_shani, ok ? 1 : 0, __ATOMIC_RELAXED);
+    return ok;
+}
+
+__attribute__((target("sha,sse4.1")))
+static void lp_sha256_transform_shani_blocks(lp_sha256_ctx *ctx, const uint8_t *data, size_t blocks) {
+    __m128i tmp = _mm_loadu_si128((const __m128i *)&ctx->state[0]);
+    __m128i state1 = _mm_loadu_si128((const __m128i *)&ctx->state[4]);
+    tmp = _mm_shuffle_epi32(tmp, 0xB1);
+    state1 = _mm_shuffle_epi32(state1, 0x1B);
+    __m128i state0 = _mm_alignr_epi8(tmp, state1, 8);
+    state1 = _mm_blend_epi16(state1, tmp, 0xF0);
+    const __m128i shuf_mask = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+
+    while (blocks > 0) {
+        __m128i abef_save = state0;
+        __m128i cdgh_save = state1;
+
+        __m128i msg0 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(data + 0)), shuf_mask);
+        __m128i msg = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[0]));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+
+        __m128i msg1 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(data + 16)), shuf_mask);
+        msg = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[4]));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+        __m128i msg2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(data + 32)), shuf_mask);
+        msg = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[8]));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+        msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+        __m128i msg3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(data + 48)), shuf_mask);
+        msg = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[12]));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        tmp = _mm_alignr_epi8(msg3, msg2, 4);
+        msg0 = _mm_add_epi32(msg0, tmp);
+        msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+        msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+        for (int r = 16; r < 64; r += 16) {
+            msg = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[r]));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg0, msg3, 4);
+            msg1 = _mm_add_epi32(msg1, tmp);
+            msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+            msg = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[r + 4]));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg1, msg0, 4);
+            msg2 = _mm_add_epi32(msg2, tmp);
+            msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+            msg = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[r + 8]));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg2, msg1, 4);
+            msg3 = _mm_add_epi32(msg3, tmp);
+            msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            if (r + 16 < 64) {
+                msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+            }
+
+            msg = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i *)&LP_SHA256_K[r + 12]));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            if (r + 16 < 64) {
+                tmp = _mm_alignr_epi8(msg3, msg2, 4);
+                msg0 = _mm_add_epi32(msg0, tmp);
+                msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+            }
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            if (r + 16 < 64) {
+                msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+            }
+        }
+
+        state0 = _mm_add_epi32(state0, abef_save);
+        state1 = _mm_add_epi32(state1, cdgh_save);
+        data += 64;
+        blocks--;
+    }
+
+    tmp = _mm_shuffle_epi32(state0, 0x1B);
+    state1 = _mm_shuffle_epi32(state1, 0xB1);
+    state0 = _mm_blend_epi16(tmp, state1, 0xF0);
+    state1 = _mm_alignr_epi8(state1, tmp, 8);
+    _mm_storeu_si128((__m128i *)&ctx->state[0], state0);
+    _mm_storeu_si128((__m128i *)&ctx->state[4], state1);
+}
+#endif
+
 static void lp_sha256_update(lp_sha256_ctx *ctx, const uint8_t *data, size_t len) {
     size_t i = 0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+    bool use_shani = lp_cpu_has_shani();
+#endif
     if (ctx->datalen > 0) {
         while (i < len && ctx->datalen < 64) {
             ctx->data[ctx->datalen++] = data[i++];
         }
         if (ctx->datalen == 64) {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+            if (use_shani) lp_sha256_transform_shani_blocks(ctx, ctx->data, 1);
+            else lp_sha256_transform(ctx, ctx->data);
+#else
             lp_sha256_transform(ctx, ctx->data);
+#endif
             ctx->bitlen += 512;
             ctx->datalen = 0;
         }
     }
-    while (i + 64 <= len) {
-        lp_sha256_transform(ctx, data + i);
-        ctx->bitlen += 512;
-        i += 64;
+    if (i + 64 <= len) {
+        size_t blocks = (len - i) / 64;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+        if (use_shani) {
+            lp_sha256_transform_shani_blocks(ctx, data + i, blocks);
+            ctx->bitlen += (uint64_t)blocks * 512u;
+            i += blocks * 64;
+        } else
+#endif
+        {
+            while (i + 64 <= len) {
+                lp_sha256_transform(ctx, data + i);
+                ctx->bitlen += 512;
+                i += 64;
+            }
+        }
     }
     while (i < len) {
         ctx->data[ctx->datalen++] = data[i++];
@@ -252,6 +399,162 @@ static uint64_t g_sha256_cache_clock = 0;
 static uint64_t g_sha256_cache_hits = 0;
 static uint64_t g_sha256_cache_misses = 0;
 static int g_sha256_cache_disabled = -1;
+static int g_sha256_disk_loaded = 0;
+static int g_sha256_disk_dirty = 0;
+static int g_sha256_atexit_registered = 0;
+
+#define LP_SHA256_DISK_MIN_SIZE 65536ULL
+
+#ifndef _WIN32
+static bool lp_sha256_disk_cache_path(char out[1024]) {
+    const char *xdg = getenv("XDG_CACHE_HOME");
+    const char *home = getenv("HOME");
+    char base[768];
+    if (xdg && xdg[0] != '\0') {
+        if (strcmp(xdg, "/dev/shm") == 0 || strncmp(xdg, "/dev/shm/", 9) == 0) return false;
+        int n = snprintf(base, sizeof(base), "%s/lakeport/cache", xdg);
+        if (n <= 0 || (size_t)n >= sizeof(base)) return false;
+    } else if (home && home[0] != '\0') {
+        if (strcmp(home, "/dev/shm") == 0 || strncmp(home, "/dev/shm/", 9) == 0) return false;
+        int n = snprintf(base, sizeof(base), "%s/.cache/lakeport/cache", home);
+        if (n <= 0 || (size_t)n >= sizeof(base)) return false;
+    } else {
+        return false;
+    }
+    int m = snprintf(out, 1024, "%s/stat-sha256-v1.tsv", base);
+    return m > 0 && m < 1024;
+}
+
+static bool lp_sha256_mkdirs_for_file(const char *filepath) {
+    char buf[1024];
+    size_t len = strlen(filepath);
+    if (len == 0 || len >= sizeof(buf)) return false;
+    memcpy(buf, filepath, len + 1);
+    char *slash = strrchr(buf, '/');
+    if (!slash || slash == buf) return true;
+    *slash = '\0';
+    for (char *p = buf + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(buf, 0755);
+            *p = '/';
+        }
+    }
+    mkdir(buf, 0755);
+    struct stat st;
+    return stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static bool lp_is_hex64(const char *s) {
+    for (int i = 0; i < 64; i++) {
+        char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return s[64] == '\0';
+}
+
+static void lp_sha256_cache_store_locked(const char *path, size_t path_len,
+                                         const lp_file_stat_sig *sig, const char hex[65]);
+
+static void lp_sha256_disk_flush(void) {
+    lp_sha256_cache_lock();
+    if (!g_sha256_disk_dirty) {
+        lp_sha256_cache_unlock();
+        return;
+    }
+    g_sha256_disk_dirty = 0;
+    char path[1024];
+    if (!lp_sha256_disk_cache_path(path)) {
+        lp_sha256_cache_unlock();
+        return;
+    }
+    if (!lp_sha256_mkdirs_for_file(path)) {
+        lp_sha256_cache_unlock();
+        return;
+    }
+    char tmp_path[1100];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.%ld.tmp", path, (long)getpid());
+    FILE *fp = fopen(tmp_path, "wb");
+    if (!fp) {
+        lp_sha256_cache_unlock();
+        return;
+    }
+    for (size_t s = 0; s < LP_SHA256_CACHE_SETS; s++) {
+        for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
+            const lp_sha256_cache_slot *slot = &g_sha256_cache[s][w];
+            if (!slot->valid || slot->sig.size < LP_SHA256_DISK_MIN_SIZE) continue;
+            if (strpbrk(slot->path, "\t\r\n") != NULL) continue;
+            fprintf(fp, "%llu\t%llu\t%llu\t%llu\t%u\t%u\t%u\t%lld\t%lld\t%lld\t%lld\t%s\t%s\n",
+                    (unsigned long long)slot->sig.dev,
+                    (unsigned long long)slot->sig.ino,
+                    (unsigned long long)slot->sig.size,
+                    (unsigned long long)slot->sig.nlink,
+                    (unsigned)slot->sig.mode,
+                    (unsigned)slot->sig.uid,
+                    (unsigned)slot->sig.gid,
+                    (long long)slot->sig.mtime_sec,
+                    (long long)slot->sig.mtime_nsec,
+                    (long long)slot->sig.ctime_sec,
+                    (long long)slot->sig.ctime_nsec,
+                    slot->hex,
+                    slot->path);
+        }
+    }
+    int ok = (ferror(fp) == 0);
+    if (fclose(fp) != 0) ok = 0;
+    if (ok) {
+        if (rename(tmp_path, path) != 0) unlink(tmp_path);
+    } else {
+        unlink(tmp_path);
+    }
+    lp_sha256_cache_unlock();
+}
+
+static void lp_sha256_disk_load_locked(void) {
+    if (g_sha256_disk_loaded) return;
+    g_sha256_disk_loaded = 1;
+    char path[1024];
+    if (!lp_sha256_disk_cache_path(path)) return;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return;
+    char line[1024];
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+            line[--len] = '\0';
+        }
+        unsigned long long dev = 0, ino = 0, sz = 0, nlink = 0;
+        unsigned mode = 0, uid = 0, gid = 0;
+        long long msec = 0, mnsec = 0, csec = 0, cnsec = 0;
+        char hex[65];
+        int consumed = 0;
+        if (sscanf(line, "%llu\t%llu\t%llu\t%llu\t%u\t%u\t%u\t%lld\t%lld\t%lld\t%lld\t%64s\t%n",
+                   &dev, &ino, &sz, &nlink, &mode, &uid, &gid,
+                   &msec, &mnsec, &csec, &cnsec, hex, &consumed) != 12) {
+            continue;
+        }
+        if (consumed <= 0 || (size_t)consumed >= len) continue;
+        if (!lp_is_hex64(hex) || sz < LP_SHA256_DISK_MIN_SIZE) continue;
+        const char *entry_path = line + consumed;
+        size_t entry_len = len - (size_t)consumed;
+        if (entry_len == 0 || entry_len >= LP_SHA256_CACHE_PATH_MAX) continue;
+        lp_file_stat_sig sig;
+        sig.dev = (uint64_t)dev;
+        sig.ino = (uint64_t)ino;
+        sig.size = (uint64_t)sz;
+        sig.nlink = (uint64_t)nlink;
+        sig.mode = (uint32_t)mode;
+        sig.uid = (uint32_t)uid;
+        sig.gid = (uint32_t)gid;
+        sig.mtime_sec = (int64_t)msec;
+        sig.mtime_nsec = (int64_t)mnsec;
+        sig.ctime_sec = (int64_t)csec;
+        sig.ctime_nsec = (int64_t)cnsec;
+        lp_sha256_cache_store_locked(entry_path, entry_len, &sig, hex);
+    }
+    fclose(fp);
+}
+#endif
 
 static uint64_t lp_fnv1a64(const char *s, size_t len) {
     uint64_t h = 14695981039346656037ULL;
@@ -403,6 +706,11 @@ static bool lp_sha256_cache_lookup(const char *path, size_t path_len,
         lp_sha256_cache_unlock();
         return false;
     }
+#ifndef _WIN32
+    if (!g_sha256_disk_loaded) {
+        lp_sha256_disk_load_locked();
+    }
+#endif
     for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
         lp_sha256_cache_slot *slot = &g_sha256_cache[set_idx][w];
         if (slot->valid && slot->path_hash == h && slot->path_len == path_len &&
@@ -423,16 +731,11 @@ static bool lp_sha256_cache_lookup(const char *path, size_t path_len,
     return false;
 }
 
-static void lp_sha256_cache_store(const char *path, size_t path_len,
-                                  const lp_file_stat_sig *sig, const char hex[65]) {
+static void lp_sha256_cache_store_locked(const char *path, size_t path_len,
+                                         const lp_file_stat_sig *sig, const char hex[65]) {
     if (path_len == 0 || path_len >= LP_SHA256_CACHE_PATH_MAX) return;
     uint64_t h = lp_fnv1a64(path, path_len);
     size_t set_idx = (size_t)(h & (LP_SHA256_CACHE_SETS - 1u));
-    lp_sha256_cache_lock();
-    if (!lp_sha256_cache_is_enabled_locked()) {
-        lp_sha256_cache_unlock();
-        return;
-    }
     lp_sha256_cache_slot *victim = NULL;
     for (size_t w = 0; w < LP_SHA256_CACHE_WAYS; w++) {
         lp_sha256_cache_slot *slot = &g_sha256_cache[set_idx][w];
@@ -467,6 +770,26 @@ static void lp_sha256_cache_store(const char *path, size_t path_len,
     memcpy(victim->path, path, path_len);
     victim->path[path_len] = '\0';
     memcpy(victim->hex, hex, 65);
+}
+
+static void lp_sha256_cache_store(const char *path, size_t path_len,
+                                  const lp_file_stat_sig *sig, const char hex[65]) {
+    if (path_len == 0 || path_len >= LP_SHA256_CACHE_PATH_MAX) return;
+    lp_sha256_cache_lock();
+    if (!lp_sha256_cache_is_enabled_locked()) {
+        lp_sha256_cache_unlock();
+        return;
+    }
+    lp_sha256_cache_store_locked(path, path_len, sig, hex);
+#ifndef _WIN32
+    if (sig->size >= LP_SHA256_DISK_MIN_SIZE) {
+        g_sha256_disk_dirty = 1;
+        if (!g_sha256_atexit_registered) {
+            g_sha256_atexit_registered = 1;
+            atexit(lp_sha256_disk_flush);
+        }
+    }
+#endif
     lp_sha256_cache_unlock();
 }
 
@@ -494,6 +817,8 @@ LEAN_EXPORT lean_obj_res lp_sha256_cache_clear(lean_obj_arg world) {
     g_sha256_cache_hits = 0;
     g_sha256_cache_misses = 0;
     g_sha256_cache_disabled = -1;
+    g_sha256_disk_loaded = 1;
+    g_sha256_disk_dirty = 0;
     lp_sha256_cache_unlock();
     return lean_io_result_mk_ok(lean_box(0));
 }

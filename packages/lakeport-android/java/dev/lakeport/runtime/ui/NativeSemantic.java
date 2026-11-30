@@ -58,7 +58,10 @@ public final class NativeSemantic {
         SvgAttribute(String name) { xmlName=name; }
     }
     private static List<?> props(NativeDocument.Element node) {
-        return node==null||node.semantic==null?null:node.semantic.element;
+        return node==null?null:props(node.semantic);
+    }
+    private static List<?> props(NativeDocument.Semantic semantic) {
+        return semantic==null?null:semantic.element;
     }
     private static List<?> list(Object value) { return (List<?>)value; }
     private static int tag(Object value) { return Math.toIntExact(((Number)value).longValue()); }
@@ -66,7 +69,12 @@ public final class NativeSemantic {
         List<?> p=props(node);return p==null?null:list(p.get(0));
     }
     public static Kind kind(NativeDocument.Element node) {
-        List<?> c=content(node);
+        return node==null?null:kind(node.semantic);
+    }
+    static Kind kind(NativeDocument.Semantic semantic) {
+        List<?> p=props(semantic);
+        if(p==null)return null;
+        List<?> c=list(p.get(0));
         if(c==null)return null;
         int k=tag(c.get(0));
         Kind[] values=Kind.values();
@@ -135,7 +143,10 @@ public final class NativeSemantic {
         }
     }
     public static A11y a11y(NativeDocument.Element node) {
-        List<?> p = props(node);
+        return node == null ? null : a11y(node.semantic);
+    }
+    static A11y a11y(NativeDocument.Semantic semantic) {
+        List<?> p = props(semantic);
         if (p == null || p.size() <= 9 || !(p.get(9) instanceof List<?>)) return null;
         return new A11y(list(p.get(9)));
     }
@@ -240,8 +251,11 @@ public final class NativeSemantic {
     };
     /** Read-only presentation attribute lookup (last authored pair wins, matching C). */
     public static String attr(NativeDocument.Element node, String name) {
+        return node == null ? null : attr(node.semantic, name);
+    }
+    static String attr(NativeDocument.Semantic semantic, String name) {
         if (name == null) return null;
-        List<?> p = props(node);
+        List<?> p = props(semantic);
         if (p == null || p.size() <= 6 || !(p.get(6) instanceof List<?>)) return null;
         List<?> presentation = list(p.get(6));
         if (presentation.size() <= 2 || !(presentation.get(2) instanceof List<?>)) return null;
@@ -254,6 +268,15 @@ public final class NativeSemantic {
             }
         }
         return null;
+    }
+    /** Cross-platform automation test identifier from `data-testid` (does not alter accessible name). */
+    public static String testId(NativeDocument.Element node) {
+        return node == null ? null : testId(node.semantic);
+    }
+    static String testId(NativeDocument.Semantic semantic) {
+        String v = attr(semantic, "testid");
+        if (v == null || v.isEmpty()) v = attr(semantic, "data-testid");
+        return (v != null && !v.isEmpty()) ? v : null;
     }
     public static String inputType(NativeDocument.Element node) {
         if (is(node, Kind.INPUT)) {

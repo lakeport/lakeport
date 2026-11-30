@@ -572,6 +572,76 @@ test('A11yProps emits all 16 ARIA/DOM attributes, overrides inferred defaults, a
   }
 });
 
+test('data-testid renders as DOM data-testid and is never copied into aria-label', () => {
+  const h = makeHost();
+  try {
+    h.commit([
+      // 1: Heading text with data-testid and visible text (no aria-label)
+      {
+        type: 'createElement',
+        id: 1,
+        props: props([6, 1, 'Welcome to Probe'], {
+          presentation: ['title', [], [['testid', 'mobile-home-title']]],
+        }),
+      },
+      // 2: Plain container div with data-testid only (no label, no role)
+      {
+        type: 'createElement',
+        id: 2,
+        props: props([0, 0], {
+          presentation: ['card', [], [['testid', 'mobile-capability-1']]],
+        }),
+      },
+      // 3: Button with both data-testid and explicit aria-label
+      {
+        type: 'createElement',
+        id: 3,
+        props: props([1], {
+          presentation: ['btn', [], [['testid', 'save-btn']]],
+          a11y: { ariaLabel: 'Save changes' },
+        }),
+      },
+      { type: 'place', id: 1, parent: null, index: 0 },
+      { type: 'place', id: 2, parent: null, index: 1 },
+      { type: 'place', id: 3, parent: null, index: 2 },
+    ]);
+
+    const heading = h.renderer.element(1);
+    const card = h.renderer.element(2);
+    const btn = h.renderer.element(3);
+
+    assert.equal(heading.localName, 'h1');
+    assert.equal(heading.textContent, 'Welcome to Probe');
+    assert.equal(heading.getAttribute('data-testid'), 'mobile-home-title');
+    assert.equal(heading.getAttribute('aria-label'), null, 'data-testid must never be copied into aria-label');
+
+    assert.equal(card.localName, 'div');
+    assert.equal(card.getAttribute('data-testid'), 'mobile-capability-1');
+    assert.equal(card.getAttribute('aria-label'), null, 'plain container with data-testid must not invent aria-label');
+
+    assert.equal(btn.localName, 'button');
+    assert.equal(btn.getAttribute('data-testid'), 'save-btn');
+    assert.equal(btn.getAttribute('aria-label'), 'Save changes', 'explicit aria-label stays independent of data-testid');
+
+    // Updating / clearing data-testid updates DOM attribute without touching aria-label
+    h.commit([
+      {
+        type: 'setElement',
+        id: 3,
+        props: props([1], {
+          presentation: ['btn', [], []],
+          a11y: { ariaLabel: 'Save changes' },
+        }),
+      },
+    ]);
+    assert.equal(btn.getAttribute('data-testid'), null);
+    assert.equal(btn.getAttribute('aria-label'), 'Save changes');
+  } finally {
+    h.renderer.dispose();
+    h.client.dispose();
+  }
+});
+
 test('Focus management: declarative focusCommand, programmatic focus(id)/blur(id), and keyboard vs pointer data-focus-visible', () => {
   const events = [];
   const h = makeHost({ onElementEvent: (...e) => events.push(e) });
