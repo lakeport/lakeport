@@ -345,30 +345,60 @@ def checkApkDexApi
     throw <| IO.userError s!"APK/DEX not found: {apkPath}"
 
   let db ← parseApiVersionsXml apiVersionsXml
-  let child ← IO.Process.spawn {
-    cmd := dexdumpBin.toString
-    args := #["-d", apkPath.toString]
-    stdin := .null
-    stdout := .piped
-    stderr := .piped
-  }
-  let readAllBytes (h : IO.FS.Handle) : IO ByteArray := do
-    let mut acc := ByteArray.empty
-    repeat
-      let chunk ← h.read 65536
-      if chunk.isEmpty then break
-      acc := acc ++ chunk
-    return acc
-  let outTask ← IO.asTask (readAllBytes child.stdout)
-  let errBytes ← readAllBytes child.stderr
-  let outBytes ← IO.ofExcept outTask.get
-  let exitCode ← child.wait
-  let rawBytes := outBytes ++ errBytes
-  let mut asciiBytes := ByteArray.emptyWithCapacity rawBytes.size
-  for i in [0:rawBytes.size] do
-    let b := rawBytes.get! i
-    asciiBytes := asciiBytes.push (if b < 0x80 then b else 0x3f)
-  let dumpStr := String.fromUTF8! asciiBytes
+  let mut tmpDexDir? : Option System.FilePath := none
+  let dexdumpTargets : Array String ← do
+    if System.Platform.isWindows && apkPath.toString.toLower.endsWith ".apk" then
+      -- Android build-tools 35.0.0 dexdump.exe fails anonymous mmap when extracting DEX
+      -- directly from a ZIP/APK on Windows; extract verified classes*.dex entries first.
+      let entries ← Ffi.zipReadEntries apkPath
+      let dexNames := Toolchain.sortByteOrder <|
+        (entries.filter fun e => e.name.endsWith ".dex" && !(e.name.contains '/')).map (·.name)
+      if dexNames.isEmpty then
+        throw <| IO.userError s!"no top-level .dex entries found in APK: {apkPath}"
+      let taskDir ← Toolchain.getTaskDir
+      let pid ← IO.Process.getPID
+      let now ← Ffi.nowMs
+      let d := taskDir / s!"dexdump-{pid}-{now}"
+      IO.FS.createDirAll d
+      tmpDexDir? := some d
+      let mut out : Array String := #[]
+      for dn in dexNames do
+        let bytes ← Ffi.zipExtractEntry apkPath.toString dn
+        let dst := d / dn
+        IO.FS.writeBinFile dst bytes
+        out := out.push dst.toString
+      pure out
+    else
+      pure #[apkPath.toString]
+
+  let (exitCode, dumpStr) ← try
+    let child ← IO.Process.spawn {
+      cmd := dexdumpBin.toString
+      args := #["-d"] ++ dexdumpTargets
+      stdin := .null
+      stdout := .piped
+      stderr := .piped
+    }
+    let readAllBytes (h : IO.FS.Handle) : IO ByteArray := do
+      let mut acc := ByteArray.empty
+      repeat
+        let chunk ← h.read 65536
+        if chunk.isEmpty then break
+        acc := acc ++ chunk
+      return acc
+    let outTask ← IO.asTask (readAllBytes child.stdout)
+    let errBytes ← readAllBytes child.stderr
+    let outBytes ← IO.ofExcept outTask.get
+    let ec ← child.wait
+    let rawBytes := outBytes ++ errBytes
+    let mut asciiBytes := ByteArray.emptyWithCapacity rawBytes.size
+    for i in [0:rawBytes.size] do
+      let b := rawBytes.get! i
+      asciiBytes := asciiBytes.push (if b < 0x80 then b else 0x3f)
+    pure (ec, (String.fromUTF8! asciiBytes).replace "\r" "")
+  finally
+    if let some d := tmpDexDir? then
+      Toolchain.removeDirRecursiveSafe d
   if exitCode != 0 then
     throw <| IO.userError s!"dexdump -d failed (exit {exitCode}): {strTake dumpStr 1000}"
 
