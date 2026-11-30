@@ -1,7 +1,7 @@
 # Agent lifecycle parity: learnings from the first cross-framework run, and the fix plan
 
 Date: 2026-11-29. Status: plan, with execution starting. The evidence comes from the first team-inbox benchmark run
-([16](../research/16-cross-framework-app-benchmark-plan.md)): four Gemini 4 Neon builds of the same frozen spec, with
+(research note 16, `docs/research/16-cross-framework-app-benchmark-plan.md` on branch `t3/cross-framework-benchmark`): four Gemini 4 Neon builds of the same frozen spec, with
 the same budget, on the same machine. Russell stopped the run at about 105 min. The data is complete enough to show
 why Lakeport lost. Raw evidence is kept under
 `~/.cache/lakeport/tasks/bench-team-inbox-20261129/runs/` (`learnings/`, `activity-final.json`, transcripts by run
