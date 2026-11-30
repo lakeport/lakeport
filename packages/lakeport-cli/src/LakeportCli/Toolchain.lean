@@ -1833,17 +1833,23 @@ def runWithTimeout (cmd : String) (args : Array String) (timeoutSec : Nat)
   let res ← IO.Process.output { cmd, args, cwd, env }
   return (res, #[cmd] ++ args)
 
-/-- Run `cmd args` with a wall-clock limit as a cancellable process group: GNU `timeout
-    --kill-after=5` where available (Linux), else the portable `runWithTimeout` (macOS, Windows). -/
+/-- Run `cmd args` with a wall-clock limit in a cancellable process group (#31 drain and
+    fail-closed semantics):
+    - Linux: GNU `timeout --kill-after=5` inside the cancellable group;
+    - macOS and other POSIX hosts without GNU timeout: the cancellable group runner enforces the
+      limit itself (TERM, then KILL after the grace period);
+    - Windows: the portable `runWithTimeout` (the group runner has no timeout there). -/
 def runTimedCancellable (cmd : String) (args : Array String) (timeoutSec : Nat)
     (cwd : Option System.FilePath := none)
     (env : Array (String × Option String) := #[]) : IO IO.Process.Output := do
-  if ← (System.FilePath.mk "/usr/bin/timeout").pathExists then
+  if System.Platform.isWindows then
+    let (res, _) ← runWithTimeout cmd args timeoutSec cwd env
+    pure res
+  else if ← (System.FilePath.mk "/usr/bin/timeout").pathExists then
     runCancellableProcess "/usr/bin/timeout" (#["--kill-after=5", toString timeoutSec, cmd] ++ args)
       (cwd := cwd) (env := env) (timeoutSec := timeoutSec + 15)
   else
-    let (res, _) ← runWithTimeout cmd args timeoutSec cwd env
-    pure res
+    runCancellableProcess cmd args (cwd := cwd) (env := env) (timeoutSec := timeoutSec)
 
 /-- Snapshot active Lean toolchain binaries for before/after mutation detection.
     On Linux x64 checks the pinned `toolchainPins` table; on other hosts (e.g. macOS)
