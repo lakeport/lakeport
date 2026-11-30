@@ -2093,9 +2093,10 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
             }
             traceInput(v.edit,e.id,write?"write-sync":"preserve-sync");
         }
+        if(v.box!=null)ensureScroll(v,e.scroll_y,e.scroll_x);
         boolean enabled=effectiveEnabled(e);
         v.outer.setEnabled(enabled);
-        if(e.semantic!=null&&!"text".equals(e.semantic.type))v.outer.setContentDescription(nonEmptyOrNull(e.semantic.label));
+        v.outer.setContentDescription(e.semantic!=null&&!"text".equals(e.semantic.type)?nonEmptyOrNull(e.semantic.label):null);
         boolean own=NativeSemantic.allows(e,0)||v.button!=null;
         View target=v.edit!=null?v.edit:v.outer;boolean click=eventTarget(e,0)!=null;
         NativeSemantic.Link link=NativeSemantic.linkOrNull(e);
@@ -2425,8 +2426,20 @@ public final class LakeportAndroidRenderer implements LakeportSession.Listener, 
         View content=v.box;
         if(x){HorizontalScrollView s=new FrameHorizontalScrollView(v);s.setFillViewport(false);s.setClipChildren(false);s.setTag(v);s.addView(content);s.setOnScrollChangeListener((a,sx,sy,ox,oy)->scrolled(v,v.id,sx,sy,ox,oy));v.hs=s;content=s;}
         if(y){ScrollView s=new FrameScrollView(v);s.setFillViewport(false);s.setClipChildren(false);s.setNestedScrollingEnabled(true);s.setTag(v);s.addView(content,new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));s.setOnScrollChangeListener((a,sx,sy,ox,oy)->scrolled(v,v.id,sx,sy,ox,oy));v.vs=s;content=s;}
-        v.outer=content;content.setTag(v);if(old!=content){old.setBackground(null);}
-        if(content!=v.box){
+        v.outer=content;content.setTag(v);
+        if(old!=content){
+            old.setBackground(null);
+            old.setAccessibilityDelegate(null);
+            old.setContentDescription(null);
+            old.setTag(TAG_TEST_ID,null);
+            old.setOnClickListener(null);
+            old.setClickable(false);
+            if(content!=v.box){
+                v.box.setAccessibilityDelegate(null);
+                v.box.setContentDescription(null);
+                v.box.setTag(TAG_TEST_ID,null);
+                v.box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            }
             content.setAccessibilityDelegate(new View.AccessibilityDelegate(){
                 @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info){
                     super.onInitializeAccessibilityNodeInfo(host,info);

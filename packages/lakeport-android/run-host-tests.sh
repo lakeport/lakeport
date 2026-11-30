@@ -50,6 +50,10 @@ fi
 for suite in ProductionLoaderRefusalTest CompleteElementTest OrderedNativePropertiesTest UiSemanticTest NativeWireTest NativeMirrorTest NativeDataTest NativeMetadataTest SessionInstallFailureTest NativeWebSocketTest session.HmrDeliveryTest session.EffectPayloadTest session.TypedEffectOutcomeTest; do
   java -Xcheck:jni -Dlp2.lib="$TASK/build/host/liblakeport_lp2_host_jni.so" -cp "$C:$JAR" "dev.lakeport.runtime.$suite" || failures=1
 done
+STUB=$TASK/classes/a11y-stub
+rm -rf "$STUB"; mkdir -p "$STUB"
+javac -Xlint:all,-serial,-options -Werror --release 11 -encoding UTF-8 -classpath "$JAR" -d "$STUB" $(find test-stubs -name '*.java' | sort)
+java -cp "$STUB:$C:$JAR" dev.lakeport.runtime.ui.TestIdA11yTest --require-node-info || failures=1
 A=$TASK/classes/android
 rm -rf "$A" "$TASK/dex"; mkdir -p "$A" "$TASK/dex"
 javac -Xlint:all,-serial,-options -Werror --release 11 -encoding UTF-8 -classpath "$JAR" -d "$A" $(find java -name '*.java' | sort)
