@@ -187,6 +187,29 @@ public struct NativeFrameNode {
         }
         return nil
     }
+    /// Cross-platform automation test identifier from `data-testid` (does not affect accessible name/label).
+    public var testIdentifier: String? {
+        if let v = attribute("data-testid") ?? attribute("testid"), !v.isEmpty {
+            return v
+        }
+        return nil
+    }
+    internal var isAccessibilityHidden: Bool {
+        if let el = element,
+           let a11y = lp_element_props_a11y(el),
+           a11y.pointee.kind == LP_ELEMENT_VECTOR {
+            if let hid = lp_element_value_at(a11y, 11),
+               hid.pointee.kind == LP_ELEMENT_BOOL,
+               hid.pointee.as.boolean {
+                return true
+            }
+        }
+        if let role = attribute("role")?.lowercased(),
+           role == "none" || role == "presentation" {
+            return true
+        }
+        return false
+    }
     /// Stable cross-HMR-generation identity key (lifecycle key -> id -> data-key -> key -> name -> aria-label -> label).
     public var stableHmrKey: String? {
         if let el = element,

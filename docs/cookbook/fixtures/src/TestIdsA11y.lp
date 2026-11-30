@@ -23,6 +23,7 @@ structure State where
 
 def accessibleView (s : State) : StyledView Event Field :=
   <main class="cb-page" data-testid="settings-page">
+    <h1 data-testid="settings-heading">Settings</h1>
     <div role="tablist" aria-label="Settings sections" data-testid="settings-tabs">
       <button
         id="tab-general"

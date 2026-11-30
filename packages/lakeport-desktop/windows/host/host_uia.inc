@@ -94,12 +94,20 @@ static uint32_t lpw_a11y_heading_level(const LpMirrorNode *mn) {
     return 0;
 }
 
+static const char *lpw_a11y_test_id(const LpMirrorNode *mn) {
+    if (!mn) return NULL;
+    const char *tid = mn->element ? lp_element_attr(mn->element, "data-testid") : NULL;
+    if ((!tid || !*tid) && mn->style) tid = lp_node_style_attr(mn->style, "testid");
+    return (tid && *tid) ? tid : NULL;
+}
+
 static bool lpw_a11y_node_is_accessible(const LpLayoutNode *n, const LpMirrorNode *mn) {
     if (!n || n->id < 0 || n->is_pseudo || !n->laid_out) return false;
     if (lp_layout_used_display(n) == LP_DISP_NONE || !lp_layout_used_visible(n)) return false;
     if (n->width < 1.0f || n->height < 1.0f) return false;
     if (!mn) return false;
     if (lpw_a11y_node_is_hidden(mn)) return false;
+    if (lpw_a11y_test_id(mn)) return true;
     if (n->kind == LP_LN_BUTTON || n->kind == LP_LN_INPUT) return true;
     if (n->scroll_x || n->scroll_y) return true;
     const LpElementValue *a11y = lpw_a11y_for_mirror(mn);
@@ -604,7 +612,7 @@ static LONG lpw_uia_control_type_for(const LpLayoutNode *n, const LpMirrorNode *
         if (lp_element_props_kind(mn->element, &ck)) {
             if (ck == LP_CONTENT_LINK) return LPW_UIA_HyperlinkControlTypeId;
             if (ck == LP_CONTENT_IMAGE) return LPW_UIA_ImageControlTypeId;
-            if (lpw_a11y_heading_level(mn)) return LPW_UIA_TextControlTypeId;
+            if (ck == LP_CONTENT_TEXT || lpw_a11y_heading_level(mn)) return LPW_UIA_TextControlTypeId;
         }
     }
     return LPW_UIA_GroupControlTypeId;
@@ -1115,11 +1123,14 @@ inline HRESULT STDMETHODCALLTYPE LpwUiaChildProvider::GetPropertyValue(LPW_PROPE
         return S_OK;
     }
     if (prop == LPW_UIA_AutomationIdPropertyId && g_lpw_uia.sys_alloc_string) {
+        const char *tid = lpw_a11y_test_id(mn);
         const char *aid = NULL;
         size_t alen = 0;
         char buf[256];
         buf[0] = '\0';
-        if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen)) {
+        if (tid) {
+            snprintf(buf, sizeof(buf), "%s", tid);
+        } else if (a11y && lpw_a11y_opt_str(a11y, 0, &aid, &alen)) {
             size_t cpy = alen < sizeof(buf) - 1 ? alen : sizeof(buf) - 1;
             memcpy(buf, aid, cpy);
             buf[cpy] = '\0';

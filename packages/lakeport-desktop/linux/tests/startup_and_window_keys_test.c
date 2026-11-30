@@ -694,6 +694,131 @@ static void test_keyed_div_a11y_label(const char *css_path) {
     printf("PASS [linux] keyed div aria-label/aria-labelledby promotes GENERIC -> GROUP and preserves accessible names\n");
 }
 
+static LpElementValue *make_testid_props(LpDataTerm *content, const char *label_str,
+                                         LpDataTerm *data_attrs_seq, LpDataTerm *a11y_opt) {
+    LpDataTerm *term = ct(4, 0,
+                          R(content, s(label_str ? label_str : ""), node(LP_TERM_BOOL_TRUE),
+                            empty(), none(), none(),
+                            R(s(""), empty(), data_attrs_seq ? data_attrs_seq : empty()),
+                            none(), none(),
+                            a11y_opt ? a11y_opt : none()));
+    return decode_fixture(term);
+}
+
+static void test_data_testid_a11y(const char *css_path) {
+    HostApp app;
+    init_app_for_test(&app, css_path, NULL);
+    app.generation = 5u;
+    app.mirror.generation = 5u;
+
+    /* Helper pairs for presentation.dataAttrs */
+    LpDataTerm *p_title[1] = { pair(s("testid"), s("mobile-home-title")) };
+    LpDataTerm *p_card[1]  = { pair(s("testid"), s("mobile-capability-1")) };
+    LpDataTerm *p_btn[1]   = { pair(s("testid"), s("save-btn")) };
+    LpDataTerm *p_dup[2]   = { pair(s("testid"), s("first-id")), pair(s("testid"), s("last-id")) };
+    LpDataTerm *p_hid[1]   = { pair(s("testid"), s("hidden-hook")) };
+    LpDataTerm *p_pres[1]  = { pair(s("testid"), s("pres-hook")) };
+    LpDataTerm *p_empty[1] = { pair(s("testid"), s("")) };
+
+    /*
+     *   1: root div
+     *   2: <h1 data-testid="mobile-home-title">Welcome to Probe</h1> (visible label + test ID)
+     *   3: <div data-testid="mobile-capability-1"> (plain container, no label/role)
+     *   4: <button data-testid="save-btn" aria-label="Save changes">Save</button>
+     *   5: <div data-testid="first-id" data-testid="last-id"> (duplicate: last wins)
+     *   6: <div data-testid="hidden-hook" aria-hidden="true"> (excluded)
+     *   7: <div data-testid="pres-hook" role="presentation"> (excluded)
+     *   8: <div data-testid=""> (empty testid must not include plain container)
+     */
+    LpElementValue *vals[8] = {
+        make_box_props(true, false, false),
+        make_testid_props(ct(3, 6, pair(nat(1), s("Welcome to Probe"))), "", seq(p_title, 1), NULL),
+        make_testid_props(ct(3, 0, nat(0)), "", seq(p_card, 1), NULL),
+        make_testid_props(ct(3, 1, unit()), "Save", seq(p_btn, 1),
+                          make_a11y_term(NULL, -1, "Save changes", NULL, false)),
+        make_testid_props(ct(3, 0, nat(0)), "", seq(p_dup, 2), NULL),
+        make_testid_props(ct(3, 0, nat(0)), "", seq(p_hid, 1),
+                          make_a11y_term(NULL, -1, NULL, NULL, true)),
+        make_testid_props(ct(3, 0, nat(0)), "", seq(p_pres, 1),
+                          make_a11y_term(NULL, 58, NULL, NULL, false)),
+        make_testid_props(ct(3, 0, nat(0)), "", seq(p_empty, 1), NULL),
+    };
+
+    /* Verify lp_element_attr("data-testid") directly before freeing */
+    assert(strcmp(lp_element_attr(vals[1], "data-testid"), "mobile-home-title") == 0);
+    assert(strcmp(lp_element_attr(vals[4], "data-testid"), "last-id") == 0);
+    assert(lp_element_attr(vals[1], "data-other") == NULL);
+
+    for (size_t i = 0; i < 8; i++) {
+        LpReplyOp op = { .kind = LP_OP_CREATE_ELEMENT, .id = (uint32_t)(i + 1u), .element = vals[i] };
+        assert(lp_mirror_apply_op(&app.mirror, &op, NULL, 0));
+        lp_element_value_free(vals[i]);
+    }
+
+    LpReplyOp root_place = { .kind = LP_OP_PLACE, .id = 1u, .has_parent = false, .index = 0u };
+    assert(lp_mirror_apply_op(&app.mirror, &root_place, NULL, 0));
+    for (uint32_t id = 2u; id <= 8u; id++) {
+        LpReplyOp p = { .kind = LP_OP_PLACE, .id = id, .has_parent = true, .parent = 1u, .index = id - 2u };
+        assert(lp_mirror_apply_op(&app.mirror, &p, NULL, 0));
+    }
+
+    host_layout(&app);
+    assert(!app.terminal);
+    const LpViewMirror *mirror = lp_native_frame_mirror(app.frame);
+    assert(mirror != NULL);
+
+    /* Node 2: visible text is exported as accessible Name; data-testid only in test_id. */
+    {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, 2u), lp_native_frame_find(app.frame, 2), &info);
+        assert(info.include_in_tree);
+        assert(info.role == GTK_ACCESSIBLE_ROLE_HEADING);
+        assert(info.heading_level == 1u);
+        assert(strcmp(info.label, "Welcome to Probe") == 0);
+        assert(strcmp(info.test_id, "mobile-home-title") == 0);
+        assert(info.description[0] == '\0');
+    }
+
+    /* Node 3: plain div with data-testid only is included WITHOUT inventing a spoken name. */
+    {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, 3u), lp_native_frame_find(app.frame, 3), &info);
+        assert(info.include_in_tree);
+        assert(info.label[0] == '\0');
+        assert(info.description[0] == '\0');
+        assert(strcmp(info.test_id, "mobile-capability-1") == 0);
+    }
+
+    /* Node 4: button with explicit aria-label + data-testid keeps both separate. */
+    {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, 4u), lp_native_frame_find(app.frame, 4), &info);
+        assert(info.include_in_tree);
+        assert(info.role == GTK_ACCESSIBLE_ROLE_BUTTON);
+        assert(strcmp(info.label, "Save changes") == 0);
+        assert(strcmp(info.test_id, "save-btn") == 0);
+    }
+
+    /* Node 5: duplicate data-testid pairs -> last authored pair wins. */
+    {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, 5u), lp_native_frame_find(app.frame, 5), &info);
+        assert(info.include_in_tree);
+        assert(info.label[0] == '\0');
+        assert(strcmp(info.test_id, "last-id") == 0);
+    }
+
+    /* Nodes 6..8: aria-hidden, role=presentation, and empty testid stay excluded. */
+    for (uint32_t id = 6u; id <= 8u; id++) {
+        HostA11yInfo info;
+        host_a11y_extract_info(mirror, lp_mirror_get(mirror, id), lp_native_frame_find(app.frame, (int64_t)id), &info);
+        assert(!info.include_in_tree);
+    }
+
+    host_cleanup(&app);
+    printf("PASS [linux] data-testid extracted into HostA11yInfo.test_id without altering spoken label/description/role\n");
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *css_path = argv[1];
@@ -701,6 +826,7 @@ int main(int argc, char **argv) {
     test_initial_navigate_default_and_explicit(css_path);
     test_window_level_key_routing(css_path);
     test_keyed_div_a11y_label(css_path);
+    test_data_testid_a11y(css_path);
     lp_buf_free(&g_pending_effect);
     printf("ALL LINUX STARTUP & WINDOW KEY TESTS PASSED\n");
     return 0;

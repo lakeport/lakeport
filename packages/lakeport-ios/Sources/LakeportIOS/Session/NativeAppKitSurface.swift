@@ -656,6 +656,10 @@ public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTe
                 if tv.accessibilityLabel() != tvA11yLabel {
                     tv.setAccessibilityLabel(tvA11yLabel)
                 }
+                let tvTestId = desc.testId ?? ""
+                if tv.accessibilityIdentifier() != tvTestId {
+                    tv.setAccessibilityIdentifier(desc.testId)
+                }
 
                 if !tv.hasMarkedText() && !tv.activeComposition && tv.string != desc.rawText {
                     let saved = tv.selectedRange()
@@ -712,6 +716,10 @@ public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTe
                 let fieldA11yLabel = desc.semanticLabel ?? (desc.placeholderText.isEmpty ? "Text field" : desc.placeholderText)
                 if field.accessibilityLabel() != fieldA11yLabel {
                     field.setAccessibilityLabel(fieldA11yLabel)
+                }
+                let fieldTestId = desc.testId ?? ""
+                if field.accessibilityIdentifier() != fieldTestId {
+                    field.setAccessibilityIdentifier(desc.testId)
                 }
 
                 let editor = field.currentEditor() as? NSTextView
@@ -806,6 +814,10 @@ public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTe
             if btn.accessibilityLabel() != btnA11yLabel {
                 btn.setAccessibilityLabel(btnA11yLabel)
             }
+            let btnTestId = desc.testId ?? ""
+            if btn.accessibilityIdentifier() != btnTestId {
+                btn.setAccessibilityIdentifier(desc.testId)
+            }
         }
         for (id, host) in buttonHosts where !liveButtonIds.contains(id) {
             host.removeFromSuperview()
@@ -819,6 +831,9 @@ public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTe
             if let existing = nativeViewHosts[desc.nodeId], existing.viewType == desc.viewType {
                 liveNativeIds.insert(desc.nodeId)
                 viewRegistry.updateView(existing.view, viewType: desc.viewType, properties: desc.properties, attributes: desc.attributes)
+                if let tid = desc.testId, existing.view.accessibilityIdentifier() != tid {
+                    existing.view.setAccessibilityIdentifier(tid)
+                }
                 existing.host.apply(clipRect: desc.clipRect, contentFrame: desc.frame, world: desc.world,
                                     opacity: desc.opacity, radii: desc.radii, zOrder: desc.order + 750,
                                     enclosingScrollIds: desc.enclosingScrollIds)
@@ -828,6 +843,9 @@ public final class NativeAppKitSurface: NSView, NativeInteractiveStateHost, NSTe
                     stale.host.removeFromSuperview()
                 }
                 liveNativeIds.insert(desc.nodeId)
+                if let tid = desc.testId {
+                    created.setAccessibilityIdentifier(tid)
+                }
                 let host = LakeportNSClipHostView(frame: desc.clipRect)
                 host.contentView.addSubview(created)
                 addSubview(host)

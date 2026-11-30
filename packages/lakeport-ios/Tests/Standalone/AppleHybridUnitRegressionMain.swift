@@ -44,6 +44,12 @@ private final class ElementArena {
         return p
     }
 
+    func none() -> UnsafeMutablePointer<LpElementValue> {
+        var v = LpElementValue()
+        v.kind = LP_ELEMENT_NONE
+        return allocValue(v)
+    }
+
     func tag(_ value: UInt32) -> UnsafeMutablePointer<LpElementValue> {
         var v = LpElementValue()
         v.kind = LP_ELEMENT_TAG
@@ -101,7 +107,19 @@ private final class ElementArena {
     }
 
     func string(_ text: String) -> UnsafeMutablePointer<LpElementValue> {
-        rawString(bytes: Array(text.utf8))
+        let bytes = Array(text.utf8)
+        var v = LpElementValue()
+        v.kind = LP_ELEMENT_STRING
+        v.as.span.negative = false
+        let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count + 1)
+        if !bytes.isEmpty {
+            buf.initialize(from: bytes, count: bytes.count)
+        }
+        buf[bytes.count] = 0
+        buffers.append(buf)
+        v.as.span.ptr = buf
+        v.as.span.len = bytes.count
+        return allocValue(v)
     }
 
     func vector(_ items: [UnsafeMutablePointer<LpElementValue>]) -> UnsafeMutablePointer<LpElementValue> {
@@ -462,6 +480,47 @@ private func runValidationErrorConsumerTests(_ t: UnitTracker) {
     t.check(hitWhenIgnored == nil, "LakeportNSClipHostView passes through hit-testing when ignoresHitTest == true")
     #endif
 }
+
+@MainActor
+private func runTestIdentifierTests(_ t: UnitTracker) {
+    let arena = ElementArena()
+
+    func makeProps(dataPairs: [(String, String)], ariaLabel: String? = nil) -> UnsafeMutablePointer<LpElementValue> {
+        let content = arena.vector([arena.tag(LP_CONTENT_TEXT.rawValue), arena.tag(1), arena.string("Welcome to Probe")])
+        let pairs = dataPairs.map { arena.vector([arena.string($0.0), arena.string($0.1)]) }
+        let presentation = arena.vector([arena.string(""), arena.vector([]), arena.vector(pairs)])
+        var a11yFields: [UnsafeMutablePointer<LpElementValue>] = (0..<17).map { _ in arena.none() }
+        if let ariaLabel {
+            a11yFields[3] = arena.string(ariaLabel)
+        }
+        let a11y = arena.vector(a11yFields)
+        return arena.vector([
+            content,
+            arena.string(""),
+            arena.bool(true),
+            arena.vector([]),
+            arena.none(),
+            arena.none(),
+            presentation,
+            arena.none(),
+            arena.none(),
+            a11y,
+        ])
+    }
+
+    let p1 = makeProps(dataPairs: [("testid", "mobile-home-title")])
+    let tid1 = lp_element_attr(p1, "data-testid").map { String(cString: $0) }
+    let lbl1 = lp_element_attr(p1, "aria-label").map { String(cString: $0) }
+    t.check(tid1 == "mobile-home-title", "lp_element_attr extracts data-testid from presentation.dataAttrs")
+    t.check(lbl1 == nil, "data-testid does not populate aria-label")
+
+    let p2 = makeProps(dataPairs: [("testid", "old-id"), ("testid", "new-id")], ariaLabel: "Welcome to Probe")
+    let tid2 = lp_element_attr(p2, "data-testid").map { String(cString: $0) }
+    let lbl2 = lp_element_attr(p2, "aria-label").map { String(cString: $0) }
+    t.check(tid2 == "new-id", "lp_element_attr selects last authored duplicate data-testid")
+    t.check(lbl2 == "Welcome to Probe", "explicit aria-label stays independent of data-testid")
+    t.check(lp_element_attr(p2, "data-missing") == nil, "missing data-* attribute returns nil")
+}
 #endif
 
 @main
@@ -475,6 +534,7 @@ enum AppleHybridUnitRegressionEntry {
         #if canImport(AppKit) || canImport(UIKit)
         runRegistryIsolationTests(tracker)
         runValidationErrorConsumerTests(tracker)
+        runTestIdentifierTests(tracker)
         #endif
         if tracker.failures.isEmpty {
             print("ALL_UNIT_REGRESSION_CHECKS_PASSED (\(tracker.passed) checks)")
