@@ -118,13 +118,13 @@ detect_host() {
 }
 
 python_bin() {
-  if command -v python3 >/dev/null 2>&1; then
-    printf 'python3\n'
-  elif command -v python >/dev/null 2>&1; then
-    printf 'python\n'
-  else
-    die "python3 (or python) is required by consumer-canary.sh"
-  fi
+  for _cand in python3 python "/c/Program Files/Python313/python.exe" "/c/Program Files/Python312/python.exe" "/c/Program Files/Python311/python.exe"; do
+    if command -v "$_cand" >/dev/null 2>&1 && "$_cand" -c "import sys" >/dev/null 2>&1; then
+      printf '%s\n' "$_cand"
+      return 0
+    fi
+  done
+  die "working python3 (or python) is required by consumer-canary.sh"
 }
 
 now_ms() {
@@ -261,7 +261,13 @@ run_consumer_env() {
         LOCALAPPDATA="$WIN_LOCALAPPDATA" \
         APPDATA="$WIN_APPDATA" \
         SYSTEMROOT="${SYSTEMROOT:-C:\\Windows}" \
+        WINDIR="${WINDIR:-C:\\Windows}" \
         COMSPEC="${COMSPEC:-C:\\Windows\\System32\\cmd.exe}" \
+        OS="${OS:-Windows_NT}" \
+        PATHEXT="${PATHEXT:-.COM;.EXE;.BAT;.CMD}" \
+        PROCESSOR_ARCHITECTURE="${PROCESSOR_ARCHITECTURE:-AMD64}" \
+        ProgramFiles="${PROGRAMFILES:-C:\\Program Files}" \
+        "ProgramFiles(x86)=${PROGRAMFILES_X86:-C:\\Program Files (x86)}" \
         PATH="$CONSUMER_PATH" \
         TMPDIR="$EVIDENCE_TMP" \
         TEMP="$WIN_TMP" \
@@ -1005,7 +1011,7 @@ if [ "$HOST_OS" = "win32" ]; then
   WIN_APPDATA="$(cygpath -w "$EVIDENCE_HOME/AppData/Roaming")"
   WIN_TMP="$(cygpath -w "$EVIDENCE_TMP")"
   mkdir -p "$EVIDENCE_HOME/AppData/Local" "$EVIDENCE_HOME/AppData/Roaming"
-  CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/c/Windows/System32:/c/Windows"
+  CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/c/Windows/System32:/c/Windows:/c/Windows/System32/WindowsPowerShell/v1.0"
 elif [ "$HOST_OS" = "darwin" ]; then
   CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/usr/sbin:/sbin"
 else
@@ -1184,6 +1190,8 @@ for _raw_t in "$@"; do
         "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/Contents/Home/bin/keytool" \
         "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/bin/keytool" \
         "$EVIDENCE_HOME/.cache/lakeport/toolchains/jdk-17/bin/keytool.exe" \
+        "$EVIDENCE_HOME/AppData/Local/lakeport/toolchains/jdk-17/bin/keytool.exe" \
+        "$EVIDENCE_HOME/.lakeport/toolchains/jdk-17/bin/keytool.exe" \
         "$REAL_HOME/.cache/lakeport/host-prereqs/jdk-17/bin/keytool.exe" \
         "$REAL_HOME/.cache/lakeport/host-prereqs/bin/keytool" \
         "$REAL_HOME/.cache/lakeport/host-prereqs/bin/keytool.exe"; do
