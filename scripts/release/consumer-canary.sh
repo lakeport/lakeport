@@ -31,6 +31,7 @@ EXPECTED_TEST_IDS="mobile-home-title,mobile-tab-bar,mobile-capability-1"
 # GTK 4.14 exposes no AT-SPI accessible-id, so Linux asserts visible accessible
 # names instead and records linux/testid as unsupported (never a label fallback).
 EXPECTED_LINUX_NAMES="Welcome to Probe|Main tabs|Camera & Media"
+EXPECTED_VISIBLE_NAMES="$EXPECTED_LINUX_NAMES"
 
 HTTP_SERVER_PID=""
 ANY_FAILED=0
@@ -548,21 +549,23 @@ PY
       record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "fresh install (sha-verified) / open / snapshot failed (exit $_rc; 1=install, 2=installed sha mismatch, 3=no adb/device)"
       return 0
     fi
-    _missing="$("$PY_BIN" - "$_log" "$EXPECTED_TEST_IDS" <<'PY'
+    # agent-device exposes neither Android resource-ids nor a separate content-desc, so the
+    # --device-cmd probe asserts the rendered visible names only. Test IDs are checked
+    # strictly (resource-id, never content-desc) by --ci uiautomator or a dump taken with
+    # the device session closed.
+    _missing="$("$PY_BIN" - "$_log" "$EXPECTED_LINUX_NAMES" <<'PY'
 import pathlib, sys
 txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-ids = [x.strip() for x in sys.argv[2].split(",") if x.strip()]
-missing = [i for i in ids if i not in txt]
-print(",".join(missing))
+names = [x for x in sys.argv[2].split("|") if x]
+print("|".join(n for n in names if n not in txt))
 PY
 )"
     if [ -z "$_missing" ]; then
-      record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_apk" "native Lean APK launched via --device-cmd; agent-device labels contain all test IDs"
-      # agent-device reports one label field, so it cannot tell resource-id from content-desc.
-      record_cell "android" "testid" "blocked" "0.000" "agent-device snapshot --json" "$_log" "$_apk" "resource-id vs content-desc not distinguishable via agent-device; run with --ci (uiautomator) or verify by dump with the device session closed"
+      record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_apk" "sha-verified native Lean APK launched via --device-cmd; all expected visible names rendered"
     else
-      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "missing expected test IDs in agent-device snapshot: $_missing"
+      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "missing visible names in agent-device snapshot: $_missing"
     fi
+    record_cell "android" "testid" "blocked" "0.000" "agent-device snapshot --json" "$_log" "$_apk" "agent-device cannot read Android resource-id; verify with --ci (uiautomator) or a dump with the device session closed"
     return 0
   fi
 
