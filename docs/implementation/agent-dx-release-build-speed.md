@@ -151,3 +151,13 @@ Merged CLI `b7709639`, consumer env, mobile template. WS2b's own profile and bef
 | release build, no-op | 66.6 s | **3.6 s** | 5.0 / 9.1 |
 
 The edited release build is still above the 30 s target (em++ 27 s of the 40 s; see the Binaryen section above).
+
+## No automatic LTO fallback
+
+Before, a failed release LTO build retried without `-flto` and printed only a warning. That happened even for failures
+that had nothing to do with LTO; WS1 hit one when the Emscripten sanity check failed on a bad `NODE_JS`. The CLI now
+never drops LTO on its own:
+- a failed release build fails, with a hint that `--no-lto` exists;
+- `--no-lto` (web `--release` only) is the explicit opt-out;
+- the build report's `lto {enabled, reason}` and the final summary line (`build web (release, lto=off)`) record the
+  choice.

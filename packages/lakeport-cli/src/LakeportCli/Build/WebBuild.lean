@@ -675,7 +675,8 @@ private def generatedSplitArtifactName (name : String) : Bool := Id.run do
 /-- Run `lakeport build web <project>`. -/
 def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePath := none)
     (quiet : Bool := false) (release : Bool := false) (modeOverride : Option String := none)
-    (command : String := "build") (splitOverride : Option Bool := none) (sizeMax : Bool := false) :
+    (command : String := "build") (splitOverride : Option Bool := none) (sizeMax : Bool := false)
+    (noLto : Bool := false) :
     IO (Except CliError BuildResult) := do
   -- Fail fast on invalid common worker budget (`LAKEPORT_JOBS`) before any mutation or Lean work.
   match ← WasmCache.resolveCommonWorkerBudgetEnv with
@@ -793,29 +794,23 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
 
   let tLink0 ← Ffi.nowMs
   Progress.phaseStart "wasm:link" profile (if release then "measured 25–45 s release link, ~0 s on a link-cache hit" else "measured 2–6 s dev link")
-  let mut ltoUsed := release
-  let mut ltoReason :=
-    if release then
+  -- LTO is never dropped automatically: a failed release build fails. `--no-lto` is the explicit
+  -- opt-out, and the choice is recorded in the report and the final summary line.
+  let ltoUsed := release && !noLto
+  let ltoReason :=
+    if ltoUsed then
       "release: app/shim compiled with -Oz -flto -ffunction-sections -fdata-sections (LLVM bitcode LTO in wasm-ld) + -Wl,--gc-sections"
+    else if release then
+      "release without LTO (--no-lto): -Oz -ffunction-sections -fdata-sections + -Wl,--gc-sections"
     else
       "debug profile (-O1 fast link, no LTO)"
-  let mut ltoFallbackDiag : Option String := none
-  let (objOutcome, linkRes, treeshakeJson, linkKey?, linkCacheHit) ← match ← compileAndLink release with
+  let ltoFallbackDiag : Option String := none
+  let (objOutcome, linkRes, treeshakeJson, linkKey?, linkCacheHit) ← match ← compileAndLink ltoUsed with
     | .ok r => pure r
     | .error e =>
-      if !release then
-        return .error e
-      -- Explicit (never silent) LTO fallback: recorded as lto=false with the reason in the report
-      let reason := match e with
-        | .buildFailed ds ph => s!"{ph}: " ++ headStr (" | ".intercalate (ds.toList.map (·.message))) 1500
-        | other => other.toString
-      logLine stNat s!"  warning: LTO build failed; retrying release without -flto ({headStr reason 200})"
-      ltoUsed := false
-      ltoReason := "LTO build failed; fell back to -Oz without -flto: " ++ reason
-      ltoFallbackDiag := some reason
-      match ← compileAndLink false with
-      | .ok r => pure r
-      | .error e2 => return .error e2
+      if ltoUsed then
+        logLine stNat "  hint: this release build used -flto; if the failure is LTO-specific (e.g. a bitcode/codegen error), rebuild with `--no-lto`"
+      return .error e
   let objRows := objOutcome.json
 
   let auxDir := stNat.buildDir / "link-aux"
@@ -1343,6 +1338,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     wasmBytes := wasmBytes.size
     wasmSha256 := wasmSha
     wasmGzipBytes := wasmGz
+    ltoEnabled := ltoUsed
     release := release
     objCacheHits := objOutcome.hits
     objCacheMisses := objOutcome.misses
