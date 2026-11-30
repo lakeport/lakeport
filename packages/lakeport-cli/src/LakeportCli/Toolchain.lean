@@ -469,7 +469,7 @@ def discoverWindowsToolchain : IO (Except String WindowsToolchainInfo) := do
       | some bv => if dottedVersionGt v bv then bestSdk := some v
 
   let some sdkVer := bestSdk
-    | return .error s!"No complete Windows 10/11 SDK (Include/{{ucrt,um,shared}} + Lib/{{ucrt,um}}/x64/d2d1.lib) found under {sdkRoot}."
+    | return .error s!"No complete Windows 10/11 SDK (Include/ucrt+um+shared + Lib/ucrt+um/x64/d2d1.lib) found under {sdkRoot}."
 
   -- 5. Discover signtool.exe (prefer matching SDK version, else latest installed bin/<ver>/x64/signtool.exe)
   let mut signtoolOpt : Option System.FilePath := none

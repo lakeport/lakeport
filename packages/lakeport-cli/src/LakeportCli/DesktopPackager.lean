@@ -2439,17 +2439,14 @@ private def auditAndStageWindowsRuntimeDlls (exePath destDir : System.FilePath)
   pure (allImports, stagedDlls)
 
 private def packageWindowsLocal (spec : DesktopBuildSpec) : IO Lean.Json := do
-  let winTc ← Toolchain.discoverWindowsToolchain
-  let some msvcRootRaw := winTc.msvcRoot
-    | throw <| IO.userError "Visual Studio BuildTools MSVC toolset not found; install VS BuildTools with C++ Desktop workload"
-  let some clExe := winTc.clExe
-    | throw <| IO.userError "MSVC cl.exe not found; install VS BuildTools with C++ Desktop workload"
-  let some dumpbinExe := winTc.dumpbinExe
-    | throw <| IO.userError "MSVC dumpbin.exe not found; install VS BuildTools with C++ Desktop workload"
-  let some sdkRootRaw := winTc.sdkRoot
-    | throw <| IO.userError "Windows 10/11 SDK not found under Program Files (x86)\\Windows Kits\\10"
-  let some sdkVer := winTc.sdkVersion
-    | throw <| IO.userError "Windows SDK version headers/libs not found under Windows Kits\\10"
+  let winTc ← match ← Toolchain.discoverWindowsToolchain with
+    | .ok tc => pure tc
+    | .error msg => throw <| IO.userError msg
+  let msvcRootRaw := winTc.msvcDir.toString
+  let clExe := winTc.clExe.toString
+  let dumpbinExe := winTc.dumpbinExe.toString
+  let sdkRootRaw := winTc.sdkRoot.toString
+  let sdkVer := winTc.sdkVersion
   if spec.windowsCertificate.isSome && winTc.signtoolExe.isNone then
     throw <| IO.userError "Windows SDK signtool.exe not found; install Windows 10/11 SDK Signing Tools"
 
@@ -2705,7 +2702,7 @@ private def packageWindowsLocal (spec : DesktopBuildSpec) : IO Lean.Json := do
       IO.FS.createDirAll parent
     let dest := spec.outPath.parent.getD (System.FilePath.mk ".")
     Toolchain.copyFileVerified builtExe spec.outPath
-    let (dllImports, stagedDlls) ← auditAndStageWindowsRuntimeDlls spec.outPath dest dumpbinExe winTc.redistCrtDir
+    let (dllImports, stagedDlls) ← auditAndStageWindowsRuntimeDlls spec.outPath dest dumpbinExe (winTc.redistCrtDir.map (·.toString))
 
     for (relDest, stagedPath, _) in desktopDeps.bundledLibs do
       let dst := dest / relDest
@@ -2761,8 +2758,8 @@ private def packageWindowsLocal (spec : DesktopBuildSpec) : IO Lean.Json := do
         if !pass.isEmpty then
           signArgs := signArgs ++ #["/p", pass]
       signArgs := signArgs.push spec.outPath.toString
-      let _ ← runWinToolChecked signtool signArgs tmpEnv (redactedLabel := some "signtool.exe sign")
-      let _ ← runWinToolChecked signtool #["verify", "/pa", spec.outPath.toString] tmpEnv (redactedLabel := some "signtool.exe verify")
+      let _ ← runWinToolChecked signtool.toString signArgs tmpEnv (redactedLabel := some "signtool.exe sign")
+      let _ ← runWinToolChecked signtool.toString #["verify", "/pa", spec.outPath.toString] tmpEnv (redactedLabel := some "signtool.exe verify")
       signingStatus := "verified-authenticode"
       distributionVerified := true
 
