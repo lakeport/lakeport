@@ -2999,6 +2999,125 @@ private def testCompileLockWaitPolicy (workRoot : System.FilePath) : IO Unit := 
         try h0.stdin.putStrLn "release"; h0.stdin.flush catch _ => pure ()
         let _ ← try h0.wait catch _ => pure 0
 
+  -- 9. (Review 2) Residual group on ordinary leader exit + cancel racing immediate leader exit:
+  --    leader exits 0 immediately after forking a TERM-ignoring grandchild.
+  --    The owned process group MUST be drained (TERM -> grace -> KILL -> ESRCH) before return/lock release.
+  if hasFlock then
+    let l0 := (dir / "residual-pure-compile.lock").toString
+    let l1 := (dir / "residual-lean-build.lock").toString
+
+    -- 9a. Ordinary leader exit (no cancel) leaving TERM-ignoring grandchild
+    let markerA := s!"lp-residual-ord-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let readyA := dir / "residual-ord-ready.txt"
+    let leaderScript :=
+      "import pathlib, signal, subprocess, sys\n" ++
+      "ready, marker = sys.argv[1], sys.argv[2]\n" ++
+      "g = subprocess.Popen(['python3', '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)', marker])\n" ++
+      "pathlib.Path(ready).write_text(f'{g.pid}\\n')\n" ++
+      "sys.exit(0)\n"
+    let t0A ← Ffi.nowMs
+    let ordOut ← Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+      (Toolchain.runCancellableProcess "python3" #["-c", leaderScript, readyA.toString, markerA] (graceMs := 400))
+      60 (waitTimeoutSec? := some 5)
+    let elapsedA := ((← Ffi.nowMs) - t0A).toNat
+    assertEq ordOut.exitCode 0 s!"ordinary leader exit returned 0 after draining residual group (got {ordOut.exitCode})"
+    assertCond (← readyA.pathExists) "ordinary leader spawned grandchild before exiting"
+    assertCond (elapsedA < 4000) s!"ordinary leader residual-group drain bounded ({elapsedA}ms)"
+    let survA ← IO.Process.output {
+      cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", markerA]
+    }
+    assertEq (strTrim survA.stdout) "" s!"no residual grandchild survived ordinary leader exit: {survA.stdout}"
+    let afterOrd0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+    assertEq afterOrd0.exitCode 0 "locks released after ordinary leader residual group drained"
+
+    -- 9b. Cancel racing immediate leader exit leaving TERM-ignoring grandchild
+    let markerB := s!"lp-residual-race-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let readyB := dir / "residual-race-ready.txt"
+    let tokB ← Ffi.cancelTokenNew
+    try
+      let tRace ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let _ ← Toolchain.runCancellableProcess "python3"
+              #["-c", leaderScript, readyB.toString, markerB]
+              (graceMs := 400) (cancelToken := tokB)
+            pure ())
+          60 (waitTimeoutSec? := some 5)
+      for _ in [0:80] do
+        if ← readyB.pathExists then break
+        IO.sleep 10
+      let tCancelB ← Ffi.nowMs
+      Ffi.cancelTokenCancel tokB
+      let _ ← IO.wait tRace
+      let elapsedB := ((← Ffi.nowMs) - tCancelB).toNat
+      assertCond (elapsedB < 4000) s!"cancel racing immediate leader exit settled promptly ({elapsedB}ms)"
+      let survB ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", markerB]
+      }
+      assertEq (strTrim survB.stdout) "" s!"no grandchild survived cancel-vs-leader-exit race: {survB.stdout}"
+      let afterB0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let afterB1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq afterB0.exitCode 0 "lock0 released after cancel-vs-leader-exit race"
+      assertEq afterB1.exitCode 0 "lock1 released after cancel-vs-leader-exit race"
+    finally
+      Ffi.cancelTokenFree tokB
+
+  -- 10. (Review 3) Bounded polling under continuous stdout + stderr flood during cancellation:
+  --     draining must stay bounded per tick so cancellation completes within a small bound.
+  if hasFlock then
+    let l0 := (dir / "flood-pure-compile.lock").toString
+    let l1 := (dir / "flood-lean-build.lock").toString
+    let readyFlood := dir / "flood-ready.txt"
+    let markerFlood := s!"lp-flood-marker-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let floodScript :=
+      "import os, pathlib, signal, sys\n" ++
+      "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" ++
+      "pathlib.Path(sys.argv[1]).write_text('ready\\n')\n" ++
+      "chunk = b'X' * 65536\n" ++
+      "while True:\n" ++
+      "    try:\n" ++
+      "        os.write(1, chunk)\n" ++
+      "        os.write(2, chunk)\n" ++
+      "    except OSError:\n" ++
+      "        pass\n"
+    let tokF ← Ffi.cancelTokenNew
+    try
+      let floodTask ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let _ ← Toolchain.runCancellableProcess "python3"
+              #["-c", floodScript, readyFlood.toString, markerFlood]
+              (graceMs := 500) (cancelToken := tokF)
+            pure ())
+          60 (waitTimeoutSec? := some 5)
+      let mut floodReady := false
+      for _ in [0:120] do
+        if ← readyFlood.pathExists then
+          floodReady := true
+          break
+        IO.sleep 20
+      assertCond floodReady "stream-flood child started"
+      IO.sleep 100
+      let tFloodCancel ← Ffi.nowMs
+      Ffi.cancelTokenCancel tokF
+      let floodRes ← IO.wait floodTask
+      let floodCancelMs := ((← Ffi.nowMs) - tFloodCancel).toNat
+      match floodRes with
+      | .ok () => throw <| IO.userError "cancelled stream-flood task unexpectedly returned ok"
+      | .error e =>
+        assertCond (containsSub e.toString "cancelled") s!"stream-flood cancel returned cancel error: {e}"
+      assertCond (floodCancelMs < 4000) s!"cancellation under stdout+stderr flood stayed bounded ({floodCancelMs}ms)"
+      let survF ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", markerFlood]
+      }
+      assertEq (strTrim survF.stdout) "" s!"no stream-flood process survived cancel: {survF.stdout}"
+      let afterF0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let afterF1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq afterF0.exitCode 0 "lock0 free after stream-flood cancel"
+      assertEq afterF1.exitCode 0 "lock1 free after stream-flood cancel"
+    finally
+      Ffi.cancelTokenFree tokF
+
 
 private def testViewTransitionSelectorsAndAtRule : IO Unit := do
   let css :=

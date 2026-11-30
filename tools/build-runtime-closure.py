@@ -150,10 +150,36 @@ def _read_lockdir_owner(owner_path):
     token = fields.get('token', '')
     if pid <= 0 or not start_time or not token:
         return None
-    return {'pid': pid, 'start_time': start_time, 'token': token, 'cmd': fields.get('cmd', '')}
+    pgids = []
+    raw_pgids = fields.get('pgids', '').strip()
+    if raw_pgids:
+        for seg in raw_pgids.split(','):
+            s = seg.strip()
+            if not s:
+                continue
+            try:
+                pg = int(s)
+            except ValueError:
+                return None
+            if pg <= 0:
+                return None
+            pgids.append(pg)
+    return {'pid': pid, 'start_time': start_time, 'token': token, 'cmd': fields.get('cmd', ''), 'pgids': pgids}
 
 
 def _owner_verified_dead(owner):
+    for pg in owner.get('pgids', ()):
+        try:
+            os.kill(-pg, 0)
+            return False
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            return False
+        except OSError as e:
+            if e.errno == errno.ESRCH:
+                continue
+            return False
     pid = owner['pid']
     try:
         os.kill(pid, 0)

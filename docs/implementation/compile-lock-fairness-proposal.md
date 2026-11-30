@@ -110,3 +110,9 @@ A blocking holder that re-acquires per command wins every gap, so `-n` callers s
   - lockdir race tests (11);
   - the HMR-under-contention test (12);
   - a cancellation test: no orphan holder and no retained first lock.
+
+## Platform notes & Windows limitation
+
+- **Linux:** `Toolchain.withCompileLocksUsing` acquires `flock(2)` directly in-process via C FFI (single deadline, pollable for heartbeats and cancellation) and clears `FD_CLOEXEC` on the locked fds in compiler children spawned via `lp_run_cancellable_pgroup`. The kernel open file descriptions keep both flocks held until the last compiler descendant exits, even if the CLI or dev server receives `SIGKILL`.
+- **macOS (darwin):** stays on `.lockdir` mkdir locks (`pure-compile.lockdir`, `lean-build.lockdir`) so lock identity stays unified with `build.sh` (where `/usr/bin/flock` is absent). Active compiler process-group IDs (`pgids=`) are published durably into `owner` before compiler `execve()`; contenders may reclaim only when the owner PID is verified dead **and** every recorded process group returns `ESRCH`.
+- **Windows (explicit limitation):** Windows uses `.lockdir` locks, and `build.ps1` enforces single-deadline bounded waits. However, without a Windows host to implement and verify Win32 Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), `Toolchain.runCancellableProcess` on Windows falls back to blocking `IO.Process.output`. Active-compile cancellation and hard-kill lock retention while compiler descendants remain alive are therefore **not** supported on Windows in this rollout and are tracked as follow-up work on a Windows host.

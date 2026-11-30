@@ -1257,6 +1257,11 @@ def runCli (args : List String) : IO UInt32 := do
     | "init" :: rest => Init.run rest
     | "test" :: rest => runTestCmd rest
     | "__proof-audit" :: rest => Build.ProofAudit.runAuditSubcommand rest
+    | "__test-lock-run-em" :: rest =>
+      let res ← Toolchain.runEm Toolchain.emccBin rest.toArray
+      if !res.stdout.isEmpty then IO.print res.stdout
+      if !res.stderr.isEmpty then IO.eprint res.stderr
+      pure res.exitCode
     | unknown :: _ =>
       IO.eprintln s!"lakeport: unknown subcommand '{unknown}'\n"
       IO.eprintln usageText

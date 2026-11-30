@@ -719,16 +719,20 @@ structure LockdirOwner where
   startTime : String
   token : String
   cmd : String
+  pgids : Array UInt32 := #[]
   deriving Repr, Inhabited, BEq
 
 def formatLockdirOwner (o : LockdirOwner) : String :=
-  s!"pid={o.pid}\nstart_time={o.startTime}\ntoken={o.token}\ncmd={o.cmd}\n"
+  let pgStr := ",".intercalate (o.pgids.map toString).toList
+  s!"pid={o.pid}\nstart_time={o.startTime}\ntoken={o.token}\ncmd={o.cmd}\npgids={pgStr}\n"
 
 def parseLockdirOwner (raw : String) : Option LockdirOwner := Id.run do
   let mut pidOpt : Option UInt32 := none
   let mut startOpt : Option String := none
   let mut tokOpt : Option String := none
   let mut cmdStr : String := ""
+  let mut pgids : Array UInt32 := #[]
+  let mut badPgids := false
   for line in raw.splitOn "\n" do
     let trimmed := strTrim line
     if trimmed.isEmpty then continue
@@ -744,8 +748,22 @@ def parseLockdirOwner (raw : String) : Option LockdirOwner := Id.run do
       if !v.isEmpty then tokOpt := some v
     else if trimmed.startsWith "cmd=" then
       cmdStr := strTrim (strDrop trimmed 4)
+    else if trimmed.startsWith "pgids=" then
+      let v := strTrim (strDrop trimmed 6)
+      if !v.isEmpty then
+        for seg in v.splitOn "," do
+          let s := strTrim seg
+          if s.isEmpty then continue
+          match s.toNat? with
+          | some n =>
+            if n > 0 && n <= UInt32.size - 1 then
+              pgids := pgids.push (UInt32.ofNat n)
+            else
+              badPgids := true
+          | none => badPgids := true
+  if badPgids then return none
   match pidOpt, startOpt, tokOpt with
-  | some pid, some st, some tok => some { pid, startTime := st, token := tok, cmd := cmdStr }
+  | some pid, some st, some tok => some { pid, startTime := st, token := tok, cmd := cmdStr, pgids }
   | _, _, _ => none
 
 def readLockdirOwner? (ownerFile : System.FilePath) : IO (Option LockdirOwner) := do
@@ -758,10 +776,16 @@ def readLockdirOwner? (ownerFile : System.FilePath) : IO (Option LockdirOwner) :
 private def formatHolderDesc (pid : UInt32) (cmd : String) : String :=
   if cmd.isEmpty then s!"{pid}" else s!"{pid} {cmd}"
 
-/-- Returns `true` ONLY when `owner` is verified dead (ESRCH) or its process start time
-    was successfully probed and differs from `owner.startTime`. Never returns `true` on
-    permission errors, failed probes, or live matching owners. -/
+/-- Returns `true` ONLY when `owner.pid` is verified dead (ESRCH) or its process start time
+    was successfully probed and differs from `owner.startTime`, **AND** every recorded compiler
+    process group in `owner.pgids` is verified empty (`kill(-pgid, 0) == ESRCH`). Never returns
+    `true` on permission errors, failed probes, live matching owners, or surviving compiler groups. -/
 def isLockdirOwnerVerifiedDead (owner : LockdirOwner) : IO Bool := do
+  -- First verify every recorded compiler process group is empty (`ESRCH`).
+  for pg in owner.pgids do
+    let pgSt ← Ffi.pgidStatus pg
+    if pgSt != 0 then
+      return false
   let st ← Ffi.pidStatus owner.pid
   if st == 0 then
     return true
@@ -823,8 +847,8 @@ def removeLockdirIfTokenMatches (lockdir : System.FilePath) (expectedToken : Str
     try IO.FS.removeDirAll tomb catch _ => pure ()
   return moved
 
-/-- Atomically create `lockdir` and publish its `owner` file (`pid`, `start_time`, `token`, `cmd`). -/
-def tryAcquireLockdirOnce (lockdir : System.FilePath) : IO (Option String) := do
+/-- Atomically create `lockdir` and publish its `owner` file (`pid`, `start_time`, `token`, `cmd`, `pgids`). -/
+def tryAcquireLockdirWithOwner (lockdir : System.FilePath) : IO (Option LockdirOwner) := do
   let created ← try
       IO.FS.createDir lockdir
       pure true
@@ -840,14 +864,17 @@ def tryAcquireLockdirOnce (lockdir : System.FilePath) : IO (Option String) := do
       if stProbe.startsWith "OK:" then strDrop stProbe 3
       else s!"mono-{nowMono}"
     let cmd ← Ffi.procCmdline pid
-    let owner : LockdirOwner := { pid, startTime, token, cmd := strTake cmd 200 }
+    let owner : LockdirOwner := { pid, startTime, token, cmd := strTake cmd 200, pgids := #[] }
     let tmpPath := lockdir / s!".owner.tmp.{token}"
     IO.FS.writeFile tmpPath (formatLockdirOwner owner)
     IO.FS.rename tmpPath (lockdir / "owner")
-    return some token
+    return some owner
   catch e =>
     try IO.FS.removeDirAll lockdir catch _ => pure ()
     throw e
+
+def tryAcquireLockdirOnce (lockdir : System.FilePath) : IO (Option String) := do
+  return (← tryAcquireLockdirWithOwner lockdir).map (·.token)
 
 private def emitLockWaitSummaryIfLong (waitedMs : UInt64) (holderInfo : String) : IO Unit := do
   let reportSec ← resolveCompileLockReportSec
@@ -883,16 +910,16 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
   let startMs ← Ffi.nowMs
   let deadlineMs := startMs + UInt64.ofNat (waitSec * 1000)
   let holderRef ← IO.mkRef ""
-  let acquireOne (ld : System.FilePath) (onCancelOrFail : IO Unit) : IO String := do
+  let acquireOne (ld : System.FilePath) (onCancelOrFail : IO Unit) : IO LockdirOwner := do
     -- Fast uncontended try (plus one stale-reclaim try if verified dead)
-    if let some tok ← tryAcquireLockdirOnce ld then
-      return tok
+    if let some own ← tryAcquireLockdirWithOwner ld then
+      return own
     if let some owner ← readLockdirOwner? (ld / "owner") then
       holderRef.set (formatHolderDesc owner.pid owner.cmd)
       if ← isLockdirOwnerVerifiedDead owner then
         let _ ← removeLockdirIfTokenMatches ld owner.token false
-        if let some tok ← tryAcquireLockdirOnce ld then
-          return tok
+        if let some own ← tryAcquireLockdirWithOwner ld then
+          return own
     if waitSec == 0 then
       onCancelOrFail
       let h ← holderRef.get
@@ -905,20 +932,20 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
         | .ok _ => 0
         | .error e => if isLockTimeoutError e then 75 else 1) do
       let mut sleepMs : Nat := 200
-      let mut res : Option (Except IO.Error String) := none
+      let mut res : Option (Except IO.Error LockdirOwner) := none
       while res.isNone do
         if ← isLockWaitCancelled cancelRef? then
           res := some (.error (IO.userError "compile lock wait cancelled"))
           break
-        if let some tok ← tryAcquireLockdirOnce ld then
-          res := some (.ok tok)
+        if let some own ← tryAcquireLockdirWithOwner ld then
+          res := some (.ok own)
           break
         if let some owner ← readLockdirOwner? (ld / "owner") then
           holderRef.set (formatHolderDesc owner.pid owner.cmd)
           if ← isLockdirOwnerVerifiedDead owner then
             let _ ← removeLockdirIfTokenMatches ld owner.token false
-            if let some tok ← tryAcquireLockdirOnce ld then
-              res := some (.ok tok)
+            if let some own ← tryAcquireLockdirWithOwner ld then
+              res := some (.ok own)
               break
         let now ← Ffi.nowMs
         if now >= deadlineMs then
@@ -939,18 +966,18 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
         sleepMs := Nat.min 1000 (sleepMs + 100)
       pure (res.getD (.error (mkLockTimeoutError s!"lockdir {ld}")))
     match waitRes with
-    | .ok tok => return tok
+    | .ok own => return own
     | .error e =>
       onCancelOrFail
       throw e
 
-  let tok0 ← acquireOne ld0 (pure ())
-  let tok1 ← acquireOne ld1 (do let _ ← removeLockdirIfTokenMatches ld0 tok0 true)
+  let own0 ← acquireOne ld0 (pure ())
+  let own1 ← acquireOne ld1 (do let _ ← removeLockdirIfTokenMatches ld0 own0.token true)
   let waitedMs := (← Ffi.nowMs) - startMs
   emitLockWaitSummaryIfLong waitedMs (← holderRef.get)
   let releaseBoth : IO Unit := do
-    let _ ← try removeLockdirIfTokenMatches ld1 tok1 true catch _ => pure false
-    let _ ← try removeLockdirIfTokenMatches ld0 tok0 true catch _ => pure false
+    let _ ← try removeLockdirIfTokenMatches ld1 own1.token true catch _ => pure false
+    let _ ← try removeLockdirIfTokenMatches ld0 own0.token true catch _ => pure false
   if let some hook := afterAcquireHook? then
     try
       hook
@@ -960,12 +987,20 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
   if ← isLockWaitCancelled cancelRef? then
     releaseBoth
     throw <| IO.userError "compile lock wait cancelled"
+  let regHandle ← try
+      Ffi.lockdirHoldRegister ld0.toString ld1.toString own0.pid own0.startTime own0.token own1.token own0.cmd
+    catch _ =>
+      pure 0
+  let releaseAll : IO Unit := do
+    if regHandle != 0 then
+      try Ffi.lockdirHoldUnregister regHandle catch _ => pure ()
+    releaseBoth
   try
     let r ← act
-    releaseBoth
+    releaseAll
     pure r
   catch e =>
-    releaseBoth
+    releaseAll
     throw e
 
 /-- POSIX `/bin/sh` wrapper enforcing a single acquisition deadline across both locks,
@@ -1076,9 +1111,34 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    fi",
   "  }",
   "  lp_owner_is_verified_dead() {",
-  "    _d_pid=\"$1\"; _d_start=\"$2\"",
+  "    _d_pid=\"$1\"; _d_start=\"$2\"; _d_pgids=\"${3:-}\"",
   "    case \"$_d_pid\" in ''|*[!0-9]*) return 1 ;; esac",
   "    [ \"$_d_pid\" -gt 0 ] && [ -n \"$_d_start\" ] || return 1",
+  "    if [ -n \"$_d_pgids\" ]; then",
+  "      if command -v python3 >/dev/null 2>&1; then",
+  "        _d_pgst=\"$(python3 - \"$_d_pgids\" <<'PYPG' 2>/dev/null || echo UNKNOWN",
+  "import errno, os, sys",
+  "for seg in sys.argv[1].split(','):",
+  "    s = seg.strip()",
+  "    if not s: continue",
+  "    try:",
+  "        pg = int(s)",
+  "        if pg <= 0: print('UNKNOWN'); sys.exit(0)",
+  "        os.kill(-pg, 0); print('ALIVE'); sys.exit(0)",
+  "    except ProcessLookupError: continue",
+  "    except PermissionError: print('UNKNOWN'); sys.exit(0)",
+  "    except ValueError: print('UNKNOWN'); sys.exit(0)",
+  "    except OSError as e:",
+  "        if e.errno == errno.ESRCH: continue",
+  "        print('UNKNOWN'); sys.exit(0)",
+  "print('DEAD')",
+  "PYPG",
+  ")\"",
+  "        if [ \"$_d_pgst\" != \"DEAD\" ]; then return 1; fi",
+  "      else",
+  "        return 1",
+  "      fi",
+  "    fi",
   "    if command -v python3 >/dev/null 2>&1; then",
   "      _d_pst=\"$(python3 - \"$_d_pid\" <<'PYP' 2>/dev/null || echo UNKNOWN",
   "import errno, os, sys",
@@ -1150,8 +1210,9 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "        _a_ostart=\"$(lp_read_field \"$_a_ld/owner\" start_time)\"",
   "        _a_otok=\"$(lp_read_field \"$_a_ld/owner\" token)\"",
   "        _a_ocmd=\"$(lp_read_field \"$_a_ld/owner\" cmd)\"",
+  "        _a_opgids=\"$(lp_read_field \"$_a_ld/owner\" pgids)\"",
   "        if [ -n \"$_a_opid\" ]; then HOLDER=\"${_a_opid}${_a_ocmd:+ $_a_ocmd}\"; fi",
-  "        if [ -n \"$_a_opid\" ] && [ -n \"$_a_ostart\" ] && [ -n \"$_a_otok\" ] && lp_owner_is_verified_dead \"$_a_opid\" \"$_a_ostart\"; then",
+  "        if [ -n \"$_a_opid\" ] && [ -n \"$_a_ostart\" ] && [ -n \"$_a_otok\" ] && lp_owner_is_verified_dead \"$_a_opid\" \"$_a_ostart\" \"$_a_opgids\"; then",
   "          if rel_ld \"$_a_ld\" \"$_a_otok\" 0; then",
   "            if try_acq_once \"$_a_ld\" \"$_a_tok\"; then return 0; fi",
   "          fi",
@@ -1220,7 +1281,8 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
     assertNotDevShm "compiler lock" (System.FilePath.mk lp)
   let preferLd ← preferLockdirBackend
   let hasFlock ← flockBin.pathExists
-  if forceLockdir || preferLd || !hasFlock then
+  -- Keep darwin (macOS), Windows, and forced-lockdir on lockdirs so lock identity matches build.sh.
+  if forceLockdir || preferLd || System.Platform.isOSX || System.Platform.isWindows || !hasFlock then
     return ← withCompileLockdirsUsing lockPaths act waitTimeoutSec? cancelRef? afterAcquireHook?
   let hasTimeout ← timeoutBin.pathExists
   if !hasTimeout then
@@ -1232,11 +1294,98 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
   let waitSec ← resolveCompileLockWaitSec waitTimeoutSec?
   let startMs ← Ffi.nowMs
   let deadlineMs := startMs + UInt64.ofNat (waitSec * 1000)
+  let holderRef ← IO.mkRef ""
+
+  -- Linux default path: acquire flock(2) in-process via FFI so compiler children inherit the
+  -- locked open file descriptions (keeping flocks held even if the CLI/dev server receives SIGKILL).
+  -- Custom non-standard flockBin paths (used by mock-helper failure unit tests) retain the helper path.
+  if flockBin.toString == "/usr/bin/flock" then
+    let handle ← Ffi.flockOpenPair lockPaths[0]! lockPaths[1]!
+    let closePair : IO Unit := Ffi.flockClosePair handle
+    let acquireFd (which : UInt8) (lockLabel : String) : IO Unit := do
+      let fast ← Ffi.flockTryLock handle which
+      if fast == 1 then return ()
+      if fast == 2 then
+        closePair
+        throw <| IO.userError s!"compile lock flock(2) error on {lockLabel}"
+      let h0 ← lookupFlockHolder lockPaths
+      if !h0.isEmpty then holderRef.set h0
+      if waitSec == 0 then
+        closePair
+        let hFinal ← holderRef.get
+        let hNote := if hFinal.isEmpty then "" else s!"; holder: {hFinal}"
+        throw <| mkLockTimeoutError s!"{lockLabel}{hNote}"
+      let phase ← Progress.currentPhaseOr "compile"
+      let waitOutcome ← Progress.withSubprocessHeartbeat phase "flock" (← holderRef.get)
+        (fun r => match r with
+          | .ok _ => 0
+          | .error e => if isLockTimeoutError e then 75 else 1) do
+        let mut res : Option (Except IO.Error Unit) := none
+        let mut sleepMs : Nat := 5
+        while res.isNone do
+          if ← isLockWaitCancelled cancelRef? then
+            res := some (.error (IO.userError "compile lock wait cancelled"))
+            break
+          let st ← Ffi.flockTryLock handle which
+          if st == 1 then
+            res := some (.ok ())
+            break
+          if st == 2 then
+            res := some (.error (IO.userError s!"compile lock flock(2) error on {lockLabel}"))
+            break
+          if (← holderRef.get).isEmpty then
+            let h ← lookupFlockHolder lockPaths
+            if !h.isEmpty then holderRef.set h
+          let now ← Ffi.nowMs
+          if now >= deadlineMs then
+            let h ← lookupFlockHolder lockPaths
+            if !h.isEmpty then holderRef.set h
+            let hFinal ← holderRef.get
+            let hNote := if hFinal.isEmpty then "" else s!"; holder: {hFinal}"
+            res := some (.error (mkLockTimeoutError s!"{lockLabel}{hNote}"))
+            break
+          let remMs := (deadlineMs - now).toNat
+          let stepMs := Nat.min sleepMs remMs
+          if stepMs > 0 then
+            IO.sleep (UInt32.ofNat stepMs)
+          sleepMs := Nat.min 15 (sleepMs + 5)
+        pure (res.getD (.error (mkLockTimeoutError lockLabel)))
+      match waitOutcome with
+      | .ok () => pure ()
+      | .error e =>
+        closePair
+        throw e
+
+    try
+      acquireFd 0 lockPaths[0]!
+      acquireFd 1 lockPaths[1]!
+    catch e =>
+      closePair
+      throw e
+
+    let waitedMs := (← Ffi.nowMs) - startMs
+    emitLockWaitSummaryIfLong waitedMs (← holderRef.get)
+    if let some hook := afterAcquireHook? then
+      try
+        hook
+      catch e =>
+        closePair
+        throw e
+    if ← isLockWaitCancelled cancelRef? then
+      closePair
+      throw <| IO.userError "compile lock wait cancelled"
+    try
+      let r ← act
+      closePair
+      return r
+    catch e =>
+      closePair
+      throw e
+
   let handle ← Ffi.lockHolderSpawn flockBin.toString timeoutBin.toString
     lockPaths[0]! lockPaths[1]! waitSec.toUInt32 timeoutSec.toUInt32
   let killHolder : IO Unit := Ffi.lockHolderKill handle
   let releaseHolder : IO Unit := Ffi.lockHolderRelease handle
-  let holderRef ← IO.mkRef ""
 
   let initialStatus ← Ffi.lockHolderPoll handle 20
   match initialStatus with

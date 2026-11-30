@@ -503,9 +503,44 @@ lp_proc_start_time() {
 }
 
 lp_owner_is_verified_dead() {
-  local owner_pid="$1" owner_start="$2"
+  local owner_pid="$1" owner_start="$2" owner_pgids="${3:-}"
   if ! [[ "$owner_pid" =~ ^[0-9]+$ ]] || [[ "$owner_pid" -le 0 ]] || [[ -z "$owner_start" ]]; then
     return 1
+  fi
+  if [[ -n "$owner_pgids" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+      local pg_status
+      pg_status="$(command python3 - "$owner_pgids" <<'PYPG' 2>/dev/null || echo UNKNOWN
+import errno, os, sys
+for seg in sys.argv[1].split(','):
+    s = seg.strip()
+    if not s:
+        continue
+    try:
+        pg = int(s)
+        if pg <= 0:
+            print("UNKNOWN"); sys.exit(0)
+        os.kill(-pg, 0)
+        print("ALIVE"); sys.exit(0)
+    except ProcessLookupError:
+        continue
+    except PermissionError:
+        print("UNKNOWN"); sys.exit(0)
+    except ValueError:
+        print("UNKNOWN"); sys.exit(0)
+    except OSError as e:
+        if e.errno == errno.ESRCH:
+            continue
+        print("UNKNOWN"); sys.exit(0)
+print("DEAD")
+PYPG
+)"
+      if [[ "$pg_status" != "DEAD" ]]; then
+        return 1
+      fi
+    else
+      return 1
+    fi
   fi
   if command -v python3 >/dev/null 2>&1; then
     local status
@@ -704,15 +739,16 @@ else
         return 0
       fi
       if [[ -f "$ld/owner" ]]; then
-        local opid ostart otok ocmd
+        local opid ostart otok ocmd opgids
         opid="$(lp_lockdir_read_field "$ld/owner" "pid")"
         ostart="$(lp_lockdir_read_field "$ld/owner" "start_time")"
         otok="$(lp_lockdir_read_field "$ld/owner" "token")"
         ocmd="$(lp_lockdir_read_field "$ld/owner" "cmd")"
+        opgids="$(lp_lockdir_read_field "$ld/owner" "pgids")"
         if [[ -n "$opid" ]]; then
           lp_holder="${opid}${ocmd:+ $ocmd}"
         fi
-        if [[ -n "$opid" && -n "$ostart" && -n "$otok" ]] && lp_owner_is_verified_dead "$opid" "$ostart"; then
+        if [[ -n "$opid" && -n "$ostart" && -n "$otok" ]] && lp_owner_is_verified_dead "$opid" "$ostart" "$opgids"; then
           if lp_lockdir_remove_if_token "$ld" "$otok" 0; then
             if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd"; then
               return 0

@@ -212,6 +212,31 @@ opaque runCancellablePgroup (cmd : @& String) (args : @& Array String)
     (inheritEnv : UInt8) (timeoutMs : UInt32) (graceMs : UInt32) (cancelToken : UInt64) :
     IO (Array String)
 
+/-- Process-group liveness probe: `0` = verified empty (`ESRCH`), `1` = live member, `2` = unknown (`EPERM`). -/
+@[extern "lp_pgid_status"]
+opaque pgidStatus (pgid : UInt32) : IO UInt8
+
+/-- Open an ordered pair of compile lock files in-process (`FD_CLOEXEC` in parent, cleared in compiler children). -/
+@[extern "lp_flock_open_pair"]
+opaque flockOpenPair (lock0 : @& String) (lock1 : @& String) : IO UInt64
+
+/-- Non-blocking `flock(fd, LOCK_EX | LOCK_NB)` on `which` (`0` or `1`): `1` = acquired, `0` = busy, `2` = error. -/
+@[extern "lp_flock_try_lock"]
+opaque flockTryLock (handle : UInt64) (which : UInt8) : IO UInt8
+
+/-- Close parent's lock FDs without `LOCK_UN` so inherited child FDs keep locks held until descendants exit. -/
+@[extern "lp_flock_close_pair"]
+opaque flockClosePair (handle : UInt64) : IO Unit
+
+/-- Register active held lockdirs so spawned compiler PGIDs are durably published in their `owner` files. -/
+@[extern "lp_lockdir_hold_register"]
+opaque lockdirHoldRegister (ld0 : @& String) (ld1 : @& String) (pid : UInt32)
+    (startTime : @& String) (tok0 : @& String) (tok1 : @& String) (cmd : @& String) : IO UInt64
+
+/-- Unregister an active held lockdir pair before release. -/
+@[extern "lp_lockdir_hold_unregister"]
+opaque lockdirHoldUnregister (handle : UInt64) : IO Unit
+
 /-- Spawn a process-group-isolated single-deadline `flock` holder for `(lock0, lock1)`. -/
 @[extern "lp_lock_holder_spawn"]
 opaque lockHolderSpawn (flockBin : @& String) (timeoutBin : @& String)
