@@ -443,11 +443,21 @@ private def ensureNodeModulesMount (workDir : System.FilePath) (nmDir : System.F
   if ← Ffi.isSymlink mount.toString then
     let cur ← try IO.FS.realPath mount catch _ => pure mount
     if cur == targetReal then return ()
-    Toolchain.removeDirRecursiveSafe mount
+    if System.Platform.isWindows then
+      try IO.FS.removeDir mount catch _ => Toolchain.removeDirRecursiveSafe mount
+    else
+      Toolchain.removeDirRecursiveSafe mount
   else if ← mount.pathExists then
     return ()
   if System.Platform.isWindows then
-    let r ← IO.Process.output { cmd := "cmd.exe", args := #["/c", "mklink", "/J", mount.toString, targetReal.toString] }
+    let winLink := mount.toString.replace "/" "\\"
+    let winTarget := targetReal.toString.replace "/" "\\"
+    let r ← IO.Process.output {
+      cmd := "powershell.exe"
+      args := #["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:LP_JLINK -Target $env:LP_JTARGET | Out-Null"]
+      env := #[("LP_JLINK", some winLink), ("LP_JTARGET", some winTarget)]
+    }
     if r.exitCode != 0 then
       throw <| IO.userError s!"failed to link Tailwind node_modules ({mount} -> {targetReal}): {r.stderr}"
   else

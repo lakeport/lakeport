@@ -2130,10 +2130,16 @@ private def atomicReplaceSymlink (target : String) (linkPath : System.FilePath) 
     let winLink := linkPath.toString.replace "/" "\\"
     let winTarget := resolvedTarget.toString.replace "/" "\\"
     if (← Ffi.isSymlink linkPath.toString) || (← linkPath.pathExists) then
-      Toolchain.removeDirRecursiveSafe linkPath
-    let mkOut ← IO.Process.output { cmd := "cmd.exe", args := #["/c", "mklink", "/J", winLink, winTarget] }
+      -- On Windows, RemoveDirectoryW (`IO.FS.removeDir`) unlinks an NTFS junction atomically without recursing.
+      try IO.FS.removeDir linkPath catch _ => Toolchain.removeDirRecursiveSafe linkPath
+    let mkOut ← IO.Process.output {
+      cmd := "powershell.exe"
+      args := #["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:LP_JLINK -Target $env:LP_JTARGET | Out-Null"]
+      env := #[("LP_JLINK", some winLink), ("LP_JTARGET", some winTarget)]
+    }
     if mkOut.exitCode != 0 then
-      throw <| IO.userError s!"mklink /J {winLink} {winTarget} failed: {firstLine (mkOut.stderr ++ mkOut.stdout)}"
+      throw <| IO.userError s!"NTFS junction {winLink} -> {winTarget} failed: {firstLine (mkOut.stderr ++ mkOut.stdout)}"
   else
     let tmpLink := System.FilePath.mk s!"{linkPath}.next.{tag}"
     Toolchain.removeDirRecursiveSafe tmpLink
