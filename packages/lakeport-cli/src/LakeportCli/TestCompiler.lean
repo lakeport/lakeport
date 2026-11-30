@@ -2478,6 +2478,720 @@ private def testSchedulerBudgetSettlingAndLocks (workRoot : System.FilePath) : I
       "bad ModuleAuditRecord JSON roundtrip"
   | .error e => throw <| IO.userError s!"bad ModuleAuditRecord.fromJson? failed: {e}"
 
+private def testCompileLockWaitPolicy (workRoot : System.FilePath) : IO Unit := do
+  let dir := workRoot / "compile-lock-wait-policy"
+  IO.FS.createDirAll dir
+  let hasFlock := (← IO.Process.output { cmd := "sh", args := #["-c", "command -v flock >/dev/null 2>&1"] }).exitCode == 0
+
+  -- 1. Two-process starvation (flock): looping holder yields periodically; waiter acquires within generous bound.
+  if hasFlock then
+    let l0 := (dir / "starve-flock-pure-compile.lock").toString
+    let l1 := (dir / "starve-flock-lean-build.lock").toString
+    let stopF := dir / "starve-flock.stop"
+    let readyF := dir / "starve-flock.ready"
+    let holderScript := String.intercalate "\n" [
+      "L0=\"$1\"; L1=\"$2\"; STOP=\"$3\"; READY=\"$4\"; i=0",
+      "while [ ! -f \"$STOP\" ] && [ \"$i\" -lt 80 ]; do",
+      "  ( exec 9>\"$L0\"; flock 9; exec 8>\"$L1\"; flock 8; touch \"$READY\"; sleep 0.05 )",
+      "  i=$((i + 1))",
+      "  if [ $((i % 3)) -eq 0 ]; then sleep 0.35; fi",
+      "done"
+    ]
+    let holder ← IO.Process.spawn {
+      cmd := "/bin/sh", args := #["-c", holderScript, "_", l0, l1, stopF.toString, readyF.toString]
+      stdout := .null, stderr := .null
+    }
+    try
+      for _ in [0:40] do
+        if ← readyF.pathExists then break
+        IO.sleep 25
+      let acquired ← IO.mkRef false
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (acquired.set true) 60 (waitTimeoutSec? := some 15)
+      assertCond (← acquired.get) "two-process flock starvation: waiter acquired compile locks"
+    finally
+      IO.FS.writeFile stopF "stop\n"
+      let _ ← try holder.wait catch _ => pure 0
+
+  -- 2. Two-process starvation (lockdir): looping lockdir holder yields periodically; waiter acquires within bound.
+  do
+    let l0 := (dir / "starve-ld-pure-compile.lock").toString
+    let l1 := (dir / "starve-ld-lean-build.lock").toString
+    let ld0 := Toolchain.lockdirPathFor l0
+    let ld1 := Toolchain.lockdirPathFor l1
+    let stopF := dir / "starve-ld.stop"
+    let readyF := dir / "starve-ld.ready"
+    let holderScript := String.intercalate "\n" [
+      "LD0=\"$1\"; LD1=\"$2\"; STOP=\"$3\"; READY=\"$4\"; i=0",
+      "ST=\"$(awk -F') ' '{split($2,a,\" \"); print a[20]}' \"/proc/$$/stat\" 2>/dev/null || echo unknown)\"",
+      "while [ ! -f \"$STOP\" ] && [ \"$i\" -lt 80 ]; do",
+      "  if mkdir \"$LD0\" 2>/dev/null; then",
+      "    printf 'pid=%s\\nstart_time=%s\\ntoken=h0-%s\\ncmd=holder\\n' \"$$\" \"$ST\" \"$i\" > \"$LD0/.tmp\" && mv \"$LD0/.tmp\" \"$LD0/owner\"",
+      "    if mkdir \"$LD1\" 2>/dev/null; then",
+      "      printf 'pid=%s\\nstart_time=%s\\ntoken=h1-%s\\ncmd=holder\\n' \"$$\" \"$ST\" \"$i\" > \"$LD1/.tmp\" && mv \"$LD1/.tmp\" \"$LD1/owner\"",
+      "      touch \"$READY\"; sleep 0.05",
+      "      rm -rf \"$LD1\"",
+      "    fi",
+      "    rm -rf \"$LD0\"",
+      "    i=$((i + 1))",
+      "    if [ $((i % 3)) -eq 0 ]; then sleep 0.45; fi",
+      "  else",
+      "    sleep 0.05",
+      "  fi",
+      "done"
+    ]
+    let holder ← IO.Process.spawn {
+      cmd := "/bin/sh", args := #["-c", holderScript, "_", ld0.toString, ld1.toString, stopF.toString, readyF.toString]
+      stdout := .null, stderr := .null
+    }
+    try
+      for _ in [0:40] do
+        if ← readyF.pathExists then break
+        IO.sleep 25
+      let acquired ← IO.mkRef false
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (acquired.set true) 60 (waitTimeoutSec? := some 15) (forceLockdir := true)
+      assertCond (← acquired.get) "two-process lockdir starvation: waiter acquired lockdirs"
+    finally
+      IO.FS.writeFile stopF "stop\n"
+      let _ ← try holder.wait catch _ => pure 0
+
+  -- 3. Stale lockdir: dead PID reclaimed, start-time mismatch reclaimed, live PID never reclaimed,
+  --    missing/unreadable owner treated as unknown (never reclaimed).
+  do
+    let l0 := (dir / "stale-pure-compile.lock").toString
+    let l1 := (dir / "stale-lean-build.lock").toString
+    let ld0 := Toolchain.lockdirPathFor l0
+    let ld1 := Toolchain.lockdirPathFor l1
+
+    -- 3a. Dead PID is reclaimed
+    let shortOut ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "echo $$"] }
+    let deadPid := (strTrim shortOut.stdout).toNat?.getD 999999
+    IO.FS.createDirAll ld0
+    IO.FS.writeFile (ld0 / "owner") s!"pid={deadPid}\nstart_time=999999\ntoken=dead-tok\ncmd=dead\n"
+    let enteredDead ← IO.mkRef false
+    Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+      (enteredDead.set true) 60 (waitTimeoutSec? := some 2) (forceLockdir := true)
+    assertCond (← enteredDead.get) "stale lockdir with dead PID was reclaimed"
+    assertCond (!(← ld0.pathExists) && !(← ld1.pathExists)) "lockdirs removed after release"
+
+    -- 3b. Verified start-time mismatch (PID recycled) is reclaimed
+    let myPid ← Ffi.getPid
+    IO.FS.createDirAll ld0
+    IO.FS.writeFile (ld0 / "owner") s!"pid={myPid}\nstart_time=definitely-wrong-start-time\ntoken=recycled-tok\ncmd=old\n"
+    let enteredMismatch ← IO.mkRef false
+    Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+      (enteredMismatch.set true) 60 (waitTimeoutSec? := some 2) (forceLockdir := true)
+    assertCond (← enteredMismatch.get) "stale lockdir with verified start-time mismatch was reclaimed"
+
+    -- 3c. Live PID with matching start time is NEVER reclaimed
+    let myStartProbe ← Ffi.procStartTime myPid
+    let myStart := if myStartProbe.startsWith "OK:" then strDrop myStartProbe 3 else "unknown"
+    IO.FS.createDirAll ld0
+    IO.FS.writeFile (ld0 / "owner") s!"pid={myPid}\nstart_time={myStart}\ntoken=live-tok\ncmd=live-owner\n"
+    let liveTimedOut ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (pure ()) 60 (waitTimeoutSec? := some 1) (forceLockdir := true)
+      pure false
+    catch e =>
+      pure (Toolchain.isLockTimeoutError e)
+    assertCond liveTimedOut "live-PID lockdir was not reclaimed and timed out cleanly"
+    assertCond (← (ld0 / "owner").pathExists) "live-PID lockdir and owner file remained intact"
+    let removedLive ← Toolchain.removeLockdirIfTokenMatches ld0 "live-tok" true
+    assertCond removedLive "live-PID lockdir fixture cleaned up by owner token"
+
+    -- 3d. Missing owner file means unknown (NOT dead), never reclaimed
+    IO.FS.createDirAll ld0
+    let unknownTimedOut ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (pure ()) 60 (waitTimeoutSec? := some 1) (forceLockdir := true)
+      pure false
+    catch e =>
+      pure (Toolchain.isLockTimeoutError e)
+    assertCond unknownTimedOut "lockdir with missing owner file was treated as unknown and not reclaimed"
+    assertCond (← ld0.pathExists) "lockdir with missing owner file remained intact"
+    IO.FS.removeDirAll ld0
+
+  -- 4. Lockdir race: late release with stale token never deletes newer owner; concurrent reclaimers preserve mutual exclusion.
+  do
+    let l0 := (dir / "race-pure-compile.lock").toString
+    let l1 := (dir / "race-lean-build.lock").toString
+    let ld0 := Toolchain.lockdirPathFor l0
+    let tokNew? ← Toolchain.tryAcquireLockdirOnce ld0
+    let some tokNew := tokNew? | throw <| IO.userError "failed to acquire lockdir for late-release race test"
+    let staleRemoved ← Toolchain.removeLockdirIfTokenMatches ld0 "stale-old-token-xyz" true
+    assertCond (!staleRemoved) "late release with stale token must NOT remove newer owner's lockdir"
+    assertCond (← (ld0 / "owner").pathExists) "newer owner's lockdir owner file survived stale late release"
+    let newRemoved ← Toolchain.removeLockdirIfTokenMatches ld0 tokNew true
+    assertCond newRemoved "matching token cleanly released lockdir"
+
+    -- Concurrent stale-reclaim race with 4 competing tasks: strictly 1 inside critical section at a time.
+    let shortOut ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "echo $$"] }
+    let deadPid := (strTrim shortOut.stdout).toNat?.getD 999999
+    IO.FS.createDirAll ld0
+    IO.FS.writeFile (ld0 / "owner") s!"pid={deadPid}\nstart_time=12345\ntoken=race-stale-tok\ncmd=dead\n"
+    let activeRef ← IO.mkRef (0 : Nat)
+    let maxActiveRef ← IO.mkRef (0 : Nat)
+    let completedRef ← IO.mkRef (0 : Nat)
+    let mut tasks : Array (Task (Except IO.Error Unit)) := #[]
+    for _ in [0:4] do
+      let t ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let cur ← activeRef.modifyGet fun n => (n + 1, n + 1)
+            maxActiveRef.modify fun m => Nat.max m cur
+            IO.sleep 35
+            activeRef.modify fun n => n - 1
+            completedRef.modify (· + 1))
+          60 (waitTimeoutSec? := some 10) (forceLockdir := true)
+      tasks := tasks.push t
+    for t in tasks do
+      let res ← IO.wait t
+      match res with
+      | .ok () => pure ()
+      | .error e => throw e
+    assertEq (← maxActiveRef.get) 1 "concurrent lockdir reclaim race preserved mutual exclusion (max active == 1)"
+    assertEq (← completedRef.get) 4 "all 4 lockdir contenders acquired and completed sequentially"
+    assertCond (!(← ld0.pathExists) && !(← (Toolchain.lockdirPathFor l1).pathExists)) "no lockdirs left after race"
+
+  -- 5. Timeout (single deadline across both locks, exit 75 + blocked:, distinct from compiler failure)
+  --    and `--progress=json` heartbeat with `subprocess: "flock"` during contended wait.
+  if hasFlock then
+    let l0 := (dir / "timeout-pure-compile.lock").toString
+    let l1 := (dir / "timeout-lean-build.lock").toString
+    let h0 ← IO.Process.spawn {
+      cmd := "/usr/bin/flock", args := #["-n", l0, "/bin/sh", "-c", "echo READY; sleep 0.7"]
+      stdout := .piped, stderr := .null
+    }
+    let h1 ← IO.Process.spawn {
+      cmd := "/usr/bin/flock", args := #["-n", l1, "/bin/sh", "-c", "echo READY; read _"]
+      stdin := .piped, stdout := .piped, stderr := .null
+    }
+    try
+      assertEq (strTrim (← h0.stdout.getLine)) "READY" "timeout fixture lock0 ready"
+      assertEq (strTrim (← h1.stdout.getLine)) "READY" "timeout fixture lock1 ready"
+      let capturedJson ← IO.mkRef (#[] : Array String)
+      let tStart ← Ffi.nowMs
+      let timedOut ← Progress.withSession "build" "web" .json true (heartbeatMsOpt := some 120)
+        (capturedJson := some capturedJson) (act := do
+          try
+            Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+              (pure ()) 60 (waitTimeoutSec? := some 1)
+            pure false
+          catch e =>
+            pure (Toolchain.isLockTimeoutError e))
+      let elapsedMs := ((← Ffi.nowMs) - tStart).toNat
+      assertCond timedOut "single-deadline timeout threw blocked: compile lock timeout"
+      assertCond (elapsedMs < 2400) s!"single deadline covered both locks without doubling (elapsed {elapsedMs}ms)"
+      let afterL0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      assertEq afterL0.exitCode 0 "first lock released cleanly when second lock timed out"
+      let events ← capturedJson.get
+      let hasFlockHeartbeat := events.any fun ln =>
+        containsSub ln "\"event\":\"heartbeat\"" && containsSub ln "\"subprocess\":\"flock\""
+      assertCond hasFlockHeartbeat s!"--progress=json emitted flock heartbeat during wait; events={events}"
+
+      -- Also verify lockedArgv wrapper exits 75 with `blocked:` when busy, vs compiler failures (exit 1 or compiler's own exit 75 without marker).
+      let (wCmd, wArgs) := Toolchain.lockedArgv "/bin/sh" #["-c", "exit 1"] 30 1
+      let busyOut ← IO.Process.output {
+        cmd := wCmd
+        args := (wArgs.set! 4 l0).set! 5 l1
+        env := #[("LAKEPORT_COMPILE_LOCK_WAIT_SEC", some "0")]
+      }
+      assertEq busyOut.exitCode 75 s!"lockedArgv busy timeout exited 75 (got {busyOut.exitCode}): {busyOut.stderr}"
+      assertCond (Toolchain.isToolLockTimeout busyOut.exitCode busyOut.stderr) s!"lockedArgv timeout classified as lockTimeout: {busyOut.stderr}"
+      let freeL0 := (dir / "free-pure-compile.lock").toString
+      let freeL1 := (dir / "free-lean-build.lock").toString
+      let compOut ← IO.Process.output {
+        cmd := wCmd
+        args := (wArgs.set! 4 freeL0).set! 5 freeL1
+      }
+      assertEq compOut.exitCode 1 "compiler failure under free locks exits 1 (distinct from lock timeout 75)"
+      assertCond (!Toolchain.isToolLockTimeout compOut.exitCode compOut.stderr) "compiler failure does not trigger lockTimeout"
+      let (w75Cmd, w75Args) := Toolchain.lockedArgv "/bin/sh" #["-c", "echo 'compiler custom exit 75' >&2; exit 75"] 30 1
+      let comp75Out ← IO.Process.output {
+        cmd := w75Cmd
+        args := (w75Args.set! 4 freeL0).set! 5 freeL1
+      }
+      assertEq comp75Out.exitCode 75 "wrapped compiler's own exit 75 is preserved"
+      assertCond (!Toolchain.isToolLockTimeout comp75Out.exitCode comp75Out.stderr)
+        s!"wrapped compiler's own exit 75 without marker is classified as build failure, not lockTimeout: {comp75Out.stderr}"
+
+      -- Verify lockedArgvWrapperSh lockdir path: dead-PID reclaim, live-PID protection, timeout exit 75 + blocked:
+      let wldL0 := (dir / "wrapper-ld-pure-compile.lock").toString
+      let wldL1 := (dir / "wrapper-ld-lean-build.lock").toString
+      let wld0 := Toolchain.lockdirPathFor wldL0
+      let deadShort ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "echo $$"] }
+      let deadPidW := (strTrim deadShort.stdout).toNat?.getD 999999
+      IO.FS.createDirAll wld0
+      IO.FS.writeFile (wld0 / "owner") s!"pid={deadPidW}\nstart_time=99999\ntoken=wdead\ncmd=dead\n"
+      let (wOkCmd, wOkArgs) := Toolchain.lockedArgv "/bin/sh" #["-c", "grep -q '^cmd=' \"$1/owner\"", "_", wld0.toString] 30 2
+      let wReclaim ← IO.Process.output {
+        cmd := wOkCmd
+        args := (wOkArgs.set! 4 wldL0).set! 5 wldL1
+        env := #[("LAKEPORT_COMPILE_LOCK_BACKEND", some "lockdir")]
+      }
+      assertEq wReclaim.exitCode 0 s!"lockedArgv lockdir path reclaimed dead PID and wrote cmd=: {wReclaim.stderr}"
+      let myPidW ← Ffi.getPid
+      let myStWProbe ← Ffi.procStartTime myPidW
+      let myStW := if myStWProbe.startsWith "OK:" then strDrop myStWProbe 3 else "unknown"
+      IO.FS.createDirAll wld0
+      IO.FS.writeFile (wld0 / "owner") s!"pid={myPidW}\nstart_time={myStW}\ntoken=wlive\ncmd=live-holder\n"
+      let wLive ← IO.Process.output {
+        cmd := wOkCmd
+        args := (wOkArgs.set! 4 wldL0).set! 5 wldL1
+        env := #[("LAKEPORT_COMPILE_LOCK_BACKEND", some "lockdir"), ("LAKEPORT_COMPILE_LOCK_WAIT_SEC", some "1")]
+      }
+      assertEq wLive.exitCode 75 s!"lockedArgv lockdir path did not reclaim live PID (exit {wLive.exitCode}): {wLive.stderr}"
+      assertCond (Toolchain.isToolLockTimeout wLive.exitCode wLive.stderr) s!"lockedArgv lockdir live timeout emits blocked: {wLive.stderr}"
+      assertCond (← (wld0 / "owner").pathExists) "lockedArgv lockdir live owner remained intact"
+      let _ ← Toolchain.removeLockdirIfTokenMatches wld0 "wlive" true
+    finally
+      try
+        h1.stdin.putStrLn "release"
+        h1.stdin.flush
+      catch _ => pure ()
+      let _ ← try h0.wait catch _ => pure 0
+      let _ ← try h1.wait catch _ => pure 0
+
+  -- 6. Cancellation mid-wait: no orphan holder child and no retained first lock (flock + lockdir).
+  if hasFlock then
+    let l0 := (dir / "cancel-flock-pure-compile.lock").toString
+    let l1 := (dir / "cancel-flock-lean-build.lock").toString
+    let h1 ← IO.Process.spawn {
+      cmd := "/usr/bin/flock", args := #["-n", l1, "/bin/sh", "-c", "echo READY; read _"]
+      stdin := .piped, stdout := .piped, stderr := .null
+    }
+    try
+      assertEq (strTrim (← h1.stdout.getLine)) "READY" "cancel fixture lock1 ready"
+      let cancelRef ← IO.mkRef false
+      let waitTask ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (pure ()) 60 (waitTimeoutSec? := some 60) (cancelRef? := some cancelRef)
+      -- Wait until waiter has acquired lock0 and is blocked on lock1
+      let mut l0Busy := false
+      for _ in [0:40] do
+        let p ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+        if p.exitCode != 0 then
+          l0Busy := true
+          break
+        IO.sleep 25
+      assertCond l0Busy "flock cancellation fixture observed lock0 acquired while waiting on lock1"
+      let tCancel ← Ffi.nowMs
+      cancelRef.set true
+      let waitRes ← IO.wait waitTask
+      let cancelMs := ((← Ffi.nowMs) - tCancel).toNat
+      match waitRes with
+      | .ok () => throw <| IO.userError "cancelled lock wait unexpectedly succeeded"
+      | .error e =>
+        assertCond (containsSub e.toString "cancelled") s!"cancelled lock wait returned cancel error: {e}"
+      assertCond (cancelMs < 3000) s!"cancellation settled promptly ({cancelMs}ms)"
+      let afterCancelL0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      assertEq afterCancelL0.exitCode 0 "no retained first lock after flock cancellation"
+      let orphanCheck ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", l0]
+      }
+      assertEq (strTrim orphanCheck.stdout) "" s!"no orphan holder child after flock cancellation: {orphanCheck.stdout}"
+    finally
+      try
+        h1.stdin.putStrLn "release"
+        h1.stdin.flush
+      catch _ => pure ()
+      let _ ← try h1.wait catch _ => pure 0
+
+  do
+    let l0 := (dir / "cancel-ld-pure-compile.lock").toString
+    let l1 := (dir / "cancel-ld-lean-build.lock").toString
+    let ld0 := Toolchain.lockdirPathFor l0
+    let ld1 := Toolchain.lockdirPathFor l1
+    let some tok1 ← Toolchain.tryAcquireLockdirOnce ld1
+      | throw <| IO.userError "failed to acquire lockdir1 for cancel fixture"
+    try
+      let cancelRef ← IO.mkRef false
+      let waitTask ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (pure ()) 60 (waitTimeoutSec? := some 60) (forceLockdir := true) (cancelRef? := some cancelRef)
+      for _ in [0:40] do
+        if ← (ld0 / "owner").pathExists then break
+        IO.sleep 25
+      assertCond (← (ld0 / "owner").pathExists) "lockdir cancel fixture observed lockdir0 acquired while waiting on lockdir1"
+      cancelRef.set true
+      let waitRes ← IO.wait waitTask
+      match waitRes with
+      | .ok () => throw <| IO.userError "cancelled lockdir wait unexpectedly succeeded"
+      | .error e =>
+        assertCond (containsSub e.toString "cancelled") s!"cancelled lockdir wait returned cancel error: {e}"
+      assertCond (!(← ld0.pathExists)) "no retained first lockdir after cancellation"
+    finally
+      let _ ← Toolchain.removeLockdirIfTokenMatches ld1 tok1 true
+
+  -- 7. (Review 1a) Stop AFTER locks are acquired while a TERM-ignoring child (+ grandchild)
+  --    and a concurrent runBatchSettled batch are running:
+  --    - locks remain held while child is still alive during grace window;
+  --    - shutdown completes within a small bound (TERM -> 2s grace -> KILL -> reap group);
+  --    - zero descendants survive;
+  --    - another process can immediately take both locks afterward.
+  if hasFlock then
+    let l0 := (dir / "active-cancel-pure-compile.lock").toString
+    let l1 := (dir / "active-cancel-lean-build.lock").toString
+    let readyF := dir / "term-ignore-ready.txt"
+    let marker := s!"lp-term-ignore-marker-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let pyScript :=
+      "import pathlib, signal, subprocess, sys, time\n" ++
+      "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" ++
+      "ready, marker = sys.argv[1], sys.argv[2]\n" ++
+      "grand = subprocess.Popen(['python3', '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)', marker])\n" ++
+      "pathlib.Path(ready).write_text(f'{grand.pid}\\n')\n" ++
+      "time.sleep(60)\n"
+    Toolchain.clearCompileLockCancel
+    try
+      let workTask ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let _ ← WasmCache.runBatchSettled #["w1", "w2"] fun tag => do
+              let rFile := if tag == "w1" then readyF.toString else (dir / "term-ignore-ready-2.txt").toString
+              Toolchain.runCancellableProcess "/usr/bin/timeout"
+                #["--kill-after=5", "900", "python3", "-c", pyScript, rFile, s!"{marker}-{tag}"]
+                (timeoutSec := 915)
+            pure ())
+          60 (waitTimeoutSec? := some 10)
+      -- Wait until locks are acquired AND the TERM-ignoring child+grandchild are active
+      let mut childReady := false
+      for _ in [0:120] do
+        if ← readyF.pathExists then
+          childReady := true
+          break
+        IO.sleep 25
+      assertCond childReady "TERM-ignoring active child started under acquired compile locks"
+      let busyBefore ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      assertCond (busyBefore.exitCode != 0) "lock0 is held while TERM-ignoring child is active"
+
+      let tCancel ← Ffi.nowMs
+      Toolchain.requestCompileLockCancel
+      -- During the 2s grace window (200ms after cancel), TERM-ignoring child is still alive so lock MUST stay held
+      IO.sleep 200
+      let busyDuringGrace ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      assertCond (busyDuringGrace.exitCode != 0) "locks must NOT be released while TERM-ignoring child is still running"
+
+      let joinRes ← IO.wait workTask
+      let cancelMs := ((← Ffi.nowMs) - tCancel).toNat
+      match joinRes with
+      | .ok () => pure () -- runBatchSettled returns settled array with per-worker .error "compile cancelled"
+      | .error e =>
+        assertCond (containsSub e.toString "cancelled") s!"active cancel returned unexpected error: {e}"
+      assertCond (cancelMs < 6000) s!"active TERM-ignoring cancel completed within small bound ({cancelMs}ms)"
+
+      -- Zero descendants survive
+      let survCheck ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", marker]
+      }
+      assertEq (strTrim survCheck.stdout) "" s!"no TERM-ignoring child or grandchild survived cancel: {survCheck.stdout}"
+
+      -- Another process can immediately acquire both locks
+      let afterL0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let afterL1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq afterL0.exitCode 0 "lock0 is free for another process after active-work cancel"
+      assertEq afterL1.exitCode 0 "lock1 is free for another process after active-work cancel"
+
+      -- Verify GNU timeout --kill-after itself bounds a TERM-ignoring child (no cancellation)
+      Toolchain.clearCompileLockCancel
+      let tTo ← Ffi.nowMs
+      let toOut ← Toolchain.runCancellableProcess "/usr/bin/timeout"
+        #["--kill-after=0.4", "0.2", "/bin/sh", "-c", "trap '' TERM; sleep 30"]
+        (timeoutSec := 10)
+      let toMs := ((← Ffi.nowMs) - tTo).toNat
+      assertEq toOut.exitCode 137 s!"timeout --kill-after killed TERM-ignoring child with 137 (got {toOut.exitCode})"
+      assertCond (toMs < 3000) s!"timeout --kill-after bounded TERM-ignoring child ({toMs}ms)"
+    finally
+      Toolchain.clearCompileLockCancel
+
+  -- 8. (Review 1b) Cancel racing a successful acquisition right before `act` runs:
+  --    no work is launched (or it is cleaned up) and both locks are released (flock + lockdir).
+  for useLd in #[false, true] do
+    if !useLd && !hasFlock then continue
+    let tag := if useLd then "lockdir" else "flock"
+    let l0 := (dir / s!"race-cancel-{tag}-pure-compile.lock").toString
+    let l1 := (dir / s!"race-cancel-{tag}-lean-build.lock").toString
+
+    -- 8a. Deterministic post-acquire race: cancel arrives immediately after both locks are acquired, before `act`
+    let cancelRef ← IO.mkRef false
+    let actRanRef ← IO.mkRef false
+    let raceRes : Except IO.Error Unit ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (actRanRef.set true) 60 (waitTimeoutSec? := some 5)
+        (forceLockdir := useLd) (cancelRef? := some cancelRef)
+        (afterAcquireHook? := some (cancelRef.set true))
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    match raceRes with
+    | .ok () => throw <| IO.userError s!"{tag}: cancel racing acquisition unexpectedly ran act"
+    | .error e =>
+      assertCond (containsSub e.toString "cancelled") s!"{tag}: race cancel returned cancel error: {e}"
+    assertCond (!(← actRanRef.get)) s!"{tag}: act was NOT launched when cancel raced acquisition"
+    if useLd then
+      assertCond (!(← (Toolchain.lockdirPathFor l0).pathExists) && !(← (Toolchain.lockdirPathFor l1).pathExists))
+        "lockdir: both lockdirs released after acquisition cancel race"
+    else
+      let f0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let f1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq f0.exitCode 0 "flock: lock0 released after acquisition cancel race"
+      assertEq f1.exitCode 0 "flock: lock1 released after acquisition cancel race"
+      let orphanCheck ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", l0]
+      }
+      assertEq (strTrim orphanCheck.stdout) "" s!"flock: no orphan holder after acquisition cancel race: {orphanCheck.stdout}"
+
+    -- 8b. Pre-cancelled fast path when locks are free: act never runs, locks stay free
+    let preActRan ← IO.mkRef false
+    let preRes : Except IO.Error Unit ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (preActRan.set true) 60 (waitTimeoutSec? := some 5)
+        (forceLockdir := useLd) (cancelRef? := some cancelRef)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    match preRes with
+    | .ok () => throw <| IO.userError s!"{tag}: pre-cancelled call unexpectedly ran act"
+    | .error e =>
+      assertCond (containsSub e.toString "cancelled") s!"{tag}: pre-cancelled returned cancel error: {e}"
+    assertCond (!(← preActRan.get)) s!"{tag}: pre-cancelled call did not launch act"
+
+  -- 8c. Live concurrent holder-release vs cancel race on flock: zero leaks, both locks released
+  if hasFlock then
+    let l0 := (dir / "live-race-pure-compile.lock").toString
+    let l1 := (dir / "live-race-lean-build.lock").toString
+    let marker := s!"lp-live-race-{← Ffi.getPid}-{← Ffi.nowMs}"
+    for delayMs in #[0, 10, 25] do
+      let h0 ← IO.Process.spawn {
+        cmd := "/usr/bin/flock", args := #["-n", l0, "/bin/sh", "-c", "echo READY; read _"]
+        stdin := .piped, stdout := .piped, stderr := .null
+      }
+      let tok ← Ffi.cancelTokenNew
+      try
+        assertEq (strTrim (← h0.stdout.getLine)) "READY" "live race holder ready"
+        let cancelRef ← IO.mkRef false
+        let t ← IO.asTask (prio := .dedicated) do
+          Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+            (do
+              let _ ← Toolchain.runCancellableProcess "/bin/sh"
+                #["-c", "trap '' TERM; exec sleep 30", marker]
+                (graceMs := 300) (cancelToken := tok)
+              pure ())
+            60 (waitTimeoutSec? := some 10) (cancelRef? := some cancelRef)
+        IO.sleep 60
+        -- Release holder and cancel concurrently around the acquisition edge
+        try h0.stdin.putStrLn "release"; h0.stdin.flush catch _ => pure ()
+        if delayMs > 0 then IO.sleep (UInt32.ofNat delayMs)
+        cancelRef.set true
+        Ffi.cancelTokenCancel tok
+        let _ ← IO.wait t
+        let _ ← try h0.wait catch _ => pure 0
+        let f0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+        let f1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+        assertEq f0.exitCode 0 s!"live race (delay {delayMs}ms): lock0 released"
+        assertEq f1.exitCode 0 s!"live race (delay {delayMs}ms): lock1 released"
+        let surv ← IO.Process.output {
+          cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", marker]
+        }
+        assertEq (strTrim surv.stdout) "" s!"live race (delay {delayMs}ms): no surviving descendant"
+      finally
+        Ffi.cancelTokenFree tok
+        try h0.stdin.putStrLn "release"; h0.stdin.flush catch _ => pure ()
+        let _ ← try h0.wait catch _ => pure 0
+
+  -- 9. (Review 2) Residual group on ordinary leader exit + cancel racing immediate leader exit:
+  --    leader exits 0 immediately after forking a TERM-ignoring grandchild.
+  --    The owned process group MUST be drained (TERM -> grace -> KILL -> ESRCH) before return/lock release.
+  if hasFlock then
+    let l0 := (dir / "residual-pure-compile.lock").toString
+    let l1 := (dir / "residual-lean-build.lock").toString
+
+    -- 9a. Ordinary leader exit (no cancel) leaving TERM-ignoring grandchild
+    let markerA := s!"lp-residual-ord-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let readyA := dir / "residual-ord-ready.txt"
+    let leaderScript :=
+      "import pathlib, signal, subprocess, sys\n" ++
+      "ready, marker = sys.argv[1], sys.argv[2]\n" ++
+      "g = subprocess.Popen(['python3', '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)', marker])\n" ++
+      "pathlib.Path(ready).write_text(f'{g.pid}\\n')\n" ++
+      "sys.exit(0)\n"
+    let t0A ← Ffi.nowMs
+    let ordOut ← Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+      (Toolchain.runCancellableProcess "python3" #["-c", leaderScript, readyA.toString, markerA] (graceMs := 400))
+      60 (waitTimeoutSec? := some 5)
+    let elapsedA := ((← Ffi.nowMs) - t0A).toNat
+    assertEq ordOut.exitCode 0 s!"ordinary leader exit returned 0 after draining residual group (got {ordOut.exitCode})"
+    assertCond (← readyA.pathExists) "ordinary leader spawned grandchild before exiting"
+    assertCond (elapsedA < 4000) s!"ordinary leader residual-group drain bounded ({elapsedA}ms)"
+    let survA ← IO.Process.output {
+      cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", markerA]
+    }
+    assertEq (strTrim survA.stdout) "" s!"no residual grandchild survived ordinary leader exit: {survA.stdout}"
+    let afterOrd0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+    assertEq afterOrd0.exitCode 0 "locks released after ordinary leader residual group drained"
+
+    -- 9b. Cancel racing immediate leader exit leaving TERM-ignoring grandchild
+    let markerB := s!"lp-residual-race-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let readyB := dir / "residual-race-ready.txt"
+    let tokB ← Ffi.cancelTokenNew
+    try
+      let tRace ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let _ ← Toolchain.runCancellableProcess "python3"
+              #["-c", leaderScript, readyB.toString, markerB]
+              (graceMs := 400) (cancelToken := tokB)
+            pure ())
+          60 (waitTimeoutSec? := some 5)
+      for _ in [0:80] do
+        if ← readyB.pathExists then break
+        IO.sleep 10
+      let tCancelB ← Ffi.nowMs
+      Ffi.cancelTokenCancel tokB
+      let _ ← IO.wait tRace
+      let elapsedB := ((← Ffi.nowMs) - tCancelB).toNat
+      assertCond (elapsedB < 4000) s!"cancel racing immediate leader exit settled promptly ({elapsedB}ms)"
+      let survB ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", markerB]
+      }
+      assertEq (strTrim survB.stdout) "" s!"no grandchild survived cancel-vs-leader-exit race: {survB.stdout}"
+      let afterB0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let afterB1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq afterB0.exitCode 0 "lock0 released after cancel-vs-leader-exit race"
+      assertEq afterB1.exitCode 0 "lock1 released after cancel-vs-leader-exit race"
+    finally
+      Ffi.cancelTokenFree tokB
+
+  -- 10. (Review 3) Bounded polling under continuous stdout + stderr flood during cancellation:
+  --     draining must stay bounded per tick so cancellation completes within a small bound.
+  if hasFlock then
+    let l0 := (dir / "flood-pure-compile.lock").toString
+    let l1 := (dir / "flood-lean-build.lock").toString
+    let readyFlood := dir / "flood-ready.txt"
+    let markerFlood := s!"lp-flood-marker-{← Ffi.getPid}-{← Ffi.nowMs}"
+    let floodScript :=
+      "import os, pathlib, signal, sys\n" ++
+      "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" ++
+      "pathlib.Path(sys.argv[1]).write_text('ready\\n')\n" ++
+      "chunk = b'X' * 65536\n" ++
+      "while True:\n" ++
+      "    try:\n" ++
+      "        os.write(1, chunk)\n" ++
+      "        os.write(2, chunk)\n" ++
+      "    except OSError:\n" ++
+      "        pass\n"
+    let tokF ← Ffi.cancelTokenNew
+    try
+      let floodTask ← IO.asTask (prio := .dedicated) do
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (do
+            let _ ← Toolchain.runCancellableProcess "python3"
+              #["-c", floodScript, readyFlood.toString, markerFlood]
+              (graceMs := 500) (cancelToken := tokF)
+            pure ())
+          60 (waitTimeoutSec? := some 5)
+      let mut floodReady := false
+      for _ in [0:120] do
+        if ← readyFlood.pathExists then
+          floodReady := true
+          break
+        IO.sleep 20
+      assertCond floodReady "stream-flood child started"
+      IO.sleep 100
+      let tFloodCancel ← Ffi.nowMs
+      Ffi.cancelTokenCancel tokF
+      let floodRes ← IO.wait floodTask
+      let floodCancelMs := ((← Ffi.nowMs) - tFloodCancel).toNat
+      match floodRes with
+      | .ok () => throw <| IO.userError "cancelled stream-flood task unexpectedly returned ok"
+      | .error e =>
+        assertCond (containsSub e.toString "cancelled") s!"stream-flood cancel returned cancel error: {e}"
+      assertCond (floodCancelMs < 4000) s!"cancellation under stdout+stderr flood stayed bounded ({floodCancelMs}ms)"
+      let survF ← IO.Process.output {
+        cmd := "/bin/sh", args := #["-c", "ps -eo args= | grep -F \"$1\" | grep -v grep || true", "_", markerFlood]
+      }
+      assertEq (strTrim survF.stdout) "" s!"no stream-flood process survived cancel: {survF.stdout}"
+      let afterF0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l0, "-c", "true"] }
+      let afterF1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", l1, "-c", "true"] }
+      assertEq afterF0.exitCode 0 "lock0 free after stream-flood cancel"
+      assertEq afterF1.exitCode 0 "lock1 free after stream-flood cancel"
+    finally
+      Ffi.cancelTokenFree tokF
+
+  -- 11. (Review A) Lockdir registration & owner-publication failures fail closed (no exec, explicit error,
+  --     contender not fooled).
+  do
+    let l0 := (dir / "failpub-pure-compile.lock").toString
+    let l1 := (dir / "failpub-lean-build.lock").toString
+    let ld0 := Toolchain.lockdirPathFor l0
+    let ld1 := Toolchain.lockdirPathFor l1
+    let execMarker := dir / "failpub-must-not-exec.txt"
+
+    -- 11a. Registration failure before `act` runs: aborts, releases lockdirs, never runs `act`
+    let actRan ← IO.mkRef false
+    let regErr : Except IO.Error Unit ← try
+      Ffi.testSetLockFaults 1 0
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (actRan.set true) 60 (waitTimeoutSec? := some 2) (forceLockdir := true)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    finally
+      Ffi.testSetLockFaults 0 0
+    match regErr with
+    | .ok () => throw <| IO.userError "lockdirHoldRegister unexpectedly succeeded under injected publish failure"
+    | .error e =>
+      assertCond (containsSub e.toString "registration failed") s!"registration failure reported explicitly: {e}"
+    assertCond (!(← actRan.get)) "act did not run when lockdir registration failed"
+    assertCond (!(← ld0.pathExists) && !(← ld1.pathExists)) "lockdirs cleaned up after registration failure"
+
+    -- 11b. Publication failure during `lp_run_cancellable_pgroup`: child NEVER execs, explicit error
+    let pubErr : Except IO.Error Unit ← try
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (do
+          Ffi.testSetLockFaults 1 0
+          let _ ← Toolchain.runCancellableProcess "/bin/sh"
+            #["-c", "echo RAN > \"$1\"", "_", execMarker.toString]
+          pure ())
+        60 (waitTimeoutSec? := some 2) (forceLockdir := true)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    finally
+      Ffi.testSetLockFaults 0 0
+    match pubErr with
+    | .ok () => throw <| IO.userError "runCancellableProcess unexpectedly succeeded when owner publication failed"
+    | .error e =>
+      assertCond (containsSub e.toString "owner publication failed") s!"owner publication failure reported explicitly: {e}"
+    assertCond (!(← execMarker.pathExists)) "child NEVER exec'd when owner publication failed"
+    assertCond (!(← ld0.pathExists) && !(← ld1.pathExists)) "lockdirs released cleanly after aborted pre-exec launch"
+
+  -- 12. (Review B) Undrained process group fails closed and retains locks so contenders stay excluded.
+  if hasFlock then
+    let l0 := (dir / "undrained-flock-pure-compile.lock").toString
+    let l1 := (dir / "undrained-flock-lean-build.lock").toString
+    let drainErr : Except IO.Error Unit ← try
+      Ffi.testSetLockFaults 0 1
+      Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+        (do
+          let _ ← Toolchain.runCancellableProcess "/bin/sh" #["-c", "true"]
+          pure ())
+        60 (waitTimeoutSec? := some 2)
+      pure (.ok ())
+    catch e =>
+      pure (.error e)
+    finally
+      Ffi.testSetLockFaults 0 0
+    match drainErr with
+    | .ok () => throw <| IO.userError "undrained group unexpectedly succeeded"
+    | .error e =>
+      assertCond (containsSub e.toString "undrained_process_group") s!"undrained group reported explicit error: {e}"
+    -- Both flock FDs were deliberately retained for the life of this process -> external contender MUST stay excluded!
+    let cont0 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", "-E", "75", l0, "-c", "true"] }
+    let cont1 ← IO.Process.output { cmd := "/usr/bin/flock", args := #["-n", "-E", "75", l1, "-c", "true"] }
+    assertEq cont0.exitCode 75 "flock contender stayed excluded on lock0 after undrained group"
+    assertEq cont1.exitCode 75 "flock contender stayed excluded on lock1 after undrained group"
+
 
 private def testViewTransitionSelectorsAndAtRule : IO Unit := do
   let css :=
@@ -3360,6 +4074,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("build.sha256_stat_cache_and_pin_tamper", testSha256StatCacheAndPinTamper workRoot),
     ("build.check_speed_invalidation_prebuilt_and_warm_proof", testCheckSpeedInvalidationPrebuiltAndWarmProof workRoot),
     ("build.scheduler_budget_settling_and_locks", testSchedulerBudgetSettlingAndLocks workRoot),
+    ("build.compile_lock_wait_policy", testCompileLockWaitPolicy workRoot),
     ("build.distribute_intent_separation", testDistributeIntentSeparation workRoot),
     ("web_runtime.transports_media_plugins", testTransportsMediaPluginsNodeSuite),
     ("web_runtime.hmr_action_log_and_effects", testHmrAndEffectsNodeSuite),

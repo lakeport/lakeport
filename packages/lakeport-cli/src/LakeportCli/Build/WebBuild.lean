@@ -127,7 +127,7 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
         par pending "emcc-parallelism" with
       | .ok bs => pure bs
       | .error err => return .error (.toolError err.toMessage)
-    let (settledAll, executedBatches, anyBatchFailed) ← Toolchain.withCompileLocks do
+    let (settledAll, executedBatches, anyBatchFailed) ← match ← Toolchain.withCompileLocksExcept (do
       let mut acc : Array ((ObjJob × String × String × String × System.FilePath) × Except IO.Error (Toolchain.RunEmResult × System.FilePath × String)) := #[]
       let mut ranBatches : Nat := 0
       let mut failedAny := false
@@ -160,6 +160,9 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
           if let .ok (_, tmp, _) := res then
             if ← tmp.pathExists then try IO.FS.removeFile tmp catch _ => pure ()
       pure (acc, ranBatches, failedAny)
+    ) with
+    | .ok r => pure r
+    | .error e => return .error e
     batches := executedBatches
     for ((j, srcSha, preparedSha, key, o), res) in settledAll do
       match res with
@@ -299,7 +302,7 @@ def runSsgPrerender (dist : System.FilePath) (routes staticOnly : Array String) 
   let argv := #[script.toString, "--dist-dir", absDist.toString, "--routes", routesJson,
                 "--static-only-routes", staticJson]
   let t0 ← Ffi.nowMs
-  let r ← IO.Process.output { cmd := "/usr/bin/timeout", args := #["900", nodeCmd] ++ argv }
+  let r ← IO.Process.output { cmd := "/usr/bin/timeout", args := #["--kill-after=5", "900", nodeCmd] ++ argv }
   let t1 ← Ffi.nowMs
   if r.exitCode != 0 then
     return ← fail s!"ssg pre-renderer exited {r.exitCode}: {tailStr r.stderr 4000}"
@@ -785,10 +788,16 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
       if ← WasmCache.linkCacheRestore profile key wasmDir symbolsOut then
         let (cmd, fullArgs) := Toolchain.lockedArgv Toolchain.emxxBin.toString linkArgs 3600
         return .ok (outcome, { exitCode := 0, stdout := "", stderr := "", seconds := 0.0, argv := #[cmd] ++ fullArgs }, tsJson, some key, true)
-    let linkRes ← Progress.withSubprocessHeartbeat "wasm:link" "em++" (if lto then s!"{profile} lto" else profile)
-      (fun r => r.exitCode.toNat) (Toolchain.runEm Toolchain.emxxBin linkArgs)
+    let linkRes ← try
+      Progress.withSubprocessHeartbeat "wasm:link" "em++" (if lto then s!"{profile} lto" else profile)
+        (fun r => r.exitCode.toNat) (Toolchain.runEm Toolchain.emxxBin linkArgs)
+    catch e =>
+      if Toolchain.isLockTimeoutError e then return .error (.lockTimeout e.toString)
+      throw e
     WasmCache.verifyInputPins tsInputPins
     if linkRes.exitCode != 0 then
+      if Toolchain.isToolLockTimeout linkRes.exitCode linkRes.stderr then
+        return .error (.lockTimeout (strTrim linkRes.stderr))
       return .error (.buildFailed #[{ file := "link", line := 1, col := 1, message := "em++ link failed: " ++ summarizeStderr linkRes.stderr 2000 }] "link")
     return .ok (outcome, linkRes, tsJson, linkKey?, false)
 
@@ -832,12 +841,21 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let optOut := wasmDir / "app_lp2.opt.wasm"
     let optArgs := postOptLevel ++ Toolchain.wasmOptFeatureFlags ++
       #[s!"--symbolmap={symMoved}", "--strip-debug", "--strip-producers", outWasm.toString, "-o", optOut.toString]
-    let (optCmd, optFull) := Toolchain.lockedArgv Toolchain.wasmOptBin.toString optArgs 1800
     let optEnv ← Toolchain.buildEnv
     let ot0 ← Ffi.nowMs
-    let optRes ← Progress.runProcessWithHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip") { cmd := optCmd, args := optFull, env := optEnv }
+    let optRes ← match ← Toolchain.withCompileLocksExcept (timeoutSec := 2400) (do
+      Progress.withSubprocessHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip")
+        (fun o => o.exitCode.toNat)
+        (Toolchain.runCancellableProcess "/usr/bin/timeout"
+          (#["--kill-after=5", "1800", Toolchain.wasmOptBin.toString] ++ optArgs)
+          (env := optEnv) (timeoutSec := 1815))
+    ) with
+    | .ok r => pure r
+    | .error e => return .error e
     let ot1 ← Ffi.nowMs
     if optRes.exitCode != 0 then
+      if Toolchain.isToolLockTimeout optRes.exitCode optRes.stderr then
+        return .error (.lockTimeout (strTrim optRes.stderr))
       return .error (.buildFailed #[{ file := outWasm.toString, line := 1, col := 1, message := s!"wasm-opt failed (exit {optRes.exitCode}): " ++ summarizeStderr optRes.stderr 2000, code := "wasm-opt" }] "wasm-opt")
     IO.FS.rename optOut outWasm
     wasmOptJson := Lean.Json.mkObj [

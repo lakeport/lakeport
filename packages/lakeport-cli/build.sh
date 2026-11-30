@@ -75,6 +75,7 @@ CC_BIN="${CC:-cc}"
 MODULES=(
   Ffi
   Types
+  Progress
   Toolchain
   Build/LeanScheduler
   InitSemanticSpec
@@ -98,7 +99,6 @@ MODULES=(
   Assets
   Tailwind
   PluginHooks
-  Progress
   Pipeline
   LpTsx
   WasmNatLit
@@ -419,39 +419,380 @@ if [[ "${KEEP_BUILD_DIR:-0}" != "1" ]]; then
 fi
 }
 
-BUILD_START_EPOCH="$(python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)"
+BUILD_START_EPOCH="$(command python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)"
 LOCK_PURE="$LOCK_DIR/pure-compile.lock"
 LOCK_BUILD="$LOCK_DIR/lean-build.lock"
+LOCK_PURE_DIR="$LOCK_DIR/pure-compile.lockdir"
+LOCK_BUILD_DIR="$LOCK_DIR/lean-build.lockdir"
+LOCK_WAIT_SEC="${LAKEPORT_COMPILE_LOCK_WAIT_SEC:-900}"
+LOCK_REPORT_SEC="${LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC:-10}"
+if ! [[ "$LOCK_WAIT_SEC" =~ ^[0-9]+$ ]]; then
+  echo "build.sh: invalid LAKEPORT_COMPILE_LOCK_WAIT_SEC='$LOCK_WAIT_SEC' (expected non-negative integer)" >&2
+  exit 2
+fi
+if ! [[ "$LOCK_REPORT_SEC" =~ ^[0-9]+$ ]]; then
+  LOCK_REPORT_SEC=10
+fi
 
 export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-1}"
 
-if command -v flock >/dev/null 2>&1; then
-  export CLI_DIR TC BUILD_DIR HOST_OS CC_BIN REPO_ROOT BUILD_START_EPOCH
-  export -f sha256_file run_build finalize_build
-  # Pass MODULES via positional args so subshell has exact array; fail fast (75) if either canonical lock is busy.
-  rc=0
-  flock -n -E 75 "$LOCK_PURE" flock -n -E 75 "$LOCK_BUILD" bash -euo pipefail -c '
-    MODULES=("$@")
+lp_now_ms() {
+  if command -v python3 >/dev/null 2>&1; then
+    command python3 -c 'import time; print(int(time.monotonic() * 1000))'
+  else
+    printf '%s000\n' "$(date +%s)"
+  fi
+}
+
+lp_flock_holder_info() {
+  local p1="$1" p2="$2"
+  if [[ -r /proc/locks ]] && command -v python3 >/dev/null 2>&1; then
+    command python3 - "$p1" "$p2" <<'PYH' 2>/dev/null || true
+import os, sys
+targets = set()
+for p in sys.argv[1:]:
+    try:
+        st = os.stat(p)
+        targets.add(f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}")
+    except OSError:
+        pass
+if not targets:
+    sys.exit(0)
+try:
+    with open("/proc/locks", "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if "FLOCK" not in line:
+                continue
+            parts = line.split()
+            if len(parts) < 6 or parts[5] not in targets:
+                continue
+            pid = parts[4]
+            cmd = ""
+            try:
+                raw = open(f"/proc/{pid}/cmdline", "rb").read().rstrip(b"\x00")
+                cmd = raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()[:200]
+            except OSError:
+                pass
+            print(f"{pid} {cmd}".strip())
+            sys.exit(0)
+except OSError:
+    pass
+PYH
+  fi
+}
+
+lp_proc_start_time() {
+  local pid="$1"
+  if [[ -r "/proc/$pid/stat" ]]; then
+    awk -F') ' '{split($2, a, " "); print "OK:" a[20]}' "/proc/$pid/stat" 2>/dev/null || printf 'UNKNOWN\n'
+  elif [[ -d /proc ]]; then
+    if [[ ! -e "/proc/$pid" ]]; then
+      printf 'DEAD\n'
+    else
+      printf 'UNKNOWN\n'
+    fi
+  else
+    local lstart
+    lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
+    if [[ -n "$lstart" ]]; then
+      printf 'OK:%s\n' "$lstart"
+    else
+      printf 'UNKNOWN\n'
+    fi
+  fi
+}
+
+lp_owner_is_verified_dead() {
+  local owner_pid="$1" owner_start="$2" owner_pgids="${3:-}"
+  if ! [[ "$owner_pid" =~ ^[0-9]+$ ]] || [[ "$owner_pid" -le 0 ]] || [[ -z "$owner_start" ]]; then
+    return 1
+  fi
+  if [[ -n "$owner_pgids" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+      local pg_status
+      pg_status="$(command python3 - "$owner_pgids" <<'PYPG' 2>/dev/null || echo UNKNOWN
+import errno, os, sys
+for seg in sys.argv[1].split(','):
+    s = seg.strip()
+    if not s:
+        continue
+    try:
+        pg = int(s)
+        if pg <= 0:
+            print("UNKNOWN"); sys.exit(0)
+        os.kill(-pg, 0)
+        print("ALIVE"); sys.exit(0)
+    except ProcessLookupError:
+        continue
+    except PermissionError:
+        print("UNKNOWN"); sys.exit(0)
+    except ValueError:
+        print("UNKNOWN"); sys.exit(0)
+    except OSError as e:
+        if e.errno == errno.ESRCH:
+            continue
+        print("UNKNOWN"); sys.exit(0)
+print("DEAD")
+PYPG
+)"
+      if [[ "$pg_status" != "DEAD" ]]; then
+        return 1
+      fi
+    else
+      return 1
+    fi
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    local status
+    status="$(command python3 - "$owner_pid" <<'PYP' 2>/dev/null || echo UNKNOWN
+import errno, os, sys
+pid = int(sys.argv[1])
+try:
+    os.kill(pid, 0)
+    print("ALIVE")
+except ProcessLookupError:
+    print("DEAD")
+except PermissionError:
+    print("UNKNOWN")
+except OSError as e:
+    print("DEAD" if e.errno == errno.ESRCH else "UNKNOWN")
+PYP
+)"
+    if [[ "$status" == "DEAD" ]]; then
+      return 0
+    elif [[ "$status" != "ALIVE" ]]; then
+      return 1
+    fi
+  else
+    local kerr
+    kerr="$(kill -0 "$owner_pid" 2>&1 || true)"
+    if [[ -n "$kerr" ]]; then
+      case "$kerr" in
+        *[Nn]o\ such\ process*|*ESRCH*) return 0 ;;
+        *) return 1 ;;
+      esac
+    fi
+  fi
+  local cur_st
+  cur_st="$(lp_proc_start_time "$owner_pid")"
+  if [[ "$cur_st" == "DEAD" ]]; then
+    return 0
+  fi
+  if [[ "$cur_st" == OK:* ]]; then
+    local cur_val="${cur_st#OK:}"
+    if [[ -n "$cur_val" && "$cur_val" != "$owner_start" ]]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+lp_lockdir_read_field() {
+  local file="$1" key="$2"
+  sed -n "s/^${key}=//p" "$file" 2>/dev/null | head -n 1 || true
+}
+
+lp_lockdir_remove_if_token() {
+  local ld="$1" expected_tok="$2" is_release="${3:-0}"
+  local owner_file="$ld/owner"
+  local attempt=0
+  if [[ "$is_release" == "1" ]]; then
+    while [[ ! -f "$owner_file" && -d "$ld" && "$attempt" -lt 20 ]]; do
+      sleep 0.01
+      attempt=$((attempt + 1))
+    done
+  fi
+  if [[ ! -f "$owner_file" ]]; then
+    return 1
+  fi
+  local cur_tok
+  cur_tok="$(lp_lockdir_read_field "$owner_file" "token")"
+  if [[ "$cur_tok" != "$expected_tok" ]]; then
+    return 1
+  fi
+  local cid="$$-$(lp_now_ms)-${RANDOM:-0}"
+  local claim_file="$ld/.owner.claim.$cid"
+  if ! command mv "$owner_file" "$claim_file" 2>/dev/null; then
+    return 1
+  fi
+  local claimed_tok
+  claimed_tok="$(lp_lockdir_read_field "$claim_file" "token")"
+  if [[ "$claimed_tok" != "$expected_tok" ]]; then
+    command mv "$claim_file" "$owner_file" 2>/dev/null || true
+    return 1
+  fi
+  local tomb="${ld}.tombstone.${cid}"
+  if command mv "$ld" "$tomb" 2>/dev/null; then
+    command rm -rf "$tomb" 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
+lp_lockdir_try_acquire_once() {
+  local ld="$1" tok="$2" my_start="$3" my_cmd="$4"
+  if ! mkdir "$ld" 2>/dev/null; then
+    return 1
+  fi
+  local tmp_owner="$ld/.owner.tmp.$tok"
+  if printf 'pid=%s\nstart_time=%s\ntoken=%s\ncmd=%s\n' "$$" "$my_start" "$tok" "$my_cmd" > "$tmp_owner" 2>/dev/null && \
+     command mv "$tmp_owner" "$ld/owner" 2>/dev/null; then
+    return 0
+  fi
+  command rm -rf "$ld" 2>/dev/null || true
+  return 1
+}
+
+lp_use_flock=0
+if [[ "${LAKEPORT_COMPILE_LOCK_BACKEND:-}" != "lockdir" ]] && command -v flock >/dev/null 2>&1; then
+  lp_use_flock=1
+fi
+
+if [[ "$lp_use_flock" -eq 1 ]]; then
+  lp_start_ms="$(lp_now_ms)"
+  lp_deadline_ms=$((lp_start_ms + LOCK_WAIT_SEC * 1000))
+  lp_holder=""
+  (
+    exec 9>"$LOCK_PURE"
+    if ! flock -n -E 75 9 2>/dev/null; then
+      lp_holder="$(lp_flock_holder_info "$LOCK_PURE" "$LOCK_BUILD")"
+      if [[ "$LOCK_WAIT_SEC" -le 0 ]]; then
+        echo "build.sh: blocked: compile lock timeout after 0s ($LOCK_PURE${lp_holder:+; holder: $lp_holder})" >&2
+        exit 75
+      fi
+      if ! flock -w "$LOCK_WAIT_SEC" -E 75 9; then
+        lp_waited_s=$(( ($(lp_now_ms) - lp_start_ms) / 1000 ))
+        echo "build.sh: blocked: compile lock timeout after ${lp_waited_s}s ($LOCK_PURE${lp_holder:+; holder: $lp_holder})" >&2
+        exit 75
+      fi
+    fi
+
+    exec 8>"$LOCK_BUILD"
+    if ! flock -n -E 75 8 2>/dev/null; then
+      if [[ -z "$lp_holder" ]]; then
+        lp_holder="$(lp_flock_holder_info "$LOCK_BUILD" "$LOCK_PURE")"
+      fi
+      lp_now="$(lp_now_ms)"
+      lp_rem_ms=$((lp_deadline_ms - lp_now))
+      if [[ "$lp_rem_ms" -le 0 ]]; then
+        exec 8>&- 9>&-
+        lp_waited_s=$(( (lp_now - lp_start_ms) / 1000 ))
+        echo "build.sh: blocked: compile lock timeout after ${lp_waited_s}s ($LOCK_BUILD${lp_holder:+; holder: $lp_holder})" >&2
+        exit 75
+      fi
+      lp_rem_arg="$(command python3 -c "print(f'{max(0.001, $lp_rem_ms / 1000.0):.3f}')" 2>/dev/null || echo $(( (lp_rem_ms + 999) / 1000 )))"
+      if ! flock -w "$lp_rem_arg" -E 75 8; then
+        exec 8>&- 9>&-
+        lp_waited_s=$(( ($(lp_now_ms) - lp_start_ms) / 1000 ))
+        echo "build.sh: blocked: compile lock timeout after ${lp_waited_s}s ($LOCK_BUILD${lp_holder:+; holder: $lp_holder})" >&2
+        exit 75
+      fi
+    fi
+
+    lp_waited_ms=$(( $(lp_now_ms) - lp_start_ms ))
+    if [[ "$lp_waited_ms" -gt $((LOCK_REPORT_SEC * 1000)) ]]; then
+      lp_waited_s=$((lp_waited_ms / 1000))
+      if [[ -n "$lp_holder" ]]; then
+        echo "waited ${lp_waited_s}s for compile locks (holder: $lp_holder)" >&2
+      else
+        echo "waited ${lp_waited_s}s for compile locks" >&2
+      fi
+    fi
+
     run_build
     finalize_build
-  ' _ "${MODULES[@]}" || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    if [[ "$rc" -eq 75 ]]; then
-      echo "build.sh: refusing concurrent compile; canonical lock busy ($LOCK_PURE / $LOCK_BUILD)" >&2
-    fi
-    exit "$rc"
-  fi
+  )
+  exit $?
 else
-  # Portable non-blocking mkdir-based lock for macOS / systems without flock
-  LOCK_SENTINEL="$LOCK_DIR/lakeport-cli-build.lockdir"
-  cleanup_lock() { rmdir "$LOCK_SENTINEL" 2>/dev/null || true; }
-  if ! mkdir "$LOCK_SENTINEL" 2>/dev/null; then
-    echo "build.sh: refusing concurrent compile; lock sentinel busy ($LOCK_SENTINEL)" >&2
-    exit 75
+  # Race-safe mkdir lockdirs in canonical order: pure-compile.lockdir then lean-build.lockdir
+  lp_start_ms="$(lp_now_ms)"
+  lp_deadline_ms=$((lp_start_ms + LOCK_WAIT_SEC * 1000))
+  lp_my_start_raw="$(lp_proc_start_time "$$")"
+  lp_my_start="${lp_my_start_raw#OK:}"
+  if [[ "$lp_my_start_raw" != OK:* || -z "$lp_my_start" ]]; then
+    lp_my_start="mono-${lp_start_ms}"
   fi
-  trap cleanup_lock EXIT
+  lp_my_cmd="build.sh"
+  lp_tok0="$$-${lp_start_ms}-${RANDOM:-0}-0"
+  lp_tok1="$$-${lp_start_ms}-${RANDOM:-0}-1"
+  lp_held0=0
+  lp_held1=0
+  lp_holder=""
+
+  cleanup_lockdirs() {
+    if [[ "$lp_held1" -eq 1 ]]; then
+      lp_lockdir_remove_if_token "$LOCK_BUILD_DIR" "$lp_tok1" 1 || true
+      lp_held1=0
+    fi
+    if [[ "$lp_held0" -eq 1 ]]; then
+      lp_lockdir_remove_if_token "$LOCK_PURE_DIR" "$lp_tok0" 1 || true
+      lp_held0=0
+    fi
+  }
+  trap cleanup_lockdirs EXIT INT TERM
+
+  lp_acquire_lockdir() {
+    local ld="$1" tok="$2"
+    local sleep_ms=200
+    while true; do
+      if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd"; then
+        return 0
+      fi
+      if [[ -f "$ld/owner" ]]; then
+        local opid ostart otok ocmd opgids
+        opid="$(lp_lockdir_read_field "$ld/owner" "pid")"
+        ostart="$(lp_lockdir_read_field "$ld/owner" "start_time")"
+        otok="$(lp_lockdir_read_field "$ld/owner" "token")"
+        ocmd="$(lp_lockdir_read_field "$ld/owner" "cmd")"
+        opgids="$(lp_lockdir_read_field "$ld/owner" "pgids")"
+        if [[ -n "$opid" ]]; then
+          lp_holder="${opid}${ocmd:+ $ocmd}"
+        fi
+        if [[ -n "$opid" && -n "$ostart" && -n "$otok" ]] && lp_owner_is_verified_dead "$opid" "$ostart" "$opgids"; then
+          if lp_lockdir_remove_if_token "$ld" "$otok" 0; then
+            if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd"; then
+              return 0
+            fi
+          fi
+        fi
+      fi
+      local now_ms rem_ms step_ms sleep_s
+      now_ms="$(lp_now_ms)"
+      rem_ms=$((lp_deadline_ms - now_ms))
+      if [[ "$rem_ms" -le 0 ]]; then
+        local waited_s=$(( (now_ms - lp_start_ms) / 1000 ))
+        echo "build.sh: blocked: compile lock timeout after ${waited_s}s ($ld${lp_holder:+; holder: $lp_holder})" >&2
+        return 75
+      fi
+      step_ms="$sleep_ms"
+      if [[ "$rem_ms" -lt "$step_ms" ]]; then
+        step_ms="$rem_ms"
+      fi
+      sleep_s="$(command python3 -c "print(f'{$step_ms / 1000.0:.3f}')" 2>/dev/null || echo 0.2)"
+      sleep "$sleep_s"
+      if [[ "$sleep_ms" -lt 1000 ]]; then
+        sleep_ms=$((sleep_ms + 100))
+      fi
+    done
+  }
+
+  lp_acquire_lockdir "$LOCK_PURE_DIR" "$lp_tok0" || exit $?
+  lp_held0=1
+  lp_acquire_lockdir "$LOCK_BUILD_DIR" "$lp_tok1" || { rc=$?; cleanup_lockdirs; trap - EXIT INT TERM; exit "$rc"; }
+  lp_held1=1
+
+  lp_waited_ms=$(( $(lp_now_ms) - lp_start_ms ))
+  if [[ "$lp_waited_ms" -gt $((LOCK_REPORT_SEC * 1000)) ]]; then
+    lp_waited_s=$((lp_waited_ms / 1000))
+    if [[ -n "$lp_holder" ]]; then
+      echo "waited ${lp_waited_s}s for compile locks (holder: $lp_holder)" >&2
+    else
+      echo "waited ${lp_waited_s}s for compile locks" >&2
+    fi
+  fi
+
   run_build
   finalize_build
-  cleanup_lock
-  trap - EXIT
+  cleanup_lockdirs
+  trap - EXIT INT TERM
 fi

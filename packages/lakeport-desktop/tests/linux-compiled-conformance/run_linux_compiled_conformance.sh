@@ -120,8 +120,37 @@ python3 -m unittest -v "$FIXTURE_DIR/test_password_accessibility_gate.py"
 
 echo "=== [3/6] Compiling Compiled-Lean Objects & Linux GTK4 Host (1 job at a time, -Wall -Wextra -Werror on owned C) ==="
 check_guard "compile-219"
-LOCK_DIR="$HOME/.cache/lakeport/locks"
+LOCK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/lakeport/locks"
 mkdir -p "$LOCK_DIR"
+acquire_compile_locks() {
+  local wait_sec="${LAKEPORT_COMPILE_LOCK_WAIT_SEC:-900}"
+  local report_sec="${LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC:-10}"
+  local start_s now_s deadline_s rem_s waited_s
+  start_s="$(date +%s)"
+  deadline_s=$((start_s + wait_sec))
+  exec 9>"$LOCK_DIR/pure-compile.lock"
+  if ! flock -n -E 75 9 2>/dev/null; then
+    if [[ "$wait_sec" -le 0 ]] || ! flock -w "$wait_sec" -E 75 9; then
+      exec 9>&-
+      echo "blocked: compile lock timeout ($LOCK_DIR/pure-compile.lock)" >&2
+      exit 75
+    fi
+  fi
+  now_s="$(date +%s)"
+  rem_s=$((deadline_s - now_s))
+  exec 8>"$LOCK_DIR/lean-build.lock"
+  if ! flock -n -E 75 8 2>/dev/null; then
+    if [[ "$rem_s" -le 0 ]] || ! flock -w "$rem_s" -E 75 8; then
+      exec 8>&- 9>&-
+      echo "blocked: compile lock timeout ($LOCK_DIR/lean-build.lock)" >&2
+      exit 75
+    fi
+  fi
+  waited_s=$(($(date +%s) - start_s))
+  if [[ "$waited_s" -gt "$report_sec" ]]; then
+    echo "waited ${waited_s}s for compile locks" >&2
+  fi
+}
 read -r -a GTK_CFLAGS <<< "$(pkg-config --cflags gtk4 pangocairo pangoft2 cairo fontconfig)"
 read -r -a GTK_LIBS <<< "$(pkg-config --libs gtk4 pangocairo pangoft2 cairo fontconfig)"
 
@@ -131,10 +160,7 @@ INPROC_BIN="$TASK/build/linux_compiled_inproc_conformance_test"
 
 # Generated Lean C (compiled with -w matching DesktopPackager.lean)
 (
-exec 9>"$LOCK_DIR/pure-compile.lock"
-flock -n 9 || { echo "LOCK_BUSY_REFUSAL: pure-compile.lock" >&2; exit 75; }
-exec 8>"$LOCK_DIR/lean-build.lock"
-flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
+acquire_compile_locks
 cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \
   -I "$LEAN_HOME/include" -c "$APP_C" -o "$TASK/build/App.o"
 cc -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections -w \

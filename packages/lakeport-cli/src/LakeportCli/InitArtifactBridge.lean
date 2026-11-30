@@ -99,7 +99,7 @@ private def run (a : Authority) (name : String) (cmd : System.FilePath)
     (args : Array String) : IO String := do
   let result ← IO.Process.output {
     cmd := "/usr/bin/timeout"
-    args := #["180", cmd.toString] ++ args
+    args := #["--kill-after=5", "180", cmd.toString] ++ args
     cwd := some a.work
     env := cleanEnvironment a
     inheritEnv := false

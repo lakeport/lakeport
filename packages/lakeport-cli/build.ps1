@@ -49,6 +49,7 @@ if ($env:CC) { $env:LEAN_CC = $env:CC }
 $Modules = @(
   "Ffi",
   "Types",
+  "Progress",
   "Toolchain",
   "Build/LeanScheduler",
   "InitSemanticSpec",
@@ -72,7 +73,6 @@ $Modules = @(
   "Assets",
   "Tailwind",
   "PluginHooks",
-  "Progress",
   "Pipeline",
   "LpTsx",
   "WasmNatLit",
@@ -115,69 +115,248 @@ $Modules = @(
   "Cli"
 )
 
+$LockCacheBase = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } elseif ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE ".cache" }
+$LockDir = Join-Path $LockCacheBase "lakeport\locks"
+New-Item -ItemType Directory -Force -Path $LockDir | Out-Null
+
+$LockPureDir = Join-Path $LockDir "pure-compile.lockdir"
+$LockBuildDir = Join-Path $LockDir "lean-build.lockdir"
+$LockWaitSec = 900
+if ($env:LAKEPORT_COMPILE_LOCK_WAIT_SEC) {
+  $parsedWait = 0
+  if (-not [int]::TryParse($env:LAKEPORT_COMPILE_LOCK_WAIT_SEC, [ref]$parsedWait) -or $parsedWait -lt 0) {
+    [Console]::Error.WriteLine("build.ps1: invalid LAKEPORT_COMPILE_LOCK_WAIT_SEC='$($env:LAKEPORT_COMPILE_LOCK_WAIT_SEC)'")
+    exit 2
+  }
+  $LockWaitSec = $parsedWait
+}
+$LockReportSec = 10
+if ($env:LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC) {
+  $parsedRep = 0
+  if ([int]::TryParse($env:LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC, [ref]$parsedRep) -and $parsedRep -ge 0) {
+    $LockReportSec = $parsedRep
+  }
+}
+
+function Get-LpProcStartTicks([int]$ProcId) {
+  try {
+    $p = Get-Process -Id $ProcId -ErrorAction Stop
+    return "OK:$($p.StartTime.ToUniversalTime().Ticks)"
+  } catch [System.ArgumentException] {
+    return "DEAD"
+  } catch {
+    return "UNKNOWN"
+  }
+}
+
+function Read-LpLockOwner([string]$OwnerPath) {
+  if (-not (Test-Path -LiteralPath $OwnerPath)) { return $null }
+  try {
+    $lines = Get-Content -LiteralPath $OwnerPath -ErrorAction Stop
+  } catch {
+    return $null
+  }
+  $ownerPid = 0
+  $startTime = ""
+  $token = ""
+  $cmd = ""
+  foreach ($line in $lines) {
+    $t = $line.Trim()
+    if ($t.StartsWith("pid=")) { [void][int]::TryParse($t.Substring(4), [ref]$ownerPid) }
+    elseif ($t.StartsWith("start_time=")) { $startTime = $t.Substring(11).Trim() }
+    elseif ($t.StartsWith("token=")) { $token = $t.Substring(6).Trim() }
+    elseif ($t.StartsWith("cmd=")) { $cmd = $t.Substring(4).Trim() }
+  }
+  if ($ownerPid -le 0 -or [string]::IsNullOrEmpty($startTime) -or [string]::IsNullOrEmpty($token)) {
+    return $null
+  }
+  return @{ Pid = $ownerPid; StartTime = $startTime; Token = $token; Cmd = $cmd }
+}
+
+function Test-LpOwnerVerifiedDead($Owner) {
+  if ($null -eq $Owner) { return $false }
+  $probe = Get-LpProcStartTicks $Owner.Pid
+  if ($probe -eq "DEAD") { return $true }
+  if ($probe.StartsWith("OK:")) {
+    $curStart = $probe.Substring(3)
+    if (-not [string]::IsNullOrEmpty($curStart) -and $curStart -ne $Owner.StartTime) {
+      return $true
+    }
+  }
+  return $false
+}
+
+function Remove-LpLockdirIfToken([string]$DirPath, [string]$ExpectedToken, [bool]$IsRelease) {
+  $ownerPath = Join-Path $DirPath "owner"
+  if ($IsRelease) {
+    for ($i = 0; $i -lt 20; $i++) {
+      if ((Test-Path -LiteralPath $ownerPath) -or (-not (Test-Path -LiteralPath $DirPath))) { break }
+      Start-Sleep -Milliseconds 10
+    }
+  }
+  $obs = Read-LpLockOwner $ownerPath
+  if ($null -eq $obs -or $obs.Token -ne $ExpectedToken) { return $false }
+  $cid = "$PID-$([Guid]::NewGuid().ToString('N'))"
+  $claimPath = Join-Path $DirPath ".owner.claim.$cid"
+  try {
+    [System.IO.File]::Move($ownerPath, $claimPath)
+  } catch {
+    return $false
+  }
+  $claimed = Read-LpLockOwner $claimPath
+  if ($null -eq $claimed -or $claimed.Token -ne $ExpectedToken) {
+    try { [System.IO.File]::Move($claimPath, $ownerPath) } catch { }
+    return $false
+  }
+  $tomb = "$DirPath.tombstone.$cid"
+  try {
+    [System.IO.Directory]::Move($DirPath, $tomb)
+    Remove-Item -LiteralPath $tomb -Recurse -Force -ErrorAction SilentlyContinue
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Try-LpAcquireLockdirOnce([string]$DirPath, [string]$Token, [string]$MyStart) {
+  try {
+    # New-Item without -Force fails atomically if the directory already exists.
+    [void](New-Item -ItemType Directory -Path $DirPath -ErrorAction Stop)
+  } catch {
+    return $false
+  }
+  # Publish owner metadata atomically inside the newly created lockdir.
+  $tmpOwner = Join-Path $DirPath ".owner.tmp.$Token"
+  $ownerPath = Join-Path $DirPath "owner"
+  try {
+    $body = "pid=$PID`nstart_time=$MyStart`ntoken=$Token`ncmd=build.ps1`n"
+    [System.IO.File]::WriteAllText($tmpOwner, $body, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::Move($tmpOwner, $ownerPath)
+    return $true
+  } catch {
+    Remove-Item -LiteralPath $DirPath -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+}
+
+$LpWatch = [System.Diagnostics.Stopwatch]::StartNew()
+$LpDeadlineMs = [int64]$LockWaitSec * 1000
+$LpMyStartProbe = Get-LpProcStartTicks $PID
+$LpMyStart = if ($LpMyStartProbe.StartsWith("OK:")) { $LpMyStartProbe.Substring(3) } else { "ticks-$([DateTime]::UtcNow.Ticks)" }
+$LpTok0 = "$PID-$([Guid]::NewGuid().ToString('N'))-0"
+$LpTok1 = "$PID-$([Guid]::NewGuid().ToString('N'))-1"
+$LpHeld0 = $false
+$LpHeld1 = $false
+$LpHolder = ""
+
+function Acquire-LpLockdir([string]$DirPath, [string]$Token) {
+  $sleepMs = 200
+  while ($true) {
+    if (Try-LpAcquireLockdirOnce $DirPath $Token $LpMyStart) { return $true }
+    $owner = Read-LpLockOwner (Join-Path $DirPath "owner")
+    if ($null -ne $owner) {
+      $script:LpHolder = if ($owner.Cmd) { "$($owner.Pid) $($owner.Cmd)" } else { "$($owner.Pid)" }
+      if (Test-LpOwnerVerifiedDead $owner) {
+        if (Remove-LpLockdirIfToken $DirPath $owner.Token $false) {
+          if (Try-LpAcquireLockdirOnce $DirPath $Token $LpMyStart) { return $true }
+        }
+      }
+    }
+    $remMs = $LpDeadlineMs - $LpWatch.ElapsedMilliseconds
+    if ($remMs -le 0) {
+      $waitedS = [int]($LpWatch.ElapsedMilliseconds / 1000)
+      $hNote = if ($script:LpHolder) { "; holder: $($script:LpHolder)" } else { "" }
+      [Console]::Error.WriteLine("build.ps1: blocked: compile lock timeout after ${waitedS}s ($DirPath$hNote)")
+      return $false
+    }
+    $stepMs = [Math]::Min([int64]$sleepMs, $remMs)
+    Start-Sleep -Milliseconds ([int][Math]::Max(1, $stepMs))
+    if ($sleepMs -lt 1000) { $sleepMs += 100 }
+  }
+}
+
 $SrcRoot = Join-Path $CliDir "src"
 $OleanRoot = Join-Path $BuildDir "olean"
 $env:LEAN_PATH = $OleanRoot
 
-foreach ($Mod in $Modules) {
-  $ModRel = $Mod -replace '/', '\'
-  $OleanOut = Join-Path $OleanRoot "LakeportCli\$ModRel.olean"
-  $COut = Join-Path $BuildDir "c\$ModRel.c"
-  $SrcIn = Join-Path $SrcRoot "LakeportCli\$ModRel.lean"
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OleanOut), (Split-Path -Parent $COut), (Split-Path -Parent (Join-Path $BuildDir "obj\$ModRel.o")) | Out-Null
-  & $LeanExe -j1 "--root=$SrcRoot" -o $OleanOut -c $COut $SrcIn
-  if ($LASTEXITCODE -ne 0) { throw "lean failed compiling $Mod" }
-}
+try {
+  if (-not (Acquire-LpLockdir $LockPureDir $LpTok0)) { exit 75 }
+  $LpHeld0 = $true
+  if (-not (Acquire-LpLockdir $LockBuildDir $LpTok1)) { exit 75 }
+  $LpHeld1 = $true
 
-& $LeanExe -j1 "--root=$SrcRoot" -o (Join-Path $OleanRoot "Main.olean") -c (Join-Path $BuildDir "c\Main.c") (Join-Path $SrcRoot "Main.lean")
-if ($LASTEXITCODE -ne 0) { throw "lean failed compiling Main" }
-
-$ObjFiles = New-Object System.Collections.Generic.List[string]
-
-foreach ($Mod in ($Modules + @("Main"))) {
-  $ModRel = $Mod -replace '/', '\'
-  $CPath = Join-Path $BuildDir "c\$ModRel.c"
-  $OPath = Join-Path $BuildDir "obj\$ModRel.o"
-  $StampPath = Join-Path $BuildDir "obj\$ModRel.sha"
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OPath) | Out-Null
-  $Sha = (Get-FileHash -Algorithm SHA256 -Path $CPath).Hash.ToLowerInvariant()
-  $PrevSha = if (Test-Path $StampPath) { (Get-Content -Raw -Path $StampPath).Trim() } else { "" }
-  if (-not (Test-Path $OPath) -or ($PrevSha -ne $Sha)) {
-    & $LeancExe -O2 -ffunction-sections -fdata-sections -c $CPath -o $OPath
-    if ($LASTEXITCODE -ne 0) { throw "C compiler failed on $CPath" }
-    Set-Content -Path $StampPath -Value $Sha -NoNewline
+  if ($LpWatch.ElapsedMilliseconds -gt ([int64]$LockReportSec * 1000)) {
+    $waitedS = [int]($LpWatch.ElapsedMilliseconds / 1000)
+    if ($LpHolder) {
+      [Console]::Error.WriteLine("waited ${waitedS}s for compile locks (holder: $LpHolder)")
+    } else {
+      [Console]::Error.WriteLine("waited ${waitedS}s for compile locks")
+    }
   }
-  $ObjFiles.Add($OPath)
-}
 
-$FfiObj = Join-Path $BuildDir "obj\cli_ffi.o"
-$FfiSrc = Join-Path $CliDir "c\cli_ffi.c"
-# The standalone Clang supplies its matching intrinsics and C11 headers for Win32 APIs.
-$FfiCc = if ($env:CC) { $env:CC } else { (Get-Command clang -ErrorAction Stop).Source }
-$FfiFlags = @("--target=x86_64-w64-windows-gnu", "-I", (Join-Path $Tc "include"))
-if ($env:ZLIB_INCLUDE_DIR) { $FfiFlags += @("-isystem", $env:ZLIB_INCLUDE_DIR) }
-& $FfiCc -O2 -ffunction-sections -fdata-sections @FfiFlags -c $FfiSrc -o $FfiObj
-if ($LASTEXITCODE -ne 0) { throw "C compiler failed on $FfiSrc" }
-$ObjFiles.Add($FfiObj)
+  foreach ($Mod in $Modules) {
+    $ModRel = $Mod -replace '/', '\'
+    $OleanOut = Join-Path $OleanRoot "LakeportCli\$ModRel.olean"
+    $COut = Join-Path $BuildDir "c\$ModRel.c"
+    $SrcIn = Join-Path $SrcRoot "LakeportCli\$ModRel.lean"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OleanOut), (Split-Path -Parent $COut), (Split-Path -Parent (Join-Path $BuildDir "obj\$ModRel.o")) | Out-Null
+    & $LeanExe -j1 "--root=$SrcRoot" -o $OleanOut -c $COut $SrcIn
+    if ($LASTEXITCODE -ne 0) { throw "lean failed compiling $Mod" }
+  }
 
-$OutExeNew = Join-Path $CliDir "bin\lakeport.exe.new"
-$OutExe = Join-Path $CliDir "bin\lakeport.exe"
-$ZlibLink = if ($env:ZLIB_LIB_DIR) {
-  $archive = Join-Path $env:ZLIB_LIB_DIR "libz.a"
-  if (-not (Test-Path $archive)) { throw "Missing static zlib archive: $archive" }
-  $archive
-} else {
-  "-lz"
-}
-$LinkExtra = @($ZlibLink, "-lws2_32")
-if ($env:ZLIB_LIB_DIR) { $LinkExtra = @("-L$($env:ZLIB_LIB_DIR)") + $LinkExtra }
-$LinkArgs = @("-O2", "-Wl,--gc-sections") + $ObjFiles.ToArray() + $LinkExtra + @("-o", $OutExeNew)
-& $LeancExe @LinkArgs
-if ($LASTEXITCODE -ne 0) { throw "leanc failed linking $OutExeNew" }
+  & $LeanExe -j1 "--root=$SrcRoot" -o (Join-Path $OleanRoot "Main.olean") -c (Join-Path $BuildDir "c\Main.c") (Join-Path $SrcRoot "Main.lean")
+  if ($LASTEXITCODE -ne 0) { throw "lean failed compiling Main" }
 
-Move-Item -Force $OutExeNew $OutExe
-Write-Host "Built $OutExe"
+  $ObjFiles = New-Object System.Collections.Generic.List[string]
 
-if (-not $KeepBuildDir -and $env:KEEP_BUILD_DIR -ne "1") {
-  Remove-Item -Recurse -Force $BuildDir -ErrorAction SilentlyContinue
+  foreach ($Mod in ($Modules + @("Main"))) {
+    $ModRel = $Mod -replace '/', '\'
+    $CPath = Join-Path $BuildDir "c\$ModRel.c"
+    $OPath = Join-Path $BuildDir "obj\$ModRel.o"
+    $StampPath = Join-Path $BuildDir "obj\$ModRel.sha"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OPath) | Out-Null
+    $Sha = (Get-FileHash -Algorithm SHA256 -Path $CPath).Hash.ToLowerInvariant()
+    $PrevSha = if (Test-Path $StampPath) { (Get-Content -Raw -Path $StampPath).Trim() } else { "" }
+    if (-not (Test-Path $OPath) -or ($PrevSha -ne $Sha)) {
+      & $LeancExe -O2 -ffunction-sections -fdata-sections -c $CPath -o $OPath
+      if ($LASTEXITCODE -ne 0) { throw "C compiler failed on $CPath" }
+      Set-Content -Path $StampPath -Value $Sha -NoNewline
+    }
+    $ObjFiles.Add($OPath)
+  }
+
+  $FfiObj = Join-Path $BuildDir "obj\cli_ffi.o"
+  $FfiSrc = Join-Path $CliDir "c\cli_ffi.c"
+  # The standalone Clang supplies its matching intrinsics and C11 headers for Win32 APIs.
+  $FfiCc = if ($env:CC) { $env:CC } else { (Get-Command clang -ErrorAction Stop).Source }
+  $FfiFlags = @("--target=x86_64-w64-windows-gnu", "-I", (Join-Path $Tc "include"))
+  if ($env:ZLIB_INCLUDE_DIR) { $FfiFlags += @("-isystem", $env:ZLIB_INCLUDE_DIR) }
+  & $FfiCc -O2 -ffunction-sections -fdata-sections @FfiFlags -c $FfiSrc -o $FfiObj
+  if ($LASTEXITCODE -ne 0) { throw "C compiler failed on $FfiSrc" }
+  $ObjFiles.Add($FfiObj)
+
+  $OutExeNew = Join-Path $CliDir "bin\lakeport.exe.new"
+  $OutExe = Join-Path $CliDir "bin\lakeport.exe"
+  $ZlibLink = if ($env:ZLIB_LIB_DIR) {
+    $archive = Join-Path $env:ZLIB_LIB_DIR "libz.a"
+    if (-not (Test-Path $archive)) { throw "Missing static zlib archive: $archive" }
+    $archive
+  } else {
+    "-lz"
+  }
+  $LinkExtra = @($ZlibLink, "-lws2_32")
+  if ($env:ZLIB_LIB_DIR) { $LinkExtra = @("-L$($env:ZLIB_LIB_DIR)") + $LinkExtra }
+  $LinkArgs = @("-O2", "-Wl,--gc-sections") + $ObjFiles.ToArray() + $LinkExtra + @("-o", $OutExeNew)
+  & $LeancExe @LinkArgs
+  if ($LASTEXITCODE -ne 0) { throw "leanc failed linking $OutExeNew" }
+
+  Move-Item -Force $OutExeNew $OutExe
+  Write-Host "Built $OutExe"
+
+  if (-not $KeepBuildDir -and $env:KEEP_BUILD_DIR -ne "1") {
+    Remove-Item -Recurse -Force $BuildDir -ErrorAction SilentlyContinue
+  }
+} finally {
+  if ($LpHeld1) { [void](Remove-LpLockdirIfToken $LockBuildDir $LpTok1 $true); $LpHeld1 = $false }
+  if ($LpHeld0) { [void](Remove-LpLockdirIfToken $LockPureDir $LpTok0 $true); $LpHeld0 = $false }
 }

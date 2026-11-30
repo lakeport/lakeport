@@ -701,6 +701,35 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       IO.eprintln s!"[hmr] rebuild failed in {phase}:"
       for d in diags do IO.eprintln ("  " ++ d.format)
       return ""
+    | .error (.lockTimeout msg) =>
+      let tErrEnd ← Ffi.nowMs
+      benchTelemetryRef.modify fun prev => {
+        prev with
+        pollIntervalMs := devPollMs.toNat
+        failedRebuilds := prev.failedRebuilds + 1
+        hasRebuild := true
+        kind := "lock-timeout"
+        ok := false
+        detectMs
+        transpileMs := 0
+        leanMs := 0
+        codegenMs := 0
+        wasmMs := 0
+        publishMs := 0
+        totalMs := (tErrEnd - tStartMono).toNat
+        analyzeMs := 0
+        checkMs := 0
+        compileMs := 0
+        linkMs := 0
+      }
+      let lockDiag : Diag := {
+        file := "compile-lock", line := 1, col := 1,
+        message := msg, code := "compile-lock-timeout", severity := "error"
+      }
+      Mcp.DevEndpoint.recordBuildOutcome mcpState false #[lockDiag] (some "flock")
+      Mcp.DevEndpoint.appendLog mcpState "error" "build" s!"HMR rebuild {msg}"
+      IO.eprintln s!"[hmr] {msg}"
+      return ""
     | .error e =>
       let tErrEnd ← Ffi.nowMs
       benchTelemetryRef.modify fun prev => {
@@ -852,6 +881,7 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
       mcpState.activeClientsRef.set nSse
     if let some sf := stopFlagFile then
       if ← sf.pathExists then
+        Toolchain.requestCompileLockCancel
         Mcp.DevEndpoint.appendLog mcpState "info" "server" "Stop flag detected; shutting down dev server"
         return "__STOP__"
     try
@@ -961,6 +991,7 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
           return formatMiddlewareWireReply resp
       return "000\n\n"
 
+  Toolchain.clearCompileLockCancel
   try
     if let some session ← androidRef.get then NativeAndroidDev.report session initRes
     if let some session ← nativeRef.get then
@@ -972,8 +1003,19 @@ def runDevServer (projectDir : System.FilePath) (host : String := "0.0.0.0") (po
     Ffi.devServeExt distDir.toString host port 1 (if mcpActive then 1 else 0) devPollMs readyPortFile
       onBound onPoll onHttp
   finally
-    if let some session ← nativeRef.get then NativeDev.stop session
-    Mcp.DevEndpoint.cleanupState mcpState
+    Toolchain.requestCompileLockCancel
+    try
+      if let some (task, _, _, _) ← pendingRef.get then
+        pendingRef.set none
+        let _ ← IO.wait task
+    finally
+      try
+        if let some session ← nativeRef.get then NativeDev.stop session
+      catch _ => pure ()
+      try
+        Mcp.DevEndpoint.cleanupState mcpState
+      catch _ => pure ()
+      Toolchain.clearCompileLockCancel
   if let some code ← nativeExitRef.get then
     if code != 0 then throw <| IO.userError s!"resident native host exited ({code})"
 
