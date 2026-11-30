@@ -74,7 +74,6 @@ CC_BIN="${CC:-cc}"
 
 MODULES=(
   Ffi
-  Init
   Types
   Toolchain
   Build/LeanScheduler
@@ -138,6 +137,7 @@ MODULES=(
   TestNativeInputs
   TestPipeline
   TestCompiler
+  Init
   Cli
 )
 

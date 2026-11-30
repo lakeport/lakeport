@@ -51,6 +51,8 @@ def usageText : String :=
   "  lakeport inspect-lpcss <file.lpcss>\n" ++
   "  lakeport api-check <dex-or-apk> <api-versions.xml> <dexdump> <min-sdk> [activity.java]\n" ++
   "  lakeport dev <project-dir> [--platform web|linux|windows|android|macos|ios] [--port PORT] [--host HOST] [--no-mcp] [--ready-port-file FILE]\n" ++
+  "  lakeport docs [<slug> | search <query> | api <Name>] [--json]\n" ++
+  "      Offline cookbook (`lakeport docs <slug>`), chapters, search, and generated Lean API reference (`lakeport docs api StyledApp.profile`)\n" ++
   "  lakeport mcp [--project <dir>] [--url <http://.../_lakeport/mcp>]\n" ++
   "  lakeport serve <dir> [--port PORT] [--host HOST] [--ready-port-file FILE]\n" ++
   "  lakeport verify-stage3b [--no-node] [--no-stage3] [--strict]\n" ++
@@ -1205,6 +1207,7 @@ def runCli (args : List String) : IO UInt32 := do
   | "inspect-lpcss" :: rest => runInspectLpcssCmd rest
   | "api-check" :: rest => runApiCheckCmd rest
   | "dev" :: rest => runDevOrServeCmd true rest
+  | "docs" :: rest => Mcp.Docs.runDocsCmd rest
   | "mcp" :: rest => runMcpCmd rest
   | "serve" :: rest => runDevOrServeCmd false rest
   | "doctor" :: rest => runDoctorCmd rest

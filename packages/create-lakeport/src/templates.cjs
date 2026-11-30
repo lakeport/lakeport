@@ -7,9 +7,9 @@ const VALID_TEMPLATES = Object.freeze(['default', 'shadcn', 'mobile', 'blank']);
 const VALID_TARGETS = Object.freeze(['web', 'android', 'ios', 'desktop']);
 
 const TEMPLATE_INFO = Object.freeze({
-  default: '.lp + Tailwind CSS v4 + LakeportRouter + Counter & Todo with proved laws',
-  shadcn: 'Tailwind CSS v4 + lakeport-shadcn semantic design tokens + light/dark theme',
-  mobile: 'Tabbed mobile shell with safe-area insets, stack navigation & native plugin scaffold',
+  default: '.lp + Tailwind CSS v4 + LakeportRouter + Counter & Todo (optional starter laws)',
+  shadcn: 'Tailwind CSS v4 + lakeport-shadcn semantic design tokens + light/dark theme (optional starter laws)',
+  mobile: 'Tabbed mobile shell with safe-area insets, stack navigation & native plugin scaffold (optional starter laws)',
   blank: 'Minimal .lp Counter starter with proved HMR & state transition laws',
 });
 
@@ -169,7 +169,7 @@ function blankFiles(pkgName, title, bundleId, targets, tailwind) {
 
 function defaultFiles(pkgName, title, bundleId, targets, tailwind) {
   const lakefile =
-    `name = "${pkgName}"\nversion = "0.1.0"\ndefaultTargets = ["App"]\n\n[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App", "AppLaws"]\n\n[lakeport]\nentry = "App"\napp = "App.app"\ncss = "src/app.css"\noutDir = "dist"\nbundleId = "${bundleId}"\n` +
+    `name = "${pkgName}"\nversion = "0.1.0"\ndefaultTargets = ["App"]\n\n[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App"]\n\n[lakeport]\nentry = "App"\napp = "App.app"\ncss = "src/app.css"\noutDir = "dist"\nbundleId = "${bundleId}"\n` +
     renderTargetSections(title, bundleId, targets, '#0f766e');
 
   const modelLean =
@@ -250,7 +250,6 @@ function defaultFiles(pkgName, title, bundleId, targets, tailwind) {
 
   const appLp =
     'import Model\n' +
-    'import AppLaws\n' +
     'import LakeportStyle.App\n' +
     'import LakeportRouter\n' +
     'namespace App\n' +
@@ -392,16 +391,19 @@ function defaultFiles(pkgName, title, bundleId, targets, tailwind) {
   const agentsMd =
     `# ${title} (Lakeport default starter)\n\n` +
     '## Commands\n' +
-    '- `lakeport check .` — compile `.lp` modules and verify all proofs in `src/AppLaws.lean`\n' +
+    '- `lakeport check .` — compile `.lp` and `.lean` modules under `src/`\n' +
     '- `lakeport build web .` — build compiled Lean WebAssembly bundle\n' +
     '- `lakeport dev .` — run live HMR development server + MCP endpoint\n' +
     '- `lakeport doctor` — verify toolchain & target readiness\n\n' +
-    'Keep pure state transitions in `src/Model.lean` and invariants in `src/AppLaws.lean` (no `sorry`, no axioms).\n';
+    '## Optional proofs\n' +
+    'App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n' +
+    'State transitions live in `src/Model.lean`. Optional starter proofs live outside `src/` in `laws/AppLaws.lean` (not compiled by default).\n' +
+    'To enable them, copy `laws/AppLaws.lean` into `src/AppLaws.lean` and run `lakeport check .` (no `sorry`, no extra axioms; proofs erase to 0 bytes at codegen).\n';
 
   const files = [
     ['lakefile.toml', lakefile],
     ['src/Model.lean', modelLean],
-    ['src/AppLaws.lean', lawsLean],
+    ['laws/AppLaws.lean', lawsLean],
     ['src/App.lp', appLp],
     ['src/app.css', appCss],
     ['.gitignore', COMMON_GITIGNORE],
@@ -413,7 +415,7 @@ function defaultFiles(pkgName, title, bundleId, targets, tailwind) {
 
 function shadcnFiles(pkgName, title, bundleId, targets, tailwind) {
   const lakefile =
-    `name = "${pkgName}"\nversion = "0.1.0"\ndefaultTargets = ["App"]\n\n[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App", "ThemeLaws"]\n\n[lakeport]\nentry = "App"\napp = "App.app"\nhmrSave = "Hmr.save"\nhmrLoad = "Hmr.load"\nhmrLaw = "Hmr.law"\ncss = "src/app.css"\noutDir = "dist"\nbundleId = "${bundleId}"\n` +
+    `name = "${pkgName}"\nversion = "0.1.0"\ndefaultTargets = ["App"]\n\n[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App"]\n\n[lakeport]\nentry = "App"\napp = "App.app"\nhmrSave = "Hmr.save"\nhmrLoad = "Hmr.load"\nhmrLaw = "Hmr.law"\ncss = "src/app.css"\noutDir = "dist"\nbundleId = "${bundleId}"\n` +
     renderTargetSections(title, bundleId, targets, '#18181b');
 
   const themeLean =
@@ -468,7 +470,7 @@ function shadcnFiles(pkgName, title, bundleId, targets, tailwind) {
     'end Hmr\n';
 
   const appLp =
-    'import ThemeLaws\n' +
+    'import Theme\n' +
     'import Hmr\n' +
     'import LakeportStyle.App\n' +
     'namespace App\n' +
@@ -607,12 +609,15 @@ function shadcnFiles(pkgName, title, bundleId, targets, tailwind) {
   const agentsMd =
     `# ${title} (Lakeport shadcn starter)\n\n` +
     'Prewired for Tailwind CSS v4 and `lakeport-shadcn` semantic design tokens (`--background`, `--card`, `--primary`, `--secondary`, `--destructive`, `--border`).\n' +
-    'Run `lakeport check .`, `lakeport build web .`, or `lakeport dev .`.\n';
+    'Run `lakeport check .`, `lakeport build web .`, or `lakeport dev .`.\n\n' +
+    '## Optional proofs\n' +
+    'App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n' +
+    'Optional starter proofs live in `laws/ThemeLaws.lean` (not compiled by default); copy into `src/ThemeLaws.lean` to enable them.\n';
 
   const files = [
     ['lakefile.toml', lakefile],
     ['src/Theme.lean', themeLean],
-    ['src/ThemeLaws.lean', lawsLean],
+    ['laws/ThemeLaws.lean', lawsLean],
     ['src/Hmr.lean', hmrLean],
     ['src/App.lp', appLp],
     ['src/app.css', appCss],
@@ -625,7 +630,7 @@ function shadcnFiles(pkgName, title, bundleId, targets, tailwind) {
 
 function mobileFiles(pkgName, title, bundleId, targets, tailwind) {
   const lakefile =
-    `name = "${pkgName}"\nversion = "0.1.0"\ndefaultTargets = ["App"]\n\n[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App", "RouteLaws"]\n\n# Uncomment to auto-link first-party native device plugins:\n# [[require]]\n# name = "lakeport-plugin-media-device"\n# path = "../packages/lakeport-plugin-media-device"\n\n[lakeport]\nentry = "App"\napp = "App.app"\ncss = "src/app.css"\noutDir = "dist"\nbundleId = "${bundleId}"\n` +
+    `name = "${pkgName}"\nversion = "0.1.0"\ndefaultTargets = ["App"]\n\n[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App"]\n\n# Uncomment to auto-link first-party native device plugins:\n# [[require]]\n# name = "lakeport-plugin-media-device"\n# path = "../packages/lakeport-plugin-media-device"\n\n[lakeport]\nentry = "App"\napp = "App.app"\ncss = "src/app.css"\noutDir = "dist"\nbundleId = "${bundleId}"\n` +
     renderTargetSections(title, bundleId, targets, '#0f172a');
 
   const routesLean =
@@ -687,7 +692,6 @@ function mobileFiles(pkgName, title, bundleId, targets, tailwind) {
 
   const appLp =
     'import MobileRoutes\n' +
-    'import RouteLaws\n' +
     'import LakeportStyle.App\n' +
     'import LakeportRouter\n' +
     'namespace App\n' +
@@ -803,14 +807,18 @@ function mobileFiles(pkgName, title, bundleId, targets, tailwind) {
   const agentsMd =
     `# ${title} (Lakeport mobile starter)\n\n` +
     'Targets: Web, Android, iOS.\n' +
-    '- `lakeport check .` — verify Lean sources and navigation laws (`src/RouteLaws.lean`)\n' +
+    '- `lakeport check .` — compile `.lp` and `.lean` modules under `src/`\n' +
     '- `lakeport build web .` / `lakeport build android .` / `lakeport build ios .`\n' +
-    '- `lakeport doctor --target android` / `lakeport setup --android`\n';
+    '- `lakeport doctor --target android` / `lakeport setup --android`\n\n' +
+    '## Optional proofs\n' +
+    'App code compiles and ships without proofs; add laws later (`lakeport docs proofs-opt-in`).\n' +
+    'Optional starter proofs live outside `src/` in `laws/RouteLaws.lean` (not compiled by default).\n' +
+    'To enable them, copy `laws/RouteLaws.lean` into `src/RouteLaws.lean` and run `lakeport check .`.\n';
 
   const files = [
     ['lakefile.toml', lakefile],
     ['src/MobileRoutes.lean', routesLean],
-    ['src/RouteLaws.lean', lawsLean],
+    ['laws/RouteLaws.lean', lawsLean],
     ['src/App.lp', appLp],
     ['src/app.css', appCss],
     ['.gitignore', COMMON_GITIGNORE],

@@ -12,52 +12,94 @@ inductive ElementEventKind where
   | change | submit | close
   deriving Repr, DecidableEq, Inhabited
 
+/-- Keyboard modifier key state carried on pointer, wheel, and keyboard events. -/
 structure Modifiers where
+  /-- True when Shift is held. -/
   shift : Bool := false
+  /-- True when Control is held. -/
   control : Bool := false
+  /-- True when Alt (Option on macOS) is held. -/
   alt : Bool := false
+  /-- True when Meta (Command on macOS, Windows key on Windows) is held. -/
   «meta» : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
-/-- Coordinates use signed thousandths of a logical pixel; no NaN or infinity crosses the boundary. -/
+/-- Pointer or touch contact payload. Coordinates `x`/`y` are signed **milli-pixels**
+    (thousandths of a logical CSS pixel, rounded nearest with ties toward `+∞`, e.g. `12500` = `12.5px`);
+    `pressure` is thousandths in `0 .. 1000`. No NaN or infinity crosses the host boundary. -/
 structure PointerData where
+  /-- Host pointer or touch contact identifier (`PointerEvent.pointerId` / `Touch.identifier`). -/
   pointerId : Nat
+  /-- Horizontal client coordinate in signed milli-pixels (`clientX * 1000`). -/
   x : Int
+  /-- Vertical client coordinate in signed milli-pixels (`clientY * 1000`). -/
   y : Int
+  /-- Active pointer button bitmask (`1` primary, `2` secondary, `4` auxiliary). -/
   buttons : Nat
+  /-- Normalized contact pressure in thousandths (`0 .. 1000`, from `pressure * 1000`). -/
   pressure : Nat
+  /-- Active keyboard modifiers at the time of the pointer event. -/
   modifiers : Modifiers := {}
   deriving Repr, DecidableEq
 
+/-- Mouse wheel / trackpad scroll-wheel payload. Coordinates and deltas are signed **milli-pixels**
+    (thousandths of a logical unit via `fixed(v) = round(v * 1000)`). -/
 structure WheelData where
+  /-- Pointer client X coordinate in signed milli-pixels (`clientX * 1000`). -/
   x : Int
+  /-- Pointer client Y coordinate in signed milli-pixels (`clientY * 1000`). -/
   y : Int
+  /-- Horizontal wheel delta in signed milli-units (`deltaX * 1000`). -/
   deltaX : Int
+  /-- Vertical wheel delta in signed milli-units (`deltaY * 1000`). -/
   deltaY : Int
+  /-- Z-axis wheel delta in signed milli-units (`deltaZ * 1000`). -/
   deltaZ : Int := 0
+  /-- DOM `WheelEvent.deltaMode` (`0` = pixels, `1` = lines, `2` = pages). -/
   deltaMode : Nat := 0
+  /-- Active keyboard modifiers at the time of the wheel event. -/
   modifiers : Modifiers := {}
   deriving Repr, DecidableEq
 
+/-- Keyboard event payload delivered on `.keyDown` and `.keyUp` events. -/
 structure KeyData where
+  /-- Logical key value (`KeyboardEvent.key`, e.g. `"Enter"`, `"Escape"`, `"/"`, `"j"`, `"ArrowDown"`). -/
   key : String
+  /-- Physical key code (`KeyboardEvent.code`, e.g. `"Enter"`, `"Slash"`, `"KeyJ"`). -/
   code : String
+  /-- True when the event is an auto-repeat generated while the key is held down. -/
   «repeat» : Bool := false
+  /-- Active keyboard modifier flags (`shift`, `control`, `alt`, `«meta»`). -/
   modifiers : Modifiers := {}
   deriving Repr, DecidableEq
 
+/-- Scroll position and delta payload delivered on `.scroll` events.
+    All four fields are in signed **milli-pixels** (thousandths of a logical pixel, from
+    `lp_event_milli` / `dom-renderer.mjs` `fixed(v) = round(v * 1000)`).
+    Divide `y` by `1000` to obtain logical pixels for `LakeportStyle.VirtualWindow.virtualSlice`. -/
 structure ScrollData where
+  /-- Horizontal scroll offset (`scrollLeft`) in signed milli-pixels (`px * 1000`). -/
   x : Int
+  /-- Vertical scroll offset (`scrollTop`) in signed milli-pixels (`px * 1000`). Divide by `1000` for logical pixels. -/
   y : Int
+  /-- Change in horizontal scroll offset since the previous scroll event, in signed milli-pixels. -/
   deltaX : Int
+  /-- Change in vertical scroll offset since the previous scroll event, in signed milli-pixels. -/
   deltaY : Int
   deriving Repr, DecidableEq
 
+/-- Multi-touch / pointer gesture payload delivered on `.pan`, `.pinch`, and `.swipe` events.
+    Coordinates and deltas are signed **milli-pixels**; `scale` is thousandths (`1000` = `1.0x`). -/
 structure GestureData where
+  /-- Current gesture client X coordinate in signed milli-pixels (`px * 1000`). -/
   x : Int
+  /-- Current gesture client Y coordinate in signed milli-pixels (`px * 1000`). -/
   y : Int
+  /-- Cumulative horizontal displacement from gesture start in signed milli-pixels. -/
   deltaX : Int
+  /-- Cumulative vertical displacement from gesture start in signed milli-pixels. -/
   deltaY : Int
+  /-- Pinch scale factor in thousandths (`1000` = `1.0x` scale). -/
   scale : Nat := 1000
   deriving Repr, DecidableEq
 
@@ -66,11 +108,13 @@ inductive SelectionDirection where
   | forward | backward | «none»
   deriving Repr, DecidableEq, Inhabited
 
+/-- Format a `SelectionDirection` as its HTML attribute string (`"forward"`, `"backward"`, `"none"`). -/
 def SelectionDirection.toHtmlString : SelectionDirection → String
   | .forward => "forward"
   | .backward => "backward"
   | .none => "none"
 
+/-- Parse an HTML selection direction string into a `SelectionDirection`. -/
 def SelectionDirection.fromHtmlString? : String → Option SelectionDirection
   | "forward" => some .forward
   | "backward" => some .backward
@@ -88,8 +132,10 @@ structure SelectionRange where
   direction : SelectionDirection := .none
   deriving Repr, DecidableEq, Inhabited
 
+/-- True iff the selection range is an empty caret (`start == end`). -/
 def SelectionRange.isCollapsed (r : SelectionRange) : Bool := r.start == r.end
 
+/-- Clamp and order a `SelectionRange` into `[0, maxLen]` so `start ≤ end ≤ maxLen`. -/
 def SelectionRange.clamp (r : SelectionRange) (maxLen : Nat) : SelectionRange :=
   let s := Nat.min r.start maxLen
   let e := Nat.min r.end maxLen
@@ -175,10 +221,13 @@ structure TextHistory where
 
 namespace TextHistory
 
+/-- Create a `TextHistory` initialized at `value` with empty undo/redo stacks. -/
 def init (value : String) (selection : Option SelectionRange := none) (maxDepth : Nat := 128) : TextHistory :=
   { past := [], present := { value, selection }, future := [], maxDepth }
 
+/-- True iff at least one prior snapshot exists in `past`. -/
 def canUndo (h : TextHistory) : Bool := !h.past.isEmpty
+/-- True iff at least one undone snapshot exists in `future`. -/
 def canRedo (h : TextHistory) : Bool := !h.future.isEmpty
 
 /-- Record a new committed snapshot, clearing any redo branch and capping `past` to `maxDepth`. -/
@@ -188,11 +237,13 @@ def push (h : TextHistory) (entry : TextHistoryEntry) : TextHistory :=
     let nextPast := (h.present :: h.past).take h.maxDepth
     { h with past := nextPast, present := entry, future := [] }
 
+/-- Step back one snapshot in `past`, pushing the current `present` onto `future`. No-op if `past` is empty. -/
 def undo (h : TextHistory) : TextHistory :=
   match h.past with
   | [] => h
   | prev :: rest => { h with past := rest, present := prev, future := h.present :: h.future }
 
+/-- Step forward one snapshot in `future`, pushing the current `present` onto `past`. No-op if `future` is empty. -/
 def redo (h : TextHistory) : TextHistory :=
   match h.future with
   | [] => h
@@ -309,8 +360,12 @@ def ElementEventData : ElementEventKind → Type
   | .pan | .pinch | .swipe => GestureData
   | .change => String
 
+/-- Dependent pair of an `ElementEventKind` and its typed `ElementEventData kind` payload,
+    passed to `StyledApp.handleEvent`. Match as `⟨.click, ()⟩`, `⟨.keyDown, kd⟩`, `⟨.scroll, sd⟩`, etc. -/
 structure ElementEvent where
+  /-- Event subscription kind determining the type of `data`. -/
   kind : ElementEventKind
+  /-- Typed event payload determined by `ElementEventData kind`. -/
   data : ElementEventData kind
 
 /-- An `ElementEvent` paired with its typed propagation and phase metadata. -/
@@ -327,6 +382,7 @@ instance (kind : ElementEventKind) : DecidableEq (ElementEventData kind) := by
 instance : Repr ElementEvent where
   reprPrec e p := reprPrec e.kind p ++ Std.Format.text " " ++ repr e.data
 
+/-- Project an `ElementEvent` to a dependent sigma pair `(kind : ElementEventKind) × ElementEventData kind`. -/
 def ElementEvent.asSigma (e : ElementEvent) : (kind : ElementEventKind) × ElementEventData kind :=
   ⟨e.kind, e.data⟩
 
@@ -357,9 +413,11 @@ structure ElementBindings (E : Type) where
 
 namespace ElementBindings
 
+/-- Construct an `ElementBindings` set from a list of bindings with statically checked distinct event kinds. -/
 def ofList (values : List (ElementBinding E))
     (unique : (values.map (·.kind)).Nodup := by simp) : ElementBindings E := ⟨values, unique⟩
 
+/-- Dynamically validate that `values` has no duplicate `ElementEventKind` entries. -/
 def check (values : List (ElementBinding E)) : Option (ElementBindings E) :=
   if h : (values.map (·.kind)).Nodup then some ⟨values, h⟩ else none
 
@@ -367,26 +425,36 @@ def check (values : List (ElementBinding E)) : Option (ElementBindings E) :=
   cases bindings with
   | mk values unique => simp [check, unique]
 
+/-- Map a function over each `ElementBinding` in `bindings`. -/
 def map (f : ElementBinding E → α) (bindings : ElementBindings E) : List α := bindings.values.map f
 
+/-- Find the first `ElementBinding` satisfying `pred`. -/
 def find? (bindings : ElementBindings E) (pred : ElementBinding E → Bool) : Option (ElementBinding E) :=
   bindings.values.find? pred
 
+/-- Map event handler values via `f`, preserving event kind uniqueness. -/
 def mapHandlers (f : E → E') (bindings : ElementBindings E) : ElementBindings E' :=
   ⟨bindings.values.map (fun b => ⟨b.kind, f b.handler⟩), by
     simpa [List.map_map, Function.comp_def] using bindings.unique⟩
 
 end ElementBindings
 
+/-- CSS `object-fit` scaling mode for `ImageProps`. -/
 inductive ImageFit where
   | contain | cover | fill | none | scaleDown
   deriving Repr, DecidableEq, Inhabited
+
+/-- Browser/host image loading hint (`eager` or `lazy`). -/
 inductive ImageLoading where
   | eager | lazy
   deriving Repr, DecidableEq, Inhabited
+
+/-- Browser/host image decoding hint (`auto`, `sync`, or `async`). -/
 inductive ImageDecoding where
   | auto | sync | async
   deriving Repr, DecidableEq, Inhabited
+
+/-- Semantic properties for an image element (`ElementContent.image`). -/
 structure ImageProps where
   src : String
   alt : String := ""
@@ -397,10 +465,13 @@ structure ImageProps where
   decoding : ImageDecoding := .auto
   deriving Repr, DecidableEq
 
+/-- Supported SVG element tags (`svg`, `path`, `circle`, `rect`, gradients, clip paths, etc.). -/
 inductive SvgKind where
   | svg | path | circle | rect | line | polyline | polygon | ellipse | group
   | defs | linearGradient | radialGradient | clipPath | stop
   deriving Repr, DecidableEq, Inhabited
+
+/-- Typed SVG attribute keys serialized on `SvgProps`. -/
 inductive SvgAttribute where
   | viewBox | d | cx | cy | r | x | y | width | height | rx | ry
   | x1 | y1 | x2 | y2 | points | fill | stroke | strokeWidth
@@ -408,6 +479,8 @@ inductive SvgAttribute where
   | fillOpacity | strokeOpacity | clipPath | id | offset | stopColor | stopOpacity
   | gradientUnits | gradientTransform | fx | fy | clipPathUnits
   deriving Repr, DecidableEq
+
+/-- Semantic properties for an SVG element (`ElementContent.svg`). -/
 structure SvgProps where
   kind : SvgKind
   attributes : List (SvgAttribute × String) := []
@@ -415,58 +488,77 @@ structure SvgProps where
 
 /- Portable native-view values; JSON is a wire serialization, not the authored property type. -/
 mutual
+/-- Portable typed property value passed to a registered native view (`NativeViewProps`). -/
 inductive NativeValue where
   | null | boolean (value : Bool) | integer (value : Int) | string (value : String)
   | array (values : NativeArray) | object (fields : NativeObject)
   deriving Repr, DecidableEq
+/-- Linked list of `NativeValue` items representing a native-view array property. -/
 inductive NativeArray where
   | nil | cons (value : NativeValue) (rest : NativeArray)
   deriving Repr, DecidableEq
+/-- Linked list of `(key, NativeValue)` entries representing a native-view object property. -/
 inductive NativeObject where
   | nil | cons (key : String) (value : NativeValue) (rest : NativeObject)
   deriving Repr, DecidableEq
 end
 
+/-- Properties for embedding a host-registered native view (`ElementContent.nativeView`). -/
 structure NativeViewProps where
   viewType : String
   properties : List (String × NativeValue) := []
   deriving Repr, DecidableEq
+
+/-- Router reflection properties attached to a root element (`RouterShell`) for URL, back state, and document title sync. -/
 structure RouterProps where
   url : String
   canGoBack : Bool := false
   title : Option String := none
   deriving Repr, DecidableEq
+
+/-- Timing easing curve for FLIP layout transitions (`FlipProps`). -/
 inductive AnimationEasing where
   | linear | ease | easeIn | easeOut | easeInOut
   deriving Repr, DecidableEq, Inhabited
+
+/-- Declarative FLIP layout animation properties keyed by `identity`. -/
 structure FlipProps where
   identity : String
   durationMs : Nat := 200
   easing : AnimationEasing := .ease
   deriving Repr, DecidableEq
 
+/-- Semantic HTML container element tags supported by `ElementContent.container` and `LakeportStyle.el`. -/
 inductive ContainerTag where
   | div | span | header | «section» | main | aside | footer | nav | h1 | h2 | h3 | p
   | article | ul | ol | li | table | thead | tbody | tfoot | tr | th | td
   | h4 | h5 | h6 | code | pre | fieldset | legend
   deriving Repr, DecidableEq, Inhabited
+
+/-- Semantic text element tags that collapse plain text content into a single leaf (`ElementContent.text`). -/
 inductive TextTag where
   | span | h1 | h2 | h3 | p
   | h4 | h5 | h6 | code | pre
   deriving Repr, DecidableEq, Inhabited
+
+/-- Text input line mode (`singleLine` `<input>` vs `multiline` `<textarea>`). -/
 inductive InputMode where
   | singleLine | multiline
   deriving Repr, DecidableEq, Inhabited
+
+/-- HTML `<input type="...">` semantic control type. -/
 inductive InputType where
   | text | password | email | number | search | tel | url | date
   | checkbox | radio | range | file
   deriving Repr, DecidableEq, Inhabited
 
+/-- Format an `InputType` as its lowercase HTML `type` attribute string. -/
 def InputType.toHtmlString : InputType → String
   | .text => "text" | .password => "password" | .email => "email" | .number => "number"
   | .search => "search" | .tel => "tel" | .url => "url" | .date => "date"
   | .checkbox => "checkbox" | .radio => "radio" | .range => "range" | .file => "file"
 
+/-- Parse an HTML `type` attribute string into an `InputType`. -/
 def InputType.fromHtmlString? : String → Option InputType
   | "text" => some .text | "password" => some .password | "email" => some .email
   | "number" => some .number | "search" => some .search | "tel" => some .tel
@@ -478,6 +570,7 @@ def InputType.fromHtmlString? : String → Option InputType
     InputType.fromHtmlString? t.toHtmlString = some t := by
   cases t <;> rfl
 
+/-- Controlled input element properties (`ElementContent.input`), binding edits to typed field `F`. -/
 structure ElementInput (F : Type) where
   value : String
   field : F
@@ -509,16 +602,19 @@ structure ElementInput (F : Type) where
   historyEnabled : Bool := false
   deriving Repr, DecidableEq
 
+/-- Target browsing context for an anchor link (`LinkProps.target`). -/
 inductive LinkTarget where
   | self | blank | parent | top
   deriving Repr, DecidableEq, Inhabited
 
+/-- Format a `LinkTarget` as an HTML `target` attribute value (`none` for default `.self`). -/
 def LinkTarget.toHtmlString? : LinkTarget → Option String
   | .self => none
   | .blank => some "_blank"
   | .parent => some "_parent"
   | .top => some "_top"
 
+/-- Parse an HTML `target` attribute string into a `LinkTarget`. -/
 def LinkTarget.fromHtmlString? : String → Option LinkTarget
   | "" | "_self" => some .self
   | "_blank" => some .blank
@@ -526,12 +622,14 @@ def LinkTarget.fromHtmlString? : String → Option LinkTarget
   | "_top" => some .top
   | _ => none
 
+/-- Semantic properties for an anchor `<a href>` element (`ElementContent.link`). -/
 structure LinkProps where
   href : String
   target : LinkTarget := .self
   rel : Option String := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- Semantic properties for a `<select>` element (`ElementContent.select`). -/
 structure SelectProps where
   value : String := ""
   name : Option String := none
@@ -541,31 +639,37 @@ structure SelectProps where
   error : Option String := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- Semantic properties for an `<option>` element (`ElementContent.option`). -/
 structure OptionProps where
   value : String := ""
   selected : Bool := false
   disabled : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
+/-- Semantic properties for an `<optgroup>` element (`ElementContent.optgroup`). -/
 structure OptGroupProps where
   label : String := ""
   disabled : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
+/-- Semantic properties for a `<label>` element (`ElementContent.label`). -/
 structure LabelProps where
   htmlFor : Option String := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- Semantic properties for a `<form>` element (`ElementContent.form`). -/
 structure FormProps where
   noValidate : Bool := false
   valid : Option Bool := none
   deriving Repr, DecidableEq, Inhabited
 
+/-- Semantic properties for a `<dialog>` element (`ElementContent.dialog`). -/
 structure DialogProps where
   isOpen : Bool := false
   modal : Bool := true
   deriving Repr, DecidableEq, Inhabited
 
+/-- Reconciliation instruction for controlled input values (preserve host draft vs write explicit value). -/
 inductive ValueWrite where
   | preserve | write (value : String)
   deriving Repr, DecidableEq, Inhabited
@@ -586,6 +690,7 @@ inductive ElementContent (F : Type) where
   | hr
   deriving Repr, DecidableEq
 
+/-- Complete semantic, event, accessibility, and presentation properties of one rendered element node. -/
 structure ElementProps (E F : Type) where
   content : ElementContent F := .container .div
   label : String := ""
@@ -610,6 +715,7 @@ def ElementContent.allowsChildren : ElementContent F → Bool
   | .input .. | .image _ | .text .. | .hr => false
   | _ => true
 
+/-- Map input field identifiers inside an `ElementContent`. -/
 def ElementContent.map (field : F → F') : ElementContent F → ElementContent F'
   | .container tag => .container tag
   | .button => .button
@@ -630,12 +736,14 @@ def ElementContent.map (field : F → F') : ElementContent F → ElementContent 
 @[simp] theorem ElementContent.map_allowsChildren (field : F → F') (p : ElementContent F) :
     (p.map field).allowsChildren = p.allowsChildren := by cases p <;> rfl
 
+/-- Map event handlers and input field identifiers across an `ElementProps`. -/
 def ElementProps.map (event : E → E') (field : F → F') (p : ElementProps E F) : ElementProps E' F' :=
   { content := p.content.map field, label := p.label, enabled := p.enabled,
     bindings := p.bindings.mapHandlers event, router := p.router, flip := p.flip, presentation := p.presentation,
     draggable := p.draggable, dropZone := p.dropZone, a11y := p.a11y,
     eventPolicies := p.eventPolicies, nodeRef := p.nodeRef, lifecycle := p.lifecycle }
 
+/-- Structural validity predicate for `ElementProps` (always `true` for well-typed values). -/
 def ElementProps.valid (_p : ElementProps E F) : Bool := true
 
 @[simp] theorem ElementProps.valid_eq_true (p : ElementProps E F) : p.valid = true := rfl
@@ -686,12 +794,14 @@ def ElementProps.valid (_p : ElementProps E F) : Bool := true
     cases bs
     simp [ElementProps.map, ElementContent.map_comp, ElementBindings.mapHandlers, List.map_map, Function.comp_def]
 
+/-- Reconciliation host-control compatibility key; nodes with differing `MountKey` are remounted instead of patched in place. -/
 inductive MountKey where
   | container (tag : ContainerTag) | button | input (mode : InputMode)
   | image | svg (kind : SvgKind) | nativeView (viewType : String) | text (tag : TextTag)
   | link | select | option | optgroup | label | form | dialog | hr
   deriving Repr, DecidableEq
 
+/-- Derive the host reconciliation `MountKey` for an `ElementContent`. -/
 def ElementContent.mountKey : ElementContent F → MountKey
   | .container tag => .container tag
   | .button => .button
@@ -709,6 +819,7 @@ def ElementContent.mountKey : ElementContent F → MountKey
   | .dialog _ => .dialog
   | .hr => .hr
 
+/-- Extract `ElementInput F` when `p.content` is `.input`, otherwise `none`. -/
 def ElementProps.input? (p : ElementProps E F) : Option (ElementInput F) :=
   match p.content with | .input i => some i | _ => none
 

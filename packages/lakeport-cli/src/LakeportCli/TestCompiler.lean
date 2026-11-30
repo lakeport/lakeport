@@ -3265,6 +3265,7 @@ def runAllTests (filterOpt : Option String := none) : IO UInt32 := do
     ("runtime.native_boundary", testRuntimeBoundary),
     ("runtime.cli_io_boundary", testCliIOBoundary evidenceDir),
     ("mcp.protocol_docs_and_registry_unit", TestMcp.testMcpUnitAndOffline workRoot),
+    ("docs.cli_and_bundle_unit", TestMcp.testDocsCli workRoot),
     ("pipeline.vite_hooks_assets_env_tailwind_unit", TestPipeline.testPipelineUnit workRoot),
     ("progress.ndjson_and_heartbeat_unit", TestPipeline.testProgressUnit)
   ]

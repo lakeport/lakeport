@@ -24,14 +24,17 @@ inductive DeliveryStatus where
 
 namespace DeliveryStatus
 
+/-- True iff the entry has been acknowledged by the service (`.delivered _`). -/
 def isDelivered : DeliveryStatus → Bool
   | .delivered _ => true
   | _ => false
 
+/-- True iff the entry outcome is uncertain (`.unknownOutcome _ _`) and eligible for idempotent retry. -/
 def isUnknown : DeliveryStatus → Bool
   | .unknownOutcome _ _ => true
   | _ => false
 
+/-- True iff the entry is not yet confirmed delivered (`.sending` or `.unknownOutcome`). -/
 def isPending : DeliveryStatus → Bool
   | .sending => true
   | .unknownOutcome _ _ => true
