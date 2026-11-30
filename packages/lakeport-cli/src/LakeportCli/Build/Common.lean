@@ -114,6 +114,8 @@ structure BuildCliOptions where
   packageFormat : Option String := none
   /-- Web release: run a second Binaryen `-Oz` pass after Emscripten's (≈0.2–0.5% smaller, ~10 s). -/
   sizeMax : Bool := false
+  /-- Web release without `-flto` (explicit opt-out; never chosen automatically). -/
+  noLto : Bool := false
   progressMode : Option Progress.ProgressMode := none
   deriving Repr, Inhabited, BEq
 
@@ -149,6 +151,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut splitOpt : Option Bool := none
   let mut packageFormat : Option String := none
   let mut sizeMax := false
+  let mut noLto := false
   let mut progressMode : Option Progress.ProgressMode := none
   let mut rest := args
   while !rest.isEmpty do
@@ -182,6 +185,9 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     | "--size-max" :: tl =>
       sizeMax := true
       release := true
+      rest := tl
+    | "--no-lto" :: tl =>
+      noLto := true
       rest := tl
     | "--split" :: tl | "--no-split" :: tl =>
       let want := rest.head? == some "--split"
@@ -236,6 +242,8 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
   if sizeMax && target != "web" then
     return .err s!"lakeport build: --size-max applies only to the web target (got '{target}')"
+  if noLto && (target != "web" || !release) then
+    return .err "lakeport build: --no-lto applies only to `build web --release`"
   if let some fmt := packageFormat then
     match expectedTargetForPackageFormat fmt with
     | none =>
@@ -254,6 +262,7 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     splitOpt
     packageFormat
     sizeMax
+    noLto
     progressMode
   }
 
@@ -272,6 +281,8 @@ structure BuildResult where
   wasmBytes : Nat := 0
   wasmSha256 : String := ""
   wasmGzipBytes : Nat := 0
+  /-- Web release: whether the shipped module was built with LTO (false for `--no-lto`). -/
+  ltoEnabled : Bool := false
   release : Bool := false
   distribute : Bool := false
   signingStatus : String := "unsigned"

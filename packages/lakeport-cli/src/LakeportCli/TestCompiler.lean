@@ -2646,6 +2646,20 @@ private def testDistributeIntentSeparation (workRoot : System.FilePath) : IO Uni
   IO.FS.writeBinFile dummyLpcss ByteArray.empty
 
   -- 1. CLI argument parsing: `--release` and `--distribute` are distinct; `--distribute` implies `--release`.
+  -- `--no-lto` is an explicit web-release opt-out; LTO is never dropped automatically.
+  match Build.parseBuildCliArgs ["web", "/tmp/demo", "--release", "--no-lto"] with
+  | .ok o =>
+    assertCond (o.release && o.noLto && !o.sizeMax) "web --release --no-lto parses as release without LTO"
+  | other => throw <| IO.userError s!"unexpected parseBuildCliArgs --no-lto: {reprStr other}"
+  match Build.parseBuildCliArgs ["web", "/tmp/demo", "--no-lto"] with
+  | .err _ => pure ()
+  | other => throw <| IO.userError s!"--no-lto without --release must be rejected: {reprStr other}"
+  match Build.parseBuildCliArgs ["android", "/tmp/demo", "--release", "--no-lto"] with
+  | .err _ => pure ()
+  | other => throw <| IO.userError s!"--no-lto on a native target must be rejected: {reprStr other}"
+  match Build.parseBuildCliArgs ["web", "/tmp/demo", "--size-max"] with
+  | .ok o => assertCond (o.release && o.sizeMax) "--size-max implies release"
+  | other => throw <| IO.userError s!"unexpected parseBuildCliArgs --size-max: {reprStr other}"
   match Build.parseBuildCliArgs ["android", "/tmp/demo"] with
   | .ok o =>
     assertEq o.release false "plain build release=false"
