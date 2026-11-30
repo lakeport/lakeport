@@ -3234,7 +3234,7 @@ private def setupTailwind (opts : SetupOptions) (platformKey : String) : IO (Set
       }, some finalBin.toString)
     finally
       if ← tmpBin.pathExists then
-        try IO.FS.removeFile tmpBin catch _ => pure ()
+        Toolchain.removeDirRecursiveSafe tmpBin
   catch e =>
     return ({
       id := "setup.tailwind"
