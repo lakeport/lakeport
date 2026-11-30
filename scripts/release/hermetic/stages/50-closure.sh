@@ -133,17 +133,25 @@ if [[ "$_YIELD_S" =~ ^[0-9]+$ && "$_YIELD_S" -gt 0 ]]; then
   sleep "$_YIELD_S"
 fi
 
-if ! run_clean env \
+# The closure builder takes the canonical locks per compile command (bounded wait, unlocked
+# yields). Pipeline lock-wait class: 3600 s. Exit 75 = compile lock timeout -> receipt `blocked`.
+_cl_rc=0
+run_clean env \
     "LAKEPORT_TOOLCHAIN_CONFIG=$GEN_CONFIG" \
     "LAKEPORT_REPO=$HERMETIC_ROOT" \
     "LAKEPORT_HERMETIC=1" \
     "LAKEPORT_LOCK_DIR=$CANONICAL_LOCK_DIR" \
+    "LAKEPORT_COMPILE_LOCK_WAIT_SEC=${HERMETIC_LOCK_WAIT_S:-3600}" \
     "EM_CONFIG=$TC_OUT/emsdk/.emscripten" \
     python3 -I "$HERMETIC_ROOT/tools/build-runtime-closure.py" \
       --config "$GEN_CONFIG" \
       --cli-olean "$CLI_OUT/cli-olean" \
-      --out "$CLOSURE_OUT"; then
-  stage_end failed "tools/build-runtime-closure.py failed"
+      --out "$CLOSURE_OUT" || _cl_rc=$?
+if [[ "$_cl_rc" -eq 75 ]]; then
+  stage_end blocked "compile lock timeout in tools/build-runtime-closure.py (${HERMETIC_LOCK_WAIT_S:-3600}s)"
+  exit 75
+elif [[ "$_cl_rc" -ne 0 ]]; then
+  stage_end failed "tools/build-runtime-closure.py failed (exit $_cl_rc)"
   exit 1
 fi
 
