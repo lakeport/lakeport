@@ -524,7 +524,9 @@ print(",".join(missing))
 PY
 )"
     if [ -z "$_missing" ]; then
-      record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_apk" "native Lean APK launched via --device-cmd and matched all test IDs"
+      record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_apk" "native Lean APK launched via --device-cmd; agent-device labels contain all test IDs"
+      # agent-device reports one label field, so it cannot tell resource-id from content-desc.
+      record_cell "android" "testid" "blocked" "0.000" "agent-device snapshot --json" "$_log" "$_apk" "resource-id vs content-desc not distinguishable via agent-device; run with --ci (uiautomator) or verify by dump with the device session closed"
     else
       record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "missing expected test IDs in agent-device snapshot: $_missing"
     fi
@@ -567,18 +569,31 @@ PY
       record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "adb install/launch/uiautomator dump failed (exit $_rc)"
       return 0
     fi
-    _missing="$("$PY_BIN" - "$_dump_xml" "$EXPECTED_TEST_IDS" <<'PY'
-import pathlib, sys
+    # Strict: data-testid must be the node resource-id ("<appId>:id/<testid>") and must
+    # never be the spoken content-desc (test IDs in labels are an accessibility regression).
+    _missing="$("$PY_BIN" - "$_dump_xml" "$EXPECTED_TEST_IDS" "dev.lakeport.probe" <<'PY'
+import pathlib, re, sys
 txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
 ids = [x.strip() for x in sys.argv[2].split(",") if x.strip()]
-missing = [i for i in ids if i not in txt]
-print(",".join(missing))
+app = sys.argv[3]
+nodes = re.findall(r"<node [^>]*>", txt)
+def attr(n, k):
+    m = re.search(r'\b' + re.escape(k) + r'="([^"]*)"', n)
+    return m.group(1) if m else ""
+problems = []
+for i in ids:
+    rid = f"{app}:id/{i}"
+    if not any(attr(n, "resource-id") == rid for n in nodes):
+        problems.append(f"{i}:no-resource-id")
+    if any(attr(n, "content-desc") == i for n in nodes):
+        problems.append(f"{i}:in-content-desc")
+print(",".join(problems))
 PY
 )"
     if [ -z "$_missing" ]; then
-      record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_dump_xml" "native Lean APK booted in CI emulator and uiautomator matched all test IDs"
+      record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_dump_xml" "native Lean APK booted in CI emulator; every test ID is a resource-id and none is a content-desc"
     else
-      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_dump_xml" "missing expected test IDs in uiautomator dump: $_missing"
+      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_dump_xml" "uiautomator test-ID check failed: $_missing"
     fi
     return 0
   fi
