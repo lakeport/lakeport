@@ -3198,11 +3198,15 @@ private def testManagedCliLifecycle (workRoot : System.FilePath) : IO Unit := do
     | .error e => throw <| IO.userError s!"allowed_top_level_dirs parse failed: {e}"
   assertCond (embTopDirs.contains "android" && embTopDirs.contains "sdk-cache")
     "embedded contract allows android and sdk-cache top-level dirs"
-  let embOptDirs ← match embJson.getObjValAs? (Array String) "sdk_optional_tracked_dirs" with
+  -- Docs ship with the SDK snapshot (required since #28 landed); the optional list stays parseable.
+  let embTracked ← match embJson.getObjValAs? (Array String) "sdk_tracked_dirs" with
     | .ok a => pure a
+    | .error e => throw <| IO.userError s!"sdk_tracked_dirs parse failed: {e}"
+  assertCond (embTracked.contains "docs/api" && embTracked.contains "docs/cookbook" && embTracked.contains "site/content/docs")
+    "embedded contract requires docs/api, docs/cookbook, site/content/docs in sdk_tracked_dirs"
+  match embJson.getObjValAs? (Array String) "sdk_optional_tracked_dirs" with
+    | .ok _ => pure ()
     | .error e => throw <| IO.userError s!"sdk_optional_tracked_dirs parse failed: {e}"
-  assertCond (embOptDirs.contains "docs/api" && embOptDirs.contains "docs/cookbook" && embOptDirs.contains "site/content/docs")
-    "embedded contract lists docs/api, docs/cookbook, site/content/docs in sdk_optional_tracked_dirs"
   let embExcludes ← match embJson.getObjValAs? (Array String) "sdk_tracked_excludes" with
     | .ok a => pure a
     | .error e => throw <| IO.userError s!"sdk_tracked_excludes parse failed: {e}"
