@@ -261,6 +261,7 @@ run_consumer_env() {
         TEMP="$WIN_TMP" \
         TMP="$WIN_TMP" \
         LANG="C.UTF-8" \
+        ${CANARY_KS_PASS:+CANARY_KS_PASS="$CANARY_KS_PASS"} \
         "$@"
     ) >"$_log" 2>&1
   else
@@ -271,6 +272,7 @@ run_consumer_env() {
         PATH="$CONSUMER_PATH" \
         TMPDIR="$EVIDENCE_TMP" \
         LANG="C.UTF-8" \
+        ${CANARY_KS_PASS:+CANARY_KS_PASS="$CANARY_KS_PASS"} \
         "$@"
     ) >"$_log" 2>&1
   fi
@@ -1006,8 +1008,29 @@ for _raw_t in "$@"; do
   if [ "$_t" = "web" ] && [ "$WEB_BUILD_MODE" = "dev" ]; then
     _build_flag=""
   fi
+  _sign_args=""
+  if [ "$_t" = "android" ] && [ "$_build_flag" = "--release" ]; then
+    # Release APKs require real signing (no debug fallback). Generate a throwaway
+    # canary keystore; the password travels only as an env var named by
+    # --keystore-password-env and is never printed or written to results.
+    _ks_dir="$EVIDENCE_DIR/signing"; mkdir -p "$_ks_dir"; chmod 700 "$_ks_dir"
+    _ks="$_ks_dir/canary-release.jks"
+    if [ ! -f "$_ks" ]; then
+      CANARY_KS_PASS="$("$PY_BIN" -c 'import secrets;print(secrets.token_hex(16))')"
+      export CANARY_KS_PASS
+      _keytool="$(command -v keytool || true)"
+      if [ -n "$_keytool" ]; then
+        "$_keytool" -genkeypair -keystore "$_ks" -storetype PKCS12 -alias canary -keyalg RSA -keysize 2048 \
+          -validity 2 -dname "CN=Lakeport Canary" -storepass:env CANARY_KS_PASS -keypass:env CANARY_KS_PASS \
+          >"$_ks_dir/keytool.log" 2>&1 || rm -f "$_ks"
+      fi
+    fi
+    if [ -f "$_ks" ]; then
+      _sign_args="--keystore $_ks --key-alias canary --keystore-password-env CANARY_KS_PASS --key-password-env CANARY_KS_PASS"
+    fi
+  fi
   if [ -n "$_build_flag" ]; then
-    _bld_cmd="lakeport build $_t $APP_DIR $_build_flag"
+    _bld_cmd="lakeport build $_t $APP_DIR $_build_flag${_sign_args:+ $_sign_args}"
   else
     _bld_cmd="lakeport build $_t $APP_DIR"
   fi
@@ -1021,7 +1044,8 @@ for _raw_t in "$@"; do
   else
     set +e
     if [ -n "$_build_flag" ]; then
-      run_consumer_env "$_bld_log" "$LAKEPORT_BIN" build "$_t" "$APP_DIR" "$_build_flag"
+      # shellcheck disable=SC2086
+      run_consumer_env "$_bld_log" "$LAKEPORT_BIN" build "$_t" "$APP_DIR" "$_build_flag" $_sign_args
     else
       run_consumer_env "$_bld_log" "$LAKEPORT_BIN" build "$_t" "$APP_DIR"
     fi
