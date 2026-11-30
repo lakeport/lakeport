@@ -639,6 +639,7 @@ def stage_runtime_bundle(
     apple_runtime_dir: pathlib.Path | None,
     apple_framework_dir: pathlib.Path | None,
     enforce_webrt_pins: bool,
+    sdk_cache_dir: pathlib.Path | None = None,
 ) -> dict:
     if target not in contract["supported_targets"]:
         raise SystemExit(f"bundle.py: target '{target}' not in contract supported_targets")
@@ -743,6 +744,20 @@ def stage_runtime_bundle(
             fp = root_p / fname
             rel = fp.relative_to(em_cache_src).as_posix()
             copy_regular_tracked(fp, f"em-cache/{rel}")
+
+    # 3b. Optional prebuilt SDK olean/C cache (stage 65; schema lakeport-lean-cache/6 entries + manifest)
+    if sdk_cache_dir is not None and sdk_cache_dir.is_dir():
+        for root_dir, dirnames, filenames in os.walk(sdk_cache_dir, followlinks=False):
+            dirnames.sort()
+            filenames.sort()
+            root_p = pathlib.Path(root_dir)
+            for dname in dirnames:
+                if (root_p / dname).is_symlink():
+                    raise SystemExit(f"refusing symlink in sdk-cache: {root_p / dname}")
+            for fname in filenames:
+                fp = root_p / fname
+                rel = fp.relative_to(sdk_cache_dir).as_posix()
+                copy_regular_tracked(fp, f"sdk-cache/{rel}")
 
     em_cache_rec = None
     if (rt_stage / "em-cache/lakeport-em-cache.json").is_file():
@@ -1433,6 +1448,7 @@ def cmd_build(args) -> None:
         apple_runtime_dir=apple_runtime_dir,
         apple_framework_dir=apple_framework_dir,
         enforce_webrt_pins=args.enforce_webrt_pins,
+        sdk_cache_dir=pathlib.Path(args.sdk_cache_dir).resolve() if args.sdk_cache_dir else None,
     )
 
     rt_archive_name = f"lakeport-runtime-{args.version}-{args.target}.tar.gz"
@@ -1599,6 +1615,7 @@ def main() -> None:
     p.add_argument("--std-archive", help="Path to Wasm libStd.a")
     p.add_argument("--webrt-dir", help="Stage 20 webrt directory (containing build/)")
     p.add_argument("--em-cache-dir", help="Stage 60 em-cache directory")
+    p.add_argument("--sdk-cache-dir", help="Stage 65 sdk-cache directory (contains olean-c-cache-v1/)")
     p.add_argument("--android-runtime-dir", help="Stage 30 android/ directory (containing <abi>/)")
     p.add_argument("--android-framework-dir", help="Stage 50 android/ directory (containing <abi>/libLakeportFramework_android.a)")
     p.add_argument("--apple-runtime-dir", help="Stage 35 apple/ directory (containing <slice>/)")

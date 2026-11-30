@@ -77,6 +77,9 @@ fi
 if [[ -n "$APPLE_OUT" && -f "$WORK/stages/35-apple-runtime/receipt.json" ]]; then
   STAGE_INPUTS+=("$WORK/stages/35-apple-runtime/receipt.json")
 fi
+if [[ -f "$WORK/stages/65-sdk-cache/receipt.json" ]]; then
+  STAGE_INPUTS+=("$WORK/stages/65-sdk-cache/receipt.json")
+fi
 LOCK_FILE="${LAKEPORT_INPUT_LOCK:-$HERMETIC_ROOT/packages/lakeport-cli/release-inputs.lock.json}"
 if [[ -f "$LOCK_FILE" ]]; then
   STAGE_INPUTS+=("$LOCK_FILE")
@@ -121,6 +124,13 @@ BUNDLE_ARGS=(
 
 if [[ -f "$LOCK_FILE" ]]; then
   BUNDLE_ARGS+=(--input-lock "$LOCK_FILE")
+fi
+SDKC_OUT=""
+if SDKC_TRY="$(stage_out_of 65-sdk-cache 2>/dev/null)"; then
+  SDKC_OUT="$SDKC_TRY"
+fi
+if [[ -n "$SDKC_OUT" && -d "$SDKC_OUT/sdk-cache" ]]; then
+  BUNDLE_ARGS+=(--sdk-cache-dir "$SDKC_OUT/sdk-cache")
 fi
 if [[ "$RUNTIME_ONLY" == "1" ]]; then
   BUNDLE_ARGS+=(--runtime-only)

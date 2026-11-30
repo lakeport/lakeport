@@ -166,7 +166,7 @@ REPLAY_WORK="$STAGE_DIR/replay-work"
 rm -rf "$REPLAY_WORK"
 mkdir -p "$REPLAY_WORK/stages" "$REPLAY_WORK/home/.cache" "$REPLAY_WORK/tmp"
 
-REPLAY_STAGES_LIST="${LAKEPORT_AUDIT_STAGES:-50-closure 60-em-cache 70-bundle}"
+REPLAY_STAGES_LIST="${LAKEPORT_AUDIT_STAGES:-50-closure 60-em-cache 65-sdk-cache 70-bundle}"
 
 # Link upstream stage directories from WORK into REPLAY_WORK (all inside WORK),
 # excluding any stage that will be replayed fresh under strace.
