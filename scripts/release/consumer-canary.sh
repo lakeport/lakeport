@@ -640,6 +640,36 @@ PY
     return 0
   fi
 
+  # Linux desktop: real accessibility probe under a private Xvfb + D-Bus session
+  # (AT-SPI via python3 gi Atspi), asserting the same test IDs as web/Android.
+  if [ "$_t" = "linux" ] && command -v xvfb-run >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 \
+      && [ -x /usr/libexec/at-spi-bus-launcher ] \
+      && python3 -c "import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi" >/dev/null 2>&1; then
+    _ids_sp="$(printf '%s' "$EXPECTED_TEST_IDS" | tr ',' ' ')"
+    _cmd="dbus-run-session -- xvfb-run -a (at-spi-bus-launcher; $_art; linux-atspi-probe.py probe $_ids_sp)"
+    set +e
+    # shellcheck disable=SC2086
+    timeout 120 dbus-run-session -- xvfb-run -a /bin/bash -c '
+      /usr/libexec/at-spi-bus-launcher --launch-immediately & bl=$!
+      sleep 1
+      GTK_A11Y=atspi "$1" >"$2.app.log" 2>&1 & ap=$!
+      shift 2
+      python3 "$@"; rc=$?
+      kill $ap $bl 2>/dev/null; wait 2>/dev/null
+      exit $rc' _ "$_art" "$_log" "$SCRIPT_DIR/linux-atspi-probe.py" probe $_ids_sp >>"$_log" 2>&1
+    _rc=$?
+    set -e
+    _t1="$(now_ms)"
+    _dur="$(elapsed_s "$_t0" "$_t1")"
+    _line="$(grep '^matched:' "$_log" | tail -1)"
+    if [ "$_rc" -eq 0 ]; then
+      record_cell "linux" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_art" "GTK app launched under Xvfb; AT-SPI matched all test IDs"
+    else
+      record_cell "linux" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "AT-SPI probe: ${_line:-no result (exit $_rc)}"
+    fi
+    return 0
+  fi
+
   # Optional timed launch smoke when a display exists on Linux desktop
   if [ "$_t" = "linux" ] && { [ -n "$REAL_DISPLAY" ] || [ -n "$REAL_WAYLAND" ]; }; then
     if command -v timeout >/dev/null 2>&1; then
