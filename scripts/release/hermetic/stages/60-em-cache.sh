@@ -69,7 +69,7 @@ _link_entry() {
       local wsrc wdst
       wsrc="$(cygpath -w "$src")"
       wdst="$(cygpath -w "$dst")"
-      cmd.exe //c "mklink /J \"$wdst\" \"$wsrc\"" >/dev/null
+      "$HERMETIC_PYTHON" -I -c 'import subprocess,sys; subprocess.run(["cmd.exe","/c","mklink","/J",sys.argv[1],sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$wdst" "$wsrc"
     else
       cp -p "$src" "$dst"
     fi
@@ -153,6 +153,7 @@ NODE_BIN_CFG="$( [[ -n "$NODE_BIN" ]] && _hermetic_to_native_path "$NODE_BIN" ||
 cat > "$EMSDK_VIEW/.emscripten" <<EOF
 LLVM_ROOT = '${EMSDK_VIEW_CFG}/upstream/bin'
 BINARYEN_ROOT = '${EMSDK_VIEW_CFG}/upstream'
+EMSCRIPTEN_ROOT = '${EMSDK_VIEW_CFG}/upstream/emscripten'
 NODE_JS = '${NODE_BIN_CFG}'
 EOF
 

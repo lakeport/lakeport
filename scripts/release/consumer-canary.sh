@@ -337,8 +337,13 @@ setup_android_sdk_link() {
       mkdir -p "$EVIDENCE_HOME/AppData/Local/Android"
       _dst_win="$(cygpath -w "$EVIDENCE_HOME/AppData/Local/Android/Sdk")"
       _src_win="$(cygpath -w "$ANDROID_SDK")"
-      cmd //c "if exist \"$_dst_win\" rmdir \"$_dst_win\"" >/dev/null 2>&1 || true
-      cmd //c "mklink /J \"$_dst_win\" \"$_src_win\"" >/dev/null
+      "$PY_BIN" - "$_dst_win" "$_src_win" <<'PY'
+import os, pathlib, subprocess, sys
+dst, src = pathlib.Path(sys.argv[1]), sys.argv[2]
+if dst.exists() or dst.is_symlink() or getattr(os.path, "isjunction", lambda x: False)(dst):
+    subprocess.run(["cmd.exe", "/c", "rmdir", str(dst)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(dst), src], check=True, stdout=subprocess.DEVNULL)
+PY
       ;;
   esac
 }
