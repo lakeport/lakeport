@@ -282,7 +282,7 @@ def observeForPlanner (a : Authority) (producer : Producer) (unitName : String)
     | .wasmO3 => InitObjectAudit.inspectWasm memberBytes
   let tool ← IO.FS.realPath (match producer with
     | .linuxAmd64 => System.FilePath.mk "/usr/bin/readelf"
-    | .wasmO3 => a.emsdk / "upstream/bin/llvm-readobj")
+    | .wasmO3 => a.emsdk / "upstream/bin" / Toolchain.exeName "llvm-readobj")
   let before ← pin #[tool]
   let output ← run a "object-metadata" tool (match producer with
     | .linuxAmd64 => #["-SW", observed.objectPath.toString]

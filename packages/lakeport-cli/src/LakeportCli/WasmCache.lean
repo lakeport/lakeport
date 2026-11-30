@@ -338,7 +338,7 @@ private def localEmscriptenVersion : IO String := do
   if ← p.pathExists then pure (strTrim ((← IO.FS.readFile p).replace "\"" "")) else pure ""
 
 private def localClangMajorMinor : IO String := do
-  let clang := Toolchain.emsdkDir / "upstream/bin/clang"
+  let clang := Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang"
   try
     let r ← IO.Process.output { cmd := clang.toString, args := #["--version"] }
     pure ((parseClangMajorMinor r.stdout).getD "")
@@ -427,7 +427,7 @@ def reconcileEmCacheSanity (emCache : System.FilePath) : IO EmSanityOutcome := d
   if recorded == s!"{localVersion}|{localRoot}|{localClang}" then
     return { status := "current", recorded }
   let record? ← readEmCacheRecord emCache
-  let clangPath := Toolchain.emsdkDir / "upstream/bin/clang"
+  let clangPath := Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang"
   let localClangSha ← if record?.isSome && (← clangPath.pathExists) then Ffi.sha256File clangPath.toString else pure ""
   let mut out := decideEmSanity recorded localVersion localRoot localClang
     (record?.map fun (v, s, _) => (v, s)) localClangSha
@@ -504,7 +504,7 @@ private def syncEmSymbolListsBackImpl : IO Unit := do
   let hasJson := entries.any fun e => e.fileName.endsWith ".json"
   if !hasJson then return
   let root ← runtimeCacheRoot
-  let clangPath := Toolchain.emsdkDir / "upstream/bin/clang"
+  let clangPath := Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang"
   let clangSha ← if ← clangPath.pathExists then Ffi.sha256File clangPath.toString else pure "no-clang"
   let fp := strTake (Ffi.sha256Str (Toolchain.emsdkDir.toString ++ ":" ++ clangSha)) 16
   let sharedEmCache := root / s!"em-cache-{fp}"
@@ -655,7 +655,7 @@ def compileObjectsFast (cacheDir : System.FilePath) (profile : String) (jobs : A
   let rtRoot ← runtimeCacheRoot
   let compiler := Toolchain.emccBin.toString
   let driverSha ← Ffi.sha256File compiler
-  let clangSha ← Ffi.sha256File (Toolchain.emsdkDir / "upstream/bin/clang").toString
+  let clangSha ← Ffi.sha256File (Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang").toString
   let compilerIdentity := compiler ++ ":" ++ driverSha ++ ":" ++ clangSha
   let compFp := strTake (Ffi.sha256Str compilerIdentity) 12
   let sharedObjDir := rtRoot / s!"obj-web-{profile}-{compFp}"
@@ -3114,9 +3114,11 @@ def buildWasmInitTreeshakeWith
       let stageDep := stageDir / "init_treeshake.d"
       IO.FS.writeFile stageC plan.cSource
       let prefixMapFlag := s!"-ffile-prefix-map={stageDir}={defaultStubPrefixMapDst}"
+      let (compCmd, compArgs) := Toolchain.spawnSpec emccReal.toString
+        (cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"])
       let compileAct : IO IO.Process.Output := IO.Process.output {
-        cmd := emccReal.toString
-        args := cflags ++ #[prefixMapFlag, "-MD", "-MF", "init_treeshake.d", "-c", "init_treeshake.c", "-o", "init_treeshake.o"]
+        cmd := compCmd
+        args := compArgs
         cwd := some stageDir, env := ccEnv, inheritEnv := false
       }
       let res ← if useCompileLocks then Toolchain.withCompileLocks compileAct else compileAct
@@ -3162,7 +3164,7 @@ def pruneCacheDir (dir : System.FilePath) (keep : Nat) : IO Unit := do
     if rows.size <= keep then return
     let sorted := rows.qsort (fun a b => a.1 > b.1)
     for (_, path) in sorted.extract keep sorted.size do
-      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", path.toString] }
+      Toolchain.removeDirRecursiveSafe path
   catch _ => pure ()
 
 /-! ## Deterministic Brotli Pre-compression (via built-in Node `node:zlib`) -/
@@ -3179,7 +3181,14 @@ private def brotliCachePath (quality : Nat) (sha : String) : IO System.FilePath 
 /-- Compress `p` to `brPath` using Brotli via Node's built-in `zlib.brotliCompressSync`.
     Returns `(rawBytes, brotliBytes)` or `none` if `node` is unavailable. -/
 private def brotliCompressNode (p brPath : System.FilePath) (quality : Nat) : IO (Option (Nat × Nat)) := do
-  let nodeCmd := ((← IO.getEnv "LAKEPORT_NODE").filter (fun s => !(strTrim s).isEmpty)).getD "node"
+  let nodeCmd ← do
+    if let some envNode := (← IO.getEnv "LAKEPORT_NODE").filter (fun s => !(strTrim s).isEmpty) then
+      pure envNode
+    else if System.Platform.isWindows then
+      let winNode := System.FilePath.mk "C:\\Program Files\\nodejs\\node.exe"
+      if ← winNode.pathExists then pure winNode.toString else pure "node.exe"
+    else
+      pure "node"
   let script := s!"const fs=require('fs'),z=require('zlib');const b=fs.readFileSync(process.argv[1]);const o=z.brotliCompressSync(b,\{params:\{[z.constants.BROTLI_PARAM_QUALITY]:{quality}}});fs.writeFileSync(process.argv[2],o);console.log(b.length+' '+o.length);"
   let r ← try IO.Process.output { cmd := nodeCmd, args := #["-e", script, p.toString, brPath.toString] }
     catch _ => return none
@@ -3249,8 +3258,10 @@ def linkCacheKey (argv : Array String) (outPath : String) (postLink : String) : 
         parts := parts.push s!"arg:{a}"
   let emsdk := Toolchain.emsdkDir
   parts := parts.push s!"emsdk:{emsdk}"
-  for rel in #["upstream/emscripten/emscripten-version.txt", "upstream/bin/clang", "upstream/bin/wasm-opt",
-      "upstream/bin/wasm-ld"] do
+  for rel in #["upstream/emscripten/emscripten-version.txt",
+      "upstream/bin/" ++ Toolchain.exeName "clang",
+      "upstream/bin/" ++ Toolchain.exeName "wasm-opt",
+      "upstream/bin/" ++ Toolchain.exeName "wasm-ld"] do
     let f := emsdk / rel
     let h ← if ← f.pathExists then Ffi.sha256File f.toString else pure "absent"
     parts := parts.push s!"{rel}:{h}"
@@ -3294,7 +3305,7 @@ def linkCacheStore (profile key : String) (wasmDir symbolsPath : System.FilePath
     Toolchain.copyFileVerified (wasmDir / "app_lp2.js") (tmp / "app_lp2.js")
     Toolchain.copyFileVerified symbolsPath (tmp / "app_lp2.js.symbols")
     try IO.FS.rename tmp entry catch _ =>
-      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", tmp.toString] }
+      Toolchain.removeDirRecursiveSafe tmp
     pruneCacheDir dir 16
   catch _ => pure ()
 

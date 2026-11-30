@@ -66,11 +66,29 @@ if [[ -n "$APPLE_OUT" && -f "$WORK/stages/35-apple-runtime/receipt.json" ]]; the
 fi
 stage_input "${STAGE_INPUTS[@]}"
 
+# If a prior failed 50-closure attempt already produced a verified closure/receipt.json,
+# preserve it across stage_begin so build-runtime-closure.py can cryptographically verify
+# every tool/source/artifact SHA-256 instead of recompiling unchanged modules from scratch.
+_PREV_CLOSURE_SEED=""
+if [[ -f "$WORK/stages/50-closure/out/closure/receipt.json" ]]; then
+  _prev_st=""
+  if [[ -f "$WORK/stages/50-closure/receipt.json" ]]; then
+    _prev_st="$("$HERMETIC_PYTHON" -I -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("status",""))' "$WORK/stages/50-closure/receipt.json" 2>/dev/null || true)"
+  fi
+  if [[ "$_prev_st" != "passed" ]]; then
+    _PREV_CLOSURE_SEED="$WORK/stages/50-closure/.closure-seed.$$"
+    rm -rf "$_PREV_CLOSURE_SEED"
+    mv "$WORK/stages/50-closure/out/closure" "$_PREV_CLOSURE_SEED"
+  fi
+fi
+
 rc=0
 stage_begin 50-closure || rc=$?
 if [[ "$rc" -eq 10 ]]; then
+  [[ -n "$_PREV_CLOSURE_SEED" ]] && rm -rf "$_PREV_CLOSURE_SEED"
   exit 0
 elif [[ "$rc" -ne 0 ]]; then
+  [[ -n "$_PREV_CLOSURE_SEED" ]] && rm -rf "$_PREV_CLOSURE_SEED"
   exit "$rc"
 fi
 
@@ -116,7 +134,12 @@ out_cfg.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 PY
 
 CLOSURE_OUT="$STAGE_OUT/closure"
-mkdir -p "$CLOSURE_OUT"
+if [[ -n "$_PREV_CLOSURE_SEED" && -d "$_PREV_CLOSURE_SEED" ]]; then
+  rm -rf "$CLOSURE_OUT"
+  mv "$_PREV_CLOSURE_SEED" "$CLOSURE_OUT"
+else
+  mkdir -p "$CLOSURE_OUT"
+fi
 
 # Run build-runtime-closure.py hermetically: pass --config AND set LAKEPORT_TOOLCHAIN_CONFIG
 # so neither the script nor WasmNatLit/Toolchain ever probes .lakeport/toolchain.json.

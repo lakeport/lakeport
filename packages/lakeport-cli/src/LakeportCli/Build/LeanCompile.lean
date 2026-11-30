@@ -1062,11 +1062,13 @@ private def sharedLeanCacheDir : System.FilePath :=
 /-- Canonical toolchain-relative pin name so shared/prebuilt SDK caches are portable across
     consumer installation prefixes while remaining bound to exact toolchain binary SHA-256s. -/
 private def portablePinKey (fullPath : String) : String :=
-  if fullPath.endsWith "/bin/lean" then "bin/lean"
-  else if fullPath.endsWith "/lib/lean/libleanshared.so" then "lib/lean/libleanshared.so"
-  else if fullPath.endsWith "/lib/lean/libleanshared_1.so" then "lib/lean/libleanshared_1.so"
-  else if fullPath.endsWith "/lib/lean/libleanshared_2.so" then "lib/lean/libleanshared_2.so"
-  else if fullPath.endsWith "/lib/lean/libInit_shared.so" then "lib/lean/libInit_shared.so"
+  let norm := Toolchain.normSlashes fullPath
+  if norm.endsWith "/bin/lean" then "bin/lean"
+  else if norm.endsWith "/bin/lean.exe" then "bin/lean.exe"
+  else if norm.endsWith "/lib/lean/libleanshared.so" then "lib/lean/libleanshared.so"
+  else if norm.endsWith "/lib/lean/libleanshared_1.so" then "lib/lean/libleanshared_1.so"
+  else if norm.endsWith "/lib/lean/libleanshared_2.so" then "lib/lean/libleanshared_2.so"
+  else if norm.endsWith "/lib/lean/libInit_shared.so" then "lib/lean/libInit_shared.so"
   else (System.FilePath.mk fullPath).fileName.getD fullPath
 
 /-- Read-only prebuilt SDK olean cache directories (explicit env override + consumer runtime bundle). -/

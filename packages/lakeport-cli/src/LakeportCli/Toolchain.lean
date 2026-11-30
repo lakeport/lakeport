@@ -60,16 +60,49 @@ def normPathForCompare (s : String) : String :=
   if System.Platform.isWindows then slash.toLower else slash
 
 /-- On Windows, `.bat`/`.cmd` wrappers cannot be executed directly by `CreateProcess`;
-    route them through `cmd.exe /c`. On POSIX, return `(cmd, args)` unchanged. -/
+    route them through `cmd.exe /c` with backslash-normalized script paths.
+    On POSIX, return `(cmd, args)` unchanged. -/
 def spawnSpec (cmd : String) (args : Array String) : String × Array String :=
   if System.Platform.isWindows then
     let lo := cmd.toLower
     if lo.endsWith ".bat" || lo.endsWith ".cmd" then
-      ("cmd.exe", #["/c", cmd] ++ args)
+      ("cmd.exe", #["/c", cmd.replace "/" "\\"] ++ args)
     else
       (cmd, args)
   else
     (cmd, args)
+
+/-- Discover a real `python.exe` on Windows (skipping the WindowsApps Store stub) so
+    Emscripten's `emcc.bat` / `em++.bat` work under minimal `env -i` PATHs. -/
+def discoverPythonExe : IO (Option System.FilePath) := do
+  if !System.Platform.isWindows then return none
+  if let some p ← IO.getEnv "EMSDK_PYTHON" then
+    let t := strTrim p
+    if !t.isEmpty && (← (System.FilePath.mk t).pathExists) then
+      return some (System.FilePath.mk t)
+  if let some pathEnv ← IO.getEnv "PATH" then
+    for dir in pathEnv.splitOn ";" do
+      let td := strTrim dir
+      if td.isEmpty || (td.toLower.splitOn "windowsapps").length > 1 then continue
+      for name in #["python.exe", "python3.exe"] do
+        let cand := System.FilePath.mk td / name
+        if ← cand.pathExists then return some cand
+  let mut roots : Array System.FilePath := #[System.FilePath.mk "C:\\Program Files", System.FilePath.mk "C:\\"]
+  if let some pf ← IO.getEnv "ProgramFiles" then
+    if !(strTrim pf).isEmpty then roots := roots.push (System.FilePath.mk (strTrim pf))
+  if let some la ← IO.getEnv "LOCALAPPDATA" then
+    if !(strTrim la).isEmpty then roots := roots.push (System.FilePath.mk (strTrim la) / "Programs/Python")
+  for root in roots do
+    if ← root.pathExists then
+      try
+        let entries ← root.readDir
+        let sorted := entries.qsort fun a b => a.fileName > b.fileName
+        for e in sorted do
+          if e.fileName.toLower.startsWith "python3" then
+            let cand := e.path / "python.exe"
+            if ← cand.pathExists then return some cand
+      catch _ => pure ()
+  return none
 
 def detectHostOsKey : IO String := do
   if System.Platform.isWindows then
@@ -1067,9 +1100,12 @@ def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (Strin
   ]
   if System.Platform.isWindows then
     for k in #["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE",
-               "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)"] do
+               "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "EMSDK_PYTHON"] do
       if let some v ← IO.getEnv k then
         base := base.push (k, some v)
+    if (← IO.getEnv "EMSDK_PYTHON").isNone then
+      if let some py ← discoverPythonExe then
+        base := base.push ("EMSDK_PYTHON", some py.toString)
   pure (base ++ extra)
 
 def lockedArgv (cmd : String) (args : Array String) (timeoutSec : Nat := 900) : String × Array String :=

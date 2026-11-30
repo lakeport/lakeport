@@ -131,7 +131,12 @@ def firstLine (s : String) : String :=
 def runProbe (cmd : String) (args : Array String) : IO (Option String) := do
   try
     let (effCmd, effArgs) := Toolchain.spawnSpec cmd args
-    let out ← IO.Process.output { cmd := effCmd, args := effArgs }
+    let mut envVars : Array (String × Option String) := #[]
+    if System.Platform.isWindows && cmd.toLower.endsWith ".bat" then
+      if (← IO.getEnv "EMSDK_PYTHON").isNone then
+        if let some py ← Toolchain.discoverPythonExe then
+          envVars := envVars.push ("EMSDK_PYTHON", some py.toString)
+    let out ← IO.Process.output { cmd := effCmd, args := effArgs, env := envVars }
     if out.exitCode == 0 then
       let txt := firstLine (if !(strTrim out.stdout).isEmpty then out.stdout else out.stderr)
       return some txt

@@ -474,12 +474,16 @@ def frameworkSourcesFrom (dir : System.FilePath) : IO (Array System.FilePath × 
         throw <| IO.userError s!"framework source missing/stale/tampered: {path}"
       inputs := inputs.push (path.toString, .str hash)
     for (path, relKey) in #[(c, cRel), (olean, oleanRel)] do
+      let pathPosix := Toolchain.normSlashes path.toString
       let hash ← match artifacts.getObjValAs? String path.toString with
         | .ok h => pure h
         | .error _ =>
-          match artifacts.getObjValAs? String relKey with
+          match artifacts.getObjValAs? String pathPosix with
           | .ok h => pure h
-          | .error _ => throw <| IO.userError s!"framework receipt does not bind {path} (or {relKey})"
+          | .error _ =>
+            match artifacts.getObjValAs? String relKey with
+            | .ok h => pure h
+            | .error _ => throw <| IO.userError s!"framework receipt does not bind {path} (or {relKey})"
       if !(← path.pathExists) then
         throw <| IO.userError s!"framework artifact/source missing: {path}"
       if (← Ffi.sha256File path.toString) != hash then
