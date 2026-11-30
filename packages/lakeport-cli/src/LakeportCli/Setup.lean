@@ -152,6 +152,9 @@ structure RuntimeBundleContract where
   requiredClosureRoots : Array String
   requiredSdkPackages : Array String
   requiredNonEmptyPrefixes : Array String
+  /-- Sysroot archives required per bundle schema (v2: legacy -noexcept set; v3: the -fwasm-exceptions set real builds link). -/
+  v2RequiredEmCacheFiles : Array String := #[]
+  v3RequiredEmCacheFiles : Array String := #[]
   deriving Repr, Inhabited, BEq
 
 def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContract := do
@@ -197,6 +200,8 @@ def parseRuntimeBundleContract (raw : String) : Except String RuntimeBundleContr
     requiredClosureRoots := ← getStrArr j "required_closure_roots"
     requiredSdkPackages := ← getStrArr j "required_sdk_packages"
     requiredNonEmptyPrefixes := ← getStrArr j "required_non_empty_prefixes"
+    v2RequiredEmCacheFiles := ← getOptStrArr j "v2_required_em_cache_files" #[]
+    v3RequiredEmCacheFiles := ← getOptStrArr j "v3_required_em_cache_files" #[]
   }
 
 def loadEmbeddedContract : Except String RuntimeBundleContract :=
@@ -984,6 +989,11 @@ def validateBundleManifestPure (contract : RuntimeBundleContract)
     else if (pureSortedLookup manifestSorted reqFile).isNone then
       throw s!"runtime bundle missing required file '{reqFile}'"
 
+  -- Verify the schema-specific sysroot archive set
+  for reqFile in (if isV3 then contract.v3RequiredEmCacheFiles else contract.v2RequiredEmCacheFiles).toList do
+    if (pureSortedLookup manifestSorted reqFile).isNone then
+      throw s!"runtime bundle missing required file '{reqFile}'"
+
   -- Verify pinned webrt hashes for v2 bundles (v3 hermetic bundles bind freshly rebuilt webrt hashes in files[])
   if !isV3 then
     for (pinRel, pinSha) in contract.requiredWebrtPins.toList do
@@ -1670,7 +1680,9 @@ private def validateAndMaterializeClosure (contract : RuntimeBundleContract)
   let mut closureMemberSet : Std.HashMap String Bool := {}
   let mut closureObjectMembers : Array String := #[]
   let mut allRequiredArchives : Array String := contract.requiredArchiveFiles
-  for reqFile in contract.requiredFiles do
+  let emReq := if bundle.schema == "lakeport.runtime-bundle/3" then contract.v3RequiredEmCacheFiles
+    else contract.v2RequiredEmCacheFiles
+  for reqFile in contract.requiredFiles ++ emReq do
     if reqFile.endsWith ".a" && !allRequiredArchives.contains reqFile then
       allRequiredArchives := allRequiredArchives.push reqFile
   for reqArch in allRequiredArchives do
@@ -3321,17 +3333,20 @@ private def setupPrebuiltRuntime (opts : SetupOptions) (platformKey : String)
           let libReal ← IO.FS.realPath (Toolchain.closureReleaseDir / "lib")
           if oleanReal != libReal then
             throw <| IO.userError "oleanBaseSource does not match closureReleaseDir/lib"
+          -- Operator overlays carry either the v3 (-fwasm-exceptions) or the legacy v2 sysroot set.
+          let v3Except := Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++-except.a"
+          let emCacheSet : Array System.FilePath :=
+            (if (← v3Except.pathExists) then contract.v3RequiredEmCacheFiles else contract.v2RequiredEmCacheFiles)
+              |>.filter (·.endsWith ".a")
+              |>.map fun rel => Toolchain.emCacheSource / (strDrop rel "em-cache/".length)
           for arch in #[
             Toolchain.closureArchive,
             Toolchain.stdArchive,
             Toolchain.webrtDir / "build/init/libInit.a",
             Toolchain.webrtDir / "build/leanrt/libleanrt.a",
             Toolchain.webrtDir / "build/libuv/libuv.a",
-            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc.a",
-            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
-            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
-            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
-          ] do
+            Toolchain.emCacheSource / "sysroot/lib/wasm32-emscripten/libc.a"
+          ] ++ emCacheSet do
             match ← verifyWasmArArchive arch with
             | .ok _ => pure ()
             | .error e => throw <| IO.userError e

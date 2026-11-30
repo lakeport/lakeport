@@ -69,9 +69,6 @@
     "webrt/build/libuv/libuv.a",
     "webrt/build/include/lean/lean.h",
     "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a",
     "sdk/packages/lakeport-cli/src/.lakeport-sdk-marker",
     "sdk/packages/lakeport-cli/templates/index.html",
     "sdk/packages/lakeport-cli/web-runtime/boot.mjs",
@@ -106,10 +103,19 @@
     "webrt/build/init/libInit.a",
     "webrt/build/leanrt/libleanrt.a",
     "webrt/build/libuv/libuv.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc.a"
+  ],
+  "v2_required_em_cache_files": [
     "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
     "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
     "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
+  ],
+  "v3_required_em_cache_files": [
+    "em-cache/lakeport-em-cache.json",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++-except.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-except.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libunwind-except.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt-wasm-sjlj.a"
   ],
   "required_webrt_pins": {
     "webrt/build/init/libInit.a": "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258",

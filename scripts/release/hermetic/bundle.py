@@ -930,26 +930,11 @@ def stage_runtime_bundle(
         if top not in allowed_dirs:
             raise SystemExit(f"contract violation: staged path '{rel_path}' outside allowed_top_level_dirs")
 
-    # Verify required files (note: in v3 with stage-60 em-cache record, -fwasm-exceptions builds
-    # libc++-except.a / libc++abi-except.a / libcompiler_rt-wasm-sjlj.a rather than v2's
-    # -noexcept / non-sjlj archives; check those equivalents when em_cache_rec is present).
-    v2_em_replaced = {
-        "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
-        "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
-        "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a",
-    }
-    has_v3_except = (
-        "em-cache/sysroot/lib/wasm32-emscripten/libc++-except.a" in manifest_files
-        and "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-except.a" in manifest_files
-        and (
-            "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt-wasm-sjlj.a" in manifest_files
-            or "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a" in manifest_files
-        )
-    )
-    for req_file in contract["required_files"]:
+    # Verify required files plus the schema-specific sysroot set from the contract
+    # (v3 = the -fwasm-exceptions archives real stage-60 builds produce).
+    em_required = contract.get("v3_required_em_cache_files", [])
+    for req_file in list(contract["required_files"]) + list(em_required):
         if req_file == "manifest.json":
-            continue
-        if em_cache_rec is not None and has_v3_except and req_file in v2_em_replaced:
             continue
         if req_file not in manifest_files:
             raise SystemExit(f"contract violation: missing required file '{req_file}'")
