@@ -1,7 +1,7 @@
 # Startup Hook Design Note (Non-Routed `StyledApp`)
 
 Date: 2026-11-29  
-Status: Design note (not implemented in WS4a)  
+Status: Option A chosen (Russell, 2026-11-30). Not implemented yet; it lands in a follow-up PR after WS4, hosts first.  
 Related: `packages/lakeport-style/LakeportStyle/App.lean`, `packages/lakeport-router/src/LakeportRouter/Protocol.lean`, `docs/release-strategy.md`, `docs/implementation/agent-lifecycle-parity-plan.md` (L4 / WS4)
 
 ## Problem

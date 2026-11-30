@@ -127,8 +127,8 @@ brotli 295 550 vs 300 942. Skipping the inliner is faster *and* smaller here.
 - Node V8 cross-check: TurboFan flat (−1.4% median), Liftoff +6.7%.
 
 The regression is small but not within noise, so the **default is unchanged**: release builds keep Binaryen's inliner, and
-runtime speed wins over link time for shipped artifacts. Using it as an opt-in, e.g. for preview builds, is a follow-up
-decision. A quiet-machine and Safari/Firefox re-check would be needed before any default change.
+runtime speed wins over link time for shipped artifacts. **No opt-in flag either** (Russell, 2026-11-30): a release flag
+that changes runtime speed is easy to ship by accident, and agents iterate with dev builds (15 s per edit) anyway. A quiet-machine and Safari/Firefox re-check would be needed before any default change.
 A newer Binaryen would also have DAE and inlining improvements, but that means re-pinning emsdk 3.1.44,
 which changes the toolchain and the release bundle (WS1) and has not been evaluated.
 The em-cache fix leaves the output byte-identical: `app_lp2.wasm` sha256 `3fa52328…` and `app_lp2.js` `1b3e89cc…` before
