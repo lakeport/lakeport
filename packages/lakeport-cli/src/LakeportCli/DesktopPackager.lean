@@ -2289,7 +2289,7 @@ def validateWindowsDistribution (spec : DesktopBuildSpec) : IO Unit := do
       "refusing to emit an unsigned PE executable as a verified distribution artifact. " ++
       "Omit --release/--distribute for unsigned local dev builds.")
   | some cert =>
-    if Toolchain.detectHostOsKey != "win32" then
+    if (← Toolchain.detectHostOsKey) != "win32" then
       throw <| IO.userError (
         s!"Windows {modeLabel} cannot execute Authenticode signing with '{cert}' inside the Linux-hosted Windows packager " ++
         "(verified Authenticode signing execution requires a Windows host with signtool.exe); " ++
@@ -2809,7 +2809,7 @@ def packageWindows (spec : DesktopBuildSpec) : IO Lean.Json := do
     throw <| IO.userError "Windows public/held capacity is outside the wire representation"
   verifyLpcss spec.lpcss
   let remoteHostOpt := (← IO.getEnv "LAKEPORT_WIN_HOST").map strTrim |>.filter (!·.isEmpty)
-  if Toolchain.detectHostOsKey == "win32" && remoteHostOpt.isNone then
+  if (← Toolchain.detectHostOsKey) == "win32" && remoteHostOpt.isNone then
     return ← packageWindowsLocal spec
   let taskDir ← Toolchain.getTaskDir
   let nowVal ← Ffi.nowMs

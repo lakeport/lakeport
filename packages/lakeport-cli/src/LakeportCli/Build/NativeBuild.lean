@@ -752,7 +752,7 @@ def windowsCrossCandidates : Array String := #[
 
 /-- Probe PATH for Windows cross compilers: `(name, resolvedPath?)`. -/
 def probeWindowsCross : IO (Array (String × Option String)) := do
-  if Toolchain.detectHostOsKey == "win32" then
+  if (← Toolchain.detectHostOsKey) == "win32" then
     return #[]
   let pathVal := (← IO.getEnv "PATH").getD ""
   let dirs := (pathVal.splitOn Toolchain.pathSep).filter (!·.isEmpty)
@@ -810,7 +810,7 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
   let bundleId := lk.desktop.bundleId.getD lk.bundleId
   let title := lk.desktop.title.getD (lk.web.title.getD prep.app.name)
   let outExe := dist / s!"{prep.app.name}.exe"
-  let probeStr ← if Toolchain.detectHostOsKey == "win32" then
+  let probeStr ← if (← Toolchain.detectHostOsKey) == "win32" then
     pure "local Windows host toolchain"
   else do
     let probe ← probeWindowsCross
