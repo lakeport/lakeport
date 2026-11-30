@@ -684,9 +684,44 @@ PYDAG
     else
       zlib_link_args=(-lz)
     fi
+    local win_lib_args=()
+    while IFS= read -r ldir; do
+      [[ -n "$ldir" ]] && win_lib_args+=(-L "$ldir")
+    done < <("$PY_BIN" -I - <<'PYWINLIB'
+import json, os, pathlib, re, subprocess
+sdk_json = os.environ.get("LAKEPORT_WIN_SDK_JSON", "")
+if sdk_json and pathlib.Path(sdk_json).is_file():
+    d = json.loads(pathlib.Path(sdk_json).read_text(encoding="utf-8"))
+    for k in ("msvc_lib", "sdk_ucrt_lib"):
+        if d.get(k):
+            print(pathlib.Path(d[k]).as_posix())
+    raise SystemExit(0)
+def ver_key(s): return tuple(int(x) for x in re.findall(r"\d+", s))
+pf86 = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+vs_root = None
+vswhere = pf86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+if vswhere.is_file():
+    r = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True, check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        vs_root = pathlib.Path(r.stdout.strip())
+if vs_root is None:
+    for c in (pathlib.Path(r"C:\BuildTools"), pathlib.Path(r"C:\Program Files\Microsoft Visual Studio\2022\BuildTools")):
+        if (c / "VC/Tools/MSVC").is_dir():
+            vs_root = c; break
+if vs_root and (vs_root / "VC/Tools/MSVC").is_dir():
+    vs = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "lib/x64").is_dir()], key=lambda p: ver_key(p.name))
+    if vs:
+        print((vs[-1] / "lib/x64").as_posix())
+kits = pathlib.Path(os.environ.get("WindowsSdkDir") or (pf86 / "Windows Kits/10"))
+if (kits / "Lib").is_dir():
+    sv = sorted([p.name for p in (kits / "Lib").iterdir() if p.is_dir() and (p / "ucrt/x64").is_dir()], key=ver_key)
+    if sv:
+        print((kits / "Lib" / sv[-1] / "ucrt/x64").as_posix())
+PYWINLIB
+)
     "$TC/bin/leanc.exe" -O2 -Wl,--gc-sections \
       "${O_FILES[@]}" \
-      "${zlib_link_args[@]}" -lws2_32 \
+      "${zlib_link_args[@]}" "${win_lib_args[@]}" -lws2_32 \
       -o "$(to_native_path "${OUT_BIN}.new")"
   elif [[ "$HOST_OS" == "Darwin" ]]; then
     LEAN_CC="$CC_BIN" "$TC/bin/leanc" -O2 -Wl,-dead_strip \

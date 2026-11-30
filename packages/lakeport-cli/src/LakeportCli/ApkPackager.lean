@@ -734,7 +734,8 @@ def buildAndroidFrameworkArchive
   let plat ← Toolchain.detectHostPlatformKey
   if let some (_, lock) ← Toolchain.loadReleaseInputsLock? then
     if let .ok (_, _, hostEntry) := lock.resolveAndroidNdkHost plat then
-      if let some (_, wantCcSha) := hostEntry.tools.find? (fun (k, _) => k == ccName) then
+      let ccCmdName := Toolchain.cmdName ccName
+      if let some (_, wantCcSha) := hostEntry.tools.find? (fun (k, _) => k == ccName || k == ccCmdName) then
         let actualCcSha ← Ffi.sha256File ccPath.toString
         if actualCcSha.toLower != wantCcSha then
           throw <| IO.userError s!"NDK tool {ccPath} sha256 mismatch: got {actualCcSha}, expected {wantCcSha}"
@@ -763,7 +764,10 @@ def buildAndroidFrameworkArchive
       IO.FS.createDirAll par
     let tmpArchive := System.FilePath.mk (outArchive.toString ++ s!".tmp.{owner}.{nowVal}")
     if ← tmpArchive.pathExists then IO.FS.removeFile tmpArchive
-    let _ ← runCmdLogged arPath.toString (#["rcs", tmpArchive.toString] ++ frameworkObjects) tmpDir logRef
+    let rspFile := workDir / "framework-objs.rsp"
+    let rspLines := frameworkObjects.toList.map fun o => "\"" ++ (Toolchain.normSlashes o) ++ "\""
+    IO.FS.writeFile rspFile ("\n".intercalate rspLines ++ "\n")
+    let _ ← runCmdLogged arPath.toString #["rcsD", tmpArchive.toString, s!"@{rspFile}"] tmpDir logRef
     IO.FS.rename tmpArchive outArchive
 
     let archiveSha ← Ffi.sha256File outArchive.toString
