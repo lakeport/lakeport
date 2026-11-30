@@ -119,6 +119,15 @@ private def handleBuildResult (cmd : String) (cmdLabel : String) (t0 : UInt64) (
     Progress.printlnFlushed s!"lakeport {cmdLabel}: failed in {phase} ({errCount} error(s), {fmtElapsed t0 t1})"
     Progress.emitDone false none none (some phase) (some s!"{phase} failed ({errCount} error(s))")
     pure 1
+  | .error (.lockTimeout msg) =>
+    let t1 ← Ffi.nowMs
+    if jsonProg then
+      Progress.emitDiagnostic "flock" { file := "compile-lock", line := 1, col := 1, message := msg, code := "compile-lock-timeout", severity := "error" }
+    else
+      IO.eprintln s!"lakeport {cmd}: {msg}"
+    Progress.printlnFlushed s!"lakeport {cmdLabel}: blocked ({msg}, {fmtElapsed t0 t1})"
+    Progress.emitDone false none none (some "flock") (some msg)
+    pure 75
   | .error e =>
     let t1 ← Ffi.nowMs
     let msg := toString e
@@ -325,6 +334,16 @@ private def runCheckCmd (args : List String) : IO UInt32 := do
         Progress.printlnFlushed s!"lakeport check: failed in {phase} ({errCount} error(s), {fmtElapsed t0 t1}{skippedNote})"
       Progress.emitDone false none none (some phase) (some s!"{phase} failed ({errCount} error(s))")
       return 1
+    | .error (.lockTimeout msg) =>
+      let t1 ← Ffi.nowMs
+      if jsonProg then
+        Progress.emitDiagnostic "flock" { file := "compile-lock", line := 1, col := 1, message := msg, code := "compile-lock-timeout", severity := "error" }
+      else
+        IO.eprintln s!"lakeport check: {msg}"
+      if !quietCheck then
+        Progress.printlnFlushed s!"lakeport check: blocked ({msg}, {fmtElapsed t0 t1})"
+      Progress.emitDone false none none (some "flock") (some msg)
+      return 75
     | .error e =>
       let t1 ← Ffi.nowMs
       if jsonProg then
@@ -835,6 +854,15 @@ private def runUserProjectTests (projFp : System.FilePath) (target : String) (pa
       Progress.printlnFlushed s!"lakeport test: failed in {phase} ({errCount} error(s), {fmtElapsed t0 t1})"
       Progress.emitDone false none none (some phase) (some s!"type-check failed in {phase} ({errCount} error(s))")
       return 1
+    | .error (.lockTimeout msg) =>
+      let t1 ← Ffi.nowMs
+      if jsonProg then
+        Progress.emitDiagnostic "flock" { file := "compile-lock", line := 1, col := 1, message := msg, code := "compile-lock-timeout", severity := "error" }
+      else
+        IO.eprintln s!"lakeport test: {msg}"
+      Progress.printlnFlushed s!"lakeport test: blocked ({msg}, {fmtElapsed t0 t1})"
+      Progress.emitDone false none none (some "flock") (some msg)
+      return 75
     | .error e =>
       let t1 ← Ffi.nowMs
       if jsonProg then
@@ -1198,39 +1226,50 @@ private def runPackageCmd (args : List String) : IO UInt32 := do
       return 1
 
 def runCli (args : List String) : IO UInt32 := do
-  match args with
-  | [] | ["--help"] | ["-h"] | ["help"] =>
-    IO.println usageText
-    pure 0
-  | ["--version"] | ["-V"] | ["version"] =>
-    IO.println "lakeport 1.0.0 (Lean 4.35.0 native)"
-    pure 0
-  | ["--dump-tsx-schema"] | ["dump-tsx-schema"] =>
-    IO.println (LpTsx.dumpTsxSchemaJson.pretty 2)
-    pure 0
-  | "check" :: rest => runCheckCmd rest
-  | "build" :: rest => runBuildCmd rest
-  | "package" :: rest => runPackageCmd rest
-  | "size" :: rest => SizeReport.runSizeCmd rest
-  | "prepare-native" :: rest => runPrepareNativeCmd rest
-  | "compile-lpcss" :: rest => runCompileLpcssCmd rest
-  | "inspect-lpcss" :: rest => runInspectLpcssCmd rest
-  | "api-check" :: rest => runApiCheckCmd rest
-  | "dev" :: rest => runDevOrServeCmd true rest
-  | "docs" :: rest => Mcp.Docs.runDocsCmd rest
-  | "mcp" :: rest => runMcpCmd rest
-  | "serve" :: rest => runDevOrServeCmd false rest
-  | "doctor" :: rest => runDoctorCmd rest
-  | "setup" :: rest => Setup.run rest
-  | "upgrade" :: rest => SelfUpdate.runUpgrade rest
-  | "rollback" :: rest => SelfUpdate.runRollback rest
-  | "verify-stage3b" :: rest => runVerifyStage3bCmd rest
-  | "init" :: rest => Init.run rest
-  | "test" :: rest => runTestCmd rest
-  | "__proof-audit" :: rest => Build.ProofAudit.runAuditSubcommand rest
-  | unknown :: _ =>
-    IO.eprintln s!"lakeport: unknown subcommand '{unknown}'\n"
-    IO.eprintln usageText
-    pure 2
+  try
+    match args with
+    | [] | ["--help"] | ["-h"] | ["help"] =>
+      IO.println usageText
+      pure 0
+    | ["--version"] | ["-V"] | ["version"] =>
+      IO.println "lakeport 1.0.0 (Lean 4.35.0 native)"
+      pure 0
+    | ["--dump-tsx-schema"] | ["dump-tsx-schema"] =>
+      IO.println (LpTsx.dumpTsxSchemaJson.pretty 2)
+      pure 0
+    | "check" :: rest => runCheckCmd rest
+    | "build" :: rest => runBuildCmd rest
+    | "package" :: rest => runPackageCmd rest
+    | "size" :: rest => SizeReport.runSizeCmd rest
+    | "prepare-native" :: rest => runPrepareNativeCmd rest
+    | "compile-lpcss" :: rest => runCompileLpcssCmd rest
+    | "inspect-lpcss" :: rest => runInspectLpcssCmd rest
+    | "api-check" :: rest => runApiCheckCmd rest
+    | "dev" :: rest => runDevOrServeCmd true rest
+    | "docs" :: rest => Mcp.Docs.runDocsCmd rest
+    | "mcp" :: rest => runMcpCmd rest
+    | "serve" :: rest => runDevOrServeCmd false rest
+    | "doctor" :: rest => runDoctorCmd rest
+    | "setup" :: rest => Setup.run rest
+    | "upgrade" :: rest => SelfUpdate.runUpgrade rest
+    | "rollback" :: rest => SelfUpdate.runRollback rest
+    | "verify-stage3b" :: rest => runVerifyStage3bCmd rest
+    | "init" :: rest => Init.run rest
+    | "test" :: rest => runTestCmd rest
+    | "__proof-audit" :: rest => Build.ProofAudit.runAuditSubcommand rest
+    | unknown :: _ =>
+      IO.eprintln s!"lakeport: unknown subcommand '{unknown}'\n"
+      IO.eprintln usageText
+      pure 2
+  catch e =>
+    if Toolchain.isLockTimeoutError e then
+      if ← Progress.isJsonMode then
+        Progress.emitDiagnostic "flock" { file := "compile-lock", line := 1, col := 1, message := e.toString, code := "compile-lock-timeout", severity := "error" }
+        Progress.emitDone false none none (some "flock") (some e.toString)
+      else
+        IO.eprintln s!"lakeport: {e}"
+      pure 75
+    else
+      throw e
 
 end LakeportCli.Cli

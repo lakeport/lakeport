@@ -152,6 +152,51 @@ opaque devServeExt (rootDir : @& String) (bindHost : @& String) (port : UInt32)
 @[extern "lp_pid_alive"]
 opaque pidAlive (pid : UInt32) : IO Bool
 
+/-- Current process ID. -/
+@[extern "lp_getpid"]
+opaque getPid : IO UInt32
+
+/-- Process existence probe: `0` = verified dead (`ESRCH`), `1` = alive, `2` = unknown / `EPERM`. -/
+@[extern "lp_pid_status"]
+opaque pidStatus (pid : UInt32) : IO UInt8
+
+/-- Process start-time token (`"OK:<start_time>"`, `"DEAD"`, or `"UNKNOWN"`). -/
+@[extern "lp_proc_start_time"]
+opaque procStartTime (pid : UInt32) : IO String
+
+/-- Best-effort process command line (single line), or `""` if unreadable. -/
+@[extern "lp_proc_cmdline"]
+opaque procCmdline (pid : UInt32) : IO String
+
+/-- Best-effort `flock` holder description (`"<pid> <cmdline>"`) from `/proc/locks`, or `""`. -/
+@[extern "lp_flock_holder_info"]
+opaque flockHolderInfo (path : @& String) : IO String
+
+/-- `true` if the dev server signal handler (`SIGINT`/`SIGTERM`) has requested shutdown. -/
+@[extern "lp_dev_stop_requested"]
+opaque devStopRequested : IO Bool
+
+/-- Spawn a process-group-isolated single-deadline `flock` holder for `(lock0, lock1)`. -/
+@[extern "lp_lock_holder_spawn"]
+opaque lockHolderSpawn (flockBin : @& String) (timeoutBin : @& String)
+    (lock0 : @& String) (lock1 : @& String) (waitSec : UInt32) (holdSec : UInt32) : IO UInt64
+
+/-- PID / process-group ID of an active flock holder handle, or `0` if inactive. -/
+@[extern "lp_lock_holder_pid"]
+opaque lockHolderPid (handle : UInt64) : IO UInt32
+
+/-- Non-blocking poll (up to `pollMs`): `0` = waiting, `1` = held, `2` = timeout (exit 75), `3` = helper error. -/
+@[extern "lp_lock_holder_poll"]
+opaque lockHolderPoll (handle : UInt64) (pollMs : UInt32) : IO UInt8
+
+/-- Gracefully release and reap a flock holder and its process group. -/
+@[extern "lp_lock_holder_release"]
+opaque lockHolderRelease (handle : UInt64) : IO Unit
+
+/-- Immediately kill and reap a flock holder and its entire process group (zero orphans). -/
+@[extern "lp_lock_holder_kill"]
+opaque lockHolderKill (handle : UInt64) : IO Unit
+
 /-- Low-level non-blocking IPv4 HTTP/1.1 client returning JSON `{status, headers, body}`. -/
 @[extern "lp_http_request_raw"]
 opaque httpRequestRaw (host : @& String) (port : UInt32) (method : @& String)

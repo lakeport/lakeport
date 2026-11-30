@@ -335,8 +335,37 @@ emit_hmr_variant "bad"  "9" "1" "0x02"
 
 echo "=== [3/5] Auditing Hmr.law Axioms (Standard 3 Axioms Only, Zero sorry/native_decide) ==="
 check_guard "audit-hmr-axioms"
-LOCK_DIR="$HOME/.cache/lakeport/locks"
+LOCK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/lakeport/locks"
 mkdir -p "$LOCK_DIR"
+acquire_compile_locks() {
+  local wait_sec="${LAKEPORT_COMPILE_LOCK_WAIT_SEC:-900}"
+  local report_sec="${LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC:-10}"
+  local start_s now_s deadline_s rem_s waited_s
+  start_s="$(date +%s)"
+  deadline_s=$((start_s + wait_sec))
+  exec 9>"$LOCK_DIR/pure-compile.lock"
+  if ! flock -n -E 75 9 2>/dev/null; then
+    if [[ "$wait_sec" -le 0 ]] || ! flock -w "$wait_sec" -E 75 9; then
+      exec 9>&-
+      echo "blocked: compile lock timeout ($LOCK_DIR/pure-compile.lock)" >&2
+      exit 75
+    fi
+  fi
+  now_s="$(date +%s)"
+  rem_s=$((deadline_s - now_s))
+  exec 8>"$LOCK_DIR/lean-build.lock"
+  if ! flock -n -E 75 8 2>/dev/null; then
+    if [[ "$rem_s" -le 0 ]] || ! flock -w "$rem_s" -E 75 8; then
+      exec 8>&- 9>&-
+      echo "blocked: compile lock timeout ($LOCK_DIR/lean-build.lock)" >&2
+      exit 75
+    fi
+  fi
+  waited_s=$(($(date +%s) - start_s))
+  if [[ "$waited_s" -gt "$report_sec" ]]; then
+    echo "waited ${waited_s}s for compile locks" >&2
+  fi
+}
 AUDIT_LEAN="$TASK/tmp/AuditHmrLaw.lean"
 cat > "$AUDIT_LEAN" <<'LEAN'
 import Hmr
@@ -346,10 +375,7 @@ LEAN
 for name in gen1 gen2 gen3 bad; do
   LOG="$TASK/evidence/hmr_axioms_${name}.log"
   (
-    exec 9>"$LOCK_DIR/pure-compile.lock"
-    flock -n 9 || { echo "LOCK_BUSY_REFUSAL: pure-compile.lock" >&2; exit 75; }
-    exec 8>"$LOCK_DIR/lean-build.lock"
-    flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
+    acquire_compile_locks
     LEAN_PATH="$TASK/projects/$name/.lakeport/build/linux/olean:$CLOSURE_OLEAN_DIR:$LEAN_HOME/lib/lean" \
       "$LEAN_HOME/bin/lean" "$AUDIT_LEAN" > "$LOG" 2>&1
   )
@@ -368,10 +394,7 @@ GEN3_SO="$TASK/build/gen3/gen3.lpdev.so"
 BAD_SO="$TASK/build/bad/bad.lpdev.so"
 
 (
-  exec 9>"$LOCK_DIR/pure-compile.lock"
-  flock -n 9 || { echo "LOCK_BUSY_REFUSAL: pure-compile.lock" >&2; exit 75; }
-  exec 8>"$LOCK_DIR/lean-build.lock"
-  flock -n 8 || { echo "LOCK_BUSY_REFUSAL: lean-build.lock" >&2; exit 75; }
+  acquire_compile_locks
 
   cc -std=c11 -O2 -fPIC -DNDEBUG -ffunction-sections -fdata-sections \
     -I "$LEAN_HOME/include" -I "$W" -DLP_ROOT_INIT=initialize_LakeportAppRoot \

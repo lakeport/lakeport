@@ -1,0 +1,603 @@
+#!/usr/bin/env python3
+"""Comprehensive tests for the agreed compile-lock wait policy (items 1-12).
+
+All tests use isolated temporary lock directories under the disk-backed task
+directory (never `/dev/shm` and never the real `~/.cache/lakeport/locks`).
+"""
+from __future__ import annotations
+
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+BUILD_SH = REPO_ROOT / "packages/lakeport-cli/build.sh"
+BUILD_PS1 = REPO_ROOT / "packages/lakeport-cli/build.ps1"
+CLOSURE_PY = REPO_ROOT / "tools/build-runtime-closure.py"
+CLI_BIN = Path(os.environ.get("LAKEPORT_CLI_BIN", str(REPO_ROOT / "packages/lakeport-cli/bin/lakeport")))
+TASK_BASE = Path(os.environ.get("LAKEPORT_LOCK_TEST_DIR", "/home/ubuntu/.cache/lakeport/tasks/compile-lock-rollout-20261130/py-tests"))
+
+DESKTOP_TEST_SCRIPTS = [
+    REPO_ROOT / "packages/lakeport-desktop/linux/tests/run_password_accessibility_tests.sh",
+    REPO_ROOT / "packages/lakeport-desktop/tests/linux-compiled-conformance/run_linux_compiled_conformance.sh",
+    REPO_ROOT / "packages/lakeport-desktop/tests/linux-compiled-conformance/run_linux_compiled_conformance_221.sh",
+    REPO_ROOT / "packages/lakeport-desktop/tests/linux-compiled-conformance/run_linux_compiled_hmr_221.sh",
+    REPO_ROOT / "packages/lakeport-plugin-storage/tests/run_all.sh",
+]
+
+
+def load_closure_module():
+    spec = importlib.util.spec_from_file_location("build_runtime_closure", CLOSURE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def make_build_sh_driver(root: Path, *, payload_sh: str = "printf 'ran\\n' >> \"$FIXTURE/ran\"\n") -> Path:
+    source = BUILD_SH.read_text(encoding="utf-8")
+    lock_tail = source[source.index("BUILD_START_EPOCH="):]
+    (root / "locks").mkdir(parents=True, exist_ok=True)
+    (root / "tmp").mkdir(parents=True, exist_ok=True)
+    driver = root / "driver.sh"
+    driver.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "LOCK_DIR=\"$FIXTURE/locks\"\n"
+        "CLI_DIR=\"$FIXTURE\"\n"
+        "REPO_ROOT=\"$FIXTURE\"\n"
+        "BUILD_DIR=\"$FIXTURE/build\"\n"
+        "TC=\"$FIXTURE/tc\"\n"
+        "HOST_OS=Linux\n"
+        "CC_BIN=/usr/bin/false\n"
+        "MODULES=(Setup)\n"
+        "run_build() {\n"
+        f"{payload_sh}"
+        "}\n"
+        "finalize_build() { :; }\n"
+        + lock_tail,
+        encoding="utf-8",
+    )
+    driver.chmod(0o755)
+    return driver
+
+
+def check_flock_free(lock_path: Path) -> bool:
+    r = subprocess.run(["/usr/bin/flock", "-n", "-E", "75", str(lock_path), "-c", "true"],
+                       capture_output=True, text=True)
+    return r.returncode == 0
+
+
+class BuildShWaitPolicyTests(unittest.TestCase):
+    def setUp(self):
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        self.td = Path(tempfile.mkdtemp(prefix="buildsh-", dir=str(TASK_BASE)))
+        self.addCleanup(shutil.rmtree, self.td, True)
+
+    def _base_env(self, root: Path, **extra):
+        env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(root),
+            "XDG_CACHE_HOME": str(root),
+            "TMPDIR": str(root / "tmp"),
+            "LC_ALL": "C",
+            "FIXTURE": str(root),
+        }
+        env.update(extra)
+        return env
+
+    def test_starvation_flock_and_lockdir(self):
+        for backend in ("flock", "lockdir"):
+            with self.subTest(backend=backend):
+                root = self.td / f"starve-{backend}"
+                driver = make_build_sh_driver(root)
+                stop_f = root / "stop"
+                ready_f = root / "ready"
+                locks = root / "locks"
+                if backend == "flock":
+                    holder_cmd = (
+                        "L0=\"$1\"; L1=\"$2\"; STOP=\"$3\"; READY=\"$4\"; i=0; "
+                        "while [ ! -f \"$STOP\" ] && [ \"$i\" -lt 80 ]; do "
+                        "  ( exec 9>\"$L0\"; flock 9; exec 8>\"$L1\"; flock 8; touch \"$READY\"; sleep 0.05 ); "
+                        "  i=$((i + 1)); if [ $((i % 3)) -eq 0 ]; then sleep 0.35; fi; "
+                        "done"
+                    )
+                    args = ["/bin/sh", "-c", holder_cmd, "_",
+                            str(locks / "pure-compile.lock"), str(locks / "lean-build.lock"),
+                            str(stop_f), str(ready_f)]
+                else:
+                    holder_cmd = (
+                        "LD0=\"$1\"; LD1=\"$2\"; STOP=\"$3\"; READY=\"$4\"; i=0; "
+                        "ST=\"$(awk -F') ' '{split($2,a,\" \"); print a[20]}' /proc/$$/stat)\"; "
+                        "while [ ! -f \"$STOP\" ] && [ \"$i\" -lt 80 ]; do "
+                        "  if mkdir \"$LD0\" 2>/dev/null; then "
+                        "    printf 'pid=%s\\nstart_time=%s\\ntoken=h0-%s\\ncmd=holder\\n' \"$$\" \"$ST\" \"$i\" > \"$LD0/.t\" && mv \"$LD0/.t\" \"$LD0/owner\"; "
+                        "    if mkdir \"$LD1\" 2>/dev/null; then "
+                        "      printf 'pid=%s\\nstart_time=%s\\ntoken=h1-%s\\ncmd=holder\\n' \"$$\" \"$ST\" \"$i\" > \"$LD1/.t\" && mv \"$LD1/.t\" \"$LD1/owner\"; "
+                        "      touch \"$READY\"; sleep 0.05; rm -rf \"$LD1\"; "
+                        "    fi; rm -rf \"$LD0\"; i=$((i + 1)); "
+                        "    if [ $((i % 3)) -eq 0 ]; then sleep 0.45; fi; "
+                        "  else sleep 0.05; fi; "
+                        "done"
+                    )
+                    args = ["/bin/sh", "-c", holder_cmd, "_",
+                            str(locks / "pure-compile.lockdir"), str(locks / "lean-build.lockdir"),
+                            str(stop_f), str(ready_f)]
+                holder = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    for _ in range(40):
+                        if ready_f.exists():
+                            break
+                        time.sleep(0.025)
+                    res = subprocess.run(
+                        ["bash", str(driver)],
+                        env=self._base_env(
+                            root,
+                            LAKEPORT_COMPILE_LOCK_BACKEND=backend,
+                            LAKEPORT_COMPILE_LOCK_WAIT_SEC="15",
+                            LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC="0",
+                        ),
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertTrue((root / "ran").exists())
+                finally:
+                    stop_f.write_text("stop\n")
+                    holder.wait(timeout=5)
+
+    def test_single_deadline_timeout_and_wait_reporting(self):
+        root = self.td / "timeout-single-deadline"
+        driver = make_build_sh_driver(root)
+        l0 = root / "locks/pure-compile.lock"
+        l1 = root / "locks/lean-build.lock"
+        # Hold l0 for 0.7s and l1 for 5s; wait budget = 1s must cover BOTH locks together.
+        h0 = subprocess.Popen(["/usr/bin/flock", "-n", str(l0), "/bin/sh", "-c", "echo READY; sleep 0.7"],
+                              stdout=subprocess.PIPE, text=True)
+        h1 = subprocess.Popen(["/usr/bin/flock", "-n", str(l1), "/bin/sh", "-c", "echo READY; read _"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(h0.stdout.readline().strip(), "READY")
+            self.assertEqual(h1.stdout.readline().strip(), "READY")
+            t0 = time.monotonic()
+            res = subprocess.run(
+                ["bash", str(driver)],
+                env=self._base_env(root, LAKEPORT_COMPILE_LOCK_WAIT_SEC="1"),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            dt = time.monotonic() - t0
+            self.assertEqual(res.returncode, 75, res.stderr)
+            self.assertIn("blocked: compile lock timeout", res.stderr)
+            self.assertLess(dt, 2.3, f"deadline doubled across both locks: {dt:.2f}s")
+            self.assertTrue(check_flock_free(l0), "first lock retained after second lock timed out")
+            self.assertFalse((root / "ran").exists())
+        finally:
+            if h1.stdin:
+                h1.stdin.write("release\n")
+                h1.stdin.flush()
+                h1.stdin.close()
+            for p in (h0, h1):
+                if p.stdout:
+                    p.stdout.close()
+                p.wait(timeout=5)
+
+        # Verify wait > threshold prints `waited Ns for compile locks (holder: ...)`
+        h2 = subprocess.Popen(["/usr/bin/flock", "-n", str(l0), "/bin/sh", "-c", "echo READY; sleep 1.2"],
+                              stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(h2.stdout.readline().strip(), "READY")
+            res2 = subprocess.run(
+                ["bash", str(driver)],
+                env=self._base_env(root, LAKEPORT_COMPILE_LOCK_WAIT_SEC="5", LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC="0"),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertRegex(res2.stderr, r"waited \d+s for compile locks \(holder: ")
+        finally:
+            if h2.stdout:
+                h2.stdout.close()
+            h2.wait(timeout=5)
+
+    def test_stale_lockdir_reclaim_and_live_protection(self):
+        root = self.td / "stale-lockdir"
+        driver = make_build_sh_driver(root)
+        ld0 = root / "locks/pure-compile.lockdir"
+        ld1 = root / "locks/lean-build.lockdir"
+
+        # Dead PID is reclaimed
+        dead = subprocess.run(["/bin/sh", "-c", "echo $$"], capture_output=True, text=True, check=True)
+        dead_pid = int(dead.stdout.strip())
+        ld0.mkdir(parents=True)
+        (ld0 / "owner").write_text(f"pid={dead_pid}\nstart_time=999999\ntoken=dead-tok\ncmd=dead\n")
+        res = subprocess.run(
+            ["bash", str(driver)],
+            env=self._base_env(root, LAKEPORT_COMPILE_LOCK_BACKEND="lockdir", LAKEPORT_COMPILE_LOCK_WAIT_SEC="2"),
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(ld0.exists())
+        self.assertFalse(ld1.exists())
+
+        # Live PID with real start time is NEVER reclaimed
+        my_pid = os.getpid()
+        stat_txt = Path(f"/proc/{my_pid}/stat").read_text()
+        my_start = stat_txt[stat_txt.rfind(")") + 2:].split()[19]
+        ld0.mkdir(parents=True)
+        (ld0 / "owner").write_text(f"pid={my_pid}\nstart_time={my_start}\ntoken=live-tok\ncmd=live\n")
+        res_live = subprocess.run(
+            ["bash", str(driver)],
+            env=self._base_env(root, LAKEPORT_COMPILE_LOCK_BACKEND="lockdir", LAKEPORT_COMPILE_LOCK_WAIT_SEC="1"),
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(res_live.returncode, 75, res_live.stderr)
+        self.assertIn("blocked: compile lock timeout", res_live.stderr)
+        self.assertTrue((ld0 / "owner").exists(), "live owner lockdir was removed!")
+        shutil.rmtree(ld0)
+
+        # Missing owner file is unknown, NOT dead
+        ld0.mkdir(parents=True)
+        res_unk = subprocess.run(
+            ["bash", str(driver)],
+            env=self._base_env(root, LAKEPORT_COMPILE_LOCK_BACKEND="lockdir", LAKEPORT_COMPILE_LOCK_WAIT_SEC="1"),
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(res_unk.returncode, 75, res_unk.stderr)
+        self.assertTrue(ld0.exists(), "lockdir with missing owner file was removed!")
+        shutil.rmtree(ld0)
+
+    def test_cancellation_mid_wait_releases_first_lock(self):
+        root = self.td / "cancel-buildsh"
+        driver = make_build_sh_driver(root)
+        l0 = root / "locks/pure-compile.lock"
+        l1 = root / "locks/lean-build.lock"
+        h1 = subprocess.Popen(["/usr/bin/flock", "-n", str(l1), "/bin/sh", "-c", "echo READY; read _"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(h1.stdout.readline().strip(), "READY")
+            waiter = subprocess.Popen(
+                ["bash", str(driver)],
+                env=self._base_env(root, LAKEPORT_COMPILE_LOCK_WAIT_SEC="60"),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            )
+            try:
+                for _ in range(40):
+                    if not check_flock_free(l0):
+                        break
+                    time.sleep(0.025)
+                self.assertFalse(check_flock_free(l0), "waiter never acquired lock0 before cancel")
+                os.killpg(waiter.pid, signal.SIGTERM)
+                waiter.wait(timeout=5)
+                self.assertTrue(check_flock_free(l0), "first lock retained after SIGTERM cancellation")
+            finally:
+                if waiter.poll() is None:
+                    os.killpg(waiter.pid, signal.SIGKILL)
+                    waiter.wait(timeout=5)
+                for s in (waiter.stdout, waiter.stderr):
+                    if s:
+                        s.close()
+        finally:
+            if h1.stdin:
+                h1.stdin.write("release\n")
+                h1.stdin.flush()
+                h1.stdin.close()
+            if h1.stdout:
+                h1.stdout.close()
+            h1.wait(timeout=5)
+
+
+class RuntimeClosureAndScriptsTests(unittest.TestCase):
+    def setUp(self):
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        self.td = Path(tempfile.mkdtemp(prefix="closure-", dir=str(TASK_BASE)))
+        self.addCleanup(shutil.rmtree, self.td, True)
+
+    def test_build_runtime_closure_single_deadline_and_yield_boundary(self):
+        mod = load_closure_module()
+        locks = (self.td / "locks/pure-compile.lock", self.td / "locks/lean-build.lock")
+        locks[0].parent.mkdir(parents=True, exist_ok=True)
+
+        # Single deadline timeout when lock1 is held
+        with locks[1].open("w") as f1:
+            fcntl.flock(f1, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(mod.CompileLockTimeout) as ctx:
+                with mod.acquire_compile_locks_bounded(locks, wait_sec=0):
+                    self.fail("entered critical section while lock1 held")
+            self.assertIn("blocked: compile lock timeout", str(ctx.exception))
+            self.assertTrue(check_flock_free(locks[0]), "lock0 retained after lock1 timeout")
+
+        # Lockdir fallback stale reclaim + mutual exclusion
+        ld0 = self.td / "locks/pure-compile.lockdir"
+        dead = subprocess.run(["/bin/sh", "-c", "echo $$"], capture_output=True, text=True, check=True)
+        ld0.mkdir(parents=True)
+        (ld0 / "owner").write_text(f"pid={dead.stdout.strip()}\nstart_time=1\ntoken=stale1\ncmd=dead\n")
+        entered = False
+        with mod.acquire_compile_locks_bounded(locks, wait_sec=2, force_lockdir=True):
+            entered = True
+            self.assertTrue((ld0 / "owner").exists())
+        self.assertTrue(entered)
+        self.assertFalse(ld0.exists())
+
+        # Yield strictly after every 10 independent module compiles, >= 1.0s unlocked
+        sleeps = []
+        for idx in range(1, 26):
+            did = mod.maybe_yield_unlocked(idx, yield_every=10, yield_sec=1.0, sleep_fn=sleeps.append)
+            self.assertEqual(did, idx in (10, 20))
+        self.assertEqual(sleeps, [1.0, 1.0])
+        # Never allows yielding < 1.0s even if smaller value passed
+        sleeps2 = []
+        mod.maybe_yield_unlocked(10, yield_every=10, yield_sec=0.1, sleep_fn=sleeps2.append)
+        self.assertEqual(sleeps2, [1.0])
+
+    def test_shell_scripts_syntax_and_bounded_wait(self):
+        for script in [BUILD_SH, *DESKTOP_TEST_SCRIPTS]:
+            with self.subTest(script=str(script.relative_to(REPO_ROOT))):
+                r = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                txt = script.read_text(encoding="utf-8")
+                self.assertNotIn("LOCK_BUSY_REFUSAL", txt)
+                self.assertIn("blocked: compile lock timeout", txt)
+                self.assertIn("LAKEPORT_COMPILE_LOCK_WAIT_SEC", txt)
+
+        # Verify desktop acquire_compile_locks function enforces bounded wait and releases lock0 on lock1 timeout
+        pw_txt = DESKTOP_TEST_SCRIPTS[0].read_text(encoding="utf-8")
+        fn_start = pw_txt.index("acquire_compile_locks() {")
+        fn_end = pw_txt.index("\nfor mode in plain sanitized;")
+        fn_body = pw_txt[fn_start:fn_end]
+        locks_dir = self.td / "desktop-locks"
+        locks_dir.mkdir(parents=True, exist_ok=True)
+        with (locks_dir / "lean-build.lock").open("w") as f1:
+            fcntl.flock(f1, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", fn_body + "\nLOCK_DIR=\"$1\"\nacquire_compile_locks\n", "_", str(locks_dir)],
+                env={**os.environ, "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0"},
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(run.returncode, 75, run.stderr)
+            self.assertIn("blocked: compile lock timeout", run.stderr)
+            self.assertTrue(check_flock_free(locks_dir / "pure-compile.lock"))
+
+
+def extract_locked_argv_wrapper_sh() -> str:
+    src = (REPO_ROOT / "packages/lakeport-cli/src/LakeportCli/Toolchain.lean").read_text(encoding="utf-8")
+    marker = 'def lockedArgvWrapperSh : String := String.intercalate "\\n" ['
+    start = src.index(marker) + len(marker)
+    lines = []
+    i = start
+    while i < len(src):
+        ch = src[i]
+        if ch == ']':
+            break
+        if ch == '"':
+            j = i + 1
+            buf = []
+            while j < len(src):
+                c = src[j]
+                if c == '\\' and j + 1 < len(src):
+                    nxt = src[j + 1]
+                    buf.append({'n': '\n', 'r': '\r', 't': '\t', '"': '"', '\\': '\\'}.get(nxt, '\\' + nxt))
+                    j += 2
+                    continue
+                if c == '"':
+                    j += 1
+                    break
+                buf.append(c)
+                j += 1
+            lines.append(''.join(buf))
+            i = j
+            continue
+        i += 1
+    assert lines, "failed to extract lockedArgvWrapperSh from Toolchain.lean"
+    return "\n".join(lines)
+
+
+class LockedArgvWrapperTests(unittest.TestCase):
+    def setUp(self):
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        self.td = Path(tempfile.mkdtemp(prefix="wrapper-", dir=str(TASK_BASE)))
+        self.addCleanup(shutil.rmtree, self.td, True)
+        self.wrapper = extract_locked_argv_wrapper_sh()
+
+    def _run_wrapper(self, l0: Path, l1: Path, cmd_args: list[str], *, wait_def: int = 2, exec_t: int = 30, extra_env=None):
+        env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(self.td),
+            "TMPDIR": str(self.td),
+            "LC_ALL": "C",
+        }
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["/bin/sh", "-eu", "-c", self.wrapper, "_", str(l0), str(l1), str(wait_def), str(exec_t), *cmd_args],
+            env=env, capture_output=True, text=True, timeout=20,
+        )
+
+    def test_wrapper_posix_sh_syntax(self):
+        p = self.td / "wrapper.sh"
+        p.write_text(self.wrapper + "\n", encoding="utf-8")
+        r = subprocess.run(["/bin/sh", "-n", str(p)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_wrapper_lockdir_stale_reclaim_live_protection_and_timeout(self):
+        l0 = self.td / "locks/pure-compile.lock"
+        l1 = self.td / "locks/lean-build.lock"
+        ld0 = self.td / "locks/pure-compile.lockdir"
+        ld1 = self.td / "locks/lean-build.lockdir"
+
+        # 1. Dead-PID owner is reclaimed; owner file written by wrapper includes cmd=
+        dead = subprocess.run(["/bin/sh", "-c", "echo $$"], capture_output=True, text=True, check=True)
+        ld0.mkdir(parents=True)
+        (ld0 / "owner").write_text(f"pid={dead.stdout.strip()}\nstart_time=99999\ntoken=dead-tok\ncmd=dead\n")
+        owner_dump = self.td / "observed-owner.txt"
+        r_reclaim = self._run_wrapper(
+            l0, l1,
+            ["/bin/sh", "-c", "cat \"$1/owner\" > \"$2\"", "_", str(ld0), str(owner_dump)],
+            extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir"},
+        )
+        self.assertEqual(r_reclaim.returncode, 0, r_reclaim.stderr)
+        dumped = owner_dump.read_text(encoding="utf-8")
+        self.assertIn("cmd=", dumped)
+        self.assertIn("pid=", dumped)
+        self.assertIn("start_time=", dumped)
+        self.assertIn("token=", dumped)
+        self.assertFalse(ld0.exists())
+        self.assertFalse(ld1.exists())
+
+        # 2. Recycled PID (verified start-time mismatch) is reclaimed
+        my_pid = os.getpid()
+        stat_txt = Path(f"/proc/{my_pid}/stat").read_text()
+        my_start = stat_txt[stat_txt.rfind(")") + 2:].split()[19]
+        ld0.mkdir(parents=True)
+        (ld0 / "owner").write_text(f"pid={my_pid}\nstart_time=mismatched-start\ntoken=recycled\ncmd=old\n")
+        r_rec = self._run_wrapper(l0, l1, ["/bin/sh", "-c", "true"], extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir"})
+        self.assertEqual(r_rec.returncode, 0, r_rec.stderr)
+
+        # 3. Live-PID owner is NEVER reclaimed -> exit 75 + blocked: compile lock timeout + holder info
+        ld0.mkdir(parents=True)
+        (ld0 / "owner").write_text(f"pid={my_pid}\nstart_time={my_start}\ntoken=live-tok\ncmd=live-holder\n")
+        r_live = self._run_wrapper(
+            l0, l1, ["/bin/sh", "-c", "true"], wait_def=1,
+            extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir"},
+        )
+        self.assertEqual(r_live.returncode, 75, r_live.stderr)
+        self.assertIn("blocked: compile lock timeout", r_live.stderr)
+        self.assertIn(f"holder: {my_pid} live-holder", r_live.stderr)
+        self.assertTrue((ld0 / "owner").exists(), "live-PID lockdir was removed!")
+        shutil.rmtree(ld0)
+
+        # 4. Missing owner file means unknown (NOT dead), never reclaimed -> exit 75
+        ld0.mkdir(parents=True)
+        r_unk = self._run_wrapper(
+            l0, l1, ["/bin/sh", "-c", "true"], wait_def=1,
+            extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir"},
+        )
+        self.assertEqual(r_unk.returncode, 75, r_unk.stderr)
+        self.assertIn("blocked: compile lock timeout", r_unk.stderr)
+        self.assertTrue(ld0.exists(), "unknown lockdir without owner was removed!")
+        shutil.rmtree(ld0)
+
+    def test_wrapper_flock_holder_reporting_and_compiler_own_exit_75(self):
+        l0 = self.td / "flock/pure-compile.lock"
+        l1 = self.td / "flock/lean-build.lock"
+        l0.parent.mkdir(parents=True, exist_ok=True)
+
+        # Contended flock wait > threshold reports `(holder: ...)`
+        h0 = subprocess.Popen(["/usr/bin/flock", "-n", str(l0), "/bin/sh", "-c", "echo READY; sleep 1.1"],
+                              stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(h0.stdout.readline().strip(), "READY")
+            r_wait = self._run_wrapper(
+                l0, l1, ["/bin/sh", "-c", "true"], wait_def=5,
+                extra_env={"LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC": "0"},
+            )
+            self.assertEqual(r_wait.returncode, 0, r_wait.stderr)
+            self.assertRegex(r_wait.stderr, r"waited \d+s for compile locks \(holder: ")
+        finally:
+            if h0.stdout:
+                h0.stdout.close()
+            h0.wait(timeout=5)
+
+        # Wrapped compiler exiting 75 itself (without `blocked: compile lock timeout` marker) is NOT a lock timeout
+        for backend in ("flock", "lockdir"):
+            with self.subTest(backend=backend):
+                r_75 = self._run_wrapper(
+                    l0, l1, ["/bin/sh", "-c", "echo 'compiler custom exit 75' >&2; exit 75"],
+                    extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": backend},
+                )
+                self.assertEqual(r_75.returncode, 75)
+                self.assertIn("compiler custom exit 75", r_75.stderr)
+                self.assertNotIn("blocked: compile lock timeout", r_75.stderr)
+
+
+class CliBinaryWaitPolicyTests(unittest.TestCase):
+    def setUp(self):
+        if not CLI_BIN.is_file():
+            self.skipTest(f"CLI binary not built at {CLI_BIN}")
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        self.td = Path(tempfile.mkdtemp(prefix="cli-bin-", dir=str(TASK_BASE)))
+        self.addCleanup(shutil.rmtree, self.td, True)
+
+    def _make_project(self, root: Path, *, broken: bool = False) -> Path:
+        proj = root / "app"
+        (proj / "src").mkdir(parents=True, exist_ok=True)
+        (proj / "lakefile.toml").write_text(
+            'name = "locktest"\ndefaultTargets = ["App"]\n\n'
+            '[[lean_lib]]\nname = "App"\nsrcDir = "src"\nroots = ["App"]\n\n'
+            '[lakeport]\nentry = "App"\n',
+            encoding="utf-8",
+        )
+        if broken:
+            (proj / "src/App.lean").write_text('def broken : Nat := "not a nat"\n', encoding="utf-8")
+        else:
+            (proj / "src/App.lean").write_text(
+                "namespace App\n"
+                "def answer : Nat := 42\n"
+                "end App\n",
+                encoding="utf-8",
+            )
+        return proj
+
+    def test_cli_check_exit_75_and_json_flock_heartbeat_vs_compiler_error(self):
+        xdg = self.td / "xdg"
+        locks = xdg / "lakeport/locks"
+        locks.mkdir(parents=True, exist_ok=True)
+        tmp = self.td / "tmp"
+        tmp.mkdir()
+        task_dir = self.td / "task"
+        task_dir.mkdir()
+        proj = self._make_project(self.td / "ok-proj", broken=False)
+        env = {
+            **os.environ,
+            "XDG_CACHE_HOME": str(xdg),
+            "TMPDIR": str(tmp),
+            "LAKEPORT_TASK_DIR": str(task_dir),
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "1",
+            "LAKEPORT_HEARTBEAT_MS": "120",
+        }
+
+        # Hold private pure-compile.lock -> CLI must emit flock heartbeat JSON and exit 75
+        with (locks / "pure-compile.lock").open("w") as lf:
+            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            p_blocked = subprocess.run(
+                [str(CLI_BIN), "check", str(proj), "--no-daemon", "--progress=json"],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+            fcntl.flock(lf, fcntl.LOCK_UN)
+        self.assertEqual(p_blocked.returncode, 75, f"expected 75, got {p_blocked.returncode}\nSTDERR:\n{p_blocked.stderr}")
+        events = [json.loads(ln) for ln in p_blocked.stderr.splitlines() if ln.strip()]
+        self.assertTrue(
+            any(ev.get("event") == "heartbeat" and ev.get("subprocess") == "flock" for ev in events),
+            f"missing flock heartbeat in NDJSON: {events}",
+        )
+        self.assertTrue(
+            any("blocked: compile lock timeout" in json.dumps(ev) for ev in events),
+            f"missing blocked: compile lock timeout diagnostic in NDJSON: {events}",
+        )
+
+        # Compiler failure under free private locks -> must exit 1 (distinct from 75)
+        broken_proj = self._make_project(self.td / "broken-proj", broken=True)
+        p_fail = subprocess.run(
+            [str(CLI_BIN), "check", str(broken_proj), "--no-daemon"],
+            env={**env, "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "10"},
+            capture_output=True, text=True, timeout=180,
+        )
+        self.assertEqual(p_fail.returncode, 1, f"expected compiler failure exit 1, got {p_fail.returncode}\nSTDERR:\n{p_fail.stderr}")
+        self.assertNotIn("blocked: compile lock timeout", p_fail.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

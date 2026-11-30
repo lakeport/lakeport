@@ -88,8 +88,10 @@ class AdmissionTests(unittest.TestCase):
                     run = subprocess.run(['bash', '-euc', function + '\nLOCK_DIR="$1"\n'
                                           'check_resources() { :; }\n'
                                           'with_compile_locks touch "$2"', '_', name, str(marker)],
+                                         env={**os.environ, 'LAKEPORT_COMPILE_LOCK_WAIT_SEC': '0'},
                                          timeout=5, capture_output=True, text=True)
                     self.assertEqual(run.returncode, 75, run.stderr)
+                    self.assertIn('blocked: compile lock timeout', run.stderr)
                     self.assertFalse(marker.exists())
             run = subprocess.run(['bash', '-euc', function + '\nLOCK_DIR="$1"\n'
                                   'check_resources() { :; }\n'

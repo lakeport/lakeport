@@ -44,6 +44,7 @@ end Diag
 
 inductive CliError where
   | buildFailed (diags : Array Diag) (phase : String)
+  | lockTimeout (msg : String)
   | toolError (msg : String)
   | projectError (msg : String)
   | lpcssError (msg : String)
@@ -57,6 +58,7 @@ def toString : CliError → String
   | .buildFailed diags phase =>
     let errs := diags.filter (·.severity == "error")
     s!"{phase} failed with {errs.size} error(s)"
+  | .lockTimeout msg => msg
   | .toolError msg => msg
   | .projectError msg => msg
   | .lpcssError msg => msg

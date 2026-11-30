@@ -1177,16 +1177,10 @@ def ensureLeanInputs : IO System.FilePath := do
     throw <| IO.userError s!"Runtime module directory does not exist: {oleanBase}"
   pure oleanBase
 
-private def stepCompileLean (st0 : PipelineState) : IO (Except CliError PipelineState) := do
-  -- Enforce proved worker budget and checked dependency-wave validation BEFORE acquiring
-  -- compile locks, pruning artifacts, or launching any Lean subprocess.
-  let (workerBudget, memHeadroomHintMiB) ← match ← resolveLeanWorkerBudget with
-    | .ok res => pure res
-    | .error e => return .error e
-  let waves ← match planAndValidateLeanWaves st0 with
-    | .ok ws => pure ws
-    | .error e => return .error e
-  Toolchain.withCompileLocks do
+private def stepCompileLeanLocked (st0 : PipelineState)
+    (workerBudget : LeanScheduler.WorkerBudgetDecision)
+    (memHeadroomHintMiB : Option Nat)
+    (waves : Array (Array String)) : IO (Except CliError PipelineState) := do
   let t0 ← Ffi.nowMs
   let mut st := st0
   let oleanBase ← if st.emitC then Toolchain.ensureInputs else ensureLeanInputs
@@ -1809,6 +1803,23 @@ private def stepCompileLean (st0 : PipelineState) : IO (Except CliError Pipeline
     ("seconds", jsonFloat secs)
   ]
   return .ok (setPhase st "lean" leanPhase)
+
+private def stepCompileLean (st0 : PipelineState) : IO (Except CliError PipelineState) := do
+  -- Enforce proved worker budget and checked dependency-wave validation BEFORE acquiring
+  -- compile locks, pruning artifacts, or launching any Lean subprocess.
+  let (workerBudget, memHeadroomHintMiB) ← match ← resolveLeanWorkerBudget with
+    | .ok res => pure res
+    | .error e => return .error e
+  let waves ← match planAndValidateLeanWaves st0 with
+    | .ok ws => pure ws
+    | .error e => return .error e
+  try
+    Toolchain.withCompileLocks do
+      stepCompileLeanLocked st0 workerBudget memHeadroomHintMiB waves
+  catch e =>
+    if Toolchain.isLockTimeoutError e then
+      return .error (.lockTimeout e.toString)
+    throw e
 
 def stepNatlit (st0 : PipelineState) (outDir : System.FilePath) : IO (Except CliError PipelineState) := do
   IO.FS.createDirAll outDir

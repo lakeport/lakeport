@@ -63,8 +63,15 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#include <sys/sysmacros.h>
+#elif defined(__APPLE__)
+#include <libproc.h>
+#endif
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <cpuid.h>
 #include <immintrin.h>
@@ -2484,6 +2491,476 @@ LEAN_EXPORT lean_obj_res lp_pid_alive(uint32_t pid, lean_obj_arg world) {
     return lean_io_result_mk_ok(lean_box(alive ? 1 : 0));
 }
 
+LEAN_EXPORT lean_obj_res lp_getpid(lean_obj_arg world) {
+    (void)world;
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)getpid()));
+}
+
+/* Returns 0 = verified dead (ESRCH), 1 = alive (kill == 0), 2 = unknown/EPERM. */
+LEAN_EXPORT lean_obj_res lp_pid_status(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) {
+        return lean_io_result_mk_ok(lean_box(0));
+    }
+    int r = kill((pid_t)pid, 0);
+    if (r == 0) return lean_io_result_mk_ok(lean_box(1));
+    if (errno == ESRCH) return lean_io_result_mk_ok(lean_box(0));
+    return lean_io_result_mk_ok(lean_box(2));
+}
+
+/* Returns "OK:<start_time>", "DEAD", or "UNKNOWN". Never treats permission errors as dead. */
+LEAN_EXPORT lean_obj_res lp_proc_start_time(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) return lean_io_result_mk_ok(lean_mk_string("DEAD"));
+#if defined(__linux__)
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%u/stat", (unsigned)pid);
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        if (errno == ENOENT || errno == ESRCH) {
+            return lean_io_result_mk_ok(lean_mk_string("DEAD"));
+        }
+        return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+    }
+    char buf[4096];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    char *rparen = strrchr(buf, ')');
+    if (!rparen || rparen[1] != ' ') {
+        return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+    }
+    /* Fields after ") ": field 3 is state (index 0); field 22 is starttime (index 19). */
+    const char *p = rparen + 2;
+    int field = 0;
+    const char *tok_start = NULL;
+    size_t tok_len = 0;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *s = p;
+        while (*p && *p != ' ' && *p != '\n' && *p != '\r') p++;
+        if (field == 19) {
+            tok_start = s;
+            tok_len = (size_t)(p - s);
+            break;
+        }
+        field++;
+    }
+    if (!tok_start || tok_len == 0 || tok_len > 64) {
+        return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+    }
+    char out[96];
+    snprintf(out, sizeof(out), "OK:%.*s", (int)tok_len, tok_start);
+    return lean_io_result_mk_ok(lean_mk_string(out));
+#elif defined(__APPLE__)
+    struct proc_bsdinfo bi;
+    int ret = proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &bi, (int)sizeof(bi));
+    if (ret <= 0) {
+        if (errno == ESRCH) return lean_io_result_mk_ok(lean_mk_string("DEAD"));
+        return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+    }
+    char out[96];
+    snprintf(out, sizeof(out), "OK:%llu.%llu",
+             (unsigned long long)bi.pbi_start_tvsec,
+             (unsigned long long)bi.pbi_start_tvusec);
+    return lean_io_result_mk_ok(lean_mk_string(out));
+#else
+    return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_proc_cmdline(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) return lean_io_result_mk_ok(lean_mk_string(""));
+#if defined(__linux__)
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%u/cmdline", (unsigned)pid);
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return lean_io_result_mk_ok(lean_mk_string(""));
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    if (n == 0) return lean_io_result_mk_ok(lean_mk_string(""));
+    while (n > 0 && buf[n - 1] == '\0') n--;
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] == '\0' || buf[i] == '\n' || buf[i] == '\r') buf[i] = ' ';
+    }
+    buf[n] = '\0';
+    return lean_io_result_mk_ok(lean_mk_string(buf));
+#else
+    return lean_io_result_mk_ok(lean_mk_string(""));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_flock_holder_info(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(path_obj)) return lean_io_result_mk_ok(lean_mk_string(""));
+#if defined(__linux__)
+    const char *path = lean_string_cstr(path_obj);
+    struct stat st;
+    if (stat(path, &st) != 0) return lean_io_result_mk_ok(lean_mk_string(""));
+    char target_key[96];
+    snprintf(target_key, sizeof(target_key), "%02x:%02x:%llu",
+             (unsigned)major(st.st_dev), (unsigned)minor(st.st_dev),
+             (unsigned long long)st.st_ino);
+    FILE *fp = fopen("/proc/locks", "rb");
+    if (!fp) return lean_io_result_mk_ok(lean_mk_string(""));
+    char line[512];
+    unsigned long holder_pid = 0;
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        if (!strstr(line, "FLOCK")) continue;
+        if (!strstr(line, target_key)) continue;
+        /* Format: "1: FLOCK  ADVISORY  WRITE <pid> <maj>:<min>:<ino> 0 EOF" */
+        char *p = line;
+        int col = 0;
+        while (*p) {
+            while (*p == ' ' || *p == '\t') p++;
+            if (!*p) break;
+            char *s = p;
+            while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
+            if (col == 4) {
+                holder_pid = strtoul(s, NULL, 10);
+                break;
+            }
+            col++;
+        }
+        if (holder_pid > 0) break;
+    }
+    fclose(fp);
+    if (holder_pid == 0) return lean_io_result_mk_ok(lean_mk_string(""));
+    char cmd_path[64];
+    snprintf(cmd_path, sizeof(cmd_path), "/proc/%lu/cmdline", holder_pid);
+    char cmd[384];
+    cmd[0] = '\0';
+    FILE *cfp = fopen(cmd_path, "rb");
+    if (cfp) {
+        size_t n = fread(cmd, 1, sizeof(cmd) - 1, cfp);
+        fclose(cfp);
+        while (n > 0 && cmd[n - 1] == '\0') n--;
+        for (size_t i = 0; i < n; i++) {
+            if (cmd[i] == '\0' || cmd[i] == '\n' || cmd[i] == '\r') cmd[i] = ' ';
+        }
+        cmd[n] = '\0';
+    }
+    char out[448];
+    if (cmd[0] != '\0') {
+        snprintf(out, sizeof(out), "%lu %s", holder_pid, cmd);
+    } else {
+        snprintf(out, sizeof(out), "%lu", holder_pid);
+    }
+    return lean_io_result_mk_ok(lean_mk_string(out));
+#else
+    (void)path_obj;
+    return lean_io_result_mk_ok(lean_mk_string(""));
+#endif
+}
+
+LEAN_EXPORT lean_obj_res lp_dev_stop_requested(lean_obj_arg world) {
+    (void)world;
+    return lean_io_result_mk_ok(lean_box(g_lp_stop_server != 0 ? 1 : 0));
+}
+
+/* Process-group-isolated single-deadline flock holder for pollable wait + orphan-free cancellation. */
+typedef struct {
+    bool in_use;
+    pid_t pid;
+    int stdin_fd;
+    int stdout_fd;
+    char out_buf[256];
+    size_t out_len;
+    bool reaped;
+    int exit_status;
+} lp_lock_holder_slot;
+
+#define LP_LOCK_HOLDER_MAX 64
+static pthread_mutex_t g_lock_holders_mu = PTHREAD_MUTEX_INITIALIZER;
+static lp_lock_holder_slot g_lock_holders[LP_LOCK_HOLDER_MAX];
+
+static const char *LP_FLOCK_HOLDER_SH =
+    "trap 'kill 0 2>/dev/null || true; exit 143' INT TERM\n"
+    "FLOCK=\"$1\"; TIMEOUT=\"$2\"; L0=\"$3\"; L1=\"$4\"; WAIT_S=\"$5\"; HOLD_S=\"$6\"\n"
+    "START=\"$(date +%s)\"\n"
+    "DEADLINE=$((START + WAIT_S))\n"
+    "exec 9>\"$L0\" || exit 1\n"
+    "rc=0\n"
+    "if [ \"$WAIT_S\" -le 0 ]; then\n"
+    "  \"$FLOCK\" -n -E 75 9 || rc=$?\n"
+    "else\n"
+    "  \"$FLOCK\" -w \"$WAIT_S\" -E 75 9 || rc=$?\n"
+    "fi\n"
+    "if [ \"$rc\" -ne 0 ]; then\n"
+    "  exec 9>&-\n"
+    "  exit \"$rc\"\n"
+    "fi\n"
+    "NOW=\"$(date +%s)\"\n"
+    "REM=$((DEADLINE - NOW))\n"
+    "exec 8>\"$L1\" || { exec 9>&-; exit 1; }\n"
+    "rc=0\n"
+    "if [ \"$REM\" -le 0 ]; then\n"
+    "  \"$FLOCK\" -n -E 75 8 || rc=$?\n"
+    "else\n"
+    "  \"$FLOCK\" -w \"$REM\" -E 75 8 || rc=$?\n"
+    "fi\n"
+    "if [ \"$rc\" -ne 0 ]; then\n"
+    "  exec 8>&-\n"
+    "  exec 9>&-\n"
+    "  exit \"$rc\"\n"
+    "fi\n"
+    "printf 'LAKEPORT_LOCKS_HELD\\n'\n"
+    "exec \"$TIMEOUT\" \"$HOLD_S\" /bin/sh -c 'read _lakeport_release || true'\n";
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_spawn(
+    b_lean_obj_arg flock_obj, b_lean_obj_arg timeout_obj,
+    b_lean_obj_arg lock0_obj, b_lean_obj_arg lock1_obj,
+    uint32_t wait_sec, uint32_t hold_sec, lean_obj_arg world) {
+    (void)world;
+    if (text_has_nul(flock_obj) || text_has_nul(timeout_obj) ||
+        text_has_nul(lock0_obj) || text_has_nul(lock1_obj)) {
+        return mk_io_err("lp_lock_holder_spawn: embedded NUL in argument");
+    }
+    const char *flock_bin = lean_string_cstr(flock_obj);
+    const char *timeout_bin = lean_string_cstr(timeout_obj);
+    const char *lock0 = lean_string_cstr(lock0_obj);
+    const char *lock1 = lean_string_cstr(lock1_obj);
+
+    int in_pipe[2] = {-1, -1};
+    int out_pipe[2] = {-1, -1};
+    if (pipe(in_pipe) != 0) return mk_io_err_fmt("lp_lock_holder_spawn pipe(in)", strerror(errno));
+    if (pipe(out_pipe) != 0) {
+        close(in_pipe[0]); close(in_pipe[1]);
+        return mk_io_err_fmt("lp_lock_holder_spawn pipe(out)", strerror(errno));
+    }
+    fcntl(in_pipe[1], F_SETFD, FD_CLOEXEC);
+    fcntl(out_pipe[0], F_SETFD, FD_CLOEXEC);
+    int fl = fcntl(out_pipe[0], F_GETFL, 0);
+    if (fl >= 0) fcntl(out_pipe[0], F_SETFL, fl | O_NONBLOCK);
+
+    char wait_buf[32], hold_buf[32];
+    snprintf(wait_buf, sizeof(wait_buf), "%u", (unsigned)wait_sec);
+    snprintf(hold_buf, sizeof(hold_buf), "%u", (unsigned)hold_sec);
+
+    pid_t parent_pid = getpid();
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        close(in_pipe[0]); close(in_pipe[1]);
+        close(out_pipe[0]); close(out_pipe[1]);
+        return mk_io_err_fmt("lp_lock_holder_spawn fork", strerror(e));
+    }
+    if (pid == 0) {
+        (void)setsid();
+#if defined(__linux__)
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent_pid) _exit(143);
+#endif
+        (void)dup2(in_pipe[0], STDIN_FILENO);
+        (void)dup2(out_pipe[1], STDOUT_FILENO);
+        close(in_pipe[0]); close(in_pipe[1]);
+        close(out_pipe[0]); close(out_pipe[1]);
+        execl("/bin/sh", "sh", "-c", LP_FLOCK_HOLDER_SH, "_",
+              flock_bin, timeout_bin, lock0, lock1, wait_buf, hold_buf, (char *)NULL);
+        _exit(127);
+    }
+    close(in_pipe[0]);
+    close(out_pipe[1]);
+
+    pthread_mutex_lock(&g_lock_holders_mu);
+    int slot_idx = -1;
+    for (int i = 0; i < LP_LOCK_HOLDER_MAX; i++) {
+        if (!g_lock_holders[i].in_use) {
+            slot_idx = i;
+            g_lock_holders[i].in_use = true;
+            g_lock_holders[i].pid = pid;
+            g_lock_holders[i].stdin_fd = in_pipe[1];
+            g_lock_holders[i].stdout_fd = out_pipe[0];
+            g_lock_holders[i].out_len = 0;
+            g_lock_holders[i].out_buf[0] = '\0';
+            g_lock_holders[i].reaped = false;
+            g_lock_holders[i].exit_status = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_lock_holders_mu);
+    if (slot_idx < 0) {
+        (void)kill(-pid, SIGKILL);
+        int st = 0;
+        (void)waitpid(pid, &st, 0);
+        close(in_pipe[1]);
+        close(out_pipe[0]);
+        return mk_io_err("lp_lock_holder_spawn: too many concurrent lock holders");
+    }
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(slot_idx + 1)));
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_pid(uint64_t handle, lean_obj_arg world) {
+    (void)world;
+    uint32_t out_pid = 0;
+    pthread_mutex_lock(&g_lock_holders_mu);
+    if (handle >= 1 && handle <= LP_LOCK_HOLDER_MAX) {
+        lp_lock_holder_slot *s = &g_lock_holders[handle - 1];
+        if (s->in_use) out_pid = (uint32_t)s->pid;
+    }
+    pthread_mutex_unlock(&g_lock_holders_mu);
+    return lean_io_result_mk_ok(lean_box_uint32(out_pid));
+}
+
+/* Returns: 0 = still waiting, 1 = LAKEPORT_LOCKS_HELD, 2 = timed out (exit 75), 3 = helper failed. */
+LEAN_EXPORT lean_obj_res lp_lock_holder_poll(uint64_t handle, uint32_t poll_ms, lean_obj_arg world) {
+    (void)world;
+    int stdout_fd = -1;
+    pid_t pid = -1;
+    pthread_mutex_lock(&g_lock_holders_mu);
+    if (handle < 1 || handle > LP_LOCK_HOLDER_MAX || !g_lock_holders[handle - 1].in_use) {
+        pthread_mutex_unlock(&g_lock_holders_mu);
+        return lean_io_result_mk_ok(lean_box(3));
+    }
+    stdout_fd = g_lock_holders[handle - 1].stdout_fd;
+    pid = g_lock_holders[handle - 1].pid;
+    pthread_mutex_unlock(&g_lock_holders_mu);
+
+    if (stdout_fd >= 0 && poll_ms > 0) {
+        struct pollfd pfd;
+        pfd.fd = stdout_fd;
+        pfd.events = POLLIN | POLLHUP | POLLERR;
+        pfd.revents = 0;
+        (void)poll(&pfd, 1, (int)poll_ms);
+    }
+
+    pthread_mutex_lock(&g_lock_holders_mu);
+    if (handle < 1 || handle > LP_LOCK_HOLDER_MAX || !g_lock_holders[handle - 1].in_use) {
+        pthread_mutex_unlock(&g_lock_holders_mu);
+        return lean_io_result_mk_ok(lean_box(3));
+    }
+    lp_lock_holder_slot *s = &g_lock_holders[handle - 1];
+    bool saw_eof = false;
+    if (s->stdout_fd >= 0) {
+        for (;;) {
+            if (s->out_len + 1 >= sizeof(s->out_buf)) break;
+            ssize_t r = read(s->stdout_fd, s->out_buf + s->out_len, sizeof(s->out_buf) - 1 - s->out_len);
+            if (r > 0) {
+                s->out_len += (size_t)r;
+                s->out_buf[s->out_len] = '\0';
+            } else {
+                if (r == 0) saw_eof = true;
+                break;
+            }
+        }
+    }
+    if (strstr(s->out_buf, "LAKEPORT_LOCKS_HELD") != NULL) {
+        pthread_mutex_unlock(&g_lock_holders_mu);
+        return lean_io_result_mk_ok(lean_box(1));
+    }
+    if (!s->reaped && pid > 0) {
+        int st = 0;
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) {
+            s->reaped = true;
+            s->exit_status = st;
+        } else if (saw_eof && w == 0) {
+            pthread_mutex_unlock(&g_lock_holders_mu);
+            struct timespec ts = {0, 5000000L}; /* 5ms */
+            nanosleep(&ts, NULL);
+            pthread_mutex_lock(&g_lock_holders_mu);
+            if (handle >= 1 && handle <= LP_LOCK_HOLDER_MAX && g_lock_holders[handle - 1].in_use) {
+                s = &g_lock_holders[handle - 1];
+                if (!s->reaped) {
+                    w = waitpid(pid, &st, WNOHANG);
+                    if (w == pid) {
+                        s->reaped = true;
+                        s->exit_status = st;
+                    }
+                }
+            }
+        }
+    }
+    if (s->reaped) {
+        int rc = WIFEXITED(s->exit_status) ? WEXITSTATUS(s->exit_status) : 1;
+        pthread_mutex_unlock(&g_lock_holders_mu);
+        return lean_io_result_mk_ok(lean_box(rc == 75 ? 2 : 3));
+    }
+    pthread_mutex_unlock(&g_lock_holders_mu);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+static void lp_lock_holder_cleanup_impl(uint64_t handle, bool graceful) {
+    pid_t pid = -1;
+    int stdin_fd = -1;
+    int stdout_fd = -1;
+    bool reaped = false;
+    pthread_mutex_lock(&g_lock_holders_mu);
+    if (handle < 1 || handle > LP_LOCK_HOLDER_MAX || !g_lock_holders[handle - 1].in_use) {
+        pthread_mutex_unlock(&g_lock_holders_mu);
+        return;
+    }
+    lp_lock_holder_slot *s = &g_lock_holders[handle - 1];
+    pid = s->pid;
+    stdin_fd = s->stdin_fd;
+    stdout_fd = s->stdout_fd;
+    reaped = s->reaped;
+    s->in_use = false;
+    s->pid = -1;
+    s->stdin_fd = -1;
+    s->stdout_fd = -1;
+    s->reaped = true;
+    pthread_mutex_unlock(&g_lock_holders_mu);
+
+    if (graceful && stdin_fd >= 0) {
+        const char msg[] = "release\n";
+        (void)write(stdin_fd, msg, sizeof(msg) - 1);
+    }
+    if (stdin_fd >= 0) close(stdin_fd);
+    if (stdout_fd >= 0) close(stdout_fd);
+
+    if (!reaped && pid > 0) {
+        int st = 0;
+        if (graceful) {
+            for (int i = 0; i < 200; i++) {
+                pid_t w = waitpid(pid, &st, WNOHANG);
+                if (w == pid || (w < 0 && errno == ECHILD)) {
+                    reaped = true;
+                    break;
+                }
+                struct timespec ts = {0, 10000000L}; /* 10ms */
+                nanosleep(&ts, NULL);
+            }
+        }
+        if (!reaped) {
+            (void)kill(-pid, SIGTERM);
+            for (int i = 0; i < 10; i++) {
+                pid_t w = waitpid(pid, &st, WNOHANG);
+                if (w == pid || (w < 0 && errno == ECHILD)) {
+                    reaped = true;
+                    break;
+                }
+                struct timespec ts = {0, 10000000L}; /* 10ms */
+                nanosleep(&ts, NULL);
+            }
+        }
+        if (!reaped) {
+            (void)kill(-pid, SIGKILL);
+            for (;;) {
+                pid_t w = waitpid(pid, &st, 0);
+                if (w == pid || (w < 0 && errno != EINTR)) break;
+            }
+        }
+        /* Ensure no lingering member of the process group survives. */
+        (void)kill(-pid, SIGKILL);
+    }
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_release(uint64_t handle, lean_obj_arg world) {
+    (void)world;
+    lp_lock_holder_cleanup_impl(handle, true);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_kill(uint64_t handle, lean_obj_arg world) {
+    (void)world;
+    lp_lock_holder_cleanup_impl(handle, false);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
 LEAN_EXPORT lean_obj_res lp_http_request_raw(b_lean_obj_arg host_obj, uint32_t port,
                                              b_lean_obj_arg method_obj, b_lean_obj_arg path_obj,
                                              b_lean_obj_arg extra_hdrs_obj, b_lean_obj_arg body_obj,
@@ -2776,6 +3253,95 @@ LEAN_EXPORT lean_obj_res lp_pid_alive(uint32_t pid, lean_obj_arg world) {
     bool alive = GetExitCodeProcess(h, &code) && (code == STILL_ACTIVE);
     CloseHandle(h);
     return lean_io_result_mk_ok(lean_box(alive ? 1 : 0));
+}
+
+LEAN_EXPORT lean_obj_res lp_getpid(lean_obj_arg world) {
+    (void)world;
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)GetCurrentProcessId()));
+}
+
+LEAN_EXPORT lean_obj_res lp_pid_status(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) return lean_io_result_mk_ok(lean_box(0));
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!h) {
+        DWORD err = GetLastError();
+        if (err == ERROR_INVALID_PARAMETER) return lean_io_result_mk_ok(lean_box(0));
+        return lean_io_result_mk_ok(lean_box(2));
+    }
+    DWORD code = 0;
+    uint8_t status = (GetExitCodeProcess(h, &code) && code == STILL_ACTIVE) ? 1 : 0;
+    CloseHandle(h);
+    return lean_io_result_mk_ok(lean_box(status));
+}
+
+LEAN_EXPORT lean_obj_res lp_proc_start_time(uint32_t pid, lean_obj_arg world) {
+    (void)world;
+    if (pid == 0) return lean_io_result_mk_ok(lean_mk_string("DEAD"));
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!h) {
+        if (GetLastError() == ERROR_INVALID_PARAMETER) return lean_io_result_mk_ok(lean_mk_string("DEAD"));
+        return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+    }
+    FILETIME ct, et, kt, ut;
+    DWORD code = 0;
+    if (!GetExitCodeProcess(h, &code) || code != STILL_ACTIVE) {
+        CloseHandle(h);
+        return lean_io_result_mk_ok(lean_mk_string("DEAD"));
+    }
+    if (!GetProcessTimes(h, &ct, &et, &kt, &ut)) {
+        CloseHandle(h);
+        return lean_io_result_mk_ok(lean_mk_string("UNKNOWN"));
+    }
+    CloseHandle(h);
+    uint64_t ticks = ((uint64_t)ct.dwHighDateTime << 32) | (uint64_t)ct.dwLowDateTime;
+    char out[96];
+    snprintf(out, sizeof(out), "OK:%llu", (unsigned long long)ticks);
+    return lean_io_result_mk_ok(lean_mk_string(out));
+}
+
+LEAN_EXPORT lean_obj_res lp_proc_cmdline(uint32_t pid, lean_obj_arg world) {
+    (void)pid; (void)world;
+    return lean_io_result_mk_ok(lean_mk_string(""));
+}
+
+LEAN_EXPORT lean_obj_res lp_flock_holder_info(b_lean_obj_arg path_obj, lean_obj_arg world) {
+    (void)path_obj; (void)world;
+    return lean_io_result_mk_ok(lean_mk_string(""));
+}
+
+LEAN_EXPORT lean_obj_res lp_dev_stop_requested(lean_obj_arg world) {
+    (void)world;
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_spawn(
+    b_lean_obj_arg flock_obj, b_lean_obj_arg timeout_obj,
+    b_lean_obj_arg lock0_obj, b_lean_obj_arg lock1_obj,
+    uint32_t wait_sec, uint32_t hold_sec, lean_obj_arg world) {
+    (void)flock_obj; (void)timeout_obj; (void)lock0_obj; (void)lock1_obj;
+    (void)wait_sec; (void)hold_sec; (void)world;
+    return mk_io_err("lp_lock_holder_spawn: flock holder unsupported on Windows (use lockdir)");
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_pid(uint64_t handle, lean_obj_arg world) {
+    (void)handle; (void)world;
+    return lean_io_result_mk_ok(lean_box_uint32(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_poll(uint64_t handle, uint32_t poll_ms, lean_obj_arg world) {
+    (void)handle; (void)poll_ms; (void)world;
+    return lean_io_result_mk_ok(lean_box(3));
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_release(uint64_t handle, lean_obj_arg world) {
+    (void)handle; (void)world;
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res lp_lock_holder_kill(uint64_t handle, lean_obj_arg world) {
+    (void)handle; (void)world;
+    return lean_io_result_mk_ok(lean_box(0));
 }
 
 LEAN_EXPORT lean_obj_res lp_hmr_dev_serve(b_lean_obj_arg root_dir_obj, b_lean_obj_arg host_obj,
