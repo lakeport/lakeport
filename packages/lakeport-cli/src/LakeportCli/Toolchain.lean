@@ -995,7 +995,7 @@ def withCompileLockdirsUsing {α : Type} (lockPaths : Array String)
   let releaseAll : IO Unit := do
     let retained ← if regHandle != 0 then Ffi.lockdirHoldIsRetained regHandle else pure false
     if retained then
-      IO.eprintln s!"lakeport: retaining compile lockdirs ({ld0}, {ld1}) after undrained compiler process group"
+      IO.eprintln s!"lakeport: retaining compile lockdirs ({ld0}, {ld1}) after undrained compiler process group; other builds stay blocked until this lakeport process exits. To recover: check for leftover compiler processes (e.g. emcc, clang, wasm-ld, lean), let them finish or stop them, then restart this command. Restarting alone does not prove the leftover writers have finished."
     else
       if regHandle != 0 then
         try Ffi.lockdirHoldUnregister regHandle catch _ => pure ()
@@ -1382,7 +1382,7 @@ def withCompileLocksUsing {α : Type} (lockPaths : Array String)
     let releaseFlock : IO Unit := do
       let retained ← Ffi.flockHoldIsRetained handle
       if retained then
-        IO.eprintln s!"lakeport: retaining compile flock FDs ({lockPaths[0]!}, {lockPaths[1]!}) after undrained compiler process group"
+        IO.eprintln s!"lakeport: retaining compile flock FDs ({lockPaths[0]!}, {lockPaths[1]!}) after undrained compiler process group; other builds stay blocked until this lakeport process exits. To recover: check for leftover compiler processes (e.g. emcc, clang, wasm-ld, lean), let them finish or stop them, then restart this command. Restarting alone does not prove the leftover writers have finished."
       else
         closePair
     try
