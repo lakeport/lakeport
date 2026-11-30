@@ -661,7 +661,6 @@ PY
   if [ "$_t" = "linux" ] && command -v xvfb-run >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1 \
       && [ -x /usr/libexec/at-spi-bus-launcher ] \
       && python3 -c "import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi" >/dev/null 2>&1; then
-    record_cell "linux" "testid" "unsupported" "0.000" "AT-SPI accessible-id" "" "$_art" "GTK 4.14 exposes no AT-SPI accessible-id (data-testid unsupported on Linux); probe asserts visible accessible names"
     _cmd="dbus-run-session -- xvfb-run -a (at-spi-bus-launcher; $_art; linux-atspi-probe.py probe <visible names>)"
     set +e
     # shellcheck disable=SC2086
@@ -683,6 +682,9 @@ PY
     else
       record_cell "linux" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_art" "AT-SPI probe: ${_line:-no result (exit $_rc)}"
     fi
+    # Recorded after the probe: record_cell reuses the shared _log/_art globals.
+    _probe_art="$_art"
+    record_cell "linux" "testid" "unsupported" "0.000" "AT-SPI accessible-id" "" "$_probe_art" "GTK 4.14 exposes no AT-SPI accessible-id (data-testid unsupported on Linux); probe asserts visible accessible names"
     return 0
   fi
 
