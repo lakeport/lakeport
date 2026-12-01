@@ -140,9 +140,13 @@ if ($env:LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC) {
 
 function Get-LpProcStartTicks([int]$ProcId) {
   try {
-    $p = Get-Process -Id $ProcId -ErrorAction Stop
+    # GetProcessById throws ArgumentException for a PID that is not running. `Get-Process -Id`
+    # throws ProcessCommandException instead on PS 5.1 and 7.x, which made dead owners look UNKNOWN.
+    $p = [System.Diagnostics.Process]::GetProcessById($ProcId)
     return "OK:$($p.StartTime.ToFileTimeUtc())"
   } catch [System.ArgumentException] {
+    return "DEAD"
+  } catch [Microsoft.PowerShell.Commands.ProcessCommandException] {
     return "DEAD"
   } catch {
     return "UNKNOWN"
