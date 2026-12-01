@@ -776,10 +776,72 @@ def readLockdirOwner? (ownerFile : System.FilePath) : IO (Option LockdirOwner) :
 private def formatHolderDesc (pid : UInt32) (cmd : String) : String :=
   if cmd.isEmpty then s!"{pid}" else s!"{pid} {cmd}"
 
+/-- Canonical start-time identity format. A start-time mismatch indicates PID reuse ONLY when
+    both the recorded and probed values share the same known canonical kind (`digits`, `secUsec`,
+    or `lstart`). Mixed kinds or fallback strings (`mono-`, `ticks-`, `UNKNOWN`) mean unknown. -/
+inductive StartTimeKind where
+  | digits
+  | secUsec
+  | lstart
+  | unknown
+  deriving Repr, BEq, DecidableEq
+
+private def isAsciiAlpha (c : Char) : Bool :=
+  (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+
+private def isAsciiDigit (c : Char) : Bool :=
+  c >= '0' && c <= '9'
+
+def normalizeStartTimeWs (s : String) : String :=
+  let parts := (s.replace "\t" " ").splitOn " " |>.filter (!·.isEmpty)
+  " ".intercalate parts
+
+private def isLstartTokenFormat (norm : String) : Bool :=
+  match norm.splitOn " " with
+  | [dow, mon, day, hms, year] =>
+    dow.length == 3 && dow.all isAsciiAlpha &&
+    mon.length == 3 && mon.all isAsciiAlpha &&
+    (day.length == 1 || day.length == 2) && day.all isAsciiDigit &&
+    year.length == 4 && year.all isAsciiDigit &&
+    (match hms.splitOn ":" with
+     | [hh, mm, ss] =>
+       hh.length == 2 && hh.all isAsciiDigit &&
+       mm.length == 2 && mm.all isAsciiDigit &&
+       ss.length == 2 && ss.all isAsciiDigit
+     | _ => false)
+  | _ => false
+
+def classifyStartTime (s : String) : StartTimeKind :=
+  let norm := normalizeStartTimeWs s
+  if norm.isEmpty then
+    .unknown
+  else if norm.all isAsciiDigit then
+    .digits
+  else
+    match norm.splitOn "." with
+    | [a, b] =>
+      if !a.isEmpty && !b.isEmpty && a.all isAsciiDigit && b.all isAsciiDigit then
+        .secUsec
+      else if isLstartTokenFormat norm then
+        .lstart
+      else
+        .unknown
+    | _ =>
+      if isLstartTokenFormat norm then .lstart else .unknown
+
+/-- Returns `true` ONLY when `recorded` and `probed` share the same known canonical kind and differ. -/
+def startTimeIndicatesReuse (recorded probed : String) : Bool :=
+  let rNorm := normalizeStartTimeWs recorded
+  let pNorm := normalizeStartTimeWs probed
+  let kr := classifyStartTime rNorm
+  let kp := classifyStartTime pNorm
+  kr != .unknown && kr == kp && rNorm != pNorm
+
 /-- Returns `true` ONLY when `owner.pid` is verified dead (ESRCH) or its process start time
-    was successfully probed and differs from `owner.startTime`, **AND** every recorded compiler
-    process group in `owner.pgids` is verified empty (`kill(-pgid, 0) == ESRCH`). Never returns
-    `true` on permission errors, failed probes, live matching owners, or surviving compiler groups. -/
+    was successfully probed with the same canonical kind and differs from `owner.startTime`,
+    **AND** every recorded compiler process group in `owner.pgids` is verified empty
+    (`kill(-pgid, 0) == ESRCH`). Never returns `true` on permission errors, failed probes,
+    mismatched/unknown start-time formats, live matching owners, or surviving compiler groups. -/
 def isLockdirOwnerVerifiedDead (owner : LockdirOwner) : IO Bool := do
   -- First verify every recorded compiler process group is empty (`ESRCH`).
   for pg in owner.pgids do
@@ -797,8 +859,7 @@ def isLockdirOwnerVerifiedDead (owner : LockdirOwner) : IO Bool := do
     return st2 == 0
   if probe.startsWith "OK:" then
     let curStart := strDrop probe 3
-    if curStart.isEmpty then return false
-    return curStart != owner.startTime
+    return startTimeIndicatesReuse owner.startTime curStart
   return false
 
 /-- Atomically remove `lockdir` ONLY IF its `owner` file currently carries `expectedToken`.
@@ -1016,16 +1077,136 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "L0=\"$1\"; L1=\"$2\"; WAIT_DEF=\"$3\"; EXEC_T=\"$4\"; shift 4",
   "WAIT_S=\"${LAKEPORT_COMPILE_LOCK_WAIT_SEC:-$WAIT_DEF}\"",
   "REPORT_S=\"${LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC:-10}\"",
-  "lp_now_ms() {",
-  "  if command -v python3 >/dev/null 2>&1; then",
-  "    python3 -c 'import time; print(int(time.monotonic() * 1000))'",
-  "  else",
-  "    printf '%s000\\n' \"$(date +%s)\"",
+  "lp_uname_s() {",
+  "  if [ -n \"${LAKEPORT_TEST_UNAME_S:-}\" ]; then printf '%s\\n' \"$LAKEPORT_TEST_UNAME_S\"; else uname -s 2>/dev/null || true; fi",
+  "}",
+  "lp_is_msys() {",
+  "  case \"$(lp_uname_s)\" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac",
+  "}",
+  "LP_PY_INIT=0; LP_PY_BIN=\"\"; LP_PY_ARG=\"\"",
+  "lp_init_python() {",
+  "  if [ \"${LP_PY_INIT:-0}\" -eq 1 ]; then [ -n \"${LP_PY_BIN:-}\" ]; return $?; fi",
+  "  LP_PY_INIT=1; LP_PY_BIN=\"\"; LP_PY_ARG=\"\"",
+  "  for _py_name in python3 python py; do",
+  "    _py_cand=\"$(command -v \"$_py_name\" 2>/dev/null || true)\"",
+  "    if [ -n \"$_py_cand\" ]; then",
+  "      case \"$_py_cand\" in *WindowsApps*|*windowsapps*|*WINDOWSAPPS*) _py_cand=\"\" ;; esac",
+  "    fi",
+  "    if [ -n \"$_py_cand\" ]; then",
+  "      if [ \"$_py_name\" = \"py\" ]; then",
+  "        if \"$_py_cand\" -3 -c 'import sys' >/dev/null 2>&1; then LP_PY_BIN=\"$_py_cand\"; LP_PY_ARG=\"-3\"; return 0; fi",
+  "      else",
+  "        if \"$_py_cand\" -c 'import sys' >/dev/null 2>&1; then LP_PY_BIN=\"$_py_cand\"; LP_PY_ARG=\"\"; return 0; fi",
+  "      fi",
+  "    fi",
+  "    _py_old_ifs=\"$IFS\"; IFS=:",
+  "    for _py_dir in $PATH; do",
+  "      IFS=\"$_py_old_ifs\"",
+  "      [ -n \"$_py_dir\" ] || _py_dir=\".\"",
+  "      case \"$_py_dir\" in *WindowsApps*|*windowsapps*|*WINDOWSAPPS*) continue ;; esac",
+  "      for _py_ext in \"\" \".exe\"; do",
+  "        _py_cand=\"${_py_dir%/}/${_py_name}${_py_ext}\"",
+  "        [ -f \"$_py_cand\" ] && [ -x \"$_py_cand\" ] || continue",
+  "        if [ \"$_py_name\" = \"py\" ]; then",
+  "          if \"$_py_cand\" -3 -c 'import sys' >/dev/null 2>&1; then LP_PY_BIN=\"$_py_cand\"; LP_PY_ARG=\"-3\"; return 0; fi",
+  "        else",
+  "          if \"$_py_cand\" -c 'import sys' >/dev/null 2>&1; then LP_PY_BIN=\"$_py_cand\"; LP_PY_ARG=\"\"; return 0; fi",
+  "        fi",
+  "      done",
+  "    done",
+  "    IFS=\"$_py_old_ifs\"",
+  "  done",
+  "  return 1",
+  "}",
+  "lp_run_py() {",
+  "  lp_init_python || return 127",
+  "  if [ -n \"${LP_PY_ARG:-}\" ]; then \"$LP_PY_BIN\" \"$LP_PY_ARG\" \"$@\"; else \"$LP_PY_BIN\" \"$@\"; fi",
+  "}",
+  "lp_find_powershell() {",
+  "  for _ps_cand in pwsh powershell.exe powershell; do",
+  "    _ps_found=\"$(command -v \"$_ps_cand\" 2>/dev/null || true)\"",
+  "    if [ -n \"$_ps_found\" ]; then printf '%s\\n' \"$_ps_found\"; return 0; fi",
+  "  done",
+  "  return 1",
+  "}",
+  "lp_msys_win32_probe() {",
+  "  _mw_pid=\"$1\"",
+  "  case \"$_mw_pid\" in ''|*[!0-9]*) printf 'UNKNOWN\\n'; return 0 ;; esac",
+  "  [ \"$_mw_pid\" -gt 0 ] || { printf 'UNKNOWN\\n'; return 0; }",
+  "  if lp_init_python; then",
+  "    if _mw_raw=\"$(lp_run_py - \"$_mw_pid\" <<'PYW32' 2>/dev/null",
+  "import ctypes, json, os, sys",
+  "pid = int(sys.argv[1])",
+  "if os.name == 'nt':",
+  "    class FILETIME(ctypes.Structure):",
+  "        _fields_ = [('dwLowDateTime', ctypes.c_uint32), ('dwHighDateTime', ctypes.c_uint32)]",
+  "    k32 = ctypes.WinDLL('kernel32', use_last_error=True)",
+  "    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]",
+  "    k32.OpenProcess.restype = ctypes.c_void_p",
+  "    k32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]",
+  "    k32.GetExitCodeProcess.restype = ctypes.c_int",
+  "    k32.GetProcessTimes.argtypes = [ctypes.c_void_p, ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME)]",
+  "    k32.GetProcessTimes.restype = ctypes.c_int",
+  "    k32.CloseHandle.argtypes = [ctypes.c_void_p]",
+  "    k32.CloseHandle.restype = ctypes.c_int",
+  "    h = k32.OpenProcess(0x1000, 0, pid)",
+  "    if not h: print('DEAD' if ctypes.get_last_error() == 87 else 'UNKNOWN'); sys.exit(0)",
+  "    try:",
+  "        code = ctypes.c_uint32(0)",
+  "        if not k32.GetExitCodeProcess(h, ctypes.byref(code)): print('UNKNOWN'); sys.exit(0)",
+  "        if code.value != 259: print('DEAD'); sys.exit(0)",
+  "        ct, et, kt, ut = FILETIME(), FILETIME(), FILETIME(), FILETIME()",
+  "        if k32.GetProcessTimes(h, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):",
+  "            ticks = (ct.dwHighDateTime << 32) | ct.dwLowDateTime",
+  "            if ticks > 0: print(f'ALIVE:{ticks}'); sys.exit(0)",
+  "        print('ALIVE:UNKNOWN'); sys.exit(0)",
+  "    finally:",
+  "        k32.CloseHandle(h)",
+  "test_map = os.environ.get('LAKEPORT_TEST_WIN32_PROBE_JSON', '')",
+  "if test_map:",
+  "    data = json.loads(test_map)",
+  "    print(data.get(str(pid), data.get('*', 'UNKNOWN'))); sys.exit(0)",
+  "sys.exit(2)",
+  "PYW32",
+  ")\"; then",
+  "      _mw_out=\"$(printf '%s\\n' \"$_mw_raw\" | tr -d '\\r' | head -n 1)\"",
+  "      case \"$_mw_out\" in DEAD|ALIVE:*|UNKNOWN) printf '%s\\n' \"$_mw_out\"; return 0 ;; esac",
+  "    fi",
   "  fi",
+  "  _mw_ps=\"$(lp_find_powershell || true)\"",
+  "  if [ -n \"$_mw_ps\" ]; then",
+  "    if _mw_ps_raw=\"$(\"$_mw_ps\" -NoProfile -NonInteractive -Command \"try { \\$p = Get-Process -Id $_mw_pid -ErrorAction Stop; try { Write-Output ('ALIVE:' + \\$p.StartTime.ToFileTimeUtc()) } catch { Write-Output 'ALIVE:UNKNOWN' } } catch [System.ArgumentException] { Write-Output 'DEAD' } catch { Write-Output 'UNKNOWN' }\" 2>/dev/null)\"; then",
+  "      _mw_ps_out=\"$(printf '%s\\n' \"$_mw_ps_raw\" | tr -d '\\r' | head -n 1)\"",
+  "      case \"$_mw_ps_out\" in DEAD|ALIVE:*|UNKNOWN) printf '%s\\n' \"$_mw_ps_out\"; return 0 ;; esac",
+  "    fi",
+  "  fi",
+  "  printf 'UNKNOWN\\n'",
+  "}",
+  "lp_self_pid() {",
+  "  if lp_is_msys; then",
+  "    _sp_file=\"${LAKEPORT_TEST_WINPID_FILE:-/proc/$$/winpid}\"",
+  "    if [ -r \"$_sp_file\" ]; then",
+  "      _sp_val=\"$(tr -d '\\r\\n \\t' < \"$_sp_file\" 2>/dev/null || true)\"",
+  "      case \"$_sp_val\" in",
+  "        ''|*[!0-9]*) ;;",
+  "        *) if [ \"$_sp_val\" -gt 0 ] 2>/dev/null; then printf '%s\\n' \"$_sp_val\"; return 0; fi ;;",
+  "      esac",
+  "    fi",
+  "    return 1",
+  "  fi",
+  "  printf '%s\\n' \"$$\"",
+  "}",
+  "lp_init_python || true",
+  "lp_now_ms() {",
+  "  _nm_out=\"\"",
+  "  if lp_init_python; then",
+  "    _nm_out=\"$(lp_run_py -c 'import time; print(int(time.monotonic() * 1000))' 2>/dev/null | tr -d '\\r' | head -n 1 || true)\"",
+  "  fi",
+  "  case \"$_nm_out\" in ''|*[!0-9]*) printf '%s000\\n' \"$(date +%s)\" ;; *) printf '%s\\n' \"$_nm_out\" ;; esac",
   "}",
   "lp_flock_holder_info() {",
-  "  if [ -r /proc/locks ] && command -v python3 >/dev/null 2>&1; then",
-  "    python3 - \"$1\" \"$2\" <<'PYH' 2>/dev/null || true",
+  "  if [ -r /proc/locks ] && lp_init_python; then",
+  "    lp_run_py - \"$1\" \"$2\" <<'PYH' 2>/dev/null || true",
   "import os, sys",
   "targets = set()",
   "for p in sys.argv[1:]:",
@@ -1057,7 +1238,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "DEADLINE_MS=$((START_MS + WAIT_S * 1000))",
   "HOLDER=\"\"",
   "USE_FLOCK=0",
-  "if [ \"${LAKEPORT_COMPILE_LOCK_BACKEND:-}\" != \"lockdir\" ] && [ -x /usr/bin/flock ]; then USE_FLOCK=1; fi",
+  "if ! lp_is_msys && [ \"${LAKEPORT_COMPILE_LOCK_BACKEND:-}\" != \"lockdir\" ] && [ -x /usr/bin/flock ]; then USE_FLOCK=1; fi",
   "if [ \"$USE_FLOCK\" -eq 1 ]; then",
   "  mkdir -p \"$(dirname \"$L0\")\" \"$(dirname \"$L1\")\"",
   "  exec 9>\"$L0\" || exit 1",
@@ -1082,7 +1263,8 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    if [ \"$REM_MS\" -le 0 ]; then",
   "      rc=75",
   "    else",
-  "      REM_ARG=\"$(python3 -c \"print(f'{max(0.001, $REM_MS / 1000.0):.3f}')\" 2>/dev/null || echo $(( (REM_MS + 999) / 1000 )))\"",
+  "      REM_ARG=\"$(lp_run_py -c \"print(f'{max(0.001, $REM_MS / 1000.0):.3f}')\" 2>/dev/null | tr -d '\\r' | head -n 1 || true)\"",
+  "      [ -n \"$REM_ARG\" ] || REM_ARG=\"$(( (REM_MS + 999) / 1000 ))\"",
   "      /usr/bin/flock -w \"$REM_ARG\" -E 75 8 || rc=$?",
   "    fi",
   "  fi",
@@ -1106,23 +1288,75 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "  mkdir -p \"$(dirname \"$LD0\")\" \"$(dirname \"$LD1\")\"",
   "  lp_proc_start_time() {",
   "    _p_pid=\"$1\"",
+  "    if lp_is_msys; then",
+  "      _p_mp=\"$(lp_msys_win32_probe \"$_p_pid\")\"",
+  "      case \"$_p_mp\" in",
+  "        DEAD) printf 'DEAD\\n' ;;",
+  "        ALIVE:*)",
+  "          _p_mv=\"${_p_mp#ALIVE:}\"",
+  "          case \"$_p_mv\" in ''|0|*[!0-9]*) printf 'UNKNOWN\\n' ;; *) printf 'OK:%s\\n' \"$_p_mv\" ;; esac ;;",
+  "        *) printf 'UNKNOWN\\n' ;;",
+  "      esac",
+  "      return 0",
+  "    fi",
   "    if [ -r \"/proc/$_p_pid/stat\" ]; then",
   "      awk -F') ' '{split($2, a, \" \"); print \"OK:\" a[20]}' \"/proc/$_p_pid/stat\" 2>/dev/null || printf 'UNKNOWN\\n'",
   "    elif [ -d /proc ]; then",
   "      if [ ! -e \"/proc/$_p_pid\" ]; then printf 'DEAD\\n'; else printf 'UNKNOWN\\n'; fi",
   "    else",
-  "      _p_ls=\"$(ps -o lstart= -p \"$_p_pid\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)\"",
+  "      _p_ls=\"$(TZ=UTC LC_ALL=C ps -o lstart= -p \"$_p_pid\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)\"",
   "      if [ -n \"$_p_ls\" ]; then printf 'OK:%s\\n' \"$_p_ls\"; else printf 'UNKNOWN\\n'; fi",
   "    fi",
+  "  }",
+  "  lp_norm_ws() { printf '%s' \"$1\" | tr '\\t' ' ' | tr -s ' ' | sed 's/^ //; s/ $//'; }",
+  "  lp_start_time_kind() {",
+  "    _k_s=\"$(lp_norm_ws \"$1\")\"",
+  "    case \"$_k_s\" in",
+  "      '') printf 'unknown\\n'; return 0 ;;",
+  "      *[!0-9]*) ;;",
+  "      *) printf 'digits\\n'; return 0 ;;",
+  "    esac",
+  "    case \"$_k_s\" in",
+  "      *.*.*) ;;",
+  "      *.*)",
+  "        _k_a=\"${_k_s%%.*}\"; _k_b=\"${_k_s#*.}\"",
+  "        case \"$_k_a\" in ''|*[!0-9]*) ;; *) case \"$_k_b\" in ''|*[!0-9]*) ;; *) printf 'sec_usec\\n'; return 0 ;; esac ;; esac ;;",
+  "    esac",
+  "    if printf '%s\\n' \"$_k_s\" | grep -Eq '^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$'; then",
+  "      printf 'lstart\\n'",
+  "    else",
+  "      printf 'unknown\\n'",
+  "    fi",
+  "  }",
+  "  lp_start_time_indicates_reuse() {",
+  "    _cmp_r=\"$(lp_norm_ws \"$1\")\"; _cmp_p=\"$(lp_norm_ws \"$2\")\"",
+  "    _cmp_kr=\"$(lp_start_time_kind \"$_cmp_r\")\"; _cmp_kp=\"$(lp_start_time_kind \"$_cmp_p\")\"",
+  "    [ \"$_cmp_kr\" != \"unknown\" ] && [ \"$_cmp_kr\" = \"$_cmp_kp\" ] && [ \"$_cmp_r\" != \"$_cmp_p\" ]",
   "  }",
   "  lp_owner_is_verified_dead() {",
   "    _d_pid=\"$1\"; _d_start=\"$2\"; _d_pgids=\"${3:-}\"",
   "    case \"$_d_pid\" in ''|*[!0-9]*) return 1 ;; esac",
   "    [ \"$_d_pid\" -gt 0 ] && [ -n \"$_d_start\" ] || return 1",
+  "    if lp_is_msys; then",
+  "      [ -z \"$_d_pgids\" ] || return 1",
+  "      _d_mp=\"$(lp_msys_win32_probe \"$_d_pid\")\"",
+  "      case \"$_d_mp\" in",
+  "        DEAD) return 0 ;;",
+  "        ALIVE:*)",
+  "          _d_mv=\"${_d_mp#ALIVE:}\"",
+  "          case \"$_d_mv\" in",
+  "            ''|0|*[!0-9]*) ;;",
+  "            *) lp_start_time_indicates_reuse \"$_d_start\" \"$_d_mv\" && return 0 ;;",
+  "          esac",
+  "          return 1 ;;",
+  "        *) return 1 ;;",
+  "      esac",
+  "    fi",
   "    if [ -n \"$_d_pgids\" ]; then",
-  "      if command -v python3 >/dev/null 2>&1; then",
-  "        _d_pgst=\"$(python3 - \"$_d_pgids\" <<'PYPG' 2>/dev/null || echo UNKNOWN",
+  "      if lp_init_python; then",
+  "        _d_pgst=\"$(lp_run_py - \"$_d_pgids\" <<'PYPG' 2>/dev/null | tr -d '\\r' | head -n 1 || echo UNKNOWN",
   "import errno, os, sys",
+  "if os.name == 'nt': print('UNKNOWN'); sys.exit(0)",
   "for seg in sys.argv[1].split(','):",
   "    s = seg.strip()",
   "    if not s: continue",
@@ -1144,10 +1378,17 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "        return 1",
   "      fi",
   "    fi",
-  "    if command -v python3 >/dev/null 2>&1; then",
-  "      _d_pst=\"$(python3 - \"$_d_pid\" <<'PYP' 2>/dev/null || echo UNKNOWN",
+  "    if lp_init_python; then",
+  "      _d_pst=\"$(lp_run_py - \"$_d_pid\" <<'PYP' 2>/dev/null | tr -d '\\r' | head -n 1 || echo UNKNOWN",
   "import errno, os, sys",
   "pid = int(sys.argv[1])",
+  "if os.name == 'nt':",
+  "    import ctypes",
+  "    k32 = ctypes.WinDLL('kernel32', use_last_error=True)",
+  "    h = k32.OpenProcess(0x1000, False, pid)",
+  "    if not h: print('DEAD' if ctypes.get_last_error() == 87 else 'UNKNOWN'); sys.exit(0)",
+  "    code = ctypes.c_ulong(0); ok = k32.GetExitCodeProcess(h, ctypes.byref(code)); k32.CloseHandle(h)",
+  "    print(('ALIVE' if code.value == 259 else 'DEAD') if ok else 'UNKNOWN'); sys.exit(0)",
   "try:",
   "    os.kill(pid, 0); print('ALIVE')",
   "except ProcessLookupError: print('DEAD')",
@@ -1166,11 +1407,11 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    _d_cur=\"$(lp_proc_start_time \"$_d_pid\")\"",
   "    if [ \"$_d_cur\" = \"DEAD\" ]; then return 0; fi",
   "    case \"$_d_cur\" in",
-  "      OK:*) _d_val=\"${_d_cur#OK:}\"; [ -n \"$_d_val\" ] && [ \"$_d_val\" != \"$_d_start\" ] && return 0 ;;",
+  "      OK:*) _d_val=\"${_d_cur#OK:}\"; lp_start_time_indicates_reuse \"$_d_start\" \"$_d_val\" && return 0 ;;",
   "    esac",
   "    return 1",
   "  }",
-  "  lp_read_field() { sed -n \"s/^${2}=//p\" \"$1\" 2>/dev/null | head -n 1 || true; }",
+  "  lp_read_field() { tr -d '\\r' < \"$1\" 2>/dev/null | sed -n \"s/^${2}=//p\" | head -n 1 || true; }",
   "  LP_SEQ=0",
   "  rel_ld() {",
   "    _r_ld=\"$1\"; _r_tok=\"$2\"; _r_is_rel=\"${3:-0}\"; _r_of=\"$_r_ld/owner\"; _r_att=0",
@@ -1180,7 +1421,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    [ -f \"$_r_of\" ] || return 1",
   "    _r_cur=\"$(lp_read_field \"$_r_of\" token)\"",
   "    [ \"$_r_cur\" = \"$_r_tok\" ] || return 1",
-  "    LP_SEQ=$((LP_SEQ + 1)); _r_cid=\"$$-$(lp_now_ms)-$LP_SEQ\"",
+  "    LP_SEQ=$((LP_SEQ + 1)); _r_cid=\"${MY_PID:-$$}-$(lp_now_ms)-$LP_SEQ\"",
   "    _r_cf=\"$_r_ld/.owner.claim.$_r_cid\"",
   "    mv \"$_r_of\" \"$_r_cf\" 2>/dev/null || return 1",
   "    _r_ctok=\"$(lp_read_field \"$_r_cf\" token)\"",
@@ -1189,16 +1430,21 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    if mv \"$_r_ld\" \"$_r_tb\" 2>/dev/null; then rm -rf \"$_r_tb\" 2>/dev/null || true; return 0; fi",
   "    return 1",
   "  }",
-  "  MY_ST_RAW=\"$(lp_proc_start_time \"$$\")\"",
-  "  case \"$MY_ST_RAW\" in OK:*) MY_ST=\"${MY_ST_RAW#OK:}\" ;; *) MY_ST=\"mono-$START_MS\" ;; esac",
-  "  [ -n \"$MY_ST\" ] || MY_ST=\"mono-$START_MS\"",
+  "  MY_PID=\"$(lp_self_pid || true)\"",
+  "  if [ -z \"$MY_PID\" ]; then echo \"lockedArgvWrapper: cannot determine native Windows PID from /proc/$$/winpid on MSYS\" >&2; exit 1; fi",
+  "  MY_ST_RAW=\"$(lp_proc_start_time \"$MY_PID\")\"",
+  "  case \"$MY_ST_RAW\" in",
+  "    OK:*) MY_ST=\"${MY_ST_RAW#OK:}\" ;;",
+  "    *) if lp_is_msys; then MY_ST=\"UNKNOWN\"; else MY_ST=\"mono-$START_MS\"; fi ;;",
+  "  esac",
+  "  if [ -z \"$MY_ST\" ]; then if lp_is_msys; then MY_ST=\"UNKNOWN\"; else MY_ST=\"mono-$START_MS\"; fi; fi",
   "  MY_CMD=\"$(printf '%s' \"${1:-cmd}\" | tr '\\n\\r' '  ' | cut -c1-200)\"",
-  "  TOK0=\"$$-$START_MS-0\"; TOK1=\"$$-$START_MS-1\"",
+  "  TOK0=\"$MY_PID-$START_MS-0\"; TOK1=\"$MY_PID-$START_MS-1\"",
   "  HELD0=0; HELD1=0",
   "  try_acq_once() {",
   "    _t_ld=\"$1\"; _t_tok=\"$2\"",
   "    mkdir \"$_t_ld\" 2>/dev/null || return 1",
-  "    if printf 'pid=%s\\nstart_time=%s\\ntoken=%s\\ncmd=%s\\n' \"$$\" \"$MY_ST\" \"$_t_tok\" \"$MY_CMD\" > \"$_t_ld/.owner.tmp.$_t_tok\" 2>/dev/null && mv \"$_t_ld/.owner.tmp.$_t_tok\" \"$_t_ld/owner\" 2>/dev/null; then return 0; fi",
+  "    if printf 'pid=%s\\nstart_time=%s\\ntoken=%s\\ncmd=%s\\n' \"$MY_PID\" \"$MY_ST\" \"$_t_tok\" \"$MY_CMD\" > \"$_t_ld/.owner.tmp.$_t_tok\" 2>/dev/null && mv \"$_t_ld/.owner.tmp.$_t_tok\" \"$_t_ld/owner\" 2>/dev/null; then return 0; fi",
   "    rm -rf \"$_t_ld\" 2>/dev/null || true; return 1",
   "  }",
   "  cleanup_lds() {",
@@ -1230,7 +1476,8 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "        return 75",
   "      fi",
   "      _a_step=\"$_a_slp\"; if [ \"$_a_rem\" -lt \"$_a_step\" ]; then _a_step=\"$_a_rem\"; fi",
-  "      _a_slp_s=\"$(python3 -c \"print(f'{$_a_step / 1000.0:.3f}')\" 2>/dev/null || echo 0.2)\"",
+  "      _a_slp_s=\"$(lp_run_py -c \"print(f'{$_a_step / 1000.0:.3f}')\" 2>/dev/null | tr -d '\\r' | head -n 1 || true)\"",
+  "      [ -n \"$_a_slp_s\" ] || _a_slp_s=\"0.2\"",
   "      sleep \"$_a_slp_s\"",
   "      if [ \"$_a_slp\" -lt 1000 ]; then _a_slp=$((_a_slp + 100)); fi",
   "    done",
