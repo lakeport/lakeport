@@ -493,7 +493,7 @@ lp_proc_start_time() {
     fi
   else
     local lstart
-    lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
+    lstart="$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
     if [[ -n "$lstart" ]]; then
       printf 'OK:%s\n' "$lstart"
     else

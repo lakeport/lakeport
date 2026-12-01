@@ -1172,7 +1172,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    elif [ -d /proc ]; then",
   "      if [ ! -e \"/proc/$_p_pid\" ]; then printf 'DEAD\\n'; else printf 'UNKNOWN\\n'; fi",
   "    else",
-  "      _p_ls=\"$(ps -o lstart= -p \"$_p_pid\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)\"",
+  "      _p_ls=\"$(TZ=UTC LC_ALL=C ps -o lstart= -p \"$_p_pid\" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)\"",
   "      if [ -n \"$_p_ls\" ]; then printf 'OK:%s\\n' \"$_p_ls\"; else printf 'UNKNOWN\\n'; fi",
   "    fi",
   "  }",
