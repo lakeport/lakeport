@@ -53,6 +53,14 @@ if [[ "$TARGET" == win32-* ]]; then
   ZLIB_TAR="$(fetch_input host-prereqs.zlib)"
   stage_input "$ZLIB_TAR"
 fi
+# darwin-* ships a zstd helper (stock macOS tar lacks zstd). It is built from the pinned source
+# tarball as a self-contained binary; a host zstd (e.g. Homebrew's) links libzstd.dylib dynamically
+# and would not run on a consumer Mac.
+ZSTD_TAR=""
+if [[ "$TARGET" == darwin-* ]]; then
+  ZSTD_TAR="$(fetch_input host-prereqs.zstd)"
+  stage_input "$ZSTD_TAR"
+fi
 
 rc=0
 stage_begin 40-cli || rc=$?
@@ -346,11 +354,25 @@ elif [[ "$TARGET" == darwin-* ]]; then
       install_name_tool -add_rpath '@executable_path/../lib' "$BIN" 2>/dev/null || true
     fi
   done
-  # Bundle verified standalone zstd helper for darwin-* consumers (stock macOS tar lacks zstd).
-  if [[ -n "${HERMETIC_ZSTD:-}" && -x "$HERMETIC_ZSTD" ]]; then
-    cp -L "$HERMETIC_ZSTD" "$STAGE_OUT/bin/zstd"
-    chmod 0755 "$STAGE_OUT/bin/zstd"
+  # Bundle a self-contained zstd helper for darwin-* consumers (stock macOS tar lacks zstd), built
+  # from the pinned source with optional codecs disabled, then verified to link only system libraries.
+  ZSTD_WORK="$STAGE_DIR/zstd-build"
+  rm -rf "$ZSTD_WORK"; mkdir -p "$ZSTD_WORK"
+  /usr/bin/tar -xzf "$ZSTD_TAR" -C "$ZSTD_WORK" --strip-components=1
+  if ! run_clean make -C "$ZSTD_WORK/programs" -j"${JOBS_ARG:-4}" zstd-release \
+      HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 MOREFLAGS="-ffile-prefix-map=$ZSTD_WORK=/lakeport-src/zstd" >"$STAGE_DIR/zstd-build.log" 2>&1; then
+    tail -20 "$STAGE_DIR/zstd-build.log" >&2
+    stage_end failed "pinned zstd helper build failed on $TARGET"
+    exit 1
   fi
+  ZSTD_DEPS="$(otool -L "$ZSTD_WORK/programs/zstd" | tail -n +2 | awk '{print $1}' | grep -vE '^/usr/lib/|^/System/' || true)"
+  if [[ -n "$ZSTD_DEPS" ]]; then
+    stage_end failed "pinned zstd helper links non-system libraries: $ZSTD_DEPS"
+    exit 1
+  fi
+  cp "$ZSTD_WORK/programs/zstd" "$STAGE_OUT/bin/zstd"
+  chmod 0755 "$STAGE_OUT/bin/zstd"
+  rm -rf "$ZSTD_WORK"
 elif [[ "$TARGET" == win32-* && -n "$WIN_SDK_JSON" && -f "$WIN_SDK_JSON" ]]; then
   # Audit PE DLL imports for lakeport.exe and lakeport-init.exe; stage any VC CRT DLLs if required.
   "$HERMETIC_PYTHON" -I - "$WIN_SDK_JSON" "$STAGE_OUT/bin" <<'PY'

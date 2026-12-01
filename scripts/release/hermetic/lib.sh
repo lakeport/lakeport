@@ -425,8 +425,11 @@ print(h.hexdigest(), os.path.getsize(p))
       TEMP="$(_hermetic_to_native_path "$TMPDIR")" TMP="$(_hermetic_to_native_path "$TMPDIR")"
     )
   fi
+  # --retry alone does not retry DNS failures (curl exit 6), which hosted runners hit transiently;
+  # --retry-all-errors is safe because every download is verified against its pinned sha256 below.
   if ! /usr/bin/env -i "${curl_env[@]}" \
-      "${HERMETIC_CURL:-/usr/bin/curl}" -sSfL --retry 3 --retry-delay 2 -o "$tmp_file" "$url"; then
+      "${HERMETIC_CURL:-/usr/bin/curl}" -sSfL --retry 6 --retry-delay 5 --retry-all-errors \
+      --connect-timeout 30 -o "$tmp_file" "$url"; then
     rm -f "$tmp_file"
     echo "fetch_input: download failed for '$input_id' ($url)" >&2
     return 1
