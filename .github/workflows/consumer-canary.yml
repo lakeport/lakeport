@@ -114,21 +114,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          # android-emulator-runner executes each script line separately with /usr/bin/sh (dash), so
+          # bash-only syntax and multi-line commands break (`set -o pipefail` is illegal in dash).
+          # Keep every line a complete, POSIX-sh command; the canary itself runs under bash.
           script: |
-            set -euo pipefail
-            EVIDENCE_DIR="${RUNNER_TEMP:?}/lakeport-canary-${{ matrix.target }}"
-            mkdir -p "$EVIDENCE_DIR"
-            ANDROID_SDK_ARG=""
-            if [ -n "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}" ]; then
-              ANDROID_SDK_ARG="--android-sdk ${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
-            fi
-            # shellcheck disable=SC2086
-            bash scripts/release/consumer-canary.sh \
-              --cli-archive "${{ steps.build_release.outputs.cli_archive }}" \
-              --evidence "$EVIDENCE_DIR" \
-              --targets "${{ inputs.targets || 'web,android,ios,macos,linux,windows' }}" \
-              $ANDROID_SDK_ARG \
-              --ci
+            mkdir -p "$RUNNER_TEMP/lakeport-canary-${{ matrix.target }}"
+            bash scripts/release/consumer-canary.sh --cli-archive "${{ steps.build_release.outputs.cli_archive }}" --evidence "$RUNNER_TEMP/lakeport-canary-${{ matrix.target }}" --targets "${{ inputs.targets || 'web,android,ios,macos,linux,windows' }}" --android-sdk "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" --ci
 
       - name: Run consumer canary (macOS & Windows)
         if: matrix.android_emulator != true
