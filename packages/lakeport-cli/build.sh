@@ -502,6 +502,35 @@ lp_proc_start_time() {
   fi
 }
 
+lp_norm_ws() {
+  printf '%s' "$1" | tr '\t' ' ' | tr -s ' ' | sed 's/^ //; s/ $//'
+}
+
+lp_start_time_kind() {
+  local s
+  s="$(lp_norm_ws "$1")"
+  if [[ -z "$s" ]]; then
+    printf 'unknown\n'
+  elif [[ "$s" =~ ^[0-9]+$ ]]; then
+    printf 'digits\n'
+  elif [[ "$s" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    printf 'sec_usec\n'
+  elif [[ "$s" =~ ^[A-Za-z]{3}\ [A-Za-z]{3}\ [0-9]{1,2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [0-9]{4}$ ]]; then
+    printf 'lstart\n'
+  else
+    printf 'unknown\n'
+  fi
+}
+
+lp_start_time_indicates_reuse() {
+  local r p kr kp
+  r="$(lp_norm_ws "$1")"
+  p="$(lp_norm_ws "$2")"
+  kr="$(lp_start_time_kind "$r")"
+  kp="$(lp_start_time_kind "$p")"
+  [[ "$kr" != "unknown" && "$kr" == "$kp" && "$r" != "$p" ]]
+}
+
 lp_owner_is_verified_dead() {
   local owner_pid="$1" owner_start="$2" owner_pgids="${3:-}"
   if ! [[ "$owner_pid" =~ ^[0-9]+$ ]] || [[ "$owner_pid" -le 0 ]] || [[ -z "$owner_start" ]]; then
@@ -512,6 +541,8 @@ lp_owner_is_verified_dead() {
       local pg_status
       pg_status="$(command python3 - "$owner_pgids" <<'PYPG' 2>/dev/null || echo UNKNOWN
 import errno, os, sys
+if os.name == "nt":
+    print("UNKNOWN"); sys.exit(0)
 for seg in sys.argv[1].split(','):
     s = seg.strip()
     if not s:
@@ -547,6 +578,21 @@ PYPG
     status="$(command python3 - "$owner_pid" <<'PYP' 2>/dev/null || echo UNKNOWN
 import errno, os, sys
 pid = int(sys.argv[1])
+if os.name == "nt":
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    h = k32.OpenProcess(0x1000, False, pid)
+    if not h:
+        print("DEAD" if ctypes.get_last_error() == 87 else "UNKNOWN")
+        sys.exit(0)
+    code = ctypes.c_ulong(0)
+    ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+    k32.CloseHandle(h)
+    if not ok:
+        print("UNKNOWN")
+    else:
+        print("ALIVE" if code.value == 259 else "DEAD")
+    sys.exit(0)
 try:
     os.kill(pid, 0)
     print("ALIVE")
@@ -580,7 +626,7 @@ PYP
   fi
   if [[ "$cur_st" == OK:* ]]; then
     local cur_val="${cur_st#OK:}"
-    if [[ -n "$cur_val" && "$cur_val" != "$owner_start" ]]; then
+    if lp_start_time_indicates_reuse "$owner_start" "$cur_val"; then
       return 0
     fi
   fi

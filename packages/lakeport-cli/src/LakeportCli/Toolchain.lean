@@ -776,10 +776,72 @@ def readLockdirOwner? (ownerFile : System.FilePath) : IO (Option LockdirOwner) :
 private def formatHolderDesc (pid : UInt32) (cmd : String) : String :=
   if cmd.isEmpty then s!"{pid}" else s!"{pid} {cmd}"
 
+/-- Canonical start-time identity format. A start-time mismatch indicates PID reuse ONLY when
+    both the recorded and probed values share the same known canonical kind (`digits`, `secUsec`,
+    or `lstart`). Mixed kinds or fallback strings (`mono-`, `ticks-`, `UNKNOWN`) mean unknown. -/
+inductive StartTimeKind where
+  | digits
+  | secUsec
+  | lstart
+  | unknown
+  deriving Repr, BEq, DecidableEq
+
+private def isAsciiAlpha (c : Char) : Bool :=
+  (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+
+private def isAsciiDigit (c : Char) : Bool :=
+  c >= '0' && c <= '9'
+
+def normalizeStartTimeWs (s : String) : String :=
+  let parts := (s.replace "\t" " ").splitOn " " |>.filter (!·.isEmpty)
+  " ".intercalate parts
+
+private def isLstartTokenFormat (norm : String) : Bool :=
+  match norm.splitOn " " with
+  | [dow, mon, day, hms, year] =>
+    dow.length == 3 && dow.all isAsciiAlpha &&
+    mon.length == 3 && mon.all isAsciiAlpha &&
+    (day.length == 1 || day.length == 2) && day.all isAsciiDigit &&
+    year.length == 4 && year.all isAsciiDigit &&
+    (match hms.splitOn ":" with
+     | [hh, mm, ss] =>
+       hh.length == 2 && hh.all isAsciiDigit &&
+       mm.length == 2 && mm.all isAsciiDigit &&
+       ss.length == 2 && ss.all isAsciiDigit
+     | _ => false)
+  | _ => false
+
+def classifyStartTime (s : String) : StartTimeKind :=
+  let norm := normalizeStartTimeWs s
+  if norm.isEmpty then
+    .unknown
+  else if norm.all isAsciiDigit then
+    .digits
+  else
+    match norm.splitOn "." with
+    | [a, b] =>
+      if !a.isEmpty && !b.isEmpty && a.all isAsciiDigit && b.all isAsciiDigit then
+        .secUsec
+      else if isLstartTokenFormat norm then
+        .lstart
+      else
+        .unknown
+    | _ =>
+      if isLstartTokenFormat norm then .lstart else .unknown
+
+/-- Returns `true` ONLY when `recorded` and `probed` share the same known canonical kind and differ. -/
+def startTimeIndicatesReuse (recorded probed : String) : Bool :=
+  let rNorm := normalizeStartTimeWs recorded
+  let pNorm := normalizeStartTimeWs probed
+  let kr := classifyStartTime rNorm
+  let kp := classifyStartTime pNorm
+  kr != .unknown && kr == kp && rNorm != pNorm
+
 /-- Returns `true` ONLY when `owner.pid` is verified dead (ESRCH) or its process start time
-    was successfully probed and differs from `owner.startTime`, **AND** every recorded compiler
-    process group in `owner.pgids` is verified empty (`kill(-pgid, 0) == ESRCH`). Never returns
-    `true` on permission errors, failed probes, live matching owners, or surviving compiler groups. -/
+    was successfully probed with the same canonical kind and differs from `owner.startTime`,
+    **AND** every recorded compiler process group in `owner.pgids` is verified empty
+    (`kill(-pgid, 0) == ESRCH`). Never returns `true` on permission errors, failed probes,
+    mismatched/unknown start-time formats, live matching owners, or surviving compiler groups. -/
 def isLockdirOwnerVerifiedDead (owner : LockdirOwner) : IO Bool := do
   -- First verify every recorded compiler process group is empty (`ESRCH`).
   for pg in owner.pgids do
@@ -797,8 +859,7 @@ def isLockdirOwnerVerifiedDead (owner : LockdirOwner) : IO Bool := do
     return st2 == 0
   if probe.startsWith "OK:" then
     let curStart := strDrop probe 3
-    if curStart.isEmpty then return false
-    return curStart != owner.startTime
+    return startTimeIndicatesReuse owner.startTime curStart
   return false
 
 /-- Atomically remove `lockdir` ONLY IF its `owner` file currently carries `expectedToken`.
@@ -1115,6 +1176,31 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "      if [ -n \"$_p_ls\" ]; then printf 'OK:%s\\n' \"$_p_ls\"; else printf 'UNKNOWN\\n'; fi",
   "    fi",
   "  }",
+  "  lp_norm_ws() { printf '%s' \"$1\" | tr '\\t' ' ' | tr -s ' ' | sed 's/^ //; s/ $//'; }",
+  "  lp_start_time_kind() {",
+  "    _k_s=\"$(lp_norm_ws \"$1\")\"",
+  "    case \"$_k_s\" in",
+  "      '') printf 'unknown\\n'; return 0 ;;",
+  "      *[!0-9]*) ;;",
+  "      *) printf 'digits\\n'; return 0 ;;",
+  "    esac",
+  "    case \"$_k_s\" in",
+  "      *.*.*) ;;",
+  "      *.*)",
+  "        _k_a=\"${_k_s%%.*}\"; _k_b=\"${_k_s#*.}\"",
+  "        case \"$_k_a\" in ''|*[!0-9]*) ;; *) case \"$_k_b\" in ''|*[!0-9]*) ;; *) printf 'sec_usec\\n'; return 0 ;; esac ;; esac ;;",
+  "    esac",
+  "    if printf '%s\\n' \"$_k_s\" | grep -Eq '^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$'; then",
+  "      printf 'lstart\\n'",
+  "    else",
+  "      printf 'unknown\\n'",
+  "    fi",
+  "  }",
+  "  lp_start_time_indicates_reuse() {",
+  "    _cmp_r=\"$(lp_norm_ws \"$1\")\"; _cmp_p=\"$(lp_norm_ws \"$2\")\"",
+  "    _cmp_kr=\"$(lp_start_time_kind \"$_cmp_r\")\"; _cmp_kp=\"$(lp_start_time_kind \"$_cmp_p\")\"",
+  "    [ \"$_cmp_kr\" != \"unknown\" ] && [ \"$_cmp_kr\" = \"$_cmp_kp\" ] && [ \"$_cmp_r\" != \"$_cmp_p\" ]",
+  "  }",
   "  lp_owner_is_verified_dead() {",
   "    _d_pid=\"$1\"; _d_start=\"$2\"; _d_pgids=\"${3:-}\"",
   "    case \"$_d_pid\" in ''|*[!0-9]*) return 1 ;; esac",
@@ -1123,6 +1209,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "      if command -v python3 >/dev/null 2>&1; then",
   "        _d_pgst=\"$(python3 - \"$_d_pgids\" <<'PYPG' 2>/dev/null || echo UNKNOWN",
   "import errno, os, sys",
+  "if os.name == 'nt': print('UNKNOWN'); sys.exit(0)",
   "for seg in sys.argv[1].split(','):",
   "    s = seg.strip()",
   "    if not s: continue",
@@ -1148,6 +1235,13 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "      _d_pst=\"$(python3 - \"$_d_pid\" <<'PYP' 2>/dev/null || echo UNKNOWN",
   "import errno, os, sys",
   "pid = int(sys.argv[1])",
+  "if os.name == 'nt':",
+  "    import ctypes",
+  "    k32 = ctypes.WinDLL('kernel32', use_last_error=True)",
+  "    h = k32.OpenProcess(0x1000, False, pid)",
+  "    if not h: print('DEAD' if ctypes.get_last_error() == 87 else 'UNKNOWN'); sys.exit(0)",
+  "    code = ctypes.c_ulong(0); ok = k32.GetExitCodeProcess(h, ctypes.byref(code)); k32.CloseHandle(h)",
+  "    print(('ALIVE' if code.value == 259 else 'DEAD') if ok else 'UNKNOWN'); sys.exit(0)",
   "try:",
   "    os.kill(pid, 0); print('ALIVE')",
   "except ProcessLookupError: print('DEAD')",
@@ -1166,7 +1260,7 @@ def lockedArgvWrapperSh : String := String.intercalate "\n" [
   "    _d_cur=\"$(lp_proc_start_time \"$_d_pid\")\"",
   "    if [ \"$_d_cur\" = \"DEAD\" ]; then return 0; fi",
   "    case \"$_d_cur\" in",
-  "      OK:*) _d_val=\"${_d_cur#OK:}\"; [ -n \"$_d_val\" ] && [ \"$_d_val\" != \"$_d_start\" ] && return 0 ;;",
+  "      OK:*) _d_val=\"${_d_cur#OK:}\"; lp_start_time_indicates_reuse \"$_d_start\" \"$_d_val\" && return 0 ;;",
   "    esac",
   "    return 1",
   "  }",

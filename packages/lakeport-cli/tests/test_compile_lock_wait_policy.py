@@ -469,6 +469,119 @@ class RuntimeClosureAndScriptsTests(unittest.TestCase):
             self.assertIn("blocked: compile lock timeout", run.stderr)
             self.assertTrue(check_flock_free(locks_dir / "pure-compile.lock"))
 
+    def test_start_time_kind_identity_across_closure_build_sh_and_wrapper(self):
+        """Canonical start-time kind rule across build-runtime-closure.py, build.sh, and lockedArgvWrapperSh:
+        - mixed kinds (darwin sec.usec vs lstart, digits vs sec.usec/lstart) NEVER reclaim a live owner;
+        - fallback values (mono-, ticks-, UNKNOWN) NEVER reclaim a live owner;
+        - same kind with different value DOES reclaim;
+        - build-runtime-closure.py never calls os.kill on Windows (os.name == 'nt')."""
+        mod = load_closure_module()
+        # 1. Closure builder unit tests of kind classification & reuse rule
+        self.assertEqual(mod._classify_start_time("12345678"), "digits")
+        self.assertEqual(mod._classify_start_time("133771234560000000"), "digits")
+        self.assertEqual(mod._classify_start_time("1732998001.421005"), "sec_usec")
+        self.assertEqual(mod._classify_start_time("Mon Dec  1 00:15:30 2026"), "lstart")
+        self.assertEqual(mod._classify_start_time("mono-1732998001234"), "unknown")
+        self.assertEqual(mod._classify_start_time("ticks-638685500000000000"), "unknown")
+        self.assertEqual(mod._classify_start_time("UNKNOWN"), "unknown")
+
+        self.assertTrue(mod._start_time_indicates_reuse("12345", "67890"))
+        self.assertFalse(mod._start_time_indicates_reuse("12345", "12345"))
+        self.assertTrue(mod._start_time_indicates_reuse("1732998001.100", "1732998001.200"))
+        self.assertTrue(mod._start_time_indicates_reuse("Mon Dec 1 00:15:30 2026", "Mon Dec 1 00:16:00 2026"))
+        self.assertFalse(mod._start_time_indicates_reuse("Mon Dec  1 00:15:30 2026", "Mon Dec 1 00:15:30 2026"))
+        # Cross-format & fallback pairs MUST NOT reclaim
+        for rec, probe in [
+            ("1732998001.421005", "Mon Dec 1 00:15:30 2026"),
+            ("Mon Dec 1 00:15:30 2026", "1732998001.421005"),
+            ("1732998001.421005", "12345678"),
+            ("Mon Dec 1 00:15:30 2026", "12345678"),
+            ("mono-1732998001234", "12345678"),
+            ("mono-1732998001234", "Mon Dec 1 00:15:30 2026"),
+            ("ticks-638685500000000000", "133771234560000000"),
+            ("mono-1", "mono-2"),
+            ("UNKNOWN", "12345"),
+        ]:
+            with self.subTest(closure_rec=rec, closure_probe=probe):
+                self.assertFalse(mod._start_time_indicates_reuse(rec, probe))
+
+        # Simulated darwin lstart probe in _owner_verified_dead on live PID
+        my_pid = os.getpid()
+        orig_probe = mod._proc_start_time
+        try:
+            mod._proc_start_time = lambda _pid: "OK:Mon Dec 1 00:15:30 2026"
+            self.assertFalse(mod._owner_verified_dead({"pid": my_pid, "start_time": "1732998001.421005", "token": "t", "pgids": []}))
+            self.assertFalse(mod._owner_verified_dead({"pid": my_pid, "start_time": "mono-12345", "token": "t", "pgids": []}))
+            self.assertFalse(mod._owner_verified_dead({"pid": my_pid, "start_time": "ticks-12345", "token": "t", "pgids": []}))
+            self.assertFalse(mod._owner_verified_dead({"pid": my_pid, "start_time": "Mon Dec  1 00:15:30 2026", "token": "t", "pgids": []}))
+            self.assertTrue(mod._owner_verified_dead({"pid": my_pid, "start_time": "Mon Dec 1 00:16:00 2026", "token": "t", "pgids": []}))
+        finally:
+            mod._proc_start_time = orig_probe
+
+        # Windows branch in build-runtime-closure.py MUST NOT call os.kill
+        orig_os_name = mod.os.name
+        orig_win32 = mod._win32_pid_is_alive
+        orig_kill = mod.os.kill
+        try:
+            def _forbid_kill(*_a, **_kw):
+                raise AssertionError("os.kill must never be called on Windows!")
+            mod.os.name = "nt"
+            mod.os.kill = _forbid_kill
+            mod._win32_pid_is_alive = lambda _pid: True
+            self.assertFalse(mod._owner_verified_dead({"pid": my_pid, "start_time": "133771234560000000", "token": "t", "pgids": []}))
+            mod._win32_pid_is_alive = lambda _pid: False
+            self.assertTrue(mod._owner_verified_dead({"pid": my_pid, "start_time": "133771234560000000", "token": "t", "pgids": []}))
+            # Non-empty pgids on Windows fails safe (returns False without os.kill)
+            self.assertFalse(mod._owner_verified_dead({"pid": my_pid, "start_time": "133771234560000000", "token": "t", "pgids": [1234]}))
+        finally:
+            mod.os.name = orig_os_name
+            mod._win32_pid_is_alive = orig_win32
+            mod.os.kill = orig_kill
+
+        # 2. build.sh lp_owner_is_verified_dead with simulated darwin lstart probe on live PID
+        bsh_txt = BUILD_SH.read_text(encoding="utf-8")
+        fn_start = bsh_txt.index("lp_norm_ws() {")
+        fn_end = bsh_txt.index("\nlp_lockdir_read_field() {")
+        bsh_fns = bsh_txt[fn_start:fn_end]
+        sim_script = (
+            bsh_fns
+            + "\nlp_proc_start_time() { printf 'OK:Mon Dec 1 00:15:30 2026\\n'; }\n"
+            + "lp_owner_is_verified_dead \"$1\" \"$2\"\n"
+        )
+        for rec, expect_rc in [
+            ("1732998001.421005", 1),          # sec.usec vs lstart -> NOT dead
+            ("mono-1732998001234", 1),         # mono- vs lstart -> NOT dead
+            ("ticks-638685500000000000", 1),   # ticks- vs lstart -> NOT dead
+            ("Mon Dec  1 00:15:30 2026", 1),   # same lstart (ws normalized) -> NOT dead
+            ("Mon Dec 1 00:16:00 2026", 0),    # same kind lstart, different value -> dead/reclaim
+        ]:
+            with self.subTest(build_sh_rec=rec, expect_rc=expect_rc):
+                r = subprocess.run(["bash", "-c", sim_script, "_", str(my_pid), rec],
+                                   capture_output=True, text=True, timeout=5)
+                self.assertEqual(r.returncode, expect_rc, f"build.sh rec={rec}: rc={r.returncode} stderr={r.stderr}")
+
+        # 3. lockedArgvWrapperSh (POSIX /bin/sh) with simulated darwin lstart probe on live PID
+        wrapper = extract_locked_argv_wrapper_sh()
+        w_start = wrapper.index("  lp_norm_ws() {")
+        w_end = wrapper.index("  lp_read_field() {")
+        w_fns = wrapper[w_start:w_end]
+        w_sim = (
+            w_fns
+            + "\nlp_proc_start_time() { printf 'OK:Mon Dec 1 00:15:30 2026\\n'; }\n"
+            + "lp_owner_is_verified_dead \"$1\" \"$2\"\n"
+        )
+        for rec, expect_rc in [
+            ("1732998001.421005", 1),          # sec.usec vs lstart -> NOT dead
+            ("mono-1732998001234", 1),         # mono- vs lstart -> NOT dead
+            ("ticks-638685500000000000", 1),   # ticks- vs lstart -> NOT dead
+            ("Mon Dec  1 00:15:30 2026", 1),   # same lstart -> NOT dead
+            ("Mon Dec 1 00:16:00 2026", 0),    # same kind lstart, different value -> dead/reclaim
+        ]:
+            with self.subTest(wrapper_rec=rec, expect_rc=expect_rc):
+                r = subprocess.run(["/bin/sh", "-c", w_sim, "_", str(my_pid), rec],
+                                   capture_output=True, text=True, timeout=5)
+                self.assertEqual(r.returncode, expect_rc, f"wrapper rec={rec}: rc={r.returncode} stderr={r.stderr}")
+
 
 def extract_locked_argv_wrapper_sh() -> str:
     src = (REPO_ROOT / "packages/lakeport-cli/src/LakeportCli/Toolchain.lean").read_text(encoding="utf-8")
@@ -555,14 +668,29 @@ class LockedArgvWrapperTests(unittest.TestCase):
         self.assertFalse(ld0.exists())
         self.assertFalse(ld1.exists())
 
-        # 2. Recycled PID (verified start-time mismatch) is reclaimed
+        # 2. Recycled PID (verified same-kind start-time mismatch) is reclaimed
         my_pid = os.getpid()
         stat_txt = Path(f"/proc/{my_pid}/stat").read_text()
         my_start = stat_txt[stat_txt.rfind(")") + 2:].split()[19]
+        other_digits = "2" if my_start == "1" else "1"
         ld0.mkdir(parents=True)
-        (ld0 / "owner").write_text(f"pid={my_pid}\nstart_time=mismatched-start\ntoken=recycled\ncmd=old\n")
+        (ld0 / "owner").write_text(f"pid={my_pid}\nstart_time={other_digits}\ntoken=recycled\ncmd=old\n")
         r_rec = self._run_wrapper(l0, l1, ["/bin/sh", "-c", "true"], extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir"})
         self.assertEqual(r_rec.returncode, 0, r_rec.stderr)
+
+        # 2b. Mixed-kind or fallback start_time on a LIVE PID is NEVER reclaimed
+        for bad_start in ("1732998001.421005", "Mon Dec 1 00:15:30 2026", "mono-1732998001234", "ticks-638685500000000000"):
+            with self.subTest(bad_start=bad_start):
+                ld0.mkdir(parents=True)
+                (ld0 / "owner").write_text(f"pid={my_pid}\nstart_time={bad_start}\ntoken=mixed-tok\ncmd=mixed\n")
+                r_mix = self._run_wrapper(
+                    l0, l1, ["/bin/sh", "-c", "true"], wait_def=0,
+                    extra_env={"LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir"},
+                )
+                self.assertEqual(r_mix.returncode, 75, f"wrapper reclaimed live PID with {bad_start}: {r_mix.stderr}")
+                self.assertIn("blocked: compile lock timeout", r_mix.stderr)
+                self.assertTrue((ld0 / "owner").exists(), f"wrapper deleted live lockdir with {bad_start}")
+                shutil.rmtree(ld0)
 
         # 3. Live-PID owner is NEVER reclaimed -> exit 75 + blocked: compile lock timeout + holder info
         ld0.mkdir(parents=True)

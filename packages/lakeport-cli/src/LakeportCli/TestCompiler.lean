@@ -2575,18 +2575,65 @@ private def testCompileLockWaitPolicy (workRoot : System.FilePath) : IO Unit := 
     assertCond (← enteredDead.get) "stale lockdir with dead PID was reclaimed"
     assertCond (!(← ld0.pathExists) && !(← ld1.pathExists)) "lockdirs removed after release"
 
-    -- 3b. Verified start-time mismatch (PID recycled) is reclaimed
+    -- 3b. Verified same-kind start-time mismatch (PID recycled) is reclaimed
     let myPid ← Ffi.getPid
+    let myStartProbe ← Ffi.procStartTime myPid
+    let myStart := if myStartProbe.startsWith "OK:" then strDrop myStartProbe 3 else "unknown"
+    let otherSameKindStart :=
+      if Toolchain.classifyStartTime myStart == .digits then
+        if myStart == "1" then "2" else "1"
+      else if Toolchain.classifyStartTime myStart == .secUsec then
+        if myStart == "1.1" then "2.2" else "1.1"
+      else if Toolchain.classifyStartTime myStart == .lstart then
+        if myStart == "Mon Dec 1 00:15:30 2026" then "Mon Dec 1 00:16:00 2026" else "Mon Dec 1 00:15:30 2026"
+      else "1"
     IO.FS.createDirAll ld0
-    IO.FS.writeFile (ld0 / "owner") s!"pid={myPid}\nstart_time=definitely-wrong-start-time\ntoken=recycled-tok\ncmd=old\n"
+    IO.FS.writeFile (ld0 / "owner") s!"pid={myPid}\nstart_time={otherSameKindStart}\ntoken=recycled-tok\ncmd=old\n"
     let enteredMismatch ← IO.mkRef false
     Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
       (enteredMismatch.set true) 60 (waitTimeoutSec? := some 2) (forceLockdir := true)
-    assertCond (← enteredMismatch.get) "stale lockdir with verified start-time mismatch was reclaimed"
+    assertCond (← enteredMismatch.get) "stale lockdir with verified same-kind start-time mismatch was reclaimed"
+
+    -- 3b2. Start-time canonical kind rule unit checks + mixed/fallback start_time NEVER reclaims live PID
+    assertEq (Toolchain.classifyStartTime "12345678") .digits "classify Linux jiffies as digits"
+    assertEq (Toolchain.classifyStartTime "133771234560000000") .digits "classify Windows FILETIME as digits"
+    assertEq (Toolchain.classifyStartTime "1732998001.421005") .secUsec "classify darwin sec.usec"
+    assertEq (Toolchain.classifyStartTime "Mon Dec  1 00:15:30 2026") .lstart "classify ps lstart"
+    assertEq (Toolchain.classifyStartTime "mono-1732998001234") .unknown "classify mono- fallback as unknown"
+    assertEq (Toolchain.classifyStartTime "ticks-638685500000000000") .unknown "classify ticks- fallback as unknown"
+    assertEq (Toolchain.classifyStartTime "UNKNOWN") .unknown "classify UNKNOWN as unknown"
+    assertCond (Toolchain.startTimeIndicatesReuse "12345" "67890") "same kind digits different -> reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "12345" "12345") "same kind digits equal -> not reuse"
+    assertCond (Toolchain.startTimeIndicatesReuse "1732998001.100" "1732998001.200") "same kind sec.usec different -> reuse"
+    assertCond (Toolchain.startTimeIndicatesReuse "Mon Dec 1 00:15:30 2026" "Mon Dec 1 00:16:00 2026") "same kind lstart different -> reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "Mon Dec  1 00:15:30 2026" "Mon Dec 1 00:15:30 2026") "same kind lstart ws-equal -> not reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "1732998001.421005" "Mon Dec 1 00:15:30 2026") "mixed sec.usec vs lstart -> NEVER reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "Mon Dec 1 00:15:30 2026" "1732998001.421005") "mixed lstart vs sec.usec -> NEVER reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "1732998001.421005" "12345678") "mixed sec.usec vs digits -> NEVER reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "mono-12345" "12345678") "mono- vs digits -> NEVER reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "ticks-638685500000000000" "133771234560000000") "ticks- vs FILETIME -> NEVER reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "mono-1" "mono-2") "unknown vs unknown -> NEVER reuse"
+    assertCond (!Toolchain.startTimeIndicatesReuse "UNKNOWN" "12345") "UNKNOWN vs digits -> NEVER reuse"
+
+    for (label, badStart) in #[
+      ("sec.usec", "1732998001.421005"),
+      ("lstart", "Mon Dec 1 00:15:30 2026"),
+      ("mono-", "mono-1732998001234"),
+      ("ticks-", "ticks-638685500000000000")
+    ] do
+      IO.FS.createDirAll ld0
+      IO.FS.writeFile (ld0 / "owner") s!"pid={myPid}\nstart_time={badStart}\ntoken=mixed-tok\ncmd=mixed-live\n"
+      let mixedTimedOut ← try
+        Toolchain.withCompileLocksUsing #[l0, l1] "/usr/bin/flock" "/usr/bin/timeout"
+          (pure ()) 60 (waitTimeoutSec? := some 0) (forceLockdir := true)
+        pure false
+      catch e =>
+        pure (Toolchain.isLockTimeoutError e)
+      assertCond mixedTimedOut s!"live PID with {label} start_time was NOT reclaimed by {myStart} probe"
+      assertCond (← (ld0 / "owner").pathExists) s!"live PID lockdir with {label} start_time remained intact"
+      let _ ← Toolchain.removeLockdirIfTokenMatches ld0 "mixed-tok" true
 
     -- 3c. Live PID with matching start time is NEVER reclaimed
-    let myStartProbe ← Ffi.procStartTime myPid
-    let myStart := if myStartProbe.startsWith "OK:" then strDrop myStartProbe 3 else "unknown"
     IO.FS.createDirAll ld0
     IO.FS.writeFile (ld0 / "owner") s!"pid={myPid}\nstart_time={myStart}\ntoken=live-tok\ncmd=live-owner\n"
     let liveTimedOut ← try
