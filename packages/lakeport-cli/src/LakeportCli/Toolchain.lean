@@ -17,6 +17,8 @@ private partial def findRepo (p : System.FilePath) : IO (Option System.FilePath)
 initialize userHome : System.FilePath ← do
   if let some home := ((← IO.getEnv "HOME").map strTrim).filter (!·.isEmpty) then
     return System.FilePath.mk home
+  if let some profile := ((← IO.getEnv "USERPROFILE").map strTrim).filter (!·.isEmpty) then
+    return System.FilePath.mk profile
   IO.currentDir
 
 initialize cacheHome : System.FilePath ← do
@@ -30,6 +32,228 @@ initialize lakeportHome : System.FilePath ← do
   pure (cacheHome / "lakeport")
 
 def toolchainsDir : System.FilePath := lakeportHome / "toolchains"
+
+def releaseInputsCacheDir : System.FilePath := cacheHome / "lakeport/release-inputs"
+
+def exeName (base : String) : String :=
+  if System.Platform.isWindows then
+    if base.toLower.endsWith ".exe" then base else base ++ ".exe"
+  else base
+
+def batName (base : String) : String :=
+  if System.Platform.isWindows then
+    if base.toLower.endsWith ".bat" then base else base ++ ".bat"
+  else base
+
+def cmdName (base : String) : String :=
+  if System.Platform.isWindows then
+    if base.toLower.endsWith ".cmd" then base else base ++ ".cmd"
+  else base
+
+def pathSep : String :=
+  if System.Platform.isWindows then ";" else ":"
+
+def normSlashes (s : String) : String :=
+  s.replace "\\" "/"
+
+def normPathForCompare (s : String) : String :=
+  let slash := normSlashes s
+  if System.Platform.isWindows then slash.toLower else slash
+
+/-- On Windows, `.bat`/`.cmd` wrappers cannot be executed directly by `CreateProcess`;
+    route them through `cmd.exe /c` with backslash-normalized script paths.
+    On POSIX, return `(cmd, args)` unchanged. -/
+def spawnSpec (cmd : String) (args : Array String) : String × Array String :=
+  if System.Platform.isWindows then
+    let lo := cmd.toLower
+    if lo.endsWith ".bat" || lo.endsWith ".cmd" then
+      ("cmd.exe", #["/c", cmd.replace "/" "\\"] ++ args)
+    else
+      (cmd, args)
+  else
+    (cmd, args)
+
+/-- Discover a real `python.exe` on Windows (skipping the WindowsApps Store stub) so
+    Emscripten's `emcc.bat` / `em++.bat` work under minimal `env -i` PATHs. -/
+def discoverPythonExe : IO (Option System.FilePath) := do
+  if !System.Platform.isWindows then return none
+  if let some p ← IO.getEnv "EMSDK_PYTHON" then
+    let t := strTrim p
+    if !t.isEmpty && (← (System.FilePath.mk t).pathExists) then
+      return some (System.FilePath.mk t)
+  if let some pathEnv ← IO.getEnv "PATH" then
+    for dir in pathEnv.splitOn ";" do
+      let td := strTrim dir
+      if td.isEmpty || (td.toLower.splitOn "windowsapps").length > 1 then continue
+      for name in #["python.exe", "python3.exe"] do
+        let cand := System.FilePath.mk td / name
+        if ← cand.pathExists then return some cand
+  let mut roots : Array System.FilePath := #[System.FilePath.mk "C:\\Program Files", System.FilePath.mk "C:\\"]
+  if let some pf ← IO.getEnv "ProgramFiles" then
+    if !(strTrim pf).isEmpty then roots := roots.push (System.FilePath.mk (strTrim pf))
+  if let some la ← IO.getEnv "LOCALAPPDATA" then
+    if !(strTrim la).isEmpty then roots := roots.push (System.FilePath.mk (strTrim la) / "Programs/Python")
+  for root in roots do
+    if ← root.pathExists then
+      try
+        let entries ← root.readDir
+        let sorted := entries.qsort fun a b => a.fileName > b.fileName
+        for e in sorted do
+          if e.fileName.toLower.startsWith "python3" then
+            let cand := e.path / "python.exe"
+            if ← cand.pathExists then return some cand
+      catch _ => pure ()
+  return none
+
+def detectHostOsKey : IO String := do
+  if System.Platform.isWindows then
+    return "win32"
+  if let some osEnv ← IO.getEnv "OS" then
+    if (osEnv.toLower.splitOn "windows").length > 1 then
+      return "win32"
+  try
+    let out ← IO.Process.output { cmd := "uname", args := #["-s"] }
+    if out.exitCode == 0 then
+      let lo := (strTrim out.stdout).toLower
+      if (lo.splitOn "darwin").length > 1 then return "darwin"
+      if (lo.splitOn "linux").length > 1 then return "linux"
+      if (lo.splitOn "mingw").length > 1 || (lo.splitOn "msys").length > 1 || (lo.splitOn "cygwin").length > 1 then
+        return "win32"
+      return lo
+  catch _ => pure ()
+  return "linux"
+
+def detectHostArchKey : IO String := do
+  if System.Platform.isWindows then
+    if let some pa ← IO.getEnv "PROCESSOR_ARCHITECTURE" then
+      let lo := (strTrim pa).toLower
+      if lo == "amd64" || lo == "x86_64" then return "x64"
+      if lo == "arm64" || lo == "aarch64" then return "arm64"
+    return "x64"
+  try
+    let out ← IO.Process.output { cmd := "uname", args := #["-m"] }
+    if out.exitCode == 0 then
+      let lo := (strTrim out.stdout).toLower
+      if lo == "x86_64" || lo == "amd64" then return "x64"
+      if lo == "aarch64" || lo == "arm64" then return "arm64"
+      return lo
+  catch _ => pure ()
+  return "x64"
+
+def detectHostPlatformKey : IO String := do
+  let os ← detectHostOsKey
+  let arch ← detectHostArchKey
+  pure s!"{os}-{arch}"
+
+def defaultNdkPrebuiltForPlatform (platformKey : String) : String :=
+  if platformKey.startsWith "darwin" then "darwin-x86_64"
+  else if platformKey.startsWith "win32" || platformKey.startsWith "windows" then "windows-x86_64"
+  else "linux-x86_64"
+
+/-- Android SDK discovery candidates in canonical priority order:
+    ANDROID_HOME, ANDROID_SDK_ROOT, ~/Android/Sdk, ~/Library/Android/sdk, %LOCALAPPDATA%/Android/Sdk. -/
+def discoverAndroidSdkCandidates : IO (Array System.FilePath) := do
+  let mut cands : Array System.FilePath := #[]
+  let pushUnique (arr : Array System.FilePath) (p : System.FilePath) : Array System.FilePath :=
+    if arr.contains p then arr else arr.push p
+  for envKey in #["ANDROID_HOME", "ANDROID_SDK_ROOT"] do
+    if let some v := ((← IO.getEnv envKey).map strTrim).filter (!·.isEmpty) then
+      cands := pushUnique cands (System.FilePath.mk v)
+  cands := pushUnique cands (userHome / "Android/Sdk")
+  cands := pushUnique cands (userHome / "Library/Android/sdk")
+  if let some lad := ((← IO.getEnv "LOCALAPPDATA").map strTrim).filter (!·.isEmpty) then
+    cands := pushUnique cands (System.FilePath.mk lad / "Android/Sdk")
+  return cands
+
+def discoverAndroidSdk : IO (Option System.FilePath) := do
+  for c in ← discoverAndroidSdkCandidates do
+    if ← c.pathExists then
+      return some c
+  return none
+
+private def jdkHomeHasJavac (home : System.FilePath) : IO Bool := do
+  if ← (home / "bin/javac").pathExists then return true
+  if ← (home / "bin/javac.exe").pathExists then return true
+  return false
+
+/-- Resolve a usable JDK home directory from a candidate root (handling macOS `.jdk/Contents/Home`). -/
+def normalizeJdkHomeCandidate (cand : System.FilePath) : IO (Option System.FilePath) := do
+  if ← jdkHomeHasJavac cand then
+    return some cand
+  let macHome := cand / "Contents/Home"
+  if ← jdkHomeHasJavac macHome then
+    return some macHome
+  return none
+
+/-- Discover JDK 17+ home directory in canonical priority order:
+    1. `JAVA_HOME`
+    2. `/usr/libexec/java_home -v 17+` (macOS only)
+    3. Android Studio JBR paths (macOS / Linux / Windows)
+    4. Managed JDK under `toolchains/jdk-17` -/
+def discoverJdkHomeUsing
+    (javaHomeEnv : Option String)
+    (hostOs : String)
+    (homeDir tcDir : System.FilePath)
+    (probeMacJavaHome : Bool := true) : IO (Option System.FilePath) := do
+  if let some jh := javaHomeEnv.map strTrim |>.filter (!·.isEmpty) then
+    if let some valid ← normalizeJdkHomeCandidate (System.FilePath.mk jh) then
+      return some valid
+
+  if hostOs == "darwin" && probeMacJavaHome then
+    let jhBin := System.FilePath.mk "/usr/libexec/java_home"
+    if ← jhBin.pathExists then
+      try
+        let out ← IO.Process.output { cmd := jhBin.toString, args := #["-v", "17+"] }
+        if out.exitCode == 0 then
+          let p := strTrim out.stdout
+          if !p.isEmpty then
+            if let some valid ← normalizeJdkHomeCandidate (System.FilePath.mk p) then
+              return some valid
+      catch _ => pure ()
+
+  let jbrCandidates : Array System.FilePath :=
+    if hostOs == "darwin" then #[
+      "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+      homeDir / "Applications/Android Studio.app/Contents/jbr/Contents/Home",
+      "/Applications/Android Studio.app/Contents/jre/Contents/Home"
+    ] else if hostOs == "win32" then #[
+      "C:/Program Files/Android/Android Studio/jbr",
+      "C:/Program Files/Android/Android Studio/jre"
+    ] else #[
+      "/opt/android-studio/jbr",
+      "/usr/local/android-studio/jbr",
+      homeDir / "android-studio/jbr",
+      homeDir / ".local/share/JetBrains/Toolbox/apps/android-studio/jbr"
+    ]
+  for cand in jbrCandidates do
+    if let some valid ← normalizeJdkHomeCandidate cand then
+      return some valid
+
+  -- Managed JDK under LAKEPORT_HOME/toolchains/jdk-17
+  if let some valid ← normalizeJdkHomeCandidate (tcDir / "jdk-17") then
+    return some valid
+  return none
+
+def discoverJdkHome : IO (Option System.FilePath) := do
+  let envJh ← IO.getEnv "JAVA_HOME"
+  let hostOs ← detectHostOsKey
+  discoverJdkHomeUsing envJh hostOs userHome toolchainsDir true
+
+def discoverJdkTool (toolName : String) : IO (Option System.FilePath) := do
+  let some jh ← discoverJdkHome | return none
+  let p := jh / "bin" / toolName
+  if ← p.pathExists then return some p
+  let pExe := jh / "bin" / (toolName ++ ".exe")
+  if ← pExe.pathExists then return some pExe
+  return none
+
+def jdkEnvOverrides : IO (Array (String × Option String)) := do
+  let some jh ← discoverJdkHome | return #[]
+  let curPath := (← IO.getEnv "PATH").getD "/usr/local/bin:/usr/bin:/bin"
+  let binDir := (jh / "bin").toString
+  let sep := if System.Platform.isWindows then ";" else ":"
+  let newPath := if curPath.isEmpty then binDir else binDir ++ sep ++ curPath
+  return #[("JAVA_HOME", some jh.toString), ("PATH", some newPath)]
 
 initialize repoDir : System.FilePath ← do
   if let some p := ((← IO.getEnv "LAKEPORT_REPO").map strTrim).filter (!·.isEmpty) then
@@ -88,12 +312,244 @@ def configuredPath (key env : String) : IO System.FilePath := do
   if let .ok p := config.resources.getObjValAs? String key then return System.FilePath.mk p
   return repoDir / ".lakeport/missing-resource-configure" / key
 
+/-- Resolve the Apple runtime bundle root (`<runtime>/apple` or `LAKEPORT_APPLE_RUNTIME_DIR`). -/
+def resolveAppleRuntimeRoot : IO (Option System.FilePath) := do
+  if let some p := ((← IO.getEnv "LAKEPORT_APPLE_RUNTIME_DIR").map strTrim).filter (!·.isEmpty) then
+    let fp := System.FilePath.mk p
+    if ← fp.pathExists then return some fp
+  let tcCfgApple : Option System.FilePath :=
+    match config.resources.getObjValAs? String "appleRuntimeDir" with
+    | .ok p => if (strTrim p).isEmpty then none else some (System.FilePath.mk (strTrim p))
+    | .error _ => none
+  if let some fp := tcCfgApple then
+    if ← fp.pathExists then return some fp
+  let managedApple := toolchainsDir / "runtime/apple"
+  if ← managedApple.pathExists then
+    return some managedApple
+  return none
+
+/-- Resolve the Windows COFF closure root (`<runtime>/windows/x64` or `LAKEPORT_WINDOWS_CLOSURE_DIR`). -/
+def resolveWindowsClosureRoot : IO (Option System.FilePath) := do
+  if let some p := ((← IO.getEnv "LAKEPORT_WINDOWS_CLOSURE_DIR").map strTrim).filter (!·.isEmpty) then
+    let fp := System.FilePath.mk p
+    if ← fp.pathExists then return some fp
+  let tcCfgWin : Option System.FilePath :=
+    match config.resources.getObjValAs? String "windowsClosureDir" with
+    | .ok p => if (strTrim p).isEmpty then none else some (System.FilePath.mk (strTrim p))
+    | .error _ => none
+  if let some fp := tcCfgWin then
+    if ← fp.pathExists then return some fp
+  let managedWin := toolchainsDir / "runtime/windows/x64"
+  if ← managedWin.pathExists then
+    return some managedWin
+  return none
+
+/-- Dynamically discovered Visual Studio BuildTools (MSVC) and Windows 10/11 SDK layout. -/
+structure WindowsToolchainInfo where
+  vsRoot : System.FilePath
+  msvcVersion : String
+  msvcDir : System.FilePath
+  msvcInclude : System.FilePath
+  msvcLibX64 : System.FilePath
+  clExe : System.FilePath
+  dumpbinExe : System.FilePath
+  redistCrtDir : Option System.FilePath := none
+  sdkRoot : System.FilePath
+  sdkVersion : String
+  sdkUcrtInclude : System.FilePath
+  sdkUmInclude : System.FilePath
+  sdkSharedInclude : System.FilePath
+  sdkUcrtLibX64 : System.FilePath
+  sdkUmLibX64 : System.FilePath
+  signtoolExe : Option System.FilePath := none
+  deriving Repr, Inhabited
+
+private def parseDottedVersion (s : String) : Array Nat :=
+  (s.splitOn ".").toArray.filterMap fun p => p.toNat?
+
+private def dottedVersionGt (a b : String) : Bool := Id.run do
+  let pa := parseDottedVersion a
+  let pb := parseDottedVersion b
+  let n := max pa.size pb.size
+  for i in [0:n] do
+    let va := pa[i]?.getD 0
+    let vb := pb[i]?.getD 0
+    if va != vb then return va > vb
+  return a > b
+
+/-- Dynamically discover Visual Studio BuildTools (MSVC `cl.exe`/`dumpbin.exe`/CRT redist) and
+    Windows 10/11 SDK (`ucrt`/`um`/`shared` + `signtool.exe`) with zero hardcoded version strings. -/
+def discoverWindowsToolchain : IO (Except String WindowsToolchainInfo) := do
+  let pf86 := ((← IO.getEnv "ProgramFiles(x86)").map strTrim).filter (!·.isEmpty)
+    |>.getD "C:/Program Files (x86)"
+  let pf := ((← IO.getEnv "ProgramFiles").map strTrim).filter (!·.isEmpty)
+    |>.getD "C:/Program Files"
+
+  -- 1. Locate VS / BuildTools root via VCToolsInstallDir, vswhere.exe, or standard install dirs
+  let mut vsRootOpt : Option System.FilePath := none
+  let mut msvcDirOpt : Option System.FilePath := none
+
+  if let some vcTools := ((← IO.getEnv "VCToolsInstallDir").map strTrim).filter (!·.isEmpty) then
+    let p := System.FilePath.mk vcTools
+    if ← (p / "bin/Hostx64/x64/cl.exe").pathExists then
+      msvcDirOpt := some p
+      if let some p1 := p.parent then
+        if let some p2 := p1.parent then
+          if let some p3 := p2.parent then
+            if let some p4 := p3.parent then
+              vsRootOpt := some p4
+
+  if vsRootOpt.isNone then
+    let vswhere := System.FilePath.mk pf86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+    if ← vswhere.pathExists then
+      try
+        let r ← IO.Process.output {
+          cmd := vswhere.toString
+          args := #["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"]
+        }
+        if r.exitCode == 0 then
+          let p := strTrim r.stdout
+          if !p.isEmpty && (← (System.FilePath.mk p / "VC/Tools/MSVC").pathExists) then
+            vsRootOpt := some (System.FilePath.mk p)
+        if vsRootOpt.isNone then
+          let r2 ← IO.Process.output {
+            cmd := vswhere.toString
+            args := #["-latest", "-products", "*", "-property", "installationPath"]
+          }
+          if r2.exitCode == 0 then
+            let p := strTrim r2.stdout
+            if !p.isEmpty && (← (System.FilePath.mk p / "VC/Tools/MSVC").pathExists) then
+              vsRootOpt := some (System.FilePath.mk p)
+      catch _ => pure ()
+
+  if vsRootOpt.isNone then
+    let cands : Array System.FilePath := #[
+      "C:/BuildTools",
+      System.FilePath.mk pf / "Microsoft Visual Studio/2022/BuildTools",
+      System.FilePath.mk pf / "Microsoft Visual Studio/2022/Community",
+      System.FilePath.mk pf / "Microsoft Visual Studio/2022/Professional",
+      System.FilePath.mk pf / "Microsoft Visual Studio/2022/Enterprise",
+      System.FilePath.mk pf86 / "Microsoft Visual Studio/2022/BuildTools"
+    ]
+    for c in cands do
+      if ← (c / "VC/Tools/MSVC").pathExists then
+        vsRootOpt := some c
+        break
+
+  let some vsRoot := vsRootOpt
+    | return .error "Visual Studio BuildTools (VC/Tools/MSVC) not found. Install Visual Studio Build Tools with the 'Desktop development with C++' workload (winget install Microsoft.VisualStudio.2022.BuildTools --override \"--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended\")."
+
+  -- 2. Pick latest installed MSVC toolset version under <vsRoot>/VC/Tools/MSVC
+  let mut msvcVer := ""
+  let msvcDir ← match msvcDirOpt with
+    | some d =>
+      msvcVer := d.fileName.getD "unknown"
+      pure d
+    | none =>
+      let msvcBase := vsRoot / "VC/Tools/MSVC"
+      let mut best : Option (String × System.FilePath) := none
+      if ← msvcBase.isDir then
+        for e in ← msvcBase.readDir do
+          let d := e.path
+          if (← (d / "bin/Hostx64/x64/cl.exe").pathExists) && (← (d / "include").pathExists) && (← (d / "lib/x64").pathExists) then
+            let v := e.fileName
+            match best with
+            | none => best := some (v, d)
+            | some (bv, _) => if dottedVersionGt v bv then best := some (v, d)
+      match best with
+      | some (v, d) => msvcVer := v; pure d
+      | none => return .error s!"No x64 MSVC toolset (cl.exe + include + lib/x64) found under {msvcBase}. Install the 'MSVC v143 - VS 2022 C++ x64/x86 build tools' component."
+
+  let clExe := msvcDir / "bin/Hostx64/x64/cl.exe"
+  let dumpbinExe := msvcDir / "bin/Hostx64/x64/dumpbin.exe"
+  if !(← dumpbinExe.pathExists) then
+    return .error s!"dumpbin.exe not found at {dumpbinExe}"
+
+  -- 3. Discover VC CRT redistributable directory under <vsRoot>/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT
+  let mut redistOpt : Option System.FilePath := none
+  let redistBase := vsRoot / "VC/Redist/MSVC"
+  if ← redistBase.isDir then
+    let mut bestRedist : Option (String × System.FilePath) := none
+    for e in ← redistBase.readDir do
+      let x64Dir := e.path / "x64"
+      if ← x64Dir.isDir then
+        for sub in ← x64Dir.readDir do
+          if sub.fileName.startsWith "Microsoft.VC" && sub.fileName.endsWith ".CRT" then
+            if ← sub.path.isDir then
+              let v := e.fileName
+              match bestRedist with
+              | none => bestRedist := some (v, sub.path)
+              | some (bv, _) => if dottedVersionGt v bv then bestRedist := some (v, sub.path)
+    redistOpt := bestRedist.map (·.2)
+
+  -- 4. Discover Windows 10/11 SDK root and latest complete version
+  let sdkRoot : System.FilePath :=
+    match ((← IO.getEnv "WindowsSdkDir").map strTrim).filter (!·.isEmpty) with
+    | some p => System.FilePath.mk p
+    | none => System.FilePath.mk pf86 / "Windows Kits/10"
+  let incBase := sdkRoot / "Include"
+  let libBase := sdkRoot / "Lib"
+  if !(← incBase.isDir) || !(← libBase.isDir) then
+    return .error s!"Windows 10/11 SDK not found under {sdkRoot}. Install the Windows 10/11 SDK component in Visual Studio Installer."
+
+  let mut bestSdk : Option String := none
+  for e in ← incBase.readDir do
+    let v := e.fileName
+    let okInc := (← (incBase / v / "ucrt").isDir) && (← (incBase / v / "um").isDir) && (← (incBase / v / "shared").isDir)
+    let okLib := (← (libBase / v / "ucrt/x64").isDir) && (← (libBase / v / "um/x64/d2d1.lib").pathExists)
+    if okInc && okLib then
+      match bestSdk with
+      | none => bestSdk := some v
+      | some bv => if dottedVersionGt v bv then bestSdk := some v
+
+  let some sdkVer := bestSdk
+    | return .error s!"No complete Windows 10/11 SDK (Include/ucrt+um+shared + Lib/ucrt+um/x64/d2d1.lib) found under {sdkRoot}."
+
+  -- 5. Discover signtool.exe (prefer matching SDK version, else latest installed bin/<ver>/x64/signtool.exe)
+  let mut signtoolOpt : Option System.FilePath := none
+  let matchSign := sdkRoot / "bin" / sdkVer / "x64/signtool.exe"
+  if ← matchSign.pathExists then
+    signtoolOpt := some matchSign
+  else if ← (sdkRoot / "bin").isDir then
+    let mut bestSign : Option (String × System.FilePath) := none
+    for e in ← (sdkRoot / "bin").readDir do
+      let cand := e.path / "x64/signtool.exe"
+      if ← cand.pathExists then
+        let v := e.fileName
+        match bestSign with
+        | none => bestSign := some (v, cand)
+        | some (bv, _) => if dottedVersionGt v bv then bestSign := some (v, cand)
+    signtoolOpt := bestSign.map (·.2)
+  if signtoolOpt.isNone then
+    let flatSign := sdkRoot / "bin/x64/signtool.exe"
+    if ← flatSign.pathExists then
+      signtoolOpt := some flatSign
+
+  return .ok {
+    vsRoot
+    msvcVersion := msvcVer
+    msvcDir
+    msvcInclude := msvcDir / "include"
+    msvcLibX64 := msvcDir / "lib/x64"
+    clExe
+    dumpbinExe
+    redistCrtDir := redistOpt
+    sdkRoot
+    sdkVersion := sdkVer
+    sdkUcrtInclude := incBase / sdkVer / "ucrt"
+    sdkUmInclude := incBase / sdkVer / "um"
+    sdkSharedInclude := incBase / sdkVer / "shared"
+    sdkUcrtLibX64 := libBase / sdkVer / "ucrt/x64"
+    sdkUmLibX64 := libBase / sdkVer / "um/x64"
+    signtoolExe := signtoolOpt
+  }
+
 initialize leanTcDir : System.FilePath ← do
   if let some p := ((← IO.getEnv "LAKEPORT_LEAN_TC").map strTrim).filter (!·.isEmpty) then
     return System.FilePath.mk p
   if let .ok p := config.resources.getObjValAs? String "leanTcDir" then return System.FilePath.mk p
   let managedLean := toolchainsDir / "lean-4.35.0"
-  if ← (managedLean / "bin/lean").pathExists then
+  if (← (managedLean / "bin/lean").pathExists) || (← (managedLean / "bin/lean.exe").pathExists) then
     return managedLean
   try
     let r ← IO.Process.output {cmd := "lean", args := #["--print-prefix"]}
@@ -169,6 +625,8 @@ private def isLexicalDevShm (s : String) : Bool :=
 /-- Check whether `p` (lexically, via multi-hop symlink expansion including dangling symlinks,
     or via `realPath` of its longest existing prefix) resolves to `/dev/shm` or inside `/dev/shm`. -/
 def isDevShmPath (p : System.FilePath) : IO Bool := do
+  if System.Platform.isWindows then
+    return false
   let raw := p.toString
   if isLexicalDevShm raw then
     return true
@@ -237,23 +695,26 @@ def getTaskDir : IO System.FilePath := do
   pure p
 
 
-def leanBin : System.FilePath := leanTcDir / "bin/lean"
-def leancBin : System.FilePath := leanTcDir / "bin/leanc"
+def leanBin : System.FilePath := leanTcDir / "bin" / exeName "lean"
+def leancBin : System.FilePath := leanTcDir / "bin" / exeName "leanc"
 def libLeanDir : System.FilePath := leanTcDir / "lib/lean"
 
 initialize emsdkDir : System.FilePath ← do
-  if let some p ← IO.getEnv "EMSDK" then return System.FilePath.mk p
-  if let some p ← IO.getEnv "LAKEPORT_EMSDK_DIR" then return System.FilePath.mk p
+  if let some p := ((← IO.getEnv "EMSDK").map strTrim).filter (!·.isEmpty) then return System.FilePath.mk p
+  if let some p := ((← IO.getEnv "LAKEPORT_EMSDK_DIR").map strTrim).filter (!·.isEmpty) then return System.FilePath.mk p
   if let .ok p := config.resources.getObjValAs? String "emsdkDir" then return System.FilePath.mk p
-  let r ← IO.Process.output {cmd := "sh", args := #["-c", "command -v emcc"]}
-  if r.exitCode == 0 then
-    let executable ← IO.FS.realPath (System.FilePath.mk r.stdout.trimAscii.toString)
-    return ((executable.parent.getD ".").parent.getD ".").parent.getD "."
+  let managed := toolchainsDir / "emsdk-3.1.44"
+  if (← (managed / "upstream/emscripten/emcc").pathExists) || (← (managed / "upstream/emscripten/emcc.bat").pathExists) then
+    return managed
   return repoDir / ".lakeport/missing-resource-configure/emsdkDir"
-def emccBin : System.FilePath := emsdkDir / "upstream/emscripten/emcc"
-def emxxBin : System.FilePath := emsdkDir / "upstream/emscripten/em++"
-def emarBin : System.FilePath := emsdkDir / "upstream/emscripten/emar"
-def llvmNmBin : System.FilePath := emsdkDir / "upstream/bin/llvm-nm"
+def emccBin : System.FilePath := emsdkDir / "upstream/emscripten" / batName "emcc"
+def emxxBin : System.FilePath := emsdkDir / "upstream/emscripten" / batName "em++"
+def emarBin : System.FilePath := emsdkDir / "upstream/emscripten" / batName "emar"
+def llvmNmBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "llvm-nm"
+def llvmArBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "llvm-ar"
+def llvmStripBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "llvm-strip"
+def llvmReadelfBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "llvm-readelf"
+def llvmReadobjBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "llvm-readobj"
 initialize webrtDir : System.FilePath ← configuredPath "webrtDir" "LAKEPORT_WEBRT_DIR"
 
 /-- Versioned closure release; preserve the accepted Stage 3b archive and receipt. -/
@@ -270,7 +731,8 @@ def resourcePins : Array (String × String) :=
   | _ => #[]
 
 def validateResource (path : System.FilePath) : IO Unit := do
-  let some (_, expected) := resourcePins.find? (fun (p, _) => p == path.toString)
+  let wantKey := normPathForCompare path.toString
+  let some (_, expected) := resourcePins.find? (fun (p, _) => normPathForCompare p == wantKey)
     | throw <| IO.userError s!"Configure sha256 manifest entry for {path} in LAKEPORT_TOOLCHAIN_CONFIG"
   if expected.length != 64 || (← Ffi.sha256File path.toString) != expected then
     throw <| IO.userError s!"Toolchain resource SHA256 mismatch: {path}"
@@ -296,14 +758,17 @@ def toolchainPins : Array (String × String) := #[
   ((libLeanDir / "libInit_shared.so").toString, "7831b707e868cee76c353d26649fbd8981b2f4d7e0329af55bbf4fa9e0c69350")
 ]
 
-def webrtPins : Array (String × String) := #[
-  ((webrtDir / "build/init/libInit.a").toString, "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258"),
-  ((webrtDir / "build/leanrt/libleanrt.a").toString,
-    ((resourcePins.find? (fun (p, _) => p == (webrtDir / "build/leanrt/libleanrt.a").toString)).map (·.2)).getD
-      "7e64eb493758454fe14b00fb2681574f24890d3b9c965a8a3995160ca6fb0093"),
-  ((webrtDir / "build/libuv/libuv.a").toString, "4f6dded4f1a9e4ad84bd8a8890da3b2b5ab3e24377315da2c5097dda053f3a00"),
-  ((webrtDir / "build/init/cflags.txt").toString, "d903c08dabbdd7fcb913bbd16c315ab6b121972ad0564ea950220b8956b81094")
-]
+def webrtPins : Array (String × String) :=
+  let pinOr (rel fallback : String) : String × String :=
+    let full := (webrtDir / rel).toString
+    let wantKey := normPathForCompare full
+    (full, ((resourcePins.find? (fun (p, _) => normPathForCompare p == wantKey)).map (·.2)).getD fallback)
+  #[
+    pinOr "build/init/libInit.a" "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258",
+    pinOr "build/leanrt/libleanrt.a" "7e64eb493758454fe14b00fb2681574f24890d3b9c965a8a3995160ca6fb0093",
+    pinOr "build/libuv/libuv.a" "4f6dded4f1a9e4ad84bd8a8890da3b2b5ab3e24377315da2c5097dda053f3a00",
+    pinOr "build/init/cflags.txt" "d903c08dabbdd7fcb913bbd16c315ab6b121972ad0564ea950220b8956b81094"
+  ]
 
 def historicalStage3bPins : Array (String × String) := #[
   ((hostDir / "lp2.h").toString, "6033d2db2af52c9db3ef46d9330ef7f3027194b12791836c0fde5e5fd205aa6d"),
@@ -350,8 +815,8 @@ def ldflagsWasm : Array String := #[
   "-sEXPORTED_RUNTIME_METHODS=" ++ ",".intercalate runtimeMethods.toList
 ]
 
-def wasmOptBin : System.FilePath := emsdkDir / "upstream/bin/wasm-opt"
-def wasmSplitBin : System.FilePath := emsdkDir / "upstream/bin/wasm-split"
+def wasmOptBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "wasm-opt"
+def wasmSplitBin : System.FilePath := emsdkDir / "upstream/bin" / exeName "wasm-split"
 
 /-- Target triple folded into the content-addressed object cache key for web objects. -/
 def wasmTargetTriple : String := "wasm32-unknown-emscripten"
@@ -498,7 +963,11 @@ def checkPins (pins : Array (String × String)) (what : String) (allowRetiredPy 
 /-- Walk a directory recursively in C-locale byte order, returning `(relPath, sha256 | "symlink:<target>")`. -/
 partial def walkTree (root : System.FilePath) (excludeDirs : Array String := #[]) :
     IO (Array (String × String)) := do
-  let rootStr := root.toString
+  let rootNorm := normSlashes root.toString
+  let rootPfx := if rootNorm.endsWith "/" then rootNorm else rootNorm ++ "/"
+  let relOf (pStr name : String) : String :=
+    let pNorm := normSlashes pStr
+    if pNorm.startsWith rootPfx then strDrop pNorm rootPfx.length else name
   let rec visit (dir : System.FilePath) (acc : Array (String × String)) : IO (Array (String × String)) := do
     if !(← dir.pathExists) then return acc
     let entries ← dir.readDir
@@ -510,24 +979,62 @@ partial def walkTree (root : System.FilePath) (excludeDirs : Array String := #[]
       let sym ← Ffi.isSymlink pStr
       if sym then
         let target ← Ffi.readLink pStr
-        let rel := if pStr.startsWith (rootStr ++ "/") then strDrop pStr (rootStr.length + 1) else name
-        cur := cur.push (rel, "symlink:" ++ target)
+        cur := cur.push (relOf pStr name, "symlink:" ++ target)
       else if ← p.isDir then
         if !excludeDirs.contains name then
           cur ← visit p cur
       else
         let h ← Ffi.sha256File pStr
-        let rel := if pStr.startsWith (rootStr ++ "/") then strDrop pStr (rootStr.length + 1) else name
-        cur := cur.push (rel, h)
+        cur := cur.push (relOf pStr name, h)
     return cur
   let raw ← visit root #[]
   return raw.qsort fun a b => byteLt a.1 b.1
+
+/-- Pure-Lean recursive directory copy (copies regular files and directories, no `cp -a` dependency). -/
+partial def copyDirRecursive (src dst : System.FilePath) : IO Unit := do
+  if !(← src.pathExists) then
+    throw <| IO.userError s!"copyDirRecursive: source does not exist: {src}"
+  if ← src.isDir then
+    IO.FS.createDirAll dst
+    for e in ← src.readDir do
+      let sp := e.path
+      let dp := dst / e.fileName
+      if ← sp.isDir then
+        copyDirRecursive sp dp
+      else
+        let bytes ← IO.FS.readBinFile sp
+        IO.FS.writeBinFile dp bytes
+  else
+    if let some par := dst.parent then IO.FS.createDirAll par
+    let bytes ← IO.FS.readBinFile src
+    IO.FS.writeBinFile dst bytes
+
+/-- Pure-Lean recursive remove that safely unlinks symlinks and Windows directory junctions
+    without recursing into their targets. -/
+partial def removeDirRecursiveSafe (path : System.FilePath) : IO Unit := do
+  let sym ← try Ffi.isSymlink path.toString catch _ => pure false
+  if sym then
+    if System.Platform.isWindows then
+      let isD ← try path.isDir catch _ => pure false
+      if isD then
+        let _ ← try IO.Process.output { cmd := "cmd.exe", args := #["/c", "rmdir", path.toString] }
+          catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
+        return ()
+    try IO.FS.removeFile path catch _ => pure ()
+    return ()
+  if !(← path.pathExists) then return ()
+  if ← path.isDir then
+    for e in ← path.readDir do
+      removeDirRecursiveSafe e.path
+    try IO.FS.removeDir path catch _ => pure ()
+  else
+    try IO.FS.removeFile path catch _ => pure ()
 
 /-! ## Toolchain Environment, Dual `flock`, and Subprocess Runners -/
 
 def cflagsWasm : IO (Array String) := do
   let raw ← IO.FS.readFile (webrtDir / "build/init/cflags.txt")
-  let replaced := (strTrim raw).replace "/dev/shm/lakeport-web-runtime" webrtDir.toString
+  let replaced := (strTrim raw).replace "/dev/shm/lakeport-web-runtime" (normSlashes webrtDir.toString)
   pure <| (replaced.splitOn " ").filter (fun s => !s.isEmpty) |>.toArray
 
 /-- `--release` object flags: the pinned runtime cflags with `-O3` → `-Oz`, plus `-flto` when `lto`
@@ -561,9 +1068,7 @@ def ensureInputs : IO System.FilePath := do
   for (name, src, dst) in #[("em-cache", emCacheSource, emCache)] do
     if !(← dst.pathExists) then
       let before ← walkTree src
-      let out ← IO.Process.output { cmd := "cp", args := #["-a", src.toString, dst.toString] }
-      if out.exitCode != 0 then
-        throw <| IO.userError s!"copy {name} failed: {out.stderr}"
+      copyDirRecursive src dst
       let afterDst ← walkTree dst
       let afterSrc ← walkTree src
       if afterDst != before || afterSrc != before then
@@ -572,10 +1077,11 @@ def ensureInputs : IO System.FilePath := do
 
 def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (String × Option String)) := do
   let (_, tmp, emCache, _) ← ensureDirs
-  let curPath := (← IO.getEnv "PATH").getD "/usr/local/bin:/usr/bin:/bin"
-  let newPath := s!"{emsdkDir / "upstream/emscripten"}:{emsdkDir / "upstream/bin"}:{curPath}"
+  let defaultPath := if System.Platform.isWindows then "C:\\Windows\\System32;C:\\Windows" else "/usr/local/bin:/usr/bin:/bin"
+  let curPath := (← IO.getEnv "PATH").getD defaultPath
+  let newPath := s!"{emsdkDir / "upstream/emscripten"}{pathSep}{emsdkDir / "upstream/bin"}{pathSep}{curPath}"
   let tmpStr := tmp.toString
-  let base : Array (String × Option String) := #[
+  let mut base : Array (String × Option String) := #[
     ("TMPDIR", some tmpStr),
     ("TEMP", some tmpStr),
     ("TMP", some tmpStr),
@@ -593,6 +1099,14 @@ def buildEnv (extra : Array (String × Option String) := #[]) : IO (Array (Strin
     ("LD_AUDIT", none),
     ("LEAN_SYSROOT", none)
   ]
+  if System.Platform.isWindows then
+    for k in #["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE",
+               "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "EMSDK_PYTHON"] do
+      if let some v ← IO.getEnv k then
+        base := base.push (k, some v)
+    if (← IO.getEnv "EMSDK_PYTHON").isNone then
+      if let some py ← discoverPythonExe then
+        base := base.push ("EMSDK_PYTHON", some py.toString)
   pure (base ++ extra)
 
 def defaultCompileLockWaitSec : Nat := 900
@@ -1738,6 +2252,219 @@ def withCompileLocksExcept {α : Type} (act : IO α) (timeoutSec : Nat := 7200) 
       return .error (.lockTimeout e.toString)
     throw e
 
+/-- Map a canonical `.lock` file path to its sibling mkdir lockdir (e.g. `pure-compile.lock` -> `pure-compile.lockdir`). -/
+def lockDirPathFor (lockPath : String) : System.FilePath :=
+  if lockPath.endsWith ".lock" then
+    System.FilePath.mk (strTake lockPath (lockPath.length - 5) ++ ".lockdir")
+  else if lockPath.endsWith ".lockdir" then
+    System.FilePath.mk lockPath
+  else
+    System.FilePath.mk (lockPath ++ ".lockdir")
+
+/-- Portable process liveness probe using native `Ffi.pidAlive` (POSIX `kill(pid,0)` / Win32 `OpenProcess`). -/
+def pidIsAlive (pid : Nat) : IO Bool := do
+  if pid == 0 then return false
+  try Ffi.pidAlive (UInt32.ofNat pid) catch _ => pure false
+
+private def writeLockDirPid (lockDir : System.FilePath) (pid : Nat) : IO Unit := do
+  let tmp := lockDir / s!".pid.{pid}.tmp"
+  let dst := lockDir / "pid"
+  IO.FS.writeFile tmp (toString pid ++ "\n")
+  IO.FS.rename tmp dst
+
+private def readLockDirPid (lockDir : System.FilePath) : IO (Option Nat) := do
+  let pidFile := lockDir / "pid"
+  if !(← pidFile.pathExists) then return none
+  try
+    let raw := strTrim (← IO.FS.readFile pidFile)
+    if raw.isEmpty || !raw.all Char.isDigit then return none
+    return raw.toNat?
+  catch _ =>
+    return none
+
+private def removeDirSafe (dir : System.FilePath) : IO Unit :=
+  removeDirRecursiveSafe dir
+
+private def tryAtomicCreateDir (dir : System.FilePath) : IO Bool := do
+  try
+    IO.FS.createDir dir
+    return true
+  catch _ =>
+    return false
+
+/-- Acquire a single non-blocking portable `mkdir` lock directory with safe stale-PID recovery.
+    NEVER deletes a lock directory held by a live PID or an initializing holder. -/
+def acquireMkdirLockDir (lockDir : System.FilePath) : IO Unit := do
+  assertNotDevShm "compiler lockdir" lockDir
+  if let some par := lockDir.parent then
+    IO.FS.createDirAll par
+  let myPid := (← IO.Process.getPID).toNat
+  if ← tryAtomicCreateDir lockDir then
+    try
+      writeLockDirPid lockDir myPid
+      return ()
+    catch e =>
+      removeDirSafe lockDir
+      throw e
+
+  -- Existing lockdir: wait briefly (up to 100ms) for a concurrent creator to finish writing `pid`.
+  let mut holderPid? : Option Nat := none
+  for _ in [0:5] do
+    holderPid? ← readLockDirPid lockDir
+    if holderPid?.isSome then break
+    IO.sleep 20
+
+  let some holderPid := holderPid?
+    | throw <| IO.userError s!"compile lock busy or incomplete metadata (refusing to remove {lockDir})"
+
+  if ← pidIsAlive holderPid then
+    throw <| IO.userError s!"compile locks busy (lockdir {lockDir} held by live PID {holderPid})"
+
+  -- Serialize stale-lock recovery so two contenders seeing a dead PID cannot delete each other's lock.
+  let recoverDir := System.FilePath.mk (lockDir.toString ++ ".recover")
+  if !(← tryAtomicCreateDir recoverDir) then
+    throw <| IO.userError s!"compile locks busy (stale-lock recovery in progress for {lockDir})"
+  try
+    let recheck? ← readLockDirPid lockDir
+    if recheck? != some holderPid then
+      throw <| IO.userError s!"compile locks busy (holder changed during recovery for {lockDir})"
+    if ← pidIsAlive holderPid then
+      throw <| IO.userError s!"compile locks busy (lockdir {lockDir} held by live PID {holderPid})"
+    removeDirSafe lockDir
+    if !(← tryAtomicCreateDir lockDir) then
+      throw <| IO.userError s!"compile locks busy (lost race reacquiring {lockDir})"
+    try
+      writeLockDirPid lockDir myPid
+    catch e =>
+      removeDirSafe lockDir
+      throw e
+    removeDirSafe recoverDir
+  catch e =>
+    removeDirSafe recoverDir
+    throw e
+
+/-- Release a `mkdir` lock directory owned by this process. -/
+def releaseMkdirLockDir (lockDir : System.FilePath) : IO Unit := do
+  if !(← lockDir.pathExists) then return ()
+  let myPid := (← IO.Process.getPID).toNat
+  let holder? ← readLockDirPid lockDir
+  if holder? == some myPid || holder?.isNone then
+    removeDirSafe lockDir
+
+/-- Hold a single portable `mkdir` lock directory for the duration of `act`. -/
+def withMkdirLockDir {α : Type} (lockDir : System.FilePath) (act : IO α) : IO α := do
+  acquireMkdirLockDir lockDir
+  try
+    let r ← act
+    releaseMkdirLockDir lockDir
+    pure r
+  catch e =>
+    releaseMkdirLockDir lockDir
+    throw e
+
+/-- Hold ordered portable `mkdir` lock directories (same order as `locks`: `[0]` then `[1]`). -/
+def withMkdirCompileLocks {α : Type} (lockPaths : Array String) (act : IO α) : IO α := do
+  let acquiredRef ← IO.mkRef (#[] : Array System.FilePath)
+  try
+    for lp in lockPaths do
+      let ld := lockDirPathFor lp
+      acquireMkdirLockDir ld
+      acquiredRef.modify (·.push ld)
+    let r ← act
+    let acquired ← acquiredRef.get
+    for ld in acquired.reverse do
+      releaseMkdirLockDir ld
+    pure r
+  catch e =>
+    let acquired ← acquiredRef.get
+    for ld in acquired.reverse do
+      releaseMkdirLockDir ld
+    throw e
+
+/-- Portable subprocess runner with wall-clock timeout preserving exact exit code semantics
+    (returns exit code 124 on timeout, matching GNU `/usr/bin/timeout`). -/
+def runWithTimeout (cmd : String) (args : Array String) (timeoutSec : Nat)
+    (cwd : Option System.FilePath := none)
+    (env : Array (String × Option String) := #[]) : IO (IO.Process.Output × Array String) := do
+  let (effCmd, effArgs) := spawnSpec cmd args
+  if !System.Platform.isWindows then
+    let timeoutBin := System.FilePath.mk "/usr/bin/timeout"
+    if ← timeoutBin.pathExists then
+      let fullArgs := #[toString timeoutSec, effCmd] ++ effArgs
+      let res ← IO.Process.output { cmd := timeoutBin.toString, args := fullArgs, cwd, env }
+      return (res, #[timeoutBin.toString] ++ fullArgs)
+    let perlBin := System.FilePath.mk "/usr/bin/perl"
+    if ← perlBin.pathExists then
+      let perlScript :=
+        "use POSIX qw(setsid); " ++
+        "my $t = shift @ARGV; " ++
+        "my $pid = fork(); die \"fork: $!\" unless defined $pid; " ++
+        "if ($pid == 0) { setsid(); exec @ARGV; exit 127; } " ++
+        "$SIG{ALRM} = sub { kill -9, $pid; waitpid($pid, 0); exit 124; }; " ++
+        "alarm($t); waitpid($pid, 0); my $st = $?; alarm(0); " ++
+        "if ($st == -1) { exit 127; } " ++
+        "if ($st & 127) { exit 128 + ($st & 127); } " ++
+        "exit ($st >> 8);"
+      let fullArgs := #["-e", perlScript, "--", toString timeoutSec, effCmd] ++ effArgs
+      let res ← IO.Process.output { cmd := perlBin.toString, args := fullArgs, cwd, env }
+      return (res, #[effCmd] ++ effArgs)
+    let pyBin := System.FilePath.mk "/usr/bin/python3"
+    if ← pyBin.pathExists then
+      let pyScript :=
+        "import subprocess, sys\n" ++
+        "t = int(sys.argv[1])\n" ++
+        "try:\n" ++
+        "    r = subprocess.run(sys.argv[2:], timeout=t)\n" ++
+        "    sys.exit(r.returncode if r.returncode >= 0 else 128 - r.returncode)\n" ++
+        "except subprocess.TimeoutExpired:\n" ++
+        "    sys.exit(124)\n"
+      let fullArgs := #["-c", pyScript, toString timeoutSec, effCmd] ++ effArgs
+      let res ← IO.Process.output { cmd := pyBin.toString, args := fullArgs, cwd, env }
+      return (res, #[effCmd] ++ effArgs)
+  let res ← IO.Process.output { cmd := effCmd, args := effArgs, cwd, env }
+  return (res, #[effCmd] ++ effArgs)
+
+/-- Run `cmd args` with a wall-clock limit in a cancellable process group (#31 drain and
+    fail-closed semantics):
+    - Linux: GNU `timeout --kill-after=5` inside the cancellable group;
+    - macOS and other POSIX hosts without GNU timeout: the cancellable group runner enforces the
+      limit itself (TERM, then KILL after the grace period);
+    - Windows: the portable `runWithTimeout` (the group runner has no timeout there). -/
+def runTimedCancellable (cmd : String) (args : Array String) (timeoutSec : Nat)
+    (cwd : Option System.FilePath := none)
+    (env : Array (String × Option String) := #[]) : IO IO.Process.Output := do
+  if System.Platform.isWindows then
+    let (res, _) ← runWithTimeout cmd args timeoutSec cwd env
+    pure res
+  else if ← (System.FilePath.mk "/usr/bin/timeout").pathExists then
+    runCancellableProcess "/usr/bin/timeout" (#["--kill-after=5", toString timeoutSec, cmd] ++ args)
+      (cwd := cwd) (env := env) (timeoutSec := timeoutSec + 15)
+  else
+    runCancellableProcess cmd args (cwd := cwd) (env := env) (timeoutSec := timeoutSec)
+
+/-- Snapshot active Lean toolchain binaries for before/after mutation detection.
+    On Linux x64 checks the pinned `toolchainPins` table; on macOS hashes `leanBin` and
+    `libleanshared.dylib`; on Windows hashes `lean.exe` and `bin/lib*shared*.dll`. -/
+def snapshotActiveLeanPins : IO (Array (String × String)) := do
+  let plat ← detectHostPlatformKey
+  if plat == "linux-x64" then
+    checkPins toolchainPins "toolchain"
+  else
+    let mut out : Array (String × String) := #[]
+    if !(← leanBin.pathExists) then
+      throw <| IO.userError s!"toolchain pin mismatch:\n{leanBin}: missing"
+    out := out.push (leanBin.toString, ← Ffi.sha256File leanBin.toString)
+    if plat.startsWith "win32" then
+      for dll in #["libleanshared.dll", "libleanshared_1.dll", "libleanshared_2.dll", "libInit_shared.dll"] do
+        let p := leanTcDir / "bin" / dll
+        if ← p.pathExists then
+          out := out.push (p.toString, ← Ffi.sha256File p.toString)
+    else
+      let dylib := libLeanDir / "libleanshared.dylib"
+      if ← dylib.pathExists then
+        out := out.push (dylib.toString, ← Ffi.sha256File dylib.toString)
+    return out
+
 structure RunLeanResult where
   exitCode : UInt32
   output : String
@@ -1749,18 +2476,16 @@ structure RunLeanResult where
 def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
     (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) : IO RunLeanResult := do
   let _ ← ensureDirs
-  let before ← checkPins toolchainPins "toolchain"
+  let before ← snapshotActiveLeanPins
   let leanArgs := #["-j1"] ++ args
-  let lp := ":".intercalate (leanPath.map (·.toString)).toList
+  let lp := pathSep.intercalate (leanPath.map (·.toString)).toList
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
   let (res, dt) ← withCompileLocks (timeoutSec := Nat.max 7200 (timeoutSec + 60)) do
     let t0 ← Ffi.nowMs
-    let r ← runCancellableProcess "/usr/bin/timeout"
-      (#["--kill-after=5", toString timeoutSec, leanBin.toString] ++ leanArgs)
-      (cwd := some cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
+    let r ← runTimedCancellable leanBin.toString leanArgs timeoutSec (cwd := some cwd) (env := envVars)
     let t1 ← Ffi.nowMs
     pure (r, Float.ofNat (t1 - t0).toNat / 1000.0)
-  let after ← checkPins toolchainPins "toolchain (after)"
+  let after ← snapshotActiveLeanPins
   if before != after then
     throw <| IO.userError "toolchain pins changed during a Lean invocation"
   let combined := res.stdout ++ res.stderr
@@ -1779,13 +2504,13 @@ def runLean (args : Array String) (leanPath : Array System.FilePath) (cwd : Syst
 def runLeanUnlocked (args : Array String) (leanPath : Array System.FilePath) (cwd : System.FilePath)
     (logFile : Option System.FilePath := none) (timeoutSec : Nat := 900) (threads : Nat := 1) : IO RunLeanResult := do
   let _ ← ensureDirs
-  let cmd := "/usr/bin/timeout"
   let jArg := s!"-j{Nat.max 1 threads}"
-  let fullArgs := #["--kill-after=5", toString timeoutSec, leanBin.toString, jArg] ++ args
-  let lp := ":".intercalate (leanPath.map (·.toString)).toList
+  let lp := pathSep.intercalate (leanPath.map (·.toString)).toList
   let envVars ← buildEnv #[("LEAN_PATH", some lp)]
   let t0 ← Ffi.nowMs
-  let res ← runCancellableProcess cmd fullArgs (cwd := some cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
+  let cmd := "/usr/bin/timeout"
+  let fullArgs := #["--kill-after=5", toString timeoutSec, leanBin.toString, jArg] ++ args
+  let res ← runTimedCancellable leanBin.toString (#[jArg] ++ args) timeoutSec (cwd := some cwd) (env := envVars)
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   let combined := res.stdout ++ res.stderr
@@ -1814,9 +2539,7 @@ def runEm (tool : System.FilePath) (args : Array String) (cwd : Option System.Fi
   let envVars ← buildEnv
   let (res, dt) ← withCompileLocks (timeoutSec := Nat.max 7200 (timeoutSec + 60)) do
     let t0 ← Ffi.nowMs
-    let r ← runCancellableProcess "/usr/bin/timeout"
-      (#["--kill-after=5", toString timeoutSec, tool.toString] ++ args)
-      (cwd := cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
+    let r ← runTimedCancellable tool.toString args timeoutSec (cwd := cwd) (env := envVars)
     let t1 ← Ffi.nowMs
     pure (r, Float.ofNat (t1 - t0).toNat / 1000.0)
   let (cmd, fullArgs) := lockedArgv tool.toString args timeoutSec
@@ -1833,9 +2556,7 @@ def runEmUnlocked (tool : System.FilePath) (args : Array String) (cwd : Option S
     (timeoutSec : Nat := 3600) : IO RunEmResult := do
   let envVars ← buildEnv
   let t0 ← Ffi.nowMs
-  let res ← runCancellableProcess "/usr/bin/timeout"
-    (#["--kill-after=5", toString timeoutSec, tool.toString] ++ args)
-    (cwd := cwd) (env := envVars) (timeoutSec := timeoutSec + 15)
+  let res ← runTimedCancellable tool.toString args timeoutSec (cwd := cwd) (env := envVars)
   let t1 ← Ffi.nowMs
   let dt := Float.ofNat (t1 - t0).toNat / 1000.0
   pure {
@@ -1965,5 +2686,401 @@ def readAr (path : System.FilePath) : IO (Array (String × ByteArray)) := do
     if cleanName.isEmpty then throw <| IO.userError s!"empty ar member name in {path}"
     if !cleanName.startsWith "__.SYMDEF" then out := out.push (cleanName, body)
   pure out
+
+/-! ## Pinned Release Inputs Lock (`lakeport.release-inputs/1`) -/
+
+def isValidLockSha256 (s : String) : Bool :=
+  let bs := s.toUTF8
+  if bs.size != 64 then false
+  else
+    let allHex := bs.data.all fun b =>
+      (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+    let nonZero := bs.data.any fun b => b != 48
+    allHex && nonZero
+
+/-- Enforce that a lock hash field is a measured 64-hex SHA-256; explicitly refuses `"unmeasured"`. -/
+def requireLockHash (field raw : String) : Except String String :=
+  let trimmed := strTrim raw
+  if trimmed.toLower == "unmeasured" then
+    .error s!"release-inputs.lock.json: {field} is \"unmeasured\" (measured SHA-256 required; refusing unmeasured input)"
+  else if !isValidLockSha256 trimmed then
+    .error s!"release-inputs.lock.json: {field} has invalid SHA-256 '{trimmed}'"
+  else
+    .ok trimmed.toLower
+
+structure LockHostTarball where
+  url : String
+  sha256 : String
+  bytes : Nat := 0
+  strip : Nat := 1
+  deriving Repr, Inhabited, BEq
+
+structure LockEmsdkHost where
+  url : String
+  sha256 : String
+  clangSha256 : Option String := none
+  deriving Repr, Inhabited, BEq
+
+structure LockAndroidNdkHost where
+  url : String := ""
+  sha256 : String := ""
+  prebuilt : String
+  tools : Array (String × String)
+  deriving Repr, Inhabited, BEq
+
+structure LockTailwindHost where
+  url : String
+  sha256 : String
+  deriving Repr, Inhabited, BEq
+
+structure LockLeanToolchain where
+  version : String
+  commit : String := ""
+  hosts : Array (String × LockHostTarball)
+  deriving Repr, Inhabited, BEq
+
+structure LockEmsdk where
+  version : String
+  releasesHash : String := ""
+  hosts : Array (String × LockEmsdkHost)
+  deriving Repr, Inhabited, BEq
+
+structure LockAndroidNdk where
+  version : String
+  release : String := ""
+  sourcePropertiesSha256 : String
+  hosts : Array (String × LockAndroidNdkHost)
+  deriving Repr, Inhabited, BEq
+
+structure LockAndroidSdkPackages where
+  buildTools : String := "35.0.0"
+  platform : String := "android-35"
+  platformTools : String := "any"
+  cmdlineToolsHosts : Array (String × LockHostTarball) := #[]
+  deriving Repr, Inhabited, BEq
+
+structure LockTailwind where
+  version : String
+  hosts : Array (String × LockTailwindHost)
+  deriving Repr, Inhabited, BEq
+
+structure LockHostPrereqJdk where
+  version : String := "17.0.21.1+2"
+  vendor : String := "Eclipse Temurin"
+  hosts : Array (String × LockHostTarball) := #[]
+  deriving Repr, Inhabited, BEq
+
+structure ReleaseInputsLock where
+  schema : String
+  leanToolchain : LockLeanToolchain
+  emsdk : LockEmsdk
+  androidNdk : LockAndroidNdk
+  androidSdkPackages : LockAndroidSdkPackages
+  tailwind : LockTailwind
+  hostPrereqJdk : Option LockHostPrereqJdk := none
+  deriving Repr, Inhabited, BEq
+
+private def parseLockHostTarballMap (ctx : String) (obj : Lean.Json) :
+    Except String (Array (String × LockHostTarball)) := do
+  let mut out : Array (String × LockHostTarball) := #[]
+  for (host, val) in jsonObjToArray obj do
+    let url ← match val.getObjValAs? String "url" with
+      | .ok s => pure s
+      | .error e => throw s!"{ctx}.{host}.url: {e}"
+    let sha ← match val.getObjValAs? String "sha256" with
+      | .ok s => pure s
+      | .error e => throw s!"{ctx}.{host}.sha256: {e}"
+    let bytes := (val.getObjValAs? Nat "bytes").toOption.getD 0
+    let strip := (val.getObjValAs? Nat "strip").toOption.getD 1
+    out := out.push (host, { url, sha256 := sha, bytes, strip })
+  pure out
+
+def parseReleaseInputsLock (raw : String) : Except String ReleaseInputsLock := do
+  let j ← Lean.Json.parse raw
+  let schema ← match j.getObjValAs? String "schema" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing string field 'schema'"
+  if schema != "lakeport.release-inputs/1" then
+    throw s!"unsupported release-inputs.lock.json schema '{schema}' (expected 'lakeport.release-inputs/1')"
+  let inputs ← match j.getObjVal? "inputs" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing object field 'inputs'"
+
+  -- lean-toolchain
+  let leanObj ← match inputs.getObjVal? "lean-toolchain" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.lean-toolchain"
+  let leanVer ← match leanObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.lean-toolchain.version"
+  let leanCommit := (leanObj.getObjValAs? String "commit").toOption.getD ""
+  let leanHostsObj ← match leanObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.lean-toolchain.hosts"
+  let leanHosts ← parseLockHostTarballMap "inputs.lean-toolchain.hosts" leanHostsObj
+
+  -- emsdk
+  let emsdkObj ← match inputs.getObjVal? "emsdk" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.emsdk"
+  let emsdkVer ← match emsdkObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.emsdk.version"
+  let emsdkRelHash := (emsdkObj.getObjValAs? String "releases_hash").toOption.getD ""
+  let emsdkHostsObj ← match emsdkObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.emsdk.hosts"
+  let mut emsdkHosts : Array (String × LockEmsdkHost) := #[]
+  for (host, val) in jsonObjToArray emsdkHostsObj do
+    let url ← match val.getObjValAs? String "url" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.emsdk.hosts.{host}.url: {e}"
+    let sha ← match val.getObjValAs? String "sha256" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.emsdk.hosts.{host}.sha256: {e}"
+    let clangSha := (val.getObjValAs? String "clang_sha256").toOption
+    emsdkHosts := emsdkHosts.push (host, { url, sha256 := sha, clangSha256 := clangSha })
+
+  -- android-ndk
+  let ndkObj ← match inputs.getObjVal? "android-ndk" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.android-ndk"
+  let ndkVer ← match ndkObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.android-ndk.version"
+  let ndkRel := (ndkObj.getObjValAs? String "release").toOption.getD ""
+  let ndkSrcPropsSha ← match ndkObj.getObjValAs? String "source_properties_sha256" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.android-ndk.source_properties_sha256"
+  let ndkHostsObj ← match ndkObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.android-ndk.hosts"
+  let mut ndkHosts : Array (String × LockAndroidNdkHost) := #[]
+  for (host, val) in jsonObjToArray ndkHostsObj do
+    let url := (val.getObjValAs? String "url").toOption.getD ""
+    let sha := (val.getObjValAs? String "sha256").toOption.getD ""
+    let prebuilt ← match val.getObjValAs? String "prebuilt" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.android-ndk.hosts.{host}.prebuilt: {e}"
+    let toolsObj ← match val.getObjVal? "tools" with
+      | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+      | _ => throw s!"inputs.android-ndk.hosts.{host} missing object field 'tools'"
+    let mut tools : Array (String × String) := #[]
+    for (tname, tval) in jsonObjToArray toolsObj do
+      match tval.getStr? with
+      | .ok tsha => tools := tools.push (tname, tsha)
+      | .error e => throw s!"inputs.android-ndk.hosts.{host}.tools.{tname}: {e}"
+    ndkHosts := ndkHosts.push (host, { url, sha256 := sha, prebuilt, tools })
+
+  -- android-sdk-packages (optional object with defaults)
+  let sdkPkgs : LockAndroidSdkPackages ← match inputs.getObjVal? "android-sdk-packages" with
+    | .ok obj =>
+      let bt := (obj.getObjValAs? String "build-tools").toOption.getD "35.0.0"
+      let plat := (obj.getObjValAs? String "platform").toOption.getD "android-35"
+      let ptools := (obj.getObjValAs? String "platform-tools").toOption.getD "any"
+      let cmdHosts ← match obj.getObjVal? "cmdline-tools" with
+        | .ok ctObj =>
+          match ctObj.getObjVal? "hosts" with
+          | .ok (.obj kvs) => parseLockHostTarballMap "inputs.android-sdk-packages.cmdline-tools.hosts" (Lean.Json.obj kvs)
+          | _ => pure #[]
+        | .error _ => pure #[]
+      pure { buildTools := bt, platform := plat, platformTools := ptools, cmdlineToolsHosts := cmdHosts }
+    | .error _ => pure {}
+
+  -- tailwind
+  let twObj ← match inputs.getObjVal? "tailwind" with
+    | .ok o => pure o
+    | .error _ => throw "release-inputs.lock.json missing inputs.tailwind"
+  let twVer ← match twObj.getObjValAs? String "version" with
+    | .ok s => pure s
+    | .error _ => throw "release-inputs.lock.json missing inputs.tailwind.version"
+  let twHostsObj ← match twObj.getObjVal? "hosts" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ => throw "release-inputs.lock.json missing inputs.tailwind.hosts"
+  let mut twHosts : Array (String × LockTailwindHost) := #[]
+  for (host, val) in jsonObjToArray twHostsObj do
+    let url ← match val.getObjValAs? String "url" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.tailwind.hosts.{host}.url: {e}"
+    let sha ← match val.getObjValAs? String "sha256" with
+      | .ok s => pure s
+      | .error e => throw s!"inputs.tailwind.hosts.{host}.sha256: {e}"
+    twHosts := twHosts.push (host, { url, sha256 := sha })
+
+  -- optional host-prereqs.jdk
+  let hostPrereqJdk : Option LockHostPrereqJdk ← match j.getObjVal? "host-prereqs" with
+    | .ok hpObj =>
+      match hpObj.getObjVal? "jdk" with
+      | .ok jdkObj =>
+        let jdkVer := (jdkObj.getObjValAs? String "version").toOption.getD "17.0.21.1+2"
+        let jdkVendor := (jdkObj.getObjValAs? String "vendor").toOption.getD "Eclipse Temurin"
+        let jdkHosts ← match jdkObj.getObjVal? "hosts" with
+          | .ok (.obj kvs) => parseLockHostTarballMap "host-prereqs.jdk.hosts" (Lean.Json.obj kvs)
+          | _ => pure #[]
+        pure (some { version := jdkVer, vendor := jdkVendor, hosts := jdkHosts })
+      | .error _ => pure none
+    | .error _ => pure none
+
+  return {
+    schema
+    leanToolchain := { version := leanVer, commit := leanCommit, hosts := leanHosts }
+    emsdk := { version := emsdkVer, releasesHash := emsdkRelHash, hosts := emsdkHosts }
+    androidNdk := { version := ndkVer, release := ndkRel, sourcePropertiesSha256 := ndkSrcPropsSha, hosts := ndkHosts }
+    androidSdkPackages := sdkPkgs
+    tailwind := { version := twVer, hosts := twHosts }
+    hostPrereqJdk
+  }
+
+def ReleaseInputsLock.resolveJdkHost (lock : ReleaseInputsLock) (host : String) :
+    Except String (String × LockHostTarball) := do
+  let some jdk := lock.hostPrereqJdk
+    | throw "release-inputs.lock.json: missing host-prereqs.jdk section"
+  let some (_, entry) := jdk.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no host-prereqs.jdk entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: host-prereqs.jdk.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"host-prereqs.jdk.hosts.{host}.sha256" entry.sha256
+  pure (jdk.version, { entry with sha256 := sha })
+
+def ReleaseInputsLock.resolveLeanHost (lock : ReleaseInputsLock) (host : String) :
+    Except String LockHostTarball := do
+  let some (_, entry) := lock.leanToolchain.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no lean-toolchain entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.lean-toolchain.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"inputs.lean-toolchain.hosts.{host}.sha256" entry.sha256
+  pure { entry with sha256 := sha }
+
+def ReleaseInputsLock.resolveEmsdkHost (lock : ReleaseInputsLock) (host : String) :
+    Except String LockEmsdkHost := do
+  let some (_, entry) := lock.emsdk.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no emsdk entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.emsdk.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"inputs.emsdk.hosts.{host}.sha256" entry.sha256
+  let clangSha? ← match entry.clangSha256 with
+    | some raw => some <$> requireLockHash s!"inputs.emsdk.hosts.{host}.clang_sha256" raw
+    | none => pure none
+  pure { entry with sha256 := sha, clangSha256 := clangSha? }
+
+def ReleaseInputsLock.resolveTailwindHost (lock : ReleaseInputsLock) (host : String) :
+    Except String LockTailwindHost := do
+  let some (_, entry) := lock.tailwind.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no tailwind entry for host '{host}'"
+  if (strTrim entry.url).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.tailwind.hosts.{host}.url is empty"
+  let sha ← requireLockHash s!"inputs.tailwind.hosts.{host}.sha256" entry.sha256
+  pure { entry with sha256 := sha }
+
+def ReleaseInputsLock.resolveAndroidNdkHost (lock : ReleaseInputsLock) (host : String) :
+    Except String (String × String × LockAndroidNdkHost) := do
+  let srcPropsSha ← requireLockHash "inputs.android-ndk.source_properties_sha256" lock.androidNdk.sourcePropertiesSha256
+  let some (_, entry) := lock.androidNdk.hosts.find? (fun (h, _) => h == host)
+    | throw s!"release-inputs.lock.json: no android-ndk entry for host '{host}'"
+  if (strTrim entry.prebuilt).isEmpty then
+    throw s!"release-inputs.lock.json: inputs.android-ndk.hosts.{host}.prebuilt is empty"
+  if !(strTrim entry.sha256).isEmpty then
+    let _ ← requireLockHash s!"inputs.android-ndk.hosts.{host}.sha256" entry.sha256
+  if entry.tools.isEmpty then
+    throw s!"release-inputs.lock.json: inputs.android-ndk.hosts.{host}.tools must not be empty"
+  let mut verifiedTools : Array (String × String) := #[]
+  for (toolName, rawSha) in entry.tools do
+    let sha ← requireLockHash s!"inputs.android-ndk.hosts.{host}.tools.{toolName}" rawSha
+    verifiedTools := verifiedTools.push (toolName, sha)
+  pure (lock.androidNdk.version, srcPropsSha, { entry with tools := verifiedTools })
+
+/-- Locate `release-inputs.lock.json`: explicit env override, next to the CLI binary
+    (`<appPath>/../share/lakeport/release-inputs.lock.json`), or in the repo (developer mode). -/
+def resolveReleaseInputsLockPathUsing
+    (envLockOpt : Option String)
+    (appPath repoDirPath cliDirPath tcDirPath : System.FilePath) : IO (Option System.FilePath) := do
+  if let some p := envLockOpt.map strTrim |>.filter (!·.isEmpty) then
+    let fp := System.FilePath.mk p
+    if ← fp.pathExists then return some fp
+  let mut cands : Array System.FilePath := #[]
+  let addShareFor (binPath : System.FilePath) (arr : Array System.FilePath) : Array System.FilePath :=
+    match binPath.parent with
+    | some binDir =>
+      match binDir.parent with
+      | some prefixDir =>
+        let p := prefixDir / "share/lakeport/release-inputs.lock.json"
+        if arr.contains p then arr else arr.push p
+      | none => arr
+    | none => arr
+  cands := addShareFor appPath cands
+  if let some realBin ← (try some <$> IO.FS.realPath appPath catch _ => pure none) then
+    cands := addShareFor realBin cands
+  for extra in #[
+    repoDirPath / "packages/lakeport-cli/release-inputs.lock.json",
+    cliDirPath / "release-inputs.lock.json",
+    tcDirPath / "repo/packages/lakeport-cli/release-inputs.lock.json"
+  ] do
+    if !cands.contains extra then
+      cands := cands.push extra
+  for c in cands do
+    if ← c.pathExists then
+      return some c
+  return none
+
+def resolveReleaseInputsLockPath : IO (Option System.FilePath) := do
+  let envOpt ← IO.getEnv "LAKEPORT_RELEASE_INPUTS_LOCK"
+  let appP ← IO.appPath
+  resolveReleaseInputsLockPathUsing envOpt appP repoDir cliDir toolchainsDir
+
+def loadReleaseInputsLock : IO (Except String (System.FilePath × ReleaseInputsLock)) := do
+  match ← resolveReleaseInputsLockPath with
+  | none =>
+    return .error "release-inputs.lock.json not found (checked <appPath>/../share/lakeport/release-inputs.lock.json and packages/lakeport-cli/release-inputs.lock.json)"
+  | some p =>
+    try
+      let raw ← IO.FS.readFile p
+      match parseReleaseInputsLock raw with
+      | .ok lock => return .ok (p, lock)
+      | .error e => return .error s!"{p}: {e}"
+    catch e =>
+      return .error s!"cannot read {p}: {e}"
+
+def loadReleaseInputsLock? : IO (Option (System.FilePath × ReleaseInputsLock)) := do
+  match ← loadReleaseInputsLock with
+  | .ok r => return some r
+  | .error _ => return none
+
+/-- Resolve the NDK prebuilt host directory (`linux-x86_64`, `darwin-x86_64`, `windows-x86_64`)
+    from `release-inputs.lock.json`, falling back to `toolchain.json` or host OS mapping. -/
+def resolveHostNdkPrebuilt (platformKey : String) : IO String := do
+  if let some (_, lock) ← loadReleaseInputsLock? then
+    if let some (_, hostEntry) := lock.androidNdk.hosts.find? (fun (h, _) => h == platformKey) then
+      if !(strTrim hostEntry.prebuilt).isEmpty then
+        return hostEntry.prebuilt
+  if let .ok p := config.resources.getObjValAs? String "androidNdkPrebuilt" then
+    if !(strTrim p).isEmpty then
+      return p
+  return defaultNdkPrebuiltForPlatform platformKey
+
+/-- Resolve a pinned LLVM tool (`llvm-ar`, `llvm-nm`, `llvm-strip`, `llvm-readelf`, `llvm-readobj`, `llvm-size`)
+    strictly from the pinned emsdk, Lean toolchain, or configured Android NDK prebuilt bin directory — never from PATH. -/
+def resolvePinnedLlvmTool (toolName : String) : IO (Option System.FilePath) := do
+  let tName := exeName toolName
+  for cand in #[
+    emsdkDir / "upstream/bin" / tName,
+    toolchainsDir / "emsdk-3.1.44/upstream/bin" / tName,
+    leanTcDir / "bin" / tName
+  ] do
+    if ← cand.pathExists then
+      return some cand
+  let ndkDirOpt : Option System.FilePath ← do
+    if let some p := ((← IO.getEnv "LAKEPORT_ANDROID_NDK_DIR").map strTrim).filter (!·.isEmpty) then
+      pure (some (System.FilePath.mk p))
+    else if let .ok p := config.resources.getObjValAs? String "androidNdkDir" then
+      pure (some (System.FilePath.mk p))
+    else
+      pure none
+  if let some ndkDir := ndkDirOpt then
+    let plat ← detectHostPlatformKey
+    let prebuilt ← resolveHostNdkPrebuilt plat
+    let ndkCand := ndkDir / "toolchains/llvm/prebuilt" / prebuilt / "bin" / tName
+    if ← ndkCand.pathExists then
+      return some ndkCand
+  return none
 
 end LakeportCli.Toolchain

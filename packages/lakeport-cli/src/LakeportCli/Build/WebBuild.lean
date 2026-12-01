@@ -69,7 +69,7 @@ def compileObjectsCached (cacheDir : System.FilePath) (profile : String) (jobs :
   IO.FS.createDirAll cacheDir
   let compiler := Toolchain.emccBin.toString
   let driverSha ← Ffi.sha256File compiler
-  let clangSha ← Ffi.sha256File (Toolchain.emsdkDir / "upstream/bin/clang").toString
+  let clangSha ← Ffi.sha256File (Toolchain.emsdkDir / "upstream/bin" / Toolchain.exeName "clang").toString
   let compilerIdentity := compiler ++ ":" ++ driverSha ++ ":" ++ clangSha
   let triple := Toolchain.wasmTargetTriple
   let pid ← IO.Process.getPID
@@ -302,7 +302,7 @@ def runSsgPrerender (dist : System.FilePath) (routes staticOnly : Array String) 
   let argv := #[script.toString, "--dist-dir", absDist.toString, "--routes", routesJson,
                 "--static-only-routes", staticJson]
   let t0 ← Ffi.nowMs
-  let r ← IO.Process.output { cmd := "/usr/bin/timeout", args := #["--kill-after=5", "900", nodeCmd] ++ argv }
+  let r ← Toolchain.runTimedCancellable nodeCmd argv 900
   let t1 ← Ffi.nowMs
   if r.exitCode != 0 then
     return ← fail s!"ssg pre-renderer exited {r.exitCode}: {tailStr r.stderr 4000}"
@@ -846,9 +846,7 @@ def buildWeb (projectDir : System.FilePath) (distOverride : Option System.FilePa
     let optRes ← match ← Toolchain.withCompileLocksExcept (timeoutSec := 2400) (do
       Progress.withSubprocessHeartbeat "wasm:link" "wasm-opt" (if sizeMax then "-Oz" else "strip")
         (fun o => o.exitCode.toNat)
-        (Toolchain.runCancellableProcess "/usr/bin/timeout"
-          (#["--kill-after=5", "1800", Toolchain.wasmOptBin.toString] ++ optArgs)
-          (env := optEnv) (timeoutSec := 1815))
+        (Toolchain.runTimedCancellable Toolchain.wasmOptBin.toString optArgs 1800 (env := optEnv))
     ) with
     | .ok r => pure r
     | .error e => return .error e

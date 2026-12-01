@@ -6,9 +6,10 @@ compilation leaves no accepted receipt. Use --root to build an independent subse
 """
 import argparse, contextlib, errno, hashlib, json, os, pathlib, re, shlex, shutil, subprocess, sys, time, uuid
 try:
-    import fcntl
-except ImportError:
+    import fcntl  # POSIX only; Windows always uses the lockdir backend
+except ImportError:  # pragma: no cover - Windows
     fcntl = None
+IS_WIN = sys.platform == 'win32'
 
 P = pathlib.Path
 
@@ -489,13 +490,15 @@ def run_locked_cmd(locks, cmd, **kw):
 def main():
     p = argparse.ArgumentParser(__doc__)
     p.add_argument('--config', default=os.environ.get('LAKEPORT_TOOLCHAIN_CONFIG', str(P(__file__).resolve().parents[1] / '.lakeport/toolchain.json')))
-    p.add_argument('--out', default=str(P(os.environ.get('XDG_CACHE_HOME', str(P.home() / '.cache'))) / 'lakeport/tasks/runtime-closure'))
+    _home = os.environ.get('HOME') or os.environ.get('USERPROFILE')
+    _cache_home = P(os.environ['XDG_CACHE_HOME']) if os.environ.get('XDG_CACHE_HOME') else ((P(_home) if _home else P.home()) / '.cache')
+    p.add_argument('--out', default=str(_cache_home / 'lakeport/tasks/runtime-closure'))
     p.add_argument('--cli-olean', help='fresh CLI olean directory containing WasmNatLit')
     p.add_argument('--olean-only', action='store_true', help='compile Lean modules for editor use without emitting runtime archives')
     p.add_argument('--root', action='append')
     a = p.parse_args()
     repo = P(__file__).resolve().parents[1]
-    cfg = json.loads(P(a.config).read_text())
+    cfg = json.loads(P(a.config).read_text(encoding='utf-8'))
     out = P(a.out).resolve()
     if out == P('/dev/shm') or P('/dev/shm') in out.parents:
         raise RuntimeError('runtime closure requires disk-backed task storage')
@@ -504,6 +507,8 @@ def main():
     os.environ['TMPDIR'] = str(out / 'tmp')
     os.environ['EMCC_CORES'] = '1'
     tc = P(cfg['leanTcDir'])
+    EXE_EXT = '.exe' if IS_WIN else ''
+    LEAN_BIN = tc / ('bin/lean' + EXE_EXT)
     locks = canonical_compile_locks()
     locks[0].parent.mkdir(parents=True, exist_ok=True)
     yield_every, yield_sec = _yield_config()
@@ -553,7 +558,7 @@ def main():
                 if not upstream_src.exists():
                     raise RuntimeError('missing upstream source inventory ' + m)
                 upstream[str(upstream_src)] = sha(upstream_src)
-                text = upstream_src.read_text()
+                text = upstream_src.read_text(encoding='utf-8')
                 # Installed upstream sources are audited as well as their oleans.
                 text = re.sub(r'/\-.*?\-/', '', text, flags=re.S)
                 for line in text.splitlines():
@@ -568,7 +573,7 @@ def main():
             raise RuntimeError('import cycle ' + m)
         visiting.add(m)
         src = mods[m]
-        text = src.read_text()
+        text = src.read_text(encoding='utf-8')
         snapshots[m] = sha(src)
         # Lean nested comments are removed before recognizing header import commands.
         text = re.sub(r'--[^\n]*', '', text)
@@ -615,7 +620,7 @@ def main():
             rel = P(*m.split('.'))
             ole = (lib / rel).with_suffix('.olean')
             ole.parent.mkdir(parents=True, exist_ok=True)
-            run([tc / 'bin/lean', '-j1', '--root=' + str(src.parents[len(rel.parts) - 1]), '-o', ole, src], env=env)
+            run([LEAN_BIN, '-j1', '--root=' + str(src.parents[len(rel.parts) - 1]), '-o', ole, src], env=env)
             compiled_count += 1
             # Safe outer boundary: both locks were released when `run()` returned.
             maybe_yield_unlocked(compiled_count, yield_every, yield_sec)
@@ -632,20 +637,34 @@ def main():
         shutil.copytree(cfg['emCacheSource'], cache)
     os.environ['EM_CACHE'] = str(cache)
     em = P(cfg['emsdkDir']) / 'upstream/emscripten'
-    os.environ['PATH'] = str(P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin') + ':' + os.environ['PATH']
+    em_cfg = P(cfg['emsdkDir']) / '.emscripten'
+    if em_cfg.is_file() and 'EM_CONFIG' not in os.environ:
+        os.environ['EM_CONFIG'] = str(em_cfg)
+    node_dir = P(cfg['emsdkDir']) / 'node/16.20.0_64bit/bin'
+    if node_dir.is_dir():
+        os.environ['PATH'] = str(node_dir) + ':' + os.environ['PATH']
 
     for d in ('lib', 'c', 'w32', 'obj', 'native/obj/plain', 'archives'):
         (out / d).mkdir(parents=True, exist_ok=True)
     receipt = out / 'receipt.json'
     progress = out / 'progress.json'
-    previous = json.loads((receipt if receipt.exists() else progress).read_text()) if receipt.exists() or progress.exists() else {}
+    previous = json.loads((receipt if receipt.exists() else progress).read_text(encoding='utf-8')) if receipt.exists() or progress.exists() else {}
     previous_rows = {r['module']: r for r in previous.get('modules', [])}
     if receipt.exists():
         receipt.unlink()
     runner = out / 'Lower.lean'
-    runner.write_text('import LakeportCli.WasmNatLit\ndef main (args : List String) : IO Unit := do\n  match args with\n  | [i, o] => let _ ← LakeportCli.WasmNatLit.lowerFile i o; pure ()\n  | _ => throw (IO.userError "input output required")\n')
-    flags = shlex.split((P(cfg['webrtDir']) / 'build/init/cflags.txt').read_text().replace('/dev/shm/lakeport-web-runtime', cfg['webrtDir']))
-    tool_inputs = [tc / 'bin/lean', tc / 'lib/lean/libleanshared.so', em / 'emcc', em / 'emar', em.parent / 'bin/clang', P(shutil.which('cc')), P(a.cli_olean) / 'LakeportCli/WasmNatLit.olean', repo / 'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
+    runner.write_text('import LakeportCli.WasmNatLit\ndef main (args : List String) : IO Unit := do\n  match args with\n  | [i, o] => let _ ← LakeportCli.WasmNatLit.lowerFile i o; pure ()\n  | _ => throw (IO.userError "input output required")\n', encoding='utf-8')
+    flags = shlex.split((P(cfg['webrtDir']) / 'build/init/cflags.txt').read_text(encoding='utf-8').replace('/dev/shm/lakeport-web-runtime', P(cfg['webrtDir']).as_posix()).replace('\\', '/'))
+    lean_shared = tc / 'lib/lean/libleanshared.dylib' if sys.platform == 'darwin' else tc / 'lib/lean/libleanshared.so'
+    if IS_WIN:
+        lean_shared = tc / 'bin/libleanshared.dll'
+    emcc_bin = em / ('emcc.py' if IS_WIN else 'emcc')
+    emar_bin = em / ('emar.py' if IS_WIN else 'emar')
+    emcc_cmd = [sys.executable, str(emcc_bin)] if IS_WIN else [str(emcc_bin)]
+    emar_cmd = [sys.executable, str(emar_bin)] if IS_WIN else [str(emar_bin)]
+    tool_inputs = [LEAN_BIN, lean_shared, emcc_bin, emar_bin, em.parent / ('bin/clang' + EXE_EXT), P(a.cli_olean) / 'LakeportCli/WasmNatLit.olean', repo / 'packages/lakeport-cli/src/LakeportCli/WasmNatLit.lean']
+    if not IS_WIN:
+        tool_inputs.append(P(shutil.which('cc')))
     tool_inputs += [P(cfg['webrtDir']) / 'build/init/cflags.txt']
     for include in (tc / 'include', P(cfg['webrtDir']) / 'build/include'):
         tool_inputs += sorted(f for f in include.rglob('*') if f.is_file())
@@ -665,7 +684,7 @@ def main():
         obj = out / 'obj' / (m + '.o')
         native = out / 'native/obj/plain' / (m + '.o')
         companions = (P(str(ole) + '.private'), P(str(ole) + '.server'), ole.with_suffix('.ir'), ole.with_suffix('.ir.sig')) if split_modules[m] else ()
-        outputs = (ole, *companions, c, w, obj, native)
+        outputs = (ole, *companions, c, w, obj) if IS_WIN else (ole, *companions, c, w, obj, native)
         cached = previous_rows.get(m, {})
         if previous.get('tools_sha256') == tool_hashes and cached.get('dependency_sha256') == dep_keys[m] and set(cached.get('artifacts', {})) == set(map(str, outputs)) and all(P(f).exists() and sha(f) == h for f, h in cached.get('artifacts', {}).items()):
             print('verified cache ' + m, flush=True)
@@ -673,14 +692,15 @@ def main():
             rows.append(cached)
             continue
         env = dict(os.environ, LEAN_PATH=str(out / 'lib'))
-        run([tc / 'bin/lean', '-j1', '--root=' + str(src.parents[len(rel.parts) - 1]), '-o', ole, '-c', c, src], env=env)
-        run([tc / 'bin/lean', '--run', runner, c, w], env=dict(os.environ, LEAN_PATH=a.cli_olean))
-        run([em / 'emcc', *flags, '-DLEAN_EMSCRIPTEN', '-c', w, '-o', obj])
-        run(['cc', '-O2', '-fPIC', '-I' + str(tc / 'include'), '-c', c, '-o', native])
+        run([LEAN_BIN, '-j1', '--root=' + str(src.parents[len(rel.parts) - 1]), '-o', ole, '-c', c, src], env=env)
+        run([LEAN_BIN, '--run', runner, c, w], env=dict(os.environ, LEAN_PATH=a.cli_olean))
+        run([*emcc_cmd, *flags, '-DLEAN_EMSCRIPTEN', '-c', w, '-o', obj])
+        if not IS_WIN:  # Windows desktop links the COFF closure built by the CLI (stage 50)
+            run(['cc', '-O2', '-fPIC', '-I' + str(tc / 'include'), '-c', c, '-o', native])
         if sha(src) != snapshots[m]:
             raise RuntimeError('source changed during build: ' + m)
         rows.append(dict(module=m, dependency_sha256=dep_keys[m], source=str(src), source_sha256=snapshots[m], imports=imports[m], artifacts={str(f): sha(f) for f in outputs}))
-        progress.write_text(json.dumps(dict(modules=rows, tools_sha256=tool_hashes), indent=2) + '\n')
+        progress.write_text(json.dumps(dict(modules=rows, tools_sha256=tool_hashes), indent=2) + '\n', encoding='utf-8')
         compiled_count += 1
         # Safe outer boundary after completing an independent module compile with both locks released.
         maybe_yield_unlocked(compiled_count, yield_every, yield_sec)
@@ -706,9 +726,15 @@ def main():
     for archive in (wasm, native):
         if archive.exists():
             archive.unlink()
-    run([em / 'emar', 'rcsD', wasm, *[out / 'obj' / (m + '.o') for m in order]])
-    run(['ar', 'rcsD', native, *[out / 'native/obj/plain' / (m + '.o') for m in order]])
-    receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1', roots=roots, modules=rows, lean_imports=[], tools_sha256=tool_hashes, upstream_olean_sha256=upstream, old_archive=dict(path=cfg['closureArchive'], sha256=sha(cfg['closureArchive'])), archives={str(f): sha(f) for f in (wasm, native)}, builder_sha256=sha(__file__), proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates', trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'), indent=2) + '\n')
+    run([*emar_cmd, 'rcsD', wasm, *[out / 'obj' / (m + '.o') for m in order]])
+    archives_list = [wasm]
+    if not IS_WIN:
+        if sys.platform == 'darwin':
+            run(['libtool', '-static', '-D', '-o', native, *[out / 'native/obj/plain' / (m + '.o') for m in order]])
+        else:
+            run(['ar', 'rcsD', native, *[out / 'native/obj/plain' / (m + '.o') for m in order]])
+        archives_list.append(native)
+    receipt.write_text(json.dumps(dict(schema='lakeport.current-runtime-closure/1', roots=roots, modules=rows, lean_imports=[], tools_sha256=tool_hashes, upstream_olean_sha256=upstream, old_archive=(dict(path=cfg['closureArchive'], sha256=sha(cfg['closureArchive'])) if cfg.get('closureArchive') and P(cfg['closureArchive']).is_file() else None), archives={P(f).as_posix(): sha(f) for f in archives_list}, builder_sha256=sha(__file__), proof_validation='Compilation is not an axiom audit; sorry warnings and runtime conformance remain separate gates', trust='Lean compiler, WasmNatLit lowering, native/Wasm compilers and upstream Init/Std runtime remain trusted'), indent=2) + '\n', encoding='utf-8')
     print('ACCEPTED ' + str(receipt))
 
 

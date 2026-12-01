@@ -11,12 +11,15 @@ structure InitOptions where
   bundleId : Option String := none
   yes : Bool := false
   force : Bool := false
+  noSetup : Bool := false
   listTemplates : Bool := false
   showHelp : Bool := false
   deriving Repr, Inhabited
 
 def validTemplates : Array String := #["default", "tailwind", "shadcn", "mobile", "blank"]
 def validTargets : Array String := #["web", "android", "ios", "desktop"]
+
+def pinnedLeanToolchainFile : String := "leanprover/lean4:v4.35.0\n"
 
 def usageText : String :=
   "Scaffold a new Lakeport application\n\n" ++
@@ -29,6 +32,7 @@ def usageText : String :=
   "  --no-tailwind         Use plain CSS without Tailwind v4 source entry\n" ++
   "  --name <pkg-name>     Package name in lakefile.toml (default: derived from <dir>)\n" ++
   "  --bundle-id <id>      Reverse-DNS bundle/application ID (default: dev.lakeport.<name>)\n" ++
+  "  --no-setup            Skip automatic `lakeport setup` for missing target toolchains\n" ++
   "  --yes, -y             Accept defaults without prompting\n" ++
   "  --force               Allow writing into a non-empty directory\n" ++
   "  --list-templates      List available starter templates and exit\n" ++
@@ -106,6 +110,9 @@ def parseArgs (args : List String) : Except String InitOptions := do
       rest := tl
     | "--force" :: tl =>
       opts := { opts with force := true }
+      rest := tl
+    | "--no-setup" :: tl =>
+      opts := { opts with noSetup := true }
       rest := tl
     | "--tailwind" :: tl =>
       opts := { opts with tailwind := true, tailwindExplicit := true }
@@ -787,7 +794,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "  { key := 2, label := \"Settings\", badge := none, active := s.router.root.route == .settings, onPress := .tab .settings }\n" ++
     "]\n\n" ++
     "def capabilityCard (c : NativeCapability) : KeyedView Event Unit :=\n" ++
-    "  <div key={c.id} class=\"mobile-card flex items-center justify-between\">\n" ++
+    "  <div key={c.id} data-testid={s!\"mobile-capability-{c.id}\"} class=\"mobile-card flex items-center justify-between\">\n" ++
     "    <div class=\"flex flex-col gap-1\">\n" ++
     "      <span class=\"font-semibold text-slate-900\">{c.name}</span>\n" ++
     "      <span class=\"text-xs text-slate-500\">{c.plugin}</span>\n" ++
@@ -799,7 +806,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "  | .home =>\n" ++
     "    <section class=\"flex flex-col gap-4\">\n" ++
     "      <div class=\"mobile-card flex flex-col gap-3\">\n" ++
-    s!"        <h2 class=\"text-lg font-bold text-slate-900\">Welcome to {title}</h2>\n" ++
+    s!"        <h2 data-testid=\"mobile-home-title\" class=\"text-lg font-bold text-slate-900\">Welcome to {title}</h2>\n" ++
     "        <p class=\"text-sm text-slate-600\">Safe-area aware mobile shell with verified navigation stack and native plugin bridge scaffold.</p>\n" ++
     "        <button class=\"touch-btn\" onClick={.openDetail 1}>Open Detail Screen</button>\n" ++
     "      </div>\n" ++
@@ -832,7 +839,7 @@ private def mobileFiles (pkgName title bundleId : String) (targets : Array Strin
     "    <main class=\"mobile-shell\">\n" ++
     "      <div class=\"safe-top\">{StackHeader \"" ++ title ++ "\" (routeUrl s.router.activeRoute) s.router.canGoBack \"Back\" .back}</div>\n" ++
     "      <div class=\"mobile-content\">{bodyView s}</div>\n" ++
-    "      <footer class=\"safe-bottom\">{NavTabs (bottomTabs s)}</footer>\n" ++
+    "      <footer data-testid=\"mobile-tab-bar\" role=\"navigation\" aria-label=\"Main tabs\" class=\"safe-bottom\">{NavTabs (bottomTabs s)}</footer>\n" ++
     "    </main>\n" ++
     "  </RouterShell>\n\n" ++
     "def app : StyledApp State Empty Event Unit Empty where\n" ++
@@ -906,13 +913,14 @@ def generateFiles (opts : InitOptions) : Array (String × String) :=
   let pkgName := sanitizePkgName (opts.pkgName.getD (baseNameOf opts.dir))
   let title := toTitleCase pkgName
   let bundleId := opts.bundleId.getD ("dev.lakeport." ++ sanitizeBundleSeg pkgName)
-  match opts.template with
-  | "blank" => blankFiles pkgName title bundleId opts.targets opts.tailwind
-  | "tailwind" | "shadcn" => shadcnFiles pkgName title bundleId opts.targets opts.tailwind
-  | "mobile" => mobileFiles pkgName title bundleId opts.targets opts.tailwind
-  | _ => defaultFiles pkgName title bundleId opts.targets opts.tailwind
+  let base := match opts.template with
+    | "blank" => blankFiles pkgName title bundleId opts.targets opts.tailwind
+    | "tailwind" | "shadcn" => shadcnFiles pkgName title bundleId opts.targets opts.tailwind
+    | "mobile" => mobileFiles pkgName title bundleId opts.targets opts.tailwind
+    | _ => defaultFiles pkgName title bundleId opts.targets opts.tailwind
+  base.push ("lean-toolchain", pinnedLeanToolchainFile)
 
-def run (args : List String) : IO UInt32 := do
+def runWithSetup (args : List String) (onSetup : Array String → IO UInt32 := fun _ => pure 0) : IO UInt32 := do
   let opts ← match parseArgs args with
     | .ok o => pure o
     | .error e =>
@@ -947,6 +955,10 @@ def run (args : List String) : IO UInt32 := do
       IO.FS.writeFile dst contents
     let targetList := ", ".intercalate opts.targets.toList
     IO.println s!"Created Lakeport app in {root} (template: {opts.template}, targets: {targetList}, tailwind: {opts.tailwind})"
+    if !opts.noSetup then
+      let rc ← onSetup opts.targets
+      if rc != 0 then
+        return rc
     IO.println ""
     IO.println "Next steps:"
     IO.println s!"  cd {root}"
@@ -958,5 +970,8 @@ def run (args : List String) : IO UInt32 := do
   catch e =>
     IO.eprintln s!"lakeport init: {e}"
     return 2
+
+def run (args : List String) : IO UInt32 :=
+  runWithSetup args
 
 end LakeportCli.Init

@@ -3,46 +3,112 @@ set -euo pipefail
 
 CLI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$CLI_DIR/../.." && pwd)"
-CONFIG="${LAKEPORT_TOOLCHAIN_CONFIG:-$REPO_ROOT/.lakeport/toolchain.json}"
-if [[ ! -f "$CONFIG" ]] && command -v git >/dev/null 2>&1; then
-  GIT_COMMON="$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true)"
-  if [[ -n "$GIT_COMMON" ]]; then
-    if [[ "$GIT_COMMON" == /* ]]; then
-      COMMON_DIR="$GIT_COMMON"
-    else
-      COMMON_DIR="$REPO_ROOT/$GIT_COMMON"
-    fi
-    COMMON_ROOT="$(cd "$COMMON_DIR/.." 2>/dev/null && pwd || true)"
-    if [[ -n "$COMMON_ROOT" && -f "$COMMON_ROOT/.lakeport/toolchain.json" ]]; then
-      CONFIG="$COMMON_ROOT/.lakeport/toolchain.json"
-    fi
+
+JOBS_ARG="${LAKEPORT_CLI_JOBS:-}"
+
+usage() {
+  cat <<'EOF'
+Usage: packages/lakeport-cli/build.sh [options]
+
+Options:
+  --jobs <N>   Max concurrent Lean / C compiler workers (default: min(nproc/2, free_ram/2.5GB), min 1)
+  --help, -h   Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --jobs) JOBS_ARG="${2:?missing value for --jobs}"; shift 2 ;;
+    --jobs=*) JOBS_ARG="${1#*=}"; shift ;;
+    --help|-h) usage; exit 0 ;;
+    *) echo "build.sh: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+if [[ -n "$JOBS_ARG" ]]; then
+  if [[ ! "$JOBS_ARG" =~ ^[1-9][0-9]*$ ]]; then
+    echo "build.sh: --jobs must be a positive integer (got '$JOBS_ARG')" >&2
+    exit 2
   fi
 fi
 
+HOST_OS="$(uname -s)"
+IS_WIN32=0
+EXE_EXT=""
+case "$HOST_OS" in
+  MINGW*|MSYS*|CYGWIN*) IS_WIN32=1; EXE_EXT=".exe" ;;
+esac
+
+detect_py() {
+  if [[ -n "${HERMETIC_PYTHON:-}" ]] && "$HERMETIC_PYTHON" -I -c 'import sys; assert sys.version_info >= (3, 8)' >/dev/null 2>&1; then
+    printf '%s\n' "$HERMETIC_PYTHON"
+    return 0
+  fi
+  local cand
+  for cand in /usr/bin/python3 "$(command -v python3 2>/dev/null || true)" "$(command -v python 2>/dev/null || true)" \
+              "/c/Program Files/Python313/python.exe" "/c/Program Files/Python312/python.exe" "/c/Program Files/Python311/python.exe"; do
+    [[ -n "$cand" && -x "$cand" ]] || continue
+    if "$cand" -I -c 'import sys; assert sys.version_info >= (3, 8)' >/dev/null 2>&1; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  echo "build.sh: python >= 3.8 not found" >&2
+  return 1
+}
+PY_BIN="$(detect_py)"
+
 TC="${LAKEPORT_LEAN_TC:-}"
-if [[ -z "$TC" && -f "$CONFIG" ]]; then
-  TC="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("leanTcDir", ""))' "$CONFIG")"
+if [[ -z "$TC" ]]; then
+  CONFIG="${LAKEPORT_TOOLCHAIN_CONFIG:-$REPO_ROOT/.lakeport/toolchain.json}"
+  if [[ ! -f "$CONFIG" ]] && command -v git >/dev/null 2>&1; then
+    GIT_COMMON="$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true)"
+    if [[ -n "$GIT_COMMON" ]]; then
+      if [[ "$GIT_COMMON" == /* ]]; then
+        COMMON_DIR="$GIT_COMMON"
+      else
+        COMMON_DIR="$REPO_ROOT/$GIT_COMMON"
+      fi
+      COMMON_ROOT="$(cd "$COMMON_DIR/.." 2>/dev/null && pwd || true)"
+      if [[ -n "$COMMON_ROOT" && -f "$COMMON_ROOT/.lakeport/toolchain.json" ]]; then
+        CONFIG="$COMMON_ROOT/.lakeport/toolchain.json"
+      fi
+    fi
+  fi
+  if [[ -f "$CONFIG" ]]; then
+    TC="$("$PY_BIN" -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("leanTcDir", ""))' "$CONFIG")"
+  fi
 fi
-if [[ -z "$TC" ]] && command -v lean >/dev/null 2>&1; then
-  TC="$(lean --print-prefix)"
+if [[ -z "$TC" ]] && command -v "lean${EXE_EXT}" >/dev/null 2>&1; then
+  TC="$("lean${EXE_EXT}" --print-prefix | tr -d '\r')"
 fi
-if [[ -z "$TC" || ! -x "$TC/bin/lean" ]]; then
+if [[ "$IS_WIN32" -eq 1 && -n "$TC" ]] && command -v cygpath >/dev/null 2>&1; then
+  TC="$(cygpath -u "$TC")"
+fi
+if [[ -z "$TC" || ! -x "$TC/bin/lean${EXE_EXT}" ]]; then
   echo "build.sh: Lean toolchain not found (set LAKEPORT_LEAN_TC or configure .lakeport/toolchain.json)" >&2
   exit 1
 fi
 
 canonicalize_path() {
   local raw="$1"
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$raw"
-  elif command -v realpath >/dev/null 2>&1; then
-    realpath -m "$raw"
+  local norm="$raw"
+  if [[ "$IS_WIN32" -eq 1 ]] && command -v cygpath >/dev/null 2>&1; then
+    norm="$(cygpath -m "$raw")"
+  fi
+  local resolved
+  resolved="$("$PY_BIN" -I -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$norm")"
+  if [[ "$IS_WIN32" -eq 1 ]] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$resolved"
   else
-    printf '%s\n' "$raw"
+    printf '%s\n' "$resolved"
   fi
 }
 
 assert_not_dev_shm() {
+  if [[ "$IS_WIN32" -eq 1 ]]; then
+    return 0
+  fi
   local label="$1"
   local raw="$2"
   local resolved
@@ -53,24 +119,83 @@ assert_not_dev_shm() {
   fi
 }
 
+resolve_default_jobs() {
+  "$PY_BIN" -I - <<'PY'
+import os, pathlib, platform, subprocess
+
+cpus = os.cpu_count() or 2
+cpu_cap = max(1, cpus // 2)
+
+mem_mib = None
+if platform.system() == "Linux":
+    try:
+        for line in pathlib.Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemAvailable:"):
+                kb = int(line.split()[1])
+                mem_mib = kb // 1024
+                break
+    except OSError:
+        pass
+    try:
+        cg_lines = pathlib.Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
+        rel = next((l[3:].strip() for l in cg_lines if l.startswith("0::")), None)
+        if rel is not None:
+            segs = [s for s in rel.split("/") if s]
+            cur = pathlib.Path("/sys/fs/cgroup")
+            for depth in range(len(segs) + 1):
+                d = cur.joinpath(*segs[:depth])
+                mp = d / "memory.max"
+                cp = d / "memory.current"
+                if mp.is_file() and cp.is_file():
+                    m_raw = mp.read_text(encoding="utf-8").strip()
+                    c_raw = cp.read_text(encoding="utf-8").strip()
+                    if m_raw.isdigit() and c_raw.isdigit():
+                        headroom = max(0, (int(m_raw) - int(c_raw)) // (1024 * 1024))
+                        mem_mib = headroom if mem_mib is None else min(mem_mib, headroom)
+    except OSError:
+        pass
+elif platform.system() == "Darwin":
+    try:
+        out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()
+        if out.isdigit():
+            mem_mib = int(out) // (1024 * 1024)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+if mem_mib is not None:
+    ram_cap = max(1, mem_mib // 2560)  # ~2.5 GB per concurrent lean worker
+    jobs = max(1, min(cpu_cap, ram_cap))
+else:
+    jobs = cpu_cap
+print(jobs)
+PY
+}
+
+JOBS="${JOBS_ARG:-$(resolve_default_jobs)}"
+
 CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 assert_not_dev_shm "XDG_CACHE_HOME/CACHE_HOME" "$CACHE_HOME"
 BUILD_DIR="${LAKEPORT_CLI_BUILD_DIR:-$CACHE_HOME/lakeport/tasks/lean-cli-v1/host-build}"
 LOCK_DIR="$CACHE_HOME/lakeport/locks"
+OUT_BIN="${LAKEPORT_CLI_OUT_BIN:-$CLI_DIR/bin/lakeport${EXE_EXT}}"
 export TMPDIR="${LAKEPORT_CLI_TMPDIR:-${TMPDIR:-$CACHE_HOME/lakeport/tasks/lean-cli-v1/tmp}}"
 assert_not_dev_shm "LAKEPORT_CLI_BUILD_DIR/BUILD_DIR" "$BUILD_DIR"
 assert_not_dev_shm "TMPDIR" "$TMPDIR"
 assert_not_dev_shm "LOCK_DIR" "$LOCK_DIR"
 assert_not_dev_shm "CLI_DIR" "$CLI_DIR"
+assert_not_dev_shm "OUT_BIN" "$OUT_BIN"
 if [[ -n "${LAKEPORT_CLI_BUILD_RECEIPT:-}" ]]; then
   assert_not_dev_shm "LAKEPORT_CLI_BUILD_RECEIPT" "$LAKEPORT_CLI_BUILD_RECEIPT"
 fi
 unset LEAN_SYSROOT LD_PRELOAD LD_AUDIT
 
-mkdir -p "$BUILD_DIR/olean/LakeportCli" "$BUILD_DIR/c" "$BUILD_DIR/obj" "$TMPDIR" "$CLI_DIR/bin" "$LOCK_DIR"
+mkdir -p "$BUILD_DIR/olean/LakeportCli" "$BUILD_DIR/c" "$BUILD_DIR/obj" "$TMPDIR" "$(dirname "$OUT_BIN")" "$LOCK_DIR"
 
-HOST_OS="$(uname -s)"
-CC_BIN="${CC:-cc}"
+if [[ "$IS_WIN32" -eq 1 ]]; then
+  CC_BIN="${CC:-$TC/bin/clang.exe}"
+else
+  CC_BIN="${CC:-cc}"
+fi
 
 MODULES=(
   Ffi
@@ -147,98 +272,44 @@ sha256_file() {
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$1" | awk '{print $1}'
   else
-    python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
+    "$PY_BIN" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
+  fi
+}
+
+to_native_path() {
+  if [[ "$IS_WIN32" -eq 1 ]] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    printf '%s\n' "$1"
   fi
 }
 
 run_build() {
-  local any_rebuilt="${LAKEPORT_CLI_FORCE_REBUILD:-0}"
-  for MOD in "${MODULES[@]}"; do
-    local src="$CLI_DIR/src/LakeportCli/$MOD.lean"
-    local olean="$BUILD_DIR/olean/LakeportCli/$MOD.olean"
-    local cfile="$BUILD_DIR/c/$MOD.c"
-    mkdir -p "$(dirname "$olean")" "$(dirname "$cfile")" "$(dirname "$BUILD_DIR/obj/$MOD.o")"
-    # Setup embeds this JSON at compile time; its bytes are a build input too.
-    local contract_changed=0
-    local contract_sha=""
-    local contract_stamp="$BUILD_DIR/olean/LakeportCli/Setup.contract.sha256"
-    if [[ "$MOD" == "Setup" ]]; then
-      contract_sha=$(sha256_file "$CLI_DIR/src/LakeportCli/runtime-bundle-contract.json")
-      if [[ ! -f "$contract_stamp" ]] || [[ "$(cat "$contract_stamp")" != "$contract_sha" ]]; then
-        contract_changed=1
-      fi
-    fi
-    if [[ "$any_rebuilt" == "1" ]] || [[ "$contract_changed" == "1" ]] || [[ ! -f "$olean" ]] || [[ ! -f "$cfile" ]] || [[ "$src" -nt "$olean" ]]; then
-      LEAN_PATH="$BUILD_DIR/olean" "$TC/bin/lean" -j1 --root="$CLI_DIR/src" \
-        -o "$olean" \
-        -c "$cfile" \
-        "$src"
-      if [[ "$MOD" == "Setup" ]]; then
-        printf '%s\n' "$contract_sha" > "$contract_stamp"
-      fi
-      any_rebuilt=1
-    fi
-  done
-  local main_src="$CLI_DIR/src/Main.lean"
-  local main_olean="$BUILD_DIR/olean/Main.olean"
-  local main_c="$BUILD_DIR/c/Main.c"
-  if [[ "$any_rebuilt" == "1" ]] || [[ ! -f "$main_olean" ]] || [[ ! -f "$main_c" ]] || [[ "$main_src" -nt "$main_olean" ]]; then
-    LEAN_PATH="$BUILD_DIR/olean" "$TC/bin/lean" -j1 --root="$CLI_DIR/src" \
-      -o "$main_olean" \
-      -c "$main_c" \
-      "$main_src"
-  fi
+  local cli_dir_arg build_dir_arg tc_arg cc_arg
+  cli_dir_arg="$(to_native_path "$CLI_DIR")"
+  build_dir_arg="$(to_native_path "$BUILD_DIR")"
+  tc_arg="$(to_native_path "$TC")"
+  cc_arg="$(to_native_path "$CC_BIN")"
+  "$PY_BIN" -I - "$cli_dir_arg" "$build_dir_arg" "$tc_arg" "$cc_arg" "$JOBS" "${LAKEPORT_CLI_FORCE_REBUILD:-0}" "${MODULES[@]}" <<'PYDAG'
+import concurrent.futures
+import hashlib
+import heapq
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import threading
+import time
 
-  O_FILES=()
-  for MOD in "${MODULES[@]}" Main; do
-    mkdir -p "$(dirname "$BUILD_DIR/obj/$MOD.o")"
-    SHA="$(sha256_file "$BUILD_DIR/c/$MOD.c")"
-    STAMP="$BUILD_DIR/obj/$MOD.sha"
-    if [[ ! -f "$BUILD_DIR/obj/$MOD.o" ]] || [[ "$(cat "$STAMP" 2>/dev/null || true)" != "$SHA" ]]; then
-      "$CC_BIN" -O2 -ffunction-sections -fdata-sections -I"$TC/include" \
-        -c "$BUILD_DIR/c/$MOD.c" -o "$BUILD_DIR/obj/$MOD.o"
-      echo "$SHA" > "$STAMP"
-    fi
-    O_FILES+=("$BUILD_DIR/obj/$MOD.o")
-  done
-  "$CC_BIN" -O2 -ffunction-sections -fdata-sections -I"$TC/include" \
-    -c "$CLI_DIR/c/cli_ffi.c" -o "$BUILD_DIR/obj/cli_ffi.o"
-  O_FILES+=("$BUILD_DIR/obj/cli_ffi.o")
-
-  if [[ "$HOST_OS" == "Darwin" ]]; then
-    LEAN_CC="$CC_BIN" "$TC/bin/leanc" -O2 -Wl,-dead_strip \
-      "${O_FILES[@]}" \
-      -L"$TC/lib" -lz -lpthread \
-      -Wl,-rpath,@loader_path/../lib \
-      -Wl,-rpath,"$TC/lib/lean" -Wl,-rpath,"$TC/lib" \
-      -o "$CLI_DIR/bin/lakeport.new"
-  else
-    LEAN_CC="$CC_BIN" "$TC/bin/leanc" -O2 -Wl,--gc-sections \
-      "${O_FILES[@]}" \
-      -L"$TC/lib" -lz -lpthread \
-      -Wl,-rpath,'$ORIGIN/../lib' \
-      -Wl,-rpath,"$TC/lib/lean" -Wl,-rpath,"$TC/lib" \
-      -o "$CLI_DIR/bin/lakeport.new"
-  fi
-}
-
-# Publish the binary, retained object manifest, and optional receipt before releasing build locks.
-finalize_build() {
-if [[ "$HOST_OS" == "Darwin" ]]; then
-  strip -x "$CLI_DIR/bin/lakeport.new" 2>/dev/null || true
-else
-  strip -s "$CLI_DIR/bin/lakeport.new" 2>/dev/null || true
-fi
-mv -f "$CLI_DIR/bin/lakeport.new" "$CLI_DIR/bin/lakeport"
-chmod +x "$CLI_DIR/bin/lakeport"
-
-if [[ "${KEEP_BUILD_DIR:-0}" == "1" ]]; then
-  python3 - "$BUILD_DIR" "$CLI_DIR" "${MODULES[@]}" <<'PYOBJ'
-import hashlib, json, pathlib, sys
-
-build_dir = pathlib.Path(sys.argv[1]).resolve()
-cli_dir = pathlib.Path(sys.argv[2]).resolve()
-modules = sys.argv[3:]
+cli_dir = pathlib.Path(sys.argv[1]).resolve()
+build_dir = pathlib.Path(sys.argv[2]).resolve()
+tc_dir = pathlib.Path(sys.argv[3]).resolve()
+cc_bin = sys.argv[4]
+jobs = max(1, int(sys.argv[5]))
+force_rebuild = sys.argv[6] == "1"
+modules = sys.argv[7:]
 
 def sha256_file(p: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -247,7 +318,454 @@ def sha256_file(p: pathlib.Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-bin_path = cli_dir / "bin" / "lakeport"
+# Build node maps for all LakeportCli.<MOD> + Main
+all_nodes = []
+node_src = {}
+node_olean = {}
+node_c = {}
+node_obj = {}
+node_stamp = {}
+mod_key_by_lean_name = {}
+
+for mod in modules:
+    lean_name = "LakeportCli." + mod.replace("/", ".")
+    all_nodes.append(mod)
+    mod_key_by_lean_name[lean_name] = mod
+    node_src[mod] = cli_dir / "src" / "LakeportCli" / f"{mod}.lean"
+    node_olean[mod] = build_dir / "olean" / "LakeportCli" / f"{mod}.olean"
+    node_c[mod] = build_dir / "c" / f"{mod}.c"
+    node_obj[mod] = build_dir / "obj" / f"{mod}.o"
+    node_stamp[mod] = build_dir / "obj" / f"{mod}.sha"
+
+all_nodes.append("Main")
+mod_key_by_lean_name["Main"] = "Main"
+node_src["Main"] = cli_dir / "src" / "Main.lean"
+node_olean["Main"] = build_dir / "olean" / "Main.olean"
+node_c["Main"] = build_dir / "c" / "Main.c"
+node_obj["Main"] = build_dir / "obj" / "Main.o"
+node_stamp["Main"] = build_dir / "obj" / "Main.sha"
+
+for node in all_nodes:
+    if not node_src[node].is_file():
+        raise SystemExit(f"build.sh: missing Lean source: {node_src[node]}")
+    node_olean[node].parent.mkdir(parents=True, exist_ok=True)
+    node_c[node].parent.mkdir(parents=True, exist_ok=True)
+    node_obj[node].parent.mkdir(parents=True, exist_ok=True)
+
+def strip_lean_comments(text: str) -> str:
+    text = re.sub(r"--[^\n]*", "", text)
+    depth = 0
+    i = 0
+    n = len(text)
+    out = []
+    while i < n:
+        if text[i:i+2] == "/-":
+            depth += 1
+            i += 2
+        elif depth and text[i:i+2] == "-/":
+            depth -= 1
+            i += 2
+        else:
+            if not depth:
+                out.append(text[i])
+            elif text[i] == "\n":
+                out.append("\n")
+            i += 1
+    return "".join(out)
+
+def parse_internal_imports(path: pathlib.Path) -> list[str]:
+    clean = strip_lean_comments(path.read_text(encoding="utf-8"))
+    deps = []
+    for line in clean.splitlines():
+        m = re.match(r"\s*(?:(?:public|private|meta)\s+)*import\s+(.+)", line)
+        if m:
+            for tok in m.group(1).split():
+                if tok in mod_key_by_lean_name:
+                    deps.append(mod_key_by_lean_name[tok])
+    return sorted(set(deps))
+
+deps = {node: parse_internal_imports(node_src[node]) for node in all_nodes}
+rdeps = {node: [] for node in all_nodes}
+for node, ds in deps.items():
+    for d in ds:
+        rdeps[d].append(node)
+
+# Verify acyclic & compute topological order
+in_deg = {node: len(deps[node]) for node in all_nodes}
+topo = []
+q = [n for n in all_nodes if in_deg[n] == 0]
+while q:
+    cur = q.pop(0)
+    topo.append(cur)
+    for nxt in rdeps[cur]:
+        in_deg[nxt] -= 1
+        if in_deg[nxt] == 0:
+            q.append(nxt)
+if len(topo) != len(all_nodes):
+    cyc = sorted(set(all_nodes) - set(topo))
+    raise SystemExit(f"build.sh: import cycle detected among CLI modules: {cyc}")
+
+# Critical-path height (longest chain to a sink) to schedule spine modules first
+height = {}
+for node in reversed(topo):
+    height[node] = 1 + max((height[nxt] for nxt in rdeps[node]), default=0)
+
+# Setup embeds runtime-bundle-contract.json at compile time
+contract_path = cli_dir / "src" / "LakeportCli" / "runtime-bundle-contract.json"
+contract_stamp = build_dir / "olean" / "LakeportCli" / "Setup.contract.sha256"
+contract_sha = sha256_file(contract_path) if contract_path.is_file() else ""
+contract_changed = (
+    not contract_stamp.is_file()
+    or contract_stamp.read_text(encoding="utf-8").strip() != contract_sha
+)
+
+# Determine dirty set using DAG dependencies (sound transitive invalidation)
+dirty = set()
+for node in topo:
+    src = node_src[node]
+    ol = node_olean[node]
+    cf = node_c[node]
+    need = (
+        force_rebuild
+        or (node == "Setup" and contract_changed)
+        or not ol.is_file()
+        or not cf.is_file()
+        or src.stat().st_mtime > ol.stat().st_mtime
+        or src.stat().st_mtime > cf.stat().st_mtime
+        or any(d in dirty for d in deps[node])
+    )
+    if need:
+        dirty.add(node)
+
+# RSS sampler for active Lean worker PIDs (Linux /proc/<pid>/status)
+active_pids = set()
+pid_lock = threading.Lock()
+peak_combined_rss_kb = 0
+peak_single_rss_kb = 0
+stop_sampler = threading.Event()
+
+def read_vmrss_kb(pid: int) -> int:
+    try:
+        for line in pathlib.Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+    except (OSError, ValueError):
+        return 0
+    return 0
+
+def sampler_loop():
+    global peak_combined_rss_kb, peak_single_rss_kb
+    while not stop_sampler.is_set():
+        with pid_lock:
+            pids = list(active_pids)
+        if pids:
+            total = 0
+            for p in pids:
+                rss = read_vmrss_kb(p)
+                if rss > peak_single_rss_kb:
+                    peak_single_rss_kb = rss
+                total += rss
+            if total > peak_combined_rss_kb:
+                peak_combined_rss_kb = total
+        stop_sampler.wait(0.1)
+
+sampler_thread = threading.Thread(target=sampler_loop, daemon=True)
+sampler_thread.start()
+
+is_win = (os.name == "nt")
+lean_env = dict(os.environ, LEAN_PATH=str(build_dir / "olean"), LEAN_NUM_THREADS="1")
+lean_bin = str(tc_dir / "bin" / ("lean.exe" if is_win else "lean"))
+leanc_bin = str(tc_dir / "bin" / ("leanc.exe" if is_win else "leanc"))
+src_root_arg = f"--root={cli_dir / 'src'}"
+
+def discover_win_sdk():
+    sdk_json = os.environ.get("LAKEPORT_WIN_SDK_JSON", "")
+    if sdk_json and pathlib.Path(sdk_json).is_file():
+        return json.loads(pathlib.Path(sdk_json).read_text(encoding="utf-8"))
+    def ver_key(name: str):
+        return tuple(int(x) for x in re.findall(r"\d+", name))
+    vs_root = None
+    vswhere = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    if vswhere.is_file():
+        r = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True, check=False)
+        if r.returncode == 0 and r.stdout.strip():
+            vs_root = pathlib.Path(r.stdout.strip())
+    if vs_root is None:
+        for cand in (pathlib.Path(r"C:\BuildTools"), pathlib.Path(r"C:\Program Files\Microsoft Visual Studio\2022\BuildTools")):
+            if (cand / "VC/Tools/MSVC").is_dir():
+                vs_root = cand
+                break
+    if vs_root is None or not (vs_root / "VC/Tools/MSVC").is_dir():
+        raise SystemExit("build.sh: Visual Studio BuildTools (VC/Tools/MSVC) not found for cli_ffi.c")
+    msvc_vers = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "include").is_dir()], key=lambda p: ver_key(p.name))
+    if not msvc_vers:
+        raise SystemExit("build.sh: no MSVC version found under VC/Tools/MSVC")
+    msvc_dir = msvc_vers[-1]
+    kits_root = pathlib.Path(os.environ.get("WindowsSdkDir") or (pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits/10"))
+    inc_root = kits_root / "Include"
+    lib_root = kits_root / "Lib"
+    sdk_vers = sorted([p.name for p in inc_root.iterdir() if p.is_dir() and (p / "ucrt").is_dir() and (p / "um").is_dir() and (lib_root / p.name / "ucrt/x64").is_dir()], key=ver_key)
+    if not sdk_vers:
+        raise SystemExit(f"build.sh: no Windows 10/11 SDK found under {kits_root}")
+    sdk_ver = sdk_vers[-1]
+    return {
+        "msvc_include": str(msvc_dir / "include"),
+        "msvc_lib": str(msvc_dir / "lib/x64"),
+        "sdk_ucrt_include": str(inc_root / sdk_ver / "ucrt"),
+        "sdk_um_include": str(inc_root / sdk_ver / "um"),
+        "sdk_shared_include": str(inc_root / sdk_ver / "shared"),
+        "sdk_ucrt_lib": str(lib_root / sdk_ver / "ucrt/x64"),
+    }
+
+win_sdk = discover_win_sdk() if is_win else None
+zlib_inc = os.environ.get("LAKEPORT_ZLIB_INCLUDE") or os.environ.get("ZLIB_INCLUDE_DIR") or ""
+
+def compile_lean_node(node: str):
+    t0 = time.monotonic()
+    cmd = [lean_bin, "-j1", src_root_arg, "-o", str(node_olean[node]), "-c", str(node_c[node]), str(node_src[node])]
+    proc = subprocess.Popen(cmd, env=lean_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    with pid_lock:
+        active_pids.add(proc.pid)
+    try:
+        out, err = proc.communicate()
+    finally:
+        with pid_lock:
+            active_pids.discard(proc.pid)
+    dt = round(time.monotonic() - t0, 3)
+    if proc.returncode != 0:
+        return node, proc.returncode, dt, out, err
+    if node == "Setup" and contract_sha:
+        contract_stamp.write_text(contract_sha + "\n", encoding="utf-8")
+    return node, 0, dt, out, err
+
+# DAG-parallel Lean compilation
+lean_t0 = time.monotonic()
+per_module_s = {}
+rem_deps = {node: len([d for d in deps[node] if d in dirty]) for node in dirty}
+ready_heap = []
+for node, cnt in rem_deps.items():
+    if cnt == 0:
+        heapq.heappush(ready_heap, (-height[node], node))
+
+failed_lean = []
+running = {}
+if dirty:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        while ready_heap or running:
+            while not failed_lean and ready_heap and len(running) < jobs:
+                _, node = heapq.heappop(ready_heap)
+                fut = pool.submit(compile_lean_node, node)
+                running[fut] = node
+            if not running:
+                break
+            done, _ = concurrent.futures.wait(running.keys(), return_when=concurrent.futures.FIRST_COMPLETED)
+            for fut in done:
+                running.pop(fut)
+                node, rc, dt, out, err = fut.result()
+                per_module_s[node] = dt
+                if rc != 0:
+                    failed_lean.append((node, rc, out, err))
+                else:
+                    for nxt in rdeps[node]:
+                        if nxt in rem_deps:
+                            rem_deps[nxt] -= 1
+                            if rem_deps[nxt] == 0:
+                                heapq.heappush(ready_heap, (-height[nxt], nxt))
+
+stop_sampler.set()
+sampler_thread.join(timeout=2.0)
+lean_wall_s = round(time.monotonic() - lean_t0, 3)
+
+if failed_lean:
+    for node, rc, out, err in failed_lean:
+        sys.stderr.write(f"build.sh: lean compile failed for {node} (exit {rc})\n")
+        if out:
+            sys.stderr.write(out)
+        if err:
+            sys.stderr.write(err)
+    raise SystemExit(failed_lean[0][1] or 1)
+
+# Parallel C compilation with sha256 stamp caching
+cc_t0 = time.monotonic()
+cc_tasks = []
+for node in all_nodes:
+    cf = node_c[node]
+    of = node_obj[node]
+    sf = node_stamp[node]
+    sha = sha256_file(cf)
+    if not of.is_file() or not sf.is_file() or sf.read_text(encoding="utf-8").strip() != sha:
+        cc_tasks.append((node, cf, of, sf, sha))
+
+ffi_c = cli_dir / "c" / "cli_ffi.c"
+ffi_o = build_dir / "obj" / "cli_ffi.o"
+ffi_sha = sha256_file(ffi_c)
+ffi_stamp = build_dir / "obj" / "cli_ffi.sha"
+cc_tasks.append(("cli_ffi", ffi_c, ffi_o, ffi_stamp, ffi_sha))
+
+def compile_c_task(item):
+    name, cf, of, sf, sha = item
+    if is_win:
+        if name == "cli_ffi":
+            cmd = [
+                cc_bin, "--target=x86_64-pc-windows-msvc", "-fms-runtime-lib=static",
+                "-O2", "-ffunction-sections", "-fdata-sections",
+                "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_NONSTDC_NO_DEPRECATE",
+                f"-I{tc_dir / 'include'}",
+                "-isystem", win_sdk["msvc_include"],
+                "-isystem", win_sdk["sdk_ucrt_include"],
+                "-isystem", win_sdk["sdk_um_include"],
+                "-isystem", win_sdk["sdk_shared_include"],
+            ]
+            if zlib_inc:
+                cmd.extend(["-isystem", zlib_inc])
+            cmd.extend(["-c", str(cf), "-o", str(of)])
+        else:
+            cmd = [leanc_bin, "-O2", "-ffunction-sections", "-fdata-sections", "-c", str(cf), "-o", str(of)]
+    else:
+        cmd = [cc_bin, "-O2", "-ffunction-sections", "-fdata-sections", f"-I{tc_dir / 'include'}", "-c", str(cf), "-o", str(of)]
+    r = subprocess.run(cmd, text=True, capture_output=True)
+    if r.returncode != 0:
+        return name, r.returncode, r.stdout, r.stderr
+    sf.write_text(sha + "\n", encoding="utf-8")
+    return name, 0, r.stdout, r.stderr
+
+failed_cc = []
+if cc_tasks:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futs = [pool.submit(compile_c_task, item) for item in cc_tasks]
+        for fut in concurrent.futures.as_completed(futs):
+            name, rc, out, err = fut.result()
+            if rc != 0:
+                failed_cc.append((name, rc, out, err))
+
+cc_wall_s = round(time.monotonic() - cc_t0, 3)
+
+if failed_cc:
+    for name, rc, out, err in failed_cc:
+        sys.stderr.write(f"build.sh: C compile failed for {name} (exit {rc})\n")
+        if out:
+            sys.stderr.write(out)
+        if err:
+            sys.stderr.write(err)
+    raise SystemExit(failed_cc[0][1] or 1)
+
+metrics = {
+    "jobs": jobs,
+    "modules_total": len(all_nodes),
+    "modules_rebuilt": len(dirty),
+    "c_compiled": len(cc_tasks),
+    "lean_wall_s": lean_wall_s,
+    "cc_wall_s": cc_wall_s,
+    "peak_combined_rss_mib": round(peak_combined_rss_kb / 1024.0, 1),
+    "peak_single_rss_mib": round(peak_single_rss_kb / 1024.0, 1),
+    "per_module_s": dict(sorted(per_module_s.items())),
+}
+(build_dir / "dag-metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+print(
+    f"build.sh: DAG-parallel compile complete (jobs={jobs}, lean_rebuilt={len(dirty)}/{len(all_nodes)} "
+    f"in {lean_wall_s}s, cc={len(cc_tasks)} in {cc_wall_s}s, "
+    f"peak_rss={metrics['peak_combined_rss_mib']} MiB combined / {metrics['peak_single_rss_mib']} MiB single)",
+    flush=True,
+)
+PYDAG
+
+  O_FILES=()
+  for MOD in "${MODULES[@]}" Main; do
+    O_FILES+=("$(to_native_path "$BUILD_DIR/obj/$MOD.o")")
+  done
+  O_FILES+=("$(to_native_path "$BUILD_DIR/obj/cli_ffi.o")")
+
+  if [[ "$IS_WIN32" -eq 1 ]]; then
+    local zlib_link_args=()
+    if [[ -n "${LAKEPORT_ZLIB_LIB:-}" && -f "$LAKEPORT_ZLIB_LIB" ]]; then
+      zlib_link_args=("$(to_native_path "$LAKEPORT_ZLIB_LIB")")
+    elif [[ -n "${ZLIB_LIB_DIR:-}" && -f "$ZLIB_LIB_DIR/libz.a" ]]; then
+      zlib_link_args=("$(to_native_path "$ZLIB_LIB_DIR/libz.a")")
+    else
+      zlib_link_args=(-lz)
+    fi
+    local win_lib_args=()
+    while IFS= read -r ldir; do
+      [[ -n "$ldir" ]] && win_lib_args+=(-L "$ldir")
+    done < <("$PY_BIN" -I - <<'PYWINLIB'
+import json, os, pathlib, re, subprocess
+sdk_json = os.environ.get("LAKEPORT_WIN_SDK_JSON", "")
+if sdk_json and pathlib.Path(sdk_json).is_file():
+    d = json.loads(pathlib.Path(sdk_json).read_text(encoding="utf-8"))
+    for k in ("msvc_lib", "sdk_ucrt_lib"):
+        if d.get(k):
+            print(pathlib.Path(d[k]).as_posix())
+    raise SystemExit(0)
+def ver_key(s): return tuple(int(x) for x in re.findall(r"\d+", s))
+pf86 = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+vs_root = None
+vswhere = pf86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+if vswhere.is_file():
+    r = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True, check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        vs_root = pathlib.Path(r.stdout.strip())
+if vs_root is None:
+    for c in (pathlib.Path(r"C:\BuildTools"), pathlib.Path(r"C:\Program Files\Microsoft Visual Studio\2022\BuildTools")):
+        if (c / "VC/Tools/MSVC").is_dir():
+            vs_root = c; break
+if vs_root and (vs_root / "VC/Tools/MSVC").is_dir():
+    vs = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "lib/x64").is_dir()], key=lambda p: ver_key(p.name))
+    if vs:
+        print((vs[-1] / "lib/x64").as_posix())
+kits = pathlib.Path(os.environ.get("WindowsSdkDir") or (pf86 / "Windows Kits/10"))
+if (kits / "Lib").is_dir():
+    sv = sorted([p.name for p in (kits / "Lib").iterdir() if p.is_dir() and (p / "ucrt/x64").is_dir()], key=ver_key)
+    if sv:
+        print((kits / "Lib" / sv[-1] / "ucrt/x64").as_posix())
+PYWINLIB
+)
+    "$TC/bin/leanc.exe" -O2 -Wl,--gc-sections \
+      "${O_FILES[@]}" \
+      "${zlib_link_args[@]}" "${win_lib_args[@]}" -lws2_32 \
+      -o "$(to_native_path "${OUT_BIN}.new")"
+  elif [[ "$HOST_OS" == "Darwin" ]]; then
+    LEAN_CC="$CC_BIN" "$TC/bin/leanc" -O2 -Wl,-dead_strip \
+      "${O_FILES[@]}" \
+      -L"$TC/lib" -lz -lpthread \
+      -Wl,-rpath,@loader_path/../lib \
+      -Wl,-rpath,"$TC/lib/lean" -Wl,-rpath,"$TC/lib" \
+      -o "${OUT_BIN}.new"
+  else
+    LEAN_CC="$CC_BIN" "$TC/bin/leanc" -O2 -Wl,--gc-sections \
+      "${O_FILES[@]}" \
+      -L"$TC/lib" -lz -lpthread \
+      -Wl,-rpath,'$ORIGIN/../lib' \
+      -Wl,-rpath,"$TC/lib/lean" -Wl,-rpath,"$TC/lib" \
+      -o "${OUT_BIN}.new"
+  fi
+}
+
+# Publish the binary, retained object manifest, and optional receipt before releasing build locks.
+finalize_build() {
+if [[ "$HOST_OS" == "Darwin" ]]; then
+  strip -x "${OUT_BIN}.new" 2>/dev/null || true
+elif [[ "$IS_WIN32" -eq 0 ]]; then
+  strip -s "${OUT_BIN}.new" 2>/dev/null || true
+fi
+mv -f "${OUT_BIN}.new" "$OUT_BIN"
+chmod +x "$OUT_BIN"
+
+if [[ "${KEEP_BUILD_DIR:-0}" == "1" ]]; then
+  "$PY_BIN" -I - "$(to_native_path "$BUILD_DIR")" "$(to_native_path "$CLI_DIR")" "$(to_native_path "$OUT_BIN")" "${MODULES[@]}" <<'PYOBJ'
+import hashlib, json, pathlib, sys
+
+build_dir = pathlib.Path(sys.argv[1]).resolve()
+cli_dir = pathlib.Path(sys.argv[2]).resolve()
+bin_path = pathlib.Path(sys.argv[3]).resolve()
+modules = sys.argv[4:]
+
+def sha256_file(p: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
 mods = {}
 for mod in modules:
     src = cli_dir / "src" / "LakeportCli" / f"{mod}.lean"
@@ -276,7 +794,7 @@ fi
 
 if [[ -n "${LAKEPORT_CLI_BUILD_RECEIPT:-}" ]]; then
   mkdir -p "$(dirname "$LAKEPORT_CLI_BUILD_RECEIPT")"
-  python3 - "$LAKEPORT_CLI_BUILD_RECEIPT" "$CLI_DIR" "$REPO_ROOT" "$TC" "$CC_BIN" "$BUILD_DIR" "$TMPDIR" "$BUILD_START_EPOCH" "${MODULES[@]}" <<'PY'
+  "$PY_BIN" -I - "$(to_native_path "$LAKEPORT_CLI_BUILD_RECEIPT")" "$(to_native_path "$CLI_DIR")" "$(to_native_path "$REPO_ROOT")" "$(to_native_path "$TC")" "$(to_native_path "$CC_BIN")" "$(to_native_path "$BUILD_DIR")" "$(to_native_path "$TMPDIR")" "$BUILD_START_EPOCH" "$(to_native_path "$OUT_BIN")" "$JOBS" "${MODULES[@]}" <<'PY'
 import hashlib, json, os, pathlib, platform, subprocess, sys, time
 
 receipt_path = pathlib.Path(sys.argv[1])
@@ -287,7 +805,9 @@ cc_bin = sys.argv[5]
 build_dir = pathlib.Path(sys.argv[6]).resolve()
 tmp_dir = pathlib.Path(sys.argv[7]).resolve()
 start_epoch = float(sys.argv[8])
-modules = sys.argv[9:]
+bin_path = pathlib.Path(sys.argv[9]).resolve()
+jobs = int(sys.argv[10])
+modules = sys.argv[11:]
 elapsed_s = round(max(0.0, time.time() - start_epoch), 3)
 
 def sha256_file(p: pathlib.Path) -> str:
@@ -304,7 +824,6 @@ def run_out(argv, cwd=None):
     except OSError as e:
         return 127, "", str(e)
 
-bin_path = cli_dir / "bin" / "lakeport"
 bin_sha = sha256_file(bin_path)
 bin_bytes = bin_path.stat().st_size
 
@@ -350,20 +869,30 @@ if wr_dir.is_dir():
         if fp.is_file():
             web_runtime_assets[str(fp.relative_to(repo_root))] = sha256_file(fp)
 
-_, lean_ver, _ = run_out([str(tc_dir / "bin" / "lean"), "--version"])
+exe_sfx = ".exe" if os.name == "nt" else ""
+_, lean_ver, _ = run_out([str(tc_dir / "bin" / f"lean{exe_sfx}"), "--version"])
 _, cc_ver, _ = run_out([cc_bin, "--version"])
 toolchain_hashes = {}
 for rel in [
-    "bin/lean",
-    "bin/leanc",
+    f"bin/lean{exe_sfx}",
+    f"bin/leanc{exe_sfx}",
+    "bin/clang.exe",
+    "bin/libleanshared.dll",
+    "bin/libleanshared_1.dll",
+    "bin/libleanshared_2.dll",
+    "bin/libInit_shared.dll",
     "lib/lean/libleanshared.so",
     "lib/lean/libleanshared_1.so",
     "lib/lean/libleanshared_2.so",
     "lib/lean/libInit_shared.so",
+    "lib/lean/libleanshared.dylib",
 ]:
     fp = tc_dir / rel
     if fp.is_file():
         toolchain_hashes[str(fp)] = sha256_file(fp)
+
+dag_metrics_path = build_dir / "dag-metrics.json"
+dag_metrics = json.loads(dag_metrics_path.read_text(encoding="utf-8")) if dag_metrics_path.is_file() else None
 
 receipt = {
     "schema": "lakeport.cli-build-receipt/1",
@@ -393,6 +922,7 @@ receipt = {
         "leanc_link_bin": str(tc_dir / "bin" / "leanc"),
         "build_dir": str(build_dir),
         "tmpdir": str(tmp_dir),
+        "jobs": jobs,
         "keep_build_dir": os.environ.get("KEEP_BUILD_DIR", "0") == "1",
         "force_rebuild": os.environ.get("LAKEPORT_CLI_FORCE_REBUILD", "0") == "1",
         "module_count": len(modules) + 1,
@@ -410,6 +940,8 @@ receipt = {
         "note": "SHA-256 digests provide empirical build/source binding; Lean compiler, C compiler/linker, OS filesystem, and cryptographic hash collision resistance remain trusted.",
     },
 }
+if dag_metrics is not None:
+    receipt["dag_metrics"] = dag_metrics
 receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=False) + "\n")
 PY
 fi

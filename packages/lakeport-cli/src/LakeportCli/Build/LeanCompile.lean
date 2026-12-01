@@ -35,9 +35,10 @@ private def sdkPackagesRelPath? (repoReal? : Option System.FilePath) (source : S
     Option String :=
   match repoReal? with
   | some rr =>
-    let pref := rr.toString ++ "/"
-    let s := source.toString
-    if s.startsWith pref then
+    let rrNorm := Toolchain.normSlashes rr.toString
+    let pref := if rrNorm.endsWith "/" then rrNorm else rrNorm ++ "/"
+    let s := Toolchain.normSlashes source.toString
+    if (Toolchain.normPathForCompare s).startsWith (Toolchain.normPathForCompare pref) then
       let rel := strDrop s pref.length
       if rel.startsWith "packages/" && (rel.splitOn "..").length == 1 then
         some rel
@@ -1062,11 +1063,13 @@ private def sharedLeanCacheDir : System.FilePath :=
 /-- Canonical toolchain-relative pin name so shared/prebuilt SDK caches are portable across
     consumer installation prefixes while remaining bound to exact toolchain binary SHA-256s. -/
 private def portablePinKey (fullPath : String) : String :=
-  if fullPath.endsWith "/bin/lean" then "bin/lean"
-  else if fullPath.endsWith "/lib/lean/libleanshared.so" then "lib/lean/libleanshared.so"
-  else if fullPath.endsWith "/lib/lean/libleanshared_1.so" then "lib/lean/libleanshared_1.so"
-  else if fullPath.endsWith "/lib/lean/libleanshared_2.so" then "lib/lean/libleanshared_2.so"
-  else if fullPath.endsWith "/lib/lean/libInit_shared.so" then "lib/lean/libInit_shared.so"
+  let norm := Toolchain.normSlashes fullPath
+  if norm.endsWith "/bin/lean" then "bin/lean"
+  else if norm.endsWith "/bin/lean.exe" then "bin/lean.exe"
+  else if norm.endsWith "/lib/lean/libleanshared.so" then "lib/lean/libleanshared.so"
+  else if norm.endsWith "/lib/lean/libleanshared_1.so" then "lib/lean/libleanshared_1.so"
+  else if norm.endsWith "/lib/lean/libleanshared_2.so" then "lib/lean/libleanshared_2.so"
+  else if norm.endsWith "/lib/lean/libInit_shared.so" then "lib/lean/libInit_shared.so"
   else (System.FilePath.mk fullPath).fileName.getD fullPath
 
 /-- Read-only prebuilt SDK olean cache directories (explicit env override + consumer runtime bundle). -/
@@ -1227,7 +1230,7 @@ private def stepCompileLeanLocked (st0 : PipelineState)
     IO.FS.createDirAll sharedLeanCacheDir
   let prebuiltDirs ← if disableSharedCache then pure #[] else prebuiltSdkCacheDirs
 
-  let pinsPairs ← Toolchain.checkPins Toolchain.toolchainPins "toolchain"
+  let pinsPairs ← Toolchain.snapshotActiveLeanPins
   let pinsJson := Lean.Json.mkObj (pinsPairs.toList.map fun (k, v) => (k, Lean.Json.str v))
   let portablePinsJson := Lean.Json.mkObj (pinsPairs.toList.map fun (k, v) => (portablePinKey k, Lean.Json.str v))
   let allowedAxJson := Lean.Json.arr (ProofAudit.allowedStandardAxiomNames.map Lean.Json.str)
@@ -1782,7 +1785,7 @@ private def stepCompileLeanLocked (st0 : PipelineState)
   let secs := Float.ofNat (t1 - t0).toNat / 1000.0
   if (← Toolchain.walkTree oleanBase) != baseInputs then
     return .error (.toolError "runtime base changed during Lean compilation")
-  let pinsAfterPairs ← Toolchain.checkPins Toolchain.toolchainPins "toolchain"
+  let pinsAfterPairs ← Toolchain.snapshotActiveLeanPins
   if pinsPairs != pinsAfterPairs then
     return .error (.toolError "toolchain pins changed during Lean compilation")
   let proofAdmissionSummary := Lean.Json.mkObj [

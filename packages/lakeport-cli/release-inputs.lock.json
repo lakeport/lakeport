@@ -1,0 +1,361 @@
+{
+  "schema": "lakeport.release-inputs/1",
+  "inputs": {
+    "lean-toolchain": {
+      "version": "4.35.0",
+      "commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+      "hosts": {
+        "linux-x64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst",
+          "sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d",
+          "bytes": 594481375,
+          "strip": 1
+        },
+        "linux-arm64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.tar.zst",
+          "sha256": "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028",
+          "bytes": 594868592,
+          "strip": 1
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-darwin_aarch64.tar.zst",
+          "sha256": "c0c6f34f35ba1dcc5c4a5fd106fefab9eb5e8469712624dd2c868d51b63177c2",
+          "bytes": 570422530,
+          "strip": 1
+        },
+        "darwin-x64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-darwin.tar.zst",
+          "sha256": "0b43be5c7ecfb36016566a41005ab62bdb04743e6bfd5837e45f796ef4750b4e",
+          "bytes": 576516478,
+          "strip": 1
+        },
+        "win32-x64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-windows.zip",
+          "sha256": "5fc033e93e1a7bc59c5ebf311103d2c9cd18d4b3eddda4ffa3414e8adb0ef79e",
+          "bytes": 902262322,
+          "strip": 1
+        }
+      }
+    },
+    "lean4-src": {
+      "commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+      "url": "https://github.com/leanprover/lean4/archive/eb6cafb7290e8bd5f2937522d8d804f58f02bafc.tar.gz",
+      "sha256": "a947ac7d535edf26ca5a2542615f8ba4b50756e099cd6c8913f789de96b6b92c",
+      "bytes": 90285029
+    },
+    "libuv-src": {
+      "tag": "v1.48.0",
+      "commit": "e9f29cb984231524e3931aa0ae2c5dae1a32884e",
+      "url": "https://github.com/libuv/libuv/archive/e9f29cb984231524e3931aa0ae2c5dae1a32884e.tar.gz",
+      "sha256": "26d7f55a4d731cfe40e36b03d58000439f523a75dec0290a6e8b46f625925ab1",
+      "bytes": 1322928
+    },
+    "emsdk": {
+      "version": "3.1.44",
+      "releases_hash": "b90507fcf011da61bacfca613569d882f7749552",
+      "hosts": {
+        "linux-x64": {
+          "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.tbz2",
+          "sha256": "5ffa2bab560a9cda6db6ee041a635d10e1ef26c8fc63675d682917b8d3d53263",
+          "bytes": 339259004,
+          "clang_sha256": "f4bb666d6320d4bc7057dfeff27bf49a5d4d160c6172e9d8e84550ac9265ad3d"
+        },
+        "linux-arm64": {
+          "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries-arm64.tbz2",
+          "sha256": "unmeasured",
+          "clang_sha256": "unmeasured",
+          "note": "upstream emsdk 3.1.44 does not publish a linux-arm64 wasm-binaries archive (HTTP 404)"
+        },
+        "darwin-arm64": {
+          "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries-arm64.tbz2",
+          "sha256": "ad1625821b49ccbbe733596223fdf99fd786470d679f2c9dfabd4a1a7b929282",
+          "bytes": 317192878,
+          "clang_sha256": "unmeasured"
+        },
+        "darwin-x64": {
+          "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.tbz2",
+          "sha256": "291b2653f7576f8354f0267047e47a5ddef11223c89d5be399d04618f13b3832",
+          "bytes": 326412583,
+          "clang_sha256": "8926847812a57af00209025e1dbb928b9312946ce3992027a5cd8ff308dca9c5"
+        },
+        "win32-x64": {
+          "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/win/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.zip",
+          "sha256": "8b61f60ef169b1c20207361067c40192c83b96cdbdb2f4cff21dfb20b9ee528d",
+          "bytes": 432802666,
+          "clang_sha256": "69dcc6df0fc774039ed9a85c4c76752108f8cc61b2fd5ce504d0683ce2c79d52"
+        }
+      }
+    },
+    "android-ndk": {
+      "version": "28.2.13676358",
+      "release": "r28c",
+      "source_properties_sha256": "c00aa236fdb205e9be9edd9e2169763e48aca52735efff4e16f34205d49783b5",
+      "hosts": {
+        "linux-x64": {
+          "url": "https://dl.google.com/android/repository/android-ndk-r28c-linux.zip",
+          "sha256": "dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f",
+          "sha1": "a7b54a5de87fecd125a17d54f73c446199e72a64",
+          "bytes": 722261334,
+          "prebuilt": "linux-x86_64",
+          "tools": {
+            "clang": "6156dd4e5e466333197a00b8d20bca72c292186643b749dcaaa3aa9164afb1de",
+            "ld.lld": "0bb0398c038e4c8b5e01e61061f6d9349961fb495efb4cbf2552e36058acf0be",
+            "llvm-strip": "1da35c6bcee9649adcaadf8a493132c3b7205901149622836d28e42d7fca7267",
+            "llvm-readelf": "2a28d786027488ebd0e260efe59d15c5dedb939eacbae34a6a9065a3a2f6d054",
+            "llvm-nm": "03819456497648810122861e4ca20d9b87fde7acdd43dd5c47da883d4df43928",
+            "aarch64-linux-android24-clang": "2c82f72dd2090b3f3a1ac2aa84644fd8ebe2afdb4a4bb8700e430766e1acc368",
+            "aarch64-linux-android24-clang++": "cf489e3486ede2515e94dc69adc641daf2b0f8fd5abe8ad71f475dae5db52976",
+            "x86_64-linux-android24-clang": "2657210ebc03bd7db9208c3d6453d91851431053be94e9422628475bc2efde0a",
+            "x86_64-linux-android24-clang++": "b8afd37069ea2ea606ee2cd4674df0bae6118ea89f88d99f1c796d2a220b0c67"
+          }
+        },
+        "linux-arm64": {
+          "url": "",
+          "sha256": "unmeasured",
+          "prebuilt": "unmeasured",
+          "tools": {
+            "clang": "unmeasured",
+            "ld.lld": "unmeasured",
+            "llvm-strip": "unmeasured",
+            "llvm-readelf": "unmeasured",
+            "llvm-nm": "unmeasured",
+            "aarch64-linux-android24-clang": "unmeasured",
+            "aarch64-linux-android24-clang++": "unmeasured",
+            "x86_64-linux-android24-clang": "unmeasured",
+            "x86_64-linux-android24-clang++": "unmeasured"
+          },
+          "note": "Google repository2-3.xml does not publish an android-ndk-r28c archive for linux-arm64"
+        },
+        "darwin-arm64": {
+          "url": "https://dl.google.com/android/repository/android-ndk-r28c-darwin.zip",
+          "sha256": "0d4599e8bbf1a1668a0d51a541729b2246360f350018a2081d0b302dbb594f2a",
+          "sha1": "fc20a6bf15a30fb3428c9b60a7308793a362dc6d",
+          "bytes": 952495160,
+          "prebuilt": "darwin-x86_64",
+          "tools": {
+            "clang": "df85444b66234bf4cae267e22bde45ea8fef596d30ca2991b2091a27e6ea7718",
+            "ld.lld": "295bc36e1b10be0137f09904b7cc928a11ab3d44a8ec8250e4087ebd71f091c2",
+            "llvm-strip": "438848c3cb13a8fa7607507779465f3e3426637eb2e9c605cde44e49c8539f1f",
+            "llvm-readelf": "37e565359be0c9f2868348dd314416a420d137ee84c891ec8474cf7d29cfd995",
+            "llvm-nm": "709c3ec8bf09b68ac535275b1bb5bb511b7809413817036e3605f187809e7b81",
+            "aarch64-linux-android24-clang": "2c82f72dd2090b3f3a1ac2aa84644fd8ebe2afdb4a4bb8700e430766e1acc368",
+            "aarch64-linux-android24-clang++": "cf489e3486ede2515e94dc69adc641daf2b0f8fd5abe8ad71f475dae5db52976",
+            "x86_64-linux-android24-clang": "2657210ebc03bd7db9208c3d6453d91851431053be94e9422628475bc2efde0a",
+            "x86_64-linux-android24-clang++": "b8afd37069ea2ea606ee2cd4674df0bae6118ea89f88d99f1c796d2a220b0c67"
+          }
+        },
+        "darwin-x64": {
+          "url": "https://dl.google.com/android/repository/android-ndk-r28c-darwin.zip",
+          "sha256": "0d4599e8bbf1a1668a0d51a541729b2246360f350018a2081d0b302dbb594f2a",
+          "sha1": "fc20a6bf15a30fb3428c9b60a7308793a362dc6d",
+          "bytes": 952495160,
+          "prebuilt": "darwin-x86_64",
+          "tools": {
+            "clang": "df85444b66234bf4cae267e22bde45ea8fef596d30ca2991b2091a27e6ea7718",
+            "ld.lld": "295bc36e1b10be0137f09904b7cc928a11ab3d44a8ec8250e4087ebd71f091c2",
+            "llvm-strip": "438848c3cb13a8fa7607507779465f3e3426637eb2e9c605cde44e49c8539f1f",
+            "llvm-readelf": "37e565359be0c9f2868348dd314416a420d137ee84c891ec8474cf7d29cfd995",
+            "llvm-nm": "709c3ec8bf09b68ac535275b1bb5bb511b7809413817036e3605f187809e7b81",
+            "aarch64-linux-android24-clang": "2c82f72dd2090b3f3a1ac2aa84644fd8ebe2afdb4a4bb8700e430766e1acc368",
+            "aarch64-linux-android24-clang++": "cf489e3486ede2515e94dc69adc641daf2b0f8fd5abe8ad71f475dae5db52976",
+            "x86_64-linux-android24-clang": "2657210ebc03bd7db9208c3d6453d91851431053be94e9422628475bc2efde0a",
+            "x86_64-linux-android24-clang++": "b8afd37069ea2ea606ee2cd4674df0bae6118ea89f88d99f1c796d2a220b0c67"
+          }
+        },
+        "win32-x64": {
+          "url": "https://dl.google.com/android/repository/android-ndk-r28c-windows.zip",
+          "sha256": "6bec98ac2354d8a919760889a1a41d020132e5e8cfa1b1fe51610a72c36a466b",
+          "sha1": "086bba43ff2f5eb0e387b15c8278bb4e0d89ba1d",
+          "bytes": 748118221,
+          "prebuilt": "windows-x86_64",
+          "tools": {
+            "clang": "7d31c6f6fad98987b6c9d21b800afaa8b3e37f052e94aaddc941d42ff2a35579",
+            "ld.lld": "3208134dfd067fb969f8d052db5da2e9e44802e239494e051113d81ce8700e83",
+            "llvm-strip": "2d411db64e0b45508775e9e8fd436fb6e0af814a9dfbf8aea8fc37ce436c435c",
+            "llvm-readelf": "2646e382d8b2559b5c4ae91e9a98e187ed9bd59f23936054d424049ef795ba5e",
+            "llvm-nm": "90236526ebb24c232e59ec573675e32a92190b3346cf3a342c8b0eb5ad0f8203",
+            "aarch64-linux-android24-clang": "4e734f7363c78b7a7be3c102519a07ea46b0ddc76a798c988b81720603cc9faa",
+            "aarch64-linux-android24-clang++": "fa85b277e673a4e382c6ca845d4c6eec93821619445ff7ed4b23bd9b4572a495",
+            "x86_64-linux-android24-clang": "66add0c87e5c8289d20822ff28b737be2188f1e18de59bc40a81630e2439dc45",
+            "x86_64-linux-android24-clang++": "4783ca8723144091fa0903e080b6b94880387aeed4e4320fed488a91d16605f0"
+          }
+        }
+      }
+    },
+    "android-sdk-packages": {
+      "build-tools": "35.0.0",
+      "platform": "android-35",
+      "platform-tools": "any",
+      "cmdline-tools": {
+        "hosts": {
+          "linux-x64": {
+            "url": "https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip",
+            "sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8",
+            "sha1": "e025545c62a8e64c7559119566a569fb1dec5f60",
+            "bytes": 181052239
+          },
+          "linux-arm64": {
+            "url": "https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip",
+            "sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8",
+            "sha1": "e025545c62a8e64c7559119566a569fb1dec5f60",
+            "bytes": 181052239
+          },
+          "darwin-arm64": {
+            "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-16111833_latest.zip",
+            "sha256": "58da8f215781cc0208743e88b65ae259780c55e7eb40e50373d377cf369232d6",
+            "sha1": "ad03dc49bfacfd52c110b14104ea548b8a07e830",
+            "bytes": 155384151
+          },
+          "darwin-x64": {
+            "url": "https://dl.google.com/android/repository/commandlinetools-mac_x86_64-16111833_latest.zip",
+            "sha256": "7e601c04e7173754b3d051a87bb4c3a8243c65a9d7bfa9356ed6499fb8953fa3",
+            "sha1": "112cf9618794a997ff273537d55bee02c22abffe",
+            "bytes": 155582504
+          },
+          "win32-x64": {
+            "url": "https://dl.google.com/android/repository/commandlinetools-win-16111833_latest.zip",
+            "sha256": "e5885e2e59038c0778a85fc19f01de7ce7c567c105553f7617b936b1e0e87b2b",
+            "sha1": "57d04f2d75eb8e8fffc5000a987e5de4b5a63e9d",
+            "bytes": 154957218
+          }
+        }
+      },
+      "build-tools-archive": {
+        "hosts": {
+          "linux-x64": {
+            "url": "https://dl.google.com/android/repository/build-tools_r35_linux.zip",
+            "sha256": "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88",
+            "sha1": "2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc",
+            "bytes": 61958799
+          },
+          "linux-arm64": {
+            "url": "",
+            "sha256": "unmeasured",
+            "note": "Google repository2-3.xml does not publish a build-tools 35.0.0 archive for linux-arm64"
+          },
+          "darwin-arm64": {
+            "url": "https://dl.google.com/android/repository/build-tools_r35_macosx.zip",
+            "sha256": "530cdbd1ec315e1477624d7ed2f0f2962108d69f36eddba5894cef9ea2cedb48",
+            "sha1": "93ab8ce91230e067b5add4bfa79919c52b27f072",
+            "bytes": 76857898
+          },
+          "darwin-x64": {
+            "url": "https://dl.google.com/android/repository/build-tools_r35_macosx.zip",
+            "sha256": "530cdbd1ec315e1477624d7ed2f0f2962108d69f36eddba5894cef9ea2cedb48",
+            "sha1": "93ab8ce91230e067b5add4bfa79919c52b27f072",
+            "bytes": 76857898
+          },
+          "win32-x64": {
+            "url": "https://dl.google.com/android/repository/build-tools_r35_windows.zip",
+            "sha256": "5753c679a1b90bcf6fbc9945a2ce39dfb9e74f1df0831a1e1866ae5b594326f0",
+            "sha1": "af059bb67cf7786f45ee0db85e2d24985df1b4b6",
+            "bytes": 59878107
+          }
+        }
+      },
+      "platform-archive": {
+        "url": "https://dl.google.com/android/repository/platform-35_r02.zip",
+        "sha256": "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0",
+        "sha1": "0bb560a90a7a2cbd0dd8348224d518b638fe7949",
+        "bytes": 64273788
+      }
+    },
+    "tailwind": {
+      "version": "4.3.5",
+      "hosts": {
+        "linux-x64": {
+          "url": "https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-linux-x64",
+          "sha256": "e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc",
+          "bytes": 108967904
+        },
+        "linux-arm64": {
+          "url": "https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-linux-arm64",
+          "sha256": "ffcd0d21dbd7c605dc12743ff0c0b47debc963c86b399674084c1c8f2c96ecad",
+          "bytes": 106613544
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-macos-arm64",
+          "sha256": "f3f4f5d1727e2b693b8f1c9a1492b5dd87008c86ea286bee1589cb458e6235fc",
+          "bytes": 84303218
+        },
+        "darwin-x64": {
+          "url": "https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-macos-x64",
+          "sha256": "a63702686a3ed048b3135d84a73be49ea9d47f880c9b20e54b3ef60934ad8cdf",
+          "bytes": 93216240
+        },
+        "win32-x64": {
+          "url": "https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-windows-x64.exe",
+          "sha256": "2803583268c53f4713e89943e211081fddb186c0a4a7d07b5c342c6ae853ec95",
+          "bytes": 111161344
+        }
+      }
+    }
+  },
+  "host-prereqs": {
+    "jdk": {
+      "version": "17.0.21.1+2",
+      "distribution": "Eclipse Temurin",
+      "hosts": {
+        "linux-x64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+          "sha256": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+          "bytes": 193630735,
+          "strip": 1
+        },
+        "linux-arm64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_linux_hotspot_17.0.21.1_2.tar.gz",
+          "sha256": "1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa17cc58",
+          "bytes": 192348076,
+          "strip": 1
+        },
+        "darwin-x64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_mac_hotspot_17.0.21.1_2.tar.gz",
+          "sha256": "63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858",
+          "bytes": 180911434,
+          "strip": 1
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz",
+          "sha256": "2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109",
+          "bytes": 186220273,
+          "strip": 1
+        },
+        "win32-x64": {
+          "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
+          "sha256": "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87",
+          "bytes": 191150540,
+          "strip": 1
+        }
+      }
+    },
+    "cmake": {
+      "version": "3.31.12",
+      "hosts": {
+        "darwin-x64": {
+          "url": "https://github.com/Kitware/CMake/releases/download/v3.31.12/cmake-3.31.12-macos-universal.tar.gz",
+          "sha256": "799af7fd545db9bf1b9cfe72f8095880e727a2d4e0df0e3dffc3bc7b95c2d3b0",
+          "bytes": 79954716
+        }
+      }
+    },
+    "zstd": {
+      "version": "1.6.0",
+      "url": "https://github.com/meta/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz",
+      "sha256": "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8",
+      "bytes": 2564432,
+      "note": "upstream meta/zstd publishes source tarballs (no macOS binary); compiled user-locally with Apple clang + make"
+    },
+    "zlib": {
+      "version": "1.3.1",
+      "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+      "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+      "bytes": 1512791,
+      "note": "official zlib source tarball compiled statically into libz.a with pinned stage-10 clang.exe + llvm-ar.exe for win32-x64 CLI builds"
+    }
+  },
+  "patches": {
+    "lean4-v4.35.0-emscripten-get-group-stub.patch": "5657371201aaa112ac2212e8526c466638c5df01e35420058902592c851e363d",
+    "lean4-v4.35.0-wasm32-list-nil.patch": "ac700487cfb48c2885992207f237279dbb31110231a4178466ed0ade81b0aead",
+    "libuv-v1.48.0-emscripten.patch": "3593f52a4af559aef7334b3690517d1382c7b5ff94e7189299d7f2cb6d131c05"
+  }
+}

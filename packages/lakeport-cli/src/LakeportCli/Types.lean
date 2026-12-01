@@ -119,6 +119,13 @@ structure WebConfig where
   deferredRoutes : Array String := #[]
   deriving Repr, Inhabited, BEq
 
+structure AndroidSigningToml where
+  keystore : Option String := none
+  keyAlias : Option String := none
+  keystorePasswordEnv : Option String := none
+  keyPasswordEnv : Option String := none
+  deriving Repr, Inhabited, BEq
+
 structure AndroidConfig where
   applicationId : Option String := none
   title : Option String := none
@@ -126,6 +133,13 @@ structure AndroidConfig where
   targetSdk : Nat := 35
   versionCode : Nat := 1
   versionName : String := "1.0"
+  signing : AndroidSigningToml := {}
+  deriving Repr, Inhabited, BEq
+
+structure AppleSigningToml where
+  signingIdentity : Option String := none
+  provisioningProfile : Option String := none
+  teamId : Option String := none
   deriving Repr, Inhabited, BEq
 
 structure IosConfig where
@@ -133,6 +147,12 @@ structure IosConfig where
   title : Option String := none
   minIos : String := "17.0"
   archs : String := "arm64,x86_64"
+  signing : AppleSigningToml := {}
+  deriving Repr, Inhabited, BEq
+
+structure WindowsSigningToml where
+  cert : Option String := none
+  certPasswordEnv : Option String := none
   deriving Repr, Inhabited, BEq
 
 structure DesktopConfig where
@@ -145,6 +165,8 @@ structure DesktopConfig where
   maintainer : Option String := none
   icon : Option String := none
   categories : Option String := none
+  signing : AppleSigningToml := {}
+  windowsSigning : WindowsSigningToml := {}
   deriving Repr, Inhabited, BEq
 
 /-- Declarative native/web plugin manifest (`[lakeport.plugin]` in a plugin package's `lakefile.toml`).

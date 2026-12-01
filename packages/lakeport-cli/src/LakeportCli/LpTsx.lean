@@ -1944,11 +1944,17 @@ private def matchImportLine? (line : String) : Option (Nat × String) := Id.run 
 
 private def resolveCssRelPath (lpPath : System.FilePath) (rel : String) : System.FilePath := Id.run do
   let baseDir := match lpPath.parent with
-    | some p => p.toString
+    | some p => p.toString.replace "\\" "/"
     | none => "."
-  let combined := if baseDir == "." || baseDir.isEmpty then rel else baseDir ++ "/" ++ rel
-  let isAbs := combined.startsWith "/"
-  let parts := combined.splitOn "/"
+  let relNorm := rel.replace "\\" "/"
+  let combined := if baseDir == "." || baseDir.isEmpty then relNorm else baseDir ++ "/" ++ relNorm
+  let (drivePrefix, rest) : String × String :=
+    if combined.length >= 2 && (combined.toList[0]!).isAlpha && combined.toList[1]! == ':' then
+      (strTake combined 2, strDrop combined 2)
+    else
+      ("", combined)
+  let isAbs := !drivePrefix.isEmpty || rest.startsWith "/"
+  let parts := rest.splitOn "/"
   let mut stack : Array String := #[]
   for seg in parts do
     if seg.isEmpty || seg == "." then
@@ -1960,7 +1966,9 @@ private def resolveCssRelPath (lpPath : System.FilePath) (rel : String) : System
         stack := stack.push ".."
     else
       stack := stack.push seg
-  if isAbs then
+  if !drivePrefix.isEmpty then
+    return System.FilePath.mk (drivePrefix ++ "/" ++ "/".intercalate stack.toList)
+  else if isAbs then
     return System.FilePath.mk ("/" ++ "/".intercalate stack.toList)
   else if stack.isEmpty then
     return System.FilePath.mk "."

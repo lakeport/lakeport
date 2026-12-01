@@ -140,8 +140,17 @@ def measureCompressedSizes (p : System.FilePath) : IO (Nat × Nat × Nat) := do
     if (← gzPath.pathExists) && (← Ffi.fileMtimeNs gzPath.toString) >= srcMtime then
       pure (← gzPath.metadata).byteSize.toNat
     else
-      let r ← IO.Process.output { cmd := "sh", args := #["-c", "gzip -c -9 \"$1\" | wc -c", "_", p.toString] }
-      if r.exitCode == 0 then pure ((strTrim r.stdout).toNat?.getD 0) else pure 0
+      let taskDir ← Toolchain.getTaskDir
+      let tmpGz := taskDir / s!"tmp/size-gz-{← IO.Process.getPID}-{← Ffi.nowMs}.gz"
+      if let some par := tmpGz.parent then IO.FS.createDirAll par
+      try
+        Ffi.gzipFile p.toString tmpGz.toString
+        let sz := (← tmpGz.metadata).byteSize.toNat
+        try IO.FS.removeFile tmpGz catch _ => pure ()
+        pure sz
+      catch _ =>
+        try IO.FS.removeFile tmpGz catch _ => pure ()
+        pure 0
   let br ← do
     if (← brPath.pathExists) && (← Ffi.fileMtimeNs brPath.toString) >= srcMtime then
       pure (← brPath.metadata).byteSize.toNat
@@ -315,7 +324,8 @@ private def analyzeElfBinary (binPath : System.FilePath) (topN : Nat) : IO Lean.
   let rawBytes := (← binPath.metadata).byteSize.toNat
   let mut topSyms : Array Lean.Json := #[]
   let mut subTotals : Std.HashMap String (Nat × Nat) := {}
-  let rNm ← IO.Process.output { cmd := "nm", args := #["--defined-only", "--size-sort", "-r", "-t", "d", binPath.toString] }
+  let nmBin := ((← Toolchain.resolvePinnedLlvmTool "llvm-nm").map (·.toString)).getD "/usr/bin/nm"
+  let rNm ← IO.Process.output { cmd := nmBin, args := #["--defined-only", "--size-sort", "-r", "-t", "d", binPath.toString] }
   if rNm.exitCode == 0 then
     let mut shown : Nat := 0
     for line in rNm.stdout.splitOn "\n" do
@@ -330,7 +340,8 @@ private def analyzeElfBinary (binPath : System.FilePath) (topN : Nat) : IO Lean.
             topSyms := topSyms.push (Lean.Json.mkObj [("symbol", .str sym), ("subsystem", .str sub), ("bytes", .num sz)])
             shown := shown + 1
       | _ => pure ()
-  let rSec ← IO.Process.output { cmd := "readelf", args := #["-W", "-S", binPath.toString] }
+  let readelfBin := ((← Toolchain.resolvePinnedLlvmTool "llvm-readelf").map (·.toString)).getD "/usr/bin/readelf"
+  let rSec ← IO.Process.output { cmd := readelfBin, args := #["-W", "-S", binPath.toString] }
   let mut sections : Array Lean.Json := #[]
   if rSec.exitCode == 0 then
     for line in rSec.stdout.splitOn "\n" do
@@ -392,9 +403,8 @@ private def analyzeAndroidApk (apkPath : System.FilePath) (topN : Nat) : IO Lean
 /-- Analyze a Mach-O executable (macOS / iOS) via `llvm-size -m` if available. -/
 private def analyzeMachOBinary (binPath : System.FilePath) : IO Lean.Json := do
   let rawBytes := (← binPath.metadata).byteSize.toNat
-  let llvmSize := Toolchain.emsdkDir / "upstream/bin/llvm-size"
   let mut sizeSummary := ""
-  if ← llvmSize.pathExists then
+  if let some llvmSize ← Toolchain.resolvePinnedLlvmTool "llvm-size" then
     let r ← IO.Process.output { cmd := llvmSize.toString, args := #["-m", binPath.toString] }
     if r.exitCode == 0 then
       sizeSummary := strTake r.stdout 2000

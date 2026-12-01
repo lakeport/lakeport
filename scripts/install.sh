@@ -30,6 +30,7 @@ else
 fi
 LAKEPORT_RELEASE_BASE_URL="${LAKEPORT_RELEASE_BASE_URL:-$DEFAULT_RELEASE_BASE_URL}"
 LAKEPORT_DIRECT_SOURCE=""
+LAKEPORT_LOCAL_ARCHIVE=""
 MODIFY_PATH=1
 RUN_SETUP=0
 DRY_RUN=0
@@ -70,6 +71,7 @@ Options:
   --dir, --prefix <path> Install root directory (default: ~/.lakeport, binaries in <dir>/bin)
   --base-url <url>       Override release base URL (supports https://, http://, and file://)
   --source <url-or-file> Override release base URL/directory or direct archive file path/URL
+  --archive <file>       Install from a local CLI archive verified against its sibling SHA256SUMS.txt
   --no-modify-path       Do not modify shell profile PATH
   --setup                Run `lakeport setup --web` after verified activation
   --setup=<flags>        Run `lakeport setup <flags>` after verified activation
@@ -259,6 +261,17 @@ parse_args() {
         esac
         shift
         ;;
+      --archive)
+        [ $# -ge 2 ] || die_usage "missing value for --archive"
+        LAKEPORT_LOCAL_ARCHIVE="$2"
+        LAKEPORT_DIRECT_SOURCE=""
+        shift 2
+        ;;
+      --archive=*)
+        LAKEPORT_LOCAL_ARCHIVE="${1#*=}"
+        LAKEPORT_DIRECT_SOURCE=""
+        shift
+        ;;
       --no-modify-path)
         MODIFY_PATH=0
         shift
@@ -302,6 +315,19 @@ parse_args() {
   done
 
   validate_version_token "$LAKEPORT_VERSION"
+  if [ -n "$LAKEPORT_LOCAL_ARCHIVE" ]; then
+    case "$LAKEPORT_LOCAL_ARCHIVE" in
+      http://*|https://*)
+        die_usage "--archive requires a local file path, not a remote URL: '$LAKEPORT_LOCAL_ARCHIVE'"
+        ;;
+      file://*)
+        LAKEPORT_LOCAL_ARCHIVE="${LAKEPORT_LOCAL_ARCHIVE#file://}"
+        ;;
+    esac
+    [ -n "$LAKEPORT_LOCAL_ARCHIVE" ] || die_usage "--archive path cannot be empty"
+    LAKEPORT_LOCAL_ARCHIVE="$(to_abs_path "$LAKEPORT_LOCAL_ARCHIVE")"
+    [ -f "$LAKEPORT_LOCAL_ARCHIVE" ] || die "local archive file not found: $LAKEPORT_LOCAL_ARCHIVE"
+  fi
   [ -n "$LAKEPORT_INSTALL_ROOT" ] || die_usage "install root cannot be empty"
   LAKEPORT_INSTALL_ROOT="$(to_abs_path "$LAKEPORT_INSTALL_ROOT")"
   [ "$LAKEPORT_INSTALL_ROOT" != "/" ] || die_usage "refusing '/' as install root"
@@ -362,6 +388,17 @@ resolve_release_urls() {
   _target="$1"
   _ver="$2"
   _raw_base="$(strip_trailing_slashes "$3")"
+
+  if [ -n "$LAKEPORT_LOCAL_ARCHIVE" ]; then
+    ARCHIVE_URL="$LAKEPORT_LOCAL_ARCHIVE"
+    ARCHIVE_NAME="$(basename "$LAKEPORT_LOCAL_ARCHIVE")"
+    BASE_URL="$(dirname "$LAKEPORT_LOCAL_ARCHIVE")"
+    CHECKSUMS_URL="${BASE_URL}/SHA256SUMS.txt"
+    if [ "$DRY_RUN" -eq 0 ] && [ ! -f "$CHECKSUMS_URL" ]; then
+      die "missing sibling SHA256SUMS.txt for --archive: $CHECKSUMS_URL"
+    fi
+    return 0
+  fi
 
   if [ -n "$LAKEPORT_DIRECT_SOURCE" ]; then
     ARCHIVE_URL="$LAKEPORT_DIRECT_SOURCE"
@@ -649,12 +686,12 @@ validate_tar_safe() {
         ;;
     esac
 
-    # Restrict archive contents to expected release layout (bin/, lib/, and root metadata)
+    # Restrict archive contents to expected release layout (bin/, lib/, share/, and root metadata)
     case "$_norm" in
-      bin|bin/*|lib|lib/*|checksums.json|manifest.json|MANIFEST.sha256|LICENSE|README.md)
+      bin|bin/*|lib|lib/*|share|share/*|checksums.json|manifest.json|MANIFEST.sha256|LICENSE|README.md)
         ;;
       *)
-        die "unexpected archive entry outside bin/ and lib/ rejected: $_member"
+        die "unexpected archive entry outside bin/ and lib/ (or share/) rejected: $_member"
         ;;
     esac
 
@@ -938,6 +975,14 @@ validate_candidate_inventory_and_smoke() {
     chmod 755 "$_extract_dir/bin/lakeport-init"
   fi
 
+  # Optional bin/zstd helper (bundled on darwin-* where stock tar lacks zstd)
+  if [ -e "$_extract_dir/bin/zstd" ] || [ -L "$_extract_dir/bin/zstd" ]; then
+    if [ ! -f "$_extract_dir/bin/zstd" ] || [ -L "$_extract_dir/bin/zstd" ] || [ ! -s "$_extract_dir/bin/zstd" ]; then
+      die "archive contains invalid bin/zstd entry"
+    fi
+    chmod 755 "$_extract_dir/bin/zstd"
+  fi
+
   # Required lib/ directory (may legitimately be empty depending on target/static linking;
   # actual missing dynamic dependencies are caught by ELF/Mach-O loader checks & smoke tests).
   if [ ! -d "$_extract_dir/lib" ] || [ -L "$_extract_dir/lib" ]; then
@@ -953,10 +998,26 @@ validate_candidate_inventory_and_smoke() {
   fi
   find "$_extract_dir/lib" -type f -exec chmod 644 {} +
 
+  # Optional share/ tree (e.g. share/lakeport/runtime/* and release-inputs.lock.json in v3 bundles)
+  if [ -e "$_extract_dir/share" ] || [ -L "$_extract_dir/share" ]; then
+    if [ ! -d "$_extract_dir/share" ] || [ -L "$_extract_dir/share" ]; then
+      die "archive share/ entry must be a regular directory"
+    fi
+    _bad_share="$(find "$_extract_dir/share" -mindepth 1 \( -type l -o \( ! -type f ! -type d \) \) -print | head -n 1)"
+    if [ -n "$_bad_share" ]; then
+      die "archive share/ contains unsupported entry: $_bad_share"
+    fi
+    find "$_extract_dir/share" -type d -exec chmod 755 {} +
+    find "$_extract_dir/share" -type f -exec chmod 644 {} +
+  fi
+
   # Platform / binary format & dynamic linker checks BEFORE executing
   validate_binary_format "$_extract_dir/bin/lakeport" "$_target" "$_extract_dir"
   if [ -f "$_extract_dir/bin/lakeport-init" ]; then
     validate_binary_format "$_extract_dir/bin/lakeport-init" "$_target" "$_extract_dir"
+  fi
+  if [ -f "$_extract_dir/bin/zstd" ]; then
+    validate_binary_format "$_extract_dir/bin/zstd" "$_target" "$_extract_dir"
   fi
 
   # Candidate smoke verification inside isolated staging BEFORE touching installed prefix.
@@ -1420,7 +1481,7 @@ has_foreign_files_in_bin() {
     [ -e "$_item" ] || [ -L "$_item" ] || continue
     _base="$(basename "$_item")"
     case "$_base" in
-      .|..|lakeport|lakeport-init) ;;
+      .|..|lakeport|lakeport-init|zstd) ;;
       *) return 0 ;;
     esac
   done
@@ -1634,10 +1695,17 @@ main() {
     cp -p "$STAGING/extract/bin/lakeport-init" "$STAGE_GEN/bin/lakeport-init"
     chmod 755 "$STAGE_GEN/bin/lakeport-init"
   fi
+  if [ -f "$STAGING/extract/bin/zstd" ]; then
+    cp -p "$STAGING/extract/bin/zstd" "$STAGE_GEN/bin/zstd"
+    chmod 755 "$STAGE_GEN/bin/zstd"
+  fi
   for _lf in "$STAGING/extract/lib"/*; do
     [ -f "$_lf" ] || continue
     cp -p "$_lf" "$STAGE_GEN/lib/$(basename "$_lf")"
   done
+  if [ -d "$STAGING/extract/share" ]; then
+    cp -Rp "$STAGING/extract/share" "$STAGE_GEN/share"
+  fi
   CLI_SHA="$(to_lower "$(sha256_file "$STAGE_GEN/bin/lakeport")")"
   {
     printf 'version=%s\n' "$LAKEPORT_VERSION"

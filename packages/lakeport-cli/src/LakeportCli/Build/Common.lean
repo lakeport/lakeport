@@ -67,27 +67,20 @@ def relDisplay (path : System.FilePath) : IO String := do
   let realCwd ← try IO.FS.realPath cwd catch _ => pure cwd
   let realPath ← try IO.FS.realPath path catch _ =>
     if path.isAbsolute then pure path else pure (realCwd / path)
-  let cwdPfx := if realCwd.toString.endsWith "/" then realCwd.toString else realCwd.toString ++ "/"
-  let pStr := realPath.toString
+  let cwdNorm := Toolchain.normSlashes realCwd.toString
+  let cwdPfx := if cwdNorm.endsWith "/" then cwdNorm else cwdNorm ++ "/"
+  let pStr := Toolchain.normSlashes realPath.toString
   if pStr.startsWith cwdPfx then
     pure (strDrop pStr cwdPfx.length)
   else
     pure pStr
 
-partial def removeDirRecursiveIfExists (dir : System.FilePath) : IO Unit := do
-  if ← dir.pathExists then
-    let sym ← Ffi.isSymlink dir.toString
-    if sym then
-      IO.FS.removeFile dir
-    else if ← dir.isDir then
-      for e in (← dir.readDir) do
-        removeDirRecursiveIfExists e.path
-      IO.FS.removeDir dir
-    else
-      IO.FS.removeFile dir
+partial def removeDirRecursiveIfExists (dir : System.FilePath) : IO Unit :=
+  Toolchain.removeDirRecursiveSafe dir
 
 partial def listFilesRelSorted (root : System.FilePath) : IO (Array String) := do
-  let rootPfx := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
+  let rootNorm := Toolchain.normSlashes root.toString
+  let rootPfx := if rootNorm.endsWith "/" then rootNorm else rootNorm ++ "/"
   let rec walk (d : System.FilePath) (acc : Array String) : IO (Array String) := do
     if !(← d.pathExists) then return acc
     let mut cur := acc
@@ -95,7 +88,7 @@ partial def listFilesRelSorted (root : System.FilePath) : IO (Array String) := d
       if ← e.path.isDir then
         cur ← walk e.path cur
       else
-        let pStr := e.path.toString
+        let pStr := Toolchain.normSlashes e.path.toString
         let rel := if pStr.startsWith rootPfx then strDrop pStr rootPfx.length else e.fileName
         cur := cur.push rel
     return cur
@@ -112,6 +105,15 @@ structure BuildCliOptions where
   modeOpt : Option String := none
   splitOpt : Option Bool := none
   packageFormat : Option String := none
+  keystore : Option String := none
+  keyAlias : Option String := none
+  keystorePasswordEnv : Option String := none
+  keyPasswordEnv : Option String := none
+  signingIdentity : Option String := none
+  provisioningProfile : Option String := none
+  teamId : Option String := none
+  cert : Option String := none
+  certPasswordEnv : Option String := none
   /-- Web release: run a second Binaryen `-Oz` pass after Emscripten's (≈0.2–0.5% smaller, ~10 s). -/
   sizeMax : Bool := false
   /-- Web release without `-flto` (explicit opt-out; never chosen automatically). -/
@@ -150,6 +152,15 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
   let mut modeOpt : Option String := none
   let mut splitOpt : Option Bool := none
   let mut packageFormat : Option String := none
+  let mut keystore : Option String := none
+  let mut keyAlias : Option String := none
+  let mut keystorePasswordEnv : Option String := none
+  let mut keyPasswordEnv : Option String := none
+  let mut signingIdentity : Option String := none
+  let mut provisioningProfile : Option String := none
+  let mut teamId : Option String := none
+  let mut cert : Option String := none
+  let mut certPasswordEnv : Option String := none
   let mut sizeMax := false
   let mut noLto := false
   let mut progressMode : Option Progress.ProgressMode := none
@@ -169,6 +180,51 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       rest := tl
     | ["--package"] =>
       return .err "lakeport build: missing value for --package (expected deb|tarball|appdir|dmg|ipa|msix|aab)"
+    | "--keystore" :: v :: tl =>
+      keystore := some v
+      rest := tl
+    | ["--keystore"] =>
+      return .err "lakeport build: missing value for --keystore"
+    | "--key-alias" :: v :: tl =>
+      keyAlias := some v
+      rest := tl
+    | ["--key-alias"] =>
+      return .err "lakeport build: missing value for --key-alias"
+    | "--keystore-password-env" :: v :: tl =>
+      keystorePasswordEnv := some v
+      rest := tl
+    | ["--keystore-password-env"] =>
+      return .err "lakeport build: missing value for --keystore-password-env"
+    | "--key-password-env" :: v :: tl =>
+      keyPasswordEnv := some v
+      rest := tl
+    | ["--key-password-env"] =>
+      return .err "lakeport build: missing value for --key-password-env"
+    | "--signing-identity" :: v :: tl =>
+      signingIdentity := some v
+      rest := tl
+    | ["--signing-identity"] =>
+      return .err "lakeport build: missing value for --signing-identity"
+    | "--provisioning-profile" :: v :: tl =>
+      provisioningProfile := some v
+      rest := tl
+    | ["--provisioning-profile"] =>
+      return .err "lakeport build: missing value for --provisioning-profile"
+    | "--team-id" :: v :: tl =>
+      teamId := some v
+      rest := tl
+    | ["--team-id"] =>
+      return .err "lakeport build: missing value for --team-id"
+    | "--cert" :: v :: tl =>
+      cert := some v
+      rest := tl
+    | ["--cert"] =>
+      return .err "lakeport build: missing value for --cert"
+    | "--cert-password-env" :: v :: tl =>
+      certPasswordEnv := some v
+      rest := tl
+    | ["--cert-password-env"] =>
+      return .err "lakeport build: missing value for --cert-password-env"
     | "--progress" :: v :: tl =>
       match Progress.parseProgressMode? v with
       | some m => progressMode := some m; rest := tl
@@ -213,6 +269,33 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
       else if hd.startsWith "--package=" then
         packageFormat := some (strDrop hd 10).toLower
         rest := tl
+      else if hd.startsWith "--keystore=" then
+        keystore := some (strDrop hd 11)
+        rest := tl
+      else if hd.startsWith "--key-alias=" then
+        keyAlias := some (strDrop hd 12)
+        rest := tl
+      else if hd.startsWith "--keystore-password-env=" then
+        keystorePasswordEnv := some (strDrop hd 24)
+        rest := tl
+      else if hd.startsWith "--key-password-env=" then
+        keyPasswordEnv := some (strDrop hd 19)
+        rest := tl
+      else if hd.startsWith "--signing-identity=" then
+        signingIdentity := some (strDrop hd 19)
+        rest := tl
+      else if hd.startsWith "--provisioning-profile=" then
+        provisioningProfile := some (strDrop hd 23)
+        rest := tl
+      else if hd.startsWith "--team-id=" then
+        teamId := some (strDrop hd 10)
+        rest := tl
+      else if hd.startsWith "--cert=" then
+        cert := some (strDrop hd 7)
+        rest := tl
+      else if hd.startsWith "--cert-password-env=" then
+        certPasswordEnv := some (strDrop hd 20)
+        rest := tl
       else if hd.startsWith "--progress=" then
         let raw := strDrop hd 11
         match Progress.parseProgressMode? raw with
@@ -240,6 +323,12 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     return .err s!"lakeport build: --ssg/--spa apply only to the web target (got '{target}')"
   if splitOpt.isSome && target != "web" then
     return .err s!"lakeport build: --split/--no-split apply only to the web target (got '{target}')"
+  if (keystore.isSome || keyAlias.isSome || keystorePasswordEnv.isSome || keyPasswordEnv.isSome) && target != "android" then
+    return .err s!"lakeport build: --keystore/--key-alias/--keystore-password-env/--key-password-env apply only to the android target (got '{target}')"
+  if (signingIdentity.isSome || provisioningProfile.isSome || teamId.isSome) && target != "ios" && target != "macos" then
+    return .err s!"lakeport build: --signing-identity/--provisioning-profile/--team-id apply only to ios/macos targets (got '{target}')"
+  if (cert.isSome || certPasswordEnv.isSome) && target != "windows" then
+    return .err s!"lakeport build: --cert/--cert-password-env apply only to the windows target (got '{target}')"
   if sizeMax && target != "web" then
     return .err s!"lakeport build: --size-max applies only to the web target (got '{target}')"
   if noLto && (target != "web" || !release) then
@@ -261,6 +350,15 @@ def parseBuildCliArgs (args : List String) : BuildCliParseResult := Id.run do
     modeOpt
     splitOpt
     packageFormat
+    keystore
+    keyAlias
+    keystorePasswordEnv
+    keyPasswordEnv
+    signingIdentity
+    provisioningProfile
+    teamId
+    cert
+    certPasswordEnv
     sizeMax
     noLto
     progressMode
@@ -370,12 +468,15 @@ def setPhase (st : PipelineState) (k : String) (v : Lean.Json) : PipelineState :
   { st with phases := filtered.push (k, v) }
 
 def findPackageOf (packages : Array Package) (realFile : System.FilePath) : Option (Nat × Package × String) := Id.run do
-  let fStr := realFile.toString
+  let fStr := Toolchain.normSlashes realFile.toString
+  let fCmp := Toolchain.normPathForCompare realFile.toString
   let mut best : Option (Nat × Package × String) := none
   for i in [0:packages.size] do
     let pkg := packages[i]!
-    let srcPfx := if pkg.srcDir.toString.endsWith "/" then pkg.srcDir.toString else pkg.srcDir.toString ++ "/"
-    if fStr.startsWith srcPfx then
+    let srcNorm := Toolchain.normSlashes pkg.srcDir.toString
+    let srcPfx := if srcNorm.endsWith "/" then srcNorm else srcNorm ++ "/"
+    let srcCmp := Toolchain.normPathForCompare srcPfx
+    if fCmp.startsWith srcCmp then
       let rel := strDrop fStr srcPfx.length
       match best with
       | none => best := some (i, pkg, rel)
@@ -467,13 +568,14 @@ def setTop (j : Lean.Json) (k : String) (v : Lean.Json) : Lean.Json :=
 def fileSize (p : System.FilePath) : IO Nat := do
   return (← p.metadata).byteSize.toNat
 
-/-- `gzip -9 -n -k -f <p>` (keeps the original, deterministic header); returns `(rawBytes, gzBytes)`. -/
+/-- Deterministic level-9 gzip compression (`mtime=0`, no filename) via linked zlib; returns `(rawBytes, gzBytes)`. -/
 def gzipKeep (p : System.FilePath) : IO (Except String (Nat × Nat)) := do
-  let r ← IO.Process.output { cmd := "gzip", args := #["-9", "-n", "-k", "-f", p.toString] }
-  if r.exitCode != 0 then
-    return .error s!"gzip -9 -k -f {p} failed (exit {r.exitCode}): {r.stderr}"
   let gz : System.FilePath := p.toString ++ ".gz"
-  return .ok ((← fileSize p), (← fileSize gz))
+  try
+    Ffi.gzipFile p.toString gz.toString
+    return .ok ((← fileSize p), (← fileSize gz))
+  catch e =>
+    return .error s!"gzip {p} -> {gz} failed: {e}"
 
 
 def isSafeRelFile (f : String) : Bool :=

@@ -118,40 +118,254 @@ private def checkLpcssHeader (path : System.FilePath) : IO Lean.Json := do
   ]
 
 private def locateAndroidSdk : IO System.FilePath := do
-  let mut candidates : Array System.FilePath := #[]
-  if let some h ← IO.getEnv "ANDROID_HOME" then
-    if !(strTrim h).isEmpty then candidates := candidates.push (System.FilePath.mk (strTrim h))
-  if let some r ← IO.getEnv "ANDROID_SDK_ROOT" then
-    if !(strTrim r).isEmpty then candidates := candidates.push (System.FilePath.mk (strTrim r))
-  candidates := candidates ++ #[
-    Toolchain.cacheHome / "lakeport-android-sdk",
-    Toolchain.userHome / "Android/Sdk"
-  ]
+  let mut candidates ← Toolchain.discoverAndroidSdkCandidates
+  let legacyCache := Toolchain.cacheHome / "lakeport-android-sdk"
+  if !candidates.contains legacyCache then
+    candidates := candidates.push legacyCache
   for c in candidates do
     if ← (c / "platforms/android-35/android.jar").pathExists then
       return c
-  throw <| IO.userError "Android SDK (with platforms/android-35/android.jar) not found in ANDROID_HOME or ANDROID_SDK_ROOT"
+  throw <| IO.userError "Android SDK (with platforms/android-35/android.jar) not found in ANDROID_HOME, ANDROID_SDK_ROOT, ~/Android/Sdk, ~/Library/Android/sdk, or %LOCALAPPDATA%/Android/Sdk"
+
+private def isSafeRelAndroidPath (rel : String) : Bool :=
+  !rel.isEmpty && !rel.startsWith "/" &&
+  !(rel.splitOn "/").any (fun s => s.isEmpty || s == "." || s == "..") &&
+  (rel.splitOn "\\").length == 1
+
+private def isV2RuntimeBundleWithoutAndroid (expRt : System.FilePath) : IO Bool := do
+  if (Toolchain.config.resources.getObjValAs? String "runtimeBundleSchema").toOption == some "lakeport.runtime-bundle/2" then
+    if !(← (Toolchain.toolchainsDir / "runtime/android").pathExists) then
+      return true
+  let mut manifests : Array System.FilePath := #[Toolchain.toolchainsDir / "runtime/manifest.json"]
+  if let some par := expRt.parent then
+    let m := par / "manifest.json"
+    if !manifests.contains m then
+      manifests := manifests.push m
+  for m in manifests do
+    if ← m.pathExists then
+      try
+        let j ← Toolchain.loadJson m
+        if (j.getObjValAs? String "schema").toOption == some "lakeport.runtime-bundle/2" then
+          let parentDir := m.parent.getD "."
+          if !(← (parentDir / "android").pathExists) then
+            return true
+      catch _ => pure ()
+  return false
+
+private def parseReceiptFileHashes (recJson : Lean.Json) : Except String (Std.HashMap String String) := do
+  let obj : Lean.Json ← match recJson.getObjVal? "files" with
+    | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+    | _ =>
+      match recJson.getObjVal? "hashes" with
+      | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+      | _ =>
+        match recJson.getObjVal? "outputs" with
+        | .ok (.obj kvs) => pure (Lean.Json.obj kvs)
+        | _ => throw "receipt missing 'files' (or 'hashes'/'outputs') object"
+  let mut m : Std.HashMap String String := {}
+  for (k, v) in jsonObjToArray obj do
+    match v.getStr? with
+    | .ok s => m := m.insert k s.toLower
+    | .error _ =>
+      match v.getObjValAs? String "sha256" with
+      | .ok s => m := m.insert k s.toLower
+      | .error _ => throw s!"receipt entry '{k}' has non-string sha256"
+  if m.isEmpty then
+    throw "receipt file hash map is empty"
+  pure m
+
+/-- Resolve NDK directory, host-aware `prebuilt/<host>/bin` directory, NDK version, and expected
+    `source.properties` SHA-256 from `release-inputs.lock.json` (with safe fallback). -/
+def resolveNdkDirAndBin (sdkDir : System.FilePath) (ndkOverride? : Option System.FilePath := none) :
+    IO (System.FilePath × System.FilePath × String × String × String) := do
+  let plat ← Toolchain.detectHostPlatformKey
+  let mut ndkVer := "28.2.13676358"
+  let mut srcPropsSha := ndkSourcePropertiesSha256
+  let mut prebuilt ← Toolchain.resolveHostNdkPrebuilt plat
+  if let some (_, lock) ← Toolchain.loadReleaseInputsLock? then
+    if !(strTrim lock.androidNdk.version).isEmpty then
+      ndkVer := lock.androidNdk.version
+    match lock.resolveAndroidNdkHost plat with
+    | .ok (v, sp, hostEntry) =>
+      ndkVer := v
+      srcPropsSha := sp
+      prebuilt := hostEntry.prebuilt
+    | .error _ =>
+      if let some (_, hostEntry) := lock.androidNdk.hosts.find? (fun (h, _) => h == plat) then
+        if !(strTrim hostEntry.prebuilt).isEmpty then
+          prebuilt := hostEntry.prebuilt
+  let ndkDir ← match ndkOverride? with
+    | some p => pure p
+    | none =>
+      if let some p := ((← IO.getEnv "LAKEPORT_ANDROID_NDK_DIR").map strTrim).filter (!·.isEmpty) then
+        pure (System.FilePath.mk p)
+      else if let .ok p := Toolchain.config.resources.getObjValAs? String "androidNdkDir" then
+        pure (System.FilePath.mk p)
+      else
+        pure (sdkDir / "ndk" / ndkVer)
+  let ndkBin := ndkDir / "toolchains/llvm/prebuilt" / prebuilt / "bin"
+  pure (ndkDir, ndkBin, ndkVer, prebuilt, srcPropsSha)
 
 private structure AndroidRuntimeAbi where
   includeDirs  : Array System.FilePath
   baseArchives : Array System.FilePath
   closureArchives : Array System.FilePath
+  prebuiltFrameworkArchive : Option System.FilePath := none
+  prebuiltFrameworkInfo : Lean.Json := Lean.Json.null
   receiptJson  : Lean.Json
 
-private def locateAndroidRuntime (abi : String) (needClosure : Bool) : IO AndroidRuntimeAbi := do
-  let expRt ← do
+/-- Verify a relocatable `lakeport.android-runtime/2` receipt under `<expRt>/<abi>/receipt.json`. -/
+def loadAndroidRuntimeV2 (expRt : System.FilePath) (abi : String) (needClosure : Bool) :
+    IO (Array System.FilePath × Array System.FilePath × Array System.FilePath × Option System.FilePath × Lean.Json × Lean.Json) := do
+  let abiDir := expRt / abi
+  let recPath := abiDir / "receipt.json"
+  let recJson ← Toolchain.loadJson recPath
+  let schema := (recJson.getObjValAs? String "schema").toOption.getD ""
+  if schema != "lakeport.android-runtime/2" then
+    throw <| IO.userError s!"unsupported Android runtime receipt schema '{schema}' in {recPath} (expected 'lakeport.android-runtime/2')"
+  if let .ok recAbi := recJson.getObjValAs? String "abi" then
+    if recAbi != abi then
+      throw <| IO.userError s!"android-runtime/2 receipt ABI mismatch in {recPath}: got '{recAbi}', expected '{abi}'"
+  let fileMap ← match parseReceiptFileHashes recJson with
+    | .ok m => pure m
+    | .error e => throw <| IO.userError s!"invalid android-runtime/2 receipt {recPath}: {e}"
+  let mut verifiedPairs : Array (String × Lean.Json) := #[]
+  for (rel, wantSha) in fileMap.toList do
+    if !isSafeRelAndroidPath rel then
+      throw <| IO.userError s!"android-runtime/2 receipt {recPath} contains unsafe path '{rel}'"
+    if !Toolchain.isValidLockSha256 wantSha then
+      throw <| IO.userError s!"android-runtime/2 receipt {recPath} has invalid sha256 for '{rel}'"
+    let p := abiDir / rel
+    if !(← p.pathExists) then
+      throw <| IO.userError s!"missing android-runtime/2 file {p}"
+    let actualSha ← Ffi.sha256File p.toString
+    if actualSha.toLower != wantSha then
+      throw <| IO.userError s!"android-runtime/2 {p} sha256 mismatch: got {actualSha}, expected {wantSha}"
+    verifiedPairs := verifiedPairs.push (rel, Lean.Json.mkObj [("path", .str p.toString), ("sha256", .str actualSha)])
+
+  let uvRel ←
+    if fileMap.contains "libuv.a" then pure "libuv.a"
+    else if fileMap.contains "uv/libuv.a" then pure "uv/libuv.a"
+    else throw <| IO.userError s!"android-runtime/2 receipt {recPath} missing libuv.a"
+  let mut requiredRels : Array String := #[
+    "libInit_android.a",
+    "libleanrt_android.a",
+    uvRel,
+    "include/lean/lean.h",
+    "include/lean/config.h",
+    "include/lean/version.h",
+    "include/githash.h"
+  ]
+  if needClosure then
+    requiredRels := requiredRels.push "libStd_android.a"
+  for req in requiredRels do
+    if !fileMap.contains req then
+      throw <| IO.userError s!"android-runtime/2 receipt {recPath} missing required file '{req}'"
+
+  let includeDirs := #[abiDir / "include"]
+  let baseArchives := #[abiDir / "libInit_android.a", abiDir / "libleanrt_android.a", abiDir / uvRel]
+  let closureArchives := if needClosure then #[abiDir / "libStd_android.a"] else #[]
+
+  -- Optional prebuilt verified framework archive `android/<abi>/libLakeportFramework_android.a`
+  let fwPath := abiDir / "libLakeportFramework_android.a"
+  let mut prebuiltFw? : Option System.FilePath := none
+  let mut prebuiltFwInfo : Lean.Json := Lean.Json.null
+  if ← fwPath.pathExists then
+    let actualFwSha ← Ffi.sha256File fwPath.toString
+    let mut expectedFwSha? : Option (String × String) := none
+    -- 1. Sidecar framework receipt (`libLakeportFramework_android.a.receipt.json` or `framework-receipt.json`)
+    for candName in #["libLakeportFramework_android.a.receipt.json", "framework-receipt.json"] do
+      if expectedFwSha?.isNone then
+        let fwRec := abiDir / candName
+        if ← fwRec.pathExists then
+          let fj ← Toolchain.loadJson fwRec
+          if (fj.getObjValAs? String "schema").toOption != some "lakeport.android-framework/1" then
+            throw <| IO.userError s!"invalid Android framework receipt schema in {fwRec}"
+          if let .ok fAbi := fj.getObjValAs? String "abi" then
+            if fAbi != abi then
+              throw <| IO.userError s!"Android framework receipt ABI mismatch in {fwRec}: got '{fAbi}', expected '{abi}'"
+          if let .ok sha := fj.getObjValAs? String "archive_sha256" then
+            expectedFwSha? := some (sha.toLower, fwRec.toString)
+    -- 2. Main android-runtime/2 receipt `files["libLakeportFramework_android.a"]`
+    if expectedFwSha?.isNone then
+      if let some sha := fileMap.get? "libLakeportFramework_android.a" then
+        expectedFwSha? := some (sha, recPath.toString)
+    -- 3. Parent runtime bundle manifest.json (`files["android/<abi>/libLakeportFramework_android.a"]`)
+    if expectedFwSha?.isNone then
+      if let some rtRoot := expRt.parent then
+        let manPath := rtRoot / "manifest.json"
+        if ← manPath.pathExists then
+          let mj ← Toolchain.loadJson manPath
+          if let .ok filesObj := mj.getObjVal? "files" then
+            if let .ok sha := filesObj.getObjValAs? String s!"android/{abi}/libLakeportFramework_android.a" then
+              expectedFwSha? := some (sha.toLower, manPath.toString)
+    -- 4. Toolchain resourcePins
+    if expectedFwSha?.isNone then
+      if let some (_, sha) := Toolchain.resourcePins.find? (fun (p, _) => p == fwPath.toString) then
+        expectedFwSha? := some (sha.toLower, "toolchain.json")
+
+    let some (wantFwSha, boundBy) := expectedFwSha?
+      | throw <| IO.userError s!"prebuilt {fwPath} exists without a verified sha256 receipt or manifest binding"
+    if !Toolchain.isValidLockSha256 wantFwSha || actualFwSha.toLower != wantFwSha then
+      throw <| IO.userError s!"prebuilt {fwPath} sha256 mismatch (bound by {boundBy}): got {actualFwSha}, expected {wantFwSha}"
+    prebuiltFw? := some fwPath
+    prebuiltFwInfo := Lean.Json.mkObj [
+      ("mode", .str "prebuilt"),
+      ("archive", .str fwPath.toString),
+      ("sha256", .str actualFwSha),
+      ("bound_by", .str boundBy)
+    ]
+
+  let recSha ← Ffi.sha256File recPath.toString
+  let rtInfo := Lean.Json.mkObj [
+    ("schema", .str "lakeport.android-runtime/2"),
+    ("abi", .str abi),
+    ("receipt", .str recPath.toString),
+    ("receipt_sha256", .str recSha),
+    ("files", Lean.Json.mkObj verifiedPairs.toList),
+    ("include", .arr (includeDirs.map (Lean.Json.str ∘ toString))),
+    ("archives", .arr (baseArchives.map (Lean.Json.str ∘ toString)))
+  ]
+  pure (includeDirs, baseArchives, closureArchives, prebuiltFw?, prebuiltFwInfo, rtInfo)
+
+private def resolveAndroidRuntimeDir (runtimeDirOverride? : Option System.FilePath := none) : IO System.FilePath := do
+  match runtimeDirOverride? with
+  | some p => pure p
+  | none =>
     if let some envRt ← IO.getEnv "LAKEPORT_ANDROID_RUNTIME_DIR" then
       let trimmed := strTrim envRt
       if !trimmed.isEmpty then
         pure (System.FilePath.mk trimmed)
       else
         Toolchain.configuredPath "androidRuntimeDir" "LAKEPORT_ANDROID_RUNTIME_DIR"
+    else if let .ok p := Toolchain.config.resources.getObjValAs? String "androidRuntimeDir" then
+      pure (System.FilePath.mk p)
     else
-      let defaultShared := Toolchain.cacheHome / "lakeport/shared/lakeport-android-runtime"
-      try
-        Toolchain.configuredPath "androidRuntimeDir" "LAKEPORT_ANDROID_RUNTIME_DIR"
-      catch _ =>
-        pure defaultShared
+      let managedAndroid := Toolchain.toolchainsDir / "runtime/android"
+      if ← managedAndroid.pathExists then
+        pure managedAndroid
+      else
+        pure (Toolchain.cacheHome / "lakeport/shared/lakeport-android-runtime")
+
+private def locateAndroidRuntime (abi : String) (needClosure : Bool)
+    (runtimeDirOverride? : Option System.FilePath := none) : IO AndroidRuntimeAbi := do
+  let expRt ← resolveAndroidRuntimeDir runtimeDirOverride?
+
+  -- 1. Preferred relocatable `lakeport.android-runtime/2` layout (`<expRt>/<abi>/receipt.json`)
+  let v2RecPath := expRt / abi / "receipt.json"
+  if ← v2RecPath.pathExists then
+    let (includeDirs, baseArchives, closureArchives, prebuiltFw?, prebuiltFwInfo, rtInfo) ←
+      loadAndroidRuntimeV2 expRt abi needClosure
+    return {
+      includeDirs
+      baseArchives
+      closureArchives
+      prebuiltFrameworkArchive := prebuiltFw?
+      prebuiltFrameworkInfo := prebuiltFwInfo
+      receiptJson := rtInfo
+    }
+
+  -- 2. Legacy v1 developer receipt layout (`<expRt>/<abi>-receipt.json`)
   let recPath := expRt / s!"{abi}-receipt.json"
   let mut includeDirs : Array System.FilePath := #[]
   let mut baseArchives : Array System.FilePath := #[]
@@ -199,7 +413,9 @@ private def locateAndroidRuntime (abi : String) (needClosure : Bool) : IO Androi
       ("archives", .arr (baseArchives.map (Lean.Json.str ∘ toString)))
     ]
   else
-    throw <| IO.userError s!"Android runtime requires byte-bound receipt: {recPath}"
+    if ← isV2RuntimeBundleWithoutAndroid expRt then
+      throw <| IO.userError "unsupported: runtime bundle v2 lacks android/ (upgrade to a lakeport.runtime-bundle/3 bundle or configure developer androidRuntimeDir)"
+    throw <| IO.userError s!"Android runtime requires byte-bound receipt: {v2RecPath} (or legacy {recPath})"
 
   let mut closureArchives : Array System.FilePath := #[]
   if needClosure then
@@ -211,9 +427,8 @@ private def locateAndroidRuntime (abi : String) (needClosure : Bool) : IO Androi
   pure { includeDirs, baseArchives, closureArchives, receiptJson := rtInfo }
 
 /-- Validate every selected framework module against its current source and ordinary
-C emission. No archived framework binary participates in Android packaging. -/
-def frameworkSources : IO (Array System.FilePath × Lean.Json) := do
-  let dir := Toolchain.closureReleaseDir
+C emission in `dir`. Supports both absolute and closure-relative receipt artifact keys. -/
+def frameworkSourcesFrom (dir : System.FilePath) : IO (Array System.FilePath × Lean.Json) := do
   let receipt := dir / "receipt.json"
   let j ← Toolchain.loadJson receipt
   let .ok modules := j.getObjValAs? (Array Lean.Json) "modules"
@@ -229,23 +444,46 @@ def frameworkSources : IO (Array System.FilePath × Lean.Json) := do
         !(name.splitOn ".").all (fun part => !part.isEmpty && part.toList.all isIdentChar) then
       throw <| IO.userError s!"invalid or duplicate framework module: {name}"
     names := names.push name
-    let .ok source := m.getObjValAs? String "source"
+    let .ok sourceRaw := m.getObjValAs? String "source"
       | throw <| IO.userError s!"framework {name} missing source"
     let .ok sourceHash := m.getObjValAs? String "source_sha256"
       | throw <| IO.userError s!"framework {name} missing source hash"
-    let c := dir / "c" / s!"{name}.c"
-    let olean := dir / "lib" / ((name.replace "." "/") ++ ".olean")
+    let sourcePath ← do
+      let rawFp := System.FilePath.mk sourceRaw
+      if ← rawFp.pathExists then
+        pure rawFp
+      else if !rawFp.isAbsolute && (← (Toolchain.repoDir / sourceRaw).pathExists) then
+        pure (Toolchain.repoDir / sourceRaw)
+      else
+        let parts := sourceRaw.splitOn "/packages/"
+        if parts.length >= 2 then
+          let relCand := Toolchain.repoDir / ("packages/" ++ parts.getLast!)
+          if ← relCand.pathExists then pure relCand else pure rawFp
+        else
+          pure rawFp
+    let cRel := s!"c/{name}.c"
+    let oleanRel := "lib/" ++ (name.replace "." "/") ++ ".olean"
+    let c := dir / cRel
+    let olean := dir / oleanRel
     let .ok artifacts := m.getObjVal? "artifacts"
       | throw <| IO.userError s!"framework {name} missing artifacts"
-    for (path, hash) in #[(System.FilePath.mk source, sourceHash)] do
+    for (path, hash) in #[(sourcePath, sourceHash)] do
       if !(← path.pathExists) then
         throw <| IO.userError s!"framework artifact/source missing: {path}"
       if (← Ffi.sha256File path.toString) != hash then
         throw <| IO.userError s!"framework source missing/stale/tampered: {path}"
       inputs := inputs.push (path.toString, .str hash)
-    for path in #[c, olean] do
-      let .ok hash := artifacts.getObjValAs? String path.toString
-        | throw <| IO.userError s!"framework receipt does not bind {path}"
+    for (path, relKey) in #[(c, cRel), (olean, oleanRel)] do
+      let pathPosix := Toolchain.normSlashes path.toString
+      let hash ← match artifacts.getObjValAs? String path.toString with
+        | .ok h => pure h
+        | .error _ =>
+          match artifacts.getObjValAs? String pathPosix with
+          | .ok h => pure h
+          | .error _ =>
+            match artifacts.getObjValAs? String relKey with
+            | .ok h => pure h
+            | .error _ => throw <| IO.userError s!"framework receipt does not bind {path} (or {relKey})"
       if !(← path.pathExists) then
         throw <| IO.userError s!"framework artifact/source missing: {path}"
       if (← Ffi.sha256File path.toString) != hash then
@@ -267,6 +505,11 @@ def frameworkSources : IO (Array System.FilePath × Lean.Json) := do
     ("receipt", .str receipt.toString),
     ("receipt_sha256", .str (← Ffi.sha256File receipt.toString)),
     ("inputs", Lean.Json.mkObj inputs.toList)])
+
+/-- Validate every selected framework module against its current source and ordinary
+C emission. No archived framework binary participates in developer Android packaging. -/
+def frameworkSources : IO (Array System.FilePath × Lean.Json) :=
+  frameworkSourcesFrom Toolchain.closureReleaseDir
 
 private partial def collectFilesWithExt (root : System.FilePath) (ext : String) : IO (Array System.FilePath) := do
   let rec go (dir : System.FilePath) (acc : Array System.FilePath) : IO (Array System.FilePath) := do
@@ -327,17 +570,22 @@ private def prepareRootCSources
       throw <| IO.userError s!"no .c files found under generatedCDir: {genDir}"
 
     let applicationSources := workDir / "application-source"
+    let genNorm := Toolchain.normSlashes genDir.toString
+    let genPfx := if genNorm.endsWith "/" then genNorm else genNorm ++ "/"
+    let genPfxCmp := Toolchain.normPathForCompare genPfx
     let mut copiedC : Array System.FilePath := #[]
     for source in cFiles do
-      let relative := strDrop source.toString (genDir.toString.length + 1)
-      if !source.toString.startsWith (genDir.toString ++ "/") || (relative.splitOn "/").contains ".." then
+      let srcNorm := Toolchain.normSlashes source.toString
+      let relative := strDrop srcNorm genPfx.length
+      if !(Toolchain.normPathForCompare srcNorm).startsWith genPfxCmp || (relative.splitOn "/").contains ".." then
         throw <| IO.userError s!"generated C source escapes generatedCDir: {source}"
       let destination := applicationSources / relative
       Toolchain.copyFileVerified source destination
       copiedC := copiedC.push destination
     for extension in #[".h", ".inc"] do
       for source in (← collectFilesWithExt genDir extension) do
-        let relative := strDrop source.toString (genDir.toString.length + 1)
+        let srcNorm := Toolchain.normSlashes source.toString
+        let relative := strDrop srcNorm genPfx.length
         Toolchain.copyFileVerified source (applicationSources / relative)
     cFiles := copiedC
 
@@ -402,16 +650,18 @@ private def runCmdLogged
     (logRef : IO.Ref (Array Lean.Json))
     (cwd : Option System.FilePath := none)
     (extraEnv : Array (String × Option String) := #[]) : IO String := do
+  let jdkEnv ← Toolchain.jdkEnvOverrides
   let envVars : Array (String × Option String) := #[
     ("TMPDIR", some tmpDir.toString),
     ("TEMP", some tmpDir.toString),
     ("TMP", some tmpDir.toString),
     ("LC_ALL", some "C")
-  ] ++ extraEnv
+  ] ++ jdkEnv ++ extraEnv
+  let (effCmd, effArgs) := Toolchain.spawnSpec cmd args
   let toolLabel := (System.FilePath.mk cmd).fileName.getD cmd
   let res ← Progress.runProcessWithHeartbeat "apk" toolLabel "" {
-    cmd := cmd
-    args := args
+    cmd := effCmd
+    args := effArgs
     cwd := cwd
     env := envVars
   }
@@ -427,11 +677,11 @@ private def runCmdLogged
     throw <| IO.userError s!"APK packager tool '{cmd}' exited {res.exitCode}:\n{tail}"
   pure res.stdout
 
-/-- The same source validation and target compilation used by real APK builds.
-Exposed for compiler-only verification before an application Android root exists. -/
-def compileFramework (cc : String) (flags : Array String) (objDir tmpDir : System.FilePath)
-    (_logRef : IO.Ref (Array Lean.Json)) : IO (Array String × Lean.Json) := do
-  let (sources, info) ← frameworkSources
+/-- Compile closure framework C sources from `closureDir` using the exact flags used by APK builds. -/
+def compileFrameworkFrom (closureDir : System.FilePath) (cc : String) (flags : Array String)
+    (objDir tmpDir : System.FilePath) (_logRef : IO.Ref (Array Lean.Json)) :
+    IO (Array String × Lean.Json) := do
+  let (sources, info) ← frameworkSourcesFrom closureDir
   IO.FS.createDirAll objDir
   let mut jobs : Array NativeOpt.NativeCompileJob := #[]
   let mut objects := #[]
@@ -447,6 +697,120 @@ def compileFramework (cc : String) (flags : Array String) (objDir tmpDir : Syste
   for objStr in objects do
     hashes := hashes.push (objStr, .str (← Ffi.sha256File objStr))
   return (objects, Lean.Json.mkObj [("sources", info), ("objects", Lean.Json.mkObj hashes.toList)])
+
+/-- The same source validation and target compilation used by real APK builds.
+Exposed for compiler-only verification before an application Android root exists. -/
+def compileFramework (cc : String) (flags : Array String) (objDir tmpDir : System.FilePath)
+    (logRef : IO.Ref (Array Lean.Json)) : IO (Array String × Lean.Json) :=
+  compileFrameworkFrom Toolchain.closureReleaseDir cc flags objDir tmpDir logRef
+
+/-- `lakeport internal android-framework --abi <abi> --closure <dir> --out <file.a>`:
+    compile the framework closure C with the exact flags `ApkPackager` uses and write a relocatable receipt. -/
+def buildAndroidFrameworkArchive
+    (abi : String)
+    (closureDir : System.FilePath)
+    (outArchive : System.FilePath)
+    (androidRuntimeOverride? : Option System.FilePath := none)
+    (ndkOverride? : Option System.FilePath := none)
+    (minSdk : Nat := 24)
+    (receiptOut? : Option System.FilePath := none) : IO Lean.Json := do
+  let some triple := abiTriple abi
+    | throw <| IO.userError s!"unsupported Android ABI: '{abi}' (expected arm64-v8a|x86_64)"
+  let sdkDir ← match ndkOverride? with
+    | some _ => pure (System.FilePath.mk "")
+    | none =>
+      if ((← IO.getEnv "LAKEPORT_ANDROID_NDK_DIR").map strTrim |>.filter (!·.isEmpty)).isSome ||
+         (Toolchain.config.resources.getObjValAs? String "androidNdkDir").isOk then
+        pure (System.FilePath.mk "")
+      else
+        locateAndroidSdk
+  let (ndkDir, ndkBin, ndkVer, prebuilt, expectedSrcPropsSha) ← resolveNdkDirAndBin sdkDir ndkOverride?
+  let ndkProps := ndkDir / "source.properties"
+  if !(← ndkProps.pathExists) then
+    throw <| IO.userError s!"NDK ({ndkVer}) not found at {ndkDir}"
+  let ndkPropsSha ← Ffi.sha256File ndkProps.toString
+  if ndkPropsSha != expectedSrcPropsSha then
+    throw <| IO.userError s!"NDK source.properties sha256 mismatch: got {ndkPropsSha}, expected {expectedSrcPropsSha}"
+
+  let ccName := s!"{triple}{minSdk}-clang"
+  let ccPath := ndkBin / Toolchain.cmdName ccName
+  let arPath := ndkBin / Toolchain.exeName "llvm-ar"
+  if !(← ccPath.pathExists) then
+    throw <| IO.userError s!"missing NDK compiler: {ccPath}"
+  if !(← arPath.pathExists) then
+    throw <| IO.userError s!"missing NDK archiver: {arPath}"
+  -- Verify cc against release-inputs.lock.json when available, else Toolchain.validateResource if configured.
+  let plat ← Toolchain.detectHostPlatformKey
+  if let some (_, lock) ← Toolchain.loadReleaseInputsLock? then
+    if let .ok (_, _, hostEntry) := lock.resolveAndroidNdkHost plat then
+      let ccCmdName := Toolchain.cmdName ccName
+      if let some (_, wantCcSha) := hostEntry.tools.find? (fun (k, _) => k == ccName || k == ccCmdName) then
+        let actualCcSha ← Ffi.sha256File ccPath.toString
+        if actualCcSha.toLower != wantCcSha then
+          throw <| IO.userError s!"NDK tool {ccPath} sha256 mismatch: got {actualCcSha}, expected {wantCcSha}"
+  else if !Toolchain.resourcePins.isEmpty then
+    Toolchain.validateResource ccPath
+
+  let rt ← locateAndroidRuntime abi false androidRuntimeOverride?
+  let mut incFlags : Array String := #[]
+  for d in rt.includeDirs do
+    incFlags := incFlags ++ #["-I", d.toString]
+  let baseFlags := #["-Oz", "-fPIC", "-DNDEBUG", "-ffunction-sections", "-fdata-sections"] ++ incFlags
+
+  let taskDir ← Toolchain.getTaskDir
+  let nowVal ← Ffi.nowMs
+  let owner ← IO.Process.getPID
+  let workDir := taskDir / s!"android-framework-{abi}-{owner}-{nowVal}"
+  let objDir := workDir / "obj"
+  let tmpDir := workDir / "tmp"
+  IO.FS.createDirAll objDir
+  IO.FS.createDirAll tmpDir
+  let logRef ← IO.mkRef (#[] : Array Lean.Json)
+
+  try
+    let (frameworkObjects, frameworkInfo) ← compileFrameworkFrom closureDir ccPath.toString baseFlags objDir tmpDir logRef
+    if let some par := outArchive.parent then
+      IO.FS.createDirAll par
+    let tmpArchive := System.FilePath.mk (outArchive.toString ++ s!".tmp.{owner}.{nowVal}")
+    if ← tmpArchive.pathExists then IO.FS.removeFile tmpArchive
+    let rspFile := workDir / "framework-objs.rsp"
+    let rspLines := frameworkObjects.toList.map fun o => "\"" ++ (Toolchain.normSlashes o) ++ "\""
+    IO.FS.writeFile rspFile ("\n".intercalate rspLines ++ "\n")
+    let _ ← runCmdLogged arPath.toString #["rcsD", tmpArchive.toString, s!"@{rspFile}"] tmpDir logRef
+    IO.FS.rename tmpArchive outArchive
+
+    let archiveSha ← Ffi.sha256File outArchive.toString
+    let archiveBytes := (← IO.FS.readBinFile outArchive).size
+    let archiveBase := outArchive.fileName.getD "libLakeportFramework_android.a"
+    let ccSha ← Ffi.sha256File ccPath.toString
+    let arSha ← Ffi.sha256File arPath.toString
+    let closureReceiptSha ← Ffi.sha256File (closureDir / "receipt.json").toString
+    let receipt := Lean.Json.mkObj [
+      ("schema", .str "lakeport.android-framework/1"),
+      ("abi", .str abi),
+      ("minSdk", .num minSdk),
+      ("ndk_version", .str ndkVer),
+      ("ndk_prebuilt", .str prebuilt),
+      ("archive", .str archiveBase),
+      ("archive_sha256", .str archiveSha),
+      ("archive_bytes", .num archiveBytes),
+      ("files", Lean.Json.mkObj [(archiveBase, .str archiveSha)]),
+      ("closure_receipt_sha256", .str closureReceiptSha),
+      ("object_count", .num frameworkObjects.size),
+      ("compiler", .str ccName),
+      ("compiler_sha256", .str ccSha),
+      ("ar", .str "llvm-ar"),
+      ("ar_sha256", .str arSha),
+      ("flags", .arr ((baseFlags ++ #["-w"]).map Lean.Json.str)),
+      ("sources", frameworkInfo)
+    ]
+    let receiptPath := receiptOut?.getD (System.FilePath.mk (outArchive.toString ++ ".receipt.json"))
+    Toolchain.saveJson receiptPath receipt
+    Toolchain.removeDirRecursiveSafe workDir
+    pure receipt
+  catch e =>
+    Toolchain.removeDirRecursiveSafe workDir
+    throw e
 
 private def parseHexNat (s : String) : Option Nat := Id.run do
   let clean := if s.startsWith "0x" || s.startsWith "0X" then strDrop s 2 else s
@@ -550,8 +914,8 @@ private def buildNativeAbi
   let some wantMachine := abiMachine abi
     | throw <| IO.userError s!"unsupported Android ABI machine: {abi}"
   let rt ← locateAndroidRuntime abi needClosure
-  let cc  := (ndkBin / s!"{triple}{minSdk}-clang").toString
-  let cxx := (ndkBin / s!"{triple}{minSdk}-clang++").toString
+  let cc  := (ndkBin / Toolchain.cmdName s!"{triple}{minSdk}-clang").toString
+  let cxx := (ndkBin / Toolchain.cmdName s!"{triple}{minSdk}-clang++").toString
   Toolchain.validateResource (System.FilePath.mk cc)
   Toolchain.validateResource (System.FilePath.mk cxx)
   let outDir := workDir / s!"native-{abi}"
@@ -564,10 +928,19 @@ private def buildNativeAbi
   let baseFlags := #["-Oz", "-fPIC", "-DNDEBUG", "-ffunction-sections", "-fdata-sections"] ++ incFlags ++
     (if devModule then #["-DLP_NATIVE_DEV=1"] else #[])
 
-  let (frameworkObjects, frameworkInfo) ← compileFramework cc baseFlags (objDir / "framework") tmpDir logRef
-  let fwArchive := outDir / "liblakeport_framework.a"
-  if ← fwArchive.pathExists then IO.FS.removeFile fwArchive
-  let _ ← runCmdLogged (ndkBin / "llvm-ar").toString (#["rcs", fwArchive.toString] ++ frameworkObjects) tmpDir logRef
+  let (fwArchive, frameworkInfo) ← match rt.prebuiltFrameworkArchive with
+    | some prebuiltFw =>
+      pure (prebuiltFw, rt.prebuiltFrameworkInfo)
+    | none =>
+      let devCSourcesDir := Toolchain.closureReleaseDir / "c"
+      let devReceipt := Toolchain.closureReleaseDir / "receipt.json"
+      if !(← devCSourcesDir.pathExists) || !(← devReceipt.pathExists) then
+        throw <| IO.userError s!"missing verified prebuilt Android framework archive android/{abi}/libLakeportFramework_android.a (framework C compilation is only available in developer mode)"
+      let (frameworkObjects, fwInfo) ← compileFramework cc baseFlags (objDir / "framework") tmpDir logRef
+      let builtFw := outDir / "liblakeport_framework.a"
+      if ← builtFw.pathExists then IO.FS.removeFile builtFw
+      let _ ← runCmdLogged (ndkBin / Toolchain.exeName "llvm-ar").toString (#["rcs", builtFw.toString] ++ frameworkObjects) tmpDir logRef
+      pure (builtFw, fwInfo)
   let mut appGenObjs : Array String := #[]
   let mut genJobs : Array NativeOpt.NativeCompileJob := #[]
   let mut idx : Nat := 0
@@ -635,7 +1008,7 @@ private def buildNativeAbi
     if fn.startsWith "libInit" then taggedArchives := taggedArchives.push ("Init", a)
     else if fn.startsWith "libleanrt" then taggedArchives := taggedArchives.push ("leanrt", a)
   let tsObjs : Array String ← match ← NativeOpt.buildNativeInitTreeshake
-      s!"android-{abi}" (ndkBin / "llvm-nm") cc baseFlags
+      s!"android-{abi}" (ndkBin / Toolchain.exeName "llvm-nm") cc baseFlags
       (objs.map System.FilePath.mk) taggedArchives outDir tmpDir with
     | .ok (some p) => pure #[p.toString]
     | _ => pure #[]
@@ -685,9 +1058,10 @@ private def buildNativeAbi
         if !#["libc.so", "libdl.so", "libm.so", "liblog.so"].contains library then
           throw <| IO.userError s!"{abi}: native generation forbidden dependency: {library}"
         dependencies := dependencies.push (.str library)
-    let segments ← runCmdLogged (ndkBin / "llvm-readelf").toString #["-l", "-W", candidate.toString] tmpDir logRef
+    let segments ← runCmdLogged (ndkBin / Toolchain.exeName "llvm-readelf").toString #["-l", "-W", candidate.toString] tmpDir logRef
     let mut alignments : Array Nat := #[]
-    for line in segments.splitOn "\n" do
+    for rawLine in segments.splitOn "\n" do
+      let line := rawLine.replace "\r" ""
       if (strTrim line).startsWith "LOAD" then
         let tokens := ((strTrim line).splitOn " ").filter (fun token => !token.isEmpty)
         if let some token := tokens.getLast? then
@@ -709,14 +1083,16 @@ private def buildNativeAbi
   let strippedDir := outDir / "stripped"
   IO.FS.createDirAll strippedDir
   let stripped := strippedDir / "liblakeport_lp2.so"
-  let _ ← runCmdLogged (ndkBin / "llvm-strip").toString #["--strip-unneeded", "-o", stripped.toString, unstripped.toString] tmpDir logRef
+  let _ ← runCmdLogged (ndkBin / Toolchain.exeName "llvm-strip").toString #["--strip-unneeded", "-o", stripped.toString, unstripped.toString] tmpDir logRef
 
   -- ELF & symbol checks (`llvm-readelf` & `llvm-nm`)
-  let hdrOut ← runCmdLogged (ndkBin / "llvm-readelf").toString #["-h", stripped.toString] tmpDir logRef
+  let readelfExe := (ndkBin / Toolchain.exeName "llvm-readelf").toString
+  let nmExe := (ndkBin / Toolchain.exeName "llvm-nm").toString
+  let hdrOut ← runCmdLogged readelfExe #["-h", stripped.toString] tmpDir logRef
   let mut machine := ""
   let mut elfClass := ""
-  for line in hdrOut.splitOn "\n" do
-    let t := strTrim line
+  for rawLine in hdrOut.splitOn "\n" do
+    let t := strTrim (rawLine.replace "\r" "")
     if t.startsWith "Machine:" then
       machine := strTrim (strDrop t ("Machine:".length))
     else if t.startsWith "Class:" then
@@ -725,9 +1101,10 @@ private def buildNativeAbi
   if machine != wantMachine || elfClass != "ELF64" then
     throw <| IO.userError s!"{abi}: expected ELF64 / '{wantMachine}', got '{elfClass}' / '{machine}'"
 
-  let dynOut ← runCmdLogged (ndkBin / "llvm-readelf").toString #["--dyn-syms", "-W", stripped.toString] tmpDir logRef
+  let dynOut ← runCmdLogged readelfExe #["--dyn-syms", "-W", stripped.toString] tmpDir logRef
   let mut dynExports : Array String := #[]
-  for line in dynOut.splitOn "\n" do
+  for rawLine in dynOut.splitOn "\n" do
+    let line := rawLine.replace "\r" ""
     let fields := (line.splitOn " ").filter (fun x => !x.isEmpty)
     if fields.length >= 8 then
       let f0 := fields[0]!
@@ -741,20 +1118,21 @@ private def buildNativeAbi
   if dynExports != expectedJni then
     throw <| IO.userError s!"{abi}: dynamic JNI export mismatch: got {dynExports}, expected {expectedJni}"
 
-  let dOut ← runCmdLogged (ndkBin / "llvm-readelf").toString #["-d", stripped.toString] tmpDir logRef
+  let dOut ← runCmdLogged readelfExe #["-d", stripped.toString] tmpDir logRef
   let allowedNeeded := #["libc.so", "libdl.so", "libm.so", "liblog.so"]
   let mut neededLibs : Array String := #[]
-  for line in dOut.splitOn "\n" do
+  for rawLine in dOut.splitOn "\n" do
+    let line := rawLine.replace "\r" ""
     if findSubstrBool line "(NEEDED)" && findSubstrBool line "[" then
       let inside := ((line.splitOn "[")[1]!.splitOn "]")[0]!
       neededLibs := neededLibs.push inside
       if !allowedNeeded.contains inside then
         throw <| IO.userError s!"{abi}: disallowed NEEDED shared library: {inside}"
 
-  let phOut ← runCmdLogged (ndkBin / "llvm-readelf").toString #["-l", "-W", stripped.toString] tmpDir logRef
+  let phOut ← runCmdLogged readelfExe #["-l", "-W", stripped.toString] tmpDir logRef
   let mut loadAligns : Array Nat := #[]
-  for line in phOut.splitOn "\n" do
-    let t := strTrim line
+  for rawLine in phOut.splitOn "\n" do
+    let t := strTrim (rawLine.replace "\r" "")
     if t.startsWith "LOAD" then
       let toks := (t.splitOn " ").filter (fun x => !x.isEmpty)
       if let some lastTok := toks.getLast? then
@@ -763,9 +1141,10 @@ private def buildNativeAbi
   if loadAligns.isEmpty || loadAligns.any (· < 0x4000) then
     throw <| IO.userError s!"{abi}: LOAD p_align check failed (require >= 0x4000, got {loadAligns})"
 
-  let nmOut ← runCmdLogged (ndkBin / "llvm-nm").toString #["--defined-only", unstripped.toString] tmpDir logRef
+  let nmOut ← runCmdLogged nmExe #["--defined-only", unstripped.toString] tmpDir logRef
   let mut definedNames : Array String := #[]
-  for line in nmOut.splitOn "\n" do
+  for rawLine in nmOut.splitOn "\n" do
+    let line := rawLine.replace "\r" ""
     let toks := (line.splitOn " ").filter (fun x => !x.isEmpty)
     if let some sym := toks.getLast? then
       definedNames := definedNames.push sym
@@ -814,33 +1193,47 @@ private def buildNativeAbi
   ]
   pure (stripped, info)
 
-/-- Fail-closed distribution signing validator for Android `--distribute` builds.
-    Refuses any silent fallback to `debug.keystore`. -/
+/-- Android signing validator (Expo-style intent separation):
+    - `--distribute` always requires complete release credentials and fails closed;
+    - `--release` with no credentials at all is an optimized, locally debug-signed build
+      (`signingStatus = debug-key`, `distributionVerified = false`, announced on stderr);
+    - partially supplied credentials are always an error (no guessing). Never prints secrets. -/
 def validateDistribution (spec : ApkBuildSpec) : IO (Option (System.FilePath × String × String × String)) := do
-  if !spec.distribute then
+  if !spec.release && !spec.distribute then
     return none
   if spec.devModule then
-    throw <| IO.userError "Android --distribute cannot be combined with development hot-reload modules"
+    throw <| IO.userError "Android --release/--distribute cannot be combined with development hot-reload modules"
   let ksOpt := spec.releaseKeystore.filter (fun p => !(strTrim p.toString).isEmpty)
   let aliasOpt := spec.releaseKeyAlias.map strTrim |>.filter (fun s => !s.isEmpty)
   let storePassOpt := spec.releaseStorePassword.filter (fun s => !s.isEmpty)
   let keyPassOpt := spec.releaseKeyPassword.filter (fun s => !s.isEmpty)
+  let modeLabel := if spec.distribute then "--distribute" else "--release"
+  if !spec.distribute && ksOpt.isNone && aliasOpt.isNone && storePassOpt.isNone && keyPassOpt.isNone then
+    return none
   let (some ksPath, some keyAlias, some storePass, some keyPass) := (ksOpt, aliasOpt, storePassOpt, keyPassOpt)
     | throw <| IO.userError (
-        "Android --distribute requires verified release signing credentials " ++
+        s!"Android {modeLabel} requires verified release signing credentials " ++
         "(keystore path, key alias, store password, and key password via " ++
+        "--keystore / --key-alias / --keystore-password-env / --key-password-env, " ++
         "LAKEPORT_ANDROID_KEYSTORE / LAKEPORT_ANDROID_KEY_ALIAS / LAKEPORT_ANDROID_STORE_PASSWORD / " ++
-        "LAKEPORT_ANDROID_KEY_PASSWORD or lakeport.json distribution.android); " ++
+        "LAKEPORT_ANDROID_KEY_PASSWORD, [android.signing] in lakefile.toml, or lakeport.json distribution.android); " ++
         "refusing silent fallback to debug.keystore. " ++
-        "Use --release without --distribute for optimized local/dev-release builds.")
+        "Supply all four, or omit them with --release for a locally debug-signed optimized build.")
   if !(← ksPath.pathExists) then
-    throw <| IO.userError s!"Android --distribute release keystore does not exist: {ksPath}; refusing silent fallback to debug.keystore"
+    throw <| IO.userError s!"Android {modeLabel} release keystore does not exist: {ksPath}; refusing silent fallback to debug.keystore"
   return some (ksPath, keyAlias, storePass, keyPass)
 
 private def commandExistsInPath (tool : String) : IO Bool := do
-  let r ← try IO.Process.output { cmd := "sh", args := #["-c", s!"command -v {tool} >/dev/null 2>&1"] }
-    catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
-  pure (r.exitCode == 0)
+  let pathVal := (← IO.getEnv "PATH").getD ""
+  let exts : Array String := if System.Platform.isWindows then #["", ".exe", ".cmd", ".bat"] else #[""]
+  for rawDir in pathVal.splitOn Toolchain.pathSep do
+    let dir := strTrim rawDir
+    if !dir.isEmpty then
+      for ext in exts do
+        let cand := System.FilePath.mk dir / (tool ++ ext)
+        if (← cand.pathExists) && !(← cand.isDir) then
+          return true
+  return false
 
 /-- Fail-closed validator for Android `--package` formats (`apk` vs `aab`).
     Refuses unverified `.aab` stub emission when `bundletool` or `--distribute` signing credentials are absent. -/
@@ -895,7 +1288,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
   let lpcssInfo ← checkLpcssHeader spec.lpcss
 
   let sdkDir ← locateAndroidSdk
-  let ndkDir := sdkDir / "ndk/28.2.13676358"
+  let (ndkDir, ndkBin, ndkVer, _ndkPrebuilt, expectedNdkPropsSha) ← resolveNdkDirAndBin sdkDir
   let btDir  := sdkDir / "build-tools/35.0.0"
   let androidJar := sdkDir / "platforms/android-35/android.jar"
   let apiXml ← do
@@ -904,20 +1297,27 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     else if let .ok p := Toolchain.config.resources.getObjValAs? String "androidApiVersionsXml" then
       pure (System.FilePath.mk p)
     else pure (sdkDir / "platforms/android-35/data/api-versions.xml")
-  let ndkBin     := ndkDir / "toolchains/llvm/prebuilt/linux-x86_64/bin"
   let pkgAndroid := Toolchain.repoDir / "packages/lakeport-android"
 
   let ndkProps := ndkDir / "source.properties"
   if !(← ndkProps.pathExists) then
-    throw <| IO.userError s!"NDK r28c not found at {ndkDir}"
+    throw <| IO.userError s!"NDK ({ndkVer}) not found at {ndkDir}"
   let ndkPropsSha ← Ffi.sha256File ndkProps.toString
-  if ndkPropsSha != ndkSourcePropertiesSha256 then
-    throw <| IO.userError s!"NDK source.properties sha256 mismatch: got {ndkPropsSha}, expected {ndkSourcePropertiesSha256}"
+  if ndkPropsSha != expectedNdkPropsSha then
+    throw <| IO.userError s!"NDK source.properties sha256 mismatch: got {ndkPropsSha}, expected {expectedNdkPropsSha}"
 
   for tool in #["clang", "ld.lld", "llvm-strip", "llvm-readelf", "llvm-nm"] do
-    Toolchain.validateResource (ndkBin / tool)
+    Toolchain.validateResource (ndkBin / Toolchain.exeName tool)
   if !(← apiXml.pathExists) then
     throw <| IO.userError s!"missing Android API database: {apiXml}; configure androidApiVersionsXml"
+
+  let expRt ← resolveAndroidRuntimeDir none
+  let mut hasAnyAbiReceipt := false
+  for abi in spec.abis do
+    if (← (expRt / abi / "receipt.json").pathExists) || (← (expRt / s!"{abi}-receipt.json").pathExists) then
+      hasAnyAbiReceipt := true
+  if !hasAnyAbiReceipt && (← isV2RuntimeBundleWithoutAndroid expRt) then
+    throw <| IO.userError "unsupported: runtime bundle v2 lacks android/ (upgrade to a lakeport.runtime-bundle/3 bundle or configure developer androidRuntimeDir)"
 
   if spec.devModule && spec.release then
     throw <| IO.userError "native development code loading cannot be enabled in a release APK"
@@ -1105,13 +1505,17 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     let appJson := Lean.Json.mkObj appJsonPairs.toList
     IO.FS.writeFile (assetsDir / "lakeport-app.json") (appJson.pretty 2 ++ "\n")
 
+    let aapt2Bin := (btDir / Toolchain.exeName "aapt2").toString
+    let d8Bin := (btDir / Toolchain.batName "d8").toString
+    let zipalignBin := (btDir / Toolchain.exeName "zipalign").toString
+    let apksignerBin := (btDir / Toolchain.batName "apksigner").toString
     let resZip := resWork / "res.zip"
-    let _ ← runCmdLogged (btDir / "aapt2").toString #["compile", "--dir", resDir.toString, "-o", resZip.toString] tmpDir logRef
+    let _ ← runCmdLogged aapt2Bin #["compile", "--dir", resDir.toString, "-o", resZip.toString] tmpDir logRef
 
     let mut libraryRes : Array String := #[]
     for i in [:nativeInputs.resources.size] do
       let zip := resWork / s!"library-{i}.zip"
-      let _ ← runCmdLogged (btDir / "aapt2").toString
+      let _ ← runCmdLogged aapt2Bin
         #["compile", "--dir", nativeInputs.resources[i]!.toString, "-o", zip.toString] tmpDir logRef
       libraryRes := libraryRes.push zip.toString
     let rJavaDir := resWork / "r-java"
@@ -1146,9 +1550,9 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       "-o", baseApk.toString
     ] ++ (if allResourcePackages.isEmpty then #[] else
       #["--extra-packages", ":".intercalate allResourcePackages.toList]) ++ resourceLinkArgs
-    let _ ← runCmdLogged (btDir / "aapt2").toString aaptLinkArgs tmpDir logRef
+    let _ ← runCmdLogged aapt2Bin aaptLinkArgs tmpDir logRef
     -- A complete reviewed manifest must not silently drop a plugin's declarations.
-    let declaredPermissions ← runCmdLogged (btDir / "aapt2").toString
+    let declaredPermissions ← runCmdLogged aapt2Bin
       #["dump", "permissions", baseApk.toString] tmpDir logRef
     NativeInputs.requireAndroidPermissions extraPerms declaredPermissions
 
@@ -1162,13 +1566,14 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       Toolchain.copyFileVerified source destination
       javaFiles := javaFiles.push destination
       javaSourceHashes := javaSourceHashes.push (source.toString, .str (← Ffi.sha256File destination.toString))
-    let dependencyClasspath := ":".intercalate ((#[androidJar] ++ nativeInputs.jars).map (·.toString)).toList
+    let dependencyClasspath := Toolchain.pathSep.intercalate ((#[androidJar] ++ nativeInputs.jars).map (·.toString)).toList
+    let javacBin := ((← Toolchain.discoverJdkTool "javac").map (·.toString)).getD (Toolchain.exeName "javac")
     let javacArgs := #[
       "-Xlint:all,-serial,-options", "-Werror", "--release", "11",
       "-encoding", "UTF-8", "-classpath", dependencyClasspath,
       "-d", classesDir.toString, "-h", jniHeaders.toString
     ] ++ javaFiles.map (·.toString)
-    let _ ← runCmdLogged "javac" javacArgs tmpDir logRef
+    let _ ← runCmdLogged javacBin javacArgs tmpDir logRef
 
     let expectedJni ← expectedRuntimeJniExports jniHeaders
     let mut abiLibs : Array (String × System.FilePath) := #[]
@@ -1186,12 +1591,29 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       if !(← classFile.pathExists) then
         throw <| IO.userError s!"Android Application class did not compile from app/plugin sources: {cls}"
     let classFiles ← collectFilesWithExt classesDir ".class"
-    let d8Args := #[
-      "--release", "--min-api", toString effMinSdk,
-      "--lib", androidJar.toString,
-      "--output", dexDir.toString
-    ] ++ classFiles.map (·.toString) ++ nativeInputs.jars.map (·.toString)
-    let _ ← runCmdLogged (btDir / "d8").toString d8Args tmpDir logRef
+    let javaBin := ((← Toolchain.discoverJdkTool "java").map (·.toString)).getD (Toolchain.exeName "java")
+    let jarBin := ((← Toolchain.discoverJdkTool "jar").map (·.toString)).getD (Toolchain.exeName "jar")
+    let d8Jar := btDir / "lib/d8.jar"
+    if System.Platform.isWindows && (← d8Jar.pathExists) then
+      -- Bypass d8.bat's 8,191-char cmd.exe limit by archiving compiled .class files into classes.jar
+      -- and invoking D8 directly via java.exe.
+      let classesJar := workDir / "classes.jar"
+      let _ ← runCmdLogged jarBin #["cfM", classesJar.toString, "-C", classesDir.toString, "."] tmpDir logRef
+      let d8Args := #[
+        "-Xmx1024M", "-Xss1m", "-cp", d8Jar.toString, "com.android.tools.r8.D8",
+        "--release", "--min-api", toString effMinSdk,
+        "--lib", androidJar.toString,
+        "--output", dexDir.toString,
+        classesJar.toString
+      ] ++ nativeInputs.jars.map (·.toString)
+      let _ ← runCmdLogged javaBin d8Args tmpDir logRef
+    else
+      let d8Args := #[
+        "--release", "--min-api", toString effMinSdk,
+        "--lib", androidJar.toString,
+        "--output", dexDir.toString
+      ] ++ classFiles.map (·.toString) ++ nativeInputs.jars.map (·.toString)
+      let _ ← runCmdLogged d8Bin d8Args tmpDir logRef
     let dexPath := dexDir / "classes.dex"
     if !(← dexPath.pathExists) then
       throw <| IO.userError s!"d8 did not produce classes.dex in {dexDir}"
@@ -1215,16 +1637,23 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
       zipExtras := zipExtras.push (name, path, false)
     Ffi.zipBuildApk baseApk unalignedApk zipExtras
 
-    let _ ← runCmdLogged (btDir / "zipalign").toString #["-P", "16", "-f", "4", unalignedApk.toString, alignedApk.toString] tmpDir logRef
-    let _ ← runCmdLogged (btDir / "zipalign").toString #["-c", "-P", "16", "4", alignedApk.toString] tmpDir logRef
-    let _ ← runCmdLogged (btDir / "zipalign").toString #["-c", "-p", "4", alignedApk.toString] tmpDir logRef
+    let _ ← runCmdLogged zipalignBin #["-P", "16", "-f", "4", unalignedApk.toString, alignedApk.toString] tmpDir logRef
+    let _ ← runCmdLogged zipalignBin #["-c", "-P", "16", "4", alignedApk.toString] tmpDir logRef
+    let _ ← runCmdLogged zipalignBin #["-c", "-p", "4", alignedApk.toString] tmpDir logRef
 
     if let some outParent := spec.outApk.parent then
       IO.FS.createDirAll outParent
 
+    let apksignerJar := btDir / "lib/apksigner.jar"
+    let runApksigner (args : Array String) (extraEnv : Array (String × Option String) := #[]) : IO String := do
+      if System.Platform.isWindows && (← apksignerJar.pathExists) then
+        runCmdLogged javaBin (#["-Xmx1024M", "-Xss1m", "-jar", apksignerJar.toString] ++ args) tmpDir logRef none extraEnv
+      else
+        runCmdLogged apksignerBin args tmpDir logRef none extraEnv
+
     match releaseSigning? with
     | some (ksPath, keyAlias, storePass, keyPass) =>
-      let _ ← runCmdLogged (btDir / "apksigner").toString #[
+      let _ ← runApksigner #[
         "sign",
         "--ks", ksPath.toString,
         "--ks-pass", "env:LAKEPORT_APKSIGNER_STORE_PASS",
@@ -1237,18 +1666,30 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
         "--min-sdk-version", toString effMinSdk,
         "--out", spec.outApk.toString,
         alignedApk.toString
-      ] tmpDir logRef none #[
+      ] #[
         ("LAKEPORT_APKSIGNER_STORE_PASS", some storePass),
         ("LAKEPORT_APKSIGNER_KEY_PASS", some keyPass)
       ]
     | none =>
       if spec.distribute then
-        throw <| IO.userError "Android --distribute signing configuration missing; refusing silent fallback to debug.keystore"
-      -- Debug keystore (reusable in taskDir/keystore/debug.keystore) for non-distribution builds
-      let ksPath := taskDir / "keystore/debug.keystore"
+        throw <| IO.userError "Android --distribute signing configuration missing; refusing fallback to debug.keystore"
+      if spec.release then
+        IO.eprintln ("lakeport build android --release: no signing credentials; signing with the project debug keystore " ++
+          "(signing=debug-key, not distributable). Pass --keystore/--key-alias/--keystore-password-env/--key-password-env " ++
+          "for release signing, or use --distribute for store builds.")
+      -- Per-project debug keystore (`.lakeport/debug.keystore`) for dev builds, generated via JDK keytool
+      let ksPath := match effProjectRoot with
+        | some pr =>
+          if pr.toString != "." && !pr.toString.isEmpty then
+            pr / ".lakeport/debug.keystore"
+          else
+            taskDir / "keystore/debug.keystore"
+        | none =>
+          taskDir / "keystore/debug.keystore"
       if !(← ksPath.pathExists) then
         if let some kp := ksPath.parent then IO.FS.createDirAll kp
-        let _ ← runCmdLogged "keytool" #[
+        let keytoolBin := ((← Toolchain.discoverJdkTool "keytool").map (·.toString)).getD (Toolchain.exeName "keytool")
+        let _ ← runCmdLogged keytoolBin #[
           "-genkeypair",
           "-keystore", ksPath.toString,
           "-storepass", "android",
@@ -1259,7 +1700,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
           "-validity", "10000",
           "-dname", "CN=Lakeport Debug, O=Lakeport, C=US"
         ] tmpDir logRef
-      let _ ← runCmdLogged (btDir / "apksigner").toString #[
+      let _ ← runApksigner #[
         "sign",
         "--ks", ksPath.toString,
         "--ks-pass", "pass:android",
@@ -1272,17 +1713,17 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
         "--min-sdk-version", toString effMinSdk,
         "--out", spec.outApk.toString,
         alignedApk.toString
-      ] tmpDir logRef
+      ]
 
-    let verOut ← runCmdLogged (btDir / "apksigner").toString #[
+    let verOut ← runApksigner #[
       "verify", "--verbose", "--min-sdk-version", toString effMinSdk, spec.outApk.toString
-    ] tmpDir logRef
+    ]
     if !(findSubstrBool verOut "Verifies") ||
        !(findSubstrBool verOut "Verified using v2 scheme (APK Signature Scheme v2): true") ||
        !(findSubstrBool verOut "Verified using v3 scheme (APK Signature Scheme v3): true") then
       throw <| IO.userError s!"apksigner v2+v3 verification failed:\n{verOut}"
 
-    let badgingOut ← runCmdLogged (btDir / "aapt2").toString #["dump", "badging", spec.outApk.toString] tmpDir logRef
+    let badgingOut ← runCmdLogged aapt2Bin #["dump", "badging", spec.outApk.toString] tmpDir logRef
     if !(findSubstrBool badgingOut s!"minSdkVersion:'{effMinSdk}'") ||
        !(findSubstrBool badgingOut s!"targetSdkVersion:'{effTargetSdk}'") then
       throw <| IO.userError s!"APK badging SDK version mismatch:\n{badgingOut}"
@@ -1345,7 +1786,7 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
 
     -- Static Android API & Activity ordering check
     let apiJson ← ApiCheck.checkApkDexApi
-      (btDir / "dexdump")
+      (btDir / Toolchain.exeName "dexdump")
       apiXml
       spec.outApk
       effMinSdk
@@ -1470,11 +1911,11 @@ def packageApk (spec : ApkBuildSpec) : IO Lean.Json := do
     -- Retain source snapshots for development generation receipts/review. Ordinary
     -- package builds may reclaim their owned compiler work after recording hashes.
     if !spec.devModule then
-      let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+      Toolchain.removeDirRecursiveSafe workDir
       pure ()
     pure receipt
   catch e =>
-    let _ ← IO.Process.output { cmd := "rm", args := #["-rf", workDir.toString] }
+    Toolchain.removeDirRecursiveSafe workDir
     throw e
 
 end LakeportCli.ApkPackager

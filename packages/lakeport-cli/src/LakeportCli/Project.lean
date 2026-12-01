@@ -26,10 +26,16 @@ def normalizeVariantTarget (target : String) : String :=
 
 /-! ## Canonical Path Resolution -/
 
-/-- Lexically normalize an absolute or relative path against `cwd`, resolving `.` and `..`. -/
+/-- Lexically normalize an absolute or relative path against `cwd`, resolving `.` and `..`.
+    Preserves Windows drive prefixes (e.g. `C:/...`) and normalizes backslashes. -/
 private def normalizePathLexical (cwd : System.FilePath) (p : System.FilePath) : System.FilePath := Id.run do
-  let raw := if p.isRelative then (cwd / p).toString else p.toString
-  let parts := raw.splitOn "/"
+  let raw := Toolchain.normSlashes (if p.isRelative then (cwd / p).toString else p.toString)
+  let (drivePrefix, rest) : String × String :=
+    if raw.length >= 2 && (raw.toList[0]!).isAlpha && raw.toList[1]! == ':' then
+      (strTake raw 2, strDrop raw 2)
+    else
+      ("", raw)
+  let parts := rest.splitOn "/"
   let mut stack : Array String := #[]
   for seg in parts do
     if seg.isEmpty || seg == "." then
@@ -39,7 +45,12 @@ private def normalizePathLexical (cwd : System.FilePath) (p : System.FilePath) :
         stack := stack.pop
     else
       stack := stack.push seg
-  if stack.isEmpty then
+  if !drivePrefix.isEmpty then
+    if stack.isEmpty then
+      return System.FilePath.mk (drivePrefix ++ "/")
+    else
+      return System.FilePath.mk (drivePrefix ++ "/" ++ "/".intercalate stack.toList)
+  else if stack.isEmpty then
     return System.FilePath.mk "/"
   else
     return System.FilePath.mk ("/" ++ "/".intercalate stack.toList)
@@ -260,6 +271,32 @@ def effectiveSsgRoutes (w : WebConfig) : Array String :=
   let base := if w.ssgRoutes.isEmpty then #["/"] else w.ssgRoutes
   w.staticOnlyRoutes.foldl (init := base) fun acc r => if acc.contains r then acc else acc.push r
 
+private def parseAndroidSigningToml (cfgPath : System.FilePath) (ctx : String) (j : Lean.Json) :
+    Except CliError AndroidSigningToml := do
+  let obj ← expectObj cfgPath ctx j
+  let ks1 ← getOptStr cfgPath ctx obj "keystore"
+  let ks2 ← getOptStr cfgPath ctx obj "keystorePath"
+  let al1 ← getOptStr cfgPath ctx obj "keyAlias"
+  let al2 ← getOptStr cfgPath ctx obj "key_alias"
+  let sp1 ← getOptStr cfgPath ctx obj "keystorePasswordEnv"
+  let sp2 ← getOptStr cfgPath ctx obj "storePasswordEnv"
+  let sp3 ← getOptStr cfgPath ctx obj "keystore_password_env"
+  let kp1 ← getOptStr cfgPath ctx obj "keyPasswordEnv"
+  let kp2 ← getOptStr cfgPath ctx obj "key_password_env"
+  return {
+    keystore := ks1.orElse fun _ => ks2
+    keyAlias := al1.orElse fun _ => al2
+    keystorePasswordEnv := sp1.orElse fun _ => sp2.orElse fun _ => sp3
+    keyPasswordEnv := kp1.orElse fun _ => kp2
+  }
+
+private def mergeAndroidSigningToml (primary fallback : AndroidSigningToml) : AndroidSigningToml := {
+  keystore := primary.keystore.orElse fun _ => fallback.keystore
+  keyAlias := primary.keyAlias.orElse fun _ => fallback.keyAlias
+  keystorePasswordEnv := primary.keystorePasswordEnv.orElse fun _ => fallback.keystorePasswordEnv
+  keyPasswordEnv := primary.keyPasswordEnv.orElse fun _ => fallback.keyPasswordEnv
+}
+
 private def parseAndroidConfig (cfgPath : System.FilePath) (j : Lean.Json) :
     Except CliError AndroidConfig := do
   let obj ← expectObj cfgPath "[lakeport.android]" j
@@ -270,7 +307,52 @@ private def parseAndroidConfig (cfgPath : System.FilePath) (j : Lean.Json) :
   let targetSdk ← getNatRangeD cfgPath "[lakeport.android]" obj "targetSdk" dflt.targetSdk 1 2147483647
   let versionCode ← getNatRangeD cfgPath "[lakeport.android]" obj "versionCode" dflt.versionCode 1 2147483647
   let versionName ← getStrD cfgPath "[lakeport.android]" obj "versionName" dflt.versionName
-  return { applicationId, title, minSdk, targetSdk, versionCode, versionName }
+  let signing ← match getOptField? obj "signing" with
+    | some sv => parseAndroidSigningToml cfgPath "[lakeport.android.signing]" sv
+    | none => pure {}
+  return { applicationId, title, minSdk, targetSdk, versionCode, versionName, signing }
+
+private def parseAppleSigningToml (cfgPath : System.FilePath) (ctx : String) (j : Lean.Json) :
+    Except CliError AppleSigningToml := do
+  let obj ← expectObj cfgPath ctx j
+  let id1 ← getOptStr cfgPath ctx obj "signingIdentity"
+  let id2 ← getOptStr cfgPath ctx obj "signing_identity"
+  let id3 ← getOptStr cfgPath ctx obj "identity"
+  let prof1 ← getOptStr cfgPath ctx obj "provisioningProfile"
+  let prof2 ← getOptStr cfgPath ctx obj "provisioning_profile"
+  let team1 ← getOptStr cfgPath ctx obj "teamId"
+  let team2 ← getOptStr cfgPath ctx obj "team_id"
+  return {
+    signingIdentity := id1.orElse fun _ => id2.orElse fun _ => id3
+    provisioningProfile := prof1.orElse fun _ => prof2
+    teamId := team1.orElse fun _ => team2
+  }
+
+private def mergeAppleSigningToml (primary fallback : AppleSigningToml) : AppleSigningToml := {
+  signingIdentity := primary.signingIdentity.orElse fun _ => fallback.signingIdentity
+  provisioningProfile := primary.provisioningProfile.orElse fun _ => fallback.provisioningProfile
+  teamId := primary.teamId.orElse fun _ => fallback.teamId
+}
+
+private def parseWindowsSigningToml (cfgPath : System.FilePath) (ctx : String) (j : Lean.Json) :
+    Except CliError WindowsSigningToml := do
+  let obj ← expectObj cfgPath ctx j
+  let c1 ← getOptStr cfgPath ctx obj "cert"
+  let c2 ← getOptStr cfgPath ctx obj "certificate"
+  let c3 ← getOptStr cfgPath ctx obj "windowsCertificate"
+  let p1 ← getOptStr cfgPath ctx obj "certPasswordEnv"
+  let p2 ← getOptStr cfgPath ctx obj "cert_password_env"
+  let p3 ← getOptStr cfgPath ctx obj "passwordEnv"
+  let p4 ← getOptStr cfgPath ctx obj "password_env"
+  return {
+    cert := c1.orElse fun _ => c2.orElse fun _ => c3
+    certPasswordEnv := p1.orElse fun _ => p2.orElse fun _ => p3.orElse fun _ => p4
+  }
+
+private def mergeWindowsSigningToml (primary fallback : WindowsSigningToml) : WindowsSigningToml := {
+  cert := primary.cert.orElse fun _ => fallback.cert
+  certPasswordEnv := primary.certPasswordEnv.orElse fun _ => fallback.certPasswordEnv
+}
 
 private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except CliError IosConfig := do
   let obj ← expectObj cfgPath "[lakeport.ios]" j
@@ -279,7 +361,10 @@ private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except 
   let title ← getOptStr cfgPath "[lakeport.ios]" obj "title"
   let minIos ← getStrD cfgPath "[lakeport.ios]" obj "minIos" dflt.minIos
   let archs ← getStrD cfgPath "[lakeport.ios]" obj "archs" dflt.archs
-  return { bundleId, title, minIos, archs }
+  let signing ← match getOptField? obj "signing" with
+    | some sv => parseAppleSigningToml cfgPath "[lakeport.ios.signing]" sv
+    | none => pure {}
+  return { bundleId, title, minIos, archs, signing }
 
 private def validateRelPathField (cfgPath : System.FilePath) (ctx : String) (rel : String) :
     Except CliError String := do
@@ -306,7 +391,10 @@ private def parseDesktopConfig (cfgPath : System.FilePath) (j : Lean.Json) :
     | some p => some <$> validateRelPathField cfgPath "[lakeport.desktop].icon" p
     | none => pure none
   let categories ← getOptStr cfgPath "[lakeport.desktop]" obj "categories"
-  return { bundleId, title, width, height, version, description, maintainer, icon, categories }
+  let signing ← match getOptField? obj "signing" with
+    | some sv => parseAppleSigningToml cfgPath "[lakeport.desktop.signing]" sv
+    | none => pure {}
+  return { bundleId, title, width, height, version, description, maintainer, icon, categories, signing }
 
 private def validateRelPathArray (cfgPath : System.FilePath) (ctx : String) (xs : Array String) :
     Except CliError (Array String) := do
@@ -371,8 +459,51 @@ private def parsePluginConfig (cfgPath : System.FilePath) (j : Lean.Json) :
 
 def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
     Except CliError LakeportConfig := do
+  let topAndroidSigning : AndroidSigningToml ← match getOptField? cfgJson "android" with
+    | some aVal =>
+      match aVal with
+      | .obj _ =>
+        match getOptField? aVal "signing" with
+        | some sVal => parseAndroidSigningToml cfgPath "[android.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
+  let topIosSigning : AppleSigningToml ← match getOptField? cfgJson "ios" with
+    | some iVal =>
+      match iVal with
+      | .obj _ =>
+        match getOptField? iVal "signing" with
+        | some sVal => parseAppleSigningToml cfgPath "[ios.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
+  let topMacosSigning : AppleSigningToml ← match getOptField? cfgJson "macos" with
+    | some mVal =>
+      match mVal with
+      | .obj _ =>
+        match getOptField? mVal "signing" with
+        | some sVal => parseAppleSigningToml cfgPath "[macos.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
+  let topWindowsSigning : WindowsSigningToml ← match getOptField? cfgJson "windows" with
+    | some wVal =>
+      match wVal with
+      | .obj _ =>
+        match getOptField? wVal "signing" with
+        | some sVal => parseWindowsSigningToml cfgPath "[windows.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
   match getOptField? cfgJson "lakeport" with
-  | none => return {}
+  | none =>
+    if topAndroidSigning != {} || topIosSigning != {} || topMacosSigning != {} || topWindowsSigning != {} then
+      return {
+        android := { signing := topAndroidSigning }
+        ios := { signing := topIosSigning }
+        desktop := { signing := topMacosSigning, windowsSigning := topWindowsSigning }
+      }
+    return {}
   | some lkVal =>
     let lk ← expectObj cfgPath "[lakeport]" lkVal
     let dflt : LakeportConfig := {}
@@ -401,15 +532,40 @@ def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
     let web ← match getOptField? lk "web" with
       | some v => parseWebConfig cfgPath v
       | none => pure {}
-    let android ← match getOptField? lk "android" with
+    let androidBase ← match getOptField? lk "android" with
       | some v => parseAndroidConfig cfgPath v
       | none => pure {}
-    let ios ← match getOptField? lk "ios" with
+    let android : AndroidConfig := { androidBase with signing := mergeAndroidSigningToml androidBase.signing topAndroidSigning }
+    let iosBase ← match getOptField? lk "ios" with
       | some v => parseIosConfig cfgPath v
       | none => pure {}
-    let desktop ← match getOptField? lk "desktop" with
+    let ios : IosConfig := { iosBase with signing := mergeAppleSigningToml iosBase.signing topIosSigning }
+    let lkMacosSigning : AppleSigningToml ← match getOptField? lk "macos" with
+      | some mVal =>
+        match mVal with
+        | .obj _ =>
+          match getOptField? mVal "signing" with
+          | some sVal => parseAppleSigningToml cfgPath "[lakeport.macos.signing]" sVal
+          | none => pure {}
+        | _ => pure {}
+      | none => pure {}
+    let lkWindowsSigning : WindowsSigningToml ← match getOptField? lk "windows" with
+      | some wVal =>
+        match wVal with
+        | .obj _ =>
+          match getOptField? wVal "signing" with
+          | some sVal => parseWindowsSigningToml cfgPath "[lakeport.windows.signing]" sVal
+          | none => pure {}
+        | _ => pure {}
+      | none => pure {}
+    let desktopBase ← match getOptField? lk "desktop" with
       | some v => parseDesktopConfig cfgPath v
       | none => pure {}
+    let desktop : DesktopConfig := {
+      desktopBase with
+      signing := mergeAppleSigningToml lkMacosSigning (mergeAppleSigningToml desktopBase.signing topMacosSigning)
+      windowsSigning := mergeWindowsSigningToml lkWindowsSigning (mergeWindowsSigningToml desktopBase.windowsSigning topWindowsSigning)
+    }
     let plugin ← match getOptField? lk "plugin" with
       | some v => some <$> parsePluginConfig cfgPath v
       | none => pure none
@@ -646,7 +802,10 @@ def stageWebPlugins (plugins : Array PluginConfig) (dist : System.FilePath) : IO
       let srcDir := src.parent.getD pl.pkgRoot
       let realDir ← IO.FS.realPath srcDir
       let realRoot ← IO.FS.realPath pl.pkgRoot
-      if realDir != realRoot && !realDir.toString.startsWith (realRoot.toString ++ "/") then
+      let rdCmp := Toolchain.normPathForCompare realDir.toString
+      let rrCmp := Toolchain.normPathForCompare realRoot.toString
+      let rrPfx := if rrCmp.endsWith "/" then rrCmp else rrCmp ++ "/"
+      if rdCmp != rrCmp && !rdCmp.startsWith rrPfx then
         throw <| IO.userError s!"plugin '{pl.id}' webModule directory escapes its package: {srcDir}"
       let safeId := String.ofList (pl.id.toList.map fun c =>
         if c.isAlphanum || c == '-' || c == '_' then c else '_')
@@ -715,16 +874,19 @@ def discoverPackageModules (pkg : Package) (target : String := "web") :
     IO (Except CliError (Array Module)) := do
   let normTarget := normalizeVariantTarget target
   let base := pkg.srcDir
-  let basePrefix := if base.toString.endsWith "/" then base.toString else base.toString ++ "/"
+  let baseNorm := Toolchain.normSlashes base.toString
+  let basePrefix := if baseNorm.endsWith "/" then baseNorm else baseNorm ++ "/"
+  let basePrefixCmp := Toolchain.normPathForCompare basePrefix
   let files ← collectFilesSorted base
   let mut cands : Array ModCandidate := #[]
   for path in files do
-    let pStr := path.toString
+    let pStr := Toolchain.normSlashes path.toString
+    let pCmp := Toolchain.normPathForCompare pStr
     let isLean := pStr.endsWith ".lean"
     let isLp := pStr.endsWith ".lp"
     if !isLean && !isLp then
       continue
-    if !pStr.startsWith basePrefix then
+    if !pCmp.startsWith basePrefixCmp then
       continue
     let relStr := strDrop pStr basePrefix.length
     let relParts := relStr.splitOn "/"
@@ -814,7 +976,9 @@ def discoverModules (pkg : Package) (target : String := "web") :
 /-- Scan `Toolchain.oleanBaseSource` for `*.olean` files and return sorted module names. -/
 partial def baseModules : IO (Array String) := do
   let root := Toolchain.oleanBaseSource
-  let rootPrefix := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
+  let rootNorm := Toolchain.normSlashes root.toString
+  let rootPrefix := if rootNorm.endsWith "/" then rootNorm else rootNorm ++ "/"
+  let rootPrefixCmp := Toolchain.normPathForCompare rootPrefix
   let rec walk (dir : System.FilePath) (acc : Array String) : IO (Array String) := do
     if !(← dir.pathExists) then return acc
     let entries ← dir.readDir
@@ -824,8 +988,8 @@ partial def baseModules : IO (Array String) := do
       if ← p.isDir then
         cur ← walk p cur
       else
-        let pStr := p.toString
-        if pStr.endsWith ".olean" && pStr.startsWith rootPrefix then
+        let pStr := Toolchain.normSlashes p.toString
+        if pStr.endsWith ".olean" && (Toolchain.normPathForCompare pStr).startsWith rootPrefixCmp then
           let rel := strDrop pStr rootPrefix.length
           let stem := strTake rel (rel.length - 6)
           cur := cur.push (stem.replace "/" ".")

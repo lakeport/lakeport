@@ -188,7 +188,8 @@ private def loadArchiveNmRows
     throw <| IO.userError s!"llvm-nm failed on {archPath}: {res.stderr}"
   let archName := (System.FilePath.mk archPath).fileName.getD archPath
   let mut rows : Array (String × String) := #[]
-  for line in res.stdout.splitOn "\n" do
+  for rawLine in res.stdout.splitOn "\n" do
+    let line := rawLine.replace "\r" ""
     let colonSpaceParts := line.splitOn ": "
     if colonSpaceParts.length >= 2 then
       let rest := colonSpaceParts.getLast!
@@ -257,7 +258,8 @@ private def runProductionSymbolAudit
       ])
 
   let mut symNames : Array String := #[]
-  for line in symText.splitOn "\n" do
+  for rawLine in symText.splitOn "\n" do
+    let line := strTrim (rawLine.replace "\r" "")
     let parts := line.splitOn ":"
     if parts.length >= 2 then
       symNames := symNames.push (":".intercalate (parts.drop 1))

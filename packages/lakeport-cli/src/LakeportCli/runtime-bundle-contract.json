@@ -1,8 +1,10 @@
 {
   "contract_schema": "lakeport.runtime-bundle-contract/1",
   "bundle_schema": "lakeport.runtime-bundle/2",
+  "v3_bundle_schema": "lakeport.runtime-bundle/3",
   "supported_schemas": [
-    "lakeport.runtime-bundle/2"
+    "lakeport.runtime-bundle/2",
+    "lakeport.runtime-bundle/3"
   ],
   "legacy_schemas": [
     "lakeport.runtime-bundle/1"
@@ -34,12 +36,41 @@
     "em-sysroot-cache",
     "web-runtime-assets"
   ],
+  "v3_capabilities": [
+    "android-runtime-v2",
+    "host-sources-v1",
+    "em-cache-record-v1"
+  ],
+  "v3_darwin_capabilities": [
+    "apple-runtime-v1"
+  ],
+  "v3_win32_capabilities": [
+    "windows-desktop-v1"
+  ],
+  "supported_android_abis": [
+    "arm64-v8a",
+    "x86_64"
+  ],
+  "supported_apple_targets": [
+    "macos-x86_64",
+    "macos-arm64",
+    "ios-sim-x86_64",
+    "ios-sim-arm64",
+    "ios-arm64"
+  ],
+  "supported_windows_targets": [
+    "x64"
+  ],
   "allowed_top_level_dirs": [
     "archives",
     "closure",
     "webrt",
     "em-cache",
-    "sdk"
+    "sdk",
+    "android",
+    "apple",
+    "windows",
+    "sdk-cache"
   ],
   "allowed_top_level_files": [
     "manifest.json"
@@ -56,9 +87,6 @@
     "webrt/build/libuv/libuv.a",
     "webrt/build/include/lean/lean.h",
     "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a",
     "sdk/packages/lakeport-cli/src/.lakeport-sdk-marker",
     "sdk/packages/lakeport-cli/templates/index.html",
     "sdk/packages/lakeport-cli/web-runtime/boot.mjs",
@@ -93,10 +121,19 @@
     "webrt/build/init/libInit.a",
     "webrt/build/leanrt/libleanrt.a",
     "webrt/build/libuv/libuv.a",
-    "em-cache/sysroot/lib/wasm32-emscripten/libc.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc.a"
+  ],
+  "v2_required_em_cache_files": [
     "em-cache/sysroot/lib/wasm32-emscripten/libc++-noexcept.a",
     "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-noexcept.a",
     "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a"
+  ],
+  "v3_required_em_cache_files": [
+    "em-cache/lakeport-em-cache.json",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++-except.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libc++abi-except.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libunwind-except.a",
+    "em-cache/sysroot/lib/wasm32-emscripten/libcompiler_rt-wasm-sjlj.a"
   ],
   "required_webrt_pins": {
     "webrt/build/init/libInit.a": "46b3d7afb52632e00e6e8d3763c5f8dfa55777a0c39f2eecc0d98ae3bd9a0258",
@@ -128,11 +165,38 @@
     "packages/lakeport-web/host",
     "packages/lakeport-host/native",
     "packages/lakeport-cli/web-runtime",
-    "packages/lakeport-cli/templates"
+    "packages/lakeport-cli/templates",
+    "packages/lakeport-android/java",
+    "packages/lakeport-android/c",
+    "packages/lakeport-ios/Sources",
+    "packages/lakeport-ios/AppShell",
+    "packages/lakeport-desktop/linux",
+    "packages/lakeport-desktop/macos",
+    "packages/lakeport-desktop/windows",
+    "docs/api",
+    "docs/cookbook",
+    "site/content/docs"
   ],
   "sdk_tracked_files": [
     "packages/lakeport-desktop/linux/lp2_wire_native.c",
-    "packages/lakeport-desktop/linux/lp2_wire_native.h"
+    "packages/lakeport-desktop/linux/lp2_wire_native.h",
+    "packages/lakeport-ios/Package.swift"
+  ],
+  "sdk_optional_tracked_dirs": [],
+  "sdk_tracked_excludes": [
+    "docs/cookbook/fixtures/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/Tests/**",
+    "**/fixtures/**",
+    "**/Fixtures/**"
+  ],
+  "sdk_excluded_segments": [
+    "test",
+    "tests",
+    "Tests",
+    "fixtures",
+    "Fixtures"
   ],
   "trust_boundary": {
     "integrity_only": "SHA256SUMS.txt from the same release authority verifies archive byte integrity (corruption/truncation detection), not independent publisher cryptographic authenticity.",

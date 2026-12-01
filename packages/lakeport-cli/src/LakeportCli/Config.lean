@@ -126,11 +126,13 @@ structure AndroidSigningConfig where
 structure AppleSigningConfig where
   signingIdentity : Option String := none
   provisioningProfile : Option String := none
+  teamId : Option String := none
   deriving Repr, Inhabited, BEq
 
 structure DesktopSigningConfig where
   linuxSigner : Option String := none
   windowsCertificate : Option String := none
+  windowsCertPasswordEnv : Option String := none
   deriving Repr, Inhabited, BEq
 
 structure DistributionConfig where
@@ -384,21 +386,24 @@ private def parseDistributionJson (ctx : String) (j : Lean.Json) : Except CliErr
       let _ ← expectObj s!"{ctx}.ios" ij
       let signingIdentity ← getOptStr s!"{ctx}.ios" ij "signingIdentity"
       let provisioningProfile ← getOptStr s!"{ctx}.ios" ij "provisioningProfile"
-      pure ({ signingIdentity, provisioningProfile } : AppleSigningConfig)
+      let teamId ← getOptStr s!"{ctx}.ios" ij "teamId"
+      pure ({ signingIdentity, provisioningProfile, teamId } : AppleSigningConfig)
   let macos ← match getField? j "macos" with
     | none => pure ({} : AppleSigningConfig)
     | some mj =>
       let _ ← expectObj s!"{ctx}.macos" mj
       let signingIdentity ← getOptStr s!"{ctx}.macos" mj "signingIdentity"
       let provisioningProfile ← getOptStr s!"{ctx}.macos" mj "provisioningProfile"
-      pure ({ signingIdentity, provisioningProfile } : AppleSigningConfig)
+      let teamId ← getOptStr s!"{ctx}.macos" mj "teamId"
+      pure ({ signingIdentity, provisioningProfile, teamId } : AppleSigningConfig)
   let desktop ← match getField? j "desktop" with
     | none => pure ({} : DesktopSigningConfig)
     | some dj =>
       let _ ← expectObj s!"{ctx}.desktop" dj
       let linuxSigner ← getOptStr s!"{ctx}.desktop" dj "linuxSigner"
       let windowsCertificate ← getOptStr s!"{ctx}.desktop" dj "windowsCertificate"
-      pure ({ linuxSigner, windowsCertificate } : DesktopSigningConfig)
+      let windowsCertPasswordEnv ← getOptStr s!"{ctx}.desktop" dj "windowsCertPasswordEnv"
+      pure ({ linuxSigner, windowsCertificate, windowsCertPasswordEnv } : DesktopSigningConfig)
   return { android, ios, macos, desktop }
 
 /-- Parse a `lakeport.json` document into a `ResolvedConfig` layered atop defaults from `app`. -/
