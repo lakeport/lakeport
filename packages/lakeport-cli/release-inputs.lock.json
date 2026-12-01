@@ -70,7 +70,7 @@
           "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries-arm64.tbz2",
           "sha256": "ad1625821b49ccbbe733596223fdf99fd786470d679f2c9dfabd4a1a7b929282",
           "bytes": 317192878,
-          "clang_sha256": "unmeasured"
+          "clang_sha256": "881f5fec39dbb17f0638e9d222d3b530970e2ade9aa3ac335bef3abd4a3a4f52"
         },
         "darwin-x64": {
           "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/b90507fcf011da61bacfca613569d882f7749552/wasm-binaries.tbz2",

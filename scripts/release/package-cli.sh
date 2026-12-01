@@ -95,8 +95,20 @@ if [[ -z "$OUT_DIR" ]]; then
   exit 2
 fi
 
+to_native_path() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      if command -v cygpath >/dev/null 2>&1; then
+        cygpath -m "$1"
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s\n' "$1"
+}
+
 canonicalize_path() {
-  python3 -I -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$1"
+  python3 -I -c 'import os,sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$(to_native_path "$1")"
 }
 
 assert_not_dev_shm() {
@@ -159,7 +171,7 @@ npm_pack_from_stage() {
   if [[ -d "$lib_src" ]]; then
     cp -a "$lib_src/." "$npm_pkg/lib/" 2>/dev/null || true
   fi
-  python3 -I - "$npm_pkg" "$TARGET" <<'PY'
+  python3 -I - "$(to_native_path "$npm_pkg")" "$TARGET" <<'PY'
 import hashlib, json, pathlib, sys
 pkg = pathlib.Path(sys.argv[1])
 target = sys.argv[2]

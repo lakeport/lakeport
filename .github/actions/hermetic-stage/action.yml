@@ -1,0 +1,233 @@
+name: Run Hermetic Release Stage
+description: >-
+  Restore cached release inputs, download and unpack required upstream stage
+  tarballs (preserving symlinks and permissions), run 00-fetch + 10-toolchains
+  plus the requested hermetic stage under a deterministic per-target work dir,
+  and optionally pack and upload the resulting stage directory as a tar.gz
+  artifact.
+
+inputs:
+  target:
+    description: 'Release target triple (linux-x64, darwin-arm64, darwin-x64, win32-x64)'
+    required: true
+  version:
+    description: 'Release version without leading v (e.g. 1.0.0)'
+    required: true
+  stage:
+    description: 'Hermetic stage to execute (e.g. 00-fetch, 20-webrt, 50-closure, 80-audit)'
+    required: true
+  upstream-stages:
+    description: 'Space-separated upstream stage names to download and unpack into <work>/stages/'
+    required: false
+    default: ''
+  run-00-10:
+    description: 'Whether to run 00-fetch,10-toolchains before the stage (true/false)'
+    required: false
+    default: 'true'
+  upload-stage:
+    description: 'Whether to tar-pack and upload <work>/stages/<stage> as a workflow artifact (true/false)'
+    required: false
+    default: 'true'
+  audit-stage:
+    description: 'Single stage name for LAKEPORT_AUDIT_STAGES when running 80-audit'
+    required: false
+    default: ''
+  jobs:
+    description: 'Parallel compiler worker count passed to build-release.sh --jobs'
+    required: false
+    default: '4'
+  out-dir:
+    description: 'Optional --out directory for build-release.sh (defaults to runner.temp/release-<target>)'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Setup Python (Windows)
+      if: runner.os == 'Windows'
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install Linux host audit/packaging tools
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq patchelf strace zstd
+
+    - name: Ensure macOS host prerequisites (zstd, cmake)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v zstd >/dev/null 2>&1; then
+          brew install zstd
+        fi
+        if ! command -v cmake >/dev/null 2>&1; then
+          brew install cmake
+        fi
+
+    - name: Cache content-addressed hermetic release inputs
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/release-inputs
+        key: lakeport-release-inputs-${{ inputs.target }}-${{ hashFiles('packages/lakeport-cli/release-inputs.lock.json') }}
+
+    - name: Download upstream stage 20-webrt
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 20-webrt ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-20-webrt
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 30-android-runtime
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 30-android-runtime ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-30-android-runtime
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 35-apple-runtime
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 35-apple-runtime ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-35-apple-runtime
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 40-cli
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 40-cli ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-40-cli
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 50-closure
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 50-closure ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-50-closure
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 60-em-cache
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 60-em-cache ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-60-em-cache
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 65-sdk-cache
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 65-sdk-cache ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-65-sdk-cache
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Download upstream stage 70-bundle
+      if: contains(format(' {0} ', inputs.upstream-stages), ' 70-bundle ')
+      uses: actions/download-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-70-bundle
+        path: ${{ runner.temp }}/stage-archives
+
+    - name: Unpack upstream stage tarballs into deterministic work dir
+      if: inputs.upstream-stages != ''
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        UPSTREAM_STAGES: ${{ inputs.upstream-stages }}
+      run: |
+        set -euo pipefail
+        to_posix() {
+          case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) cygpath -u "$1" ;;
+            *) printf '%s\n' "$1" ;;
+          esac
+        }
+        WORK_POSIX="$(to_posix "${RUNNER_TEMP:?}/work-${TARGET}")"
+        ARCHIVES_POSIX="$(to_posix "${RUNNER_TEMP}/stage-archives")"
+        mkdir -p "$WORK_POSIX/stages"
+        for st in $UPSTREAM_STAGES; do
+          arc="$ARCHIVES_POSIX/${st}.tar.gz"
+          if [[ ! -f "$arc" ]]; then
+            echo "hermetic-stage: missing expected upstream archive $arc" >&2
+            exit 1
+          fi
+          echo "Unpacking ${st}.tar.gz -> $WORK_POSIX/stages/"
+          gzip -dc "$arc" | tar -C "$WORK_POSIX/stages" -xf -
+        done
+        rm -rf "$ARCHIVES_POSIX"
+
+    - name: Execute hermetic stage
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        VERSION: ${{ inputs.version }}
+        STAGE: ${{ inputs.stage }}
+        RUN_00_10: ${{ inputs.run-00-10 }}
+        AUDIT_STAGE: ${{ inputs.audit-stage }}
+        JOBS: ${{ inputs.jobs }}
+        CUSTOM_OUT_DIR: ${{ inputs.out-dir }}
+        HERMETIC_LOCK_YIELD_S: '0'
+      run: |
+        set -euo pipefail
+        WORK_DIR="${RUNNER_TEMP:?}/work-${TARGET}"
+        OUT_DIR="${CUSTOM_OUT_DIR:-${RUNNER_TEMP}/release-${TARGET}}"
+        INPUTS_DIR="${RUNNER_TEMP}/release-inputs"
+        mkdir -p "$WORK_DIR" "$OUT_DIR" "$INPUTS_DIR"
+        if [[ "$STAGE" == "00-fetch" || "$RUN_00_10" != "true" ]]; then
+          STAGES_CSV="$STAGE"
+        else
+          STAGES_CSV="00-fetch,10-toolchains,${STAGE}"
+        fi
+        if [[ -n "$AUDIT_STAGE" ]]; then
+          export LAKEPORT_AUDIT_STAGES="$AUDIT_STAGE"
+        fi
+        bash scripts/release/hermetic/build-release.sh \
+          --target "$TARGET" \
+          --version "v${VERSION}" \
+          --work "$WORK_DIR" \
+          --out "$OUT_DIR" \
+          --inputs "$INPUTS_DIR" \
+          --stages "$STAGES_CSV" \
+          --jobs "$JOBS"
+
+    - name: Pack stage directory as tar.gz (preserving symlinks and permissions)
+      if: inputs.upload-stage == 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        STAGE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        to_posix() {
+          case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) cygpath -u "$1" ;;
+            *) printf '%s\n' "$1" ;;
+          esac
+        }
+        WORK_POSIX="$(to_posix "${RUNNER_TEMP:?}/work-${TARGET}")"
+        PACK_POSIX="$(to_posix "${RUNNER_TEMP}/stage-pack")"
+        mkdir -p "$PACK_POSIX"
+        if [[ ! -d "$WORK_POSIX/stages/$STAGE" ]]; then
+          echo "hermetic-stage: missing stage output dir $WORK_POSIX/stages/$STAGE" >&2
+          exit 1
+        fi
+        tar -C "$WORK_POSIX/stages" -cf - "$STAGE" | gzip -1 > "$PACK_POSIX/${STAGE}.tar.gz"
+        ls -lh "$PACK_POSIX/${STAGE}.tar.gz"
+
+    - name: Upload stage tar.gz artifact
+      if: inputs.upload-stage == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: stage-${{ inputs.target }}-${{ inputs.stage }}
+        path: ${{ runner.temp }}/stage-pack/${{ inputs.stage }}.tar.gz
+        if-no-files-found: error
+        retention-days: 1

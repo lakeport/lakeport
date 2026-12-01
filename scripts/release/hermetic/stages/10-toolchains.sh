@@ -113,14 +113,13 @@ if [[ -z "$NODE_BIN" || ! -x "$NODE_BIN" ]]; then
   exit 1
 fi
 
-EM_LLVM_ROOT="$(_hermetic_to_native_path "$STAGE_OUT/emsdk/upstream/bin")"
-EM_BINARYEN_ROOT="$(_hermetic_to_native_path "$STAGE_OUT/emsdk/upstream")"
-EM_EMSCRIPTEN_ROOT="$(_hermetic_to_native_path "$STAGE_OUT/emsdk/upstream/emscripten")"
 EM_NODE_JS="$(_hermetic_to_native_path "$NODE_BIN")"
 cat > "$STAGE_OUT/emsdk/.emscripten" <<EOF
-LLVM_ROOT = '$EM_LLVM_ROOT'
-BINARYEN_ROOT = '$EM_BINARYEN_ROOT'
-EMSCRIPTEN_ROOT = '$EM_EMSCRIPTEN_ROOT'
+import os
+emsdk_path = os.path.dirname(os.path.abspath(os.environ.get('EM_CONFIG') or __file__)).replace('\\\\', '/')
+LLVM_ROOT = emsdk_path + '/upstream/bin'
+BINARYEN_ROOT = emsdk_path + '/upstream'
+EMSCRIPTEN_ROOT = emsdk_path + '/upstream/emscripten'
 NODE_JS = '$EM_NODE_JS'
 EOF
 

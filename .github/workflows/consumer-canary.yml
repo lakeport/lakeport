@@ -37,7 +37,9 @@ jobs:
   canary:
     name: Consumer Canary (${{ matrix.target }} on ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Builds the hermetic release (00-70; linux-x64 measured 53 min on a fresh 4-vCPU runner, darwin
+    # is slower) and then runs the consumer lifecycle. The strace audit (80) runs in release-cli.yml.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +51,7 @@ jobs:
             os: macos-15
             android_emulator: false
           - target: darwin-x64
-            os: macos-13
+            os: macos-15-intel
             android_emulator: false
           - target: win32-x64
             os: windows-2022
@@ -94,13 +96,26 @@ jobs:
             --version "0.0.0-ci.${{ github.run_number }}" \
             --work "$WORK_DIR" \
             --out "$OUT_DIR" \
-            --inputs "$INPUTS_DIR"
+            --inputs "$INPUTS_DIR" \
+            --stages 00-fetch,10-toolchains,20-webrt,30-android-runtime,35-apple-runtime,40-cli,50-closure,60-em-cache,65-sdk-cache,70-bundle
           if [ "${{ matrix.target }}" = "win32-x64" ]; then
             ARCHIVE="$OUT_DIR/lakeport-0.0.0-ci.${{ github.run_number }}-${{ matrix.target }}.zip"
           else
             ARCHIVE="$OUT_DIR/lakeport-0.0.0-ci.${{ github.run_number }}-${{ matrix.target }}.tar.gz"
           fi
           echo "cli_archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux desktop host prerequisites (GTK4 build + AT-SPI probe)
+        # Consumer host prerequisites (like Xcode on macOS or VS Build Tools on Windows), installed
+        # after the hermetic release build so they can never leak into the release inputs.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            pkg-config libgtk-4-dev libpango1.0-dev libcairo2-dev libfontconfig-dev \
+            xvfb xauth dbus at-spi2-core python3-gi gir1.2-atspi-2.0
 
       - name: Run consumer canary with KVM Android emulator (Linux)
         if: matrix.android_emulator == true
@@ -111,21 +126,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          # android-emulator-runner executes each script line separately with /usr/bin/sh (dash), so
+          # bash-only syntax and multi-line commands break (`set -o pipefail` is illegal in dash).
+          # Keep every line a complete, POSIX-sh command; the canary itself runs under bash.
           script: |
-            set -euo pipefail
-            EVIDENCE_DIR="${RUNNER_TEMP:?}/lakeport-canary-${{ matrix.target }}"
-            mkdir -p "$EVIDENCE_DIR"
-            ANDROID_SDK_ARG=""
-            if [ -n "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}" ]; then
-              ANDROID_SDK_ARG="--android-sdk ${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
-            fi
-            # shellcheck disable=SC2086
-            bash scripts/release/consumer-canary.sh \
-              --cli-archive "${{ steps.build_release.outputs.cli_archive }}" \
-              --evidence "$EVIDENCE_DIR" \
-              --targets "${{ inputs.targets || 'web,android,ios,macos,linux,windows' }}" \
-              $ANDROID_SDK_ARG \
-              --ci
+            mkdir -p "$RUNNER_TEMP/lakeport-canary-${{ matrix.target }}"
+            bash scripts/release/consumer-canary.sh --cli-archive "${{ steps.build_release.outputs.cli_archive }}" --evidence "$RUNNER_TEMP/lakeport-canary-${{ matrix.target }}" --targets "${{ inputs.targets || 'web,android,ios,macos,linux,windows' }}" --android-sdk "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" --ci
 
       - name: Run consumer canary (macOS & Windows)
         if: matrix.android_emulator != true

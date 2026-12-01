@@ -460,14 +460,45 @@ print(h.hexdigest(), os.path.getsize(p))
   printf '%s\n' "$cache_path"
 }
 
+# Canonical receipt chain hashing for upstream `lakeport.release-stage/1` receipts.
+# Excluded volatile / run-specific top-level fields:
+#   - `started`    : UTC wall-clock start timestamp
+#   - `duration_s` : wall-clock elapsed seconds
+#   - `reason`     : free-form summary string (stages 60/65 embed wall-clock timings)
+#   - `commands`   : raw executed argv log (embeds run-specific work/tmp paths)
+# Retained deterministic fields: `schema`, `stage`, `target`, `status`, `inputs`,
+# `outputs`, `host_tools`, and any structured stage metadata (e.g. `substeps`).
+stage_receipt_chain_hash() {
+  if [[ $# -ne 1 ]]; then
+    echo "usage: stage_receipt_chain_hash <receipt.json>" >&2
+    return 2
+  fi
+  "$HERMETIC_PYTHON" -I - "$1" <<'PY'
+import hashlib, json, pathlib, sys
+
+VOLATILE_RECEIPT_FIELDS = frozenset({"started", "duration_s", "reason", "commands"})
+p = pathlib.Path(sys.argv[1])
+doc = json.loads(p.read_text(encoding="utf-8"))
+if not isinstance(doc, dict) or doc.get("schema") != "lakeport.release-stage/1":
+    sys.stderr.write(f"stage_receipt_chain_hash: not a lakeport.release-stage/1 receipt: {p}\n")
+    sys.exit(1)
+canonical = {k: v for k, v in doc.items() if k not in VOLATILE_RECEIPT_FIELDS}
+encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+print(hashlib.sha256(encoded).hexdigest())
+PY
+}
+
 _stage_hash_paths() {
   "$HERMETIC_PYTHON" -I - "$WORK" "$HERMETIC_ROOT" "$INPUTS" "$@" <<'PY'
-import hashlib, os, pathlib, sys
+import hashlib, json, os, pathlib, sys
 
 work = pathlib.Path(sys.argv[1]).resolve()
 repo = pathlib.Path(sys.argv[2]).resolve()
 inputs = pathlib.Path(sys.argv[3]).resolve()
 paths = sys.argv[4:]
+
+# Keep in sync with stage_receipt_chain_hash and stage_begin.
+VOLATILE_RECEIPT_FIELDS = frozenset({"started", "duration_s", "reason", "commands"})
 
 def sha_file(p: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -475,6 +506,18 @@ def sha_file(p: pathlib.Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+def hash_input_file(p: pathlib.Path) -> str:
+    if p.name == "receipt.json":
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            doc = None
+        if isinstance(doc, dict) and doc.get("schema") == "lakeport.release-stage/1":
+            canonical = {k: v for k, v in doc.items() if k not in VOLATILE_RECEIPT_FIELDS}
+            encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            return hashlib.sha256(encoded).hexdigest()
+    return sha_file(p)
 
 def rel_key(p: pathlib.Path) -> str:
     rp = p.resolve()
@@ -496,7 +539,7 @@ for raw in paths:
         h = hashlib.sha256(f"symlink:{target}".encode("utf-8")).hexdigest()
         print(f"{rel_key(p)}\t{h}")
     elif p.is_file():
-        print(f"{rel_key(p)}\t{sha_file(p)}")
+        print(f"{rel_key(p)}\t{hash_input_file(p)}")
     elif p.is_dir():
         base_key = rel_key(p)
         for root_dir, dirnames, filenames in os.walk(p, followlinks=False):
@@ -510,7 +553,7 @@ for raw in paths:
                     target = os.readlink(fp)
                     h = hashlib.sha256(f"symlink:{target}".encode("utf-8")).hexdigest()
                 else:
-                    h = sha_file(fp)
+                    h = hash_input_file(fp)
                 print(f"{base_key}/{sub}\t{h}")
     else:
         sys.stderr.write(f"stage_input: unsupported path type '{raw}'\n")
@@ -579,6 +622,9 @@ rec_outputs = rec.get("outputs")
 if not isinstance(rec_inputs, dict) or not isinstance(rec_outputs, dict):
     sys.exit(1)
 
+# Keep in sync with stage_receipt_chain_hash and _stage_hash_paths.
+VOLATILE_RECEIPT_FIELDS = frozenset({"started", "duration_s", "reason", "commands"})
+
 def sha_file(p: pathlib.Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as f:
@@ -586,9 +632,23 @@ def sha_file(p: pathlib.Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def hash_one(p: pathlib.Path) -> str:
+def hash_output_one(p: pathlib.Path) -> str:
     if p.is_symlink():
         return hashlib.sha256(f"symlink:{os.readlink(p)}".encode("utf-8")).hexdigest()
+    return sha_file(p)
+
+def hash_input_one(p: pathlib.Path) -> str:
+    if p.is_symlink():
+        return hashlib.sha256(f"symlink:{os.readlink(p)}".encode("utf-8")).hexdigest()
+    if p.name == "receipt.json":
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            doc = None
+        if isinstance(doc, dict) and doc.get("schema") == "lakeport.release-stage/1":
+            canonical = {k: v for k, v in doc.items() if k not in VOLATILE_RECEIPT_FIELDS}
+            encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            return hashlib.sha256(encoded).hexdigest()
     return sha_file(p)
 
 def rel_key(p: pathlib.Path) -> str:
@@ -624,9 +684,9 @@ def expand_paths(raw_list):
                 for fn in filenames:
                     fp = rp_root / fn
                     sub = fp.relative_to(p).as_posix()
-                    out[f"{bk}/{sub}"] = hash_one(fp)
+                    out[f"{bk}/{sub}"] = hash_input_one(fp)
         else:
-            out[rel_key(p)] = hash_one(p)
+            out[rel_key(p)] = hash_input_one(p)
     return out
 
 auto_map = expand_paths(auto_paths)
@@ -645,7 +705,7 @@ else:
         p = resolve_key(k)
         if not p.exists() and not p.is_symlink():
             sys.exit(1)
-        if hash_one(p) != want_sha:
+        if hash_input_one(p) != want_sha:
             sys.exit(1)
 
 # Verify every recorded output still exists and matches its hash.
@@ -655,7 +715,7 @@ for rel, want_sha in rec_outputs.items():
     op = stage_out / rel
     if not op.exists() and not op.is_symlink():
         sys.exit(1)
-    if hash_one(op) != want_sha:
+    if hash_output_one(op) != want_sha:
         sys.exit(1)
 
 sys.exit(0)

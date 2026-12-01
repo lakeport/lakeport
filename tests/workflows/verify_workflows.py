@@ -42,8 +42,17 @@ except ModuleNotFoundError as exc:
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+CONSUMER_CANARY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "consumer-canary.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-cli.yml"
-EXPECTED_TARGETS = ("linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64")
+RELEASE_TARGET_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-target.yml"
+HERMETIC_STAGE_ACTION = REPO_ROOT / ".github" / "actions" / "hermetic-stage" / "action.yml"
+EXPECTED_TARGETS = ("linux-x64", "darwin-arm64", "darwin-x64", "win32-x64")
+ALLOWED_HOSTED_RUNNERS = frozenset({"ubuntu-24.04", "macos-15", "macos-15-intel", "windows-2022"})
+DEFAULT_MAX_TIMEOUT_MINUTES = 60
+RELEASE_MAX_TIMEOUT_MINUTES = 360
+# The consumer canary builds the hermetic release before exercising it, so it cannot fit in 60 min.
+CANARY_MAX_TIMEOUT_MINUTES = 300
+RELEASE_WORKFLOW_NAMES = frozenset({"release-cli.yml", "release-target.yml"})
 
 
 # ---------------------------------------------------------------------------
@@ -249,13 +258,34 @@ def ensure_non_shm(path: pathlib.Path) -> None:
         raise AssertionError(f"Refusing /dev/shm work path: {resolved}")
 
 
-def check_shell_syntax(wf_name: str, wf: dict[str, Any]) -> int:
+def check_shell_syntax(wf_name: str, wf: dict[str, Any], *, max_timeout: int | None = None) -> int:
     checked = 0
     expr_re = re.compile(r"\$\{\{[^}]+\}\}")
+    timeout_limit = (
+        max_timeout
+        if max_timeout is not None
+        else (
+            RELEASE_MAX_TIMEOUT_MINUTES
+            if wf_name in RELEASE_WORKFLOW_NAMES
+            else CANARY_MAX_TIMEOUT_MINUTES if wf_name == "consumer-canary.yml" else DEFAULT_MAX_TIMEOUT_MINUTES
+        )
+    )
     for job_id, job in wf["jobs"].items():
+        if "uses" in job:
+            # GitHub Actions reusable workflow caller jobs delegate timeouts to the called workflow's jobs.
+            if "timeout-minutes" in job:
+                raise AssertionError(
+                    f"{wf_name}:{job_id} reusable workflow call must not declare timeout-minutes directly"
+                )
+            uses_ref = str(job["uses"])
+            if uses_ref.startswith("./") and not (REPO_ROOT / uses_ref[2:]).is_file():
+                raise AssertionError(f"{wf_name}:{job_id} references missing reusable workflow: {uses_ref}")
+            continue
         timeout = job.get("timeout-minutes")
-        if isinstance(timeout, bool) or not isinstance(timeout, int) or not (1 <= timeout <= 60):
-            raise AssertionError(f"{wf_name}:{job_id} must declare bounded timeout-minutes (1..60)")
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or not (1 <= timeout <= timeout_limit):
+            raise AssertionError(
+                f"{wf_name}:{job_id} must declare bounded timeout-minutes (1..{timeout_limit})"
+            )
         for idx, step in enumerate(job.get("steps", [])):
             run_body = step.get("run")
             if not run_body:
@@ -278,6 +308,36 @@ def check_shell_syntax(wf_name: str, wf: dict[str, Any]) -> int:
                     f"{' '.join(checker)} failed for {wf_name}:{job_id} step #{idx + 1} ({step.get('name')}):\n{res.stderr}"
                 )
             checked += 1
+    return checked
+
+
+def check_composite_action_shell_syntax(action_name: str, action: dict[str, Any]) -> int:
+    checked = 0
+    expr_re = re.compile(r"\$\{\{[^}]+\}\}")
+    runs = action.get("runs")
+    if not isinstance(runs, dict) or runs.get("using") != "composite":
+        raise AssertionError(f"{action_name} must declare runs.using: composite")
+    for idx, step in enumerate(runs.get("steps", [])):
+        run_body = step.get("run")
+        if not run_body:
+            continue
+        shell = step.get("shell", "bash")
+        if shell not in ("bash", "sh"):
+            continue
+        sanitized = expr_re.sub("GHA_EXPR_PLACEHOLDER", run_body)
+        checker = ["sh", "-n"] if shell == "sh" else ["bash", "-n"]
+        res = subprocess.run(
+            checker,
+            input=sanitized,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise AssertionError(
+                f"{' '.join(checker)} failed for {action_name} step #{idx + 1} ({step.get('name')}):\n{res.stderr}"
+            )
+        checked += 1
     return checked
 
 
@@ -1045,19 +1105,114 @@ def populate_tarballs(
                 (npm_dir / f"create-lakeport-{version}.tgz").write_bytes(b"tarball")
 
 
-def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list[str]:
+def _as_needs_set(needs_val: Any) -> set[str]:
+    if isinstance(needs_val, str):
+        return {needs_val}
+    if isinstance(needs_val, list):
+        return {str(x) for x in needs_val}
+    return set()
+
+
+def verify_consumer_canary_workflow(canary: dict[str, Any]) -> list[str]:
+    jobs = canary.get("jobs", {})
+    cjob = jobs.get("canary")
+    if not isinstance(cjob, dict):
+        raise AssertionError("consumer-canary.yml missing 'canary' job")
+    inc = cjob.get("strategy", {}).get("matrix", {}).get("include")
+    if not isinstance(inc, list):
+        raise AssertionError("consumer-canary.yml:canary must define strategy.matrix.include")
+    matrix_targets = tuple(entry.get("target") for entry in inc if isinstance(entry, dict))
+    if matrix_targets != EXPECTED_TARGETS:
+        raise AssertionError(
+            f"consumer-canary.yml matrix targets {matrix_targets} differ from expected {EXPECTED_TARGETS}"
+        )
+    for entry in inc:
+        runner = entry.get("os")
+        if runner not in ALLOWED_HOSTED_RUNNERS:
+            raise AssertionError(
+                f"consumer-canary.yml target {entry.get('target')!r} uses disallowed/retired runner {runner!r} "
+                f"(allowed: {sorted(ALLOWED_HOSTED_RUNNERS)})"
+            )
+    return ["consumer-canary.yml hosted runner matrix and 300-minute timeout bound verified"]
+
+
+def verify_release_workflow(
+    rel: dict[str, Any],
+    work_dir: pathlib.Path,
+    *,
+    rel_target: dict[str, Any] | None = None,
+) -> list[str]:
     results: list[str] = []
     jobs = rel["jobs"]
+    if rel_target is None:
+        rel_target = load_workflow(RELEASE_TARGET_WORKFLOW)
 
-    # 0. Verify job graph, output wiring, and build-cli matrix parity with publish-npm targets.
-    if jobs["publish-release"].get("needs") != "build-cli":
-        raise AssertionError("publish-release must depend on build-cli")
+    # 0. Verify top-level permissions, concurrency, job graph, output wiring, and hosted runner matrix.
+    if rel.get("permissions") != {"contents": "read"}:
+        raise AssertionError(f"release-cli.yml top-level permissions must be minimal (contents: read), got {rel.get('permissions')!r}")
+    if not isinstance(rel.get("concurrency"), dict) or not rel["concurrency"].get("group"):
+        raise AssertionError("release-cli.yml must declare a concurrency group")
+    if jobs["build-target"].get("needs") != "prepare":
+        raise AssertionError("build-target must depend on prepare")
+    if jobs["build-target"].get("uses") != "./.github/workflows/release-target.yml":
+        raise AssertionError(f"build-target must call ./.github/workflows/release-target.yml, got {jobs['build-target'].get('uses')!r}")
+    if jobs["publish-release"].get("needs") != "build-target":
+        raise AssertionError("publish-release must depend on build-target")
     if jobs["publish-npm"].get("needs") != "publish-release":
         raise AssertionError("publish-npm must depend on publish-release")
+    if jobs["publish-release"].get("permissions") != {"contents": "write"}:
+        raise AssertionError(f"publish-release permissions must be contents: write only, got {jobs['publish-release'].get('permissions')!r}")
+    if jobs["publish-npm"].get("permissions") != {"contents": "read", "id-token": "write"}:
+        raise AssertionError(f"publish-npm permissions must be contents: read + id-token: write, got {jobs['publish-npm'].get('permissions')!r}")
 
-    matrix_targets = tuple(entry["target"] for entry in jobs["build-cli"]["strategy"]["matrix"]["include"])
+    matrix_entries = jobs["build-target"]["strategy"]["matrix"]["include"]
+    matrix_targets = tuple(entry["target"] for entry in matrix_entries)
     if matrix_targets != EXPECTED_TARGETS:
-        raise AssertionError(f"build-cli matrix targets {matrix_targets} differ from expected {EXPECTED_TARGETS}")
+        raise AssertionError(f"build-target matrix targets {matrix_targets} differ from expected {EXPECTED_TARGETS}")
+    for entry in matrix_entries:
+        runner = entry.get("os")
+        if runner not in ALLOWED_HOSTED_RUNNERS:
+            raise AssertionError(
+                f"release-cli.yml target {entry['target']!r} uses disallowed/retired runner {runner!r} "
+                f"(allowed: {sorted(ALLOWED_HOSTED_RUNNERS)})"
+            )
+        if entry["target"].startswith("darwin-") and entry.get("run_apple") is not True:
+            raise AssertionError(f"release-cli.yml darwin target {entry['target']!r} must set run_apple: true")
+        if not entry["target"].startswith("darwin-") and entry.get("run_apple") is not False:
+            raise AssertionError(f"release-cli.yml non-darwin target {entry['target']!r} must set run_apple: false")
+        if entry["target"] == "linux-x64" and entry.get("run_audit") is not True:
+            raise AssertionError("release-cli.yml linux-x64 must set run_audit: true")
+        if entry["target"] != "linux-x64" and entry.get("run_audit") is not False:
+            raise AssertionError(f"release-cli.yml non-linux target {entry['target']!r} must set run_audit: false")
+
+    # Verify per-target parallel DAG inside release-target.yml.
+    tjobs = rel_target["jobs"]
+    expected_dag_needs = {
+        "stage-00-fetch": set(),
+        "stage-20-webrt": {"stage-00-fetch"},
+        "stage-30-android-runtime": {"stage-00-fetch"},
+        "stage-35-apple-runtime": {"stage-00-fetch"},
+        "stage-40-cli": {"stage-00-fetch"},
+        "stage-50-closure": {"stage-20-webrt", "stage-30-android-runtime", "stage-35-apple-runtime", "stage-40-cli"},
+        "stage-60-em-cache": {"stage-50-closure"},
+        "stage-65-sdk-cache": {"stage-50-closure"},
+        "stage-70-bundle": {"stage-60-em-cache", "stage-65-sdk-cache"},
+        "stage-80-audit": {"stage-70-bundle"},
+        "smoke-test": {"stage-70-bundle"},
+    }
+    for jid, want_needs in expected_dag_needs.items():
+        if jid not in tjobs:
+            raise AssertionError(f"release-target.yml missing required DAG job {jid!r}")
+        got_needs = _as_needs_set(tjobs[jid].get("needs"))
+        if got_needs != want_needs:
+            raise AssertionError(f"release-target.yml:{jid} needs={sorted(got_needs)}, expected {sorted(want_needs)}")
+        if str(tjobs[jid].get("runs-on", "")).strip() != "${{ inputs.os }}":
+            raise AssertionError(f"release-target.yml:{jid} must use runs-on: ${{{{ inputs.os }}}}")
+    audit_matrix = tuple(tjobs["stage-80-audit"].get("strategy", {}).get("matrix", {}).get("audit_stage", []))
+    if audit_matrix != ("50-closure", "60-em-cache", "65-sdk-cache", "70-bundle"):
+        raise AssertionError(f"release-target.yml:stage-80-audit must split across 50/60/65/70, got {audit_matrix!r}")
+    if rel_target.get("permissions") != {"contents": "read"}:
+        raise AssertionError(f"release-target.yml permissions must be minimal (contents: read), got {rel_target.get('permissions')!r}")
 
     pub_rel_outputs = jobs["publish-release"].get("outputs", {})
     for key in ("release_mode", "github_release_status", "npm_publish_requested", "npm_publish_expected_status"):
@@ -1075,7 +1230,8 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     gh_rel_if = gh_rel_step["if"]
 
     cases = [
-        ("tag push v1.2.3", {"github": {"event_name": "push", "ref": "refs/tags/v1.2.3"}, "inputs": {}}, True, True),
+        # Tag pushes publish the GitHub release only; npm publication is dispatch-only (publish_npm=true).
+        ("tag push v1.2.3", {"github": {"event_name": "push", "ref": "refs/tags/v1.2.3"}, "inputs": {}}, True, False),
         ("branch push main", {"github": {"event_name": "push", "ref": "refs/heads/main"}, "inputs": {}}, False, False),
         (
             "dispatch build-only on main (publish_npm=false)",
@@ -1109,10 +1265,10 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
             raise AssertionError(f"{label}: gh_release if={gh_rel_if!r} -> {got_gh}, expected {expect_gh_rel}")
         if got_npm != expect_pub_npm:
             raise AssertionError(f"{label}: publish-npm if={pub_npm_if!r} -> {got_npm}, expected {expect_pub_npm}")
-    results.append("release-cli.yml GHA subset if: expressions verified across 6 trigger modes")
+    results.append("release-cli.yml + release-target.yml DAG, hosted runners, permissions, and 6 trigger modes verified")
 
-    # 2. Execute verbatim `ver` step from build-cli.
-    ver_script = find_step(jobs["build-cli"], step_id="ver")["run"]
+    # 2. Execute verbatim `ver` step from prepare.
+    ver_script = find_step(jobs["prepare"], step_id="ver")["run"]
     ver_dir = work_dir / "ver"
     ver_dir.mkdir(parents=True, exist_ok=True)
     for idx, (inp_ver, ref_name, expect_ok, expect_out) in enumerate(
@@ -1142,7 +1298,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         else:
             if "version" in parsed:
                 raise AssertionError(f"ver case #{idx} must not emit version on failure")
-    results.append("release-cli.yml build-cli version validation script verified (3 valid, 4 invalid)")
+    results.append("release-cli.yml prepare version validation script verified (3 valid, 4 invalid)")
 
     # 3. Execute verbatim `mode` and `status` steps from publish-release.
     mode_script = find_step(jobs["publish-release"], step_id="mode")["run"]
@@ -1313,18 +1469,18 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     assert "NPM_TOKEN" in proc.stderr and "workflow_dispatch" in proc.stderr
     assert "failed" in summary
 
-    # 4b. tag push refs/tags/v1.2.3 without NPM_TOKEN -> MUST FAIL clearly, 0 npm calls.
+    # 4b. tag push is not an npm publication trigger (dispatch-only), even with a token -> fails closed, 0 npm calls.
     proc, outs, calls, _ = run_publish_case(
-        "tag-missing-token",
+        "tag-push-not-a-trigger",
         event_name="push",
         ref_val="refs/tags/v1.2.3",
         inp_pub="",
-        token="",
+        token="fake-token",
         artifacts=full_artifacts,
     )
-    assert proc.returncode != 0, "tag push without NPM_TOKEN must fail non-zero"
-    assert outs.get("publish_status") == "failed" and outs.get("publish_reason") == "missing_npm_token"
-    assert calls == [], f"must not invoke npm without token: {calls}"
+    assert proc.returncode != 0, "publish-npm on a tag push must fail closed"
+    assert outs.get("publish_reason") == "unexpected_trigger", f"unexpected outputs: {outs}"
+    assert calls == [], f"must not invoke npm on a tag push: {calls}"
     assert "refs/tags/v1.2.3" in proc.stderr
 
     # 4c. unexpected invocation without publish trigger (including dispatch on tag with publish_npm=false) -> fails closed.
@@ -1382,7 +1538,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     assert proc.returncode != 0 and outs.get("publish_reason") == "missing_tarballs"
     assert calls == []
 
-    # 4g. valid full publish -> publishes 5 @lakeport/cli-* first, then lakeport, then create-lakeport.
+    # 4g. valid full publish -> publishes 4 @lakeport/cli-* first, then lakeport, then create-lakeport.
     proc, outs, calls, summary = run_publish_case(
         "full-publish-ok",
         event_name="workflow_dispatch",
@@ -1392,11 +1548,10 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
         artifacts=full_artifacts,
     )
     assert proc.returncode == 0, f"full publish failed: {proc.stderr}"
-    assert outs == {"publish_status": "published", "publish_reason": "ok", "published_count": "7"}, f"unexpected outputs: {outs}"
-    assert len(calls) == 7, f"expected 7 npm publish calls, got {len(calls)}: {calls}"
+    assert outs == {"publish_status": "published", "publish_reason": "ok", "published_count": "6"}, f"unexpected outputs: {outs}"
+    assert len(calls) == 6, f"expected 6 npm publish calls, got {len(calls)}: {calls}"
     expected_order = [
         "lakeport-cli-linux-x64-1.2.3.tgz",
-        "lakeport-cli-linux-arm64-1.2.3.tgz",
         "lakeport-cli-darwin-arm64-1.2.3.tgz",
         "lakeport-cli-darwin-x64-1.2.3.tgz",
         "lakeport-cli-win32-x64-1.2.3.tgz",
@@ -1412,12 +1567,12 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     # 4h. mid-stream npm publish failure (non-atomic) -> fails non-zero, reports partial count + reconciliation summary.
     proc, outs, calls, summary = run_publish_case(
         "mid-stream-npm-fail",
-        event_name="push",
+        event_name="workflow_dispatch",
         ref_val="refs/tags/v1.2.3",
-        inp_pub="",
+        inp_pub="true",
         token="fake-token",
         artifacts=full_artifacts,
-        fail_on="lakeport-cli-darwin-arm64-1.2.3.tgz",
+        fail_on="lakeport-cli-darwin-x64-1.2.3.tgz",
     )
     assert proc.returncode != 0, "mid-stream npm failure must abort publish step"
     assert outs == {
@@ -1427,7 +1582,7 @@ def verify_release_workflow(rel: dict[str, Any], work_dir: pathlib.Path) -> list
     }, f"expected partial failure outputs with published_count=2, got: {outs}"
     assert len(calls) == 3, f"expected stop at 3rd package, got {len(calls)}"
     assert "non-atomic" in proc.stderr and "lakeport-cli-linux-x64-1.2.3.tgz" in summary
-    assert "lakeport-cli-linux-arm64-1.2.3.tgz" in summary and "lakeport-cli-darwin-arm64-1.2.3.tgz" in summary
+    assert "lakeport-cli-darwin-arm64-1.2.3.tgz" in summary and "lakeport-cli-darwin-x64-1.2.3.tgz" in summary
 
     results.append("release-cli.yml publish-npm verbatim script verified across 8 positive/negative scenarios (incl. non-atomic partial failure)")
     return results
@@ -1449,10 +1604,16 @@ def main() -> int:
     args = parser.parse_args()
 
     ci = load_workflow(CI_WORKFLOW)
+    canary = load_workflow(CONSUMER_CANARY_WORKFLOW)
     rel = load_workflow(RELEASE_WORKFLOW)
+    rel_target = load_workflow(RELEASE_TARGET_WORKFLOW)
+    stage_action = yaml.safe_load(HERMETIC_STAGE_ACTION.read_text(encoding="utf-8"))
 
     ci_shells = check_shell_syntax("ci.yml", ci)
+    canary_shells = check_shell_syntax("consumer-canary.yml", canary)
     rel_shells = check_shell_syntax("release-cli.yml", rel)
+    rel_target_shells = check_shell_syntax("release-target.yml", rel_target)
+    action_shells = check_composite_action_shell_syntax("hermetic-stage/action.yml", stage_action)
 
     cleanup_work = False
     if args.work_dir is not None:
@@ -1467,13 +1628,18 @@ def main() -> int:
     ensure_non_shm(work_dir)
     try:
         ci_results = verify_ci_workflow(ci, work_dir, execute_motion=args.execute_ci_motion)
-        rel_results = verify_release_workflow(rel, work_dir)
+        canary_results = verify_consumer_canary_workflow(canary)
+        rel_results = verify_release_workflow(rel, work_dir, rel_target=rel_target)
     finally:
         if cleanup_work:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    print(f"[PASS] YAML + bash -n syntax checked: ci.yml ({ci_shells} steps), release-cli.yml ({rel_shells} steps)")
-    for item in ci_results + rel_results:
+    print(
+        f"[PASS] YAML + bash -n syntax checked: ci.yml ({ci_shells} steps), "
+        f"consumer-canary.yml ({canary_shells} steps), release-cli.yml ({rel_shells} steps), "
+        f"release-target.yml ({rel_target_shells} steps), hermetic-stage/action.yml ({action_shells} steps)"
+    )
+    for item in ci_results + canary_results + rel_results:
         print(f"[PASS] {item}")
     return 0
 

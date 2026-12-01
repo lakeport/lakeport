@@ -354,6 +354,65 @@ class WorkflowInstallerMutantTest(unittest.TestCase):
         s_w["run"] = "# install lean\n./elan-init.ps1\n" + s_w["run"]
         self._assert_installer_rejected(ci_win_sdk, "elan-init")
 
+    # --- Release workflow timeout bounds (1..360), canary (1..300) vs CI bounds (1..60) ---
+
+    def test_release_timeout_bounds_and_ci_canary_60min_cap(self) -> None:
+        canary = vw.load_workflow(vw.CONSUMER_CANARY_WORKFLOW)
+        rel = vw.load_workflow(vw.RELEASE_WORKFLOW)
+        rel_target = vw.load_workflow(vw.RELEASE_TARGET_WORKFLOW)
+
+        # Live workflows pass their respective timeout bounds.
+        vw.check_shell_syntax("consumer-canary.yml", canary)
+        vw.check_shell_syntax("release-cli.yml", rel)
+        vw.check_shell_syntax("release-target.yml", rel_target)
+        vw.verify_consumer_canary_workflow(canary)
+        vw.verify_release_workflow(rel, self.work_dir, rel_target=rel_target)
+
+        # consumer-canary.yml builds the release before exercising it: bounded at 300, not 60.
+        canary_over = copy.deepcopy(canary)
+        canary_over["jobs"]["canary"]["timeout-minutes"] = 301
+        with self.assertRaises(AssertionError) as ctx_c:
+            vw.check_shell_syntax("consumer-canary.yml", canary_over)
+        self.assertIn("(1..300)", str(ctx_c.exception))
+
+        # ci.yml must still reject timeout-minutes > 60.
+
+        ci_over = self._clone_ci()
+        ci_over["jobs"]["cli-and-lean-verify"]["timeout-minutes"] = 61
+        with self.assertRaises(AssertionError) as ctx_ci:
+            vw.check_shell_syntax("ci.yml", ci_over)
+        self.assertIn("(1..60)", str(ctx_ci.exception))
+
+        # release-target.yml accepts up to 360 (GitHub-hosted max), rejects 0, >360, missing, or bool.
+        rt_ok = copy.deepcopy(rel_target)
+        rt_ok["jobs"]["stage-50-closure"]["timeout-minutes"] = 360
+        vw.check_shell_syntax("release-target.yml", rt_ok)
+
+        for bad_t in (None, 0, 361, True):
+            rt_bad = copy.deepcopy(rel_target)
+            if bad_t is None:
+                rt_bad["jobs"]["stage-50-closure"].pop("timeout-minutes", None)
+            else:
+                rt_bad["jobs"]["stage-50-closure"]["timeout-minutes"] = bad_t
+            with self.assertRaises(AssertionError) as ctx_r:
+                vw.check_shell_syntax("release-target.yml", rt_bad)
+            self.assertIn("(1..360)", str(ctx_r.exception))
+
+        # Reusable workflow caller job must not declare timeout-minutes directly.
+        rel_caller_tmo = copy.deepcopy(rel)
+        rel_caller_tmo["jobs"]["build-target"]["timeout-minutes"] = 60
+        with self.assertRaises(AssertionError) as ctx_call:
+            vw.check_shell_syntax("release-cli.yml", rel_caller_tmo)
+        self.assertIn("reusable workflow call", str(ctx_call.exception))
+
+        # Disallowed/retired runner labels (e.g. macos-13, self-hosted) are rejected.
+        for bad_runner in ("macos-13", "self-hosted"):
+            rel_bad_os = copy.deepcopy(rel)
+            rel_bad_os["jobs"]["build-target"]["strategy"]["matrix"]["include"][2]["os"] = bad_runner
+            with self.assertRaises(AssertionError) as ctx_os:
+                vw.verify_release_workflow(rel_bad_os, self.work_dir, rel_target=rel_target)
+            self.assertIn("disallowed/retired runner", str(ctx_os.exception))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
