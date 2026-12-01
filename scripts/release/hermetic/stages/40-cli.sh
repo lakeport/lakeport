@@ -48,6 +48,12 @@ stage_input \
   "$HERMETIC_ROOT/packages/lakeport-cli/web-runtime" \
   "$HERMETIC_ROOT/packages/lakeport-cli/templates"
 
+ZLIB_TAR=""
+if [[ "$TARGET" == win32-* ]]; then
+  ZLIB_TAR="$(fetch_input host-prereqs.zlib)"
+  stage_input "$ZLIB_TAR"
+fi
+
 rc=0
 stage_begin 40-cli || rc=$?
 if [[ "$rc" -eq 10 ]]; then
@@ -70,13 +76,11 @@ CLI_RECEIPT="$STAGE_DIR/cli-build-receipt.json"
 rm -rf "$CLI_BUILD_DIR" "$INIT_BUILD_DIR"
 mkdir -p "$CLI_BUILD_DIR" "$INIT_BUILD_DIR/LakeportCli"
 
-# On win32-*, fetch pinned zlib source from release-inputs.lock.json (host-prereqs.zlib)
-# and compile static libz.a using stage-10 clang.exe + llvm-ar.exe against discovered MSVC/SDK headers.
+# On win32-*, compile pinned static libz.a (fetched before stage_begin) using stage-10
+# clang.exe + llvm-ar.exe against discovered MSVC/SDK headers.
 WIN_ZLIB_ENV=()
 WIN_SDK_JSON=""
 if [[ "$TARGET" == win32-* ]]; then
-  ZLIB_TAR="$(fetch_input host-prereqs.zlib)"
-  stage_input "$ZLIB_TAR"
   ZLIB_WORK="$STAGE_DIR/zlib-build"
   rm -rf "$ZLIB_WORK"
   mkdir -p "$ZLIB_WORK/src" "$ZLIB_WORK/obj" "$ZLIB_WORK/out/include"

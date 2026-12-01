@@ -16,37 +16,24 @@ on:
         default: false
         type: boolean
 
+concurrency:
+  group: release-cli-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   SOURCE_DATE_EPOCH: '1767225600'
 
 jobs:
-  build-cli:
-    name: Build & Package (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: linux-x64
-            os: ubuntu-24.04
-          - target: linux-arm64
-            os: ubuntu-24.04-arm
-          - target: darwin-arm64
-            os: macos-15
-          - target: darwin-x64
-            os: macos-13
-          - target: win32-x64
-            os: windows-2022
-
+  prepare:
+    name: Validate Release Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Determine release version
         id: ver
         shell: bash
@@ -60,119 +47,44 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install Linux host audit/packaging tools
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y patchelf strace zstd
-
-      - name: Cache content-addressed hermetic release inputs
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/release-inputs
-          key: lakeport-release-inputs-${{ matrix.target }}-${{ hashFiles('packages/lakeport-cli/release-inputs.lock.json') }}
-
-      - name: Stamp npm package versions
-        shell: bash
-        run: |
-          node -e '
-            const fs = require("fs");
-            const v = process.argv[1];
-            const paths = [
-              "packages/lakeport-npm/lakeport/package.json",
-              "packages/lakeport-npm/create-lakeport/package.json",
-              "packages/create-lakeport/package.json",
-              "packages/lakeport-npm/cli-linux-x64/package.json",
-              "packages/lakeport-npm/cli-linux-arm64/package.json",
-              "packages/lakeport-npm/cli-darwin-arm64/package.json",
-              "packages/lakeport-npm/cli-darwin-x64/package.json",
-              "packages/lakeport-npm/cli-win32-x64/package.json",
-            ];
-            for (const p of paths) {
-              const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
-              pkg.version = v;
-              if (pkg.optionalDependencies) {
-                for (const k of Object.keys(pkg.optionalDependencies)) pkg.optionalDependencies[k] = v;
-              }
-              if (pkg.dependencies && pkg.dependencies.lakeport) pkg.dependencies.lakeport = v;
-              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
-            }
-          ' "${{ steps.ver.outputs.version }}"
-
-      - name: Prepare MinGW headers and static zlib (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/release/windows-cli-deps.ps1 -OutDir (Join-Path $env:RUNNER_TEMP "lakeport-zlib")
-
-      - name: Run hermetic release pipeline (stages 00-80)
-        shell: bash
-        run: |
-          bash scripts/release/hermetic/build-release.sh \
-            --target "${{ matrix.target }}" \
-            --version "v${{ steps.ver.outputs.version }}" \
-            --work "${{ runner.temp }}/work-${{ matrix.target }}" \
-            --out "${{ runner.temp }}/release-${{ matrix.target }}" \
-            --inputs "${{ runner.temp }}/release-inputs"
-
-      - name: Pack npm tarballs from hermetic stage-40 CLI
-        shell: bash
-        run: |
-          bash scripts/release/package-cli.sh \
-            --target "${{ matrix.target }}" \
-            --version "v${{ steps.ver.outputs.version }}" \
-            --work "${{ runner.temp }}/work-${{ matrix.target }}" \
-            --out-dir "${{ runner.temp }}/release-${{ matrix.target }}" \
-            --inputs "${{ runner.temp }}/release-inputs" \
-            --with-runtime-tarball \
-            --npm-pack
-
-      - name: Smoke test packaged CLI (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          SMOKE="${{ runner.temp }}/smoke-${{ matrix.target }}"
-          mkdir -p "$SMOKE"
-          bash scripts/install.sh \
-            --version "v${{ steps.ver.outputs.version }}" \
-            --dir "$SMOKE/install" \
-            --base-url "file://${{ runner.temp }}/release-${{ matrix.target }}" \
-            --no-modify-path
-          "$SMOKE/install/bin/lakeport" --version
-          "$SMOKE/install/bin/lakeport" init "$SMOKE/app" --template default --yes --no-setup || \
-            "$SMOKE/install/bin/lakeport" init "$SMOKE/app" --template default --yes
-          "$SMOKE/install/bin/lakeport" doctor --json > "$SMOKE/doctor.json"
-          "$SMOKE/install/bin/lakeport" setup --web --dry-run --json > "$SMOKE/setup.json"
-
-      - name: Smoke test packaged CLI (Windows x64)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $smoke = Join-Path $env:RUNNER_TEMP "smoke-win32-x64"
-          New-Item -ItemType Directory -Path $smoke -Force | Out-Null
-          $cliBin = Join-Path $env:RUNNER_TEMP "work-win32-x64/stages/40-cli/out/bin/lakeport.exe"
-          & $cliBin --version
-          & $cliBin init (Join-Path $smoke "app") --template default --yes
-          & $cliBin doctor --json | Out-File -FilePath (Join-Path $smoke "doctor.json") -Encoding utf8
-          & $cliBin setup --web --dry-run --json | Out-File -FilePath (Join-Path $smoke "setup.json") -Encoding utf8
-
-      - name: Upload platform release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ matrix.target }}
-          path: ${{ runner.temp }}/release-${{ matrix.target }}/*
-          if-no-files-found: error
+  build-target:
+    name: Release DAG (${{ matrix.target }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            os: ubuntu-24.04
+            run_apple: false
+            run_audit: true
+          - target: darwin-arm64
+            os: macos-15
+            run_apple: true
+            run_audit: false
+          - target: darwin-x64
+            os: macos-15-intel
+            run_apple: true
+            run_audit: false
+          - target: win32-x64
+            os: windows-2022
+            run_apple: false
+            run_audit: false
+    uses: ./.github/workflows/release-target.yml
+    with:
+      target: ${{ matrix.target }}
+      os: ${{ matrix.os }}
+      version: ${{ needs.prepare.outputs.version }}
+      run_apple: ${{ matrix.run_apple }}
+      run_audit: ${{ matrix.run_audit }}
 
   publish-release:
     name: Aggregate Checksums & Create GitHub Release
-    needs: build-cli
+    needs: build-target
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write
     outputs:
       release_mode: ${{ steps.mode.outputs.release_mode }}
       github_release_status: ${{ steps.status.outputs.github_release_status }}
@@ -206,17 +118,19 @@ jobs:
             echo "npm_publish_requested=$npm_publish_requested"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Download all platform artifacts
+      - name: Download all platform release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: ${{ runner.temp }}/all-artifacts
 
       - name: Merge SHA256SUMS.txt and release-manifest.json
         shell: bash
         run: |
-          DIST="${{ runner.temp }}/release-dist"
+          set -euo pipefail
+          DIST="${RUNNER_TEMP:?}/release-dist"
           mkdir -p "$DIST"
-          python3 - "${{ runner.temp }}/all-artifacts" "$DIST" <<'PY'
+          python3 - "${RUNNER_TEMP}/all-artifacts" "$DIST" <<'PY'
           import hashlib, json, pathlib, shutil, sys
           src = pathlib.Path(sys.argv[1])
           dst = pathlib.Path(sys.argv[2])
@@ -290,6 +204,9 @@ jobs:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.publish_npm == true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       publish_status: ${{ steps.publish.outputs.publish_status }}
       publish_reason: ${{ steps.publish.outputs.publish_reason }}
@@ -301,9 +218,10 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Download all platform artifacts
+      - name: Download all platform release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: ${{ runner.temp }}/all-artifacts
 
       - name: Publish platform @lakeport/cli-* packages first, then lakeport & create-lakeport
@@ -361,7 +279,7 @@ jobs:
             fail_publish "missing_artifacts_dir" "Downloaded release artifacts directory is missing: '${ARTIFACTS_DIR:-<unset>}'."
           fi
 
-          expected_targets=(linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64)
+          expected_targets=(linux-x64 darwin-arm64 darwin-x64 win32-x64)
           cli_tarballs=()
           missing=()
 

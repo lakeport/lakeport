@@ -177,7 +177,7 @@ REPLAY_STAGES_LIST="${LAKEPORT_AUDIT_STAGES:-50-closure 60-em-cache 65-sdk-cache
 
 # Link upstream stage directories from WORK into REPLAY_WORK (all inside WORK),
 # excluding any stage that will be replayed fresh under strace.
-for up_stage in 00-fetch 10-toolchains 20-webrt 30-android-runtime 40-cli 50-closure 60-em-cache; do
+for up_stage in 00-fetch 10-toolchains 20-webrt 30-android-runtime 40-cli 50-closure 60-em-cache 65-sdk-cache; do
   if [[ " $REPLAY_STAGES_LIST " == *" $up_stage "* ]]; then
     continue
   fi
