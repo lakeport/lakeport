@@ -1224,7 +1224,8 @@ def verify_release_workflow(
     gh_rel_if = gh_rel_step["if"]
 
     cases = [
-        ("tag push v1.2.3", {"github": {"event_name": "push", "ref": "refs/tags/v1.2.3"}, "inputs": {}}, True, True),
+        # Tag pushes publish the GitHub release only; npm publication is dispatch-only (publish_npm=true).
+        ("tag push v1.2.3", {"github": {"event_name": "push", "ref": "refs/tags/v1.2.3"}, "inputs": {}}, True, False),
         ("branch push main", {"github": {"event_name": "push", "ref": "refs/heads/main"}, "inputs": {}}, False, False),
         (
             "dispatch build-only on main (publish_npm=false)",
@@ -1462,18 +1463,18 @@ def verify_release_workflow(
     assert "NPM_TOKEN" in proc.stderr and "workflow_dispatch" in proc.stderr
     assert "failed" in summary
 
-    # 4b. tag push refs/tags/v1.2.3 without NPM_TOKEN -> MUST FAIL clearly, 0 npm calls.
+    # 4b. tag push is not an npm publication trigger (dispatch-only), even with a token -> fails closed, 0 npm calls.
     proc, outs, calls, _ = run_publish_case(
-        "tag-missing-token",
+        "tag-push-not-a-trigger",
         event_name="push",
         ref_val="refs/tags/v1.2.3",
         inp_pub="",
-        token="",
+        token="fake-token",
         artifacts=full_artifacts,
     )
-    assert proc.returncode != 0, "tag push without NPM_TOKEN must fail non-zero"
-    assert outs.get("publish_status") == "failed" and outs.get("publish_reason") == "missing_npm_token"
-    assert calls == [], f"must not invoke npm without token: {calls}"
+    assert proc.returncode != 0, "publish-npm on a tag push must fail closed"
+    assert outs.get("publish_reason") == "unexpected_trigger", f"unexpected outputs: {outs}"
+    assert calls == [], f"must not invoke npm on a tag push: {calls}"
     assert "refs/tags/v1.2.3" in proc.stderr
 
     # 4c. unexpected invocation without publish trigger (including dispatch on tag with publish_npm=false) -> fails closed.
@@ -1560,9 +1561,9 @@ def verify_release_workflow(
     # 4h. mid-stream npm publish failure (non-atomic) -> fails non-zero, reports partial count + reconciliation summary.
     proc, outs, calls, summary = run_publish_case(
         "mid-stream-npm-fail",
-        event_name="push",
+        event_name="workflow_dispatch",
         ref_val="refs/tags/v1.2.3",
-        inp_pub="",
+        inp_pub="true",
         token="fake-token",
         artifacts=full_artifacts,
         fail_on="lakeport-cli-darwin-x64-1.2.3.tgz",
