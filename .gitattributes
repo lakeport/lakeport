@@ -1,0 +1,4 @@
+# The hermetic release pipeline and the runtime bundle hash repository bytes (pinned patches,
+# SDK sources, CLI sources). A checkout must therefore be byte-identical on every host, so line
+# endings are never converted (Windows runners and Git for Windows default to core.autocrlf=true).
+* -text
