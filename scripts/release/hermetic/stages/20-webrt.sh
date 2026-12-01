@@ -98,8 +98,14 @@ EM_CFG_NATIVE="$(_hermetic_to_native_path "$EMSDK_DIR/.emscripten")"
 EM_CACHE_NATIVE="$(_hermetic_to_native_path "$EM_CACHE_DIR")"
 EM_TMP_NATIVE="$(_hermetic_to_native_path "$TMPDIR")"
 CMAKE_GEN_ARGS=()
-if [[ -z "${HERMETIC_MAKE:-}" && -n "${HERMETIC_NINJA:-}" ]]; then
+# On Windows, emcmake.py injects `-G Ninja` whenever no generator is given and ninja is on PATH,
+# so a MinGW `make` as CMAKE_MAKE_PROGRAM would contradict the generator (hosted windows-2022 has
+# both). Windows therefore always uses Ninja when available, which is also the configuration whose
+# libuv.a matched linux-x64 byte-for-byte on windows-dev.
+if [[ -n "${HERMETIC_NINJA:-}" ]] && { _hermetic_is_win32 || [[ -z "${HERMETIC_MAKE:-}" ]]; }; then
   CMAKE_GEN_ARGS=(-G Ninja "-DCMAKE_MAKE_PROGRAM=$(_hermetic_to_native_path "$HERMETIC_NINJA")")
+elif _hermetic_is_win32; then
+  CMAKE_GEN_ARGS=(-G "MinGW Makefiles" "-DCMAKE_MAKE_PROGRAM=$(_hermetic_to_native_path "$HERMETIC_MAKE")")
 else
   CMAKE_GEN_ARGS=("-DCMAKE_MAKE_PROGRAM=${HERMETIC_MAKE:-/usr/bin/make}")
 fi
