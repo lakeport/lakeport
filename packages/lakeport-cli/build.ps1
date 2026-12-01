@@ -110,8 +110,8 @@ $Modules = @(
   "TestMcp",
   "TestNativeInputs",
   "TestPipeline",
-  "TestCompiler",
   "Init",
+  "TestCompiler",
   "Cli"
 )
 

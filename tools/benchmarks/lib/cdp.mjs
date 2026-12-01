@@ -112,7 +112,12 @@ export async function launchHeadlessChromium({ binPath, taskDir }) {
   const userDataDir = mkdtempSync(join(safeTaskDir, 'chromium-profile-'));
   // Chromium creates $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket;
   // Linux AF_UNIX sun_path is capped at 108 bytes, so keep TMPDIR short and disk-backed.
-  const tmpBase = safeTaskDir.length <= 50 ? safeTaskDir : assertDiskBackedPath(DEFAULT_TASK_ROOT, 'browser tmpBase');
+  // Budget: <tmpBase>/c-XXXXXX/com.google.Chrome.XXXXXX/SingletonSocket adds ~52 bytes, so tmpBase
+  // must stay <= 50. CI runners set XDG_CACHE_HOME deep under the workspace, so fall back to a short
+  // disk-backed /tmp dir (never /dev/shm) when both the task dir and the default task root are long.
+  const tmpBase = [safeTaskDir, DEFAULT_TASK_ROOT, '/tmp/lakeport-cdp']
+    .map((p) => assertDiskBackedPath(p, 'browser tmpBase'))
+    .find((p) => p.length <= 50);
   mkdirSync(tmpBase, { recursive: true });
   const browserTmpDir = mkdtempSync(join(tmpBase, 'c-'));
 
