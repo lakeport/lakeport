@@ -175,6 +175,32 @@ public final class NativeCoreTextParagraph: NativePaintText {
         }
     }
 
+    // Bezier evaluation kept out of the `applyWithBlock` closure below: inlined in the closure,
+    // these arithmetic expressions exceed newer Swift type-checkers' time limit.
+    private static func quadPoint(_ p0: CGPoint, _ c: CGPoint, _ p1: CGPoint, _ t: CGFloat) -> CGPoint {
+        let mt: CGFloat = 1.0 - t
+        let a: CGFloat = mt * mt
+        let b: CGFloat = 2.0 * mt * t
+        let d: CGFloat = t * t
+        let x: CGFloat = a * p0.x + b * c.x + d * p1.x
+        let y: CGFloat = a * p0.y + b * c.y + d * p1.y
+        return CGPoint(x: x, y: y)
+    }
+
+    private static func cubicPoint(_ p0: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ p1: CGPoint,
+                                   _ t: CGFloat) -> CGPoint {
+        let mt: CGFloat = 1.0 - t
+        let mt2: CGFloat = mt * mt
+        let t2: CGFloat = t * t
+        let a: CGFloat = mt2 * mt
+        let b: CGFloat = 3.0 * mt2 * t
+        let c: CGFloat = 3.0 * mt * t2
+        let d: CGFloat = t2 * t
+        let x: CGFloat = a * p0.x + b * c1.x + c * c2.x + d * p1.x
+        let y: CGFloat = a * p0.y + b * c1.y + c * c2.y + d * p1.y
+        return CGPoint(x: x, y: y)
+    }
+
     private static func bandIntersectSegment(
         p0: CGPoint, p1: CGPoint,
         yMin: CGFloat, yMax: CGFloat,
@@ -244,7 +270,7 @@ public final class NativeCoreTextParagraph: NativePaintText {
                 var gxMax = -CGFloat.greatestFiniteMagnitude
                 var cur = CGPoint.zero
                 var subStart = CGPoint.zero
-                path.applyWithBlock { elemPtr in
+                path.applyWithBlock { (elemPtr: UnsafePointer<CGPathElement>) in
                     let elem = elemPtr.pointee
                     switch elem.type {
                     case .moveToPoint:
@@ -256,27 +282,23 @@ public final class NativeCoreTextParagraph: NativePaintText {
                                                   gxMin: &gxMin, gxMax: &gxMax)
                         cur = p1
                     case .addQuadCurveToPoint:
-                        let c = elem.points[0], p1 = elem.points[1]
+                        let c: CGPoint = elem.points[0]
+                        let p1: CGPoint = elem.points[1]
                         var prev = cur
                         for s in 1...6 {
-                            let t = CGFloat(s) / 6.0
-                            let mt = 1.0 - t
-                            let q = CGPoint(x: mt * mt * cur.x + 2 * mt * t * c.x + t * t * p1.x,
-                                            y: mt * mt * cur.y + 2 * mt * t * c.y + t * t * p1.y)
+                            let q: CGPoint = Self.quadPoint(cur, c, p1, CGFloat(s) / 6.0)
                             Self.bandIntersectSegment(p0: prev, p1: q, yMin: localYMin, yMax: localYMax,
                                                       gxMin: &gxMin, gxMax: &gxMax)
                             prev = q
                         }
                         cur = p1
                     case .addCurveToPoint:
-                        let c1 = elem.points[0], c2 = elem.points[1], p1 = elem.points[2]
+                        let c1: CGPoint = elem.points[0]
+                        let c2: CGPoint = elem.points[1]
+                        let p1: CGPoint = elem.points[2]
                         var prev = cur
                         for s in 1...8 {
-                            let t = CGFloat(s) / 8.0
-                            let mt = 1.0 - t
-                            let mt2 = mt * mt, t2 = t * t
-                            let q = CGPoint(x: mt2 * mt * cur.x + 3 * mt2 * t * c1.x + 3 * mt * t2 * c2.x + t2 * t * p1.x,
-                                            y: mt2 * mt * cur.y + 3 * mt2 * t * c1.y + 3 * mt * t2 * c2.y + t2 * t * p1.y)
+                            let q: CGPoint = Self.cubicPoint(cur, c1, c2, p1, CGFloat(s) / 8.0)
                             Self.bandIntersectSegment(p0: prev, p1: q, yMin: localYMin, yMax: localYMax,
                                                       gxMin: &gxMin, gxMax: &gxMax)
                             prev = q

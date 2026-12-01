@@ -156,7 +156,10 @@ hermetic_init() {
     if [[ -z "${HERMETIC_BASE_PATH:-}" ]]; then
       local _bp="/ucrt64/bin:/usr/bin:/bin"
       local _tool
-      for _tool in "$HERMETIC_PYTHON" "$HERMETIC_CURL" "$HERMETIC_CMAKE" "$HERMETIC_NINJA" "$HERMETIC_NODE"; do
+      # git: 65-sdk-cache and bundle.py snapshot shipped SDK sources with `git ls-files` from native
+      # Python, which does not see Git for Windows' cmd/ or mingw64/bin unless they are on PATH.
+      HERMETIC_GIT="${HERMETIC_GIT:-$(command -v git 2>/dev/null || true)}"
+      for _tool in "$HERMETIC_PYTHON" "$HERMETIC_CURL" "$HERMETIC_CMAKE" "$HERMETIC_NINJA" "$HERMETIC_NODE" "$HERMETIC_GIT"; do
         [[ -n "$_tool" ]] && _bp="$(_hermetic_append_path_dir "$_bp" "$(dirname "$_tool")")"
       done
       if [[ -x "$host_cache_home/lakeport/host-prereqs/jdk-17/bin/java.exe" ]]; then
@@ -425,8 +428,11 @@ print(h.hexdigest(), os.path.getsize(p))
       TEMP="$(_hermetic_to_native_path "$TMPDIR")" TMP="$(_hermetic_to_native_path "$TMPDIR")"
     )
   fi
+  # --retry alone does not retry DNS failures (curl exit 6), which hosted runners hit transiently;
+  # --retry-all-errors is safe because every download is verified against its pinned sha256 below.
   if ! /usr/bin/env -i "${curl_env[@]}" \
-      "${HERMETIC_CURL:-/usr/bin/curl}" -sSfL --retry 3 --retry-delay 2 -o "$tmp_file" "$url"; then
+      "${HERMETIC_CURL:-/usr/bin/curl}" -sSfL --retry 6 --retry-delay 5 --retry-all-errors \
+      --connect-timeout 30 -o "$tmp_file" "$url"; then
     rm -f "$tmp_file"
     echo "fetch_input: download failed for '$input_id' ($url)" >&2
     return 1

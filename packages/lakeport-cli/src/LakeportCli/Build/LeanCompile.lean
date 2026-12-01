@@ -54,7 +54,8 @@ private def recordedSourceMatchesSdkRel (recordedSource rel : String) : Bool :=
   if !rel.startsWith "packages/" || (rel.splitOn "..").length > 1 then
     false
   else
-    let parts := recordedSource.splitOn "/packages/"
+    -- Receipts record the producing host's path, with backslashes on Windows.
+    let parts := (Toolchain.normSlashes recordedSource).splitOn "/packages/"
     if parts.length < 2 then
       false
     else

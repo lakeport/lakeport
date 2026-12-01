@@ -455,7 +455,7 @@ def frameworkSourcesFrom (dir : System.FilePath) : IO (Array System.FilePath × 
       else if !rawFp.isAbsolute && (← (Toolchain.repoDir / sourceRaw).pathExists) then
         pure (Toolchain.repoDir / sourceRaw)
       else
-        let parts := sourceRaw.splitOn "/packages/"
+        let parts := (Toolchain.normSlashes sourceRaw).splitOn "/packages/"
         if parts.length >= 2 then
           let relCand := Toolchain.repoDir / ("packages/" ++ parts.getLast!)
           if ← relCand.pathExists then pure relCand else pure rawFp
@@ -483,7 +483,14 @@ def frameworkSourcesFrom (dir : System.FilePath) : IO (Array System.FilePath × 
           | .error _ =>
             match artifacts.getObjValAs? String relKey with
             | .ok h => pure h
-            | .error _ => throw <| IO.userError s!"framework receipt does not bind {path} (or {relKey})"
+            | .error _ =>
+              -- The closure receipt keys artifacts by the producing host's `str(path)`
+              -- (all backslashes on Windows), while `path` here may mix separators.
+              -- Compare separator-normalized (and, on Windows, case-folded) paths.
+              let want := Toolchain.normPathForCompare path.toString
+              match (jsonObjToArray artifacts).find? (fun (k, _) => Toolchain.normPathForCompare k == want) with
+              | some (_, .str h) => pure h
+              | _ => throw <| IO.userError s!"framework receipt does not bind {path} (or {relKey})"
       if !(← path.pathExists) then
         throw <| IO.userError s!"framework artifact/source missing: {path}"
       if (← Ffi.sha256File path.toString) != hash then

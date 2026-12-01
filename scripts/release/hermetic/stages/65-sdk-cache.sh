@@ -128,7 +128,9 @@ SRC_CACHE="$CACHE_HOME/lakeport/shared/olean-c-cache-v1"
 OUT_CACHE="$STAGE_OUT/sdk-cache/olean-c-cache-v1"
 rm -rf "$STAGE_OUT/sdk-cache"
 mkdir -p "$OUT_CACHE"
-"$HERMETIC_PYTHON" -I - "$SRC_CACHE" "$OUT_CACHE" "$HERMETIC_ROOT" \
+# run_clean: the filter runs `git ls-files`, which native Windows Python only finds on the hermetic
+# base PATH (the stage shell's sanitized PATH has no Git for Windows bin directory).
+run_clean "$HERMETIC_PYTHON" -I - "$SRC_CACHE" "$OUT_CACHE" "$HERMETIC_ROOT" \
   "$HERMETIC_ROOT/packages/lakeport-cli/src/LakeportCli/runtime-bundle-contract.json" "$((T1 - T0))" <<'PY'
 import hashlib, json, pathlib, shutil, subprocess, sys
 src, dst, repo, contract_p, check_s = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4]), int(sys.argv[5])

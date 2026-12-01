@@ -414,7 +414,23 @@ probe_web() {
 
   _port="$("$PY_BIN" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
   _srv_log="$EVIDENCE_LOGS/probe-web-http.log"
-  "$PY_BIN" -m http.server "$_port" --bind 127.0.0.1 --directory "$_dist" >"$_srv_log" 2>&1 &
+  # Static server with pinned MIME types. `python -m http.server` takes types from the host
+  # (the Windows registry can map .js/.mjs to text/plain, and Chrome then refuses module scripts
+  # without a page error). Each response's Content-Type is logged for diagnosis.
+  "$PY_BIN" -I -c '
+import functools, http.server, sys
+PINNED = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
+          ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json",
+          ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
+class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **PINNED}
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-type":
+            sys.stderr.write(f"content-type {self.path} {value}\n")
+        super().send_header(keyword, value)
+port, root = int(sys.argv[1]), sys.argv[2]
+http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=root)).serve_forever()
+' "$_port" "$_dist" >"$_srv_log" 2>&1 &
   HTTP_SERVER_PID="$!"
 
   # Wait briefly for HTTP listener to accept connections
@@ -607,23 +623,20 @@ PY
     if [ "$_rc" -eq 0 ]; then
       "$_adb_bin" -s "$_online" shell monkey -p dev.lakeport.probe -c android.intent.category.LAUNCHER 1 >>"$_log" 2>&1 || _rc=$?
     fi
-    if [ "$_rc" -eq 0 ]; then
-      sleep 4
-      "$_adb_bin" -s "$_online" shell uiautomator dump /data/local/tmp/lakeport_canary_dump.xml >>"$_log" 2>&1 || _rc=$?
-    fi
-    if [ "$_rc" -eq 0 ]; then
-      "$_adb_bin" -s "$_online" exec-out cat /data/local/tmp/lakeport_canary_dump.xml >"$_dump_xml" 2>>"$_log" || _rc=$?
-    fi
-    set -e
-    _t1="$(now_ms)"
-    _dur="$(elapsed_s "$_t0" "$_t1")"
-    if [ "$_rc" -ne 0 ] || [ ! -s "$_dump_xml" ]; then
-      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "fresh install (sha-verified) / launch / uiautomator dump failed (exit $_rc; 1=install, 2=installed sha mismatch, 3=no adb/device)"
-      return 0
-    fi
     # Strict: data-testid must be the node resource-id ("<appId>:id/<testid>") and must
     # never be the spoken content-desc (test IDs in labels are an accessibility regression).
-    _missing="$("$PY_BIN" - "$_dump_xml" "$EXPECTED_TEST_IDS" "dev.lakeport.probe" <<'PY'
+    # The software-rendered CI emulator can take well over a fixed few seconds to draw the first
+    # frame, so dump repeatedly (up to ~60 s) until every expected resource-id is present; the
+    # verdict is always taken from the last dump.
+    _missing="(no dump)"
+    if [ "$_rc" -eq 0 ]; then
+      for _attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        sleep 4
+        _drc=0
+        "$_adb_bin" -s "$_online" shell uiautomator dump /data/local/tmp/lakeport_canary_dump.xml >>"$_log" 2>&1 || _drc=$?
+        [ "$_drc" -eq 0 ] && { "$_adb_bin" -s "$_online" exec-out cat /data/local/tmp/lakeport_canary_dump.xml >"$_dump_xml" 2>>"$_log" || _drc=$?; }
+        [ "$_drc" -eq 0 ] && [ -s "$_dump_xml" ] || continue
+        _missing="$("$PY_BIN" - "$_dump_xml" "$EXPECTED_TEST_IDS" "dev.lakeport.probe" <<'PY'
 import pathlib, re, sys
 txt = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
 ids = [x.strip() for x in sys.argv[2].split(",") if x.strip()]
@@ -642,6 +655,17 @@ for i in ids:
 print(",".join(problems))
 PY
 )"
+        echo "android probe dump attempt $_attempt: ${_missing:-all test IDs present}" >>"$_log"
+        [ -z "$_missing" ] && break
+      done
+    fi
+    set -e
+    _t1="$(now_ms)"
+    _dur="$(elapsed_s "$_t0" "$_t1")"
+    if [ "$_rc" -ne 0 ] || [ ! -s "$_dump_xml" ]; then
+      record_cell "android" "probe" "failed" "$_dur" "$_cmd" "$_log" "$_apk" "fresh install (sha-verified) / launch / uiautomator dump failed (exit $_rc; 1=install, 2=installed sha mismatch, 3=no adb/device)"
+      return 0
+    fi
     if [ -z "$_missing" ]; then
       record_cell "android" "probe" "passed" "$_dur" "$_cmd" "$_log" "$_dump_xml" "native Lean APK booted in CI emulator; every test ID is a resource-id and none is a content-desc"
     else
@@ -1066,7 +1090,10 @@ if [ "$HOST_OS" = "win32" ]; then
   WIN_APPDATA="$(cygpath -w "$EVIDENCE_HOME/AppData/Roaming")"
   WIN_TMP="$(cygpath -w "$EVIDENCE_TMP")"
   mkdir -p "$EVIDENCE_HOME/AppData/Local" "$EVIDENCE_HOME/AppData/Roaming"
-  CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/c/Windows/System32:/c/Windows:/c/Windows/System32/WindowsPowerShell/v1.0"
+  # Emscripten on Windows runs a Python driver (emcc.bat), so Python 3 is a declared consumer host
+  # prerequisite (python.org puts it on PATH). Model that with the canary's own verified Python.
+  _canary_py_dir="$(dirname "$(command -v "$PY_BIN" 2>/dev/null || printf '%s' "$PY_BIN")")"
+  CONSUMER_PATH="$INSTALLED_BIN:$_canary_py_dir:/usr/bin:/bin:/c/Windows/System32:/c/Windows:/c/Windows/System32/WindowsPowerShell/v1.0"
 elif [ "$HOST_OS" = "darwin" ]; then
   CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/usr/sbin:/sbin"
 else

@@ -18,7 +18,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
@@ -315,22 +315,39 @@ async function runCdpProbe(opts, chromiumBin) {
   const pageErrors = [];
   const consoleErrors = [];
   try {
+    // The endpoint comes from stderr ("DevTools listening on ws://...") or from the
+    // DevToolsActivePort file Chromium writes into the profile with --remote-debugging-port=0
+    // (hosted Windows Chrome may print nothing to stderr). Cold starts on hosted runners can
+    // exceed 15 s, so allow 60 s.
     const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
       let errBuf = '';
-      const timer = setTimeout(() => {
-        rejectUrl(new Error(`Timed out waiting for Chromium DevTools URL. stderr:\n${errBuf}`));
-      }, 15000);
-      proc.once('exit', (code, sig) => {
+      let settled = false;
+      const finish = (fn, v) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        rejectUrl(new Error(`Chromium exited prematurely (code=${code}, sig=${sig}). stderr:\n${errBuf}`));
+        clearInterval(poll);
+        fn(v);
+      };
+      const timer = setTimeout(() => {
+        finish(rejectUrl, new Error(`Timed out waiting for Chromium DevTools URL. stderr:\n${errBuf}`));
+      }, 60000);
+      const poll = setInterval(() => {
+        try {
+          const lines = readFileSync(join(userDataDir, 'DevToolsActivePort'), 'utf8').split(/\r?\n/);
+          const port = Number.parseInt(lines[0], 10);
+          if (Number.isInteger(port) && port > 0 && lines[1]) {
+            finish(resolveUrl, `ws://127.0.0.1:${port}${lines[1].trim()}`);
+          }
+        } catch {}
+      }, 250);
+      proc.once('exit', (code, sig) => {
+        finish(rejectUrl, new Error(`Chromium exited prematurely (code=${code}, sig=${sig}). stderr:\n${errBuf}`));
       });
       proc.stderr.on('data', (chunk) => {
         errBuf += chunk.toString('utf8');
         const m = errBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) {
-          clearTimeout(timer);
-          resolveUrl(m[1]);
-        }
+        if (m) finish(resolveUrl, m[1]);
       });
     });
 

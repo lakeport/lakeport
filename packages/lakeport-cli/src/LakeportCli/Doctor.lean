@@ -581,6 +581,31 @@ private def checkWeb (configExists : Bool) : IO (Array CheckItem × Bool) := do
       remediation := some "Install Node.js 18+ (e.g. from nodejs.org) and re-run lakeport doctor"
     }
 
+  -- 5. Python 3 (Windows only: emcc.bat / em++.bat run Emscripten's Python driver)
+  if System.Platform.isWindows then
+    match ← Toolchain.discoverPythonExe with
+    | some py =>
+      let ver := (← runProbe py.toString #["--version"]).getD "installed"
+      items := items.push {
+        id := "web.python"
+        target := "web"
+        name := "Python 3 (required by Emscripten on Windows)"
+        status := .ok
+        expected := "python >= 3.8"
+        found := ver
+        path := some py.toString
+      }
+    | none =>
+      items := items.push {
+        id := "web.python"
+        target := "web"
+        name := "Python 3 (required by Emscripten on Windows)"
+        status := .missing
+        expected := "python >= 3.8"
+        found := "not installed"
+        remediation := some "Install Python 3 from python.org (\"Add python.exe to PATH\"), or set EMSDK_PYTHON, and re-run lakeport doctor"
+      }
+
   return (items, pinsOk)
 
 private def checkAndroid : IO (Array CheckItem) := do

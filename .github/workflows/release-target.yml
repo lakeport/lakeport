@@ -149,6 +149,10 @@ jobs:
   stage-60-em-cache:
     name: 60-em-cache (${{ inputs.target }})
     needs: stage-50-closure
+    # GitHub skips a job whose transitive needs include a skipped job (35-apple-runtime on
+    # non-darwin targets) unless it has a status-check condition, so every job after 50 states
+    # its own success requirement explicitly.
+    if: always() && !cancelled() && needs.stage-50-closure.result == 'success'
     runs-on: ${{ inputs.os }}
     timeout-minutes: 150
     steps:
@@ -167,6 +171,7 @@ jobs:
   stage-65-sdk-cache:
     name: 65-sdk-cache (${{ inputs.target }})
     needs: stage-50-closure
+    if: always() && !cancelled() && needs.stage-50-closure.result == 'success'
     runs-on: ${{ inputs.os }}
     timeout-minutes: 45
     steps:
@@ -187,6 +192,10 @@ jobs:
     needs:
       - stage-60-em-cache
       - stage-65-sdk-cache
+    if: >-
+      always() && !cancelled() &&
+      needs.stage-60-em-cache.result == 'success' &&
+      needs.stage-65-sdk-cache.result == 'success'
     runs-on: ${{ inputs.os }}
     timeout-minutes: 45
     steps:
@@ -261,7 +270,7 @@ jobs:
   stage-80-audit:
     name: 80-audit ${{ matrix.audit_stage }} (${{ inputs.target }})
     needs: stage-70-bundle
-    if: inputs.run_audit
+    if: always() && !cancelled() && inputs.run_audit && needs.stage-70-bundle.result == 'success'
     runs-on: ${{ inputs.os }}
     timeout-minutes: 180
     strategy:
@@ -299,6 +308,7 @@ jobs:
   smoke-test:
     name: Smoke test (${{ inputs.target }})
     needs: stage-70-bundle
+    if: always() && !cancelled() && needs.stage-70-bundle.result == 'success'
     runs-on: ${{ inputs.os }}
     timeout-minutes: 30
     steps:
