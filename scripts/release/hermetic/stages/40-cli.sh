@@ -106,7 +106,7 @@ if vs_root is None:
 if vs_root is None or not (vs_root / "VC/Tools/MSVC").is_dir():
     raise SystemExit("40-cli.sh: Visual Studio BuildTools (VC/Tools/MSVC) not found")
 
-msvc_vers = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "include").is_dir()], key=lambda p: ver_key(p.name))
+msvc_vers = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "include").is_dir() and (p / "lib/x64/libcmt.lib").is_file()], key=lambda p: ver_key(p.name))
 if not msvc_vers:
     raise SystemExit("40-cli.sh: no MSVC version found under VC/Tools/MSVC")
 msvc_dir = msvc_vers[-1]

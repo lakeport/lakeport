@@ -164,8 +164,12 @@ if [[ -z "${HERMETIC_CMAKE:-}" || ! -x "$HERMETIC_CMAKE" ]]; then
   exit 1
 fi
 CMAKE_GEN_ARGS=()
-if [[ -z "${HERMETIC_MAKE:-}" && -n "${HERMETIC_NINJA:-}" ]]; then
+# Windows: without -G, CMake defaults to a Visual Studio generator, so always pick Ninja when
+# available (as on windows-dev), else MinGW Makefiles; never pair a generator with another's tool.
+if [[ -n "${HERMETIC_NINJA:-}" ]] && { _hermetic_is_win32 || [[ -z "${HERMETIC_MAKE:-}" ]]; }; then
   CMAKE_GEN_ARGS=(-G Ninja "-DCMAKE_MAKE_PROGRAM=$(_hermetic_to_native_path "$HERMETIC_NINJA")")
+elif _hermetic_is_win32; then
+  CMAKE_GEN_ARGS=(-G "MinGW Makefiles" "-DCMAKE_MAKE_PROGRAM=$(_hermetic_to_native_path "$HERMETIC_MAKE")")
 else
   CMAKE_GEN_ARGS=("-DCMAKE_MAKE_PROGRAM=${HERMETIC_MAKE:-/usr/bin/make}")
 fi

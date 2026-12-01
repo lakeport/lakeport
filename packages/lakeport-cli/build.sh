@@ -497,7 +497,7 @@ def discover_win_sdk():
                 break
     if vs_root is None or not (vs_root / "VC/Tools/MSVC").is_dir():
         raise SystemExit("build.sh: Visual Studio BuildTools (VC/Tools/MSVC) not found for cli_ffi.c")
-    msvc_vers = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "include").is_dir()], key=lambda p: ver_key(p.name))
+    msvc_vers = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "include").is_dir() and (p / "lib/x64/libcmt.lib").is_file()], key=lambda p: ver_key(p.name))
     if not msvc_vers:
         raise SystemExit("build.sh: no MSVC version found under VC/Tools/MSVC")
     msvc_dir = msvc_vers[-1]
@@ -686,6 +686,9 @@ PYDAG
     fi
     local win_lib_args=()
     while IFS= read -r ldir; do
+      # Native Windows Python prints CRLF; a trailing CR makes every -L directory invalid and the
+      # MSVC-target objects' /DEFAULTLIB:libcmt then fails to resolve (liblibcmt.a not found).
+      ldir="${ldir%$'\r'}"
       [[ -n "$ldir" ]] && win_lib_args+=(-L "$ldir")
     done < <("$PY_BIN" -I - <<'PYWINLIB'
 import json, os, pathlib, re, subprocess
@@ -709,7 +712,7 @@ if vs_root is None:
         if (c / "VC/Tools/MSVC").is_dir():
             vs_root = c; break
 if vs_root and (vs_root / "VC/Tools/MSVC").is_dir():
-    vs = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "lib/x64").is_dir()], key=lambda p: ver_key(p.name))
+    vs = sorted([p for p in (vs_root / "VC/Tools/MSVC").iterdir() if p.is_dir() and (p / "lib/x64/libcmt.lib").is_file()], key=lambda p: ver_key(p.name))
     if vs:
         print((vs[-1] / "lib/x64").as_posix())
 kits = pathlib.Path(os.environ.get("WindowsSdkDir") or (pf86 / "Windows Kits/10"))
@@ -719,6 +722,17 @@ if (kits / "Lib").is_dir():
         print((kits / "Lib" / sv[-1] / "ucrt/x64").as_posix())
 PYWINLIB
 )
+    # cli_ffi.o and the pinned libz.a are MSVC-target objects (static CRT): their /DEFAULTLIB
+    # directives (libcmt, oldnames) must resolve from an MSVC lib/x64 dir passed with -L.
+    echo "build.sh: win32 link library dirs: ${win_lib_args[*]:-<none>}" >&2
+    local have_libcmt=0 i
+    for ((i = 1; i < ${#win_lib_args[@]}; i += 2)); do
+      [[ -f "${win_lib_args[i]}/libcmt.lib" ]] && have_libcmt=1
+    done
+    if [[ "$have_libcmt" -ne 1 ]]; then
+      echo "build.sh: no MSVC lib/x64 directory with libcmt.lib among the link library dirs; install the VC++ x64 build tools or set LAKEPORT_WIN_SDK_JSON" >&2
+      exit 1
+    fi
     "$TC/bin/leanc.exe" -O2 -Wl,--gc-sections \
       "${O_FILES[@]}" \
       "${zlib_link_args[@]}" "${win_lib_args[@]}" -lws2_32 \

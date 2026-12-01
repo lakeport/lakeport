@@ -411,9 +411,12 @@ try {
       @{ Name = "bin/lakeport.exe"; Bytes = $exeBytes }
     )
     Set-Content -LiteralPath (Join-Path $relNoLib "SHA256SUMS.txt") -Value "$sNoLib  lakeport-v2-win32-x64.zip" -Encoding UTF8
-    $r1 = Invoke-Installer @("-Version", "v2", "-InstallRoot", $prefix, "-ReleaseBaseUrl", ([System.Uri]::new((Split-Path -Parent $relNoLib))).AbsoluteUri, "-NoModifyPath")
-    Assert-True ($r1.ExitCode -ne 0) "Missing lib/ dir should fail"
-    Assert-True ($r1.Output -match "missing required lib/") "Expected missing lib/ error: $($r1.Output)"
+    # A statically linked CLI zip (bin/ only, no lib/) is a valid release layout since the win32-x64
+    # hermetic pipeline links zlib statically (ab9a6865). Install it into a separate prefix.
+    $prefixNoLib = Join-Path $ScratchBase "prefix-nolib"
+    $r1 = Invoke-Installer @("-Version", "v2", "-InstallRoot", $prefixNoLib, "-ReleaseBaseUrl", ([System.Uri]::new((Split-Path -Parent $relNoLib))).AbsoluteUri, "-NoModifyPath")
+    Assert-True ($r1.ExitCode -eq 0) "Static CLI zip without lib/ should install: $($r1.Output)"
+    Assert-True ((Get-Sha256 (Join-Path $prefixNoLib "bin\lakeport.exe")) -eq (Get-Sha256 $peV2)) "Static CLI install hash mismatch"
 
     $relMan = Join-Path $ScratchBase "rel-manifest-missing\v2"
     $zMan = Join-Path $relMan "lakeport-v2-win32-x64.zip"
