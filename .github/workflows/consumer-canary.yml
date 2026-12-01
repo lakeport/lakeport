@@ -105,6 +105,18 @@ jobs:
           fi
           echo "cli_archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
 
+      - name: Install Linux desktop host prerequisites (GTK4 build + AT-SPI probe)
+        # Consumer host prerequisites (like Xcode on macOS or VS Build Tools on Windows), installed
+        # after the hermetic release build so they can never leak into the release inputs.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            pkg-config libgtk-4-dev libpango1.0-dev libcairo2-dev libfontconfig-dev \
+            xvfb xauth dbus at-spi2-core python3-gi gir1.2-atspi-2.0
+
       - name: Run consumer canary with KVM Android emulator (Linux)
         if: matrix.android_emulator == true
         uses: reactivecircus/android-emulator-runner@v2
