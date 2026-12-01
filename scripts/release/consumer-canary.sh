@@ -1074,7 +1074,10 @@ if [ "$HOST_OS" = "win32" ]; then
   WIN_APPDATA="$(cygpath -w "$EVIDENCE_HOME/AppData/Roaming")"
   WIN_TMP="$(cygpath -w "$EVIDENCE_TMP")"
   mkdir -p "$EVIDENCE_HOME/AppData/Local" "$EVIDENCE_HOME/AppData/Roaming"
-  CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/c/Windows/System32:/c/Windows:/c/Windows/System32/WindowsPowerShell/v1.0"
+  # Emscripten on Windows runs a Python driver (emcc.bat), so Python 3 is a declared consumer host
+  # prerequisite (python.org puts it on PATH). Model that with the canary's own verified Python.
+  _canary_py_dir="$(dirname "$(command -v "$PY_BIN" 2>/dev/null || printf '%s' "$PY_BIN")")"
+  CONSUMER_PATH="$INSTALLED_BIN:$_canary_py_dir:/usr/bin:/bin:/c/Windows/System32:/c/Windows:/c/Windows/System32/WindowsPowerShell/v1.0"
 elif [ "$HOST_OS" = "darwin" ]; then
   CONSUMER_PATH="$INSTALLED_BIN:/usr/bin:/bin:/usr/sbin:/sbin"
 else
