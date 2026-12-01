@@ -414,7 +414,23 @@ probe_web() {
 
   _port="$("$PY_BIN" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
   _srv_log="$EVIDENCE_LOGS/probe-web-http.log"
-  "$PY_BIN" -m http.server "$_port" --bind 127.0.0.1 --directory "$_dist" >"$_srv_log" 2>&1 &
+  # Static server with pinned MIME types. `python -m http.server` takes types from the host
+  # (the Windows registry can map .js/.mjs to text/plain, and Chrome then refuses module scripts
+  # without a page error). Each response's Content-Type is logged for diagnosis.
+  "$PY_BIN" -I -c '
+import functools, http.server, sys
+PINNED = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
+          ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json",
+          ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
+class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **PINNED}
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-type":
+            sys.stderr.write(f"content-type {self.path} {value}\n")
+        super().send_header(keyword, value)
+port, root = int(sys.argv[1]), sys.argv[2]
+http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=root)).serve_forever()
+' "$_port" "$_dist" >"$_srv_log" 2>&1 &
   HTTP_SERVER_PID="$!"
 
   # Wait briefly for HTTP listener to accept connections
