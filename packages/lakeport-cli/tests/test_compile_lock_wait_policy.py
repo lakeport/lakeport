@@ -540,7 +540,7 @@ class RuntimeClosureAndScriptsTests(unittest.TestCase):
 
         # 2. build.sh lp_owner_is_verified_dead with simulated darwin lstart probe on live PID
         bsh_txt = BUILD_SH.read_text(encoding="utf-8")
-        fn_start = bsh_txt.index("lp_norm_ws() {")
+        fn_start = bsh_txt.index("lp_uname_s() {")
         fn_end = bsh_txt.index("\nlp_lockdir_read_field() {")
         bsh_fns = bsh_txt[fn_start:fn_end]
         sim_script = (
@@ -562,9 +562,10 @@ class RuntimeClosureAndScriptsTests(unittest.TestCase):
 
         # 3. lockedArgvWrapperSh (POSIX /bin/sh) with simulated darwin lstart probe on live PID
         wrapper = extract_locked_argv_wrapper_sh()
+        w_top = wrapper[wrapper.index("lp_uname_s() {"):wrapper.index("lp_now_ms() {")]
         w_start = wrapper.index("  lp_norm_ws() {")
         w_end = wrapper.index("  lp_read_field() {")
-        w_fns = wrapper[w_start:w_end]
+        w_fns = w_top + "\n" + wrapper[w_start:w_end]
         w_sim = (
             w_fns
             + "\nlp_proc_start_time() { printf 'OK:Mon Dec 1 00:15:30 2026\\n'; }\n"
@@ -747,6 +748,492 @@ class LockedArgvWrapperTests(unittest.TestCase):
                 self.assertEqual(r_75.returncode, 75)
                 self.assertIn("compiler custom exit 75", r_75.stderr)
                 self.assertNotIn("blocked: compile lock timeout", r_75.stderr)
+
+
+class MsysLockdirIdentitySimulationTests(unittest.TestCase):
+    """Simulated MSYS/Cygwin lockdir tests run on Linux (NOT real Windows hardware).
+
+    Verifies that under `MINGW*`/`MSYS*`/`CYGWIN*`, `build.sh` and `lockedArgvWrapperSh`:
+    - record the native Windows PID from `/proc/$$/winpid` (never MSYS `$$`),
+    - record FILETIME ticks when Win32 probe succeeds, otherwise `UNKNOWN` (death-only),
+    - never use MSYS `kill -0` or `/proc/<pid>` for owner liveness/start-time checks,
+    - skip `WindowsApps` and broken Python stubs, fall back to PowerShell, and fail closed
+      (`UNKNOWN`, no reclaim) when neither usable native Win32 Python nor PowerShell exists,
+    - leave Linux and darwin behavior unchanged.
+    """
+
+    def setUp(self):
+        TASK_BASE.mkdir(parents=True, exist_ok=True)
+        self.td = Path(tempfile.mkdtemp(prefix="msys-sim-", dir=str(TASK_BASE)))
+        self.addCleanup(shutil.rmtree, self.td, True)
+        self.wrapper_sh = extract_locked_argv_wrapper_sh()
+
+    def _make_minimal_posix_bin(self, name: str = "minbin") -> Path:
+        """Create a PATH directory with core POSIX utilities only (no python/powershell)."""
+        bin_dir = self.td / name
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        tools = [
+            "sh", "bash", "awk", "sed", "tr", "head", "cut", "mkdir", "mv", "rm",
+            "sleep", "date", "uname", "dirname", "grep", "cat", "env", "true", "touch",
+        ]
+        for tool in tools:
+            src = shutil.which(tool)
+            if src:
+                dst = bin_dir / tool
+                if not dst.exists():
+                    dst.symlink_to(src)
+        return bin_dir
+
+    def _run_wrapper(self, l0: Path, l1: Path, cmd: list[str], *, env: dict[str, str], wait_def: int = 0):
+        return subprocess.run(
+            ["/bin/sh", "-eu", "-c", self.wrapper_sh, "_", str(l0), str(l1), str(wait_def), "30", *cmd],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_msys_records_winpid_and_filetime_or_unknown(self):
+        # Guaranteed absent in Linux /proc and kill -0 so any accidental POSIX probe is caught.
+        winpid = "9999999"
+        winpid_file = self.td / "fake-winpid"
+        winpid_file.write_text(f"{winpid}\r\n", encoding="utf-8")
+
+        # 1. With Win32 FILETIME probe available: both build.sh and lockedArgvWrapperSh record winpid + FILETIME.
+        for uname_mode in ("env_mingw", "stub_uname_msys"):
+            with self.subTest(uname_mode=uname_mode):
+                root = self.td / f"rec-{uname_mode}"
+                owner_dump_bsh = root / "bsh-owner.txt"
+                driver = make_build_sh_driver(
+                    root,
+                    payload_sh=f'cat "$FIXTURE/locks/pure-compile.lockdir/owner" > "{owner_dump_bsh}"\n',
+                )
+                extra_path = "/usr/local/bin:/usr/bin:/bin"
+                env_base = {
+                    "HOME": str(root),
+                    "XDG_CACHE_HOME": str(root),
+                    "TMPDIR": str(root / "tmp"),
+                    "LC_ALL": "C",
+                    "FIXTURE": str(root),
+                    "LAKEPORT_TEST_WINPID_FILE": str(winpid_file),
+                    "LAKEPORT_TEST_WIN32_PROBE_JSON": json.dumps({winpid: "ALIVE:133771234560000000"}),
+                    "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "2",
+                }
+                if uname_mode == "env_mingw":
+                    env_base["PATH"] = extra_path
+                    env_base["LAKEPORT_TEST_UNAME_S"] = "MINGW64_NT-10.0-22631"
+                else:
+                    stub_dir = root / "stub-bin"
+                    stub_dir.mkdir(parents=True, exist_ok=True)
+                    uname_stub = stub_dir / "uname"
+                    uname_stub.write_text("#!/bin/sh\necho MSYS_NT-10.0-22631\n", encoding="utf-8")
+                    uname_stub.chmod(0o755)
+                    env_base["PATH"] = f"{stub_dir}:{extra_path}"
+
+                # Note: do NOT set LAKEPORT_COMPILE_LOCK_BACKEND=lockdir — MSYS must choose lockdir automatically.
+                r_bsh = subprocess.run(["bash", str(driver)], env=env_base, capture_output=True, text=True, timeout=15)
+                self.assertEqual(r_bsh.returncode, 0, r_bsh.stderr)
+                bsh_owner = owner_dump_bsh.read_text(encoding="utf-8")
+                self.assertIn(f"pid={winpid}\n", bsh_owner, bsh_owner)
+                self.assertIn("start_time=133771234560000000\n", bsh_owner, bsh_owner)
+                self.assertFalse((root / "locks/pure-compile.lockdir").exists())
+
+                # lockedArgvWrapperSh
+                l0 = root / "wlocks/pure-compile.lock"
+                l1 = root / "wlocks/lean-build.lock"
+                ld0 = root / "wlocks/pure-compile.lockdir"
+                owner_dump_w = root / "w-owner.txt"
+                r_w = self._run_wrapper(
+                    l0, l1,
+                    ["/bin/sh", "-c", 'cat "$1/owner" > "$2"', "_", str(ld0), str(owner_dump_w)],
+                    env=env_base,
+                    wait_def=2,
+                )
+                self.assertEqual(r_w.returncode, 0, r_w.stderr)
+                w_owner = owner_dump_w.read_text(encoding="utf-8")
+                self.assertIn(f"pid={winpid}\n", w_owner, w_owner)
+                self.assertIn("start_time=133771234560000000\n", w_owner, w_owner)
+                self.assertFalse(ld0.exists())
+
+        # 2. When FILETIME cannot be read (ALIVE:UNKNOWN or UNKNOWN), record start_time=UNKNOWN (not mono-*).
+        root_unk = self.td / "rec-unknown"
+        owner_dump_unk = root_unk / "bsh-unk-owner.txt"
+        driver_unk = make_build_sh_driver(
+            root_unk,
+            payload_sh=f'cat "$FIXTURE/locks/pure-compile.lockdir/owner" > "{owner_dump_unk}"\n',
+        )
+        env_unk = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(root_unk),
+            "XDG_CACHE_HOME": str(root_unk),
+            "TMPDIR": str(root_unk / "tmp"),
+            "LC_ALL": "C",
+            "FIXTURE": str(root_unk),
+            "LAKEPORT_TEST_UNAME_S": "MINGW64_NT-10.0",
+            "LAKEPORT_TEST_WINPID_FILE": str(winpid_file),
+            "LAKEPORT_TEST_WIN32_PROBE_JSON": json.dumps({winpid: "ALIVE:UNKNOWN"}),
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "2",
+        }
+        r_bsh_u = subprocess.run(["bash", str(driver_unk)], env=env_unk, capture_output=True, text=True, timeout=15)
+        self.assertEqual(r_bsh_u.returncode, 0, r_bsh_u.stderr)
+        bsh_u_owner = owner_dump_unk.read_text(encoding="utf-8")
+        self.assertIn(f"pid={winpid}\n", bsh_u_owner, bsh_u_owner)
+        self.assertIn("start_time=UNKNOWN\n", bsh_u_owner, bsh_u_owner)
+
+        l0_u = root_unk / "wlocks/pure-compile.lock"
+        l1_u = root_unk / "wlocks/lean-build.lock"
+        ld0_u = root_unk / "wlocks/pure-compile.lockdir"
+        owner_dump_wu = root_unk / "w-unk-owner.txt"
+        r_wu = self._run_wrapper(
+            l0_u, l1_u,
+            ["/bin/sh", "-c", 'cat "$1/owner" > "$2"', "_", str(ld0_u), str(owner_dump_wu)],
+            env=env_unk,
+            wait_def=2,
+        )
+        self.assertEqual(r_wu.returncode, 0, r_wu.stderr)
+        wu_owner = owner_dump_wu.read_text(encoding="utf-8")
+        self.assertIn(f"pid={winpid}\n", wu_owner, wu_owner)
+        self.assertIn("start_time=UNKNOWN\n", wu_owner, wu_owner)
+
+        # 3. Missing /proc/$$/winpid on MSYS fails cleanly instead of writing an MSYS PID.
+        env_no_wp = {**env_unk, "LAKEPORT_TEST_WINPID_FILE": str(self.td / "does-not-exist-winpid")}
+        r_fail_b = subprocess.run(["bash", str(driver_unk)], env=env_no_wp, capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(r_fail_b.returncode, 0)
+        self.assertIn("winpid", r_fail_b.stderr)
+        self.assertFalse((root_unk / "locks/pure-compile.lockdir").exists())
+
+        r_fail_w = self._run_wrapper(l0_u, l1_u, ["/bin/sh", "-c", "true"], env=env_no_wp, wait_def=0)
+        self.assertNotEqual(r_fail_w.returncode, 0)
+        self.assertIn("winpid", r_fail_w.stderr)
+        self.assertFalse(ld0_u.exists())
+
+    def test_msys_live_owner_never_reclaimed_across_readers(self):
+        # Owner PID 9999999 does NOT exist in Linux /proc or kill -0; only the Win32 probe knows it is alive.
+        live_winpid = "9999999"
+        self_winpid_file = self.td / "self-winpid"
+        self_winpid_file.write_text("8888888\n", encoding="utf-8")
+
+        root = self.td / "reclaim-matrix"
+        driver = make_build_sh_driver(root, payload_sh="printf 'acquired\\n' > \"$FIXTURE/acquired\"\n")
+        ld0 = root / "locks/pure-compile.lockdir"
+        l0 = root / "locks/pure-compile.lock"
+        l1 = root / "locks/lean-build.lock"
+
+        base_env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(root),
+            "XDG_CACHE_HOME": str(root),
+            "TMPDIR": str(root / "tmp"),
+            "LC_ALL": "C",
+            "FIXTURE": str(root),
+            "LAKEPORT_TEST_UNAME_S": "MINGW64_NT-10.0",
+            "LAKEPORT_TEST_WINPID_FILE": str(self_winpid_file),
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0",
+        }
+
+        # Cases that MUST NOT reclaim (return 75, owner file untouched)
+        must_not_reclaim = [
+            ("matching_filetime", f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=live-ft\ncmd=lakeport.exe\n",
+             {live_winpid: "ALIVE:133771234560000000", "8888888": "ALIVE:133771234570000000"}),
+            ("matching_filetime_crlf", f"pid={live_winpid}\r\nstart_time=133771234560000000\r\ntoken=live-crlf\r\ncmd=build.ps1\r\n",
+             {live_winpid: "ALIVE:133771234560000000", "8888888": "ALIVE:133771234570000000"}),
+            ("unknown_start_time_death_only", f"pid={live_winpid}\nstart_time=UNKNOWN\ntoken=live-unk-st\ncmd=build.sh\n",
+             {live_winpid: "ALIVE:133771234560000000", "8888888": "ALIVE:133771234570000000"}),
+            ("probe_alive_unknown_ticks", f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=live-au\ncmd=build.sh\n",
+             {live_winpid: "ALIVE:UNKNOWN", "8888888": "ALIVE:133771234570000000"}),
+            ("probe_unknown_access_denied", f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=live-u\ncmd=build.sh\n",
+             {live_winpid: "UNKNOWN", "8888888": "ALIVE:133771234570000000"}),
+            ("nonempty_pgids_fails_closed", f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=live-pg\ncmd=cli\npgids=1234\n",
+             {live_winpid: "DEAD", "8888888": "ALIVE:133771234570000000"}),
+        ]
+
+        for label, owner_body, probe_map in must_not_reclaim:
+            for caller in ("build_sh", "wrapper_sh"):
+                with self.subTest(case=label, caller=caller):
+                    shutil.rmtree(ld0, ignore_errors=True)
+                    (root / "acquired").unlink(missing_ok=True)
+                    ld0.mkdir(parents=True)
+                    (ld0 / "owner").write_bytes(owner_body.encode("utf-8"))
+                    env = {**base_env, "LAKEPORT_TEST_WIN32_PROBE_JSON": json.dumps(probe_map)}
+                    if caller == "build_sh":
+                        r = subprocess.run(["bash", str(driver)], env=env, capture_output=True, text=True, timeout=15)
+                    else:
+                        r = self._run_wrapper(l0, l1, ["/bin/sh", "-c", "true"], env=env, wait_def=0)
+                    self.assertEqual(r.returncode, 75, f"{caller}/{label} reclaimed live MSYS owner! stderr={r.stderr}")
+                    self.assertIn("blocked: compile lock timeout", r.stderr)
+                    self.assertTrue((ld0 / "owner").is_file(), f"{caller}/{label} deleted live lockdir!")
+
+        # Cases that MUST reclaim (return 0): Win32 DEAD, and Win32 same-kind FILETIME mismatch (PID reuse)
+        must_reclaim = [
+            ("win32_dead", f"pid={live_winpid}\nstart_time=UNKNOWN\ntoken=dead-unk\ncmd=build.sh\n",
+             {live_winpid: "DEAD", "8888888": "ALIVE:133771234570000000"}),
+            ("win32_filetime_reuse", f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=reused-ft\ncmd=build.ps1\n",
+             {live_winpid: "ALIVE:133779999990000000", "8888888": "ALIVE:133771234570000000"}),
+        ]
+        for label, owner_body, probe_map in must_reclaim:
+            for caller in ("build_sh", "wrapper_sh"):
+                with self.subTest(case=label, caller=caller):
+                    shutil.rmtree(ld0, ignore_errors=True)
+                    ld0.mkdir(parents=True)
+                    (ld0 / "owner").write_text(owner_body, encoding="utf-8")
+                    env = {**base_env, "LAKEPORT_TEST_WIN32_PROBE_JSON": json.dumps(probe_map)}
+                    if caller == "build_sh":
+                        r = subprocess.run(["bash", str(driver)], env=env, capture_output=True, text=True, timeout=15)
+                    else:
+                        r = self._run_wrapper(l0, l1, ["/bin/sh", "-c", "true"], env=env, wait_def=0)
+                    self.assertEqual(r.returncode, 0, f"{caller}/{label} failed to reclaim! stderr={r.stderr}")
+                    self.assertFalse(ld0.exists())
+
+        # Verify build-runtime-closure.py (simulated Windows reader) respects MSYS winpid owner (FILETIME & UNKNOWN)
+        mod = load_closure_module()
+        orig_os_name = mod.os.name
+        orig_win32 = mod._win32_pid_is_alive
+        orig_kill = mod.os.kill
+        try:
+            def _forbid_kill(*_a, **_kw):
+                raise AssertionError("os.kill must never be called on Windows")
+            mod.os.name = "nt"
+            mod.os.kill = _forbid_kill
+            mod._win32_pid_is_alive = lambda p: p == int(live_winpid)
+            for st in ("133771234560000000", "UNKNOWN"):
+                self.assertFalse(
+                    mod._owner_verified_dead({"pid": int(live_winpid), "start_time": st, "token": "t", "pgids": []}),
+                    f"build-runtime-closure.py reclaimed live MSYS winpid with start_time={st}",
+                )
+            mod._win32_pid_is_alive = lambda _p: False
+            self.assertTrue(
+                mod._owner_verified_dead({"pid": int(live_winpid), "start_time": "UNKNOWN", "token": "t", "pgids": []})
+            )
+        finally:
+            mod.os.name = orig_os_name
+            mod._win32_pid_is_alive = orig_win32
+            mod.os.kill = orig_kill
+
+        # Verify build.ps1 treats UNKNOWN as kind 'unknown' (death-only) and FILETIME digits as kind 'digits'
+        ps1_txt = BUILD_PS1.read_text(encoding="utf-8")
+        self.assertIn("Get-LpStartTimeKind", ps1_txt)
+        self.assertIn("Test-LpStartTimeIndicatesReuse", ps1_txt)
+        self.assertIn("ToFileTimeUtc()", ps1_txt)
+
+    def test_msys_python_discovery_windowsapps_stub_and_powershell_fallback(self):
+        live_winpid = "9999999"
+        self_winpid_file = self.td / "self-wp"
+        self_winpid_file.write_text("7777777\n", encoding="utf-8")
+        min_bin = self._make_minimal_posix_bin("minbin-py")
+
+        # Fake WindowsApps stub that exits 49 and leaves a marker if EVER executed!
+        winapps_dir = self.td / "Microsoft" / "WindowsApps"
+        winapps_dir.mkdir(parents=True)
+        stub_marker = self.td / "windowsapps-stub-was-executed"
+        for stub_name in ("python3", "python"):
+            stub = winapps_dir / stub_name
+            stub.write_text(f"#!/bin/sh\necho RAN > '{stub_marker}'\nexit 49\n", encoding="utf-8")
+            stub.chmod(0o755)
+
+        # Case A: WindowsApps stub ONLY, no other Python, no PowerShell ->
+        # stub is NEVER executed, self start_time=UNKNOWN, and live winpid 9999999 is NEVER reclaimed!
+        root_a = self.td / "case-a"
+        owner_a = root_a / "bsh-a-owner.txt"
+        driver_a = make_build_sh_driver(
+            root_a,
+            payload_sh=f'cat "$FIXTURE/locks/pure-compile.lockdir/owner" > "{owner_a}"\n',
+        )
+        ld0_a = root_a / "locks/pure-compile.lockdir"
+        l0_a = root_a / "locks/pure-compile.lock"
+        l1_a = root_a / "locks/lean-build.lock"
+        env_a = {
+            "PATH": f"{winapps_dir}:{min_bin}",
+            "HOME": str(root_a),
+            "XDG_CACHE_HOME": str(root_a),
+            "TMPDIR": str(root_a / "tmp"),
+            "LC_ALL": "C",
+            "FIXTURE": str(root_a),
+            "LAKEPORT_TEST_UNAME_S": "MINGW64_NT-10.0",
+            "LAKEPORT_TEST_WINPID_FILE": str(self_winpid_file),
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0",
+        }
+
+        # Free lockdir acquisition succeeds and writes pid=7777777, start_time=UNKNOWN
+        r_free_b = subprocess.run(["bash", str(driver_a)], env=env_a, capture_output=True, text=True, timeout=15)
+        self.assertEqual(r_free_b.returncode, 0, r_free_b.stderr)
+        self.assertIn("pid=7777777\n", owner_a.read_text(encoding="utf-8"))
+        self.assertIn("start_time=UNKNOWN\n", owner_a.read_text(encoding="utf-8"))
+        self.assertFalse(stub_marker.exists(), "WindowsApps stub was invoked by build.sh!")
+
+        # Contended lockdir with winpid 9999999 (absent from Linux /proc and kill -0) -> UNKNOWN -> exit 75 (NO reclaim!)
+        for caller in ("build_sh", "wrapper_sh"):
+            with self.subTest(case="windowsapps_only_no_reclaim", caller=caller):
+                shutil.rmtree(ld0_a, ignore_errors=True)
+                ld0_a.mkdir(parents=True)
+                (ld0_a / "owner").write_text(f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=tok-a\ncmd=cli\n")
+                if caller == "build_sh":
+                    r = subprocess.run(["bash", str(driver_a)], env=env_a, capture_output=True, text=True, timeout=15)
+                else:
+                    r = self._run_wrapper(l0_a, l1_a, ["/bin/sh", "-c", "true"], env=env_a, wait_def=0)
+                self.assertEqual(r.returncode, 75, f"{caller} reclaimed under WindowsApps-only! stderr={r.stderr}")
+                self.assertTrue((ld0_a / "owner").is_file())
+                self.assertFalse(stub_marker.exists(), f"{caller} invoked WindowsApps stub!")
+
+        # Case B: Broken non-WindowsApps python3 (rc=49) skipped -> falls back to `py -3`!
+        broken_dir = self.td / "broken-py"
+        broken_dir.mkdir()
+        broken_py3 = broken_dir / "python3"
+        broken_py3.write_text("#!/bin/sh\nexit 49\n", encoding="utf-8")
+        broken_py3.chmod(0o755)
+        py_launcher = broken_dir / "py"
+        real_py3 = shutil.which("python3")
+        assert real_py3 is not None
+        py_launcher.write_text(
+            f"#!/bin/sh\nif [ \"${{1:-}}\" = \"-3\" ]; then shift; exec '{real_py3}' \"$@\"; fi\nexit 2\n",
+            encoding="utf-8",
+        )
+        py_launcher.chmod(0o755)
+
+        root_b = self.td / "case-b"
+        owner_b = root_b / "bsh-b-owner.txt"
+        driver_b = make_build_sh_driver(
+            root_b,
+            payload_sh=f'cat "$FIXTURE/locks/pure-compile.lockdir/owner" > "{owner_b}"\n',
+        )
+        env_b = {
+            **env_a,
+            "PATH": f"{winapps_dir}:{broken_dir}:{min_bin}",
+            "HOME": str(root_b),
+            "XDG_CACHE_HOME": str(root_b),
+            "TMPDIR": str(root_b / "tmp"),
+            "FIXTURE": str(root_b),
+            "LAKEPORT_TEST_WIN32_PROBE_JSON": json.dumps({"7777777": "ALIVE:133775555550000000"}),
+        }
+        r_b = subprocess.run(["bash", str(driver_b)], env=env_b, capture_output=True, text=True, timeout=15)
+        self.assertEqual(r_b.returncode, 0, r_b.stderr)
+        self.assertIn("start_time=133775555550000000\n", owner_b.read_text(encoding="utf-8"))
+        self.assertFalse(stub_marker.exists(), "WindowsApps stub was invoked before py -3!")
+
+        # Case C: WindowsApps stub only (no usable Python) + fake powershell.exe returning CRLF output
+        ps_dir = self.td / "ps-bin"
+        ps_dir.mkdir()
+        ps_exe = ps_dir / "powershell.exe"
+        ps_exe.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\r\\n' \"${FAKE_PS_PROBE_OUT:-UNKNOWN}\"\n",
+            encoding="utf-8",
+        )
+        ps_exe.chmod(0o755)
+
+        root_c = self.td / "case-c"
+        owner_c = root_c / "bsh-c-owner.txt"
+        driver_c = make_build_sh_driver(
+            root_c,
+            payload_sh=f'cat "$FIXTURE/locks/pure-compile.lockdir/owner" > "{owner_c}"\n',
+        )
+        ld0_c = root_c / "locks/pure-compile.lockdir"
+        l0_c = root_c / "locks/pure-compile.lock"
+        l1_c = root_c / "locks/lean-build.lock"
+        env_c_base = {
+            **env_a,
+            "PATH": f"{winapps_dir}:{ps_dir}:{min_bin}",
+            "HOME": str(root_c),
+            "XDG_CACHE_HOME": str(root_c),
+            "TMPDIR": str(root_c / "tmp"),
+            "FIXTURE": str(root_c),
+        }
+        # Self FILETIME via PowerShell (with CRLF stripped)
+        r_c_self = subprocess.run(
+            ["bash", str(driver_c)],
+            env={**env_c_base, "FAKE_PS_PROBE_OUT": "ALIVE:133778888880000000"},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(r_c_self.returncode, 0, r_c_self.stderr)
+        c_txt = owner_c.read_text(encoding="utf-8")
+        self.assertIn("start_time=133778888880000000\n", c_txt)
+        self.assertNotIn("\r", c_txt)
+
+        # Live via PowerShell -> no reclaim (exit 75); DEAD via PowerShell -> reclaim (exit 0)
+        for caller in ("build_sh", "wrapper_sh"):
+            with self.subTest(case="ps_fallback_alive", caller=caller):
+                shutil.rmtree(ld0_c, ignore_errors=True)
+                ld0_c.mkdir(parents=True)
+                (ld0_c / "owner").write_text(f"pid={live_winpid}\nstart_time=133778888880000000\ntoken=tok-c1\ncmd=ps\n")
+                env_c_alive = {**env_c_base, "FAKE_PS_PROBE_OUT": "ALIVE:133778888880000000"}
+                if caller == "build_sh":
+                    r = subprocess.run(["bash", str(driver_c)], env=env_c_alive, capture_output=True, text=True, timeout=15)
+                else:
+                    r = self._run_wrapper(l0_c, l1_c, ["/bin/sh", "-c", "true"], env=env_c_alive, wait_def=0)
+                self.assertEqual(r.returncode, 75, f"{caller} reclaimed live PowerShell owner: {r.stderr}")
+                self.assertTrue((ld0_c / "owner").is_file())
+
+            with self.subTest(case="ps_fallback_dead", caller=caller):
+                shutil.rmtree(ld0_c, ignore_errors=True)
+                ld0_c.mkdir(parents=True)
+                (ld0_c / "owner").write_text(f"pid={live_winpid}\nstart_time=UNKNOWN\ntoken=tok-c2\ncmd=ps\n")
+                env_c_dead = {**env_c_base, "FAKE_PS_PROBE_OUT": "DEAD"}
+                if caller == "build_sh":
+                    r = subprocess.run(["bash", str(driver_c)], env=env_c_dead, capture_output=True, text=True, timeout=15)
+                else:
+                    r = self._run_wrapper(l0_c, l1_c, ["/bin/sh", "-c", "true"], env=env_c_dead, wait_def=0)
+                self.assertEqual(r.returncode, 0, f"{caller} failed to reclaim DEAD PowerShell owner: {r.stderr}")
+                self.assertFalse(ld0_c.exists())
+
+        # Case D: POSIX Python (os.name != 'nt', no LAKEPORT_TEST_WIN32_PROBE_JSON) and no PowerShell -> UNKNOWN -> no reclaim!
+        root_d = self.td / "case-d"
+        driver_d = make_build_sh_driver(root_d, payload_sh="true\n")
+        ld0_d = root_d / "locks/pure-compile.lockdir"
+        l0_d = root_d / "locks/pure-compile.lock"
+        l1_d = root_d / "locks/lean-build.lock"
+        env_d = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": str(root_d),
+            "XDG_CACHE_HOME": str(root_d),
+            "TMPDIR": str(root_d / "tmp"),
+            "LC_ALL": "C",
+            "FIXTURE": str(root_d),
+            "LAKEPORT_TEST_UNAME_S": "MSYS_NT-10.0",
+            "LAKEPORT_TEST_WINPID_FILE": str(self_winpid_file),
+            "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "0",
+        }
+        for caller in ("build_sh", "wrapper_sh"):
+            with self.subTest(case="posix_python_no_ps_unknown", caller=caller):
+                shutil.rmtree(ld0_d, ignore_errors=True)
+                ld0_d.mkdir(parents=True)
+                (ld0_d / "owner").write_text(f"pid={live_winpid}\nstart_time=133771234560000000\ntoken=tok-d\ncmd=cli\n")
+                if caller == "build_sh":
+                    r = subprocess.run(["bash", str(driver_d)], env=env_d, capture_output=True, text=True, timeout=15)
+                else:
+                    r = self._run_wrapper(l0_d, l1_d, ["/bin/sh", "-c", "true"], env=env_d, wait_def=0)
+                self.assertEqual(r.returncode, 75, f"{caller} reclaimed under POSIX-python-only MSYS: {r.stderr}")
+                self.assertTrue((ld0_d / "owner").is_file())
+
+    def test_linux_and_darwin_paths_unchanged(self):
+        # Verify darwin UTC/C lstart command is preserved verbatim in both scripts
+        bsh_txt = BUILD_SH.read_text(encoding="utf-8")
+        self.assertIn("TZ=UTC LC_ALL=C ps -o lstart= -p", bsh_txt)
+        self.assertIn("TZ=UTC LC_ALL=C ps -o lstart= -p", self.wrapper_sh)
+
+        # Verify Linux lockdir still records shell $$ and /proc/$$/stat ticks (untouched by MSYS branch)
+        root = self.td / "linux-unchanged"
+        owner_out = root / "linux-owner.txt"
+        driver = make_build_sh_driver(
+            root,
+            payload_sh=f'printf "SELF_PID=%s\\n" "$$" > "{owner_out}"; cat "$FIXTURE/locks/pure-compile.lockdir/owner" >> "{owner_out}"\n',
+        )
+        r = subprocess.run(
+            ["bash", str(driver)],
+            env={
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "HOME": str(root),
+                "XDG_CACHE_HOME": str(root),
+                "TMPDIR": str(root / "tmp"),
+                "LC_ALL": "C",
+                "FIXTURE": str(root),
+                "LAKEPORT_COMPILE_LOCK_BACKEND": "lockdir",
+                "LAKEPORT_COMPILE_LOCK_WAIT_SEC": "2",
+            },
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = dict(ln.split("=", 1) for ln in owner_out.read_text(encoding="utf-8").splitlines() if "=" in ln)
+        self.assertEqual(lines["pid"], lines["SELF_PID"])
+        self.assertTrue(lines["start_time"].isdigit(), f"expected Linux /proc stat ticks, got {lines['start_time']}")
 
 
 class CliBinaryWaitPolicyTests(unittest.TestCase):

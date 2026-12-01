@@ -419,7 +419,7 @@ if [[ "${KEEP_BUILD_DIR:-0}" != "1" ]]; then
 fi
 }
 
-BUILD_START_EPOCH="$(command python3 -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null || date +%s)"
+BUILD_START_EPOCH=""
 LOCK_PURE="$LOCK_DIR/pure-compile.lock"
 LOCK_BUILD="$LOCK_DIR/lean-build.lock"
 LOCK_PURE_DIR="$LOCK_DIR/pure-compile.lockdir"
@@ -436,9 +436,190 @@ fi
 
 export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-1}"
 
+lp_uname_s() {
+  if [[ -n "${LAKEPORT_TEST_UNAME_S:-}" ]]; then
+    printf '%s\n' "$LAKEPORT_TEST_UNAME_S"
+  else
+    uname -s 2>/dev/null || true
+  fi
+}
+
+lp_is_msys() {
+  case "$(lp_uname_s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+LP_PY_INIT=0
+LP_PY_BIN=""
+LP_PY_ARG=""
+
+lp_init_python() {
+  if [[ "${LP_PY_INIT:-0}" -eq 1 ]]; then
+    [[ -n "${LP_PY_BIN:-}" ]]
+    return $?
+  fi
+  LP_PY_INIT=1
+  LP_PY_BIN=""
+  LP_PY_ARG=""
+  local name cand
+  for name in python3 python py; do
+    while IFS= read -r cand; do
+      [[ -n "$cand" ]] || continue
+      case "$cand" in
+        *WindowsApps*|*windowsapps*|*WINDOWSAPPS*) continue ;;
+      esac
+      if [[ "$name" == "py" ]]; then
+        if "$cand" -3 -c 'import sys' >/dev/null 2>&1; then
+          LP_PY_BIN="$cand"
+          LP_PY_ARG="-3"
+          return 0
+        fi
+      else
+        if "$cand" -c 'import sys' >/dev/null 2>&1; then
+          LP_PY_BIN="$cand"
+          LP_PY_ARG=""
+          return 0
+        fi
+      fi
+    done < <(type -a -P "$name" 2>/dev/null || true)
+  done
+  return 1
+}
+
+lp_run_py() {
+  lp_init_python || return 127
+  if [[ -n "${LP_PY_ARG:-}" ]]; then
+    "$LP_PY_BIN" "$LP_PY_ARG" "$@"
+  else
+    "$LP_PY_BIN" "$@"
+  fi
+}
+
+lp_find_powershell() {
+  local cand found
+  for cand in pwsh powershell.exe powershell; do
+    found="$(type -P "$cand" 2>/dev/null || true)"
+    if [[ -n "$found" ]]; then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  done
+  return 1
+}
+
+lp_msys_win32_probe() {
+  local pid="$1"
+  if ! [[ "$pid" =~ ^[0-9]+$ ]] || [[ "$pid" -le 0 ]]; then
+    printf 'UNKNOWN\n'
+    return 0
+  fi
+  local py_raw="" out=""
+  if lp_init_python; then
+    if py_raw="$(lp_run_py - "$pid" <<'PYW32' 2>/dev/null
+import ctypes, json, os, sys
+pid = int(sys.argv[1])
+if os.name == "nt":
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    k32.GetExitCodeProcess.restype = ctypes.c_int
+    k32.GetProcessTimes.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME),
+        ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME),
+    ]
+    k32.GetProcessTimes.restype = ctypes.c_int
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.restype = ctypes.c_int
+    h = k32.OpenProcess(0x1000, 0, pid)
+    if not h:
+        print("DEAD" if ctypes.get_last_error() == 87 else "UNKNOWN")
+        sys.exit(0)
+    try:
+        code = ctypes.c_uint32(0)
+        if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+            print("UNKNOWN")
+            sys.exit(0)
+        if code.value != 259:
+            print("DEAD")
+            sys.exit(0)
+        ct, et, kt, ut = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+        if k32.GetProcessTimes(h, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
+            ticks = (ct.dwHighDateTime << 32) | ct.dwLowDateTime
+            if ticks > 0:
+                print(f"ALIVE:{ticks}")
+                sys.exit(0)
+        print("ALIVE:UNKNOWN")
+        sys.exit(0)
+    finally:
+        k32.CloseHandle(h)
+test_map = os.environ.get("LAKEPORT_TEST_WIN32_PROBE_JSON", "")
+if test_map:
+    data = json.loads(test_map)
+    print(data.get(str(pid), data.get("*", "UNKNOWN")))
+    sys.exit(0)
+sys.exit(2)
+PYW32
+)"; then
+      out="$(printf '%s\n' "$py_raw" | tr -d '\r' | head -n 1)"
+      case "$out" in
+        DEAD|ALIVE:*|UNKNOWN)
+          printf '%s\n' "$out"
+          return 0
+          ;;
+      esac
+    fi
+  fi
+  local ps_bin ps_raw="" ps_out=""
+  ps_bin="$(lp_find_powershell || true)"
+  if [[ -n "$ps_bin" ]]; then
+    if ps_raw="$("$ps_bin" -NoProfile -NonInteractive -Command "try { \$p = Get-Process -Id $pid -ErrorAction Stop; try { Write-Output ('ALIVE:' + \$p.StartTime.ToFileTimeUtc()) } catch { Write-Output 'ALIVE:UNKNOWN' } } catch [System.ArgumentException] { Write-Output 'DEAD' } catch { Write-Output 'UNKNOWN' }" 2>/dev/null)"; then
+      ps_out="$(printf '%s\n' "$ps_raw" | tr -d '\r' | head -n 1)"
+      case "$ps_out" in
+        DEAD|ALIVE:*|UNKNOWN)
+          printf '%s\n' "$ps_out"
+          return 0
+          ;;
+      esac
+    fi
+  fi
+  printf 'UNKNOWN\n'
+}
+
+lp_self_pid() {
+  if lp_is_msys; then
+    local wp_file="${LAKEPORT_TEST_WINPID_FILE:-/proc/$$/winpid}"
+    if [[ -r "$wp_file" ]]; then
+      local wp
+      wp="$(tr -d '\r\n \t' < "$wp_file" 2>/dev/null || true)"
+      if [[ "$wp" =~ ^[0-9]+$ && "$wp" -gt 0 ]]; then
+        printf '%s\n' "$wp"
+        return 0
+      fi
+    fi
+    return 1
+  fi
+  printf '%s\n' "$$"
+}
+
+lp_init_python || true
+BUILD_START_EPOCH="$(lp_run_py -c 'import time; print(f"{time.time():.6f}")' 2>/dev/null | tr -d '\r' | head -n 1 || true)"
+if [[ -z "$BUILD_START_EPOCH" ]]; then
+  BUILD_START_EPOCH="$(date +%s)"
+fi
+
 lp_now_ms() {
-  if command -v python3 >/dev/null 2>&1; then
-    command python3 -c 'import time; print(int(time.monotonic() * 1000))'
+  local out=""
+  if lp_init_python; then
+    out="$(lp_run_py -c 'import time; print(int(time.monotonic() * 1000))' 2>/dev/null | tr -d '\r' | head -n 1 || true)"
+  fi
+  if [[ "$out" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$out"
   else
     printf '%s000\n' "$(date +%s)"
   fi
@@ -446,8 +627,8 @@ lp_now_ms() {
 
 lp_flock_holder_info() {
   local p1="$1" p2="$2"
-  if [[ -r /proc/locks ]] && command -v python3 >/dev/null 2>&1; then
-    command python3 - "$p1" "$p2" <<'PYH' 2>/dev/null || true
+  if [[ -r /proc/locks ]] && lp_init_python; then
+    lp_run_py - "$p1" "$p2" <<'PYH' 2>/dev/null || true
 import os, sys
 targets = set()
 for p in sys.argv[1:]:
@@ -483,6 +664,23 @@ PYH
 
 lp_proc_start_time() {
   local pid="$1"
+  if lp_is_msys; then
+    local mprobe mval
+    mprobe="$(lp_msys_win32_probe "$pid")"
+    case "$mprobe" in
+      DEAD) printf 'DEAD\n' ;;
+      ALIVE:*)
+        mval="${mprobe#ALIVE:}"
+        if [[ "$mval" =~ ^[0-9]+$ && "$mval" != "0" ]]; then
+          printf 'OK:%s\n' "$mval"
+        else
+          printf 'UNKNOWN\n'
+        fi
+        ;;
+      *) printf 'UNKNOWN\n' ;;
+    esac
+    return 0
+  fi
   if [[ -r "/proc/$pid/stat" ]]; then
     awk -F') ' '{split($2, a, " "); print "OK:" a[20]}' "/proc/$pid/stat" 2>/dev/null || printf 'UNKNOWN\n'
   elif [[ -d /proc ]]; then
@@ -536,10 +734,32 @@ lp_owner_is_verified_dead() {
   if ! [[ "$owner_pid" =~ ^[0-9]+$ ]] || [[ "$owner_pid" -le 0 ]] || [[ -z "$owner_start" ]]; then
     return 1
   fi
+  if lp_is_msys; then
+    # On MSYS/Cygwin, lockdir owner PIDs are native Windows PIDs; never call MSYS
+    # kill -0 or inspect /proc/<pid> (which only tracks MSYS PIDs).
+    if [[ -n "$owner_pgids" ]]; then
+      return 1
+    fi
+    local mprobe mval
+    mprobe="$(lp_msys_win32_probe "$owner_pid")"
+    case "$mprobe" in
+      DEAD) return 0 ;;
+      ALIVE:*)
+        mval="${mprobe#ALIVE:}"
+        if [[ "$mval" =~ ^[0-9]+$ && "$mval" != "0" ]]; then
+          if lp_start_time_indicates_reuse "$owner_start" "$mval"; then
+            return 0
+          fi
+        fi
+        return 1
+        ;;
+      *) return 1 ;;
+    esac
+  fi
   if [[ -n "$owner_pgids" ]]; then
-    if command -v python3 >/dev/null 2>&1; then
+    if lp_init_python; then
       local pg_status
-      pg_status="$(command python3 - "$owner_pgids" <<'PYPG' 2>/dev/null || echo UNKNOWN
+      pg_status="$(lp_run_py - "$owner_pgids" <<'PYPG' 2>/dev/null | tr -d '\r' | head -n 1 || echo UNKNOWN
 import errno, os, sys
 if os.name == "nt":
     print("UNKNOWN"); sys.exit(0)
@@ -573,9 +793,9 @@ PYPG
       return 1
     fi
   fi
-  if command -v python3 >/dev/null 2>&1; then
+  if lp_init_python; then
     local status
-    status="$(command python3 - "$owner_pid" <<'PYP' 2>/dev/null || echo UNKNOWN
+    status="$(lp_run_py - "$owner_pid" <<'PYP' 2>/dev/null | tr -d '\r' | head -n 1 || echo UNKNOWN
 import errno, os, sys
 pid = int(sys.argv[1])
 if os.name == "nt":
@@ -635,7 +855,7 @@ PYP
 
 lp_lockdir_read_field() {
   local file="$1" key="$2"
-  sed -n "s/^${key}=//p" "$file" 2>/dev/null | head -n 1 || true
+  tr -d '\r' < "$file" 2>/dev/null | sed -n "s/^${key}=//p" | head -n 1 || true
 }
 
 lp_lockdir_remove_if_token() {
@@ -656,7 +876,7 @@ lp_lockdir_remove_if_token() {
   if [[ "$cur_tok" != "$expected_tok" ]]; then
     return 1
   fi
-  local cid="$$-$(lp_now_ms)-${RANDOM:-0}"
+  local cid="${lp_my_pid:-$$}-$(lp_now_ms)-${RANDOM:-0}"
   local claim_file="$ld/.owner.claim.$cid"
   if ! command mv "$owner_file" "$claim_file" 2>/dev/null; then
     return 1
@@ -676,12 +896,12 @@ lp_lockdir_remove_if_token() {
 }
 
 lp_lockdir_try_acquire_once() {
-  local ld="$1" tok="$2" my_start="$3" my_cmd="$4"
+  local ld="$1" tok="$2" my_start="$3" my_cmd="$4" my_pid="${5:-$$}"
   if ! mkdir "$ld" 2>/dev/null; then
     return 1
   fi
   local tmp_owner="$ld/.owner.tmp.$tok"
-  if printf 'pid=%s\nstart_time=%s\ntoken=%s\ncmd=%s\n' "$$" "$my_start" "$tok" "$my_cmd" > "$tmp_owner" 2>/dev/null && \
+  if printf 'pid=%s\nstart_time=%s\ntoken=%s\ncmd=%s\n' "$my_pid" "$my_start" "$tok" "$my_cmd" > "$tmp_owner" 2>/dev/null && \
      command mv "$tmp_owner" "$ld/owner" 2>/dev/null; then
     return 0
   fi
@@ -690,7 +910,7 @@ lp_lockdir_try_acquire_once() {
 }
 
 lp_use_flock=0
-if [[ "${LAKEPORT_COMPILE_LOCK_BACKEND:-}" != "lockdir" ]] && command -v flock >/dev/null 2>&1; then
+if ! lp_is_msys && [[ "${LAKEPORT_COMPILE_LOCK_BACKEND:-}" != "lockdir" ]] && command -v flock >/dev/null 2>&1; then
   lp_use_flock=1
 fi
 
@@ -726,7 +946,10 @@ if [[ "$lp_use_flock" -eq 1 ]]; then
         echo "build.sh: blocked: compile lock timeout after ${lp_waited_s}s ($LOCK_BUILD${lp_holder:+; holder: $lp_holder})" >&2
         exit 75
       fi
-      lp_rem_arg="$(command python3 -c "print(f'{max(0.001, $lp_rem_ms / 1000.0):.3f}')" 2>/dev/null || echo $(( (lp_rem_ms + 999) / 1000 )))"
+      lp_rem_arg="$(lp_run_py -c "print(f'{max(0.001, $lp_rem_ms / 1000.0):.3f}')" 2>/dev/null | tr -d '\r' | head -n 1 || true)"
+      if [[ -z "$lp_rem_arg" ]]; then
+        lp_rem_arg="$(( (lp_rem_ms + 999) / 1000 ))"
+      fi
       if ! flock -w "$lp_rem_arg" -E 75 8; then
         exec 8>&- 9>&-
         lp_waited_s=$(( ($(lp_now_ms) - lp_start_ms) / 1000 ))
@@ -753,14 +976,23 @@ else
   # Race-safe mkdir lockdirs in canonical order: pure-compile.lockdir then lean-build.lockdir
   lp_start_ms="$(lp_now_ms)"
   lp_deadline_ms=$((lp_start_ms + LOCK_WAIT_SEC * 1000))
-  lp_my_start_raw="$(lp_proc_start_time "$$")"
+  lp_my_pid="$(lp_self_pid || true)"
+  if [[ -z "$lp_my_pid" ]]; then
+    echo "build.sh: cannot determine native Windows PID from /proc/$$/winpid on MSYS" >&2
+    exit 1
+  fi
+  lp_my_start_raw="$(lp_proc_start_time "$lp_my_pid")"
   lp_my_start="${lp_my_start_raw#OK:}"
   if [[ "$lp_my_start_raw" != OK:* || -z "$lp_my_start" ]]; then
-    lp_my_start="mono-${lp_start_ms}"
+    if lp_is_msys; then
+      lp_my_start="UNKNOWN"
+    else
+      lp_my_start="mono-${lp_start_ms}"
+    fi
   fi
   lp_my_cmd="build.sh"
-  lp_tok0="$$-${lp_start_ms}-${RANDOM:-0}-0"
-  lp_tok1="$$-${lp_start_ms}-${RANDOM:-0}-1"
+  lp_tok0="${lp_my_pid}-${lp_start_ms}-${RANDOM:-0}-0"
+  lp_tok1="${lp_my_pid}-${lp_start_ms}-${RANDOM:-0}-1"
   lp_held0=0
   lp_held1=0
   lp_holder=""
@@ -781,7 +1013,7 @@ else
     local ld="$1" tok="$2"
     local sleep_ms=200
     while true; do
-      if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd"; then
+      if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd" "$lp_my_pid"; then
         return 0
       fi
       if [[ -f "$ld/owner" ]]; then
@@ -796,7 +1028,7 @@ else
         fi
         if [[ -n "$opid" && -n "$ostart" && -n "$otok" ]] && lp_owner_is_verified_dead "$opid" "$ostart" "$opgids"; then
           if lp_lockdir_remove_if_token "$ld" "$otok" 0; then
-            if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd"; then
+            if lp_lockdir_try_acquire_once "$ld" "$tok" "$lp_my_start" "$lp_my_cmd" "$lp_my_pid"; then
               return 0
             fi
           fi
@@ -814,7 +1046,10 @@ else
       if [[ "$rem_ms" -lt "$step_ms" ]]; then
         step_ms="$rem_ms"
       fi
-      sleep_s="$(command python3 -c "print(f'{$step_ms / 1000.0:.3f}')" 2>/dev/null || echo 0.2)"
+      sleep_s="$(lp_run_py -c "print(f'{$step_ms / 1000.0:.3f}')" 2>/dev/null | tr -d '\r' | head -n 1 || true)"
+      if [[ -z "$sleep_s" ]]; then
+        sleep_s="0.2"
+      fi
       sleep "$sleep_s"
       if [[ "$sleep_ms" -lt 1000 ]]; then
         sleep_ms=$((sleep_ms + 100))

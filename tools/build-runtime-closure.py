@@ -118,6 +118,9 @@ def _flock_holder_info(paths):
 
 
 def _proc_start_time(pid):
+    # Linux /proc/<pid>/stat start-time ticks. On darwin there is no /proc, so
+    # this raises FileNotFoundError ('DEAD') and _owner_verified_dead re-checks
+    # os.kill(pid, 0), making darwin reclaim safely death-only.
     stat_path = P(f'/proc/{pid}/stat')
     try:
         data = stat_path.read_text(encoding='utf-8', errors='replace')
@@ -251,6 +254,8 @@ def _owner_verified_dead(owner):
         return e.errno == errno.ESRCH
     probe = _proc_start_time(pid)
     if probe == 'DEAD':
+        # On darwin there is no /proc so _proc_start_time returns 'DEAD'; this
+        # second os.kill(pid, 0) re-check keeps darwin start-time reclaim death-only.
         try:
             os.kill(pid, 0)
             return False
