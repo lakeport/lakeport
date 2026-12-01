@@ -50,6 +50,8 @@ EXPECTED_TARGETS = ("linux-x64", "darwin-arm64", "darwin-x64", "win32-x64")
 ALLOWED_HOSTED_RUNNERS = frozenset({"ubuntu-24.04", "macos-15", "macos-15-intel", "windows-2022"})
 DEFAULT_MAX_TIMEOUT_MINUTES = 60
 RELEASE_MAX_TIMEOUT_MINUTES = 360
+# The consumer canary builds the hermetic release before exercising it, so it cannot fit in 60 min.
+CANARY_MAX_TIMEOUT_MINUTES = 300
 RELEASE_WORKFLOW_NAMES = frozenset({"release-cli.yml", "release-target.yml"})
 
 
@@ -262,7 +264,11 @@ def check_shell_syntax(wf_name: str, wf: dict[str, Any], *, max_timeout: int | N
     timeout_limit = (
         max_timeout
         if max_timeout is not None
-        else (RELEASE_MAX_TIMEOUT_MINUTES if wf_name in RELEASE_WORKFLOW_NAMES else DEFAULT_MAX_TIMEOUT_MINUTES)
+        else (
+            RELEASE_MAX_TIMEOUT_MINUTES
+            if wf_name in RELEASE_WORKFLOW_NAMES
+            else CANARY_MAX_TIMEOUT_MINUTES if wf_name == "consumer-canary.yml" else DEFAULT_MAX_TIMEOUT_MINUTES
+        )
     )
     for job_id, job in wf["jobs"].items():
         if "uses" in job:
@@ -1127,7 +1133,7 @@ def verify_consumer_canary_workflow(canary: dict[str, Any]) -> list[str]:
                 f"consumer-canary.yml target {entry.get('target')!r} uses disallowed/retired runner {runner!r} "
                 f"(allowed: {sorted(ALLOWED_HOSTED_RUNNERS)})"
             )
-    return ["consumer-canary.yml hosted runner matrix and 60-minute timeout bound verified"]
+    return ["consumer-canary.yml hosted runner matrix and 300-minute timeout bound verified"]
 
 
 def verify_release_workflow(

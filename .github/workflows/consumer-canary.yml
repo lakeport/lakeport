@@ -37,7 +37,9 @@ jobs:
   canary:
     name: Consumer Canary (${{ matrix.target }} on ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Builds the hermetic release (00-70; linux-x64 measured 53 min on a fresh 4-vCPU runner, darwin
+    # is slower) and then runs the consumer lifecycle. The strace audit (80) runs in release-cli.yml.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -94,7 +96,8 @@ jobs:
             --version "0.0.0-ci.${{ github.run_number }}" \
             --work "$WORK_DIR" \
             --out "$OUT_DIR" \
-            --inputs "$INPUTS_DIR"
+            --inputs "$INPUTS_DIR" \
+            --stages 00-fetch,10-toolchains,20-webrt,30-android-runtime,35-apple-runtime,40-cli,50-closure,60-em-cache,65-sdk-cache,70-bundle
           if [ "${{ matrix.target }}" = "win32-x64" ]; then
             ARCHIVE="$OUT_DIR/lakeport-0.0.0-ci.${{ github.run_number }}-${{ matrix.target }}.zip"
           else

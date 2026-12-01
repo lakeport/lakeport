@@ -354,7 +354,7 @@ class WorkflowInstallerMutantTest(unittest.TestCase):
         s_w["run"] = "# install lean\n./elan-init.ps1\n" + s_w["run"]
         self._assert_installer_rejected(ci_win_sdk, "elan-init")
 
-    # --- Release workflow timeout bounds (1..360) vs CI/canary bounds (1..60) ---
+    # --- Release workflow timeout bounds (1..360), canary (1..300) vs CI bounds (1..60) ---
 
     def test_release_timeout_bounds_and_ci_canary_60min_cap(self) -> None:
         canary = vw.load_workflow(vw.CONSUMER_CANARY_WORKFLOW)
@@ -368,12 +368,14 @@ class WorkflowInstallerMutantTest(unittest.TestCase):
         vw.verify_consumer_canary_workflow(canary)
         vw.verify_release_workflow(rel, self.work_dir, rel_target=rel_target)
 
-        # consumer-canary.yml and ci.yml must still reject timeout-minutes > 60.
+        # consumer-canary.yml builds the release before exercising it: bounded at 300, not 60.
         canary_over = copy.deepcopy(canary)
-        canary_over["jobs"]["canary"]["timeout-minutes"] = 61
+        canary_over["jobs"]["canary"]["timeout-minutes"] = 301
         with self.assertRaises(AssertionError) as ctx_c:
             vw.check_shell_syntax("consumer-canary.yml", canary_over)
-        self.assertIn("(1..60)", str(ctx_c.exception))
+        self.assertIn("(1..300)", str(ctx_c.exception))
+
+        # ci.yml must still reject timeout-minutes > 60.
 
         ci_over = self._clone_ci()
         ci_over["jobs"]["cli-and-lean-verify"]["timeout-minutes"] = 61
