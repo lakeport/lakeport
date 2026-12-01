@@ -455,7 +455,7 @@ def frameworkSourcesFrom (dir : System.FilePath) : IO (Array System.FilePath × 
       else if !rawFp.isAbsolute && (← (Toolchain.repoDir / sourceRaw).pathExists) then
         pure (Toolchain.repoDir / sourceRaw)
       else
-        let parts := sourceRaw.splitOn "/packages/"
+        let parts := (Toolchain.normSlashes sourceRaw).splitOn "/packages/"
         if parts.length >= 2 then
           let relCand := Toolchain.repoDir / ("packages/" ++ parts.getLast!)
           if ← relCand.pathExists then pure relCand else pure rawFp
