@@ -156,7 +156,10 @@ hermetic_init() {
     if [[ -z "${HERMETIC_BASE_PATH:-}" ]]; then
       local _bp="/ucrt64/bin:/usr/bin:/bin"
       local _tool
-      for _tool in "$HERMETIC_PYTHON" "$HERMETIC_CURL" "$HERMETIC_CMAKE" "$HERMETIC_NINJA" "$HERMETIC_NODE"; do
+      # git: 65-sdk-cache and bundle.py snapshot shipped SDK sources with `git ls-files` from native
+      # Python, which does not see Git for Windows' cmd/ or mingw64/bin unless they are on PATH.
+      HERMETIC_GIT="${HERMETIC_GIT:-$(command -v git 2>/dev/null || true)}"
+      for _tool in "$HERMETIC_PYTHON" "$HERMETIC_CURL" "$HERMETIC_CMAKE" "$HERMETIC_NINJA" "$HERMETIC_NODE" "$HERMETIC_GIT"; do
         [[ -n "$_tool" ]] && _bp="$(_hermetic_append_path_dir "$_bp" "$(dirname "$_tool")")"
       done
       if [[ -x "$host_cache_home/lakeport/host-prereqs/jdk-17/bin/java.exe" ]]; then
