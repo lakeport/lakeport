@@ -438,10 +438,22 @@ class AppleArchiveVerifierTests(unittest.TestCase):
     def test_darwin_transient_zero_rss_grace_and_persistent_zero_refusal(self) -> None:
         from unittest.mock import patch
 
-        # 1. Transient zero RSS during posix_spawn / XNU exit1() VM teardown resolves cleanly
-        samples = iter([0.0, 0.0, 12.5, 0.0])
-        with patch.object(av, "read_pgid_rss_mib", side_effect=lambda _pgid: next(samples, 0.0)):
-            stats = av.run_bounded_child([sys.executable, "-c", "pass"], spool_dir=self.tmp)
+        # 1. Transient zero RSS during posix_spawn / XNU exit1() VM teardown resolves cleanly.
+        # The scripted samples apply only while the process group exists; once it is gone the
+        # sampler reports 0.0 as the real one does. (A plain iterator made the post-exit recheck
+        # depend on child timing: if the child exited early, the recheck consumed the scripted
+        # 12.5 and was misread as a live descendant.)
+        samples = iter([0.0, 0.0, 12.5])
+
+        def scripted_rss(pgid: int) -> float:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return 0.0
+            return next(samples, 12.5)
+
+        with patch.object(av, "read_pgid_rss_mib", side_effect=scripted_rss):
+            stats = av.run_bounded_child([sys.executable, "-c", "import time; time.sleep(0.3)"], spool_dir=self.tmp)
         self.assertEqual(stats["rc"], 0)
 
         # 2. Persistent zero RSS while child remains alive still fails closed and kills child
