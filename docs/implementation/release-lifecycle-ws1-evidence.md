@@ -64,9 +64,30 @@ Stages 00–70 passed, including `35-apple-runtime`. That stage builds Lean runt
   - runtime bundle: 209,539,951 B, `9284a680…`.
 - The Wasm `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64. Stages 20/30/35 compile with
   `-ffile-prefix-map`, so no build-directory paths are embedded.
-- darwin-x64 rc.5 (main + #31 + WS1) is in progress on macos-vm. It is the first macOS run of the #31 compile-lock code
-  through `Toolchain.runTimedCancellable`, which uses the cancellable process-group runner's own TERM→KILL timeout
-  because macOS has no GNU `timeout`.
+
+### darwin-x64, rc.5 (`a307b9f3` = main e18c9365 + WS1; macos-vm, load 33–52 from other sessions, `--jobs 6`, offline)
+
+| Stage | Status | Time |
+|---|---|---|
+| 00-fetch | passed | 195 s |
+| 10-toolchains | passed | 996 s |
+| 20-webrt | passed | 2762 s |
+| 30-android-runtime | passed | 2325 s |
+| 35-apple-runtime (5 slices) | passed | 2924 s |
+| 40-cli | passed | 989 s |
+| 50-closure (web + Android + Apple framework archives) | passed | 3779 s |
+| 60-em-cache (dev link 2441 s, release 124 s) | passed | 2577 s |
+| 65-sdk-cache (31 SDK entries kept, 6 dropped) | passed | 143 s |
+| 70-bundle | passed | 158 s |
+| 80-audit | unsupported (no strace on Darwin); `bundle.py --verify` passed | 60 s |
+
+- First macOS run of the #31 compile-lock code. Timed compiles use `Toolchain.runTimedCancellable` (the process-group
+  runner's own TERM→KILL timeout, since macOS has no GNU `timeout`); no timeouts or lock errors occurred.
+- Archives:
+  - CLI `lakeport-1.0.0-rc.5-darwin-x64.tar.gz`: 264,797,769 B, `0e0a72f7…`;
+  - runtime bundle: 230,930,431 B, `ff7eab94…`.
+- The rc.5 consumer canary on darwin was not run (stopped after `install` passed in 25.1 s, by decision); rc.3's
+  canary below is the latest darwin consumer evidence.
 
 ### win32-x64, `0.1.0-ws1` (windows-dev, 2 vCPU, Git Bash; measured at `251b85d5`)
 
