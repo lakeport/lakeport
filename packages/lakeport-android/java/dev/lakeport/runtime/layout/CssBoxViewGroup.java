@@ -29,6 +29,9 @@ public class CssBoxViewGroup extends ViewGroup {
     private boolean hitTarget = true;
     private final int[] tmp = new int[4];
 
+    // JDK 21+ `-Xlint:all` flags these framework setters as a possible `this` escape; they only
+    // set ViewGroup flags and read no subclass state. Older javac ignores the unknown key.
+    @SuppressWarnings("this-escape")
     public CssBoxViewGroup(Context c) {
         super(c);
         setClipChildren(false);
