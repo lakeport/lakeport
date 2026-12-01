@@ -65,7 +65,10 @@ private def checkedContainment (pkgRoot : System.FilePath) (rel : String) : IO S
     throw <| IO.userError s!"unsafe desktop native dependency path: '{rel}'"
   let base ← IO.FS.realPath pkgRoot
   let full ← IO.FS.realPath (pkgRoot / rel)
-  if full != base && !full.toString.startsWith (base.toString ++ "/") then
+  let baseCmp := Toolchain.normPathForCompare base.toString
+  let fullCmp := Toolchain.normPathForCompare full.toString
+  let basePfx := if baseCmp.endsWith "/" then baseCmp else baseCmp ++ "/"
+  if fullCmp != baseCmp && !fullCmp.startsWith basePfx then
     throw <| IO.userError s!"desktop native dependency path escapes package root: '{rel}'"
   return full
 

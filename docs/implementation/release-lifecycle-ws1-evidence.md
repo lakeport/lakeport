@@ -2,11 +2,12 @@
 
 Measured results for [release-lifecycle-ws1.md](release-lifecycle-ws1.md), from the plan in
 [agent-lifecycle-parity-plan.md](agent-lifecycle-parity-plan.md) (L5, L6, L7, and L1 jointly with WS2). Last updated
-2026-11-30.
+2026-12-01.
 
 - Raw receipts, audit reports, checksums and canary results:
   - `~/.cache/lakeport/tasks/release-ws1-20261129/evidence/`, per candidate (`linux-x64-run1/`, `linux-x64-rc2/`,
-    `linux-x64-rc3/`, `linux-x64-rc5/`, `darwin-x64-rc3/`);
+    `linux-x64-rc3/`, `linux-x64-rc5/`, `darwin-x64-rc3/`), and `~/.cache/lakeport/tasks/release-ws1-20261129/D-win2/evidence/` for
+    win32-x64;
   - plus the device probe logs (`ios-probe-darwin-x64-rc3.log`, `android-uiautomator-rc3-verified.xml`).
 - Every cell is `passed`, `failed`, `blocked` or `unsupported`, as observed. Nothing is inferred.
 - All runs are local. GitHub Actions has not started a job on this repository since 2026-11-25 (account billing or
@@ -67,11 +68,29 @@ Stages 00–70 passed, including `35-apple-runtime`. That stage builds Lean runt
   through `Toolchain.runTimedCancellable`, which uses the cancellable process-group runner's own TERM→KILL timeout
   because macOS has no GNU `timeout`.
 
-### win32-x64 (windows-dev, 2 vCPU)
+### win32-x64, `0.1.0-ws1` (windows-dev, 2 vCPU, Git Bash; measured at `251b85d5`)
 
-Stages 00–30 passed: fetch 26 s, toolchains 275 s, webrt 70 min, android-runtime 64 min. Lock entries are measured, and
-the Wasm `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64. Stages 40–80, the Windows framework
-closure and the consumer canary are **in progress** (Windows phase 2). Until they land, Windows cells are `blocked`.
+| Stage | Status | Time |
+|---|---|---|
+| 00-fetch | passed | 26 s |
+| 10-toolchains | passed | 275 s |
+| 20-webrt | passed | 70 min |
+| 30-android-runtime | passed | 64 min |
+| 35-apple-runtime | unsupported (needs macOS) | — |
+| 40-cli (`--jobs 2`; pinned zlib 1.3.1 linked statically; system DLLs only) | passed | 1623 s (serial: 2389 s) |
+| 50-closure (Android ABIs + `windows/x64/libComponentEntry2Closure.a`, 221 COFF objects, 13,787,912 B) | passed | 678 s |
+| 60-em-cache | passed | 1879 s |
+| 65-sdk-cache | not run: the stage landed after this candidate | — |
+| 70-bundle (double build byte-identical) | passed | 156 s |
+| 80-audit | strace unsupported on Windows; `bundle.py --verify` (2049 files) and CLI smoke passed | 94 s |
+
+- Archives:
+  - CLI `lakeport-0.1.0-ws1-win32-x64.zip`: 198,692,053 B, `b6fe2e8a…`;
+  - runtime bundle: 158,894,363 B, `da3bf84a…`.
+- Lock entries are measured. The Wasm `libInit.a`, `libStd.a` and `libuv.a` are byte-identical to linux-x64.
+- `libleanrt.a` still differs from the Unix hosts (`449bf3be…`): clang embeds Windows path separators that
+  `-ffile-prefix-map` does not rewrite. Each host is deterministic on its own.
+- This candidate predates the merge with #31 and the signing split, so a win32 rc on the merged branch is still to run.
 
 ## Consumer lifecycle canaries (deliverables 3–5)
 
@@ -110,6 +129,20 @@ load 19–24:
 |---|---|---|
 | With the bundled cache | 3 of 8 (`MobileRoutes`, `App`, `LakeportAppRoot`) | 10.9 / 10.9 / 10.3 s |
 | Cache moved aside | 8 of 8 | 16.9 / 12.7 / 15.6 s |
+
+### win32-x64, `0.1.0-ws1` (canary: 10 passed, 2 blocked)
+
+| Target | check | build | probe |
+|---|---|---|---|
+| install / init / doctor | — | passed 23.5 s / 315.2 s / 28.4 s (doctor also passed from plain `cmd.exe` and PowerShell) | — |
+| web | passed 224.6 s | passed, `--release` 324.7 s | passed: Wasm booted in headless Microsoft Edge, `data-testid` 3/3 |
+| android | passed 20.1 s | passed, `--release` 261.5 s: signed APK with native `liblakeport_lp2.so` | blocked: no emulator on windows-dev |
+| windows | passed 21.4 s | passed 167.5 s: `probe.exe` 9,482,752 B, Direct2D host, app-local CRT | blocked: UIA `AutomationId` probe needs an interactive desktop, not headless SSH |
+| ios, macos, linux | unsupported (host) | | |
+
+The Windows signing check on this candidate showed `--release` refusing an unsigned build, as that branch required at
+the time. The merged branch applies the approved split: `--release` without `--cert` is unsigned with a notice, and
+`--distribute` refuses it. The merged behaviour is unit-tested but not yet re-run on windows-dev.
 
 ### darwin-x64, rc.3
 
@@ -163,10 +196,12 @@ link is about 27 s.
 - **Hosts:**
   - darwin-arm64 is blocked: no arm64 Mac was reachable, and some lock entries for it are `unmeasured`.
   - linux-arm64 is unsupported: there are no upstream emsdk/NDK host binaries for it.
-- **win32-x64:** stages 40–80 and the canary are in progress.
+- **win32-x64:**
+  - Android and Windows UI probes are blocked: no emulator, and no interactive desktop over SSH.
+  - A candidate built on the merged branch (with #31, stage 65 and the signing split) has not run yet.
 - **Android ABIs:** `armeabi-v7a` and `x86` are unsupported; the packager targets `arm64-v8a` and `x86_64`.
 - **Unverified:**
   - real Apple distribution signing, since no Developer identity is installed;
-  - Windows `--cert` signing (Windows phase 2).
+  - Windows `--cert` signing with a real `.pfx`. Flags, config and `signtool.exe` discovery are tested.
 - **Linux AT-SPI probe:** it asserts visible names. `banner`/`status` roles are not yet covered; GTK 4.14 blanks their
   labels.

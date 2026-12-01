@@ -43,12 +43,20 @@ V3_DARWIN_EXTRA_CAPABILITIES = [
     "apple-runtime-v1",
 ]
 
+V3_WIN32_EXTRA_CAPABILITIES = [
+    "windows-desktop-v1",
+]
+
 DEFAULT_APPLE_TARGETS = [
     "macos-x86_64",
     "macos-arm64",
     "ios-sim-x86_64",
     "ios-sim-arm64",
     "ios-arm64",
+]
+
+DEFAULT_WINDOWS_TARGETS = [
+    "x64",
 ]
 
 V3_EXTRA_SDK_DIRS = [
@@ -225,16 +233,23 @@ def effective_v3_contract(base_contract: dict, target: str) -> dict:
     allowed_dirs.extend(["android", "sdk-cache"])
     if target.startswith("darwin-"):
         allowed_dirs.append("apple")
+    if target.startswith("win32-"):
+        allowed_dirs.append("windows")
     c["allowed_top_level_dirs"] = dedup_preserve(allowed_dirs)
     v3_caps = list(base_contract.get("v3_capabilities") or V3_EXTRA_CAPABILITIES)
     if target.startswith("darwin-"):
         v3_caps = v3_caps + list(base_contract.get("v3_darwin_capabilities") or V3_DARWIN_EXTRA_CAPABILITIES)
+    if target.startswith("win32-"):
+        v3_caps = v3_caps + list(base_contract.get("v3_win32_capabilities") or V3_WIN32_EXTRA_CAPABILITIES)
     c["capabilities"] = dedup_preserve(list(c.get("capabilities", [])) + v3_caps)
     c["supported_android_abis"] = dedup_preserve(
         list(base_contract.get("supported_android_abis") or ["arm64-v8a", "x86_64"])
     )
     c["supported_apple_targets"] = dedup_preserve(
         list(base_contract.get("supported_apple_targets") or DEFAULT_APPLE_TARGETS)
+    )
+    c["supported_windows_targets"] = dedup_preserve(
+        list(base_contract.get("supported_windows_targets") or DEFAULT_WINDOWS_TARGETS)
     )
     c["sdk_tracked_dirs"] = dedup_preserve(list(c.get("sdk_tracked_dirs", [])) + V3_EXTRA_SDK_DIRS)
     c["sdk_tracked_files"] = dedup_preserve(list(c.get("sdk_tracked_files", [])) + V3_EXTRA_SDK_FILES)
@@ -386,6 +401,25 @@ def inspect_macho_ar_archive(rel_arch: str, ap: pathlib.Path) -> list[str]:
             fmt = classify_non_wasm_member(payload)
             raise SystemExit(
                 f"contract violation: Apple archive '{rel_arch}' member '{name}' is not a Mach-O object (detected {fmt})"
+            )
+        names.append(name)
+    return names
+
+
+def inspect_coff_ar_archive(rel_arch: str, ap: pathlib.Path) -> list[str]:
+    members = parse_ar_members(rel_arch, ap)
+    names = []
+    for name, payload in members:
+        ok = False
+        if len(payload) >= 20:
+            sig1 = int.from_bytes(payload[0:2], "little")
+            sig2 = int.from_bytes(payload[2:4], "little")
+            if sig1 in (0x8664, 0x014C, 0xAA64) or (sig1 == 0x0000 and sig2 == 0xFFFF):
+                ok = True
+        if not ok:
+            fmt = classify_non_wasm_member(payload)
+            raise SystemExit(
+                f"contract violation: Windows archive '{rel_arch}' member '{name}' is not a COFF object (detected {fmt})"
             )
         names.append(name)
     return names
@@ -621,6 +655,40 @@ def validate_apple_slice_dir(slice_name: str, slice_dir: pathlib.Path, manifest_
     return rec
 
 
+def validate_windows_slice_dir(win_arch: str, slice_dir: pathlib.Path, manifest_files: dict[str, str] | None = None) -> dict:
+    rec_path = slice_dir / "receipt.json"
+    if not rec_path.is_file():
+        raise SystemExit(f"contract violation: missing windows/{win_arch}/receipt.json")
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    if rec.get("schema") != "lakeport.windows-closure/1":
+        raise SystemExit(
+            f"contract violation: windows/{win_arch}/receipt.json has unexpected schema '{rec.get('schema')}' "
+            f"(expected 'lakeport.windows-closure/1')"
+        )
+    if rec.get("arch") and rec.get("arch") != win_arch:
+        raise SystemExit(f"contract violation: windows/{win_arch}/receipt.json arch mismatch ({rec.get('arch')})")
+    arch_a = slice_dir / "libComponentEntry2Closure.a"
+    if not arch_a.is_file():
+        raise SystemExit(f"contract violation: missing windows/{win_arch}/libComponentEntry2Closure.a")
+    want_sha = str(rec.get("archive_sha256") or "").lower()
+    if not is_valid_hex64(want_sha):
+        raise SystemExit(f"contract violation: windows/{win_arch}/receipt.json has invalid archive_sha256")
+    got_sha = manifest_files.get(f"windows/{win_arch}/libComponentEntry2Closure.a") if manifest_files is not None else sha256_file(arch_a)
+    if got_sha != want_sha:
+        raise SystemExit(f"contract violation: windows/{win_arch}/libComponentEntry2Closure.a sha256 mismatch: got {got_sha}, want {want_sha}")
+    want_closure_rec_sha = str(rec.get("closure_receipt_sha256") or "").lower()
+    if want_closure_rec_sha:
+        if not is_valid_hex64(want_closure_rec_sha):
+            raise SystemExit(f"contract violation: windows/{win_arch}/receipt.json has invalid closure_receipt_sha256")
+        if manifest_files is not None and "closure/historical-receipt.json" in manifest_files:
+            if manifest_files["closure/historical-receipt.json"] != want_closure_rec_sha:
+                raise SystemExit(
+                    f"contract violation: windows/{win_arch}/receipt.json closure_receipt_sha256 does not match closure/historical-receipt.json"
+                )
+    inspect_coff_ar_archive(f"windows/{win_arch}/libComponentEntry2Closure.a", arch_a)
+    return rec
+
+
 def stage_runtime_bundle(
     *,
     rt_stage: pathlib.Path,
@@ -638,6 +706,7 @@ def stage_runtime_bundle(
     android_framework_dir: pathlib.Path | None,
     apple_runtime_dir: pathlib.Path | None,
     apple_framework_dir: pathlib.Path | None,
+    windows_closure_dir: pathlib.Path | None = None,
     enforce_webrt_pins: bool,
     sdk_cache_dir: pathlib.Path | None = None,
 ) -> dict:
@@ -832,6 +901,36 @@ def stage_runtime_bundle(
                 f"contract violation: darwin-* v3 runtime bundle missing Apple slice(s): {missing_apple}"
             )
 
+    # 4c. Windows COFF framework closure (stage 50) for win32-* bundles
+    windows_targets: list[str] = []
+    supported_windows = list(contract.get("supported_windows_targets") or DEFAULT_WINDOWS_TARGETS)
+    if windows_closure_dir is not None and windows_closure_dir.is_dir():
+        for arch_entry in sorted(windows_closure_dir.iterdir()):
+            if not arch_entry.is_dir() or arch_entry.is_symlink():
+                continue
+            warch = arch_entry.name
+            if warch not in supported_windows:
+                continue
+            for root_dir, dirnames, filenames in os.walk(arch_entry, followlinks=False):
+                dirnames.sort()
+                filenames.sort()
+                root_p = pathlib.Path(root_dir)
+                for dname in dirnames:
+                    if (root_p / dname).is_symlink():
+                        raise SystemExit(f"refusing symlink in windows/{warch}: {root_p / dname}")
+                for fname in filenames:
+                    fp = root_p / fname
+                    rel = fp.relative_to(arch_entry).as_posix()
+                    copy_regular_tracked(fp, f"windows/{warch}/{rel}")
+            validate_windows_slice_dir(warch, rt_stage / "windows" / warch, manifest_files)
+            windows_targets.append(warch)
+    if target.startswith("win32-"):
+        missing_win = sorted(set(supported_windows) - set(windows_targets))
+        if missing_win:
+            raise SystemExit(
+                f"contract violation: win32-* v3 runtime bundle missing Windows closure slice(s): {missing_win}"
+            )
+
     # 5. Explicit git ls-files SDK, docs, host, mobile, desktop (honoring sdk_tracked_excludes
     # and sdk_excluded_segments), web-runtime & template snapshot
     sdk_optional_dirs = list(contract.get("sdk_optional_tracked_dirs") or [])
@@ -910,8 +1009,8 @@ def stage_runtime_bundle(
     # 6. Verify closure historical receipt coherence & emit closure/relocation-manifest.json
     archives_map = hist_receipt.get("archives") or {}
     hist_arch_matches = [
-        (k, v) for k, v in archives_map.items()
-        if k.endswith("/archives/libComponentEntry2Closure.a")
+        (k.replace("\\", "/"), v) for k, v in archives_map.items()
+        if k.replace("\\", "/").endswith("/archives/libComponentEntry2Closure.a")
     ]
     if len(hist_arch_matches) != 1:
         raise SystemExit(
@@ -958,8 +1057,9 @@ def stage_runtime_bundle(
         imps = row.get("imports")
         if not isinstance(imps, list) or not all(isinstance(x, str) for x in imps):
             raise SystemExit(f"closure module '{mod_name}' missing string-array 'imports'")
-        if "/packages/" in rec_src:
-            pkg_rel = "packages/" + rec_src.split("/packages/")[-1]
+        rec_src_norm = rec_src.replace("\\", "/")
+        if "/packages/" in rec_src_norm:
+            pkg_rel = "packages/" + rec_src_norm.split("/packages/")[-1]
             parts = pkg_rel.split("/")
             if len(parts) >= 3 and parts[1] in req_sdk_pkgs:
                 sdk_key = "sdk/" + pkg_rel
@@ -974,7 +1074,8 @@ def stage_runtime_bundle(
                 matched_sdk_modules += 1
         own_olean = mod_name.replace(".", "/") + ".olean"
         saw_own = False
-        for ak, av in (row.get("artifacts") or {}).items():
+        for ak_raw, av in (row.get("artifacts") or {}).items():
+            ak = ak_raw.replace("\\", "/")
             if ak.startswith(hist_lib_pfx):
                 lib_rel = ak[len(hist_lib_pfx):]
                 if lib_rel not in closure_lib_files:
@@ -1125,6 +1226,7 @@ def stage_runtime_bundle(
         "capabilities": contract["capabilities"],
         "android_abis": sorted(android_abis),
         "apple_targets": sorted(apple_targets),
+        "windows_targets": sorted(windows_targets),
         "files": dict(sorted(manifest_files.items())),
     }
     (rt_stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -1136,7 +1238,7 @@ def stage_runtime_bundle(
         f"{len(modules_rows)} closure modules, {len(closure_lib_files)} closure/lib artifacts, "
         f"{matched_sdk_modules} verified SDK closure modules, "
         f"{total_wasm_objs} Wasm v1 archive members across {len(wasm_archive_member_counts)} archives, "
-        f"android_abis={sorted(android_abis)}, apple_targets={sorted(apple_targets)} "
+        f"android_abis={sorted(android_abis)}, apple_targets={sorted(apple_targets)}, windows_targets={sorted(windows_targets)} "
         f"(commit {git_commit[:12]}{'-dirty' if sdk_git_dirty else ''})",
         flush=True,
     )
@@ -1146,6 +1248,7 @@ def stage_runtime_bundle(
         "file_count": len(manifest_files),
         "android_abis": sorted(android_abis),
         "apple_targets": sorted(apple_targets),
+        "windows_targets": sorted(windows_targets),
         "module_count": len(modules_rows),
         "wasm_archive_count": len(wasm_archive_member_counts),
         "total_wasm_objs": total_wasm_objs,
@@ -1258,7 +1361,7 @@ def verify_runtime_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt
             # Inspect Wasm archives
             wasm_checked = 0
             for rel in sorted(disk_files):
-                if rel.endswith(".a") and not rel.startswith(("android/", "apple/", "sdk-cache/")):
+                if rel.endswith(".a") and not rel.startswith(("android/", "apple/", "windows/", "sdk-cache/")):
                     inspect_wasm_ar_archive(rel, extract_dir / rel)
                     wasm_checked += 1
 
@@ -1281,6 +1384,12 @@ def verify_runtime_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt
                         raise SystemExit("verify: darwin-* v3 bundle missing non-empty 'apple_targets'")
                 for sl in apple_slices:
                     validate_apple_slice_dir(sl, extract_dir / "apple" / sl, disk_files)
+                win_slices = manifest.get("windows_targets") or []
+                if str(manifest.get("target", "")).startswith("win32-"):
+                    if not win_slices:
+                        raise SystemExit("verify: win32-* v3 bundle missing non-empty 'windows_targets'")
+                for warch in win_slices:
+                    validate_windows_slice_dir(warch, extract_dir / "windows" / warch, disk_files)
 
             if enforce_webrt_pins:
                 for pin_rel, pin_sha in eff_contract.get("required_webrt_pins", {}).items():
@@ -1297,6 +1406,7 @@ def verify_runtime_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt
                 "wasm_archives_checked": wasm_checked,
                 "android_abis": manifest.get("android_abis", []),
                 "apple_targets": manifest.get("apple_targets", []),
+                "windows_targets": manifest.get("windows_targets", []),
             }
 
 
@@ -1362,21 +1472,85 @@ def verify_cli_tarball(tar_path: pathlib.Path, contract: dict, enforce_webrt_pin
             }
 
 
+def verify_cli_zip(zip_path: pathlib.Path, contract: dict, enforce_webrt_pins: bool = False) -> dict:
+    """Verify a self-contained Windows CLI .zip archive including its embedded runtime bundle & checksums."""
+    if not zip_path.is_file():
+        raise SystemExit(f"verify: CLI zip archive not found: {zip_path}")
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        if not infos:
+            raise SystemExit(f"verify: empty CLI zip: {zip_path}")
+        for zi in infos:
+            name = zi.filename.replace("\\", "/").lstrip("./")
+            if not name:
+                continue
+            if name.startswith("/") or ".." in pathlib.PurePosixPath(name).parts:
+                raise SystemExit(f"verify: unsafe CLI zip member path '{zi.filename}'")
+            unix_type = (zi.external_attr >> 16) & 0o170000
+            if unix_type not in (0, 0o100000, 0o040000):
+                raise SystemExit(f"verify: unsafe CLI zip member type '{zi.filename}'")
+
+        with tempfile.TemporaryDirectory(prefix="lp-verify-cli-zip-", dir=os.environ.get("TMPDIR")) as td:
+            extract_dir = pathlib.Path(td)
+            for zi in infos:
+                name = zi.filename.replace("\\", "/").lstrip("./")
+                if not name or name.endswith("/"):
+                    continue
+                dst = extract_dir / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(zi, "r") as src_f, dst.open("wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+
+            if not (extract_dir / "bin/lakeport.exe").is_file():
+                raise SystemExit("verify: CLI zip missing bin/lakeport.exe")
+            if not (extract_dir / "bin/lakeport-init.exe").is_file():
+                raise SystemExit("verify: CLI zip missing bin/lakeport-init.exe")
+            if not (extract_dir / "share/lakeport/release-manifest.json").is_file():
+                raise SystemExit("verify: CLI zip missing share/lakeport/release-manifest.json")
+
+            rt_dir = extract_dir / "share/lakeport/runtime"
+            sums_path = rt_dir / "SHA256SUMS.txt"
+            if not sums_path.is_file():
+                raise SystemExit("verify: CLI zip missing share/lakeport/runtime/SHA256SUMS.txt")
+            sums_lines = [l.strip() for l in sums_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            if len(sums_lines) != 1:
+                raise SystemExit(f"verify: expected 1 line in embedded runtime SHA256SUMS.txt, got {len(sums_lines)}")
+            want_sha, rt_name = sums_lines[0].split(None, 1)
+            rt_tar = rt_dir / rt_name
+            if not rt_tar.is_file():
+                raise SystemExit(f"verify: embedded runtime tarball missing: {rt_name}")
+            got_sha = sha256_file(rt_tar)
+            if got_sha != want_sha.lower():
+                raise SystemExit(f"verify: embedded runtime tarball SHA mismatch: got {got_sha}, want {want_sha}")
+
+            rt_res = verify_runtime_tarball(rt_tar, contract, enforce_webrt_pins=enforce_webrt_pins)
+            return {
+                "kind": "cli-archive",
+                "path": str(zip_path),
+                "has_input_lock": (extract_dir / "share/lakeport/release-inputs.lock.json").is_file(),
+                "embedded_runtime": rt_res,
+            }
+
+
 def cmd_verify(args) -> None:
     contract_path = pathlib.Path(args.contract).resolve()
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
     target_path = pathlib.Path(args.verify).resolve()
     if not target_path.is_file():
         raise SystemExit(f"verify: file not found: {target_path}")
-    # Auto-detect runtime bundle vs CLI archive by top-level entries
-    with tarfile.open(target_path, "r:gz") as tf:
-        names = {m.name.lstrip("./") for m in tf.getmembers()}
-    if "manifest.json" in names:
-        res = verify_runtime_tarball(target_path, contract, enforce_webrt_pins=args.enforce_webrt_pins)
-    elif "bin/lakeport" in names or "bin/lakeport.exe" in names:
-        res = verify_cli_tarball(target_path, contract, enforce_webrt_pins=args.enforce_webrt_pins)
+    if target_path.suffix.lower() == ".zip":
+        res = verify_cli_zip(target_path, contract, enforce_webrt_pins=args.enforce_webrt_pins)
     else:
-        raise SystemExit(f"verify: unrecognized archive layout in {target_path}")
+        # Auto-detect runtime bundle vs CLI archive by top-level entries
+        with tarfile.open(target_path, "r:gz") as tf:
+            names = {m.name.lstrip("./") for m in tf.getmembers()}
+        if "manifest.json" in names:
+            res = verify_runtime_tarball(target_path, contract, enforce_webrt_pins=args.enforce_webrt_pins)
+        elif "bin/lakeport" in names or "bin/lakeport.exe" in names:
+            res = verify_cli_tarball(target_path, contract, enforce_webrt_pins=args.enforce_webrt_pins)
+        else:
+            raise SystemExit(f"verify: unrecognized archive layout in {target_path}")
     print(json.dumps({"status": "verified", **res}, indent=2))
 
 
@@ -1416,6 +1590,7 @@ def cmd_build(args) -> None:
         android_framework_dir = pathlib.Path(args.android_framework_dir) if args.android_framework_dir else None
         apple_runtime_dir = pathlib.Path(args.apple_runtime_dir) if args.apple_runtime_dir else None
         apple_framework_dir = pathlib.Path(args.apple_framework_dir) if args.apple_framework_dir else None
+        windows_closure_dir = pathlib.Path(args.windows_closure_dir) if args.windows_closure_dir else None
         non_hermetic_reason = non_hermetic_reason or f"built via --developer-config ({cfg_path})"
     else:
         closure_release_dir = pathlib.Path(args.closure_dir).resolve()
@@ -1428,6 +1603,7 @@ def cmd_build(args) -> None:
         android_framework_dir = pathlib.Path(args.android_framework_dir).resolve() if args.android_framework_dir else None
         apple_runtime_dir = pathlib.Path(args.apple_runtime_dir).resolve() if args.apple_runtime_dir else None
         apple_framework_dir = pathlib.Path(args.apple_framework_dir).resolve() if args.apple_framework_dir else None
+        windows_closure_dir = pathlib.Path(args.windows_closure_dir).resolve() if args.windows_closure_dir else None
 
     # 1. Stage & deterministically archive runtime bundle v3
     rt_stage = stage_dir / "runtime-stage"
@@ -1447,6 +1623,7 @@ def cmd_build(args) -> None:
         android_framework_dir=android_framework_dir,
         apple_runtime_dir=apple_runtime_dir,
         apple_framework_dir=apple_framework_dir,
+        windows_closure_dir=windows_closure_dir,
         enforce_webrt_pins=args.enforce_webrt_pins,
         sdk_cache_dir=pathlib.Path(args.sdk_cache_dir).resolve() if args.sdk_cache_dir else None,
     )
@@ -1493,6 +1670,7 @@ def cmd_build(args) -> None:
         "runtime_bundle_contract_schema": contract["contract_schema"],
         "android_abis": rt_info["android_abis"],
         "apple_targets": rt_info["apple_targets"],
+        "windows_targets": rt_info["windows_targets"],
         "artifacts": {
             rt_archive_name: {"sha256": rt_archive_sha, "bytes": rt_archive_bytes},
         },
@@ -1620,6 +1798,7 @@ def main() -> None:
     p.add_argument("--android-framework-dir", help="Stage 50 android/ directory (containing <abi>/libLakeportFramework_android.a)")
     p.add_argument("--apple-runtime-dir", help="Stage 35 apple/ directory (containing <slice>/)")
     p.add_argument("--apple-framework-dir", help="Stage 50 apple/ directory (containing <slice>/libLakeportFramework_<sfx>.a)")
+    p.add_argument("--windows-closure-dir", help="Stage 50 windows/ directory (containing x64/{libComponentEntry2Closure.a,receipt.json})")
 
     p.add_argument("--developer-config", help="Opt-in developer .lakeport/toolchain.json (labels output non-hermetic)")
     p.add_argument("--non-hermetic", action="store_true", help="Explicitly label output non-hermetic")

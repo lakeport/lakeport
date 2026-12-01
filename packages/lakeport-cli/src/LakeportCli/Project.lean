@@ -26,10 +26,16 @@ def normalizeVariantTarget (target : String) : String :=
 
 /-! ## Canonical Path Resolution -/
 
-/-- Lexically normalize an absolute or relative path against `cwd`, resolving `.` and `..`. -/
+/-- Lexically normalize an absolute or relative path against `cwd`, resolving `.` and `..`.
+    Preserves Windows drive prefixes (e.g. `C:/...`) and normalizes backslashes. -/
 private def normalizePathLexical (cwd : System.FilePath) (p : System.FilePath) : System.FilePath := Id.run do
-  let raw := if p.isRelative then (cwd / p).toString else p.toString
-  let parts := raw.splitOn "/"
+  let raw := Toolchain.normSlashes (if p.isRelative then (cwd / p).toString else p.toString)
+  let (drivePrefix, rest) : String × String :=
+    if raw.length >= 2 && (raw.toList[0]!).isAlpha && raw.toList[1]! == ':' then
+      (strTake raw 2, strDrop raw 2)
+    else
+      ("", raw)
+  let parts := rest.splitOn "/"
   let mut stack : Array String := #[]
   for seg in parts do
     if seg.isEmpty || seg == "." then
@@ -39,7 +45,12 @@ private def normalizePathLexical (cwd : System.FilePath) (p : System.FilePath) :
         stack := stack.pop
     else
       stack := stack.push seg
-  if stack.isEmpty then
+  if !drivePrefix.isEmpty then
+    if stack.isEmpty then
+      return System.FilePath.mk (drivePrefix ++ "/")
+    else
+      return System.FilePath.mk (drivePrefix ++ "/" ++ "/".intercalate stack.toList)
+  else if stack.isEmpty then
     return System.FilePath.mk "/"
   else
     return System.FilePath.mk ("/" ++ "/".intercalate stack.toList)
@@ -323,6 +334,26 @@ private def mergeAppleSigningToml (primary fallback : AppleSigningToml) : AppleS
   teamId := primary.teamId.orElse fun _ => fallback.teamId
 }
 
+private def parseWindowsSigningToml (cfgPath : System.FilePath) (ctx : String) (j : Lean.Json) :
+    Except CliError WindowsSigningToml := do
+  let obj ← expectObj cfgPath ctx j
+  let c1 ← getOptStr cfgPath ctx obj "cert"
+  let c2 ← getOptStr cfgPath ctx obj "certificate"
+  let c3 ← getOptStr cfgPath ctx obj "windowsCertificate"
+  let p1 ← getOptStr cfgPath ctx obj "certPasswordEnv"
+  let p2 ← getOptStr cfgPath ctx obj "cert_password_env"
+  let p3 ← getOptStr cfgPath ctx obj "passwordEnv"
+  let p4 ← getOptStr cfgPath ctx obj "password_env"
+  return {
+    cert := c1.orElse fun _ => c2.orElse fun _ => c3
+    certPasswordEnv := p1.orElse fun _ => p2.orElse fun _ => p3.orElse fun _ => p4
+  }
+
+private def mergeWindowsSigningToml (primary fallback : WindowsSigningToml) : WindowsSigningToml := {
+  cert := primary.cert.orElse fun _ => fallback.cert
+  certPasswordEnv := primary.certPasswordEnv.orElse fun _ => fallback.certPasswordEnv
+}
+
 private def parseIosConfig (cfgPath : System.FilePath) (j : Lean.Json) : Except CliError IosConfig := do
   let obj ← expectObj cfgPath "[lakeport.ios]" j
   let dflt : IosConfig := {}
@@ -455,13 +486,22 @@ def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
         | none => pure {}
       | _ => pure {}
     | none => pure {}
+  let topWindowsSigning : WindowsSigningToml ← match getOptField? cfgJson "windows" with
+    | some wVal =>
+      match wVal with
+      | .obj _ =>
+        match getOptField? wVal "signing" with
+        | some sVal => parseWindowsSigningToml cfgPath "[windows.signing]" sVal
+        | none => pure {}
+      | _ => pure {}
+    | none => pure {}
   match getOptField? cfgJson "lakeport" with
   | none =>
-    if topAndroidSigning != {} || topIosSigning != {} || topMacosSigning != {} then
+    if topAndroidSigning != {} || topIosSigning != {} || topMacosSigning != {} || topWindowsSigning != {} then
       return {
         android := { signing := topAndroidSigning }
         ios := { signing := topIosSigning }
-        desktop := { signing := topMacosSigning }
+        desktop := { signing := topMacosSigning, windowsSigning := topWindowsSigning }
       }
     return {}
   | some lkVal =>
@@ -509,12 +549,22 @@ def parseLakeportConfig (cfgPath : System.FilePath) (cfgJson : Lean.Json) :
           | none => pure {}
         | _ => pure {}
       | none => pure {}
+    let lkWindowsSigning : WindowsSigningToml ← match getOptField? lk "windows" with
+      | some wVal =>
+        match wVal with
+        | .obj _ =>
+          match getOptField? wVal "signing" with
+          | some sVal => parseWindowsSigningToml cfgPath "[lakeport.windows.signing]" sVal
+          | none => pure {}
+        | _ => pure {}
+      | none => pure {}
     let desktopBase ← match getOptField? lk "desktop" with
       | some v => parseDesktopConfig cfgPath v
       | none => pure {}
     let desktop : DesktopConfig := {
       desktopBase with
       signing := mergeAppleSigningToml lkMacosSigning (mergeAppleSigningToml desktopBase.signing topMacosSigning)
+      windowsSigning := mergeWindowsSigningToml lkWindowsSigning (mergeWindowsSigningToml desktopBase.windowsSigning topWindowsSigning)
     }
     let plugin ← match getOptField? lk "plugin" with
       | some v => some <$> parsePluginConfig cfgPath v
@@ -752,7 +802,10 @@ def stageWebPlugins (plugins : Array PluginConfig) (dist : System.FilePath) : IO
       let srcDir := src.parent.getD pl.pkgRoot
       let realDir ← IO.FS.realPath srcDir
       let realRoot ← IO.FS.realPath pl.pkgRoot
-      if realDir != realRoot && !realDir.toString.startsWith (realRoot.toString ++ "/") then
+      let rdCmp := Toolchain.normPathForCompare realDir.toString
+      let rrCmp := Toolchain.normPathForCompare realRoot.toString
+      let rrPfx := if rrCmp.endsWith "/" then rrCmp else rrCmp ++ "/"
+      if rdCmp != rrCmp && !rdCmp.startsWith rrPfx then
         throw <| IO.userError s!"plugin '{pl.id}' webModule directory escapes its package: {srcDir}"
       let safeId := String.ofList (pl.id.toList.map fun c =>
         if c.isAlphanum || c == '-' || c == '_' then c else '_')
@@ -821,16 +874,19 @@ def discoverPackageModules (pkg : Package) (target : String := "web") :
     IO (Except CliError (Array Module)) := do
   let normTarget := normalizeVariantTarget target
   let base := pkg.srcDir
-  let basePrefix := if base.toString.endsWith "/" then base.toString else base.toString ++ "/"
+  let baseNorm := Toolchain.normSlashes base.toString
+  let basePrefix := if baseNorm.endsWith "/" then baseNorm else baseNorm ++ "/"
+  let basePrefixCmp := Toolchain.normPathForCompare basePrefix
   let files ← collectFilesSorted base
   let mut cands : Array ModCandidate := #[]
   for path in files do
-    let pStr := path.toString
+    let pStr := Toolchain.normSlashes path.toString
+    let pCmp := Toolchain.normPathForCompare pStr
     let isLean := pStr.endsWith ".lean"
     let isLp := pStr.endsWith ".lp"
     if !isLean && !isLp then
       continue
-    if !pStr.startsWith basePrefix then
+    if !pCmp.startsWith basePrefixCmp then
       continue
     let relStr := strDrop pStr basePrefix.length
     let relParts := relStr.splitOn "/"
@@ -920,7 +976,9 @@ def discoverModules (pkg : Package) (target : String := "web") :
 /-- Scan `Toolchain.oleanBaseSource` for `*.olean` files and return sorted module names. -/
 partial def baseModules : IO (Array String) := do
   let root := Toolchain.oleanBaseSource
-  let rootPrefix := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
+  let rootNorm := Toolchain.normSlashes root.toString
+  let rootPrefix := if rootNorm.endsWith "/" then rootNorm else rootNorm ++ "/"
+  let rootPrefixCmp := Toolchain.normPathForCompare rootPrefix
   let rec walk (dir : System.FilePath) (acc : Array String) : IO (Array String) := do
     if !(← dir.pathExists) then return acc
     let entries ← dir.readDir
@@ -930,8 +988,8 @@ partial def baseModules : IO (Array String) := do
       if ← p.isDir then
         cur ← walk p cur
       else
-        let pStr := p.toString
-        if pStr.endsWith ".olean" && pStr.startsWith rootPrefix then
+        let pStr := Toolchain.normSlashes p.toString
+        if pStr.endsWith ".olean" && (Toolchain.normPathForCompare pStr).startsWith rootPrefixCmp then
           let rel := strDrop pStr rootPrefix.length
           let stem := strTake rel (rel.length - 6)
           cur := cur.push (stem.replace "/" ".")

@@ -491,7 +491,9 @@ private def runBuildCmd (args : List String) : IO UInt32 := do
         let outP := (br.packageArtifactPath.getD binP).toString
         return (some outP, manifestPath br)
     | "windows" =>
-      let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute) (packageFormat := opts.packageFormat)
+      let res ← Build.buildWindows projFp false opts.release (distribute := opts.distribute)
+        (packageFormat := opts.packageFormat)
+        (certOpt := opts.cert) (certPasswordEnvOpt := opts.certPasswordEnv)
       handleBuildResult "build" cmdLabel t0 opts.diagJson res fun br => do
         let t1 ← Ffi.nowMs
         let exeP := br.windowsExePath.getD (br.distDir / s!"{br.app.name}.exe")

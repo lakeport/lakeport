@@ -140,8 +140,17 @@ def measureCompressedSizes (p : System.FilePath) : IO (Nat × Nat × Nat) := do
     if (← gzPath.pathExists) && (← Ffi.fileMtimeNs gzPath.toString) >= srcMtime then
       pure (← gzPath.metadata).byteSize.toNat
     else
-      let r ← IO.Process.output { cmd := "sh", args := #["-c", "gzip -c -9 \"$1\" | wc -c", "_", p.toString] }
-      if r.exitCode == 0 then pure ((strTrim r.stdout).toNat?.getD 0) else pure 0
+      let taskDir ← Toolchain.getTaskDir
+      let tmpGz := taskDir / s!"tmp/size-gz-{← IO.Process.getPID}-{← Ffi.nowMs}.gz"
+      if let some par := tmpGz.parent then IO.FS.createDirAll par
+      try
+        Ffi.gzipFile p.toString tmpGz.toString
+        let sz := (← tmpGz.metadata).byteSize.toNat
+        try IO.FS.removeFile tmpGz catch _ => pure ()
+        pure sz
+      catch _ =>
+        try IO.FS.removeFile tmpGz catch _ => pure ()
+        pure 0
   let br ← do
     if (← brPath.pathExists) && (← Ffi.fileMtimeNs brPath.toString) >= srcMtime then
       pure (← brPath.metadata).byteSize.toNat

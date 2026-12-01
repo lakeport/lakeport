@@ -108,22 +108,22 @@ if [[ ! -d "$WEBRT_DIR/build" && -d "$WEBRT_OUT/build" ]]; then
 fi
 
 BUNDLE_ARGS=(
-  --contract "$HERMETIC_ROOT/packages/lakeport-cli/src/LakeportCli/runtime-bundle-contract.json"
+  --contract "$(_hermetic_to_native_path "$HERMETIC_ROOT/packages/lakeport-cli/src/LakeportCli/runtime-bundle-contract.json")"
   --version "$VERSION_ARG"
   --target "$TARGET"
-  --out-dir "$STAGE_OUT"
-  --stage-dir "$STAGE_DIR/staging"
-  --sdk-source-dir "$HERMETIC_ROOT"
-  --work-dir "$WORK"
-  --closure-dir "$CLOSURE_OUT/closure"
-  --std-archive "$STD_ARCHIVE"
-  --webrt-dir "$WEBRT_DIR"
-  --em-cache-dir "$EM_OUT/em-cache"
+  --out-dir "$(_hermetic_to_native_path "$STAGE_OUT")"
+  --stage-dir "$(_hermetic_to_native_path "$STAGE_DIR/staging")"
+  --sdk-source-dir "$(_hermetic_to_native_path "$HERMETIC_ROOT")"
+  --work-dir "$(_hermetic_to_native_path "$WORK")"
+  --closure-dir "$(_hermetic_to_native_path "$CLOSURE_OUT/closure")"
+  --std-archive "$(_hermetic_to_native_path "$STD_ARCHIVE")"
+  --webrt-dir "$(_hermetic_to_native_path "$WEBRT_DIR")"
+  --em-cache-dir "$(_hermetic_to_native_path "$EM_OUT/em-cache")"
   --source-date-epoch "${SOURCE_DATE_EPOCH:-1767225600}"
 )
 
 if [[ -f "$LOCK_FILE" ]]; then
-  BUNDLE_ARGS+=(--input-lock "$LOCK_FILE")
+  BUNDLE_ARGS+=(--input-lock "$(_hermetic_to_native_path "$LOCK_FILE")")
 fi
 SDKC_OUT=""
 if SDKC_TRY="$(stage_out_of 65-sdk-cache 2>/dev/null)"; then
@@ -135,22 +135,25 @@ fi
 if [[ "$RUNTIME_ONLY" == "1" ]]; then
   BUNDLE_ARGS+=(--runtime-only)
 else
-  BUNDLE_ARGS+=(--cli-bin-dir "$CLI_OUT/bin")
+  BUNDLE_ARGS+=(--cli-bin-dir "$(_hermetic_to_native_path "$CLI_OUT/bin")")
   if [[ -d "$CLI_OUT/lib" ]]; then
-    BUNDLE_ARGS+=(--cli-lib-dir "$CLI_OUT/lib")
+    BUNDLE_ARGS+=(--cli-lib-dir "$(_hermetic_to_native_path "$CLI_OUT/lib")")
   fi
 fi
 if [[ -n "$ANDROID_OUT" && -d "$ANDROID_OUT/android" ]]; then
-  BUNDLE_ARGS+=(--android-runtime-dir "$ANDROID_OUT/android")
+  BUNDLE_ARGS+=(--android-runtime-dir "$(_hermetic_to_native_path "$ANDROID_OUT/android")")
 fi
 if [[ -d "$CLOSURE_OUT/android" ]]; then
-  BUNDLE_ARGS+=(--android-framework-dir "$CLOSURE_OUT/android")
+  BUNDLE_ARGS+=(--android-framework-dir "$(_hermetic_to_native_path "$CLOSURE_OUT/android")")
 fi
 if [[ -n "$APPLE_OUT" && -d "$APPLE_OUT/apple" ]]; then
-  BUNDLE_ARGS+=(--apple-runtime-dir "$APPLE_OUT/apple")
+  BUNDLE_ARGS+=(--apple-runtime-dir "$(_hermetic_to_native_path "$APPLE_OUT/apple")")
 fi
 if [[ -d "$CLOSURE_OUT/apple" ]]; then
-  BUNDLE_ARGS+=(--apple-framework-dir "$CLOSURE_OUT/apple")
+  BUNDLE_ARGS+=(--apple-framework-dir "$(_hermetic_to_native_path "$CLOSURE_OUT/apple")")
+fi
+if [[ -d "$CLOSURE_OUT/windows" ]]; then
+  BUNDLE_ARGS+=(--windows-closure-dir "$(_hermetic_to_native_path "$CLOSURE_OUT/windows")")
 fi
 if [[ "$EMIT_LATEST_ALIAS" == "1" ]]; then
   BUNDLE_ARGS+=(--emit-latest-alias)
@@ -162,7 +165,7 @@ if [[ "$NON_HERMETIC" == "1" ]]; then
   fi
 fi
 
-if ! run_clean python3 -I "$HERMETIC_ROOT/scripts/release/hermetic/bundle.py" "${BUNDLE_ARGS[@]}"; then
+if ! run_clean "$HERMETIC_PYTHON" -I "$(_hermetic_to_native_path "$HERMETIC_ROOT/scripts/release/hermetic/bundle.py")" "${BUNDLE_ARGS[@]}"; then
   stage_end failed "bundle.py packaging failed"
   exit 1
 fi

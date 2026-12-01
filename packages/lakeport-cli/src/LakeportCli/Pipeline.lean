@@ -574,7 +574,8 @@ def bundleManifestPlugin : BuildPlugin := {
     return .ok next
   writeBundle := some fun _ bundle => do
     let realDist ← try IO.FS.realPath bundle.distDir catch _ => pure bundle.distDir
-    let distPfx := if realDist.toString.endsWith "/" then realDist.toString else realDist.toString ++ "/"
+    let distNorm := Toolchain.normPathForCompare realDist.toString
+    let distPfx := if distNorm.endsWith "/" then distNorm else distNorm ++ "/"
     for (relPath, content) in bundle.extraFiles do
       if relPath.isEmpty || relPath.startsWith "/" || (relPath.splitOn "..").length > 1 || (relPath.splitOn "\\").length > 1 then
         return .error (.buildFailed #[{
@@ -587,7 +588,7 @@ def bundleManifestPlugin : BuildPlugin := {
         IO.FS.createDirAll par
       IO.FS.writeFile dst content
       let realDst ← try IO.FS.realPath dst catch _ => pure dst
-      if !realDst.toString.startsWith distPfx then
+      if !(Toolchain.normPathForCompare realDst.toString).startsWith distPfx then
         IO.FS.removeFile dst
         return .error (.buildFailed #[{
           file := relPath, line := 1, col := 1,

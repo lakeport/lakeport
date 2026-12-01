@@ -81,13 +81,14 @@ private def containsSub (s sub : String) : Bool :=
   !sub.isEmpty && (s.splitOn sub).length > 1
 
 private def relToRoot (root target : System.FilePath) : String :=
-  let r := if root.toString.endsWith "/" then root.toString else root.toString ++ "/"
-  let t := target.toString
-  if t.startsWith r then strDrop t r.length else t
+  let rNorm := Toolchain.normSlashes root.toString
+  let r := if rNorm.endsWith "/" then rNorm else rNorm ++ "/"
+  let t := Toolchain.normSlashes target.toString
+  if (Toolchain.normPathForCompare t).startsWith (Toolchain.normPathForCompare r) then strDrop t r.length else t
 
 private def isSubpathOrEq (root candidate : System.FilePath) : Bool :=
-  let rStr := root.toString
-  let cStr := candidate.toString
+  let rStr := Toolchain.normPathForCompare root.toString
+  let cStr := Toolchain.normPathForCompare candidate.toString
   if cStr == rStr then true
   else
     let pfx := if rStr.endsWith "/" then rStr else rStr ++ "/"

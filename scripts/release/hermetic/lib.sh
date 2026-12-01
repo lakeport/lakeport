@@ -322,8 +322,12 @@ if data.get("schema") != "lakeport.release-inputs/1":
     sys.stderr.write(f"fetch_input: unsupported lock schema {data.get('schema')!r}\n")
     sys.exit(2)
 
-cur = data.get("inputs")
-rest = input_id
+if input_id.startswith("host-prereqs."):
+    cur = data.get("host-prereqs")
+    rest = input_id[len("host-prereqs."):]
+else:
+    cur = data.get("inputs")
+    rest = input_id
 while rest:
     if not isinstance(cur, dict):
         sys.stderr.write(f"fetch_input: invalid input path '{input_id}'\n")
@@ -731,8 +735,9 @@ run_clean() {
 
   local win_env=()
   if _hermetic_is_win32; then
-    local win_tmp
+    local win_tmp win_home
     win_tmp="$(_hermetic_to_native_path "$TMPDIR")"
+    win_home="$(_hermetic_to_native_path "$HOME")"
     win_env=(
       SYSTEMROOT="$HERMETIC_WIN_SYSTEMROOT"
       WINDIR="$HERMETIC_WIN_WINDIR"
@@ -741,6 +746,7 @@ run_clean() {
       PATHEXT="$HERMETIC_WIN_PATHEXT"
       PROCESSOR_ARCHITECTURE="$HERMETIC_WIN_PROC_ARCH"
       NUMBER_OF_PROCESSORS="$HERMETIC_WIN_NUM_PROCS"
+      USERPROFILE="$win_home"
       TEMP="$win_tmp"
       TMP="$win_tmp"
     )

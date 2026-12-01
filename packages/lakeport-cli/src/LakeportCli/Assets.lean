@@ -398,8 +398,10 @@ private def copyChecked (src dst : System.FilePath) (rootGuard : System.FilePath
   if ← Ffi.isSymlink src.toString then
     let realSrc ← IO.FS.realPath src
     let realRoot ← IO.FS.realPath rootGuard
-    let pfx := if realRoot.toString.endsWith "/" then realRoot.toString else realRoot.toString ++ "/"
-    if realSrc.toString != realRoot.toString && !realSrc.toString.startsWith pfx then
+    let rCmp := Toolchain.normPathForCompare realRoot.toString
+    let sCmp := Toolchain.normPathForCompare realSrc.toString
+    let pfx := if rCmp.endsWith "/" then rCmp else rCmp ++ "/"
+    if sCmp != rCmp && !sCmp.startsWith pfx then
       throw <| IO.userError s!"asset symlink escapes project root: {src} -> {realSrc}"
   if let some par := dst.parent then
     IO.FS.createDirAll par
@@ -599,8 +601,10 @@ def loadAssetWithQuery (projectRoot : System.FilePath) (cfg : Config.AssetsConfi
     let sha := Ffi.sha256Bytes bytes
     let realRoot ← try IO.FS.realPath projectRoot catch _ => pure projectRoot
     let realFile ← try IO.FS.realPath filePath catch _ => pure filePath
-    let pfx := if realRoot.toString.endsWith "/" then realRoot.toString else realRoot.toString ++ "/"
-    let rel := if realFile.toString.startsWith pfx then strDrop realFile.toString pfx.length else filePath.fileName.getD "asset"
+    let rNorm := Toolchain.normSlashes realRoot.toString
+    let fNorm := Toolchain.normSlashes realFile.toString
+    let pfx := if rNorm.endsWith "/" then rNorm else rNorm ++ "/"
+    let rel := if (Toolchain.normPathForCompare fNorm).startsWith (Toolchain.normPathForCompare pfx) then strDrop fNorm pfx.length else filePath.fileName.getD "asset"
     let outRel := if cfg.hash then hashedRelPath rel sha else rel
     return .ok ("/" ++ outRel, "text/plain; charset=utf-8")
   | other =>

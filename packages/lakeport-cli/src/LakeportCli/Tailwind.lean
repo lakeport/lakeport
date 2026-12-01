@@ -335,9 +335,10 @@ def resolveTailwindBinary (projectRoot : System.FilePath) (twCfg : Config.Tailwi
     if !trimmed.isEmpty then
       candidates := candidates.push (System.FilePath.mk trimmed)
   candidates := candidates ++ #[
-    projectRoot / "node_modules/.bin/tailwindcss",
-    Toolchain.repoDir / "node_modules/.bin/tailwindcss",
-    Toolchain.repoDir / "site/node_modules/.bin/tailwindcss",
+    Toolchain.toolchainsDir / "tailwind-4.3.5" / Toolchain.exeName "tailwindcss",
+    projectRoot / "node_modules/.bin" / Toolchain.cmdName "tailwindcss",
+    Toolchain.repoDir / "node_modules/.bin" / Toolchain.cmdName "tailwindcss",
+    Toolchain.repoDir / "site/node_modules/.bin" / Toolchain.cmdName "tailwindcss",
     Toolchain.cacheHome / "lakeport/shared/tailwind-v4/node_modules/.bin/tailwindcss",
     Toolchain.cacheHome / "lakeport/tasks/tw-probe/node_modules/.bin/tailwindcss"
   ]
@@ -347,15 +348,18 @@ def resolveTailwindBinary (projectRoot : System.FilePath) (twCfg : Config.Tailwi
       let ver ← probeTailwindVersion cand
       return .ok { binPath := cand, nodeModulesDir := nm, version := ver }
 
-  -- Fallback: check `tailwindcss` on PATH (standalone binary or global npm install)
-  let whichRes ← try IO.Process.output { cmd := "/usr/bin/which", args := #["tailwindcss"] }
-    catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
-  if whichRes.exitCode == 0 then
-    let found := System.FilePath.mk (strTrim whichRes.stdout)
-    if ← found.pathExists then
-      let nm ← findNodeModulesParent found
-      let ver ← probeTailwindVersion found
-      return .ok { binPath := found, nodeModulesDir := nm, version := ver }
+  -- Fallback: check `tailwindcss` on PATH (portable across POSIX and Windows)
+  let pathVal := (← IO.getEnv "PATH").getD ""
+  let exts : Array String := if System.Platform.isWindows then #["", ".exe", ".cmd", ".bat"] else #[""]
+  for rawDir in pathVal.splitOn Toolchain.pathSep do
+    let dir := strTrim rawDir
+    if !dir.isEmpty then
+      for ext in exts do
+        let found := System.FilePath.mk dir / ("tailwindcss" ++ ext)
+        if (← found.pathExists) && !(← found.isDir) then
+          let nm ← findNodeModulesParent found
+          let ver ← probeTailwindVersion found
+          return .ok { binPath := found, nodeModulesDir := nm, version := ver }
 
   return .error (.toolError (
     "Tailwind CSS v4 engine not found. Install `@tailwindcss/cli` + `tailwindcss` (v4.3.5) in your project, " ++
@@ -439,12 +443,27 @@ private def ensureNodeModulesMount (workDir : System.FilePath) (nmDir : System.F
   if ← Ffi.isSymlink mount.toString then
     let cur ← try IO.FS.realPath mount catch _ => pure mount
     if cur == targetReal then return ()
-    IO.FS.removeFile mount
+    if System.Platform.isWindows then
+      try IO.FS.removeDir mount catch _ => Toolchain.removeDirRecursiveSafe mount
+    else
+      Toolchain.removeDirRecursiveSafe mount
   else if ← mount.pathExists then
     return ()
-  let r ← IO.Process.output { cmd := "/bin/ln", args := #["-s", targetReal.toString, mount.toString] }
-  if r.exitCode != 0 then
-    throw <| IO.userError s!"failed to link Tailwind node_modules ({mount} -> {targetReal}): {r.stderr}"
+  if System.Platform.isWindows then
+    let winLink := mount.toString.replace "/" "\\"
+    let winTarget := targetReal.toString.replace "/" "\\"
+    let r ← IO.Process.output {
+      cmd := "powershell.exe"
+      args := #["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:LP_JLINK -Target $env:LP_JTARGET | Out-Null"]
+      env := #[("LP_JLINK", some winLink), ("LP_JTARGET", some winTarget)]
+    }
+    if r.exitCode != 0 then
+      throw <| IO.userError s!"failed to link Tailwind node_modules ({mount} -> {targetReal}): {r.stderr}"
+  else
+    let r ← IO.Process.output { cmd := "/bin/ln", args := #["-s", targetReal.toString, mount.toString] }
+    if r.exitCode != 0 then
+      throw <| IO.userError s!"failed to link Tailwind node_modules ({mount} -> {targetReal}): {r.stderr}"
 
 /-- Compile Tailwind CSS v4 for a Lakeport project using the pinned Tailwind v4.3.5 engine.
     Uses a content-addressed cache in `<buildDir>/tailwind/` so unchanged inputs return in <1ms. -/

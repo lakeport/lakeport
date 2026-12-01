@@ -215,14 +215,14 @@ private def resolveProjectRelPath (root : System.FilePath) (raw : String) : Syst
 
 private def loadProjectDistributionConfig (projectDir : System.FilePath) (target : String)
     (release distribute : Bool) :
-    IO (Except CliError (System.FilePath × Config.DistributionConfig × AndroidSigningToml × AppleSigningToml × AppleSigningToml)) := do
+    IO (Except CliError (System.FilePath × Config.DistributionConfig × AndroidSigningToml × AppleSigningToml × AppleSigningToml × WindowsSigningToml)) := do
   match ← Project.loadPackage projectDir with
   | .error e => return .error e
   | .ok app =>
     match ← Config.loadResolvedConfig app "build" target (release || distribute) none distribute with
     | .error e => return .error e
     | .ok cfg =>
-      return .ok (app.root, cfg.distribution, app.lakeport.android.signing, app.lakeport.ios.signing, app.lakeport.desktop.signing)
+      return .ok (app.root, cfg.distribution, app.lakeport.android.signing, app.lakeport.ios.signing, app.lakeport.desktop.signing, app.lakeport.desktop.windowsSigning)
 
 private def resolveAndroidSigning (appRoot : System.FilePath) (cfg : Config.AndroidSigningConfig)
     (tomlSigning : AndroidSigningToml := {})
@@ -324,10 +324,29 @@ private def resolveLinuxSigner (cfg : Config.DesktopSigningConfig) : IO (Option 
   | some v => pure (some v)
   | none => pure (cfg.linuxSigner.map strTrim |>.filter (fun s => !s.isEmpty))
 
-private def resolveWindowsCertificate (cfg : Config.DesktopSigningConfig) : IO (Option String) := do
-  match ← nonEmptyEnvTrimmed "LAKEPORT_WINDOWS_CERT" with
-  | some v => pure (some v)
-  | none => pure (cfg.windowsCertificate.map strTrim |>.filter (fun s => !s.isEmpty))
+private def resolveWindowsSigning (appRoot : System.FilePath) (cfg : Config.DesktopSigningConfig)
+    (tomlSigning : WindowsSigningToml := {})
+    (cliCert : Option String := none)
+    (cliCertPassEnv : Option String := none) :
+    IO (Option String × Option String) := do
+  let trimOpt (o : Option String) : Option String := o.map strTrim |>.filter (!·.isEmpty)
+  let certRaw ← match trimOpt cliCert with
+    | some v => pure (some v)
+    | none =>
+      match ← nonEmptyEnvTrimmed "LAKEPORT_WINDOWS_CERT" with
+      | some v => pure (some v)
+      | none => pure ((trimOpt tomlSigning.cert).orElse fun _ => trimOpt cfg.windowsCertificate)
+  let certOpt := certRaw.map fun raw => (resolveProjectRelPath appRoot raw).toString
+  let passOpt ← match trimOpt cliCertPassEnv with
+    | some envName => nonEmptyEnvRaw envName
+    | none =>
+      match ← nonEmptyEnvRaw "LAKEPORT_WINDOWS_CERT_PASSWORD" with
+      | some p => pure (some p)
+      | none =>
+        match (trimOpt tomlSigning.certPasswordEnv).orElse (fun _ => trimOpt cfg.windowsCertPasswordEnv) with
+        | some envName => nonEmptyEnvRaw envName
+        | none => pure none
+  pure (certOpt, passOpt)
 
 private def receiptSigningInfo (receipt : Lean.Json) (defaultStatus : String) : (String × Bool) :=
   let status := (receipt.getObjValAs? String "signingStatus").toOption.getD defaultStatus
@@ -349,7 +368,7 @@ def buildAndroid (projectDir : System.FilePath) (quiet : Bool := false) (release
   | .ok () => pure ()
   | .error e => return .error e
   if effRelease || distribute || packageFormat.isSome then
-    let (appRoot, distCfg, tomlSigning, _, _) ← match ← loadProjectDistributionConfig projectDir "android" effRelease distribute with
+    let (appRoot, distCfg, tomlSigning, _, _, _) ← match ← loadProjectDistributionConfig projectDir "android" effRelease distribute with
       | .ok r => pure r
       | .error e => return .error e
     let (ksPath, keyAlias, storePass, keyPass) ←
@@ -450,7 +469,7 @@ def buildIos (projectDir : System.FilePath) (installUdid : Option String := none
   | .ok () => pure ()
   | .error e => return .error e
   if effRelease || distribute || packageFormat.isSome then
-    let (appRoot, distCfg, _, iosTomlSigning, _) ← match ← loadProjectDistributionConfig projectDir "ios" effRelease distribute with
+    let (appRoot, distCfg, _, iosTomlSigning, _, _) ← match ← loadProjectDistributionConfig projectDir "ios" effRelease distribute with
       | .ok r => pure r
       | .error e => return .error e
     let (sigId, profPath, teamId) ← resolveIosSigning appRoot distCfg.ios iosTomlSigning signingIdentityOpt provisioningProfileOpt teamIdOpt
@@ -536,7 +555,7 @@ def buildMacos (projectDir : System.FilePath) (quiet : Bool := false) (release :
   | .ok () => pure ()
   | .error e => return .error e
   if effRelease || distribute || packageFormat.isSome then
-    let (appRoot, distCfg, _, _, macTomlSigning) ← match ← loadProjectDistributionConfig projectDir "macos" effRelease distribute with
+    let (appRoot, distCfg, _, _, macTomlSigning, _) ← match ← loadProjectDistributionConfig projectDir "macos" effRelease distribute with
       | .ok r => pure r
       | .error e => return .error e
     let (sigId, profPath, teamId) ← resolveMacosSigning appRoot distCfg.macos macTomlSigning signingIdentityOpt provisioningProfileOpt teamIdOpt
@@ -733,40 +752,51 @@ def windowsCrossCandidates : Array String := #[
 
 /-- Probe PATH for Windows cross compilers: `(name, resolvedPath?)`. -/
 def probeWindowsCross : IO (Array (String × Option String)) := do
+  if (← Toolchain.detectHostOsKey) == "win32" then
+    return #[]
+  let pathVal := (← IO.getEnv "PATH").getD ""
+  let dirs := (pathVal.splitOn Toolchain.pathSep).filter (!·.isEmpty)
   let mut out := #[]
   for c in windowsCrossCandidates do
-    let r ← try IO.Process.output { cmd := "/usr/bin/which", args := #[c] }
-      catch _ => pure { exitCode := 1, stdout := "", stderr := "" }
-    out := out.push (c, if r.exitCode == 0 then some (strTrim r.stdout) else none)
+    let mut found : Option String := none
+    for d in dirs do
+      if found.isNone then
+        let p := System.FilePath.mk d / c
+        if (← p.pathExists) && !(← p.isDir) then
+          found := some p.toString
+    out := out.push (c, found)
   pure out
 
 /-- Run `lakeport build windows <project> [--release] [--distribute]`. Success requires the packager to return AND a
     PE image (`MZ`) at `dist/windows/<app>.exe`; anything else is an explicit failed gate (no fake success). -/
 def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release : Bool := false) (devModule : Bool := false)
     (distOverride : Option System.FilePath := none) (distribute : Bool := false)
-    (packageFormat : Option String := none) :
+    (packageFormat : Option String := none)
+    (certOpt : Option String := none)
+    (certPasswordEnvOpt : Option String := none) :
     IO (Except CliError BuildResult) := do
   let effRelease := release || distribute
   match ← validateCommonWorkerBudgetPreflight with
   | .ok () => pure ()
   | .error e => return .error e
-  if distribute || packageFormat.isSome then
-    let (_, distCfg, _, _, _) ← match ← loadProjectDistributionConfig projectDir "windows" effRelease distribute with
+  if effRelease || distribute || packageFormat.isSome then
+    let (appRoot, distCfg, _, _, _, winTomlSigning) ← match ← loadProjectDistributionConfig projectDir "windows" effRelease distribute with
       | .ok r => pure r
       | .error e => return .error e
-    let cert ← resolveWindowsCertificate distCfg.desktop
+    let (cert, certPass) ← resolveWindowsSigning appRoot distCfg.desktop winTomlSigning certOpt certPasswordEnvOpt
     let preflightSpec : DesktopPackager.DesktopBuildSpec := {
       appName := "preflight", bundleId := "com.lakeport.preflight", title := "preflight",
       lpcss := "", generatedCDir := "", rootSymbol := "", outPath := "",
-      release := effRelease, distribute := distribute, windowsCertificate := cert,
+      release := effRelease, distribute := distribute,
+      windowsCertificate := cert, windowsCertPassword := certPass,
       devModule := devModule, packageFormat := packageFormat
     }
     try
       DesktopPackager.validateWindowsPackageFormat preflightSpec
-      if distribute then
+      if effRelease || distribute then
         DesktopPackager.validateWindowsDistribution preflightSpec
     catch e =>
-      let phase := if packageFormat.isSome && !distribute then "package" else "distribute"
+      let phase := if packageFormat.isSome && !distribute && !effRelease then "package" else if distribute then "distribute" else "signing"
       return .error (.buildFailed #[{ file := "lakeport.json", line := 1, col := 1, message := s!"{e}", code := phase }] phase)
   let prep ← match ← prepareNative projectDir "windows" quiet (release := effRelease) (distribute := distribute) with
     | .ok r => pure r
@@ -780,15 +810,18 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
   let bundleId := lk.desktop.bundleId.getD lk.bundleId
   let title := lk.desktop.title.getD (lk.web.title.getD prep.app.name)
   let outExe := dist / s!"{prep.app.name}.exe"
-  let probe ← probeWindowsCross
-  let found := probe.filterMap (fun (n, p) => p.map (fun x => s!"{n}={x}"))
-  let probeStr := if found.isEmpty then
-      s!"no Windows cross toolchain on this host (probed: {", ".intercalate windowsCrossCandidates.toList})"
-    else s!"cross toolchain candidates: {", ".intercalate found.toList}"
+  let probeStr ← if (← Toolchain.detectHostOsKey) == "win32" then
+    pure "local Windows host toolchain"
+  else do
+    let probe ← probeWindowsCross
+    let found := probe.filterMap (fun (n, p) => p.map (fun x => s!"{n}={x}"))
+    pure (if found.isEmpty then
+        s!"no Windows cross toolchain on this host (probed: {", ".intercalate windowsCrossCandidates.toList})"
+      else s!"cross toolchain candidates: {", ".intercalate found.toList}")
   let gateFail (msg : String) : IO (Except CliError BuildResult) :=
     pure (.error (.buildFailed #[{ file := "lakefile.toml", line := 1, col := 1, message := s!"gate windows-build FAILED: {msg}; {probeStr}. No .exe produced; runtime behaviour on Windows is UNKNOWN.", code := "windows" }] "windows"))
   let desktopDistCfg := (prep.config.map (·.distribution.desktop)).getD {}
-  let cert ← resolveWindowsCertificate desktopDistCfg
+  let (cert, certPass) ← resolveWindowsSigning prep.app.root desktopDistCfg lk.desktop.windowsSigning certOpt certPasswordEnvOpt
   let spec : DesktopPackager.DesktopBuildSpec := {
     appName := prep.app.name
     bundleId := bundleId
@@ -806,7 +839,9 @@ def buildWindows (projectDir : System.FilePath) (quiet : Bool := false) (release
     release := effRelease
     distribute := distribute
     windowsCertificate := cert
+    windowsCertPassword := certPass
     devModule := devModule
+    projectRoot := some prep.app.root
     packageFormat := packageFormat
   }
   let tPkg0 ← Ffi.nowMs
