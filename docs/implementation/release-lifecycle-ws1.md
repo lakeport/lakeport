@@ -102,7 +102,7 @@ Shared helper API `scripts/release/hermetic/lib.sh`. Worker A writes it. Stage s
 | `stage_input <path>…` | Registers input files/dirs (sha256 recorded, relative to `WORK` or `HERMETIC_ROOT`). |
 | `stage_out_of <NN-name>` | Prints another stage's `out/` dir; fails unless that stage's receipt is `passed`. |
 | `run_clean <cmd>…` | Runs under `env -i` with the hermetic env and the pinned `PATH` and appends the command to the receipt. |
-| `with_compile_locks <cmd>…` | Runs while holding `~/.cache/lakeport/locks/pure-compile.lock` then `lean-build.lock` (blocking flock; mkdir lock on macOS/Windows). |
+| `with_compile_locks <cmd>…` | Runs while holding `~/.cache/lakeport/locks/pure-compile.lock` then `lean-build.lock` (bounded `flock -w`; on macOS/Windows a mkdir lockdir with the canonical #32 owner file `pid`/`start_time`/`token`/`cmd`/`pgids`, start-time kinds `digits`/`sec_usec`/`lstart`, Windows PID and native liveness under Git Bash). |
 | `stage_end <passed\|failed\|blocked\|unsupported> [reason]` | Hashes everything under `STAGE_OUT` into `receipt.json`. |
 
 `scripts/release/package-cli.sh --with-runtime-tarball` becomes a thin wrapper over stages 40–70. It refuses a `.lakeport/toolchain.json` input unless `--developer-config` is given. Output made that way is labelled `non-hermetic`.

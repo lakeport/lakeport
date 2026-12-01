@@ -140,13 +140,34 @@ if ($env:LAKEPORT_COMPILE_LOCK_REPORT_WAIT_SEC) {
 
 function Get-LpProcStartTicks([int]$ProcId) {
   try {
-    $p = Get-Process -Id $ProcId -ErrorAction Stop
-    return "OK:$($p.StartTime.ToUniversalTime().Ticks)"
+    # GetProcessById throws ArgumentException for a PID that is not running. `Get-Process -Id`
+    # throws ProcessCommandException instead on PS 5.1 and 7.x, which made dead owners look UNKNOWN.
+    $p = [System.Diagnostics.Process]::GetProcessById($ProcId)
+    return "OK:$($p.StartTime.ToFileTimeUtc())"
   } catch [System.ArgumentException] {
+    return "DEAD"
+  } catch [Microsoft.PowerShell.Commands.ProcessCommandException] {
     return "DEAD"
   } catch {
     return "UNKNOWN"
   }
+}
+
+function Get-LpStartTimeKind([string]$Value) {
+  if ([string]::IsNullOrWhiteSpace($Value)) { return "unknown" }
+  $norm = ($Value.Trim() -replace '\s+', ' ')
+  if ($norm -match '^[0-9]+$') { return "digits" }
+  if ($norm -match '^[0-9]+\.[0-9]+$') { return "sec_usec" }
+  if ($norm -match '^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$') { return "lstart" }
+  return "unknown"
+}
+
+function Test-LpStartTimeIndicatesReuse([string]$Recorded, [string]$Probed) {
+  $rNorm = if ($null -eq $Recorded) { "" } else { ($Recorded.Trim() -replace '\s+', ' ') }
+  $pNorm = if ($null -eq $Probed) { "" } else { ($Probed.Trim() -replace '\s+', ' ') }
+  $kr = Get-LpStartTimeKind $rNorm
+  $kp = Get-LpStartTimeKind $pNorm
+  return ($kr -ne "unknown" -and $kr -eq $kp -and $rNorm -ne $pNorm)
 }
 
 function Read-LpLockOwner([string]$OwnerPath) {
@@ -179,7 +200,7 @@ function Test-LpOwnerVerifiedDead($Owner) {
   if ($probe -eq "DEAD") { return $true }
   if ($probe.StartsWith("OK:")) {
     $curStart = $probe.Substring(3)
-    if (-not [string]::IsNullOrEmpty($curStart) -and $curStart -ne $Owner.StartTime) {
+    if (Test-LpStartTimeIndicatesReuse $Owner.StartTime $curStart) {
       return $true
     }
   }

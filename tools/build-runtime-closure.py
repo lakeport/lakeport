@@ -11,22 +11,6 @@ except ImportError:  # pragma: no cover - Windows
     fcntl = None
 IS_WIN = sys.platform == 'win32'
 
-
-def _win_pid_alive(pid):
-    # Never os.kill(pid, 0) on Windows: signal 0 is CTRL_C_EVENT and would interrupt the holder.
-    import ctypes
-    k32 = ctypes.windll.kernel32
-    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return False
-    try:
-        code = ctypes.c_ulong(0)
-        if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
-            return True  # unknown: treat as alive (never reclaim on a failed probe)
-        return code.value == 259  # STILL_ACTIVE
-    finally:
-        k32.CloseHandle(h)
-
 P = pathlib.Path
 
 DEFAULT_LOCK_WAIT_SEC = 900
@@ -135,6 +119,9 @@ def _flock_holder_info(paths):
 
 
 def _proc_start_time(pid):
+    # Linux /proc/<pid>/stat start-time ticks. On darwin there is no /proc, so
+    # this raises FileNotFoundError ('DEAD') and _owner_verified_dead re-checks
+    # os.kill(pid, 0), making darwin reclaim safely death-only.
     stat_path = P(f'/proc/{pid}/stat')
     try:
         data = stat_path.read_text(encoding='utf-8', errors='replace')
@@ -188,9 +175,63 @@ def _read_lockdir_owner(owner_path):
     return {'pid': pid, 'start_time': start_time, 'token': token, 'cmd': fields.get('cmd', ''), 'pgids': pgids}
 
 
+_LSTART_RE = re.compile(r'^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$')
+
+
+def _normalize_start_time_ws(value):
+    return ' '.join(str(value or '').split())
+
+
+def _classify_start_time(value):
+    norm = _normalize_start_time_ws(value)
+    if not norm:
+        return 'unknown'
+    if norm.isdigit() and norm.isascii():
+        return 'digits'
+    if '.' in norm:
+        parts = norm.split('.')
+        if len(parts) == 2 and all(p and p.isdigit() and p.isascii() for p in parts):
+            return 'sec_usec'
+    if _LSTART_RE.match(norm):
+        return 'lstart'
+    return 'unknown'
+
+
+def _start_time_indicates_reuse(recorded, probed):
+    r_norm = _normalize_start_time_ws(recorded)
+    p_norm = _normalize_start_time_ws(probed)
+    kr = _classify_start_time(r_norm)
+    kp = _classify_start_time(p_norm)
+    return kr != 'unknown' and kr == kp and r_norm != p_norm
+
+
+def _win32_pid_is_alive(pid):
+    """Windows-safe process liveness probe via OpenProcess/GetExitCodeProcess (never os.kill)."""
+    try:
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        ERROR_INVALID_PARAMETER = 87
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return ctypes.get_last_error() != ERROR_INVALID_PARAMETER
+        try:
+            code = ctypes.c_ulong(0)
+            if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == STILL_ACTIVE
+        finally:
+            k32.CloseHandle(handle)
+    except Exception:
+        return True
+
+
 def _owner_verified_dead(owner):
-    if IS_WIN:
-        return not _win_pid_alive(owner['pid'])
+    if os.name == 'nt' or sys.platform == 'win32':
+        if owner.get('pgids'):
+            return False
+        return not _win32_pid_is_alive(owner['pid'])
     for pg in owner.get('pgids', ()):
         try:
             os.kill(-pg, 0)
@@ -214,6 +255,8 @@ def _owner_verified_dead(owner):
         return e.errno == errno.ESRCH
     probe = _proc_start_time(pid)
     if probe == 'DEAD':
+        # On darwin there is no /proc so _proc_start_time returns 'DEAD'; this
+        # second os.kill(pid, 0) re-check keeps darwin start-time reclaim death-only.
         try:
             os.kill(pid, 0)
             return False
@@ -223,7 +266,7 @@ def _owner_verified_dead(owner):
             return False
     if probe.startswith('OK:'):
         cur = probe[3:]
-        return bool(cur) and cur != owner['start_time']
+        return _start_time_indicates_reuse(owner['start_time'], cur)
     return False
 
 
@@ -297,7 +340,13 @@ def acquire_compile_locks_bounded(locks, wait_sec=None, force_lockdir=False):
     wait_s = _lock_wait_sec(wait_sec)
     report_s = _lock_report_sec()
     flock_bin = shutil.which('flock') or ('/usr/bin/flock' if P('/usr/bin/flock').is_file() else None)
-    use_lockdir = force_lockdir or IS_WIN or fcntl is None or os.environ.get('LAKEPORT_COMPILE_LOCK_BACKEND', '').strip().lower() == 'lockdir' or not flock_bin
+    use_lockdir = (
+        force_lockdir
+        or os.name == 'nt'
+        or fcntl is None
+        or os.environ.get('LAKEPORT_COMPILE_LOCK_BACKEND', '').strip().lower() == 'lockdir'
+        or not flock_bin
+    )
 
     start = time.monotonic()
     deadline = start + wait_s

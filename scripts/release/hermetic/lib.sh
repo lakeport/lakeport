@@ -808,31 +808,134 @@ with_compile_locks() {
     ) || rc=$?
   else
     (
-      _lp_starttime() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
-      _lp_alive() { ps -p "$1" >/dev/null 2>&1; }
-      token="$$-$(date +%s)-$RANDOM$RANDOM"
+      # Canonical lockdir owner, shared with build.sh, build.ps1, the CLI and
+      # tools/build-runtime-closure.py (#32): key=value lines pid/start_time/token/cmd/pgids.
+      # start_time kinds: digits (Linux /proc/<pid>/stat field 22; Windows FILETIME), sec_usec
+      # (darwin C), lstart (`TZ=UTC LC_ALL=C ps -o lstart=`); anything else is unknown. A start
+      # time proves PID reuse only when both kinds are known and equal and the values differ;
+      # otherwise reclaim is death-only. On MSYS/Cygwin the pid is the Windows PID and liveness
+      # is probed natively (never `kill -0` or /proc, which use MSYS PIDs).
+      _lp_norm() { printf '%s' "$1" | tr '\t\r' '  ' | tr -s ' ' | sed 's/^ //;s/ $//'; }
+      _lp_kind() {
+        local v; v="$(_lp_norm "$1")"
+        if [[ -z "$v" ]]; then echo unknown
+        elif [[ "$v" =~ ^[0-9]+$ ]]; then echo digits
+        elif [[ "$v" =~ ^[0-9]+\.[0-9]+$ ]]; then echo sec_usec
+        elif [[ "$v" =~ ^[A-Za-z]{3}\ [A-Za-z]{3}\ [0-9]{1,2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [0-9]{4}$ ]]; then echo lstart
+        else echo unknown; fi
+      }
+      _lp_reuse() {
+        local r p kr; r="$(_lp_norm "$1")"; p="$(_lp_norm "$2")"; kr="$(_lp_kind "$r")"
+        [[ "$kr" != unknown && "$kr" == "$(_lp_kind "$p")" && "$r" != "$p" ]]
+      }
+      _lp_win_probe() {
+        # Prints "ALIVE <filetime>", "ALIVE", "DEAD" or "UNKNOWN" for a Windows PID.
+        local out
+        out="$("${HERMETIC_PYTHON:-python3}" -I - "$1" 2>/dev/null <<'PYW' | tr -d '\r'
+import ctypes, sys
+pid = int(sys.argv[1])
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+if not h:
+    print("DEAD" if ctypes.get_last_error() == 87 else "UNKNOWN")
+    sys.exit(0)
+try:
+    code = ctypes.c_ulong(0)
+    if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+        print("UNKNOWN")
+    elif code.value != 259:  # STILL_ACTIVE
+        print("DEAD")
+    else:
+        c, e, k, u = (ctypes.c_ulonglong(0) for _ in range(4))
+        ok = k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u))
+        print(f"ALIVE {c.value}" if ok else "ALIVE")
+finally:
+    k32.CloseHandle(h)
+PYW
+)" || out=""
+        case "$out" in ALIVE*|DEAD) echo "$out" ;; *) echo UNKNOWN ;; esac
+      }
+      _lp_posix_start() {
+        if [[ -r "/proc/$1/stat" ]]; then
+          awk -F') ' '{split($2, a, " "); print a[20]}' "/proc/$1/stat" 2>/dev/null
+        else
+          TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'
+        fi
+      }
+      _lp_probe() {
+        # Prints "ALIVE [start]", "DEAD" or "UNKNOWN".
+        if _hermetic_is_win32; then _lp_win_probe "$1"; return; fi
+        local err
+        if kill -0 "$1" 2>/dev/null; then echo "ALIVE $(_lp_posix_start "$1")"; return; fi
+        err="$(kill -0 "$1" 2>&1)"
+        case "$err" in *[Nn]o\ such\ process*|*ESRCH*) echo DEAD ;; *) echo UNKNOWN ;; esac
+      }
+      _lp_pgids_gone() {
+        # Every recorded process group must be gone (ESRCH). Windows: any pgid means no reclaim.
+        local pgs="$1" pg err
+        [[ -z "$(_lp_norm "${pgs//,/ }")" ]] && return 0
+        _hermetic_is_win32 && return 1
+        for pg in ${pgs//,/ }; do
+          [[ "$pg" =~ ^[0-9]+$ && "$pg" -gt 0 ]] || return 1
+          kill -0 -- "-$pg" 2>/dev/null && return 1
+          err="$(kill -0 -- "-$pg" 2>&1)"
+          case "$err" in *[Nn]o\ such\ process*|*ESRCH*) ;; *) return 1 ;; esac
+        done
+        return 0
+      }
+      _lp_field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'; }
+      # The owner is this subshell, which waits for the locked command, not the caller ($$):
+      # killing the caller must not free the lock while the command still runs. bash 3.2
+      # (macOS /bin/bash) has no BASHPID, so a direct child reports its parent instead.
+      self_pid="${BASHPID:-}"
+      if ! [[ "$self_pid" =~ ^[0-9]+$ ]]; then
+        sh -c 'echo $PPID' > "$lock_dir/.self.$$.$RANDOM.pid" 2>/dev/null
+        self_pid="$(cat "$lock_dir"/.self.$$.*.pid 2>/dev/null | head -n 1)"; rm -f "$lock_dir"/.self.$$.*.pid
+      fi
+      if ! [[ "$self_pid" =~ ^[0-9]+$ ]]; then
+        echo "with_compile_locks: cannot determine the lock owner PID" >&2
+        exit 1
+      fi
+      if _hermetic_is_win32; then
+        my_pid="$(tr -d '\r' < "/proc/$self_pid/winpid" 2>/dev/null)"
+        if ! [[ "$my_pid" =~ ^[0-9]+$ ]]; then
+          echo "with_compile_locks: cannot read the Windows PID (/proc/$self_pid/winpid)" >&2
+          exit 1
+        fi
+        my_probe="$(_lp_win_probe "$my_pid")"
+        my_start="UNKNOWN"; [[ "$my_probe" == "ALIVE "* ]] && my_start="${my_probe#ALIVE }"
+      else
+        my_pid="$self_pid"
+        my_start="$(_lp_posix_start "$self_pid")"; [[ -n "$my_start" ]] || my_start="UNKNOWN"
+      fi
+      token="$my_pid-$(date +%s)-$RANDOM$RANDOM"
       _lp_acquire_ld() {
         local ld="$1" deadline="$2"
         while true; do
           if mkdir "$ld" 2>/dev/null; then
-            printf '%s\n%s\n%s\n' "$$" "$(_lp_starttime $$)" "$token" > "$ld/.owner.tmp.$$" && mv -f "$ld/.owner.tmp.$$" "$ld/owner"
+            printf 'pid=%s\nstart_time=%s\ntoken=%s\ncmd=%s\npgids=\n' "$my_pid" "$my_start" "$token" \
+              "hermetic ${STAGE_NAME:-lib.sh}" > "$ld/.owner.tmp.$$" && mv -f "$ld/.owner.tmp.$$" "$ld/owner"
             return 0
           fi
-          # Reclaim only a verifiably stale owner: PID gone, or PID reused (start time differs).
-          # A missing/unreadable owner file means unknown, never dead.
+          # Reclaim only a verifiably stale owner. A missing, unreadable or non-canonical owner
+          # file is unknown, never dead.
           if [[ -r "$ld/owner" ]]; then
-            local opid ostart
-            opid="$(sed -n 1p "$ld/owner" 2>/dev/null)"; ostart="$(sed -n 2p "$ld/owner" 2>/dev/null)"
-            if [[ "$opid" =~ ^[0-9]+$ ]] && { ! _lp_alive "$opid" || { [[ -n "$ostart" ]] && [[ "$(_lp_starttime "$opid")" != "$ostart" ]]; }; }; then
-              local tomb="$ld.tomb.$token"
-              if mv "$ld" "$tomb" 2>/dev/null; then
-                if [[ "$(sed -n 1p "$tomb/owner" 2>/dev/null)" == "$opid" ]]; then
-                  rm -rf "$tomb"
-                elif [[ ! -e "$ld" ]]; then
-                  mv "$tomb" "$ld" 2>/dev/null || true   # raced with a fresh owner: put it back
+            local opid ostart otok opg probe
+            opid="$(_lp_field "$ld/owner" pid)"; ostart="$(_lp_field "$ld/owner" start_time)"
+            otok="$(_lp_field "$ld/owner" token)"; opg="$(_lp_field "$ld/owner" pgids)"
+            if [[ "$opid" =~ ^[0-9]+$ && "$opid" -gt 0 && -n "$otok" ]] && _lp_pgids_gone "$opg"; then
+              probe="$(_lp_probe "$opid")"
+              if [[ "$probe" == DEAD ]] || { [[ "$probe" == "ALIVE "* ]] && _lp_reuse "$ostart" "${probe#ALIVE }"; }; then
+                local tomb="$ld.tomb.$token"
+                if mv "$ld" "$tomb" 2>/dev/null; then
+                  if [[ "$(_lp_field "$tomb/owner" token)" == "$otok" ]]; then
+                    rm -rf "$tomb"
+                  elif [[ ! -e "$ld" ]]; then
+                    mv "$tomb" "$ld" 2>/dev/null || true   # raced with a fresh owner: put it back
+                  fi
                 fi
+                continue
               fi
-              continue
             fi
           fi
           [[ "$(date +%s)" -ge "$deadline" ]] && return 75
@@ -842,7 +945,7 @@ with_compile_locks() {
       _lp_release_ld() {
         local ld="$1"
         [[ -d "$ld" ]] || return 0
-        if [[ "$(sed -n 3p "$ld/owner" 2>/dev/null)" == "$token" ]]; then
+        if [[ "$(_lp_field "$ld/owner" token)" == "$token" ]]; then
           local tomb="$ld.tomb.$token"
           mv "$ld" "$tomb" 2>/dev/null && rm -rf "$tomb"
         fi

@@ -187,7 +187,7 @@ link is about 27 s.
   - Partial credentials are always an error.
 - **Compile-lock wait policy** (`compile-lock-fairness-proposal.md`, #31).
   - WS1's `lib.sh` implements the pipeline class: one bounded deadline for both locks (default 3600 s), so a timeout
-    becomes a `blocked` receipt; waits over 10 s are reported; a 30 s unlocked yield; lockdir owner/start-time/token.
+    becomes a `blocked` receipt; waits over 10 s are reported; a 30 s unlocked yield; lockdir owners in the canonical #32 format, so stale-owner reclaim interoperates with `build.sh`, `build.ps1`, the CLI and `build-runtime-closure.py`. #32 was checked on windows-dev (Git Bash): every live holder was respected and every dead holder reclaimed.
   - `touch $WORK/.lock-hold` gives another owner a guaranteed slot without signals.
 
 ## Not done / open
