@@ -1,37 +1,41 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/github/lakeport/header-dark.svg">
+  <img src="brand/github/lakeport/header.svg" alt="Lakeport: Apps your agents can prove." height="96">
+</picture>
 
 # Lakeport
 
-Lakeport is a Lean 4 framework in development for Web, iOS, Android, macOS,
-Windows and Linux. Write views in `.lp`, style them with CSS, and use Lean
-theorems to check guarantees about the app logic they refer to.
+[![CI](https://github.com/lakeport/lakeport/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lakeport/lakeport/actions/workflows/ci.yml?query=branch%3Amain)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-- Web runs compiled Lean WebAssembly and renders through the DOM. Native hosts
-  share a C11 wire, CSS and layout engine and mount platform widgets for text
-  editing. See the [native CSS milestones](docs/implementation/258-css-native-pathway.md)
-  for coverage and verification limits.
-- The SDK includes reactive state, typed effects and routes, accessible
-  primitives, virtual lists and gesture springs. Device plugins expose
-  host-dependent capabilities.
-- The CLI handles compilation, development reload, native packaging and MCP.
-  Native dependency configuration can delegate graph resolution to Gradle or
-  SwiftPM. See [native dependency packaging](docs/implementation/native-dependency-packaging.md).
+Lakeport is a Lean 4 framework for building web, mobile, and desktop apps.
+Write views in `.lp`, style them with CSS, and express app rules as theorems
+that Lean checks at build time.
 
-## Build the CLI from source
+[Documentation](https://lakeport.dev/docs) · [Examples](examples/) · [Contributing](CONTRIBUTING.md) · [Version tags](https://github.com/lakeport/lakeport/tags)
 
-With Lean 4.35.0 and a C compiler available, run:
+## Get started
+
+Lakeport is in development. Source tags currently identify release candidates.
+Build the CLI from source with Lean 4.35.0 and a C compiler:
 
 ```sh
 bash packages/lakeport-cli/build.sh
 packages/lakeport-cli/bin/lakeport doctor
 ```
 
-See the [app lifecycle guide](docs/lifecycle.md) for installation, project
-scaffolding, toolchain setup, multi-target builds, signing, upgrades, and CI
-canaries, or the [CLI guide](packages/lakeport-cli/README.md) for local
-toolchain overrides and build internals. Example projects live in
-[examples](examples/), including [Lakeport Chat](examples/lakeport-chat/) and
-the [CSS conformance gallery](examples/css-conformance-gallery/).
+See the [app lifecycle guide](docs/lifecycle.md) for scaffolding, toolchain setup
+and target builds. Try [Lakeport Chat](examples/lakeport-chat/) or the
+[CSS conformance gallery](examples/css-conformance-gallery/).
+
+## How it works
+
+- Web apps run compiled Lean WebAssembly and render through the DOM. Native
+  hosts share a CSS and layout engine and use platform widgets for text editing.
+- The SDK includes reactive state, typed effects and routes, accessibility
+  primitives, virtual lists, and motion. Device plugin availability varies by host.
+- The CLI provides development reload, packaging, and MCP integration. Native
+  dependencies can be resolved through Gradle or SwiftPM.
 
 ## Architecture and verification
 
@@ -45,3 +49,9 @@ the [CSS conformance gallery](examples/css-conformance-gallery/).
 Production readiness, physical-device coverage and distribution have separate
 verification gates. The native and Web hosts and external services remain
 trusted dependencies of checked Lean app logic.
+
+
+## License
+
+Lakeport is licensed under [Apache 2.0](LICENSE). Third-party code and assets
+retain their accompanying licenses and notices.
