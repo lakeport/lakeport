@@ -17,3 +17,17 @@ The [architecture](docs/architecture.md) and
 [implementation roadmap](docs/implementation-roadmap.md) describe the framework
 and its current verification gates. See [Contributors](CONTRIBUTORS.md) for
 project credits.
+
+## Platform checks in CI
+
+[Consumer Canary](.github/workflows/consumer-canary.yml) builds and exercises
+the current revision across the native hosts and web. [Browser Smoke](.github/workflows/browser-smoke.yml)
+exercises the deployed Lakeport site and Harbor sign-in on Chrome, Edge,
+Firefox, and Safari. It runs daily, can be started manually, and runs on PRs
+that change the browser probe or its workflow. Each job records its browser
+version and screenshots.
+
+The mobile browser jobs use Safari on iPhone and iPad simulators and Chrome
+on Android API 34, 35, and 36 emulators. Each combination runs in a separate
+job on a standard GitHub runner. The browser probes use signed-out pages and
+check startup and navigation. Physical-device checks require separate hardware.
