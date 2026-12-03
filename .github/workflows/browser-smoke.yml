@@ -1,0 +1,103 @@
+name: Browser Smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/browser-smoke.yml'
+      - 'scripts/ci/browser-smoke.py'
+  schedule:
+    - cron: '35 8 * * *'
+  workflow_dispatch:
+    inputs:
+      physical_devices:
+        description: Run four physical-device cases using existing BrowserStack Automate credentials
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.browser }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, browser: chrome}
+          - {os: ubuntu-24.04, browser: firefox}
+          - {os: windows-2025, browser: chrome}
+          - {os: windows-2025, browser: edge}
+          - {os: windows-2025, browser: firefox}
+          - {os: macos-latest, browser: safari}
+          - {os: macos-latest, browser: chrome}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install selenium==4.38.0
+      - name: Enable Safari WebDriver
+        if: matrix.browser == 'safari'
+        run: sudo /usr/bin/safaridriver --enable
+      - name: Check public Lakeport deployments
+        run: python scripts/ci/browser-smoke.py --browser ${{ matrix.browser }} --evidence browser-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}-${{ matrix.browser }}
+          path: browser-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  physical:
+    # Provider usage is opt-in. The trusted default branch is the only ref that can use secrets.
+    if: github.event_name == 'workflow_dispatch' && inputs.physical_devices && github.ref == 'refs/heads/main'
+    name: ${{ matrix.browser }} on ${{ matrix.device }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {browser: safari, device: 'iPhone 16 Pro Max', version: '27'}
+          - {browser: chromium, device: 'iPhone 16 Pro Max', version: '27'}
+          - {browser: safari, device: 'iPad Pro 13 2024', version: '27'}
+          - {browser: chrome, device: 'Google Pixel 9', version: '15.0'}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install selenium==4.38.0
+      - name: Check public Lakeport deployments on a physical device
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          SMOKE_BROWSER: ${{ matrix.browser }}
+          SMOKE_DEVICE: ${{ matrix.device }}
+          SMOKE_OS_VERSION: ${{ matrix.version }}
+        run: |
+          if [ -z "$BROWSERSTACK_USERNAME" ] || [ -z "$BROWSERSTACK_ACCESS_KEY" ]; then
+            echo "::error::Set the BrowserStack Automate credentials before running physical-device checks."
+            exit 1
+          fi
+          python scripts/ci/browser-smoke.py --browser "$SMOKE_BROWSER" --device "$SMOKE_DEVICE" --os-version "$SMOKE_OS_VERSION" --evidence browser-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-physical-${{ matrix.device }}-${{ matrix.browser }}
+          path: browser-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
