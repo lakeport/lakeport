@@ -27,9 +27,7 @@ Firefox, and Safari. It runs daily, can be started manually, and runs on PRs
 that change the browser probe or its workflow. Each job records its browser
 version and screenshots.
 
-To run the physical phone and tablet cases, configure the
-`BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY` repository secrets for
-an existing BrowserStack Automate account. Dispatch **Browser Smoke** from
-`main` with **physical_devices** enabled. This runs four sessions. The iPhone
-Chromium case uses BrowserStack's Chromium app for iOS. The checks are
-signed-out and cover startup and navigation.
+The mobile browser jobs use Safari on iPhone and iPad simulators and Chrome
+on Android API 34, 35, and 36 emulators. Each combination runs in a separate
+job on a standard GitHub runner. The browser probes use signed-out pages and
+check startup and navigation. Physical-device checks require separate hardware.

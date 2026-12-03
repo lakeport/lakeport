@@ -1,7 +1,6 @@
 """Read-only startup and navigation checks for the public Lakeport deployments."""
 
 import argparse
-import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -19,22 +18,19 @@ BROWSERS = {
 }
 
 
-def open_browser(browser, device, os_version):
-    launch, options_type, headless = BROWSERS["safari" if browser == "chromium" else browser]
+def open_browser(browser, device_type):
+    launch, options_type, headless = BROWSERS[browser]
     options = options_type()
-    if device:
-        options.set_capability("browserName", browser)
-        options.set_capability("bstack:options", {
-            "userName": os.environ["BROWSERSTACK_USERNAME"],
-            "accessKey": os.environ["BROWSERSTACK_ACCESS_KEY"],
-            "deviceName": device,
-            "osVersion": os_version,
-            "realMobile": True,
-            "projectName": "Lakeport browser smoke",
-            "sessionName": f"{browser} on {device} {os_version}",
-        })
-        return webdriver.Remote("https://hub-cloud.browserstack.com/wd/hub", options=options)
-    if headless:
+    if device_type in ("iPhone", "iPad"):
+        options.set_capability("platformName", "iOS")
+        options.set_capability("safari:useSimulator", True)
+        options.set_capability("safari:deviceType", device_type)
+    elif device_type == "android":
+        options.set_capability("platformName", "Android")
+        options.set_capability("appium:automationName", "UiAutomator2")
+        options.add_argument("--no-first-run")
+        return webdriver.Remote("http://127.0.0.1:4723", options=options)
+    elif headless:
         options.add_argument(headless)
     return launch(options=options)
 
@@ -86,24 +82,21 @@ def check_harbor(driver):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--browser", required=True, choices=[*BROWSERS, "chromium"])
-    parser.add_argument("--device")
-    parser.add_argument("--os-version")
+    parser.add_argument("--browser", required=True, choices=BROWSERS)
+    parser.add_argument("--device-type", choices=("iPhone", "iPad", "android"))
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
-    if bool(args.device) != bool(args.os_version):
-        parser.error("--device and --os-version must be supplied together")
-    if args.browser == "chromium" and not args.device:
-        parser.error("The Chromium configuration requires a BrowserStack iOS device")
+    if args.device_type and args.browser != ("chrome" if args.device_type == "android" else "safari"):
+        parser.error("Use Chrome for Android or Safari for an iPhone or iPad simulator")
 
     args.evidence.mkdir(parents=True, exist_ok=True)
     driver = None
     try:
-        driver = open_browser(args.browser, args.device, args.os_version)
+        driver = open_browser(args.browser, args.device_type)
         caps = driver.capabilities
         identity = f"{caps.get('browserName')} {caps.get('browserVersion')} ({caps.get('platformName')})"
-        if args.device:
-            identity += f" on requested device {args.device} {args.os_version}"
+        if args.device_type:
+            identity += f" on {args.device_type} (simulated)"
         (args.evidence / "browser.txt").write_text(identity + "\n", encoding="utf-8")
         print(identity, flush=True)
         driver.set_page_load_timeout(45)
@@ -111,15 +104,12 @@ def main():
             probe(driver)
             driver.save_screenshot(str(args.evidence / f"{label}.png"))
             print(f"{label} passed", flush=True)
-    except Exception as error:
+    except Exception:
         if driver:
             try:
                 driver.save_screenshot(str(args.evidence / "failure.png"))
             except WebDriverException:
                 pass
-        # Remote driver errors can contain session parameters. Never print those.
-        if args.device and not isinstance(error, AssertionError):
-            raise SystemExit(f"BrowserStack {args.browser} on {args.device} failed ({type(error).__name__})") from None
         raise
     finally:
         if driver:
